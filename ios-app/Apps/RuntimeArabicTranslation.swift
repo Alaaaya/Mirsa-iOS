@@ -501,8 +501,8 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                     for item in group {
                         if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
                     }
-                } catch is CancellationError {
-                    throw error
+                } catch let cancellation as CancellationError {
+                    throw cancellation
                 } catch { break }
             }
             // Scanner requests alone omit strings learned by previous runtime sessions.
