@@ -97,7 +97,7 @@ final class RuntimeTranslate25UITests: XCTestCase {
         XCTAssertTrue(hint.label.contains("بعض النصوص بتحتاج إنترنت لتترجم"))
         let hint2 = app.staticTexts["project-sign-translate-ar-hint2"]
         XCTAssertTrue(hint2.exists)
-        XCTAssertTrue(hint2.label.contains("التطبيقات المشفّرة والألعاب والنصوص اللي بالصور ما بتتعرّب"))
+        XCTAssertTrue(hint2.label.contains("النص يلي جوا الصور ما بيتعرب"))
         XCTAssertGreaterThanOrEqual(hint.frame.minY, toggle.frame.maxY - 1)
         XCTAssertGreaterThanOrEqual(hint2.frame.minY, hint.frame.maxY - 1)
         XCTAssertFalse(app.buttons["استيراد جلسة اختبار الترجمة"].exists)
@@ -152,7 +152,7 @@ final class RuntimeTranslate25UITests: XCTestCase {
         capture("runtime-encrypted-notice")
         for _ in 0..<30 { if hint.exists && hint2.exists { break }; editor.swipeDown() }
         XCTAssertTrue(hint.label.contains("بعض النصوص بتحتاج إنترنت لتترجم"))
-        XCTAssertTrue(hint2.label.contains("التطبيقات المشفّرة والألعاب والنصوص اللي بالصور ما بتتعرّب"))
+        XCTAssertTrue(hint2.label.contains("النص يلي جوا الصور ما بيتعرب"))
         let ax = XCTAttachment(string: app.debugDescription); ax.name = "AX-encrypted"; ax.lifetime = .keepAlways; add(ax)
     }
 }

@@ -820,12 +820,17 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertEqual(data["translations"] as? [String: String], canonical.translations)
     }
 
-    func testDynamicSourcesAndPlaceholderMismatchCannotCreateDictionary() throws {
+    /// A mismatched dictionary (placeholder mismatch, or translations for
+    /// strings this app does not have) no longer stops signing at .merge:
+    /// with no dylib the flow still reaches injection, and with a dylib it
+    /// embeds an empty table plus the online capability (see the empty
+    /// dictionary half of testOnlineScopeAndExpiryAreValidated).
+    func testMismatchedDictionaryNoLongerBlocksAtMerge() throws {
         let app = try synthetic(), before = try snapshot(app)
         let translator = Translator(.success(RuntimeTranslationPackage(translations: [
             "Save %@": "حفظ", "%d items": "عناصر %n", "Not in this app": "دخيل"
         ])))
-        XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: app, translator: translator, dylib: nil), RuntimeTranslationStage.merge.notice + "\n[RT27-MERGE]")
+        XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: app, translator: translator, dylib: nil), RuntimeArabicText.unavailable + "\n[RT27-INJECTION]")
         XCTAssertEqual(try snapshot(app), before)
         let call = try XCTUnwrap(translator.calls.first)
         XCTAssertEqual(Set(call.2.map(\.text)), Set(["Save %@", "Settings", "%d items"]))
@@ -857,10 +862,19 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
             var invalid = valid; invalid[key] = value
             XCTAssertNil(RuntimeArabicBackendTranslator.validOnline(invalid, bundleID: bundle, revision: revision), key)
         }
-        let app = try synthetic(), before = try snapshot(app)
-        let translator = Translator(.success(RuntimeTranslationPackage(translations: [:], online: valid)))
-        XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: app, translator: translator, dylib: nil), RuntimeTranslationStage.merge.notice + "\n[RT27-MERGE]")
-        XCTAssertEqual(try snapshot(app), before)
+        // An empty dictionary with a valid online capability no longer stops
+        // signing: the dylib is embedded, the texts stay queued, and the
+        // Arabic arrives online after reopen (RT27-MERGE is gone).
+        let fixture = try realFixture()
+        let scan = try RuntimeTranslationScanner.scan(app: fixture.app)
+        let info = try IPAEditorService.info(in: fixture.app)
+        let fixtureBundle = try XCTUnwrap(info["CFBundleIdentifier"] as? String)
+        let dylib = try XCTUnwrap(RuntimeArabicPipeline.bundledDylib, "Native app resource RuntimeTranslationAssets/MirsaTranslate.dylib is required")
+        let translator = Translator(.success(RuntimeTranslationPackage(translations: [:], online: grant(bundle: fixtureBundle, revision: scan.revision))))
+        XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: fixture.app, translator: translator, dylib: dylib), RuntimeArabicText.queued)
+        let config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture.app.appendingPathComponent("Frameworks/MirsaTranslations.json"))) as? [String: Any])
+        XCTAssertEqual(config["pendingReview"] as? Bool, true)
+        XCTAssertEqual(config["translations"] as? [String: String], [:])
     }
     func testQuotaExhaustionContinuesSigningQueuesForReviewAndShowsArabicNotice() throws {
         let fixture = try realFixture()

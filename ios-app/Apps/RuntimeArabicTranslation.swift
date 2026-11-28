@@ -220,10 +220,11 @@ enum RuntimeArabicPipeline {
                   let table = object["translations"] as? [String: String],
                   (try dylib.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else { throw RuntimeTranslationError.invalid }
             let online = RuntimeArabicBackendTranslator.validOnline(object["online"] as? [String: String], bundleID: bundleID, revision: revision)
-            // An empty dictionary verifies only when the signing run queued the
-            // texts for review (Gemini free-tier exhaustion): the online
-            // capability delivers them after reopen. An empty dictionary with
-            // no pending-review marker is still the Reloc bug: it never verifies.
+            // An empty dictionary verifies only with a pending-review marker
+            // and a valid online capability: the texts are queued and the
+            // online capability delivers them after reopen. An empty
+            // dictionary with no pending-review marker, or no online
+            // capability, never verifies.
             guard !table.isEmpty || (object["pendingReview"] as? Bool == true && online != nil) else { throw RuntimeTranslationError.invalid }
             if object["online"] != nil {
                 guard online != nil, table.allSatisfy({ ArabicIPALocalizer.acceptable(source: $0.key, translated: $0.value) }) else {
@@ -265,8 +266,9 @@ enum RuntimeArabicPipeline {
     static func writeStaticArabic(app: URL, table: [String: String]) throws {
         // An empty table writes an empty ar.lproj and declares the Arabic
         // localization; NSBundle falls back to English for every missing key,
-        // so nothing English is ever staged as Arabic. The merge stage still
-        // fails closed on an empty table unless the texts are queued for review.
+        // so nothing English is ever staged as Arabic. The merge stage never
+        // fails on an empty table: signing continues with the dylib and the
+        // online capability, and the Arabic arrives after reopen.
         let policy = ArabicIPALocalizer.ScanPolicy(maxItems: RuntimeTranslationScanner.maxItems,
             maxTotal: RuntimeTranslationScanner.maxTotalTextBytes, countsUTF8Bytes: true,
             textFilter: RuntimeTranslationScanner.safeText)
@@ -335,37 +337,46 @@ enum RuntimeArabicPipeline {
                 }
             }
             let online = RuntimeArabicBackendTranslator.validOnline(package.online, bundleID: bundleID, revision: revision)
-            if let canonical = package.canonicalDictionary {
-                guard online != nil, canonical.bundleID == bundleID, canonical.revision == revision,
-                      canonical.translations.count <= 20_000 else { throw RuntimeTranslationError.invalid }
+            if let canonical = package.canonicalDictionary, online != nil,
+               canonical.bundleID == bundleID, canonical.revision == revision,
+               canonical.translations.count <= 20_000 {
+                // Canonical entries overwrite provider translations when
+                // present. A mismatched bundle/revision or an unsafe entry
+                // is skipped, never fatal: signing continues with the
+                // provider table (or an empty table plus the online
+                // capability, which delivers the Arabic after reopen).
                 for (source, value) in canonical.translations {
-                    guard RuntimeArabicBackendTranslator.safeCanonicalEntry(source: source, value: value) else {
-                        throw RuntimeTranslationError.invalid
-                    }
+                    guard RuntimeArabicBackendTranslator.safeCanonicalEntry(source: source, value: value) else { continue }
                     table[source] = value
                 }
             }
-            // Gemini free-tier exhaustion (429/quota) must not stop signing and
-            // must never call another model: the server persists every requested
-            // text in the review queue before the provider call, so the Arabic
-            // arrives online after reopen. Only a verified persisted queue plus
-            // a provider-quota deferral opens this path; an empty dictionary
-            // with no queue is still the Reloc bug and fails at .merge.
+            // Signing never stops because of translation (standing rule):
+            // an empty or mismatched dictionary, or a failed Gemini call,
+            // continues signing with the dylib embedded. The server persists
+            // every requested text in the review queue before the provider
+            // call, so the Arabic arrives online after reopen; the user sees
+            // the queued notice. A provider-quota deferral (429/503/
+            // throttled, or kat_review_required) is one way to get here, but
+            // any empty table takes the same path now. No other model is
+            // ever called. Only a missing account/activation, before this
+            // point, still stops signing.
             let queuedForReview = !package.queueReceipts.isEmpty &&
-                package.deferredReasons.contains(where: { ["provider_429", "provider_503", "provider_throttled"].contains($0) })
-            guard !table.isEmpty || queuedForReview else { throw RuntimeTranslationError.invalid }
+                package.deferredReasons.contains(where: { ["provider_429", "provider_503", "provider_throttled", "kat_review_required"].contains($0) })
+            let pendingReview = online != nil && (table.isEmpty || queuedForReview)
             // Key-based map alongside the text-based table: NSBundle lookups arrive
             // by localization key (opaque keys, SwiftUI catalogs), so the dylib can
             // answer by key first and fall back to the resolved English text.
             var keys: [String: [String: String]] = [:]
             var keyCount = 0
-            for (tableName, entries) in scan.keyedTexts {
+            for (tableName, entries) in scan.keyedTexts where keyCount < 20_000 {
                 for (key, source) in entries {
                     guard let value = table[source] else { continue }
                     if keys[tableName]?[key] == nil {
                         keys[tableName, default: [:]][key] = value
                         keyCount += 1
-                        guard keyCount <= 20_000 else { throw RuntimeTranslationError.invalid }
+                        // The key map is capped, never fatal: extra keys are
+                        // still answered through the text-based table.
+                        if keyCount >= 20_000 { break }
                     }
                 }
             }
@@ -394,7 +405,7 @@ enum RuntimeArabicPipeline {
             var dictionary: [String: Any] = ["translations": table, "substrings": [:], "regex": [], "revision": revision]
             if !keys.isEmpty { dictionary["keys"] = keys }
             if let online { dictionary["online"] = online }  // full scoped dictionary stays embedded: first frame is Arabic
-            if queuedForReview { dictionary["pendingReview"] = true }
+            if pendingReview { dictionary["pendingReview"] = true }
             let data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
             guard data.count <= 8 * 1_048_576 else { throw RuntimeTranslationError.invalid }
             try data.write(to: config, options: [.atomic, .completeFileProtection])
@@ -407,7 +418,7 @@ enum RuntimeArabicPipeline {
             try fm.moveItem(at: app, to: backup)
             do { try fm.moveItem(at: copy, to: app) }
             catch { try fm.moveItem(at: backup, to: app); throw error }
-            if queuedForReview { return RuntimeArabicText.queued }
+            if pendingReview { return RuntimeArabicText.queued }
             return online == nil ? RuntimeArabicText.offline : ArabicTranslateText.applied
         } catch { throw failure(RuntimeTranslationStageError.at(error, stage)) }
     }
@@ -468,39 +479,56 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             var translations: [String: String] = [:]
             var receipts: [[String: Any]] = [], reasons: [String] = []
             stage = .dictionary
+            // Signing never stops because of translation: a failed,
+            // mismatched or empty dictionary batch is skipped, and the
+            // texts stay queued server-side (the queue RPC runs before the
+            // provider call), so the dylib fetches them online after
+            // reopen. Only the account/activation stages above still throw:
+            // without a session there is no translation service at all.
             for group in groups {
                 try Task.checkCancellation()
-                let response = try await http.post(endpoint, token: token, activation: activation, object: [
-                    "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
-                    "items": group.map { ["id": $0.id, "text": $0.text] }
-                ])
-                guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
-                      let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
-                if let deferred = response["deferred"] as? String {
-                    guard let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
-                        revision: revision, sources: group.map(\.text)) else { throw RuntimeTranslationError.invalid }
-                    receipts += verified; reasons.append(deferred)
-                } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
-                for item in group {
-                    if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
-                }
+                do {
+                    let response = try await http.post(endpoint, token: token, activation: activation, object: [
+                        "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
+                        "items": group.map { ["id": $0.id, "text": $0.text] }
+                    ])
+                    guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
+                          let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
+                    if let deferred = response["deferred"] as? String {
+                        if let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
+                            revision: revision, sources: group.map(\.text)) { receipts += verified; reasons.append(deferred) }
+                    } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
+                    for item in group {
+                        if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
+                    }
+                } catch is CancellationError {
+                    throw error
+                } catch { break }
             }
             // Scanner requests alone omit strings learned by previous runtime sessions.
             // Fetch the entire canonical app/revision under the newly issued capability
             // BEFORE packaging/signing; first launch must not depend on a later OTA call.
-            guard let capability = online["token"] else { throw RuntimeTranslationError.invalid }
+            // The refresh is precedence-only: a failed, timed-out or mismatched
+            // refresh must not stop signing. Provider translations above are the
+            // base; canonical entries overwrite them in applyRequired when present.
             stage = .refresh
-            let refreshed = try await http.post(endpoint, token: capability, activation: activation,
-                object: ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision])
-            stage = .canonical
-            // Reviewed canonical entries are fetched for precedence, but they no
-            // longer gate the fresh provider translations: a new app with no reviewed
-            // entries used to sign with an EMPTY dictionary (Reloc shipped exactly
-            // that), because every fresh value was discarded here. Verified provider
-            // translations are embedded at signing; canonical entries overwrite them
-            // in applyRequired when they exist. Reviewers are Kat and Muse: a Muse
-            // correction (provenance "muse") wins over the Gemini provider output.
-            let canonical = try Self.canonicalDictionary(refreshed, bundleID: bundleID, revision: revision)
+            try Task.checkCancellation()
+            let canonical: RuntimeCanonicalDictionary?
+            if let capability = online["token"],
+               let refreshed = try? await http.post(endpoint, token: capability, activation: activation,
+                   object: ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision]) {
+                stage = .canonical
+                // Reviewed canonical entries are fetched for precedence, but they no
+                // longer gate the fresh provider translations: a new app with no reviewed
+                // entries used to sign with an EMPTY dictionary (Reloc shipped exactly
+                // that), because every fresh value was discarded here. Verified provider
+                // translations are embedded at signing; canonical entries overwrite them
+                // in applyRequired when they exist. Reviewers are Kat and Muse: a Muse
+                // correction (provenance "muse") wins over the Gemini provider output.
+                canonical = try? Self.canonicalDictionary(refreshed, bundleID: bundleID, revision: revision)
+            } else {
+                canonical = nil
+            }
             return RuntimeTranslationPackage(translations: translations, online: online, queueReceipts: receipts,
                 deferredReasons: reasons, canonicalDictionary: canonical)
         } catch { throw RuntimeTranslationStageError.at(error, stage) }
