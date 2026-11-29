@@ -23,9 +23,7 @@ struct ToolsTab: View {
             }
         }
     }
-    // The current section lives in the shared dock state so the dock card,
-    // the tools menu checkmark and this page always agree.
-    @ObservedObject private var toolsState = MirsaToolsDockState.shared
+    @State private var section: Section = .pairing
     @Namespace private var ns
     @State private var chatComposerFocused = false
     @AppStorage(SourcesTheme.key) private var storeThemeRaw = SourcesTheme.aurora.rawValue
@@ -42,7 +40,7 @@ struct ToolsTab: View {
                     .zIndex(1)
             }
             Group {
-                switch toolsState.section {
+                switch section {
                 case .pairing: SetupPairingSheet(showsClose: false)
                 case .device: DeviceToolsView()
                 case .wallpapers: TendiesView()
@@ -52,21 +50,21 @@ struct ToolsTab: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Animate the picker highlight, never the incoming UIKit/Form viewport.
-            .animation(nil, value: toolsState.section)
+            .animation(nil, value: section)
         }
         // One continuous page background behind the picker and every section.
         // The Tools Store follows the Sources theme, so its whole page (picker strip included) uses that backdrop.
         .background {
-            if toolsState.section == .store {
+            if section == .store {
                 SourcesThemeBackground(theme: storeTheme)
             } else {
                 AuroraBackground().ignoresSafeArea()
             }
         }
-        .preferredColorScheme(toolsState.section == .store ? storeTheme.colorScheme : .dark)
-        .preference(key: ToolsStoreActiveKey.self, value: toolsState.section == .store)
+        .preferredColorScheme(section == .store ? storeTheme.colorScheme : .dark)
+        .preference(key: ToolsStoreActiveKey.self, value: section == .store)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("mirsa.wallpaper.imported.open"))) { _ in
-            toolsState.section = .wallpapers
+            section = .wallpapers
         }
         .onPreferenceChange(ForgeChatComposerFocusKey.self) { chatComposerFocused = $0 }
     }
@@ -75,17 +73,17 @@ struct ToolsTab: View {
         HStack(spacing: 4) {
             ForEach(Section.allCases) { s in
                 Button {
-                    withAnimation(MirsaMotion.select) { toolsState.section = s }
+                    withAnimation(MirsaMotion.select) { section = s }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: s.icon).font(.system(size: 16, weight: .semibold)).frame(height: 18)
                         Text(s == .device ? MirsaTr.german(tr("Device", "الجهاز")) : s == .wallpapers ? TendiesSection.name : s == .tweaks ? tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak") : s == .store ? ToolsStoreText.tab : L.t("tools.\(s.rawValue)")).font(MirsaFont.tabLabel).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(toolsState.section == s ? .white : MirsaPalette.textTertiary)
+                    .foregroundStyle(section == s ? .white : MirsaPalette.textTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background {
-                        if toolsState.section == s {
+                        if section == s {
                             Capsule().fill(MirsaPalette.accentGradient).opacity(0.9)
                                 .shadow(color: MirsaPalette.accent.opacity(0.45), radius: 8, y: 3)
                                 .matchedGeometryEffect(id: "sel", in: ns)
@@ -95,7 +93,7 @@ struct ToolsTab: View {
                 }
                 .buttonStyle(.mirsaPress)
                 .accessibilityIdentifier("tools-section-" + s.rawValue)
-                .accessibilityAddTraits(toolsState.section == s ? .isSelected : [])
+                .accessibilityAddTraits(section == s ? .isSelected : [])
             }
         }
         .padding(4)

@@ -162,12 +162,6 @@ final class CertificateParity29UITests: XCTestCase {
             let button = app.buttons["main-tab-" + tab]
             XCTAssertTrue(button.exists && button.isHittable)
             button.tap()
-            if tab == "Pairing" {
-                // The Tools tab opens the tools menu; pick the Pairing tool to open the tab.
-                let pairingRow = app.buttons["tools-menu-pairing"]
-                XCTAssertTrue(pairingRow.waitForExistence(timeout: 5))
-                pairingRow.tap()
-            }
             let containers = app.descendants(matching: .any).matching(NSPredicate(
                 format: "elementType IN %@", [XCUIElement.ElementType.scrollView.rawValue,
                     XCUIElement.ElementType.table.rawValue, XCUIElement.ElementType.collectionView.rawValue]))

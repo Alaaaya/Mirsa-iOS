@@ -164,11 +164,9 @@ final class MirsaStyleScreenshotsUITests: XCTestCase {
             XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "personal-hub-root").firstMatch.waitForExistence(timeout: 10), "sixth tab content missing")
             shot(app, lang + "_442_certificate_sixth_tab")
             XCTAssertTrue(app.buttons["main-tab-Mirsa AI"].isHittable)
-            // Revisit the retained Tools subtree: the Tools tab opens the tools
-            // menu, and the Tendies row (checked as current) opens it again.
+            // Revisit the retained Tools subtree without reselecting Tendies.
             app.buttons["main-tab-Pairing"].tap()
             shot(app, lang + "_442_tools_return_transition")
-            XCTAssertTrue(tap(app, ["Tendies"]))
             XCTAssertTrue(app.buttons["wallpaper-flash"].isHittable, "Tools selection was not preserved")
             shot(app, lang + "_442_tools_state_restored")
             app.buttons["main-tab-Mirsa AI"].tap()
@@ -204,8 +202,6 @@ final class MirsaStyleScreenshotsUITests: XCTestCase {
                 ai.tap()
                 XCTAssertTrue(ai.isSelected)
                 tools.tap()
-                // The Tools tab opens the tools menu; the Tendies row reopens it.
-                XCTAssertTrue(tap(app, ["Tendies"]))
                 XCTAssertTrue(flash.waitForExistence(timeout: 5))
                 XCTAssertTrue(flash.isHittable)
             }
