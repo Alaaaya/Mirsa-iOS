@@ -10,7 +10,7 @@ enum RuntimeArabicText {
     static var offline: String { personalText("Arabic dictionary added. Online translation is unavailable.", "انضاف قاموس التعريب. ترجمة النصوص الناقصة عبر الإنترنت مو متاحة.") }
     /// Gemini free-tier exhaustion (429/quota): signing continues, the texts are
     /// queued for review, and the Arabic arrives online after reopening.
-    static var queued: String { personalText("Arabic translation will finish online within a few minutes. Reopen the app in a few minutes to see it.", "الترجمة العربية رح تكمل أونلاين خلال دقايق. أعد فتح التطبيق بعد شوي ورح تلاقيها جاهزة.") }
+    static var queued: String { personalText("Arabic translation will finish online. Reopen the app later to see it.", "الترجمة العربية رح تكمل أونلاين. أعد فتح التطبيق بعدين ورح تلاقيها جاهزة.") }
 }
 
 /// A complete, authenticated refresh for precisely one account capability/app revision.
@@ -28,6 +28,10 @@ struct RuntimeTranslationPackage {
     var queueReceipts: [[String: Any]] = []
     var deferredReasons: [String] = []
     var canonicalDictionary: RuntimeCanonicalDictionary? = nil
+    /// Per-group dictionary failures, stable tokens only (http_503, network,
+    /// timeout, ...). A signed IPA records WHY its dictionary is empty
+    /// instead of failing silently.
+    var dictionaryErrors: [String] = []
 }
 
 protocol RuntimeDictionaryTranslating {
@@ -361,7 +365,7 @@ enum RuntimeArabicPipeline {
             // ever called. Only a missing account/activation, before this
             // point, still stops signing.
             let queuedForReview = !package.queueReceipts.isEmpty &&
-                package.deferredReasons.contains(where: { ["provider_429", "provider_503", "provider_throttled", "kat_review_required"].contains($0) })
+                package.deferredReasons.contains(where: { ["provider_429", "provider_503", "provider_throttled", "kat_review_required", "provider_empty"].contains($0) })
             let pendingReview = online != nil && (table.isEmpty || queuedForReview)
             // Key-based map alongside the text-based table: NSBundle lookups arrive
             // by localization key (opaque keys, SwiftUI catalogs), so the dylib can
@@ -406,6 +410,9 @@ enum RuntimeArabicPipeline {
             if !keys.isEmpty { dictionary["keys"] = keys }
             if let online { dictionary["online"] = online }  // full scoped dictionary stays embedded: first frame is Arabic
             if pendingReview { dictionary["pendingReview"] = true }
+            // Record WHY the dictionary is empty, when it is: the signed IPA
+            // itself carries the diagnosis for the next inspection.
+            if let firstError = package.dictionaryErrors.first { dictionary["dictionaryError"] = firstError }
             let data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
             guard data.count <= 8 * 1_048_576 else { throw RuntimeTranslationError.invalid }
             try data.write(to: config, options: [.atomic, .completeFileProtection])
@@ -477,14 +484,17 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             }
             if !current.isEmpty { groups.append(current) }
             var translations: [String: String] = [:]
-            var receipts: [[String: Any]] = [], reasons: [String] = []
+            var receipts: [[String: Any]] = [], reasons: [String] = [], errors: [String] = []
             stage = .dictionary
             // Signing never stops because of translation: a failed,
-            // mismatched or empty dictionary batch is skipped, and the
-            // texts stay queued server-side (the queue RPC runs before the
-            // provider call), so the dylib fetches them online after
-            // reopen. Only the account/activation stages above still throw:
-            // without a session there is no translation service at all.
+            // mismatched or empty dictionary batch is recorded and the
+            // remaining groups are still attempted, and the texts stay
+            // queued server-side (the queue RPC runs before the provider
+            // call), so the dylib fetches them online after reopen. Only
+            // the account/activation stages above still throw: without a
+            // session there is no translation service at all. A silent
+            // break here used to ship an empty dictionary with no reason
+            // (Reloc signed exactly that: translations {} and no cause).
             for group in groups {
                 try Task.checkCancellation()
                 do {
@@ -503,7 +513,10 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                     }
                 } catch let cancellation as CancellationError {
                     throw cancellation
-                } catch { break }
+                } catch {
+                    errors.append(Self.dictionaryErrorLabel(error))
+                    continue
+                }
             }
             // Scanner requests alone omit strings learned by previous runtime sessions.
             // Fetch the entire canonical app/revision under the newly issued capability
@@ -530,7 +543,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                 canonical = nil
             }
             return RuntimeTranslationPackage(translations: translations, online: online, queueReceipts: receipts,
-                deferredReasons: reasons, canonicalDictionary: canonical)
+                deferredReasons: reasons, canonicalDictionary: canonical, dictionaryErrors: errors)
         } catch { throw RuntimeTranslationStageError.at(error, stage) }
     }
 
@@ -578,6 +591,19 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             claims["bundleId"] as? String == bundle && claims["revision"] as? String == revision &&
             claims["installationId"] as? String == installation && claims["capHash"] as? String == hash
     }
+    /// Stable per-group failure token for the signed package. Status codes
+    /// and error kinds only; never URLs, bodies or credentials.
+    private static func dictionaryErrorLabel(_ error: Error) -> String {
+        guard let e = error as? RuntimeTranslationError else { return "error" }
+        switch e {
+        case .httpStatus(let code): return "http_\(code)"
+        case .network: return "network"
+        case .timeout: return "timeout"
+        case .invalid: return "invalid_response"
+        case .notConfigured: return "not_configured"
+        case .changedOriginal: return "changed_original"
+        }
+    }
     /// A deferred result is successful only when this exact app/revision's complete
     /// public source set has a durable, versioned review receipt. No provider fallback.
     static func acceptedDeferredReceipt(_ response: [String: Any], bundleID: String,
@@ -586,7 +612,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
               response["revision"] as? String == revision,
               response["translations"] is [String: String],
               let reason = response["deferred"] as? String,
-              ["provider_429", "provider_503", "provider_throttled", "kat_review_required"].contains(reason)
+              ["provider_429", "provider_503", "provider_throttled", "kat_review_required", "provider_empty"].contains(reason)
         else { return nil }
         return queueReceipt(response, sources: sources)
     }
@@ -618,7 +644,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
         let formatter = ISO8601DateFormatter()
         var date = formatter.date(from: expiry)
         if date == nil { formatter.formatOptions.insert(.withFractionalSeconds); date = formatter.date(from: expiry) }
-        guard let date, date > now, date.timeIntervalSince(now) <= 86_400 else { return nil }
+        guard let date, date > now, date.timeIntervalSince(now) <= 90 * 86_400 else { return nil }
         return value
     }
 }

@@ -22,9 +22,9 @@ begin
  end loop;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'minute limit'; end if;
  update public.mirsa_runtime_usage set minute=now()-interval '2 minutes';
- update public.mirsa_runtime_caps set chars=32768;
+ update public.mirsa_runtime_caps set chars=262144;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'cap chars'; end if;
- update public.mirsa_runtime_caps set chars=0,requests=256;
+ update public.mirsa_runtime_caps set chars=0,requests=2048;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'cap requests'; end if;
  update public.mirsa_runtime_caps set requests=0;
  update public.mirsa_runtime_usage set requests=100;

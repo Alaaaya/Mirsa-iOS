@@ -349,7 +349,7 @@ static void ConfigureOnline(NSDictionary *config) {
  if(![u.scheme isEqual:@"https"] || !u.host.length || u.user || u.password || u.fragment || u.query)return;
  if(![c[@"bundleId"] isEqual:NSBundle.mainBundle.bundleIdentifier])return;
  NSTimeInterval exp=OnlineExpiry(c[@"expiresAt"]),now=OnlineNow();
- if(exp<=now || exp>now+86400)return;
+ if(exp<=now || exp>now+7776000)return;
  if(!ValidActivation(c,NSBundle.mainBundle.bundleIdentifier,now))return;
  // Revoked25 was also written on transient generic403, so it cannot prove revocation.
  // Only the separate explicit-local marker is authoritative going forward.

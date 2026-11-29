@@ -4,13 +4,24 @@ export class Fault extends Error { constructor(code, status = 400) { super(code)
 export const fail = (code, status) => { throw new Fault(code, status); };
 export const byteLength = s => new TextEncoder().encode(s).length;
 export function safeText(s) {
+  // Digit rule is 7+ CONSECUTIVE digits on purpose: a phone number or long
+  // ID always contains such a run ('2298195' in '+49 (179) 2298195'), while
+  // an ordinary date ('10.10.2026', longest run 4) is normal UI text and
+  // must pass. The old separator-tolerant rule blocked every date.
   return typeof s === 'string' && s.trim().length > 0 && s.length <= 1024 &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s) &&
-    !/(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b|(?:\d[\s().+-]*){7}|(?:bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]|(?:sk-|eyJ)[a-zA-Z0-9_-]{12}|[a-zA-Z0-9_+/=-]{40,}|(?:\/Users\/|\/home\/|file:\/\/))/iu.test(s);
+    !/(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b|[0-9０-９]{7,}|(?:bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]|(?:sk-|eyJ)[a-zA-Z0-9_-]{12}|[a-zA-Z0-9_+/=-]{40,}|(?:\/Users\/|\/home\/|file:\/\/))/iu.test(s);
 }
 export function runtimeSafeText(s) {
+ // Queue screening for runtime (missing-label) strings. Latin UI text is
+ // ordinary here, so the old CJK-only rule is gone (validate() no longer
+ // rejects non-CJK runtime items either): years/dates (2026, 10.10.2026)
+ // and slashes (On/Off, and/or) are normal labels, not secrets. What stays
+ // blocked is the privacy core: mentions, Windows paths, credential words
+ // and the CJK personal-data words. Long digit runs are still caught by
+ // safeText (7+ digits); a 4-digit year alone is not a secret.
  const stripped=typeof s==='string'?s.replace(/%(?:[0-9]+\$)?[-+#0 ']*(?:\*|[0-9]+)?(?:\.(?:\*|[0-9]+))?(?:hh|ll|[hljztL])?[@a-zA-Z%]/g,''):'';
- return safeText(s) && !/(?:@|[/\\]|[0-9０-９]{4,}|token|secret|password|passwd|bearer|api.?key|authorization|cookie|private|密码|密钥|验证码|账户|账号|地址|姓名|电话|邮件|订单|余额|消息|聊天|身份证|信用卡)/iu.test(stripped);
+ return safeText(s) && !/(?:@|[\\]|token|secret|password|passwd|bearer|api.?key|authorization|cookie|private|密码|密钥|验证码|账户|账号|地址|姓名|电话|邮件|订单|余额|消息|聊天|身份证|信用卡)/iu.test(stripped);
 }
 export function validate(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('bad_body');
@@ -30,7 +41,10 @@ export function validate(body) {
     ids.add(item.id);
     if (!safeText(item.text) || item.text.length > 256) fail('unsafe_text');
     if (runtime && !runtimeSafeText(item.text)) fail('unsafe_text');
-    if (runtime && !/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/u.test(item.text)) fail('not_cjk');
+    // No CJK gate: the runtime queue is language-agnostic since 9b708308
+    // (client/dylib) — a Latin label is a valid missing label. The old
+    // server-side not_cjk rejection is what kept Reloc batches out of the
+    // queue even after the client fix was deployed.
     chars += item.text.length;
   }
   if (chars > maxTotal) fail('too_large',413);
@@ -51,9 +65,20 @@ export function filterTranslations(items, map) {
   return result;
 }
 export function providerConfig(env) {
-  const model = env('RUNTIME_LLM_MODEL'), key = env('RUNTIME_LLM_API_KEY'), base = env('RUNTIME_LLM_BASE_URL');
-  const allowed = (env('RUNTIME_STRONG_MODELS') || '').split(',').map(x=>x.trim()).filter(Boolean);
-  const origins = (env('RUNTIME_PROVIDER_ORIGINS') || '').split(',').map(x=>x.trim());
+  // Fallback (2026-11-29): the deployed signing endpoint (staging host) had no
+  // RUNTIME_* vars at all, so every dictionary call 503'd as not_configured and
+  // the client silently signed an empty dictionary. The key may come from the
+  // conventional GEMINI_API_KEY/LLM_API_KEY names (same secret class, same
+  // provider — ar-localize already accepts LLM_API_KEY ?? GEMINI_API_KEY).
+  // Model/origin/base are still exactly pinned below: an absent var falls back
+  // to the one approved route only; a set-but-unapproved (or empty) value
+  // still 503s, so there is no downgrade route. Nullish (??) on purpose:
+  // an explicitly empty value must fail closed, not silently become a default.
+  const model = env('RUNTIME_LLM_MODEL') ?? 'gemini-2.5-flash',
+        key = env('RUNTIME_LLM_API_KEY') ?? env('GEMINI_API_KEY') ?? env('LLM_API_KEY'),
+        base = env('RUNTIME_LLM_BASE_URL') ?? 'https://generativelanguage.googleapis.com/v1beta/openai';
+  const allowed = (env('RUNTIME_STRONG_MODELS') ?? 'gemini-2.5-flash').split(',').map(x=>x.trim()).filter(Boolean);
+  const origins = (env('RUNTIME_PROVIDER_ORIGINS') ?? 'https://generativelanguage.googleapis.com').split(',').map(x=>x.trim());
   let url; try { url = new URL(base); } catch { fail('not_configured',503); }
   if (model !== 'gemini-2.5-flash' || !key || !allowed.includes(model) ||
       url.origin !== 'https://generativelanguage.googleapis.com' ||

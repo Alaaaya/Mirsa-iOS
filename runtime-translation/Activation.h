@@ -29,7 +29,7 @@ static BOOL ValidActivation(NSDictionary *c,NSString *bundle,NSTimeInterval now)
    ![claims[@"capHash"] isEqual:ActivationHash(c[@"token"])] ||
    ![claims[@"exp"] isKindOfClass:NSNumber.class] || ![claims[@"iat"] isKindOfClass:NSNumber.class] ||
    [claims[@"exp"] doubleValue]<=now || [claims[@"iat"] doubleValue]>now+30 ||
-   [claims[@"exp"] doubleValue]-[claims[@"iat"] doubleValue]>86400)return NO;
+   [claims[@"exp"] doubleValue]-[claims[@"iat"] doubleValue]>7776000)return NO;
  NSData *keyData=[NSData dataWithBytes:activation_key length:sizeof(activation_key)];
  SecKeyRef key=SecKeyCreateWithData((__bridge CFDataRef)keyData,(__bridge CFDictionaryRef)@{
    (__bridge id)kSecAttrKeyType:(__bridge id)kSecAttrKeyTypeRSA,

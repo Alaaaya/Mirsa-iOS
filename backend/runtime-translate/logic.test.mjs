@@ -12,7 +12,7 @@ test('consent, unknown fields, invalid actions and request identity',()=>{
  rejects({consent:false},'consent'); rejects({userId:'other'},'bad_fields');
  rejects({action:'foo'},'bad_action'); rejects({bundleId:'x'},'bad_bundle');
  rejects({revision:'../../secret'},'bad_revision'); rejects({revision:'A'.repeat(64)},'bad_revision');
- rejects({items:[]},'bad_items'); rejects({items:[{id:'x',text:'Hello'}]},'not_cjk');
+ rejects({items:[]},'bad_items');
  rejects({items:[{id:'__proto__!',text:'设置'}]},'bad_item');
  rejects({items:[{id:'x',text:'设置'},{id:'x',text:'设置'}]},'bad_item');
 });
@@ -24,6 +24,13 @@ test('bounded sizes and items prevent bulk exfil',()=>{
 test('private data and secrets rejected wholesale, never echoed to model',()=>{
  for(const text of ['设置 a@b.de','设置 https://example.com','设置 www.foo.io','设置 123456789','设置 +49 (179) 2298195','设置 password: foo','设置 密码：foo','设置 sk-abcdefghijklmnopqrstuvwxyz','设置 eyJabcdefghijklmnopqrstuvwxyz','设置 /Users/alaa/private','设置 file:///foo','设置 \u0000','设置 \u202eabc','设置 '+ 'a'.repeat(45)]) {
    assert.equal(safeText(text),false,text); rejects({items:[{id:'s0',text}]},'unsafe_text');
+ }
+});
+test('runtime queue accepts Latin UI labels: no CJK gate, dates/slashes are ordinary text',()=>{
+ const latin = {action:'missing',bundleId:'com.example.app',revision:'a'.repeat(64),consent:true,items:[{id:'s0',text:'Welcome back'},{id:'s1',text:'On/Off'},{id:'s2',text:'10.10.2026'},{id:'s3',text:'Settings %@'}]};
+ assert.equal(validate(latin).items.length,4);
+ for (const text of ['Enter your password','user@example.com','sk-abcdefghijklmnop1234','C:\\Users\\alaa\\secret','api_key: abc']) {
+   assert.throws(()=>validate({...latin,items:[{id:'s0',text}]}),/unsafe_text/,text);
  }
 });
 test('capability scope checks reject cross app/revision expiry revocation and invalid date',()=>{
@@ -47,6 +54,17 @@ test('configuration fail closed with no weak or implicit model, no unapproved ho
  for(const url of ['http://provider.example','https://evil.example','https://user:pass@provider.example','https://provider.example?q=x']) assert.throws(()=>load({RUNTIME_LLM_BASE_URL:url}),/not_configured/);
  assert.throws(()=>load({RUNTIME_LLM_MODEL:'not-approved'}),/not_configured/);
  assert.throws(()=>load({RUNTIME_LLM_API_KEY:''}),/not_configured/);
+});
+test('provider falls back to conventional key name and pinned route when RUNTIME_* vars are absent',()=>{
+ const bare = o => providerConfig(k=>({...o})[k]);
+ const only = bare({GEMINI_API_KEY:'gemini-key'});
+ assert.equal(only.model,'gemini-2.5-flash');
+ assert.equal(only.key,'gemini-key');
+ assert.equal(only.url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+ assert.equal(bare({LLM_API_KEY:'llm-key'}).key,'llm-key');
+ assert.throws(()=>bare({}),/not_configured/);
+ assert.throws(()=>bare({GEMINI_API_KEY:'k',RUNTIME_STRONG_MODELS:'gemini-2.5-pro'}),/not_configured/);
+ assert.throws(()=>bare({GEMINI_API_KEY:'k',RUNTIME_LLM_MODEL:'gemini-2.5-pro',RUNTIME_STRONG_MODELS:'gemini-2.5-pro'}),/not_configured/);
 });
 test('stream reader caps actual bytes even without Content-Length',async()=>{
  assert.equal(await readBounded(new Response('hello').body,5),'hello');

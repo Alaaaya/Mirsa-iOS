@@ -60,7 +60,13 @@ return async (req: Request, peerIP?: string) => {
     // Same error for invalid scope, expired/revoked token and exhausted runtime quota.
     if(reserved !== true) fail(['missing','refresh'].includes(body.action) ? 'capability_denied':'rate_limited',['missing','refresh'].includes(body.action)?403:429);
     if(body.action === 'issue') {
-      const lifetime=Math.max(60,Math.min(86400,Number(env('RUNTIME_CAPABILITY_TTL_SECONDS'))||86400));
+      // Long-lived capability: one hour starves OTA (a token that dies an
+      // hour after signing kills every later refresh and the cached
+      // dictionary with it). Floor 30 days so a misconfigured deployment
+      // can never shrink it back to an hour; cap 90 days. The client caps
+      // (Swift validOnline, dylib ConfigureOnline/ValidActivation) and the
+      // activation verifier accept the same 90-day bound.
+      const lifetime=Math.max(30*86400,Math.min(90*86400,Number(env('RUNTIME_CAPABILITY_TTL_SECONDS'))||30*86400));
       const capability = newToken(), expiresAt = new Date(Date.now()+lifetime*1000).toISOString();
       const activation=await issueActivation(env('RUNTIME_ACTIVATION_PRIVATE_PEM'),{
         sub:userId!,bundleId:body.bundleId,revision:body.revision,installationId:body.installationId,capHash:await digest(capability)
@@ -95,33 +101,71 @@ return async (req: Request, peerIP?: string) => {
         translations:Object.fromEntries(body.items.filter((x:{text:string})=>bySource.has(x.text)).map((x:{id:string,text:string})=>[x.id,bySource.get(x.text)])),
         entries:canonical,queue:{persisted:true,entries:receipt.data},...(deferred?{deferred}:{} )});
     };
+    // Free tier is the first attempt only (20 requests/day on this project),
+    // and a re-signing must not burn it: serve from the store first and call
+    // the provider only for sources with no stored translation. When
+    // everything is already stored, no provider call and no slot are spent.
+    const storedBefore=await db.rpc('mirsa_runtime_refresh',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision});
+    if(storedBefore.error || !Array.isArray(storedBefore.data)) fail('dictionary_store_unavailable',503);
+    const haveStored=new Set(storedBefore.data.filter((x:{source:string,translation:string})=>typeof x.translation==='string'&&x.translation).map((x:{source:string})=>x.source));
+    const pendingItems=body.items.filter((x:{text:string})=>!haveStored.has(x.text));
+    if(!pendingItems.length) return await reply();
     const config = providerConfig(env); // Misconfiguration is NOT a provider-outage success.
     const slot=await db.rpc('mirsa_runtime_provider_slot',{});
     if(slot.error) fail('unavailable',503);
     if(slot.data!==true) return await reply('provider_throttled');
     const providerDeadline = AbortSignal.any([deadline,AbortSignal.timeout(18000)]);
-    // One already-batched request per reserved global slot. No in-request retry burst:
-    // 429/503 persist a bounded exponential cooldown across ALL server workers.
-    const response=await fetch(config.url,{
-      method:'POST',signal:providerDeadline,redirect:'error',
-      headers:{authorization:'Bearer '+config.key,'content-type':'application/json','user-agent':'MirsaRuntimeStaging/1.0'},
-      body:JSON.stringify({model:config.model,max_tokens:4096,reasoning_effort:'none',messages:[
-        {role:'system',content:SYSTEM},
-        {role:'user',content:JSON.stringify(Object.fromEntries(body.items.map((x:{id:string,text:string})=>[x.id,x.text])))}
-      ]})
-    });
-    if(response.status===429 || response.status===503){
+    const providerStart = Date.now();
+    // 503 UNAVAILABLE from Google is transient overload, not quota: retry it
+    // bounded (2 retries, 2s then 4s) inside the 18s provider budget. 429 is
+    // quota exhaustion and is never retried — it defers to the queue instead,
+    // where Muse translates it and it arrives OTA. A failed fetch counts as
+    // a retryable 503 for the same reason. The cross-worker cooldown below
+    // still applies after a final 429/503 so workers do not burst together.
+    let response: Response | null = null;
+    for (let attempt = 0; attempt < 3 && !providerDeadline.aborted; attempt++) {
+      if (attempt > 0) {
+        const delayMs = attempt === 1 ? 2000 : 4000;
+        if (Date.now() - providerStart + delayMs > 16000) break;
+        await new Promise(r => setTimeout(r, delayMs));
+        if (providerDeadline.aborted) break;
+      }
+      try {
+        response = await fetch(config.url,{
+          method:'POST',signal:providerDeadline,redirect:'error',
+          headers:{authorization:'Bearer '+config.key,'content-type':'application/json','user-agent':'MirsaRuntimeStaging/1.0'},
+          body:JSON.stringify({model:config.model,max_tokens:4096,reasoning_effort:'none',messages:[
+            {role:'system',content:SYSTEM},
+            {role:'user',content:JSON.stringify(Object.fromEntries(pendingItems.map((x:{id:string,text:string})=>[x.id,x.text])))}
+          ]})
+        });
+      } catch { response = null; if (providerDeadline.aborted) break; continue; }
+      if (response.status !== 503) break;
+      await response.body?.cancel();
+      response = null;
+    }
+    if(!response){
+      const cooled=await db.rpc('mirsa_runtime_provider_backoff',{});
+      if(cooled.error) fail('unavailable',503);
+      return await reply('provider_503');
+    }
+    if(response.status===429){
       await response.body?.cancel();
       const cooled=await db.rpc('mirsa_runtime_provider_backoff',{});
       if(cooled.error) fail('unavailable',503);
-      return await reply('provider_'+response.status);
+      return await reply('provider_429');
     }
     if(!response.ok){await response.body?.cancel();fail('translation_unavailable',503);}
     const result=JSON.parse(await readBounded(response.body,65536,providerDeadline));
     if (result?.model !== config.model) fail('translation_unavailable',503);
     const map = parseModelMap(result?.choices?.[0]?.message?.content || '');
-    const translations = filterTranslations(body.items,map);
-    if(!Object.keys(translations).length) fail('translation_unavailable',503);
+    const translations = filterTranslations(pendingItems,map);
+    // Zero usable translations is a deferred reply, not a hard 503: the
+    // queue receipts already persisted above stay in the response, so the
+    // client records provider_empty, keeps signing, and the Arabic arrives
+    // online after review/reopen. A 503 here used to make the client drop
+    // the whole batch silently (empty dictionary, no reason).
+    if(!Object.keys(translations).length) return await reply('provider_empty');
     const entries=body.items.filter((x:{id:string})=>Object.hasOwn(translations,x.id)).map((x:{id:string,text:string})=>({source:x.text,translation:translations[x.id]}));
     // Store every distinct Gemini candidate for Kat, including runtime fallback output.
     const stored=await db.rpc('mirsa_runtime_store',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_entries:entries});

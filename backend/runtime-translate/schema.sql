@@ -45,7 +45,7 @@ begin
  if p_action in ('missing','refresh') or (p_action='dictionary' and p_hash is not null) then
    select * into c from public.mirsa_runtime_caps where token_hash=p_hash for update;
    if not found or c.revoked or c.expires_at<=now_at or c.bundle_id<>p_bundle or c.revision<>p_revision or
-      c.requests>=256 or c.chars+p_chars>32768 then return false; end if;
+      c.requests>=2048 or c.chars+p_chars>262144 then return false; end if;
  end if;
  insert into public.mirsa_runtime_usage(user_id,day,minute) values(owner_id,day_at,minute_at) on conflict do nothing;
  select * into u from public.mirsa_runtime_usage where user_id=owner_id and day=day_at for update;

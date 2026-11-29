@@ -24,9 +24,9 @@ export async function verifyActivation(token: string, scope: {bundleId:string,re
  try {
   if(token.length>4096) throw Error();
   const {payload:p}=await jwtVerify(token,await publicKey,{algorithms:['RS256'],issuer:'urn:mirsa:translation25',
-   audience:'mirsa-translated-app',requiredClaims:['sub','iat','exp','jti','bundleId','revision','installationId','capHash'],maxTokenAge:'24h',currentDate:new Date(now)});
+   audience:'mirsa-translated-app',requiredClaims:['sub','iat','exp','jti','bundleId','revision','installationId','capHash'],maxTokenAge:'90d',currentDate:new Date(now)});
   if(p.bundleId!==scope.bundleId || p.revision!==scope.revision || (hash!==null && p.capHash!==hash) ||
-    (user!==null && p.sub!==user) || Number(p.exp)-Number(p.iat)>86400 ||
+    (user!==null && p.sub!==user) || Number(p.exp)-Number(p.iat)>7776000 ||
     typeof p.installationId!=='string' || !/^[a-f0-9-]{36}$/i.test(p.installationId)) throw Error();
   return p;
  } catch {fail('activation_denied',403);}

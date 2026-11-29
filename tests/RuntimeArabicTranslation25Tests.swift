@@ -903,6 +903,39 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
                        originalDependencies + ["@loader_path/Frameworks/MirsaTranslate.dylib"])
         try RuntimeOriginalIPA.verify(fixture.ipa, expected: sha)
     }
+    /// A failed dictionary batch is recorded in the signed config instead of
+    /// vanishing: the next inspection reads dictionaryError straight from
+    /// the IPA (Reloc shipped translations {} with no cause at all).
+    func testDictionaryFailureIsRecordedInSignedConfigInsteadOfSilentlyEmpty() throws {
+        let fixture = try realFixture()
+        let sha = try RuntimeOriginalIPA.pin(fixture.ipa)
+        let scan = try RuntimeTranslationScanner.scan(app: fixture.app)
+        let info = try IPAEditorService.info(in: fixture.app)
+        let bundle = try XCTUnwrap(info["CFBundleIdentifier"] as? String)
+        let online = grant(bundle: bundle, revision: scan.revision)
+        let translator = Translator(.success(RuntimeTranslationPackage(translations: [:], online: online,
+            queueReceipts: [], deferredReasons: [], dictionaryErrors: ["http_503"])))
+        let dylib = try XCTUnwrap(RuntimeArabicPipeline.bundledDylib, "Native app resource RuntimeTranslationAssets/MirsaTranslate.dylib is required")
+        XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: fixture.app, translator: translator, dylib: dylib),
+                       RuntimeArabicText.queued)
+        let config = fixture.app.appendingPathComponent("Frameworks/MirsaTranslations.json")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any])
+        XCTAssertEqual(json["dictionaryError"] as? String, "http_503")
+        XCTAssertEqual(json["pendingReview"] as? Bool, true)
+        try RuntimeOriginalIPA.verify(fixture.ipa, expected: sha)
+    }
+    /// Capabilities now live up to 90 days: a 30-day token (the new server
+    /// floor) is accepted, a 91-day one is still rejected.
+    func testLongLivedOnlineCapabilityIsAccepted() throws {
+        let bundle = "org.mirsa.runtime25.generic", revision = String(repeating: "a", count: 64)
+        let valid = grant(bundle: bundle, revision: revision)
+        var thirtyDays = valid
+        thirtyDays["expiresAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(30 * 86_400))
+        XCTAssertNotNil(RuntimeArabicBackendTranslator.validOnline(thirtyDays, bundleID: bundle, revision: revision))
+        var ninetyOneDays = valid
+        ninetyOneDays["expiresAt"] = ISO8601DateFormatter().string(from: Date().addingTimeInterval(91 * 86_400))
+        XCTAssertNil(RuntimeArabicBackendTranslator.validOnline(ninetyOneDays, bundleID: bundle, revision: revision))
+    }
     func testMuseCanonicalEntryOverridesProviderTranslation() throws {
         let bundle = "org.mirsa.runtime25.generic", revision = String(repeating: "a", count: 64)
         let response: [String: Any] = ["bundleId": bundle, "revision": revision, "entries": [
