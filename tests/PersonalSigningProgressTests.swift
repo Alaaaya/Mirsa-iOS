@@ -48,7 +48,7 @@ final class PersonalSigningProgressTests: XCTestCase {
     func testOverallSigningAndUploadUseMeasuredUnitsWithoutTicking() {
         var state = PersonalSigningOperation.State(id: UUID(), projectID: UUID())
         XCTAssertTrue(state.apply(.signing(completed: 2, total: 4)))
-        XCTAssertEqual(state.overallFraction, 0.375, accuracy: 0.00001)
+        XCTAssertEqual(state.overallFraction, 0.475, accuracy: 0.00001)
         XCTAssertTrue(state.apply(.init(stage: .uploading, fraction: 0.5)))
         XCTAssertEqual(state.overallFraction, 0.85, accuracy: 0.00001)
         XCTAssertFalse(state.apply(.init(stage: .uploading, fraction: .nan)))

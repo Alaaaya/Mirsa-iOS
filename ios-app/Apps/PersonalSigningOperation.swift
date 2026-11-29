@@ -42,11 +42,16 @@ final class PersonalSigningOperation: ObservableObject {
         var fallbackReason: OTAUploadReason?
         /// Overall weighted work completion, not a prediction of elapsed time.
         /// Within a stage use measured units/bytes only. A pending installer never reaches 100%.
+        /// Preparation spans 0→30% (patch #7): it holds the ~60s scan plus
+        /// the dictionary refresh and the Gemini attempt, so the bar used
+        /// to pin at 10% for the whole preparation and only move once
+        /// signing started. Signing keeps 30→65%, packaging 65→75% and
+        /// uploading 75→95% as before.
         var overallFraction: Double {
             let measured = fraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil } ?? 0
             switch stage {
-            case .preparing: return measured * 0.10
-            case .signing: return 0.10 + measured * 0.55
+            case .preparing: return measured * 0.30
+            case .signing: return 0.30 + measured * 0.35
             case .packaging: return 0.65 + measured * 0.10
             case .uploading: return 0.75 + measured * 0.20
             case .serving: return 0.95

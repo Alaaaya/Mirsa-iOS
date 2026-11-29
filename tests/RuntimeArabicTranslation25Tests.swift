@@ -218,10 +218,19 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         let longGroups = RuntimeArabicBackendTranslator.fastAttemptGroups([long] + items)
         XCTAssertEqual(longGroups[0].count, 1, "a lone over-8192-char item gets its own group, never dropped")
         XCTAssertEqual(longGroups[1].count, 128)
-        // Progress math: fraction is translated/found, pending is the rest.
-        let p = RuntimeTranslationProgress(phase: .translating, textsFound: 200, translated: 50, refreshPages: 0)
+        // Progress math (patch #7): fraction is translation-work progress —
+        // scan 0→0.5, refresh 0.5→0.7, Gemini 0.7→1.0, done 1.0 — while
+        // pending is still the untranslated rest.
+        let p = RuntimeTranslationProgress(phase: .translating, textsFound: 200, translated: 50, refreshPages: 0,
+                                           geminiGroupsDone: 2, geminiGroupsTotal: 8)
         XCTAssertEqual(p.pending, 150)
-        XCTAssertEqual(p.fraction, 0.25, accuracy: 0.001)
+        XCTAssertEqual(p.fraction, 0.775, accuracy: 0.001)
+        let scanning = RuntimeTranslationProgress(phase: .scanning, textsFound: 100, translated: 0, refreshPages: 0, scanFraction: 0.5)
+        XCTAssertEqual(scanning.fraction, 0.25, accuracy: 0.001)
+        let refreshing = RuntimeTranslationProgress(phase: .refreshing, textsFound: 200, translated: 100, refreshPages: 2, refreshTotal: 200)
+        XCTAssertEqual(refreshing.fraction, 0.6, accuracy: 0.001)
+        let done = RuntimeTranslationProgress(phase: .done, textsFound: 200, translated: 50, refreshPages: 0)
+        XCTAssertEqual(done.fraction, 1, accuracy: 0.001)
         let empty = RuntimeTranslationProgress(phase: .scanning, textsFound: 0, translated: 0, refreshPages: 0)
         XCTAssertEqual(empty.fraction, 0)
         XCTAssertEqual(empty.pending, 0)

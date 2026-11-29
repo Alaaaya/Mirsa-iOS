@@ -66,15 +66,39 @@ struct RuntimeTranslationProgress: Equatable {
     /// translated is still 0, so fraction would sit at 0 for a minute
     /// without this. Outside .scanning it is ignored.
     var scanFraction: Double = 0
+    /// Gemini groups finished / attempted this signing (0 outside the
+    /// translating phase). The fast attempt is capped (patch #5: at most 8
+    /// groups / 20s), so the group count is the honest translating measure.
+    var geminiGroupsDone: Int = 0
+    var geminiGroupsTotal: Int = 0
+    /// Total dictionary entries the server reports for this bundle/revision
+    /// (0 when it reports none). Refresh progress is scanned/total.
+    var refreshTotal: Int = 0
     /// Why the fast Gemini attempt stopped early, when it did
     /// (provider_429, provider_503, provider_empty, ...). Shown on the
     /// final line so the user knows the rest arrives OTA, and why.
     var deferredReason: String? = nil
-    /// Fraction of the translation step: scan progress while scanning,
-    /// translated / textsFound afterwards.
+    /// Fraction of the translation job itself — work progress, NOT the
+    /// share of texts already translated: scan 0→0.5, refresh 0.5→0.7,
+    /// Gemini 0.7→1.0, done 1.0. The old translated/textsFound value
+    /// pinned the signing bar at 10% for the whole preparation: the scan
+    /// already pushed it to 1, and translated/textsFound stays near 0 for
+    /// a fresh app (the rest arrives OTA), so the bar never moved again
+    /// through refresh or Gemini. Each phase now advances the bar.
     var fraction: Double {
-        if phase == .scanning { return min(1, max(0, scanFraction)) }
-        return textsFound > 0 ? min(1, max(0, Double(translated) / Double(textsFound))) : 0
+        switch phase {
+        case .scanning: return min(1, max(0, scanFraction)) * 0.5
+        case .refreshing:
+            let p: Double
+            if refreshTotal > 0 { p = min(1, Double(translated) / Double(refreshTotal)) }
+            else if refreshPages > 0 { p = min(1, Double(refreshPages) / Double(refreshPages + 1)) }
+            else { p = 0 }
+            return 0.5 + 0.2 * p
+        case .translating:
+            let p = geminiGroupsTotal > 0 ? Double(geminiGroupsDone) / Double(geminiGroupsTotal) : 0
+            return 0.7 + 0.3 * min(1, max(0, p))
+        case .done: return 1
+        }
     }
 }
 
@@ -352,17 +376,20 @@ enum RuntimeArabicPipeline {
     static func applyRequired(app: URL, translator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
                               dylib: URL? = bundledDylib, timeout: TimeInterval = 300,
                               originalRevision: String? = nil, bundleIDOverride: String? = nil,
-                              progress: RuntimeTranslationProgressSink? = nil) throws -> String {
+                              progress: RuntimeTranslationProgressSink? = nil,
+                              scan: RuntimeTranslationScanner.Scan? = nil) throws -> String {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("runtime-ar-" + UUID().uuidString)
         defer { if fm.fileExists(atPath: work.path) { try? fm.removeItem(at: work) } }
         var stage = RuntimeTranslationStage.scan
         do {
-            // Live scan progress: the scan is synchronous and takes ~60s
-            // for a big app, and the bar used to sit at 0 with no log line
-            // until the whole scan finished. Now it moves per binary and
-            // per 1000 found texts (throttled in the scanner).
-            let scan = try RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
+            // Single scan per signing (patch #7): the caller (prepare())
+            // scans once, AFTER every modification (bundle ID, name,
+            // injections, icon), and passes the result in — the dictionary
+            // is built from the final app's texts, never from a
+            // pre-modification fingerprint. A nil scan (diagnostic callers,
+            // tests) scans here, same as before.
+            let scan = try scan ?? RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
                 progress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: found,
                                                             translated: 0, refreshPages: 0, scanFraction: fraction))
             })
@@ -648,9 +675,9 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                 stage = .canonical
                 canonical = try? await Self.refreshCanonicalPages(http: http, endpoint: endpoint, token: capability,
                     activation: activation, bundleID: bundleID, revision: revision, scannedTexts: scannedTexts,
-                    onPage: { pages, translated, _ in
+                    onPage: { pages, translated, total in
                         progress?.report(RuntimeTranslationProgress(phase: .refreshing, textsFound: items.count,
-                                                                    translated: translated, refreshPages: pages))
+                                                                    translated: translated, refreshPages: pages, refreshTotal: total))
                     })
             } else {
                 canonical = nil
@@ -664,8 +691,9 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             if !missing.isEmpty {
                 stage = .dictionary
                 let groups = Self.fastAttemptGroups(missing)
+                let totalGroups = min(groups.count, Self.fastAttemptMaxGroups)
                 let attemptStart = Date()
-                for group in groups.prefix(Self.fastAttemptMaxGroups) {
+                for (groupIndex, group) in groups.prefix(Self.fastAttemptMaxGroups).enumerated() {
                     guard Date().timeIntervalSince(attemptStart) < Self.fastAttemptBudgetSeconds else { break }
                     try Task.checkCancellation()
                     do {
@@ -683,8 +711,12 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                         for item in group {
                             if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
                         }
+                        // Each finished group advances the bar (patch #7):
+                        // the log line shows the new translated count and
+                        // the bar moves 0.7→1.0 across the attempt.
                         progress?.report(RuntimeTranslationProgress(phase: .translating, textsFound: items.count,
-                            translated: storedForScan + translations.count, refreshPages: 0))
+                            translated: storedForScan + translations.count, refreshPages: 0,
+                            geminiGroupsDone: groupIndex + 1, geminiGroupsTotal: totalGroups))
                         // Provider throttled, out of quota or empty: further
                         // groups would only burn time and free quota. Stop
                         // the attempt; the rest is OTA.

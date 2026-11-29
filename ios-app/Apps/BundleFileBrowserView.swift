@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 
 /// Self-contained file browser for an extracted bundle. Embed with:
 /// BundleFileBrowserView(manager: m, onChange: { persist(m.overlay) })
@@ -16,6 +17,8 @@ struct BundleFileBrowserView: View {
     @State private var creating: CreateKind?
     @State private var createName = ""
     @State private var hasClipboard = BundleFileManager.Clipboard.path != nil
+    /// Direct-child counts for folder rows ("12 عنصر"), loaded with the listing.
+    @State private var folderCounts: [String: Int] = [:]
     enum CreateKind { case folder, file }
 
     var body: some View {
@@ -28,7 +31,7 @@ struct BundleFileBrowserView: View {
                     }
                 }
             }
-            Section(directory.isEmpty ? "App bundle" : directory) {
+            Section(directory.isEmpty ? MirsaTr.lit("App bundle") : directory) {
                 ForEach(entries) { e in row(e) }
             }
             if let error { Section { Text(error).foregroundStyle(.red).font(.footnote) } }
@@ -53,7 +56,7 @@ struct BundleFileBrowserView: View {
                 let kind = creating
                 run { if kind == .folder { try manager.stageMakeDirectory(in: directory, name: createName) } else { try manager.stageNewFile(in: directory, name: createName) } }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(MirsaTr.lit("Cancel"), role: .cancel) {}
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             guard case let .success(url) = result else { return }
@@ -62,12 +65,12 @@ struct BundleFileBrowserView: View {
         }
         .alert(MirsaTr.lit("Delete?"), isPresented: Binding(get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } })) {
             Button(MirsaTr.lit("Delete when signing"), role: .destructive) { if let e = confirmDelete { run { try manager.stageDelete(e.path) } } }
-            Button("Cancel", role: .cancel) {}
+            Button(MirsaTr.lit("Cancel"), role: .cancel) {}
         } message: { Text(MirsaTr.lit("The original bundle is not changed. This is only applied to the signing copy.")) }
         .alert(MirsaTr.lit("Rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(MirsaTr.lit("Name"), text: $newName)
             Button(MirsaTr.lit("Rename")) { if let e = renaming { run { try manager.stageRename(e.path, to: newName) } } }
-            Button("Cancel", role: .cancel) {}
+            Button(MirsaTr.lit("Cancel"), role: .cancel) {}
         }
         .onAppear(perform: reload)
     }
@@ -77,13 +80,16 @@ struct BundleFileBrowserView: View {
         Group {
             switch e.kind {
             case .directory:
-                NavigationLink { BundleFileBrowserView(manager: manager, directory: e.path, onChange: onChange) } label: { Label(e.name, systemImage: "folder") }
+                NavigationLink { BundleFileBrowserView(manager: manager, directory: e.path, onChange: onChange) } label: {
+                    rowLabel(e)
+                }
             case .plist, .text:
                 NavigationLink { Group { if e.kind == .plist { StructuredPlistEditor(manager: manager, entry: e, onChange: { onChange(); reload() }) } else { CodeEditorView(manager: manager, entry: e, onChange: { onChange(); reload() }) } } } label: {
-                    Label(e.name, systemImage: e.kind == .plist ? "list.bullet.rectangle" : "doc.text") }
+                    rowLabel(e)
+                }
             case .binary:
                 NavigationLink { BinaryFileToolsView(manager: manager, entry: e, onChange: { onChange(); reload() }) } label: {
-                    Label { VStack(alignment: .leading) { Text(e.name); Text(ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file)).font(.caption).foregroundStyle(.secondary) } } icon: { Image(systemName: "doc") }
+                    rowLabel(e)
                 }
             }
         }
@@ -101,6 +107,29 @@ struct BundleFileBrowserView: View {
                 Button(MirsaTr.lit("Rename")) { newName = e.name; renaming = e }.tint(.blue)
             } else { Button(MirsaTr.lit("Protected")) { error = reason }.tint(.gray) }
         }
+    }
+
+    /// Name on top, size (files) or item count (folders) underneath in
+    /// small type. Names stay exactly as stored; only the icon is new.
+    @ViewBuilder private func rowLabel(_ e: BundleEntry) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).lineLimit(1)
+                if let sub = rowSubtitle(e) {
+                    Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        } icon: {
+            BundleEntryIcon(manager: manager, entry: e)
+        }
+    }
+
+    private func rowSubtitle(_ e: BundleEntry) -> String? {
+        if e.kind == .directory {
+            guard let n = folderCounts[e.path] else { return nil }
+            return MirsaTr.count(n, .item)
+        }
+        return ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file)
     }
     private func paste(_ p: String) {
         let cut = BundleFileManager.Clipboard.isCut
@@ -120,6 +149,98 @@ struct BundleFileBrowserView: View {
     }
     private func reload() {
         do { entries = try manager.list(directory) } catch { self.error = String(describing: error) }
+        var counts: [String: Int] = [:]
+        for e in entries where e.kind == .directory {
+            if let kids = try? manager.list(e.path) { counts[e.path] = kids.count }
+        }
+        folderCounts = counts
+    }
+}
+
+/// Type-coloured row icon (patch #7): images purple, folders blue,
+/// plist/JSON orange, executables and libraries red, text grey, the rest
+/// light blue. Image files show a small preview of the image itself
+/// (downsampled via ImageIO, never a full decode); a purple photo glyph
+/// is the fallback when no preview loads.
+private struct BundleEntryIcon: View {
+    let manager: BundleFileManager
+    let entry: BundleEntry
+    @State private var thumbnail: UIImage?
+    @State private var loadedPath: String?
+
+    private enum IconKind { case image, folder, plist, executable, text, other }
+
+    private var kind: IconKind {
+        if entry.kind == .directory {
+            return entry.name.lowercased().hasSuffix(".framework") ? .executable : .folder
+        }
+        let ext = (entry.name as NSString).pathExtension.lowercased()
+        if ["png", "jpg", "jpeg", "gif", "webp", "heic", "tif", "tiff", "bmp", "ico"].contains(ext) { return .image }
+        if ext == "plist" || ext == "json" || entry.kind == .plist { return .plist }
+        if ["dylib", "a", "o", "so", "bin"].contains(ext) { return .executable }
+        if entry.kind == .binary && ext.isEmpty { return .executable }
+        if entry.kind == .text { return .text }
+        return .other
+    }
+
+    private var color: Color {
+        switch kind {
+        case .image: return .purple
+        case .folder: return .blue
+        case .plist: return .orange
+        case .executable: return .red
+        case .text: return .gray
+        case .other: return Color(red: 0.4, green: 0.7, blue: 1.0)
+        }
+    }
+
+    private var systemImage: String {
+        switch kind {
+        case .image: return "photo"
+        case .folder: return "folder.fill"
+        case .plist: return "curlybraces"
+        case .executable: return "gearshape.fill"
+        case .text: return "doc.text"
+        case .other: return "diamond"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if let thumbnail {
+                Image(uiImage: thumbnail).resizable().scaledToFill()
+            } else {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(color.opacity(0.22))
+                Image(systemName: systemImage).font(.system(size: 20, weight: .semibold)).foregroundStyle(color)
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .task(id: entry.path) {
+            guard kind == .image, loadedPath != entry.path else { return }
+            thumbnail = await Self.loadThumbnail(manager: manager, entry: entry)
+            loadedPath = entry.path
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// ImageIO downsamples to 88px without decoding the full image, and
+    /// the read is capped at 8 MiB, so a huge bundle image cannot spike
+    /// memory. The overlay-aware URL shows a staged replacement image.
+    private static func loadThumbnail(manager: BundleFileManager, entry: BundleEntry) async -> UIImage? {
+        await Task.detached {
+            guard let url = try? manager.fileURL(of: entry.path),
+                  let data = try? BundleFileManager.readLimited(url, 8 * 1024 * 1024),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 88,
+                kCGImageSourceCreateThumbnailWithTransform: true
+            ]
+            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: cg)
+        }.value
     }
 }
 
@@ -136,7 +257,7 @@ struct BundleFileEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            if entry.kind == .plist { Text(format == .binary ? "Binary plist (saved as binary, shown as XML)" : "XML plist").font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+            if entry.kind == .plist { Text(format == .binary ? MirsaTr.lit("Binary plist (saved as binary, shown as XML)") : MirsaTr.lit("XML plist")).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
             TextEditor(text: $text).font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
             if let message { Text(message).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
         }

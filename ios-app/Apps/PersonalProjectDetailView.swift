@@ -722,30 +722,30 @@ struct PersonalProjectDetailView: View {
     }
     private var projectSources: [ProjectBrowserSource] {
         var result: [ProjectBrowserSource] = []
-        func add(_ title: String, _ url: URL) {
+        func add(_ title: String, _ url: URL, kind: ProjectBrowserSource.Kind = .generic) {
             let root = url.deletingLastPathComponent()
             guard FileManager.default.fileExists(atPath: url.path),
                   (try? PersonalProjectFolder.validated(url, in: root)) != nil else { return }
-            result.append(ProjectBrowserSource(title: title, url: url))
+            result.append(ProjectBrowserSource(title: title, url: url, kind: kind))
         }
-        add(MirsaTr.lit("Original IPA"), library.url(app))
-        add(MirsaTr.lit("Project configuration"), library.draftURL(app))
-        add(MirsaTr.lit("Project icon"), library.iconURL(app))
-        add(MirsaTr.lit("Extracted app"), bundleDirs.original)
-        add(MirsaTr.lit("Staged changes"), bundleDirs.staging)
+        add(MirsaTr.lit("Original IPA"), library.url(app), kind: .originalIPA)
+        add(MirsaTr.lit("Project configuration"), library.draftURL(app), kind: .configuration)
+        add(MirsaTr.lit("Project icon"), library.iconURL(app), kind: .icon)
+        add(MirsaTr.lit("Extracted app"), bundleDirs.original, kind: .extractedApp)
+        add(MirsaTr.lit("Staged changes"), bundleDirs.staging, kind: .stagedChanges)
         for id in draft.tweakIDs {
             if let item = tweak(id) {
-                add(item.name, IPATweakLibrary.root.appendingPathComponent(id.uuidString))
+                add(item.name, IPATweakLibrary.root.appendingPathComponent(id.uuidString), kind: .tweak)
             }
         }
         let signedBase = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MirsaSignedExports")
         if let relative = UserDefaults.standard.string(forKey: "mirsa.project.signed." + app.id.uuidString),
            let signed = try? PersonalProjectFolder.validated(signedBase.appendingPathComponent(relative), in: signedBase) {
-            add(MirsaTr.lit("Signed IPA"), signed)
+            add(MirsaTr.lit("Signed IPA"), signed, kind: .signedIPA)
         }
-        if let output { add(MirsaTr.lit("Exported IPA"), output) }
+        if let output { add(MirsaTr.lit("Exported IPA"), output, kind: .exportedIPA) }
         if let state = signing.state, state.projectID == app.id, let file = state.result?.url {
-            add(MirsaTr.lit("Signed IPA"), file)
+            add(MirsaTr.lit("Signed IPA"), file, kind: .signedIPA)
         }
         return result
     }

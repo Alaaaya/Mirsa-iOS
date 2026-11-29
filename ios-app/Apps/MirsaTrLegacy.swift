@@ -48,6 +48,12 @@ extension MirsaTr {
         "Staged (applied at signing)": ("مُجهّز (يُطبَّق عند التوقيع)", "ئامادەکراو (لە کاتی واژۆکردن جێبەجێ دەکرێت)", "Amadekirî (di dema îmzekirinê de tê sepandin)"),
         "Undo": ("تراجع", "پاشگەزبوونەوە", "Vegerîne"),
         "Files": ("الملفات", "فایلەکان", "Pel"),
+        "Folders": ("المجلدات", "بوخچەکان", "Peldank"),
+        "App bundle": ("محتوى التطبيق", "ناوەڕۆکی ئەپ", "Naveroka sepanê"),
+        "Signed": ("موقّع", "واژۆکراو", "Îmzekirî"),
+        "Not signed": ("غير موقّع", "واژۆ نەکراو", "Nehatiye îmzekirin"),
+        "Binary plist (saved as binary, shown as XML)": ("Plist ثنائية (تُحفظ ثنائية وتُعرض كـ XML)", "Plistی باینەری (بە باینەری پاشەکەوت دەکرێت، وەک XML پیشان دەدرێت)", "Plist-a binary (wek binary tê tomarkirin, wek XML tê nîşandan)"),
+        "XML plist": ("Plist بصيغة XML", "Plistی XML", "Plist-a XML"),
         "Delete?": ("حذف؟", "بسڕدرێتەوە؟", "Jê bibe?"),
         "Delete when signing": ("احذف عند التوقيع", "لە کاتی واژۆکردن بسڕەوە", "Di dema îmzekirinê de jê bibe"),
         "The original bundle is not changed. This is only applied to the signing copy.": ("الحزمة الأصلية لا تتغيّر. يُطبَّق هذا على نسخة التوقيع فقط.", "بەندڵی ئەسڵی ناگۆڕێت. ئەمە تەنها بەسەر کۆپییەکەی واژۆکردندا جێبەجێ دەکرێت.", "Bundle-a orîjînal nayê guhertin. Ev tenê li ser kopiya îmzekirinê tê sepandin."),
@@ -202,4 +208,70 @@ extension MirsaTr {
         "Back": ("رجوع", "گەڕانەوە", "Paş"),
         "Use Photo": ("استخدام الصورة", "بەکارهێنانی وێنە", "Wêneyê bi kar bîne"),
     ]
+}
+
+/// Arabic-aware count labels (patch #7): Arabic uses one/dual/few (3-10)/
+/// many (11+) forms; the other languages use simple singular/plural.
+/// Numbers group with commas and Western digits, like the signed-bundles
+/// lines in the signing log.
+enum MirsaCountNoun {
+    case file, item, modification
+}
+
+extension MirsaTr {
+    static func count(_ n: Int, _ noun: MirsaCountNoun) -> String {
+        let grouped = countFormatter.string(from: NSNumber(value: n)) ?? "\(n)"
+        switch AppLanguageStore.shared.current {
+        case .arabic:
+            switch (noun, n) {
+            case (.file, 1): return "ملف واحد"
+            case (.file, 2): return "ملفان"
+            case (.file, 3...10): return "\(grouped) ملفات"
+            case (.file, _): return "\(grouped) ملف"
+            case (.item, 1): return "عنصر واحد"
+            case (.item, 2): return "عنصران"
+            case (.item, 3...10): return "\(grouped) عناصر"
+            case (.item, _): return "\(grouped) عنصر"
+            case (.modification, 1): return "تعديل واحد"
+            case (.modification, 2): return "تعديلان"
+            case (.modification, 3...10): return "\(grouped) تعديلات"
+            case (.modification, _): return "\(grouped) تعديل"
+            }
+        case .english:
+            switch noun {
+            case .file: return n == 1 ? "1 file" : "\(grouped) files"
+            case .item: return n == 1 ? "1 item" : "\(grouped) items"
+            case .modification: return n == 1 ? "1 modification" : "\(grouped) modifications"
+            }
+        case .german:
+            switch noun {
+            case .file: return n == 1 ? "1 Datei" : "\(grouped) Dateien"
+            case .item: return n == 1 ? "1 Element" : "\(grouped) Elemente"
+            case .modification: return n == 1 ? "1 Änderung" : "\(grouped) Änderungen"
+            }
+        case .sorani:
+            switch noun {
+            case .file: return "\(grouped) فایل"
+            case .item: return "\(grouped) بابەت"
+            case .modification: return "\(grouped) گۆڕانکاری"
+            }
+        case .kurmanji:
+            switch noun {
+            case .file: return "\(grouped) pel"
+            case .item: return "\(grouped) babet"
+            case .modification: return "\(grouped) guhertin"
+            }
+        }
+    }
+
+    /// Grouping with commas and Western digits, built per call (a stored
+    /// static is not allowed in an extension; counts render a few times
+    /// per screen, never in a loop).
+    private static var countFormatter: NumberFormatter {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = true
+        return f
+    }
 }

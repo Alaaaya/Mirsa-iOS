@@ -505,18 +505,6 @@ enum PersonalCertificateSigner {
         let app = try IPAEditorService.app(in: root)
         ArabicLocalizationPipeline.lastNotice = nil
         let runtimeAllowed = options.translateToArabic
-        if runtimeAllowed {
-            // Same live scan progress as applyRequired below: the preflight
-            // scan runs first and takes ~60s for a big app; without the
-            // hook the bar sits at 0 with no log line until it finishes.
-            do {
-                _ = try RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
-                    translationProgress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: found,
-                                                                           translated: 0, refreshPages: 0, scanFraction: fraction))
-                })
-            }
-            catch { throw RuntimeArabicPipeline.failure(RuntimeTranslationStageError.at(error, .preflight)) }
-        }
         if options.translateToArabic, let arabicTranslator {
             ArabicLocalizationPipeline.lastNotice = ArabicLocalizationPipeline.applyBlocking(app: app, translator: arabicTranslator)
         }
@@ -589,8 +577,23 @@ enum PersonalCertificateSigner {
             try IPAEditorService.run(options.useLoader ? "inject_loader" : "inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: options.libraries, newFirst: options.newTweaksFirst)
         }
         if runtimeAllowed {
+            // Single scan per signing (patch #7): the scan runs once here,
+            // AFTER every modification above (bundle ID, name, injections,
+            // icon, overlays), and its result is reused by applyRequired
+            // below — the counter climbs once from 0 to the full text count
+            // instead of restarting, and the dictionary is built from the
+            // final app's texts. The scan itself reports live progress
+            // (per binary / per 1000 texts, throttled in the scanner).
+            let scan: RuntimeTranslationScanner.Scan
+            do {
+                scan = try RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
+                    translationProgress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: found,
+                                                                           translated: 0, refreshPages: 0, scanFraction: fraction))
+                })
+            }
+            catch { throw RuntimeArabicPipeline.failure(RuntimeTranslationStageError.at(error, .scan)) }
             ArabicLocalizationPipeline.lastNotice = try RuntimeArabicPipeline.applyRequired(app: app, translator: runtimeTranslator,
-                originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress)
+                originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress, scan: scan)
         }
         guard try PersonalInjectionProof.componentHashes(options) == sourceComponents else { throw PersonalInjectionProof.failure }
         _ = try PersonalInjectionProof.capture(app: app, options: options)
