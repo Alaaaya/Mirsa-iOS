@@ -144,9 +144,26 @@ insert into public.mirsa_runtime_reviews(label_id,kind)
 select l.id,'missing' from public.mirsa_runtime_labels l where l.translation is null on conflict do nothing;
 
 -- Internal helpers are service-only as well. All mutations use the same account lock.
+-- A fragment has no translatable words: symbols, bare codes and format-only
+-- strings. It is kept as-is automatically and never reaches the review
+-- queue. Real short words (OK, Done, Off) have >= 2 letters and are queued.
+-- A formatted value with a unit word ("%d s", "%d hr") is real text, and
+-- CJK text is real text, never a fragment.
+create or replace function public.mirsa_runtime_is_fragment(p_source text)
+returns boolean language plpgsql immutable set search_path='' as $$
+declare letters text;
+begin
+ if p_source ~ '[\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF]' then return false; end if;
+ if p_source ~ '%\S+\s+[A-Za-z]' then return false; end if;
+ letters := regexp_replace(
+  regexp_replace(p_source, '%(\d+\$)?[#0\- +]*(\d+|\*)?(\.(\d+|\*))?[hlL]?[a-zA-Z@]', '', 'g'),
+  '[^A-Za-zÀ-ÖØ-öø-ÿĀ-ɏЀ-ӿ]+', '', 'g');
+ return length(letters) <= 1;
+end $$;
+
 create or replace function public.mirsa_runtime_queue(p_hash text,p_bundle text,p_revision text,p_items jsonb)
 returns integer language plpgsql security definer set search_path='' as $$
-declare c public.mirsa_runtime_caps%rowtype; item jsonb; added integer:=0; n integer; lid uuid; app_count bigint; account_count bigint; app_bytes bigint; review_count bigint;
+declare c public.mirsa_runtime_caps%rowtype; item jsonb; added integer:=0; n integer; lid uuid; app_count bigint; account_count bigint; app_bytes bigint; review_count bigint; v_tr text; v_prov text;
 begin
  select * into c from public.mirsa_runtime_caps where token_hash=p_hash;
  if not found then return 0;end if;
@@ -163,8 +180,24 @@ begin
   select id into lid from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'text';
   if lid is null then
    if app_count>=20000 or account_count>=20000 or app_bytes+octet_length(item->>'text')>4194304 then raise exception 'queue_capacity';end if;
-   insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source) values(c.user_id,p_bundle,p_revision,item->>'text') returning id into lid;
-   added:=added+1; app_count:=app_count+1; account_count:=account_count+1; app_bytes:=app_bytes+octet_length(item->>'text');
+   -- A reviewed translation (kat/muse) for the same app and source is sticky
+   -- across revisions and accounts: it carries over instead of re-queuing.
+   -- Only genuinely new texts reach the review queue.
+   select translation,provenance into v_tr,v_prov from public.mirsa_runtime_labels
+    where bundle_id=p_bundle and source=item->>'text' and provenance in ('kat','muse') and translation is not null
+    order by (user_id=c.user_id) desc, version desc, id desc limit 1;
+   if v_tr is not null then
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',v_tr,v_prov) returning id into lid;
+    app_bytes:=app_bytes+octet_length(item->>'text')+octet_length(v_tr);
+   elsif public.mirsa_runtime_is_fragment(item->>'text') then
+    -- A fragment is kept as-is automatically and never reaches the queue.
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',item->>'text','muse') returning id into lid;
+    app_bytes:=app_bytes+octet_length(item->>'text')*2;
+   else
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source) values(c.user_id,p_bundle,p_revision,item->>'text') returning id into lid;
+    app_bytes:=app_bytes+octet_length(item->>'text');
+   end if;
+   added:=added+1; app_count:=app_count+1; account_count:=account_count+1;
   end if;
   if review_count>=40000 then raise exception 'review_capacity';end if;
   if exists(select 1 from public.mirsa_runtime_labels where id=lid and translation is null) then
@@ -192,11 +225,15 @@ begin
   perform public.mirsa_runtime_queue(p_hash,p_bundle,p_revision,jsonb_build_array(jsonb_build_object('text',item->>'source')));
   select * into l from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'source' for update;
   if (select count(*) from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels x on x.id=r.label_id where x.user_id=c.user_id)>=40000 then raise exception 'review_capacity';end if;
-  insert into public.mirsa_runtime_reviews(label_id,kind,candidate) values(l.id,'review',item->>'translation') on conflict do nothing;
+  -- A reviewed translation (kat/muse) is final for this app and source:
+  -- the provider output is dropped and no new review row is opened.
   -- A review remains pending until Kat, including when instant Gemini has filled the UI.
-  if l.provenance is distinct from 'kat' and l.translation is distinct from item->>'translation' then
-   if (select coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision)+octet_length(item->>'translation')>4194304 then raise exception 'dictionary_capacity';end if;
-   update public.mirsa_runtime_labels set translation=item->>'translation',provenance='gemini',version=version+1 where id=l.id;
+  if l.provenance is distinct from 'kat' and l.provenance is distinct from 'muse' then
+   insert into public.mirsa_runtime_reviews(label_id,kind,candidate) values(l.id,'review',item->>'translation') on conflict do nothing;
+   if l.translation is distinct from item->>'translation' then
+    if (select coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision)+octet_length(item->>'translation')>4194304 then raise exception 'dictionary_capacity';end if;
+    update public.mirsa_runtime_labels set translation=item->>'translation',provenance='gemini',version=version+1 where id=l.id;
+   end if;
   end if;
   n:=n+1;
  end loop;

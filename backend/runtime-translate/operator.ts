@@ -17,7 +17,11 @@ switch(Deno.args[0]) {
   // Labels/candidates are fetched privately, never added to event metadata.
   const id=Deno.args[1];if(id&&!uuid.test(id))throw Error('expected review UUID');
   const filter=id?" and r.id=:'id'::uuid":"";
-  console.log(await query("select coalesce(json_agg(q),'[]'::json) from (select r.id,r.kind,r.candidate,l.user_id,l.bundle_id,l.revision,l.source,l.translation,l.version,l.provenance from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels l on l.id=r.label_id where r.status='pending'"+filter+" order by r.created_at,r.id limit 64) q;",id?{id}:{}));
+  // Visible UI strings first (a real word of >= 2 letters), fragments last:
+  // a fresh signing's visible texts must be translated within the first
+  // minute, and fragments never reach the queue any more, so the queue
+  // stays short enough for that.
+  console.log(await query("select coalesce(json_agg(q),'[]'::json) from (select r.id,r.kind,r.candidate,l.user_id,l.bundle_id,l.revision,l.source,l.translation,l.version,l.provenance from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels l on l.id=r.label_id where r.status='pending'"+filter+" order by (l.source ~ '[A-Za-zÀ-ÖØ-öø-ÿ]{2,}') desc, r.created_at, r.id limit 64) q;",id?{id}:{}));
   break;
  }
  case 'resolve': {
