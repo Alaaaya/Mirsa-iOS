@@ -326,6 +326,13 @@ enum SignedIPAIcon {
     }
 }
 
+/// Five-language labels for the signed-apps folder actions (German comes
+/// from deByEnglish, like PersonalSigningLabels).
+enum SignedFolderLabels {
+    static var install: String { PersonalSigningLabels.text("Install", "تثبيت", "دامەزراندن", "Saz bike") }
+    static var addToApps: String { PersonalSigningLabels.text("Add to Apps", "إضافة للتطبيقات", "زیادکردن بۆ ئەپەکان", "Li sepanên zêde bike") }
+}
+
 struct SignedAppsFolderView: View {
     static var title: String { personalText("Signed apps", "التطبيقات الموقّعة") }
     @Environment(\.dismiss) private var dismiss
@@ -338,6 +345,9 @@ struct SignedAppsFolderView: View {
     @State private var pendingDelete: [SignedAppsCatalog.Item] = []
     @State private var deleteError: String?
     @State private var deleting = false
+    /// Id of the item whose install handoff is running, if any.
+    @State private var installingID: String?
+    @State private var installError: String?
     @State private var sharing: SignedAppsCatalog.Item?
 
     var body: some View {
@@ -408,6 +418,28 @@ struct SignedAppsFolderView: View {
                                     }
                                     Spacer(minLength: 8)
                                     if !selecting {
+                                    if installingID == item.id {
+                                        ProgressView().frame(width: 42, height: 42)
+                                            .accessibilityLabel(SignedFolderLabels.install + " " + item.name)
+                                    } else {
+                                        Button {
+                                            Task { await install(item) }
+                                        } label: {
+                                            MirsaRoundIcon(systemName: "arrow.down.to.line")
+                                        }
+                                        .buttonStyle(.mirsaPress)
+                                        .disabled(installingID != nil)
+                                        .accessibilityLabel(SignedFolderLabels.install + " " + item.name)
+                                        .accessibilityIdentifier("signed-file-install")
+                                        Button {
+                                            Task { await AppsStore.shared.importIPA(from: item.url) }
+                                        } label: {
+                                            MirsaRoundIcon(systemName: "plus.app")
+                                        }
+                                        .buttonStyle(.mirsaPress)
+                                        .accessibilityLabel(SignedFolderLabels.addToApps + " " + item.name)
+                                        .accessibilityIdentifier("signed-file-add-to-apps")
+                                    }
                                     Button {
                                         guard SignedAppsCatalog.available(item.url) else {
                                             error = personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح.")
@@ -493,9 +525,32 @@ struct SignedAppsFolderView: View {
                isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button(personalText("OK", "تمام")) { deleteError = nil }
         } message: { Text(deleteError ?? "") }
+        .alert(personalText("Couldn’t install", "ما قدرت ثبّت"),
+               isPresented: Binding(get: { installError != nil }, set: { if !$0 { installError = nil } })) {
+            Button(personalText("OK", "تمام")) { installError = nil }
+        } message: { Text(installError ?? "") }
         .sheet(item: $sharing) { item in
             // Export the existing retained IPA, never the original unsigned import.
             PersonalSignedShare(url: item.url)
+        }
+    }
+
+    /// Install this already-signed archive without re-signing: the same
+    /// serve + itms-services handoff the signing flow uses. Success hands
+    /// off to the iOS installer (visible on the Home Screen); only a
+    /// failure is reported here.
+    @MainActor private func install(_ item: SignedAppsCatalog.Item) async {
+        guard installingID == nil else { return }
+        guard SignedAppsCatalog.available(item.url) else {
+            installError = personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح.")
+            return
+        }
+        installingID = item.id
+        defer { installingID = nil }
+        do {
+            try await CertificateOTA.installSignedArchive(url: item.url)
+        } catch {
+            installError = error.localizedDescription
         }
     }
 

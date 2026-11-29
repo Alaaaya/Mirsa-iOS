@@ -495,7 +495,8 @@ enum PersonalCertificateSigner {
     /// Extract and apply every non-signing edit. Shared by signed and configuration-only export.
     static func prepare(ipa: URL, stage: URL, options: PersonalProjectOptions, applyBundleID: Bool = true,
                         arabicTranslator: ArabicTranslating? = nil,
-                        runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator()) throws -> (root: URL, app: URL, info: [String: Any]) {
+                        runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
+                        translationProgress: RuntimeTranslationProgressSink? = nil) throws -> (root: URL, app: URL, info: [String: Any]) {
         let fm = FileManager.default
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let sourceComponents = try PersonalInjectionProof.componentHashes(options)
@@ -581,7 +582,7 @@ enum PersonalCertificateSigner {
         }
         if runtimeAllowed {
             ArabicLocalizationPipeline.lastNotice = try RuntimeArabicPipeline.applyRequired(app: app, translator: runtimeTranslator,
-                originalRevision: originalSHA, bundleIDOverride: options.bundleID)
+                originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress)
         }
         guard try PersonalInjectionProof.componentHashes(options) == sourceComponents else { throw PersonalInjectionProof.failure }
         _ = try PersonalInjectionProof.capture(app: app, options: options)
@@ -648,7 +649,20 @@ enum PersonalCertificateSigner {
         try fm.createDirectory(at: stage, withIntermediateDirectories: true,
                                attributes: [.protectionKey: FileProtectionType.complete])
         let hashes = try PersonalInjectionProof.componentHashes(options)
-        let (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false)
+        // Live Arabic translation progress during preparation: the sink
+        // reports scan/refresh/Gemini counts, mapped to preparing-stage
+        // events so the install log shows real numbers (texts found,
+        // translated, still queued) instead of sitting on "Preparing".
+        // The handler reaches the signing operation through the same
+        // progress callback as the signer events (MainActor hop included).
+        let translationSink = RuntimeTranslationProgressSink()
+        translationSink.handler = { update in
+            progress(PersonalSigningEvent(stage: .preparing, fraction: update.fraction,
+                                          completed: UInt64(update.translated), total: UInt64(update.textsFound),
+                                          translation: update))
+        }
+        let (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
+                                            translationProgress: translationSink)
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")

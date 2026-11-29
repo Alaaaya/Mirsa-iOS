@@ -213,7 +213,7 @@ static void RefreshOnlineDictionary(void) { @autoreleasepool {
    if(!obj)break;
    ApplyOnlineEntries(obj[@"entries"]);
    id next=obj[@"nextCursor"];
-   if(![next isKindOfClass:NSString.class] || next.length==0)break;
+   if(![next isKindOfClass:NSString.class] || ((NSString *)next).length==0)break;
    cursor=next;
   }
   // Finite follow-ups also recover a failed foreground refresh without render activity.

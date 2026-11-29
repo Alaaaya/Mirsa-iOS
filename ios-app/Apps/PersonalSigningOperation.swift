@@ -36,6 +36,8 @@ final class PersonalSigningOperation: ObservableObject {
         var fraction: Double?
         var completedUnits: UInt64 = 0
         var totalUnits: UInt64 = 0
+        /// Latest live translation progress during .preparing, if any.
+        var translation: RuntimeTranslationProgress?
         /// Set only when the local route was tried/skipped and upload was used instead.
         var fallbackReason: OTAUploadReason?
         /// Overall weighted work completion, not a prediction of elapsed time.
@@ -43,7 +45,7 @@ final class PersonalSigningOperation: ObservableObject {
         var overallFraction: Double {
             let measured = fraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil } ?? 0
             switch stage {
-            case .preparing: return 0
+            case .preparing: return measured * 0.10
             case .signing: return 0.10 + measured * 0.55
             case .packaging: return 0.65 + measured * 0.10
             case .uploading: return 0.75 + measured * 0.20
@@ -101,8 +103,12 @@ final class PersonalSigningOperation: ObservableObject {
             } else { nextFraction = event.fraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil } }
             let nextCompleted = sameStage ? max(completedUnits, event.completed) : event.completed
             let nextReason = event.fallbackReason ?? fallbackReason
+            // Translation progress lives only during .preparing; leaving the
+            // stage clears it so the progress view never shows stale counts.
+            let nextTranslation: RuntimeTranslationProgress? = event.stage == .preparing ? (event.translation ?? translation) : nil
             guard stage != event.stage || fraction != nextFraction || nextReason != fallbackReason ||
-                    completedUnits != nextCompleted || totalUnits != event.total else { return false }
+                    completedUnits != nextCompleted || totalUnits != event.total ||
+                    translation != nextTranslation else { return false }
             if stage != event.stage {
                 let took = String(format: "%.1fs", Date().timeIntervalSince(stageStartedAt))
                 addLog(Self.source(for: stage), PersonalSigningLabels.stage(stage) + " (" + took + ")")
@@ -111,11 +117,17 @@ final class PersonalSigningOperation: ObservableObject {
             } else if event.stage == .signing, event.total > 0, nextCompleted != completedUnits {
                 addLog("Signer", personalText("Signed bundles", "الحزم الموقّعة") + " \(nextCompleted)/\(event.total)")
             }
+            // Live Arabic translation progress: one log line per count
+            // change (refresh page / Gemini group), so the log shows real
+            // numbers instead of sitting on "Preparing" for minutes.
+            if event.stage == .preparing, let update = event.translation, translation != update {
+                addLog("Translator", PersonalSigningLabels.translationProgress(update))
+            }
             if nextReason != fallbackReason, let nextReason {
                 addLog("Installer", personalText("Local install unavailable, using upload instead. ", "التثبيت المحلي مو متاح، استخدمت الرفع. ") + personalText(nextReason.english, nextReason.arabic), level: "W")
             }
             stage = event.stage; fraction = nextFraction; fallbackReason = nextReason
-            completedUnits = nextCompleted; totalUnits = event.total
+            completedUnits = nextCompleted; totalUnits = event.total; translation = nextTranslation
             return true
         }
     }
@@ -275,6 +287,8 @@ struct PersonalSigningEvent {
     var completed: UInt64 = 0
     var total: UInt64 = 0
     var fallbackReason: OTAUploadReason? = nil
+    /// Live translation progress, only for .preparing events.
+    var translation: RuntimeTranslationProgress? = nil
 }
 /// Shared only for cooperative cancellation checks, never secrets or file paths.
 final class PersonalSigningControl: @unchecked Sendable {
@@ -303,6 +317,9 @@ struct PersonalSigningProgressView: View {
             if state.stage == .signing, state.totalUnits > 0 {
                 Text(personalText("Signed bundles", "الحزم الموقّعة") + " \(state.completedUnits)/\(state.totalUnits)").font(.caption).foregroundStyle(.secondary)
             }
+            if state.stage == .preparing, let t = state.translation, t.textsFound > 0 {
+                Text(PersonalSigningLabels.translationProgress(t)).font(.caption).foregroundStyle(.secondary)
+            }
             if let reason = state.fallbackReason {
                 Text(personalText("Local install unavailable, using upload instead. ", "التثبيت المحلي مو متاح، استخدمت الرفع. ") + personalText(reason.english, reason.arabic))
                     .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
@@ -329,6 +346,22 @@ enum PersonalSigningLabels {
         }
     }
     static var weighted: String { text("Overall stage progress; measured units/bytes when available", "تقدّم المراحل الإجمالي؛ حسب الحزم أو البايتات لما تتوفر", "پێشکەوتنی گشتی قۆناغەکان؛ بە یەکە یان بایت کاتێک بەردەستە", "Pêşveçûna giştî ya qonaxan; bi yekeyan an baytan dema berdest bin") }
+    /// Live translation progress line: phase + translated/total + still
+    /// queued (OTA). Numbers are Western digits, like the signed-bundles line.
+    static func translationProgress(_ p: RuntimeTranslationProgress, language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        let phase: String
+        switch p.phase {
+        case .scanning: phase = text("Scanning texts", "فحص النصوص", "پشکنینی دەقەکان", "Nivîsan kontrol dike", language: language)
+        case .refreshing: phase = text("Fetching dictionary", "جلب القاموس", "وەرگرتنی فەرهەنگ", "Ferheng tê wergirtin", language: language)
+        case .translating: phase = text("Translating with Gemini", "ترجمة بجيميني", "وەرگێڕان بە Gemini", "Bi Gemini tê wergerandin", language: language)
+        case .done: phase = text("Translation ready", "التعريب جاهز", "وەرگێڕان ئامادەیە", "Werger amade ye", language: language)
+        }
+        return phase + " — " + text("\(p.translated)/\(p.textsFound) translated, \(p.pending) queued",
+                                     "\(p.translated)/\(p.textsFound) مترجمة، \(p.pending) بالطابور",
+                                     "\(p.translated)/\(p.textsFound) وەرگێڕدراو، \(p.pending) لە ڕیز",
+                                     "\(p.translated)/\(p.textsFound) hatine wergerandin, \(p.pending) di rêzê de",
+                                     language: language)
+    }
     static func stage(_ stage: PersonalSigningOperation.Stage, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         switch stage {
         case .preparing: return text("Preparing", "تجهيز", "ئامادەکردن", "Amadekirin", language: language)

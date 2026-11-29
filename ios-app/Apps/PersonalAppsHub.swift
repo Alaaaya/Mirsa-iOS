@@ -398,6 +398,8 @@ struct PersonalAppsHub: View {
     @State private var deleting: PersonalLibraryApp?
     @AppStorage("mirsa.personal.projects.sort") private var sort = "newest"
     @State private var drafts: [UUID: PersonalProjectDraft] = [:]
+    /// Newest signed apps, for the mini grid on the signed-apps card.
+    @State private var signedPreview: [SignedAppsCatalog.Item] = []
     @StateObject private var tweaks = IPATweakLibrary.shared
     @ObservedObject private var hiddenStore: HiddenAppsStore
     @State private var showHidden = false
@@ -440,6 +442,48 @@ struct PersonalAppsHub: View {
                   let draft = try? JSONDecoder().decode(PersonalProjectDraft.self, from: data) else { return nil }
             return (app.id, draft)
         })
+    }
+    /// Refresh the signed-apps preview (newest first). A failed read shows
+    /// the empty state instead of a stale grid; the folder itself reports
+    /// the real error when opened.
+    @MainActor
+    private func loadSignedPreview() {
+        Task {
+            signedPreview = (try? await Task.detached { try SignedAppsCatalog.load() }.value) ?? []
+        }
+    }
+    /// Mini grid for the signed-apps card: icons of the 5 newest signed
+    /// apps plus a "+N" tile for the rest; a plain folder icon when empty.
+    @ViewBuilder private var signedAppsMiniGrid: some View {
+        if signedPreview.isEmpty {
+            Image(systemName: "folder")
+                .font(.system(size: MirsaIconSize.m, weight: .semibold))
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
+                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
+        } else {
+            let cells = Array(signedPreview.prefix(5))
+            let rest = signedPreview.count - cells.count
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 4), count: 3), spacing: 4) {
+                ForEach(cells) { item in
+                    if let png = item.iconPNG, let image = UIImage(data: png) {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: 30, height: 30)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    } else {
+                        ZStack {
+                            Image(systemName: "app.badge.checkmark").font(.caption).foregroundStyle(MirsaPalette.accentGradient)
+                        }.frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                }
+                if rest > 0 {
+                    Text("+\(rest)").font(.caption.weight(.bold)).foregroundStyle(MirsaPalette.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+            }.frame(width: 98)
+        }
     }
     private func removeTweak(_ id: UUID, from app: PersonalLibraryApp) {
         do {
@@ -502,11 +546,6 @@ struct PersonalAppsHub: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: MirsaSpacing.l) {
                     MirsaPageHeader(title: personalText("Projects", "المشاريع")) {
-                        Button { showSignedApps = true } label: {
-                            MirsaRoundIcon(systemName: "folder")
-                        }.buttonStyle(.mirsaPress)
-                        .accessibilityLabel(SignedAppsFolderView.title)
-                        .accessibilityIdentifier("projects-signed-folder")
                         Menu {
                             Button { importing = true } label: { Label(personalText("From Files", "من الملفات"), systemImage: "folder") }
                             Button { importingURL = true } label: { Label(personalText("From link", "من رابط"), systemImage: "link") }
@@ -528,18 +567,26 @@ struct PersonalAppsHub: View {
                             MirsaRoundIcon(systemName: "line.3.horizontal.decrease")
                         }
                     }
-                    Button { showCertificates = true } label: {
-                        HStack(spacing: MirsaSpacing.s) {
-                            Image(systemName: "signature")
-                                .font(.system(size: MirsaIconSize.m, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
-                                .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
-                            Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: MirsaIconSize.s, weight: .bold)).foregroundStyle(MirsaPalette.textTertiary)
-                        }.padding(MirsaSpacing.card).appsGlass(cornerRadius: MirsaRadius.l)
-                    }.buttonStyle(.mirsaPress)
+                    HStack(spacing: MirsaSpacing.m) {
+                        Button { showCertificates = true } label: {
+                            VStack(spacing: MirsaSpacing.s) {
+                                Image(systemName: "signature")
+                                    .font(.system(size: MirsaIconSize.m, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
+                                    .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
+                                Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
+                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card).appsGlass(cornerRadius: MirsaRadius.l)
+                        }.buttonStyle(.mirsaPress)
+                        .accessibilityIdentifier("projects-certificates-card")
+                        Button { showSignedApps = true } label: {
+                            VStack(spacing: MirsaSpacing.s) {
+                                signedAppsMiniGrid
+                                Text(SignedAppsFolderView.title).font(MirsaFont.cardTitle)
+                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card).appsGlass(cornerRadius: MirsaRadius.l)
+                        }.buttonStyle(.mirsaPress)
+                        .accessibilityIdentifier("projects-signed-apps-card")
+                    }
                     .mirsaAppear()
                     if busy { ProgressView() }
                     if library.apps.isEmpty {
@@ -571,8 +618,9 @@ struct PersonalAppsHub: View {
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
-        .task { reloadDrafts() }
-        .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { _ in reloadDrafts() }
+        .task { reloadDrafts(); loadSignedPreview() }
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { _ in reloadDrafts(); loadSignedPreview() }
+        .onChange(of: showSignedApps) { open in if !open { loadSignedPreview() } }
         .onChange(of: library.apps) { _ in
             reloadDrafts()
             if library.loadError == nil { hiddenStore.prune(.personal, existing: Set(library.apps.map { $0.id.uuidString })) }

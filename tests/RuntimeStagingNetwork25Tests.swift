@@ -46,26 +46,37 @@ final class RuntimeStagingNetwork25Tests: XCTestCase {
             ArabicIPALocalizer.Item(id: "d", text: "Save changes")
         ]
         let revision = String(repeating: "ab", count: 32)
-        // Signing-time dictionary() is stored-only (patch #4, revised):
-        // it returns fast with the translations already stored for this
-        // bundle/revision and never posts groups to the queue. A fresh
-        // probe bundle has no stored translations, so the package is
-        // empty — signing completes immediately and the texts reach the
-        // queue after installation through the dylib missing path below.
+        // Signing-time dictionary() tries the fast Gemini attempt first
+        // (patch #5): up to 8 groups / 20s for the still-untranslated
+        // visible texts, then stored-only. A fresh probe bundle has no
+        // stored translations, so the package either carries fresh Gemini
+        // Arabic (Gemini available) or is empty with a deferred reason
+        // (quota/throttled) — signing never stops either way, and the
+        // texts complete OTA after install. The attempt is bounded: the
+        // call must return well inside the signing window.
+        let started = Date()
         let package = try await translator.dictionary(bundleID: "com.example.stagingprobe", revision: revision, items: items)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 90, "fast Gemini attempt must stay bounded")
         let arabic = { (s: String) in s.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } }
-        XCTAssertTrue(package.translations.isEmpty, "fresh probe bundle must have no stored translations")
-        XCTAssertTrue(package.queueReceipts.isEmpty, "signing must not post groups to the queue")
-        XCTAssertTrue(package.deferredReasons.isEmpty)
-        XCTAssertTrue(package.dictionaryErrors.isEmpty)
-        for (source, translated) in package.translations {
-            XCTAssertTrue(arabic(translated), "not Arabic: \(source)")
-            for spec in ["%d", "%@"] where source.contains(spec) { XCTAssertTrue(translated.contains(spec), "specifier lost in \(source)") }
+        if package.translations.isEmpty {
+            XCTAssertFalse(package.deferredReasons.isEmpty && package.dictionaryErrors.isEmpty,
+                           "empty fast attempt must name its reason")
+        } else {
+            for (source, translated) in package.translations {
+                XCTAssertTrue(arabic(translated), "not Arabic: \(source)")
+                for spec in ["%d", "%@"] where source.contains(spec) { XCTAssertTrue(translated.contains(spec), "specifier lost in \(source)") }
+            }
         }
-        // Unknown ids fail open: a stored-only lookup returns no entries.
+        // Queue receipts, when the attempt posted groups, must be durable.
+        for entry in package.queueReceipts {
+            XCTAssertNotNil(UUID(uuidString: entry["labelId"] as? String ?? ""), "receipt without a label id")
+            XCTAssertTrue((entry["version"] as? Int ?? 0) > 0, "receipt without a version")
+        }
+        // Unknown ids fail open: the call returns (with a fast attempt or
+        // empty), never throws, and any translation it returns is Arabic.
         let missing = try await translator.dictionary(bundleID: "com.example.stagingprobe", revision: revision,
             items: [ArabicIPALocalizer.Item(id: "zz", text: "Zzqx unlikelyword")])
-        XCTAssertTrue(missing.translations.isEmpty)
+        for (_, translated) in missing.translations { XCTAssertTrue(arabic(translated)) }
         // The issued runtime capability must exist and drive a real 'missing' request exactly as the injected dylib does.
         let online = try XCTUnwrap(package.online, "staging issued no runtime capability")
         XCTAssertNotNil(RuntimeArabicBackendTranslator.validOnline(online, bundleID: "com.example.stagingprobe", revision: revision))

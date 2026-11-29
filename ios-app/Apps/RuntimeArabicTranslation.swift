@@ -36,6 +36,42 @@ struct RuntimeTranslationPackage {
 
 protocol RuntimeDictionaryTranslating {
     func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item]) async throws -> RuntimeTranslationPackage
+    /// Progress-reporting variant. The backend translator overrides it with
+    /// live scan/refresh/Gemini progress; translators that do not report
+    /// progress keep the plain call through the default below.
+    func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item],
+                    progress: RuntimeTranslationProgressSink?) async throws -> RuntimeTranslationPackage
+}
+
+extension RuntimeDictionaryTranslating {
+    func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item],
+                    progress: RuntimeTranslationProgressSink?) async throws -> RuntimeTranslationPackage {
+        try await dictionary(bundleID: bundleID, revision: revision, items: items)
+    }
+}
+
+/// Live signing-time translation progress, shown in Arabic by the signing
+/// log. `translated` counts embedded translations so far (stored canonical
+/// + fast Gemini attempt); `pending` is the rest, still English on first
+/// launch until it arrives OTA after install.
+struct RuntimeTranslationProgress: Equatable {
+    enum Phase: String { case scanning, refreshing, translating, done }
+    var phase: Phase
+    var textsFound: Int
+    var translated: Int
+    var pending: Int { max(0, textsFound - translated) }
+    /// Refresh pages fetched so far (0 outside the refresh phase).
+    var refreshPages: Int
+    /// Fraction of the translation step (translated / textsFound).
+    var fraction: Double { textsFound > 0 ? min(1, max(0, Double(translated) / Double(textsFound))) : 0 }
+}
+
+/// Thread-safe progress sink: the translator runs inside a detached task
+/// while signing, so the handler is reached through this box, never a
+/// closure captured across the task boundary.
+final class RuntimeTranslationProgressSink: @unchecked Sendable {
+    var handler: ((RuntimeTranslationProgress) -> Void)?
+    func report(_ progress: RuntimeTranslationProgress) { handler?(progress) }
 }
 
 enum RuntimeTranslationError: Error { case notConfigured, network, invalid, timeout, changedOriginal, httpStatus(Int) }
@@ -157,10 +193,12 @@ enum RuntimeArabicPipeline {
 
     static func applyBlocking(app: URL, translator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
                               dylib: URL? = bundledDylib, timeout: TimeInterval = 300,
-                              originalRevision: String? = nil, bundleIDOverride: String? = nil) -> String? {
+                              originalRevision: String? = nil, bundleIDOverride: String? = nil,
+                              progress: RuntimeTranslationProgressSink? = nil) -> String? {
         do {
             return try applyRequired(app: app, translator: translator, dylib: dylib, timeout: timeout,
-                                     originalRevision: originalRevision, bundleIDOverride: bundleIDOverride)
+                                     originalRevision: originalRevision, bundleIDOverride: bundleIDOverride,
+                                     progress: progress)
         } catch { return error.localizedDescription }
     }
 
@@ -301,13 +339,16 @@ enum RuntimeArabicPipeline {
 
     static func applyRequired(app: URL, translator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
                               dylib: URL? = bundledDylib, timeout: TimeInterval = 300,
-                              originalRevision: String? = nil, bundleIDOverride: String? = nil) throws -> String {
+                              originalRevision: String? = nil, bundleIDOverride: String? = nil,
+                              progress: RuntimeTranslationProgressSink? = nil) throws -> String {
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent("runtime-ar-" + UUID().uuidString)
         defer { if fm.fileExists(atPath: work.path) { try? fm.removeItem(at: work) } }
         var stage = RuntimeTranslationStage.scan
         do {
             let scan = try RuntimeTranslationScanner.scan(app: app)
+            progress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: scan.items.count,
+                                                        translated: 0, refreshPages: 0))
             stage = .metadata
             let revision = originalRevision ?? scan.revision
             guard revision.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw RuntimeTranslationError.invalid }
@@ -320,7 +361,7 @@ enum RuntimeArabicPipeline {
             // Empty initial dictionary is allowed only with a valid online capability.
             let box = Box(), semaphore = DispatchSemaphore(value: 0)
             let task = Task.detached {
-                do { box.set(.success(try await translator.dictionary(bundleID: bundleID, revision: revision, items: scan.items))) }
+                do { box.set(.success(try await translator.dictionary(bundleID: bundleID, revision: revision, items: scan.items, progress: progress))) }
                 catch { box.set(.failure(error)) }
                 semaphore.signal()
             }
@@ -352,16 +393,19 @@ enum RuntimeArabicPipeline {
                 }
             }
             // Signing never stops because of translation (standing rule).
-            // At-signing Gemini translation is gone (patch #4, revised):
-            // signing embeds only the stored canonical translations, and
-            // the rest completes after installation from inside the signed
-            // app (the dylib's missing path reports every untranslated
-            // text it renders; the server queues it and the watcher loop
-            // translates it, so the Arabic arrives OTA on the next
-            // refresh). The user sees the queued notice whenever any
+            // At-signing Gemini is a bounded fast attempt (patch #5): the
+            // translator first fetches stored translations, then tries
+            // Gemini for the still-untranslated visible texts (at most 8
+            // groups / 20s, stopping on the first deferred or failed
+            // group). Anything left completes after installation from
+            // inside the signed app (the dylib's missing path reports every
+            // untranslated text it renders; the server queues it and the
+            // watcher loop translates it, so the Arabic arrives OTA on the
+            // next refresh). The user sees the queued notice whenever any
             // scanned text has no embedded translation yet — that is the
-            // normal case for a first signing, not a failure. Only a
-            // missing account/activation, before this point, stops signing.
+            // normal case for a first signing when Gemini is unavailable,
+            // not a failure. Only a missing account/activation, before this
+            // point, stops signing.
             let pendingReview = online != nil && scan.items.contains { table[$0.text] == nil }
             // Key-based map alongside the text-based table: NSBundle lookups arrive
             // by localization key (opaque keys, SwiftUI catalogs), so the dylib can
@@ -470,6 +514,42 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
     }
     var http: RuntimeTranslationHTTP = RuntimeTranslationHTTP()
     func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item]) async throws -> RuntimeTranslationPackage {
+        try await dictionary(bundleID: bundleID, revision: revision, items: items, progress: nil)
+    }
+
+    /// Fast at-signing Gemini attempt budget (patch #5): at most 8 groups
+    /// (<=128 items / <=8192 chars each, <=1024 texts) and 20 seconds
+    /// wall-clock. The attempt stops on the first deferred or failed group;
+    /// the rest completes OTA after install through the dylib missing path.
+    static let fastAttemptMaxGroups = 8
+    static let fastAttemptBudgetSeconds: TimeInterval = 20
+    static func fastAttemptGroups(_ items: [ArabicIPALocalizer.Item]) -> [[ArabicIPALocalizer.Item]] {
+        var groups: [[ArabicIPALocalizer.Item]] = [], current: [ArabicIPALocalizer.Item] = [], chars = 0
+        for item in items {
+            // Never flush an empty group: a lone over-8192-char item starts
+            // its own group instead of emitting an empty one first.
+            if !current.isEmpty && (current.count == 128 || chars + item.text.utf16.count > 8192) { groups.append(current); current = []; chars = 0 }
+            current.append(item); chars += item.text.utf16.count
+        }
+        if !current.isEmpty { groups.append(current) }
+        return groups
+    }
+    /// Stable per-group failure token for the signed package. Status codes
+    /// and error kinds only; never URLs, bodies or credentials.
+    private static func dictionaryErrorLabel(_ error: Error) -> String {
+        guard let e = error as? RuntimeTranslationError else { return "error" }
+        switch e {
+        case .httpStatus(let code): return "http_\(code)"
+        case .network: return "network"
+        case .timeout: return "timeout"
+        case .invalid: return "invalid_response"
+        case .notConfigured: return "not_configured"
+        case .changedOriginal: return "changed_original"
+        }
+    }
+
+    func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item],
+                    progress: RuntimeTranslationProgressSink?) async throws -> RuntimeTranslationPackage {
         var stage = RuntimeTranslationStage.endpoint
         do {
             guard let endpoint, endpoint.scheme == "https", endpoint.host != nil, endpoint.user == nil,
@@ -503,11 +583,11 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                   let activation = online["activation"],
                   activationScope(activation, account: account, bundle: bundleID, revision: revision, installation: installation,
                                   capability: online["token"] ?? "") else { throw RuntimeTranslationError.invalid }
-            // Stored translations only (patch #4, revised): signing NEVER
+            // Stored translations first (patch #4, revised): signing NEVER
             // waits for queue submission. The dictionary request returns
             // fast with the translations already stored for this
             // bundle/revision (paged canonical refresh below); signing
-            // then completes without sending any group to the queue.
+            // then completes without sending every group to the queue.
             // NusaNX proved the old design fatal: ~400 groups x 0.6-0.9s
             // ate the 300s signing window, and iOS killed the signing
             // task when it went to the background mid-submission.
@@ -520,14 +600,19 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             // next refresh. A text that fails to report stays pending
             // (up to 4 attempts with backoff) and is re-reported on every
             // render until it is translated, so no group is ever lost.
-            // Trade-off, stated plainly: at-signing Gemini translation is
-            // gone. A new app's first launch shows English for texts with
-            // no stored translation until the missing path + watcher loop
-            // deliver the Arabic OTA (typically within one watcher cycle
-            // after first render); the queued notice tells the user more
-            // Arabic is on its way.
+            // Fast Gemini attempt (patch #5): the stored-only refresh
+            // alone leaves a first launch English for every text with no
+            // stored translation. Try Gemini first for the visible texts,
+            // but bounded (see fastAttemptMaxGroups /
+            // fastAttemptBudgetSeconds above) and never blocking signing:
+            // any failure, timeout or quota refusal falls back to
+            // stored-only and the rest arrives OTA. A first launch is
+            // Arabic for the visible texts whenever Gemini is available.
             stage = .refresh
             try Task.checkCancellation()
+            let scannedTexts = Set(items.map { $0.text })
+            progress?.report(RuntimeTranslationProgress(phase: .refreshing, textsFound: items.count,
+                                                        translated: 0, refreshPages: 0))
             let canonical: RuntimeCanonicalDictionary?
             if let capability = online["token"] {
                 // Paginated canonical refresh: the server returns one page
@@ -543,12 +628,63 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                 // arrives after reopen through the missing path.
                 stage = .canonical
                 canonical = try? await Self.refreshCanonicalPages(http: http, endpoint: endpoint, token: capability,
-                    activation: activation, bundleID: bundleID, revision: revision)
+                    activation: activation, bundleID: bundleID, revision: revision, scannedTexts: scannedTexts,
+                    onPage: { pages, translated, _ in
+                        progress?.report(RuntimeTranslationProgress(phase: .refreshing, textsFound: items.count,
+                                                                    translated: translated, refreshPages: pages))
+                    })
             } else {
                 canonical = nil
             }
-            return RuntimeTranslationPackage(translations: [:], online: online, queueReceipts: [],
-                deferredReasons: [], canonicalDictionary: canonical, dictionaryErrors: [])
+            let stored = canonical?.translations ?? [:]
+            let storedForScan = stored.keys.filter { scannedTexts.contains($0) }.count
+            var translations: [String: String] = [:]
+            var receipts: [[String: Any]] = [], reasons: [String] = [], errors: [String] = []
+            let missing = items.filter { RuntimeTranslationScanner.safeText($0.text) &&
+                !RuntimeTranslationScanner.isCodeLike($0.text) && stored[$0.text] == nil }
+            if !missing.isEmpty {
+                stage = .dictionary
+                let groups = Self.fastAttemptGroups(missing)
+                let attemptStart = Date()
+                for group in groups.prefix(Self.fastAttemptMaxGroups) {
+                    guard Date().timeIntervalSince(attemptStart) < Self.fastAttemptBudgetSeconds else { break }
+                    try Task.checkCancellation()
+                    do {
+                        let response = try await http.post(endpoint, token: token, activation: activation, object: [
+                            "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
+                            "items": group.map { ["id": $0.id, "text": $0.text] }
+                        ])
+                        guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
+                              let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
+                        if let deferred = response["deferred"] as? String {
+                            if let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
+                                revision: revision, sources: group.map(\.text)) { receipts += verified; reasons.append(deferred) }
+                            else { reasons.append(deferred) }
+                        } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
+                        for item in group {
+                            if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
+                        }
+                        progress?.report(RuntimeTranslationProgress(phase: .translating, textsFound: items.count,
+                            translated: storedForScan + translations.count, refreshPages: 0))
+                        // Provider throttled, out of quota or empty: further
+                        // groups would only burn time and free quota. Stop
+                        // the attempt; the rest is OTA.
+                        if response["deferred"] as? String != nil { break }
+                    } catch let cancellation as CancellationError { throw cancellation }
+                    catch {
+                        // Fail-fast: a dead endpoint must not eat the
+                        // signing window. The texts stay queued server-side
+                        // (the queue RPC runs before the provider call) and
+                        // arrive OTA after install.
+                        errors.append(Self.dictionaryErrorLabel(error))
+                        break
+                    }
+                }
+            }
+            progress?.report(RuntimeTranslationProgress(phase: .done, textsFound: items.count,
+                translated: storedForScan + translations.count, refreshPages: 0))
+            return RuntimeTranslationPackage(translations: translations, online: online, queueReceipts: receipts,
+                deferredReasons: reasons, canonicalDictionary: canonical, dictionaryErrors: errors)
         } catch { throw RuntimeTranslationStageError.at(error, stage) }
     }
 
@@ -590,17 +726,25 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
     /// canonicalDictionary; a failed page aborts the whole refresh (the
     /// caller treats it as no canonical dictionary, never a partial one).
     /// The 1000-page guard is loop safety only (1000 x 5000 = 5M entries).
+    /// onPage reports (pages fetched, stored translations for the scanned
+    /// texts so far, server total) after every page, for live progress.
     static func refreshCanonicalPages(http: RuntimeTranslationHTTP, endpoint: URL, token: String,
                                       activation: String, bundleID: String, revision: String,
-                                      configuration: URLSessionConfiguration = .ephemeral) async throws -> RuntimeCanonicalDictionary {
+                                      configuration: URLSessionConfiguration = .ephemeral,
+                                      scannedTexts: Set<String> = [],
+                                      onPage: ((Int, Int, Int) -> Void)? = nil) async throws -> RuntimeCanonicalDictionary {
         var table: [String: String] = [:]
         var cursor: String? = nil
+        var pages = 0
         for _ in 0..<1000 {
             var object: [String: Any] = ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision, "limit": 5000]
             if let cursor { object["cursor"] = cursor }
             let response = try await http.post(endpoint, token: token, activation: activation, object: object, configuration: configuration)
             let page = try Self.canonicalDictionary(response, bundleID: bundleID, revision: revision)
             for (source, value) in page.translations { table[source] = value }
+            pages += 1
+            let scanned = scannedTexts.isEmpty ? table.count : table.keys.filter { scannedTexts.contains($0) }.count
+            onPage?(pages, scanned, response["total"] as? Int ?? 0)
             guard let next = response["nextCursor"] as? String, !next.isEmpty else {
                 return RuntimeCanonicalDictionary(bundleID: bundleID, revision: revision, translations: table)
             }

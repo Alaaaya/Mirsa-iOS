@@ -110,32 +110,13 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         switch OTARouteSelector.select(fileReadable: fm.isReadableFile(atPath: kept.path) && size > 0) {
         case .upload(let reason): fallback = reason
         case .local:
-            if let server = try? LocalOTAServer(file: kept) {
-                var bg = UIBackgroundTaskIdentifier.invalid
-                bg = UIApplication.shared.beginBackgroundTask(withName: "Mirsa local OTA") { server.stop() }
-                let bgBox = OTABackgroundBox(bg)
-                server.onStop = { bgBox.end() }
-                var handedOff = false
-                defer { if !handedOff { server.stop(); if OTARouteLog.active === server { OTARouteLog.active = nil } } }
-                if let port = try? await server.start() {
-                    if let base = localManifestEndpoint, let manifest = LocalOTAManifest.url(base: base, port: port, token: server.token, bundleID: bundleID, version: version, title: title, bytes: size),
-                       let target = try? OTAInstallLink.make(manifestURL: manifest),
-                       await LocalOTAManifest.preflight(manifest, port: port) {
-                        OTARouteLog.active?.stop(); OTARouteLog.active = server
-                        signingProgress?(PersonalSigningEvent(stage: .serving))
-                        try control.checkpoint()
-                        _ = await UIApplication.shared.open(target)  // success here does NOT prove download
-                        let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop() }
-                        try control.checkpoint()
-                        if got {
-                            handedOff = true
-                            signingProgress?(PersonalSigningEvent(stage: .handedOff))
-                            return signed.verification
-                        }
-                        server.stop(); OTARouteLog.active = nil; fallback = .noInstallerRequest
-                    } else { server.stop(); fallback = .manifestUnreachable }
-                } else { server.stop(); fallback = .serverStartFailed }
-            } else { fallback = .fileUnavailable }
+            if let reason = try await tryLocalHandoff(file: kept, bundleID: bundleID, version: version, title: title, size: size,
+                                                       control: control, onServing: { signingProgress?(PersonalSigningEvent(stage: .serving)) }) {
+                fallback = reason
+            } else {
+                signingProgress?(PersonalSigningEvent(stage: .handedOff))
+                return signed.verification
+            }
         }
         OTARouteLog.last = fallback
         if let fallback { signingProgress?(PersonalSigningEvent(stage: .uploading, fallbackReason: fallback)) }
@@ -185,6 +166,81 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 extension CertificateOTA {
+    /// Local serve + itms-services handoff for an already-signed archive.
+    /// Returns nil when iOS actually requested the IPA; otherwise the reason
+    /// the local route failed, so the caller can fall back to upload.
+    /// Never re-signs: the archive is served byte-for-byte. Only a
+    /// cancellation checkpoint throws.
+    static func tryLocalHandoff(file: URL, bundleID: String, version: String, title: String, size: Int64,
+                                control: PersonalSigningControl? = nil,
+                                onServing: (() -> Void)? = nil) async throws -> OTAUploadReason? {
+        guard let server = try? LocalOTAServer(file: file) else { return .fileUnavailable }
+        var bg = UIBackgroundTaskIdentifier.invalid
+        bg = UIApplication.shared.beginBackgroundTask(withName: "Mirsa local OTA") { server.stop() }
+        let bgBox = OTABackgroundBox(bg)
+        server.onStop = { bgBox.end() }
+        var handedOff = false
+        defer { if !handedOff { server.stop(); if OTARouteLog.active === server { OTARouteLog.active = nil } } }
+        guard let port = try? await server.start() else { server.stop(); return .serverStartFailed }
+        guard let base = localManifestEndpoint,
+              let manifest = LocalOTAManifest.url(base: base, port: port, token: server.token,
+                  bundleID: bundleID, version: version, title: title, bytes: size),
+              let target = try? OTAInstallLink.make(manifestURL: manifest),
+              await LocalOTAManifest.preflight(manifest, port: port) else { server.stop(); return .manifestUnreachable }
+        OTARouteLog.active?.stop(); OTARouteLog.active = server
+        onServing?()
+        try control?.checkpoint()
+        _ = await UIApplication.shared.open(target)  // success here does NOT prove download
+        let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop() }
+        try control?.checkpoint()
+        guard got else { server.stop(); OTARouteLog.active = nil; return .noInstallerRequest }
+        handedOff = true
+        return nil
+    }
+
+    /// Install an already-signed archive from the signed-apps folder, without
+    /// re-signing: the same serve + itms-services handoff the signing flow
+    /// uses, with the same upload fallback when local serving is unavailable.
+    /// Success means iOS requested the IPA, not that installation finished.
+    static func installSignedArchive(url: URL) async throws {
+        let fm = FileManager.default
+        guard url.isFileURL, url.pathExtension.lowercased() == "ipa",
+              fm.isReadableFile(atPath: url.path) else {
+            throw SideloadError.message(personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح."))
+        }
+        let identity: EncryptedLocalInstall.Identity
+        do { identity = try EncryptedLocalInstall.identity(in: url) }
+        catch { throw SideloadError.message(personalText("Signed app metadata is invalid.", "معلومات التطبيق الموقّع غير صالحة.")) }
+        let size = ((try? fm.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value ?? 0
+        guard size > 0 else {
+            throw SideloadError.message(personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح."))
+        }
+        switch OTARouteSelector.select(fileReadable: true) {
+        case .local:
+            if try await tryLocalHandoff(file: url, bundleID: identity.bundleID, version: identity.version,
+                                         title: identity.title, size: size) == nil { return }
+        case .upload: break
+        }
+        // Upload fallback, same as the signing flow.
+        let plan = try OTAChunkPlan(total: size)
+        let auth = DiscoveryAuthClient(projectURL: URL(string: WebBackendConfig.defaultProject)!,
+            publishableKey: WebBackendConfig.defaultPublishableKey, store: KeychainSessionStore(), http: SafeMetadataHTTP())
+        let token = try await auth.token(forceRefresh: false)
+        let manifestURL: URL
+        do {
+            manifestURL = try await oracleUpload(file: url, plan: plan, token: token, bundleID: identity.bundleID,
+                                                 version: identity.version, title: identity.title, progress: nil)
+        } catch {
+            guard OTAFallbackPolicy.allows(error, size: size) else { throw error }
+            manifestURL = try await legacyUpload(file: url, size: size, token: token, bundleID: identity.bundleID,
+                                                 version: identity.version, title: identity.title)
+        }
+        let target = try OTAInstallLink.make(manifestURL: manifestURL)
+        guard await UIApplication.shared.open(target) else {
+            throw SideloadError.message(personalText("iOS could not open installation. Try again.", "iOS ما فتح التثبيت. جرب مرة تانية."))
+        }
+    }
+
     static let brokerURL = URL(string: WebBackendConfig.defaultProject + "/functions/v1/certificate-ota?action=oracle-session")!
     static func oracleUpload(file: URL, plan: OTAChunkPlan, token: String, bundleID: String, version: String, title: String, progress: ((Double) -> Void)?) async throws -> URL {
         var req = URLRequest(url: brokerURL, timeoutInterval: 30)

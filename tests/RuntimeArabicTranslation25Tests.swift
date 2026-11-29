@@ -201,6 +201,32 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
             "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد")
     }
 
+    func testFastGeminiAttemptGroupsAndBudget() {
+        // Fast attempt chunking: <=128 items and <=8192 chars per group,
+        // in scanner (visible-first) order; the attempt itself is capped
+        // at 8 groups / 20s so it can never hold signing (patch #5).
+        XCTAssertEqual(RuntimeArabicBackendTranslator.fastAttemptMaxGroups, 8)
+        XCTAssertEqual(RuntimeArabicBackendTranslator.fastAttemptBudgetSeconds, 20)
+        let items = (0..<300).map { ArabicIPALocalizer.Item(id: "s\($0)", text: "Label \($0)") }
+        let groups = RuntimeArabicBackendTranslator.fastAttemptGroups(items)
+        XCTAssertEqual(groups.count, 3)
+        XCTAssertEqual(groups[0].count, 128)
+        XCTAssertEqual(groups[1].count, 128)
+        XCTAssertEqual(groups[2].count, 44)
+        XCTAssertEqual(groups.flatMap { $0 }.map(\.id), items.map(\.id), "grouping must keep scanner order")
+        let long = ArabicIPALocalizer.Item(id: "long", text: String(repeating: "x", count: 9000))
+        let longGroups = RuntimeArabicBackendTranslator.fastAttemptGroups([long] + items)
+        XCTAssertEqual(longGroups[0].count, 1, "a lone over-8192-char item gets its own group, never dropped")
+        XCTAssertEqual(longGroups[1].count, 128)
+        // Progress math: fraction is translated/found, pending is the rest.
+        let p = RuntimeTranslationProgress(phase: .translating, textsFound: 200, translated: 50, refreshPages: 0)
+        XCTAssertEqual(p.pending, 150)
+        XCTAssertEqual(p.fraction, 0.25, accuracy: 0.001)
+        let empty = RuntimeTranslationProgress(phase: .scanning, textsFound: 0, translated: 0, refreshPages: 0)
+        XCTAssertEqual(empty.fraction, 0)
+        XCTAssertEqual(empty.pending, 0)
+    }
+
     func testRefreshRejectsOverEightMiBByDeclaredAndActualStreamLength() async {
         for path in ["oversized-known", "oversized-unknown", "oversized-understated"] {
             do {
