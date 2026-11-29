@@ -14,7 +14,7 @@ class RuntimeTests(unittest.TestCase):
   self.assertIn("onlinePositive.count>=20000",Path("OnlineMerge.h").read_text())
  def test_online_bounds(self):
   s=Path("Online.h").read_text()
-  for token in ("s.length>256","onlinePending.count>=128","batch.count>=16","chars+source.length>2048","ScheduleOnlineFlushLocked(0.15)","onlineIssued>=128","DISPATCH_QUEUE_SERIAL","timeoutInterval:5","timeoutIntervalForResource=5","6*NSEC_PER_SEC","d.length>self.maximumBodyBytes-self.body.length","now-onlineBudgetStart>=60","NSURLSessionConfiguration.ephemeralSessionConfiguration"):
+  for token in ("onlinePending.count>=128","batch.count>=16","chars+source.length>2048","ScheduleOnlineFlushLocked(0.15)","onlineIssued>=128","DISPATCH_QUEUE_SERIAL","timeoutInterval:5","timeoutIntervalForResource=5","6*NSEC_PER_SEC","d.length>self.maximumBodyBytes-self.body.length","now-onlineBudgetStart>=60","NSURLSessionConfiguration.ephemeralSessionConfiguration"):
    self.assertIn(token,s)
  def test_large_dictionary_bounds(self):
   s=Path("Online.h").read_text();runtime=Path("RuntimeTranslate.m").read_text()

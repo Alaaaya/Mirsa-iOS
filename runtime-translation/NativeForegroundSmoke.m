@@ -82,7 +82,7 @@ int main(int argc,char **argv){@autoreleasepool{
  enabled=YES;table=@{};pieces=@{};rules=@[];cache=[NSCache new];
  onlineConfig=nil;
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
- onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlineUncovered=[NSMutableSet set];
+ onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
  onlineAttempts=[NSMutableDictionary dictionary];onlineIssued=0;onlineWaiting=0;onlineBudgetStart=0;onlineAttemptStart=0;
  onlineDenied=NO;onlineFlushScheduled=NO;onlineFlushRunning=NO;onlineFlushGeneration++;onlineFlushDeadline=0;
  onlineRefreshScheduled=NO;onlineRefreshAttempt=0;onlineLastRefresh=0;

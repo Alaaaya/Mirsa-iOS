@@ -25,5 +25,5 @@ for i in $(seq 1 30); do
 done
 wait
 count=$(cat "$p"/result-* | grep -c '^t$')
-test "$count" = 10
-echo "Concurrent durable quota passed, 10 of 30 requests reserved."
+test "$count" = 30
+echo "Concurrent durable quota passed, 30 of 30 requests reserved (minute quota 300)."

@@ -14,7 +14,7 @@ static NSDictionary *Entry(NSString *source,NSString *value,NSUInteger version){
 }
 static void ResetMaps(void){
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
- onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlineUncovered=[NSMutableSet set];
+ onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
  onlineAttempts=[NSMutableDictionary dictionary];onlineIssued=0;onlineWaiting=0;onlineBudgetStart=0;onlineAttemptStart=0;
  onlineDenied=NO;onlineFlushScheduled=NO;onlineFlushRunning=NO;onlineFlushGeneration++;onlineFlushDeadline=0;onlineRefreshScheduled=NO;onlineRefreshAttempt=0;
  [cache removeAllObjects];

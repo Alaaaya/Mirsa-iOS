@@ -45,6 +45,7 @@ static NSTimeInterval OnlineSignedExpiry(NSDictionary *config) {
 static NSDictionary *onlineConfig;
 static NSMutableDictionary *onlinePositive,*onlineNegative,*onlineMeta;
 static NSMutableSet *onlinePending;
+static NSMutableArray *onlinePendingOrder;
 static dispatch_queue_t onlineQueue;
 static BOOL onlineDenied;
 static NSUInteger onlineIssued, onlineWaiting;
@@ -67,7 +68,7 @@ static NSString *SafePrefix(NSString *s,NSUInteger n) {
  return [s substringToIndex:n];
 }
 static BOOL DictionarySourceSafe(NSString *s) {
- if(!s.length || s.length>256)return NO;
+ if(!s.length)return NO;
  // Deliberately conservative. Private/user-entered material is never opted in.
  static NSRegularExpression *bad;static dispatch_once_t once;
  dispatch_once(&once,^{bad=[NSRegularExpression regularExpressionWithPattern:@"(?i)(https?[:/]|www\\.|@|[/\\\\]|[0-9０-９]{4,}|token|secret|password|passwd|bearer|api.?key|authorization|cookie|private|密码|密钥|验证码|账户|账号|地址|姓名|电话|邮件|订单|余额|消息|聊天|身份证|信用卡)" options:0 error:NULL];});
@@ -241,7 +242,7 @@ static void FlushOnline(void) { @autoreleasepool {
  NSMutableArray *batch=[NSMutableArray array];NSUInteger chars=0;
  NSTimeInterval now=OnlineNow();
  os_unfair_lock_lock(&onlineLock);ResetOnlineBudgetLocked(now);
- for(NSString *source in [[onlinePending allObjects] sortedArrayUsingSelector:@selector(compare:)]){
+ for(NSString *source in [onlinePendingOrder copy]){
   if(onlinePositive[source])continue;
   if([onlineNegative[source] doubleValue]>now)continue;
   if(batch.count>=16 || onlineIssued>=128 || chars+source.length>2048)break;
@@ -262,8 +263,14 @@ static void FlushOnline(void) { @autoreleasepool {
    NSMutableSet *received=[NSMutableSet set];
    if([receipt[@"persisted"] isEqual:@YES])for(id entry in entries){
     if(![entry isKindOfClass:NSDictionary.class])continue;
+    // Auto-kept labels (fragments, sticky reviewed translations) carry a
+    // committed labelId but no reviewId; they count as received, like a
+    // reviewed entry. A present reviewId must still be a real id.
+    id reviewId=entry[@"reviewId"];
+    BOOL reviewOK=[reviewId isKindOfClass:NSString.class] && [reviewId length];
+    BOOL reviewAbsent=reviewId==nil || reviewId==NSNull.null;
     if([entry[@"source"] isKindOfClass:NSString.class] && [entry[@"labelId"] isKindOfClass:NSString.class] && [entry[@"labelId"] length] &&
-       [entry[@"reviewId"] isKindOfClass:NSString.class] && [entry[@"reviewId"] length])[received addObject:entry[@"source"]];
+       (reviewOK || reviewAbsent))[received addObject:entry[@"source"]];
    }
    accepted=[[NSSet setWithArray:batch] isSubsetOfSet:received];
    if(accepted){if(!onlineRefreshScheduled && onlineRefreshAttempt>=3)onlineRefreshAttempt=0;ScheduleOnlineRefresh();}
@@ -275,10 +282,10 @@ static void FlushOnline(void) { @autoreleasepool {
   for(NSString *source in batch){
    NSUInteger attempt=[onlineAttempts[source] unsignedIntegerValue];
    if(!onlinePositive[source])onlineNegative[source]=@(now+(accepted?900:OnlineBackoff(attempt)));
-   if(accepted || onlinePositive[source] || attempt>=4){[onlinePending removeObject:source];}
+   if(accepted || onlinePositive[source] || attempt>=4){[onlinePending removeObject:source];[onlinePendingOrder removeObject:source];}
   }
   // Remove labels resolved by refresh while waiting for their next bounded attempt.
-  for(NSString *source in [onlinePending allObjects])if(onlinePositive[source])[onlinePending removeObject:source];
+  for(NSString *source in [onlinePending allObjects])if(onlinePositive[source]){[onlinePending removeObject:source];[onlinePendingOrder removeObject:source];}
   onlineWaiting=onlinePending.count;
   BOOL more=onlineWaiting>0 && !onlineDenied && OnlineExpiry(onlineConfig[@"expiresAt"])>now;
   NSTimeInterval delay=900;
@@ -305,7 +312,7 @@ static void QueueOnline(NSString *s) {
  BOOL skip=onlinePositive[s] || [onlinePending containsObject:s] || [onlineNegative[s] doubleValue]>now || onlinePending.count>=128 ||
   [onlineAttempts[s] unsignedIntegerValue]>=4 || (!onlineAttempts[s] && onlineAttempts.count>=2048);
  if(!skip){
-  [onlinePending addObject:s];onlineWaiting=onlinePending.count;
+  [onlinePending addObject:s];[onlinePendingOrder addObject:s];onlineWaiting=onlinePending.count;
   ScheduleOnlineFlushLocked(0.15);
  }
  os_unfair_lock_unlock(&onlineLock);
@@ -338,7 +345,7 @@ static void LoadOnlineCache(void) {
  }
 }
 static void ConfigureOnline(NSDictionary *config) {
- onlinePositive=[NSMutableDictionary dictionary];onlineNegative=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlineUncovered=[NSMutableSet set];
+ onlinePositive=[NSMutableDictionary dictionary];onlineNegative=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
  onlineQueue=dispatch_queue_create("app.mirsa.translate.online",DISPATCH_QUEUE_SERIAL);
  id c=config[@"online"];if(![c isKindOfClass:NSDictionary.class])return;
  for(NSString *k in @[@"endpoint",@"token",@"bundleId",@"revision",@"activation",@"installationId"])if(![c[k] isKindOfClass:NSString.class] || ![c[k] length])return;

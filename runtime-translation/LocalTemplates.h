@@ -15,7 +15,7 @@ static BOOL HasLocalHistoryPrefix(NSString *source) {
  return [character rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet].location!=NSNotFound;
 }
 static NSDictionary *LocalTemplateParts(NSString *source) {
- if(!HasLocalHistoryPrefix(source) || source.length>256)return nil;
+ if(!HasLocalHistoryPrefix(source))return nil;
  static NSRegularExpression *pattern;static NSSet *publicSuffixes;static dispatch_once_t once;
  dispatch_once(&once,^{
   pattern=[NSRegularExpression regularExpressionWithPattern:@"^([0-9]{4}-[0-9]{2}-[0-9]{2} +|[0-9]{1,3}[.)、]? +)([^\\r\\n]+)$" options:0 error:NULL];

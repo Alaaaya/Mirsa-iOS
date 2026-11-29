@@ -18,7 +18,10 @@ test('consent, unknown fields, invalid actions and request identity',()=>{
 });
 test('bounded sizes and items prevent bulk exfil',()=>{
  rejects({items:Array.from({length:17},(_,i)=>({id:'x'+i,text:'设置'}))},'bad_items');
- rejects({items:[{id:'x',text:'设'.repeat(257)}]},'unsafe_text');
+ // No 256-char ceiling any more: a 257-char label validates (server safeText
+ // still caps at 1024); the 1025-char one is unsafe.
+ assert.equal(validate({...base,items:[{id:'x',text:'设'.repeat(257)}]}).items.length,1);
+ rejects({items:[{id:'x',text:'设'.repeat(1025)}]},'unsafe_text');
  rejects({items:Array.from({length:16},(_,i)=>({id:'x'+i,text:'设'.repeat(256)}))},'too_large');
 });
 test('private data and secrets rejected wholesale, never echoed to model',()=>{

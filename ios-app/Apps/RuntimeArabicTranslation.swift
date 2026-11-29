@@ -478,13 +478,18 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                   activationScope(activation, account: account, bundle: bundleID, revision: revision, installation: installation,
                                   capability: online["token"] ?? "") else { throw RuntimeTranslationError.invalid }
             var groups: [[ArabicIPALocalizer.Item]] = [], current: [ArabicIPALocalizer.Item] = [], chars = 0
-            for item in items where RuntimeTranslationScanner.safeText(item.text) {
+            for item in items where RuntimeTranslationScanner.safeText(item.text) && !RuntimeTranslationScanner.isCodeLike(item.text) {
                 if current.count == 128 || chars + item.text.utf16.count > 8192 { groups.append(current); current = []; chars = 0 }
                 current.append(item); chars += item.text.utf16.count
             }
             if !current.isEmpty { groups.append(current) }
             var translations: [String: String] = [:]
-            var receipts: [[String: Any]] = [], reasons: [String] = [], errors: [String] = []
+            var receipts: [[String: Any]] = [], reasons: [String] = []
+            // A group records its failure only while it never succeeds: a 429
+            // group retried later must not leave a stale error behind (the
+            // signed dictionaryError names the first group that ultimately
+            // failed, never a group that recovered).
+            var groupErrors: [Int: String] = [:]
             stage = .dictionary
             // Signing never stops because of translation: a failed,
             // mismatched or empty dictionary batch is recorded and the
@@ -495,29 +500,46 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             // session there is no translation service at all. A silent
             // break here used to ship an empty dictionary with no reason
             // (Reloc signed exactly that: translations {} and no cause).
-            for group in groups {
-                try Task.checkCancellation()
-                do {
-                    let response = try await http.post(endpoint, token: token, activation: activation, object: [
-                        "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
-                        "items": group.map { ["id": $0.id, "text": $0.text] }
-                    ])
-                    guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
-                          let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
-                    if let deferred = response["deferred"] as? String {
-                        if let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
-                            revision: revision, sources: group.map(\.text)) { receipts += verified; reasons.append(deferred) }
-                    } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
-                    for item in group {
-                        if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
+            // 429 is a quota refusal, not a translation failure: the group
+            // is retried after the minute rolls over, up to 2 extra passes,
+            // so a burst that outruns the per-minute quota still queues
+            // every group instead of dropping the tail (NusaNX: 58 of 60
+            // groups died on 429 after the daily quota was exhausted).
+            var remaining = Array(groups.enumerated())
+            var pass = 0
+            while !remaining.isEmpty && pass < 3 {
+                if pass > 0 { try await Task.sleep(nanoseconds: 65_000_000_000) }
+                var retry: [(offset: Int, element: [ArabicIPALocalizer.Item])] = []
+                for (index, group) in remaining {
+                    try Task.checkCancellation()
+                    do {
+                        let response = try await http.post(endpoint, token: token, activation: activation, object: [
+                            "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
+                            "items": group.map { ["id": $0.id, "text": $0.text] }
+                        ])
+                        guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
+                              let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
+                        if let deferred = response["deferred"] as? String {
+                            if let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
+                                revision: revision, sources: group.map(\.text)) { receipts += verified; reasons.append(deferred) }
+                        } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
+                        for item in group {
+                            if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
+                        }
+                        groupErrors.removeValue(forKey: index)
+                    } catch let cancellation as CancellationError {
+                        throw cancellation
+                    } catch {
+                        let label = Self.dictionaryErrorLabel(error)
+                        groupErrors[index] = label
+                        if label == "http_429" { retry.append((index, group)) }
+                        continue
                     }
-                } catch let cancellation as CancellationError {
-                    throw cancellation
-                } catch {
-                    errors.append(Self.dictionaryErrorLabel(error))
-                    continue
                 }
+                remaining = retry
+                pass += 1
             }
+            let errors = groupErrors.sorted(by: { $0.key < $1.key }).map(\.value)
             // Scanner requests alone omit strings learned by previous runtime sessions.
             // Fetch the entire canonical app/revision under the newly issued capability
             // BEFORE packaging/signing; first launch must not depend on a later OTA call.
@@ -624,9 +646,17 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
         for entry in entries {
             guard let source = entry["source"] as? String, Set(sources).contains(source), seen.insert(source).inserted,
                   let label = entry["labelId"] as? String, UUID(uuidString: label) != nil,
-                  let review = entry["reviewId"] as? String, UUID(uuidString: review) != nil,
-                  let version = entry["version"] as? Int, version > 0,
-                  let kind = entry["kind"] as? String, ["missing", "review"].contains(kind) else { return nil }
+                  let version = entry["version"] as? Int, version > 0 else { return nil }
+            // Auto-kept labels (fragments, sticky reviewed translations)
+            // have a committed label but no review row: reviewId and kind
+            // are both null. Anything else must carry a valid review id
+            // and kind; a half-present review is rejected, never assumed.
+            let review = entry["reviewId"], kind = entry["kind"]
+            let reviewMissing = review == nil || review is NSNull
+            let kindMissing = kind == nil || kind is NSNull
+            if reviewMissing && kindMissing { continue }
+            guard let review = review as? String, UUID(uuidString: review) != nil,
+                  let kind = kind as? String, ["missing", "review"].contains(kind) else { return nil }
         }
         return entries
     }

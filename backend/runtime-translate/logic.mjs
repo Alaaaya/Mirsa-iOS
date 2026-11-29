@@ -39,7 +39,7 @@ export function validate(body) {
   for (const item of body.items) {
     if (!item || Object.keys(item).some(k => !['id','text'].includes(k)) || typeof item.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(item.id) || ids.has(item.id)) fail('bad_item');
     ids.add(item.id);
-    if (!safeText(item.text) || item.text.length > 256) fail('unsafe_text');
+    if (!safeText(item.text)) fail('unsafe_text');
     if (runtime && !runtimeSafeText(item.text)) fail('unsafe_text');
     // No CJK gate: the runtime queue is language-agnostic since 9b708308
     // (client/dylib) — a Latin label is a valid missing label. The old

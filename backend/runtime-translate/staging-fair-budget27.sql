@@ -114,8 +114,11 @@ create function public.mirsa_staging_charge27() returns trigger language plpgsql
 declare n integer; cost integer; d date; t timestamptz;
 begin
  perform pg_advisory_xact_lock(hashtextextended(new.user_id::text,812589));
+ -- No 256-char / 1024-byte source ceiling any more (patch #3): the charge
+ -- trigger only requires a non-empty source, like the labels constraint.
+ -- The 64MiB/day character budget below still bounds total staging work.
  if new.bundle_id is null or length(new.bundle_id) not between 3 and 255 or new.revision !~ '^[0-9a-f]{64}$' or
- length(new.source) not between 1 and 256 or octet_length(new.source)>1024 then raise exception 'invalid_work';end if;
+ length(new.source)<1 then raise exception 'invalid_work';end if;
  insert into public.mirsa_staging_work27 values(new.user_id,new.bundle_id,new.revision,new.source) on conflict do nothing;
  get diagnostics n=row_count;
  if n=0 then return new;end if;

@@ -52,11 +52,13 @@ enum RuntimeTranslationScanner {
             !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
-    // Mirrors runtime-translate safeText plus its per-item 256 UTF-16-unit contract.
+    // Mirrors runtime-translate safeText (1024 UTF-16 units). The old 256 cap
+    // dropped long UI labels at extraction, and one over-long item then
+    // failed the whole signing batch server-side. No separate length cap here.
     // Additional path/control rejection is intentionally stricter than the server.
     static func safeText(_ text: String) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf16.count <= 256 else { return false }
+              text.utf16.count <= 1024 else { return false }
         let patterns = [
             #"[\x{0000}-\x{0008}\x{000B}\x{000C}\x{000E}-\x{001F}\x{007F}\x{202A}-\x{202E}\x{2066}-\x{2069}]"#,
             #"(?i)(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b|(?:\d[\s().+-]*){7}|(?:bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]|(?:sk-|eyJ)[a-zA-Z0-9_-]{12}|[a-zA-Z0-9_+/=-]{40,}|(?:/Users/|/home/|file://))"#,
@@ -65,9 +67,35 @@ enum RuntimeTranslationScanner {
         return !patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
     }
 
+    /// Code, printf and shader strings never reach the queue: they crowd the
+    /// extracted binary strings and push real UI labels out of the early
+    /// signing batches (NusaNX: ~42k binary strings, UI labels unsent). A
+    /// string is code-like when it has no translatable word (fewer than 2
+    /// letters after stripping printf/brace/tag tokens, mirroring the server
+    /// fragment rule; CJK always counts as translatable) or matches a code
+    /// pattern (preprocessor directives, C operators, GLSL builtins, hex
+    /// addresses, unambiguous type keywords). Real UI text has words and no
+    /// code operators, so it is unaffected. Anything dropped here is still
+    /// re-discovered at runtime as a missing label, never lost.
+    static func isCodeLike(_ text: String) -> Bool {
+        let stripped = ArabicIPALocalizer.tokenRegex.stringByReplacingMatches(in: text, range: NSRange(location: 0, length: (text as NSString).length), withTemplate: "")
+        let scalars = stripped.unicodeScalars
+        if scalars.contains(where: { (0x3400...0x9FFF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) || (0x3040...0x30FF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value) }) { return false }
+        if scalars.filter({ CharacterSet.letters.contains($0) }).count < 2 { return true }
+        let codePatterns = [
+            #"^#(error|include|define|pragma|ifdef|ifndef|endif|import)\b"#,
+            #"->|==|!=|&&|\|\||\+\+|\+=|=>|<<|>>"#,
+            #"\bgl_[A-Za-z]+"#,
+            #"\b(vec[234]|mat[234]|ivec[234]|sampler2D|texture2D)\b"#,
+            #"\b0x(?:[0-9a-fA-F]{4,}|%[0-9a-z]+)\b"#,
+            #"\b(unsigned|sizeof|typedef|nullptr|constexpr|uint8_t|uint16_t|uint32_t|uint64_t|int8_t|int16_t|int32_t|int64_t|size_t|ssize_t|namespace|typename|reinterpret_cast|static_cast|dynamic_cast|const_cast|IBOutlet|IBAction|instancetype|struct|enum|bool)\b"#,
+        ]
+        return codePatterns.contains { text.range(of: $0, options: .regularExpression) != nil }
+    }
+
     private static func safe(_ text: String) -> Bool {
         safeText(text) && text == text.trimmingCharacters(in: .whitespacesAndNewlines) &&
-            ArabicIPALocalizer.worthTranslating(text)
+            ArabicIPALocalizer.worthTranslating(text) && !isCodeLike(text)
     }
 
     static func scan(app: URL) throws -> Scan {
@@ -170,6 +198,7 @@ enum RuntimeTranslationScanner {
             if keyedTexts[tableName]?[key] == nil { keyedTexts[tableName, default: [:]][key] = item.text }
         }
         var catalogBytes = 0
+        var resourceTexts = Set(local.items.map(\.text))
         for url in catalogs.sorted(by: { $0.path < $1.path }) {
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
             guard size <= ArabicIPALocalizer.maxFileBytes else { throw RuntimeTranslationScanError.tooLarge }
@@ -177,10 +206,17 @@ enum RuntimeTranslationScanner {
             catalogBytes += size
             let data = try Data(contentsOf: url)
             guard data.count == size else { throw RuntimeTranslationScanError.malformed }
-            try catalog(data, texts: &texts, keyed: &keyedTexts, tableName: (url.lastPathComponent as NSString).deletingPathExtension)
+            try catalog(data, texts: &texts, keyed: &keyedTexts, tableName: (url.lastPathComponent as NSString).deletingPathExtension, resource: &resourceTexts)
         }
+        // UI first: resource strings (.strings tables and xcstrings catalogs)
+        // are the app's own UI; binary literals (code, shaders, log messages)
+        // follow. Alphabetical order inside one bucket used to put
+        // debug/shader text in the first signing batches and leave real UI
+        // labels unsent (NusaNX: UI labels never reached the queue).
+        let resource = texts.values.intersection(resourceTexts).sorted()
+        let literal = texts.values.subtracting(resourceTexts).sorted()
         var items: [ArabicIPALocalizer.Item] = []
-        for text in texts.values.sorted() {
+        for text in resource + literal {
             items.append(.init(id: digest(Data(text.utf8)), text: text))
         }
         return Scan(revision: hasher.finalize().map { String(format: "%02x", $0) }.joined(), items: items, keyedTexts: keyedTexts)
@@ -190,7 +226,7 @@ enum RuntimeTranslationScanner {
     /// Never walk arbitrary JSON dictionaries or translated language values.
     /// `keyed` records catalog key -> primary source text so the signer can also
     /// embed a key-based map; plural/device variants resolve through the text map.
-    private static func catalog(_ data: Data, texts: inout Texts, keyed: inout [String: [String: String]], tableName: String) throws {
+    private static func catalog(_ data: Data, texts: inout Texts, keyed: inout [String: [String: String]], tableName: String, resource: inout Set<String>) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let language = root["sourceLanguage"] as? String,
               let strings = root["strings"] as? [String: Any] else { throw RuntimeTranslationScanError.malformed }
@@ -224,7 +260,7 @@ enum RuntimeTranslationScanner {
                 try units(["stringUnit": source], depth: 0, values: &values)
             }
             if values.isEmpty && displayEnglish(key) { values.append(key) }
-            for value in values where safe(value) { try texts.insert(value) }
+            for value in values where safe(value) { try texts.insert(value); resource.insert(value) }
             if let first = values.first, safe(first), keyed[tableName]?[key] == nil {
                 keyed[tableName, default: [:]][key] = first
             }

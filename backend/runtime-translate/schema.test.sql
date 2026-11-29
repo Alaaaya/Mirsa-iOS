@@ -17,19 +17,19 @@ begin
  update public.mirsa_runtime_caps set expires_at=now()+interval '1 day',revoked=true;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'revoked'; end if;
  update public.mirsa_runtime_caps set revoked=false;
- for i in 1..10 loop
+ for i in 1..300 loop
  if not public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'early quota'; end if;
  end loop;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'minute limit'; end if;
  update public.mirsa_runtime_usage set minute=now()-interval '2 minutes';
- update public.mirsa_runtime_caps set chars=262144;
+ update public.mirsa_runtime_caps set chars=4000000;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'cap chars'; end if;
- update public.mirsa_runtime_caps set chars=0,requests=2048;
+ update public.mirsa_runtime_caps set chars=0,requests=10000;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'cap requests'; end if;
  update public.mirsa_runtime_caps set requests=0;
- update public.mirsa_runtime_usage set requests=100;
+ update public.mirsa_runtime_usage set requests=5000;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'user requests'; end if;
- update public.mirsa_runtime_usage set requests=0,chars=65536;
+ update public.mirsa_runtime_usage set requests=0,chars=4000000;
  if public.mirsa_runtime_reserve(null,repeat('a',64),'com.example.app',repeat('b',64),'missing',1) then raise exception 'user chars'; end if;
  update public.mirsa_runtime_usage set chars=0,issues=12;
  if public.mirsa_runtime_reserve('11111111-1111-4111-8111-111111111111',null,'com.example.app',repeat('b',64),'issue',0) then raise exception 'issue limit'; end if;

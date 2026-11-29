@@ -50,7 +50,8 @@ static NSAttributedString *OriginalAttributed(NSAttributedString *value) {
 }
 
 
-// App-local diagnostic log. No network. Bounded queue/dedup and 1 MiB disk cap.
+// App-local diagnostic log. No network. Deduped per session (no count cap),
+// bounded in-flight writes, 1 MiB disk cap.
 static dispatch_queue_t missingQueue;
 static NSMutableSet *missingSeen;
 static os_unfair_lock missingLock=OS_UNFAIR_LOCK_INIT;
@@ -78,7 +79,7 @@ static void LogMissing(NSString *source,NSString *result) {
  if(!missingQueue)return;
  NSString *sample=SafePrefix(result,4096);
  os_unfair_lock_lock(&missingLock);
- BOOL add=missingWaiting<16 && missingSeen.count<1024 && ![missingSeen containsObject:sample];
+ BOOL add=missingWaiting<16 && ![missingSeen containsObject:sample];
  if(add){[missingSeen addObject:sample];missingWaiting++;}
  os_unfair_lock_unlock(&missingLock);
  if(!add)return;

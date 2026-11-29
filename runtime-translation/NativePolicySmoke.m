@@ -4,6 +4,7 @@
 #import <assert.h>
 #import <objc/runtime.h>
 static NSInteger fixtureCode,fixtureCalls,fixtureItems;
+static NSArray *fixtureItemTexts;
 // Generated public UI fixtures only, no production text, accounts or network.
 static NSArray *fixtureDictionaryEntries;
 static NSData *fixtureLargeResponse;
@@ -49,7 +50,7 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
  NSArray *items=request[@"items"];
  if(items.count!=3)NSLog(@"Unexpected fallback fixture request action=%@ path=%@ itemCount=%lu",request[@"action"],self.request.URL.path,(unsigned long)items.count);
  assert([request[@"action"] isEqual:@"missing"] && items.count==3);
- @synchronized(MirsaFallbackProtocol.class){fixtureCalls++;fixtureItems=items.count;}
+ @synchronized(MirsaFallbackProtocol.class){fixtureCalls++;fixtureItems=items.count;fixtureItemTexts=[items valueForKey:@"text"];}
  NSMutableArray *entries=[NSMutableArray array];
  for(NSDictionary *item in items)[entries addObject:@{@"source":item[@"text"],@"labelId":NSUUID.UUID.UUIDString,@"reviewId":NSUUID.UUID.UUIDString,@"kind":@"missing",@"version":@1}];
  NSMutableArray *networkEntries=[NSMutableArray array];
@@ -189,7 +190,7 @@ int main(int argc,char **argv) {@autoreleasepool {
  table=@{};pieces=@{};rules=@[];pieceKeys=@[];
  NSMutableDictionary *largeConfig=[c mutableCopy];largeConfig[@"endpoint"]=@"https://staging.fixture.invalid/runtime";
  onlineConfig=largeConfig;onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
- onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlineUncovered=[NSMutableSet set];
+ onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
  onlineQueue=dispatch_queue_create("mirsa.runtime.fixture.large",DISPATCH_QUEUE_SERIAL);
  fixtureDictionaryEntries=large;onlineLastRefresh=0;onlineRefreshScheduled=YES;
  NSData *wire=[NSJSONSerialization dataWithJSONObject:@{@"entries":large} options:0 error:NULL];
@@ -257,10 +258,10 @@ int main(int argc,char **argv) {@autoreleasepool {
  for(NSNumber *code in @[@429,@503,@403,@200]){
   NSMutableDictionary *fixture=[c mutableCopy];fixture[@"endpoint"]=@"https://staging.fixture.invalid/runtime";
   fixture[@"expiresAt"]=@"2033-05-19T03:33:20Z";onlineConfig=fixture;
-  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];
+  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];
   onlineNegative=[NSMutableDictionary dictionary];onlineUncovered=[NSMutableSet set];onlineAttempts=[NSMutableDictionary dictionary];onlineBudgetStart=0;onlineAttemptStart=0;onlineIssued=0;onlineWaiting=0;onlineFlushScheduled=NO;onlineFlushRunning=NO;onlineFlushGeneration++;onlineFlushDeadline=0;
   onlineQueue=dispatch_queue_create("mirsa.runtime.fixture.batch",DISPATCH_QUEUE_SERIAL);
-  fixtureCode=code.integerValue;fixtureCalls=0;fixtureItems=0;
+  fixtureCode=code.integerValue;fixtureCalls=0;fixtureItems=0;fixtureItemTexts=nil;
   NSArray *sources=@[@"重试按钮",@"帮助按钮",@"更多按钮"];
   NSTimeInterval started=NSDate.date.timeIntervalSince1970;
   for(NSString *source in sources){assert([Translate(source) isEqual:source]);}
@@ -285,7 +286,11 @@ int main(int argc,char **argv) {@autoreleasepool {
   assert(onlineIssued==3);
   for(NSString *source in sources)assert([onlineAttempts[source] unsignedIntegerValue]==1);
   os_unfair_lock_unlock(&onlineLock);
-  @synchronized(MirsaFallbackProtocol.class){assert(fixtureCalls==1 && fixtureItems==3);}
+  @synchronized(MirsaFallbackProtocol.class){assert(fixtureCalls==1 && fixtureItems==3);
+  // Encounter order, not alphabetical: the batch keeps the order the
+  // texts were first seen on screen (重试/帮助/更多), while the old
+  // sorted set would have sent 帮助/更多/重试.
+  assert([fixtureItemTexts isEqualToArray:sources]);}
   for(NSString *source in sources){assert(!OnlineLookup(source));assert([Translate(source) isEqual:source]);}
   assert(!onlinePositive.count && onlineNegative.count==3);
   assert(!OnlineDenied() && OnlineUsable());
@@ -293,7 +298,7 @@ int main(int argc,char **argv) {@autoreleasepool {
   assert(![NSUserDefaults.standardUserDefaults boolForKey:explicitKey]);
   // The final 200 succeeds after the 403 using the same signed activation.
   os_unfair_lock_lock(&onlineLock);
-  [onlinePending removeAllObjects];onlineWaiting=0;
+  [onlinePending removeAllObjects];[onlinePendingOrder removeAllObjects];onlineWaiting=0;
   onlineFlushScheduled=NO;onlineFlushDeadline=0;onlineFlushGeneration++;
   os_unfair_lock_unlock(&onlineLock);
  }

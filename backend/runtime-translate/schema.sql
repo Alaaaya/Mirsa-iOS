@@ -42,15 +42,22 @@ begin
  now_at := clock_timestamp();
  day_at := (now_at at time zone 'UTC')::date;
  minute_at := date_trunc('minute',now_at);
+ -- Durable quotas are abuse bounds, not queue caps: they must admit a whole
+ -- signing (a 50k-text app is ~400 dictionary groups, ~400 requests and
+ -- ~2M chars) plus normal phone traffic. The old bounds (100 requests/day,
+ -- 10/minute) killed a real signing mid-way: NusaNX sent 60 groups and 58
+ -- died on rate_limited after the daily quota was exhausted. The provider
+ -- slot (5 calls/minute globally) still throttles the expensive Gemini
+ -- calls; these quotas only bound cheap queue/reserve traffic.
  if p_action in ('missing','refresh') or (p_action='dictionary' and p_hash is not null) then
    select * into c from public.mirsa_runtime_caps where token_hash=p_hash for update;
    if not found or c.revoked or c.expires_at<=now_at or c.bundle_id<>p_bundle or c.revision<>p_revision or
-      c.requests>=2048 or c.chars+p_chars>262144 then return false; end if;
+      c.requests>=10000 or c.chars+p_chars>4000000 then return false; end if;
  end if;
  insert into public.mirsa_runtime_usage(user_id,day,minute) values(owner_id,day_at,minute_at) on conflict do nothing;
  select * into u from public.mirsa_runtime_usage where user_id=owner_id and day=day_at for update;
- if u.requests>=100 or u.chars+p_chars>65536 or
-    (u.minute=minute_at and u.minute_requests>=10) or
+ if u.requests>=5000 or u.chars+p_chars>4000000 or
+    (u.minute=minute_at and u.minute_requests>=300) or
     (p_action='issue' and u.issues>=12) then return false; end if;
  update public.mirsa_runtime_usage set requests=requests+1,chars=chars+p_chars,
    issues=issues+case when p_action='issue' then 1 else 0 end,
@@ -70,7 +77,7 @@ create table if not exists public.mirsa_runtime_labels (
  id uuid primary key default gen_random_uuid(),
  user_id uuid not null references auth.users(id) on delete cascade,
  bundle_id text not null, revision text not null,
- source text not null check(length(source) between 1 and 256 and octet_length(source)<=1024),
+ source text not null check(length(source)>=1),
  translation text check(length(translation) between 1 and 1024 and octet_length(translation)<=4096),
  created_at timestamptz not null default now(), resolved_at timestamptz,
  notified_at timestamptz,
@@ -113,6 +120,13 @@ grant execute on function public.mirsa_runtime_anomaly(text,text,integer,integer
 -- Gemini candidates remain reviewable even after a Kat correction wins canonically.
 alter table public.mirsa_runtime_labels add column if not exists version bigint not null default 1;
 alter table public.mirsa_runtime_labels add column if not exists provenance text check(provenance in ('gemini','kat','muse'));
+-- The labels source check used to cap sources at 256 chars / 1024 bytes.
+-- Re-applying this file never changes an existing constraint, so an
+-- explicit migration is required on a live DB: drop the old constraint
+-- and re-add it with the length floor only. No length or byte cap remains
+-- on sources (server safeText still bounds items at 1024 chars).
+alter table public.mirsa_runtime_labels drop constraint if exists mirsa_runtime_labels_source_check;
+alter table public.mirsa_runtime_labels add constraint mirsa_runtime_labels_source_check check(length(source)>=1);
 -- The original provenance check allowed only gemini/kat, so review_muse
 -- failed every write with a check violation. Recreate it with 'muse'
 -- included (no-op on a fresh DB, fixes an existing one in place).
@@ -163,7 +177,7 @@ end $$;
 
 create or replace function public.mirsa_runtime_queue(p_hash text,p_bundle text,p_revision text,p_items jsonb)
 returns integer language plpgsql security definer set search_path='' as $$
-declare c public.mirsa_runtime_caps%rowtype; item jsonb; added integer:=0; n integer; lid uuid; app_count bigint; account_count bigint; app_bytes bigint; review_count bigint; v_tr text; v_prov text;
+declare c public.mirsa_runtime_caps%rowtype; item jsonb; added integer:=0; lid uuid; v_tr text; v_prov text;
 begin
  select * into c from public.mirsa_runtime_caps where token_hash=p_hash;
  if not found then return 0;end if;
@@ -171,15 +185,14 @@ begin
  select * into c from public.mirsa_runtime_caps where token_hash=p_hash for update;
  if not found or c.revoked or c.expires_at<=clock_timestamp() or c.bundle_id<>p_bundle or c.revision<>p_revision then return 0;end if;
  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items)>128 then raise exception 'invalid_queue';end if;
- -- Snapshot under the account advisory lock, then update totals per inserted row.
- select count(*),coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) into app_count,app_bytes from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision;
- select count(*) into account_count from public.mirsa_runtime_labels where user_id=c.user_id;
- select count(*) into review_count from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels l on l.id=r.label_id where l.user_id=c.user_id;
+ -- No count or byte cap on the queue: any number of labels is accepted, in
+ -- 128-item batches. Per-item validation is type + non-empty only; the
+ -- 256-char / 1024-byte source caps are gone (server safeText still bounds
+ -- items at 1024 chars before they reach this function).
  for item in select value from jsonb_array_elements(p_items) loop
-  if jsonb_typeof(item->'text') is distinct from 'string' or length(item->>'text') not between 1 and 256 or octet_length(item->>'text')>1024 then raise exception 'invalid_label';end if;
+  if jsonb_typeof(item->'text') is distinct from 'string' or length(item->>'text')<1 then raise exception 'invalid_label';end if;
   select id into lid from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'text';
   if lid is null then
-   if app_count>=20000 or account_count>=20000 or app_bytes+octet_length(item->>'text')>4194304 then raise exception 'queue_capacity';end if;
    -- A reviewed translation (kat/muse) for the same app and source is sticky
    -- across revisions and accounts: it carries over instead of re-queuing.
    -- Only genuinely new texts reach the review queue.
@@ -188,21 +201,16 @@ begin
     order by (user_id=c.user_id) desc, version desc, id desc limit 1;
    if v_tr is not null then
     insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',v_tr,v_prov) returning id into lid;
-    app_bytes:=app_bytes+octet_length(item->>'text')+octet_length(v_tr);
    elsif public.mirsa_runtime_is_fragment(item->>'text') then
     -- A fragment is kept as-is automatically and never reaches the queue.
     insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',item->>'text','muse') returning id into lid;
-    app_bytes:=app_bytes+octet_length(item->>'text')*2;
    else
     insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source) values(c.user_id,p_bundle,p_revision,item->>'text') returning id into lid;
-    app_bytes:=app_bytes+octet_length(item->>'text');
    end if;
-   added:=added+1; app_count:=app_count+1; account_count:=account_count+1;
+   added:=added+1;
   end if;
-  if review_count>=40000 then raise exception 'review_capacity';end if;
   if exists(select 1 from public.mirsa_runtime_labels where id=lid and translation is null) then
    insert into public.mirsa_runtime_reviews(label_id,kind) values(lid,'missing') on conflict do nothing;
-   get diagnostics n = row_count; review_count:=review_count+n;
   end if;
  end loop;
  return added;
@@ -221,17 +229,15 @@ begin
  if not found or c.revoked or c.expires_at<=clock_timestamp() or c.bundle_id<>p_bundle or c.revision<>p_revision then return 0;end if;
  if jsonb_typeof(p_entries) is distinct from 'array' or jsonb_array_length(p_entries)>128 then raise exception 'invalid_entries';end if;
  for item in select value from jsonb_array_elements(p_entries) loop
-  if jsonb_typeof(item->'source') is distinct from 'string' or jsonb_typeof(item->'translation') is distinct from 'string' or length(item->>'source') not between 1 and 256 or length(item->>'translation') not between 1 and 1024 or octet_length(item->>'translation')>4096 then raise exception 'invalid_candidate';end if;
+  if jsonb_typeof(item->'source') is distinct from 'string' or jsonb_typeof(item->'translation') is distinct from 'string' or length(item->>'source')<1 or length(item->>'translation') not between 1 and 1024 or octet_length(item->>'translation')>4096 then raise exception 'invalid_candidate';end if;
   perform public.mirsa_runtime_queue(p_hash,p_bundle,p_revision,jsonb_build_array(jsonb_build_object('text',item->>'source')));
   select * into l from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'source' for update;
-  if (select count(*) from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels x on x.id=r.label_id where x.user_id=c.user_id)>=40000 then raise exception 'review_capacity';end if;
   -- A reviewed translation (kat/muse) is final for this app and source:
   -- the provider output is dropped and no new review row is opened.
   -- A review remains pending until Kat, including when instant Gemini has filled the UI.
   if l.provenance is distinct from 'kat' and l.provenance is distinct from 'muse' then
    insert into public.mirsa_runtime_reviews(label_id,kind,candidate) values(l.id,'review',item->>'translation') on conflict do nothing;
    if l.translation is distinct from item->>'translation' then
-    if (select coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision)+octet_length(item->>'translation')>4194304 then raise exception 'dictionary_capacity';end if;
     update public.mirsa_runtime_labels set translation=item->>'translation',provenance='gemini',version=version+1 where id=l.id;
    end if;
   end if;
@@ -262,7 +268,6 @@ begin
  select * into r from public.mirsa_runtime_reviews where id=p_id for update;
  select * into l from public.mirsa_runtime_labels where id=r.label_id for update;
  if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation) not between 1 and 1024 or octet_length(p_translation)>4096 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
- if (select coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) from public.mirsa_runtime_labels where user_id=l.user_id and bundle_id=l.bundle_id and revision=l.revision)+octet_length(p_translation)>4194304 then raise exception 'dictionary_capacity';end if;
  update public.mirsa_runtime_labels set translation=p_translation,provenance='kat',version=version+1,resolved_at=clock_timestamp() where id=l.id returning * into l;
  update public.mirsa_runtime_reviews set status=case when id=p_id then 'approved' else 'superseded' end,reviewed_at=clock_timestamp() where label_id=l.id and status='pending';
  return jsonb_build_object('id',r.id,'resolved',true,'version',l.version,'provenance','kat');
@@ -284,7 +289,6 @@ begin
  select * into r from public.mirsa_runtime_reviews where id=p_id for update;
  select * into l from public.mirsa_runtime_labels where id=r.label_id for update;
  if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation) not between 1 and 1024 or octet_length(p_translation)>4096 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
- if (select coalesce(sum(octet_length(source)+coalesce(octet_length(translation),0)),0) from public.mirsa_runtime_labels where user_id=l.user_id and bundle_id=l.bundle_id and revision=l.revision)+octet_length(p_translation)>4194304 then raise exception 'dictionary_capacity';end if;
  update public.mirsa_runtime_labels set translation=p_translation,provenance='muse',version=version+1,resolved_at=clock_timestamp() where id=l.id returning * into l;
  update public.mirsa_runtime_reviews set status=case when id=p_id then 'approved' else 'superseded' end,reviewed_at=clock_timestamp() where label_id=l.id and status='pending';
  return jsonb_build_object('id',r.id,'resolved',true,'version',l.version,'provenance','muse');
@@ -328,12 +332,18 @@ begin
  next_at=greatest(next_at,clock_timestamp()+make_interval(secs=>least(240,15*power(2,failures+1)::integer))) where singleton;
  return found;
 end $$;
+-- The receipt is read back from committed LABEL rows, not review rows: an
+-- auto-kept label (fragment, sticky reviewed translation) has a committed
+-- label but no review row, and the old inner join dropped it from the
+-- receipt, so the server failed the whole group with queue_unavailable
+-- (NusaNX: 28 fragment labels broke both first groups). reviewId/kind are
+-- null for such labels; the client accepts a null review pair.
 create or replace function public.mirsa_runtime_receipt(p_hash text,p_bundle text,p_revision text,p_items jsonb)
 returns jsonb language sql security definer set search_path='' as $$
  select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'labelId',l.id,'reviewId',r.id,'kind',r.kind,'version',l.version) order by l.id),'[]'::jsonb)
  from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c
  on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
- join lateral(select id,kind from public.mirsa_runtime_reviews where label_id=l.id order by created_at,id limit 1) r on true
+ left join lateral(select id,kind from public.mirsa_runtime_reviews where label_id=l.id order by created_at,id limit 1) r on true
  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision
  and l.source in(select value->>'text' from jsonb_array_elements(p_items));
 $$;
