@@ -25,11 +25,17 @@ final class PersonalSigningOperation: ObservableObject {
         let projectID: UUID
         /// Immutable choice actually passed to OTA for this attempt, not the current UI draft.
         let requestedTranslateToArabic: Bool
-        init(id: UUID, projectID: UUID, selectedTweakIDs: [UUID] = [], requestedTranslateToArabic: Bool = false) {
+        /// Linked-device plan for this attempt (patch #10), if any. Immutable
+        /// like requestedTranslateToArabic: the steps sheet shows this
+        /// attempt's plan, never the current UI draft.
+        let linkedPlan: LinkedDeviceNotifications.Plan?
+        init(id: UUID, projectID: UUID, selectedTweakIDs: [UUID] = [], requestedTranslateToArabic: Bool = false,
+             linkedPlan: LinkedDeviceNotifications.Plan? = nil) {
             self.id = id
             self.projectID = projectID
             self.selectedTweakIDs = selectedTweakIDs
             self.requestedTranslateToArabic = requestedTranslateToArabic
+            self.linkedPlan = linkedPlan
         }
         var selectedTweakIDs: [UUID] = []
         var stage: Stage = .preparing
@@ -161,7 +167,8 @@ final class PersonalSigningOperation: ObservableObject {
     }
 
     func start(projectID: UUID, title: String, input: URL, material: PersonalIdentityVault.Material,
-               pairingPath: String, options: PersonalProjectOptions, selectedTweakIDs: [UUID] = []) {
+               pairingPath: String, options: PersonalProjectOptions, selectedTweakIDs: [UUID] = [],
+               linkedPlan: LinkedDeviceNotifications.Plan? = nil) {
         guard !running else { return }
         if let previous = state?.result?.url {
             MirsaManagedTmp.end(previous.deletingLastPathComponent())
@@ -170,11 +177,12 @@ final class PersonalSigningOperation: ObservableObject {
         let control = PersonalSigningControl()
         self.control = control
         lastActivityStage = nil
-        state = State(id: id, projectID: projectID, selectedTweakIDs: selectedTweakIDs, requestedTranslateToArabic: options.translateToArabic)
+        state = State(id: id, projectID: projectID, selectedTweakIDs: selectedTweakIDs, requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         state?.addLog("System", "Mirsa " + version + " (" + build + ")")
         state?.addLog("Signer", "Arabic translation requested: " + (options.translateToArabic ? "ON" : "OFF"))
+        if let linkedPlan { state?.addLog("Signer", "Linked-device copy: " + linkedPlan.linkedBundleID + " (" + linkedPlan.linkedName + ")") }
         let operation = MirsaOperationProgress.shared.begin(appID: projectID.uuidString, phase: .preparing)
         MirsaOperationProgress.shared.update(operation, phase: .preparing, fraction: 0)
         activityID = MirsaInstallActivity.shared.begin(title: title, phase: .preparing)

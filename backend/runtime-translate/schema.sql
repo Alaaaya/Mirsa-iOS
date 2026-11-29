@@ -195,9 +195,34 @@ begin
  return length(letters) <= 1;
 end $$;
 
+-- Linked-device copies (patch #10) run as "<base>.mirsa" but are the same
+-- app as "<base>": the translation store is keyed by the base bundle ID so
+-- reviewed translations (the sticky store) are shared between the official
+-- copy and the .mirsa copy. Immutable, so the planner can use it as a
+-- constant in indexed label lookups. Capability/activation/rate-limit
+-- checks keep the exact bundle ID and never call this helper.
+create or replace function public.mirsa_runtime_store_bundle(p_bundle text)
+returns text language sql immutable set search_path='' as $$
+ select case
+  when p_bundle like '%.mirsa' and position('.' in left(p_bundle, length(p_bundle) - 6)) > 0
+  then left(p_bundle, length(p_bundle) - 6)
+  else p_bundle end;
+$$;
+revoke all on function public.mirsa_runtime_store_bundle(text) from public,anon,authenticated;
+grant execute on function public.mirsa_runtime_store_bundle(text) to service_role;
+
 create or replace function public.mirsa_runtime_queue(p_hash text,p_bundle text,p_revision text,p_items jsonb)
 returns integer language plpgsql security definer set search_path='' as $$
 declare c public.mirsa_runtime_caps%rowtype; item jsonb; added integer:=0; lid uuid; v_tr text; v_prov text;
+ -- Linked-device copies (patch #10) run as "<base>.mirsa" but are the same
+ -- app: the translation store is keyed by the base bundle ID, so reviewed
+ -- translations (the sticky store) are shared between the official copy
+ -- and the .mirsa copy. Capability/activation/rate-limit checks keep the
+ -- exact bundle ID; only the labels-store queries below use the store
+ -- bundle. Revision scoping prevents any cross-app contamination, and a
+ -- real bundle ID that merely ends in ".mirsa" aliases to its own base
+ -- only when the remainder still contains a dot.
+ sb text := public.mirsa_runtime_store_bundle(p_bundle);
 begin
  select * into c from public.mirsa_runtime_caps where token_hash=p_hash;
  if not found then return 0;end if;
@@ -211,21 +236,21 @@ begin
  -- items at 1024 chars before they reach this function).
  for item in select value from jsonb_array_elements(p_items) loop
   if jsonb_typeof(item->'text') is distinct from 'string' or length(item->>'text')<1 then raise exception 'invalid_label';end if;
-  select id into lid from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'text';
+  select id into lid from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=sb and revision=p_revision and source=item->>'text';
   if lid is null then
    -- A reviewed translation (kat/muse) for the same app and source is sticky
    -- across revisions and accounts: it carries over instead of re-queuing.
    -- Only genuinely new texts reach the review queue.
    select translation,provenance into v_tr,v_prov from public.mirsa_runtime_labels
-    where bundle_id=p_bundle and source=item->>'text' and provenance in ('kat','muse') and translation is not null
+    where bundle_id=sb and source=item->>'text' and provenance in ('kat','muse') and translation is not null
     order by (user_id=c.user_id) desc, version desc, id desc limit 1;
    if v_tr is not null then
-    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',v_tr,v_prov) returning id into lid;
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,sb,p_revision,item->>'text',v_tr,v_prov) returning id into lid;
    elsif public.mirsa_runtime_is_fragment(item->>'text') then
     -- A fragment is kept as-is automatically and never reaches the queue.
-    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,p_bundle,p_revision,item->>'text',item->>'text','muse') returning id into lid;
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source,translation,provenance) values(c.user_id,sb,p_revision,item->>'text',item->>'text','muse') returning id into lid;
    else
-    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source) values(c.user_id,p_bundle,p_revision,item->>'text') returning id into lid;
+    insert into public.mirsa_runtime_labels(user_id,bundle_id,revision,source) values(c.user_id,sb,p_revision,item->>'text') returning id into lid;
    end if;
    added:=added+1;
   end if;
@@ -241,6 +266,11 @@ grant execute on function public.mirsa_runtime_queue(text,text,text,jsonb) to se
 create or replace function public.mirsa_runtime_store(p_hash text,p_bundle text,p_revision text,p_entries jsonb)
 returns integer language plpgsql security definer set search_path='' as $$
 declare c public.mirsa_runtime_caps%rowtype; item jsonb; n integer:=0; l public.mirsa_runtime_labels%rowtype;
+ -- Store bundle (patch #10): labels live under the base bundle ID, so a
+ -- .mirsa copy shares the official copy's dictionary. The capability
+ -- check above keeps the exact bundle ID, and the inner queue call keeps
+ -- p_bundle (it normalizes internally).
+ sb text := public.mirsa_runtime_store_bundle(p_bundle);
 begin
  select * into c from public.mirsa_runtime_caps where token_hash=p_hash;
  if not found then return 0;end if;
@@ -251,7 +281,7 @@ begin
  for item in select value from jsonb_array_elements(p_entries) loop
   if jsonb_typeof(item->'source') is distinct from 'string' or jsonb_typeof(item->'translation') is distinct from 'string' or length(item->>'source')<1 or length(item->>'translation')<1 then raise exception 'invalid_candidate';end if;
   perform public.mirsa_runtime_queue(p_hash,p_bundle,p_revision,jsonb_build_array(jsonb_build_object('text',item->>'source')));
-  select * into l from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'source' for update;
+  select * into l from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=sb and revision=p_revision and source=item->>'source' for update;
   -- A reviewed translation (kat/muse) is final for this app and source:
   -- the provider output is dropped and no new review row is opened.
   -- A review remains pending until Kat, including when instant Gemini has filled the UI.
@@ -270,9 +300,12 @@ grant execute on function public.mirsa_runtime_store(text,text,text,jsonb) to se
 
 create or replace function public.mirsa_runtime_refresh(p_hash text,p_bundle text,p_revision text)
 returns jsonb language sql security definer set search_path='' as $$
+ -- The capability (c.bundle_id=p_bundle) keeps the exact bundle ID; the
+ -- labels (l.bundle_id=store bundle) live under the base bundle ID, so a
+ -- .mirsa copy reads the official copy's dictionary (patch #10).
  select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'translation',l.translation,'version',l.version,'provenance',coalesce(l.provenance,'kat')) order by l.id),'[]'::jsonb)
- from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null;
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=public.mirsa_runtime_store_bundle(p_bundle) and l.translation is not null;
 $$;
 revoke all on function public.mirsa_runtime_refresh(text,text,text) from public,anon,authenticated;
 grant execute on function public.mirsa_runtime_refresh(text,text,text) to service_role;
@@ -292,6 +325,9 @@ declare
  last_id uuid;
  has_more boolean;
  total_n bigint;
+ -- Store bundle (patch #10): labels live under the base bundle ID; the
+ -- capability checks below keep the exact bundle ID.
+ sb text := public.mirsa_runtime_store_bundle(p_bundle);
 begin
  -- One page: at most lim entries AND at most ~6MiB of source+translation
  -- bytes (leaving headroom under the 8MiB per-response transport cap).
@@ -300,8 +336,8 @@ begin
  -- paging always makes progress even for a single huge entry.
  with page_window as (
   select l2.id,l2.source,l2.translation,l2.version,coalesce(l2.provenance,'kat') as provenance
-  from public.mirsa_runtime_labels l2 join public.mirsa_runtime_caps c on c.user_id=l2.user_id and c.bundle_id=l2.bundle_id and c.revision=l2.revision
-  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l2.translation is not null
+  from public.mirsa_runtime_labels l2 join public.mirsa_runtime_caps c on c.user_id=l2.user_id and c.revision=l2.revision
+  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l2.bundle_id=sb and l2.translation is not null
   and (p_after is null or l2.id>p_after)
   order by l2.id limit lim
  ),
@@ -318,20 +354,20 @@ begin
  -- The page is the first N rows in ascending id order (a prefix, after
  -- the byte bound), so its last row is the Nth smallest id overall.
  select id into last_id
- from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null
  and (p_after is null or l.id>p_after)
  order by l.id asc limit 1 offset greatest(jsonb_array_length(page)-1,0);
  if last_id is null then
   has_more := false;
  else
-  select exists(select 1 from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
-   where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+  select exists(select 1 from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
+   where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null
    and l.id>last_id) into has_more;
  end if;
  select count(*) into total_n
- from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null;
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null;
  return jsonb_build_object('entries',page,'next',case when has_more then last_id::text else null end,'total',total_n);
 end $$;
 revoke all on function public.mirsa_runtime_refresh_page(text,text,text,uuid,integer) from public,anon,authenticated;
@@ -343,9 +379,11 @@ grant execute on function public.mirsa_runtime_refresh_page(text,text,text,uuid,
 -- group. This keeps dictionary/store traffic O(batch).
 create or replace function public.mirsa_runtime_lookup(p_hash text,p_bundle text,p_revision text,p_sources jsonb)
 returns jsonb language sql security definer set search_path='' as $$
+ -- Same split as refresh (patch #10): capability on the exact bundle ID,
+ -- labels on the store bundle.
  select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'translation',l.translation,'version',l.version,'provenance',coalesce(l.provenance,'kat')) order by l.id),'[]'::jsonb)
- from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=public.mirsa_runtime_store_bundle(p_bundle) and l.translation is not null
  and l.source in(select value from jsonb_array_elements_text(coalesce(p_sources,'[]'::jsonb)));
 $$;
 revoke all on function public.mirsa_runtime_lookup(text,text,text,jsonb) from public,anon,authenticated;
@@ -434,11 +472,14 @@ end $$;
 -- null for such labels; the client accepts a null review pair.
 create or replace function public.mirsa_runtime_receipt(p_hash text,p_bundle text,p_revision text,p_items jsonb)
 returns jsonb language sql security definer set search_path='' as $$
+ -- Same split as refresh (patch #10): capability on the exact bundle ID,
+ -- labels on the store bundle.
  select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'labelId',l.id,'reviewId',r.id,'kind',r.kind,'version',l.version) order by l.id),'[]'::jsonb)
  from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c
- on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
+ on c.user_id=l.user_id and c.revision=l.revision
  left join lateral(select id,kind from public.mirsa_runtime_reviews where label_id=l.id order by created_at,id limit 1) r on true
  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision
+ and l.bundle_id=public.mirsa_runtime_store_bundle(p_bundle)
  and l.source in(select value->>'text' from jsonb_array_elements(p_items));
 $$;
 revoke all on function public.mirsa_runtime_provider_slot(),public.mirsa_runtime_provider_backoff(),public.mirsa_runtime_receipt(text,text,text,jsonb) from public,anon,authenticated;

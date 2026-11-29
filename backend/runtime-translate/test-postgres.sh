@@ -18,6 +18,7 @@ SQL
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f schema.sql
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f schema.test.sql
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f queue.test.sql
+psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f linked-device.test.sql
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f capacity.test.sql
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 -f signing-50k.test.sql
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 <<'SQL'

@@ -40,6 +40,8 @@ struct PersonalProjectDetailView: View {
     @State private var workspace: ProjectFolderLocation?
     @State private var showProjectLogs = false
     @State private var showInstallLog = false
+    /// Linked-device steps sheet (patch #10) for the attempt that just finished.
+    @State private var linkedStepsPlan: LinkedDeviceNotifications.Plan?
     @StateObject private var versionArchive = MirsaVersionArchive.shared
 
     private var configOnly: Bool { selected == nil }
@@ -119,6 +121,10 @@ struct PersonalProjectDetailView: View {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }
                     } }
             }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        }
+        .sheet(item: $linkedStepsPlan) { plan in
+            LinkedDeviceStepsView(plan: plan)
+                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
         .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil } })) {
             Button(personalText("OK", "تمام")) { resultAlert = nil }
@@ -597,6 +603,23 @@ struct PersonalProjectDetailView: View {
     @State private var injectionCaps = InjectionCapabilities()
     @State private var targetList: [(id: String, kind: String, label: String)] = []
     @State private var targetsLoading = false
+    /// Effective project name/bundle ID for this attempt: the edited draft
+    /// values when non-empty, otherwise the library app's own values.
+    private var effectiveProjectName: String {
+        let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? app.name : trimmed
+    }
+    private var effectiveProjectBundleID: String {
+        let trimmed = draft.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? app.bundleID : trimmed
+    }
+    /// Linked-device plan for the current draft (preview for the steps
+    /// button). Nil when the option is off or the app is unsupported.
+    private var linkedPlanPreview: LinkedDeviceNotifications.Plan? {
+        LinkedDeviceNotifications.plan(for: app, effectiveBundleID: effectiveProjectBundleID,
+                                       effectiveName: effectiveProjectName,
+                                       enabled: draft.linkedDeviceNotifications ?? false)
+    }
     private var backgroundNotificationsSettings: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(isOn: Binding(get: { draft.backgroundNotifications ?? false }, set: { draft.backgroundNotifications = $0 })) {
@@ -608,6 +631,27 @@ struct PersonalProjectDetailView: View {
             Text(personalText("Uses battery and stops if you force-quit the app", "بتاكل بطارية، وبتوقف إذا سكّرت التطبيق من المهام"))
                 .font(.caption).foregroundStyle(.secondary).padding(.leading, 32)
                 .accessibilityIdentifier("project-sign-background-hint")
+            // Linked-device copy (patch #10): runs as "<bundleID>.mirsa" with
+            // a "+" display name next to the official app, so the official
+            // app keeps delivering notifications. WhatsApp, Telegram and
+            // Discord only; other apps show the option disabled with a note.
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: Binding(get: { draft.linkedDeviceNotifications ?? false }, set: { draft.linkedDeviceNotifications = $0 })) {
+                    HStack(alignment: .center, spacing: 10) {
+                        settingSymbol("link.badge.plus", color: LCPalette.green)
+                        Text(LinkedDeviceNotifications.title).font(.subheadline)
+                    }
+                }.tint(LCPalette.green).disabled(!LinkedDeviceNotifications.isSupported(app.bundleID))
+                    .accessibilityIdentifier("project-sign-linked-device-notifications")
+                Text(LinkedDeviceNotifications.isSupported(app.bundleID) ? LinkedDeviceNotifications.description : LinkedDeviceNotifications.unsupportedNote)
+                    .font(.caption).foregroundStyle(.secondary).padding(.leading, 32)
+                    .accessibilityIdentifier("project-sign-linked-device-hint")
+                if draft.linkedDeviceNotifications ?? false, let plan = linkedPlanPreview {
+                    Button(LinkedDeviceNotifications.stepsButton) { linkedStepsPlan = plan }
+                        .font(.subheadline).padding(.leading, 32)
+                        .accessibilityIdentifier("project-sign-linked-device-steps")
+                }
+            }
             if draft.backgroundNotifications ?? false {
                 VStack(alignment: .leading, spacing: 10) {
                     toggle(personalText("Silent audio", "صوت صامت"), personalText("Opt in to silent playback, without the microphone. Stops on interruption; may affect the app’s audio.", "موافقة على تشغيل صوت صامت بدون ميكروفون. بيوقف عند المقاطعة، وممكن يأثر على صوت التطبيق."), Binding(get: { draft.backgroundAudio ?? false }, set: { draft.backgroundAudio = $0 }))
@@ -874,6 +918,19 @@ struct PersonalProjectDetailView: View {
         options.backgroundMethods = []
         if draft.backgroundAudio ?? false { options.backgroundMethods.append(.audio) }
         if draft.backgroundLocation ?? false { options.backgroundMethods.append(.significantLocation) }
+        // Linked-device copy (patch #10): the signed copy runs as
+        // "<bundleID>.mirsa" with a "+" display name, next to the official
+        // app. Off by default; when off, nothing below changes behaviour.
+        // Translation keeps working: the server's translation store is
+        // keyed by the base bundle ID (see backend/runtime-translate/
+        // schema.sql mirsa_runtime_store_bundle), so the .mirsa copy shares
+        // the original app's dictionary and reviewed translations.
+        let linkedPlan = linkedPlanPreview
+        if let linkedPlan {
+            options.bundleID = linkedPlan.linkedBundleID
+            options.displayName = linkedPlan.linkedName
+            options.linkedDeviceNotifications = true
+        }
         options.strictProfile = draft.strictProfile ?? false
         options.gameMode = draft.gameMode ?? .keep
         options.fixDarkIcon = draft.fixDarkIcon ?? false
@@ -918,7 +975,8 @@ struct PersonalProjectDetailView: View {
         if let material {
             showInstallLog = true
             signing.start(projectID: app.id, title: app.name, input: input, material: material,
-                          pairingPath: PairingController.pairingFilePath(), options: signingOptions, selectedTweakIDs: selectedTweakIDs)
+                          pairingPath: PairingController.pairingFilePath(), options: signingOptions, selectedTweakIDs: selectedTweakIDs,
+                          linkedPlan: linkedPlan)
             return
         }
         configBusy = true
@@ -945,6 +1003,10 @@ struct PersonalProjectDetailView: View {
             // Keep this inline in the bottom bar instead of showing a success/failure modal.
             resultAlert = nil
             message = ArabicLocalizationPipeline.lastNotice
+            // A linked-device copy installed via handoff still needs its
+            // linking steps (the install log cover may still be up; the
+            // sheet presents once it is dismissed).
+            if let linked = state.linkedPlan { linkedStepsPlan = linked }
             return
         }
         guard let result = state.result else {
@@ -959,10 +1021,14 @@ struct PersonalProjectDetailView: View {
             message = personalText("Signed locally but install failed: ", "تم التوقيع بس التثبيت فشل: ") + (result.installError ?? "")
                 + "\n" + personalText("The signed IPA was kept for sharing.", "الـ IPA الموقّع انحفظ للمشاركة.")
         }
-        if result.bundleIdentifierChanged { message = (message ?? "") + "\nتم تغيير المعرّف ليطابق البروفايل" }
+        if result.bundleIdentifierChanged, state.linkedPlan == nil { message = (message ?? "") + "\nتم تغيير المعرّف ليطابق البروفايل" }
         if !result.verification.isVerified { message = (message ?? "") + "\n" + result.verification.warningText }
         if let notice = ArabicLocalizationPipeline.lastNotice { message = (message ?? "") + "\n" + notice }
         sharing = !result.installed
-        resultAlert = message
+        // A linked-device copy that installed shows its linking steps
+        // instead of the generic result alert (the message stays inline
+        // in the bottom bar). On install failure the share sheet opens
+        // and the alert stays, as before.
+        if let linked = state.linkedPlan, result.installed { linkedStepsPlan = linked } else { resultAlert = message }
     }
 }

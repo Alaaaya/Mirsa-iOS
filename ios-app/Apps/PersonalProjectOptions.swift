@@ -40,6 +40,9 @@ struct PersonalProjectOptions: Sendable {
     /// Opt-in generic runtime Arabic dictionary and missing-only online grant on a separate signing copy.
     var backgroundNotifications = false
     var backgroundMethods: [BackgroundNotificationMethod] = []
+    /// Opt-in linked-device copy (patch #10): the signed copy runs as
+    /// "<bundleID>.mirsa" with a "+" display name next to the official app.
+    var linkedDeviceNotifications = false
     var translateToArabic = false
 
     /// Copy the optional persisted choice into this attempt, never retain a live draft.
@@ -72,6 +75,8 @@ struct PersonalProjectDraft: Codable, Equatable {
     var backgroundNotifications: Bool? = nil
     var backgroundAudio: Bool? = nil
     var backgroundLocation: Bool? = nil
+    /// Linked-device copy (patch #10). Optional key: old projects remain off.
+    var linkedDeviceNotifications: Bool? = nil
     var strictProfile: Bool? = nil
     var additionalProfileIDs: [String]? = nil
     var gameMode: PersonalGameMode? = nil
