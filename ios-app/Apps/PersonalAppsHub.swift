@@ -452,38 +452,55 @@ struct PersonalAppsHub: View {
             signedPreview = (try? await Task.detached { try SignedAppsCatalog.load() }.value) ?? []
         }
     }
-    /// Mini grid for the signed-apps card: icons of the 5 newest signed
-    /// apps plus a "+N" tile for the rest; a plain folder icon when empty.
-    @ViewBuilder private var signedAppsMiniGrid: some View {
+    /// Overlapping stack for the signed-apps card: the 3 newest signed apps,
+    /// middle icon large on top, side icons smaller and slightly tilted; a plain
+    /// folder icon when empty. Replaces the 5-icon grid + "+N" tile (patch #5).
+    @ViewBuilder private var signedAppsStack: some View {
         if signedPreview.isEmpty {
             Image(systemName: "folder")
                 .font(.system(size: MirsaIconSize.m, weight: .semibold))
                 .foregroundStyle(MirsaPalette.textSecondary)
                 .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
+                .frame(height: 64)
         } else {
-            let cells = Array(signedPreview.prefix(5))
-            let rest = signedPreview.count - cells.count
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 4), count: 3), spacing: 4) {
-                ForEach(cells) { item in
-                    if let png = item.iconPNG, let image = UIImage(data: png) {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: 30, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    } else {
-                        ZStack {
-                            Image(systemName: "app.badge.checkmark").font(.caption).foregroundStyle(MirsaPalette.accentGradient)
-                        }.frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    }
+            let icons = Array(signedPreview.prefix(3))
+            ZStack {
+                if icons.count > 1 {
+                    signedAppIcon(icons[1], size: 40)
+                        .rotationEffect(.degrees(-12))
+                        .offset(x: -30)
                 }
-                if rest > 0 {
-                    Text("+\(rest)").font(.caption.weight(.bold)).foregroundStyle(MirsaPalette.textSecondary)
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                if icons.count > 2 {
+                    signedAppIcon(icons[2], size: 40)
+                        .rotationEffect(.degrees(12))
+                        .offset(x: 30)
                 }
-            }.frame(width: 98)
+                signedAppIcon(icons[0], size: 56)
+                    .shadow(color: .black.opacity(0.3), radius: 6, y: 3)
+            }.frame(height: 64)
         }
+    }
+
+    /// One signed-app icon (PNG from the signed IPA itself, generic fallback otherwise).
+    @ViewBuilder private func signedAppIcon(_ item: SignedAppsCatalog.Item, size: CGFloat) -> some View {
+        if let png = item.iconPNG, let image = UIImage(data: png) {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        } else {
+            ZStack {
+                Image(systemName: "app.badge.checkmark").font(.caption).foregroundStyle(MirsaPalette.accentGradient)
+            }.frame(width: size, height: size)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))
+        }
+    }
+
+    /// Card title with the signed-app count ("التطبيقات الموقّعة 28");
+    /// plain title when empty. The title itself resolves in all five languages.
+    private var signedAppsCardTitle: String {
+        signedPreview.isEmpty ? SignedAppsFolderView.title
+            : "\(SignedAppsFolderView.title) \(signedPreview.count)"
     }
     private func removeTweak(_ id: UUID, from app: PersonalLibraryApp) {
         do {
@@ -571,19 +588,24 @@ struct PersonalAppsHub: View {
                         Button { showCertificates = true } label: {
                             VStack(spacing: MirsaSpacing.s) {
                                 Image(systemName: "signature")
-                                    .font(.system(size: MirsaIconSize.m, weight: .semibold))
+                                    .font(.system(size: 30, weight: .semibold))
                                     .foregroundStyle(.white)
-                                    .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
-                                    .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
+                                    .frame(width: 64, height: 64)
+                                    .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
+                                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
                                 Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
-                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card).appsGlass(cornerRadius: MirsaRadius.l)
+                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
+                            .background(MirsaPalette.certificatesGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
+                            .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.certificatesTop)
                         }.buttonStyle(.mirsaPress)
                         .accessibilityIdentifier("projects-certificates-card")
                         Button { showSignedApps = true } label: {
                             VStack(spacing: MirsaSpacing.s) {
-                                signedAppsMiniGrid
-                                Text(SignedAppsFolderView.title).font(MirsaFont.cardTitle)
-                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card).appsGlass(cornerRadius: MirsaRadius.l)
+                                signedAppsStack
+                                Text(signedAppsCardTitle).font(MirsaFont.cardTitle)
+                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
+                            .background(MirsaPalette.signedAppsGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
+                            .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.signedAppsTop)
                         }.buttonStyle(.mirsaPress)
                         .accessibilityIdentifier("projects-signed-apps-card")
                     }

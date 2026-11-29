@@ -15,6 +15,19 @@ enum MirsaPalette {
         LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
+    /// Projects page hero cards (patch #5/#6): saturated gradients drawn under
+    /// the glass, so the glass/blur stay; Classic theme keeps the tint gradient.
+    static let certificatesTop = Color(red: 0.55, green: 0.47, blue: 1.0)
+    static let certificatesBottom = Color(red: 0.32, green: 0.20, blue: 0.85)
+    static var certificatesGradient: LinearGradient {
+        LinearGradient(colors: [certificatesTop, certificatesBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+    static let signedAppsTop = Color(red: 0.08, green: 0.72, blue: 0.62)
+    static let signedAppsBottom = Color(red: 0.04, green: 0.42, blue: 0.52)
+    static var signedAppsGradient: LinearGradient {
+        LinearGradient(colors: [signedAppsTop, signedAppsBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     /// Solid surfaces (no blur). Card sits on the aurora background; sheet is a page colour.
     static let card = Color(red: 0.110, green: 0.114, blue: 0.212)        // #1C1D36
     static let cardTop = Color(red: 0.137, green: 0.141, blue: 0.255)     // #232441
