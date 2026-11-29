@@ -11,6 +11,25 @@ function mockDb(seed: Record<string,string> = {}){
   if(name==='mirsa_runtime_queue'){for(const it of args.p_items)if(!labels.has(it.text))labels.set(it.text,{});return{data:1};}
   if(name==='mirsa_runtime_receipt')return{data:args.p_items.map((it:any)=>({source:it.text,labelId:'11111111-1111-4111-8111-111111111111',reviewId:'22222222-2222-4222-8222-222222222222',kind:'missing',version:1}))};
   if(name==='mirsa_runtime_refresh')return{data:[...labels.entries()].filter(([,v])=>v.translation).map(([source,v])=>({source,translation:v.translation,version:1,provenance:'gemini'}))};
+  // The dictionary flow looks up exactly the batch's sources (not the whole
+  // dictionary) before and after the provider call.
+  if(name==='mirsa_runtime_lookup')return{data:[...labels.entries()].filter(([source,v])=>v.translation && (args.p_sources as string[]).includes(source)).map(([source,v])=>({source,translation:v.translation,version:1,provenance:'gemini'}))};
+  // Paged refresh: rows in insertion order, at most p_limit rows AND ~6MiB
+  // of bytes per page (the real RPC's byte bound), at least one row.
+  if(name==='mirsa_runtime_refresh_page'){
+    const all=[...labels.entries()].filter(([,v])=>v.translation).map(([source,v],i)=>({id:'11111111-1111-4111-8111-'+String(i).padStart(12,'0'),source,translation:v.translation as string,version:1,provenance:'gemini'}));
+    const limit=Math.min(Math.max(Number(args.p_limit ?? 5000),1),10000);
+    const start=typeof args.p_after==='string' ? all.findIndex(r=>r.id===args.p_after)+1 : 0;
+    const enc=new TextEncoder();let bytes=0;const entries=[];
+    for(let i=start;i<all.length && entries.length<limit;i++){
+      const size=enc.encode(all[i].source).length+enc.encode(all[i].translation).length;
+      if(entries.length>0 && bytes+size>6*1024*1024) break;
+      bytes+=size;entries.push({source:all[i].source,translation:all[i].translation,version:1,provenance:'gemini'});
+    }
+    const last=entries.length>0 ? all[start+entries.length-1].id : null;
+    const more=last!==null && all.findIndex(r=>r.id===last)+1<all.length;
+    return{data:{entries,next:more?last:null,total:all.length}};
+  }
   if(name==='mirsa_runtime_provider_slot')return{data:true};
   if(name==='mirsa_runtime_provider_backoff')return{data:true};
   if(name==='mirsa_runtime_store'){for(const e of args.p_entries){const l=labels.get(e.source);if(l)l.translation=e.translation;}return{data:args.p_entries.length};}

@@ -273,9 +273,7 @@ enum RuntimeArabicPipeline {
         // so nothing English is ever staged as Arabic. The merge stage never
         // fails on an empty table: signing continues with the dylib and the
         // online capability, and the Arabic arrives after reopen.
-        let policy = ArabicIPALocalizer.ScanPolicy(maxItems: RuntimeTranslationScanner.maxItems,
-            maxTotal: RuntimeTranslationScanner.maxTotalTextBytes, countsUTF8Bytes: true,
-            textFilter: RuntimeTranslationScanner.safeText)
+        let policy = ArabicIPALocalizer.ScanPolicy.unbounded(textFilter: RuntimeTranslationScanner.safeText)
         let scan = try ArabicIPALocalizer.scan(app: app, policy: policy)
         if !scan.hasArabic {
             let values: [String: String] = Dictionary(uniqueKeysWithValues: scan.items.compactMap { item in
@@ -342,8 +340,7 @@ enum RuntimeArabicPipeline {
             }
             let online = RuntimeArabicBackendTranslator.validOnline(package.online, bundleID: bundleID, revision: revision)
             if let canonical = package.canonicalDictionary, online != nil,
-               canonical.bundleID == bundleID, canonical.revision == revision,
-               canonical.translations.count <= 20_000 {
+               canonical.bundleID == bundleID, canonical.revision == revision {
                 // Canonical entries overwrite provider translations when
                 // present. A mismatched bundle/revision or an unsafe entry
                 // is skipped, never fatal: signing continues with the
@@ -354,19 +351,18 @@ enum RuntimeArabicPipeline {
                     table[source] = value
                 }
             }
-            // Signing never stops because of translation (standing rule):
-            // an empty or mismatched dictionary, or a failed Gemini call,
-            // continues signing with the dylib embedded. The server persists
-            // every requested text in the review queue before the provider
-            // call, so the Arabic arrives online after reopen; the user sees
-            // the queued notice. A provider-quota deferral (429/503/
-            // throttled, or kat_review_required) is one way to get here, but
-            // any empty table takes the same path now. No other model is
-            // ever called. Only a missing account/activation, before this
-            // point, still stops signing.
-            let queuedForReview = !package.queueReceipts.isEmpty &&
-                package.deferredReasons.contains(where: { ["provider_429", "provider_503", "provider_throttled", "kat_review_required", "provider_empty"].contains($0) })
-            let pendingReview = online != nil && (table.isEmpty || queuedForReview)
+            // Signing never stops because of translation (standing rule).
+            // At-signing Gemini translation is gone (patch #4, revised):
+            // signing embeds only the stored canonical translations, and
+            // the rest completes after installation from inside the signed
+            // app (the dylib's missing path reports every untranslated
+            // text it renders; the server queues it and the watcher loop
+            // translates it, so the Arabic arrives OTA on the next
+            // refresh). The user sees the queued notice whenever any
+            // scanned text has no embedded translation yet — that is the
+            // normal case for a first signing, not a failure. Only a
+            // missing account/activation, before this point, stops signing.
+            let pendingReview = online != nil && scan.items.contains { table[$0.text] == nil }
             // Key-based map alongside the text-based table: NSBundle lookups arrive
             // by localization key (opaque keys, SwiftUI catalogs), so the dylib can
             // answer by key first and fall back to the resolved English text.
@@ -413,7 +409,37 @@ enum RuntimeArabicPipeline {
             // Record WHY the dictionary is empty, when it is: the signed IPA
             // itself carries the diagnosis for the next inspection.
             if let firstError = package.dictionaryErrors.first { dictionary["dictionaryError"] = firstError }
-            let data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
+            // A 50k-entry dictionary serializes past the dylib's 8MiB
+            // embedded-config bound. Never fail signing on config size:
+            // drop the key map first (keys are still answered through the
+            // text-based table), then truncate the translations table to
+            // the largest alphabetically sorted prefix that fits. Whatever
+            // is cut still ships in the static .strings files and arrives
+            // through the paged dylib refresh after reopen. The prefix is
+            // found by binary search (~16 serializations), never by
+            // dropping one entry at a time.
+            var data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
+            if data.count > 8 * 1_048_576 {
+                dictionary.removeValue(forKey: "keys")
+                data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
+            }
+            if data.count > 8 * 1_048_576, let fullTable = dictionary["translations"] as? [String: String] {
+                let sortedKeys = fullTable.keys.sorted()
+                var low = 0, high = sortedKeys.count
+                while low < high {
+                    let mid = (low + high + 1) / 2
+                    var prefix: [String: String] = [:]
+                    prefix.reserveCapacity(mid)
+                    for key in sortedKeys.prefix(mid) { prefix[key] = fullTable[key] }
+                    dictionary["translations"] = prefix
+                    data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
+                    if data.count <= 8 * 1_048_576 { low = mid } else { high = mid - 1 }
+                }
+                var prefix: [String: String] = [:]
+                for key in sortedKeys.prefix(low) { prefix[key] = fullTable[key] }
+                dictionary["translations"] = prefix
+                data = try JSONSerialization.data(withJSONObject: dictionary, options: [.sortedKeys])
+            }
             guard data.count <= 8 * 1_048_576 else { throw RuntimeTranslationError.invalid }
             try data.write(to: config, options: [.atomic, .completeFileProtection])
             try writeStaticArabic(app: copy, table: table)
@@ -477,100 +503,61 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                   let activation = online["activation"],
                   activationScope(activation, account: account, bundle: bundleID, revision: revision, installation: installation,
                                   capability: online["token"] ?? "") else { throw RuntimeTranslationError.invalid }
-            var groups: [[ArabicIPALocalizer.Item]] = [], current: [ArabicIPALocalizer.Item] = [], chars = 0
-            for item in items where RuntimeTranslationScanner.safeText(item.text) && !RuntimeTranslationScanner.isCodeLike(item.text) {
-                if current.count == 128 || chars + item.text.utf16.count > 8192 { groups.append(current); current = []; chars = 0 }
-                current.append(item); chars += item.text.utf16.count
-            }
-            if !current.isEmpty { groups.append(current) }
-            var translations: [String: String] = [:]
-            var receipts: [[String: Any]] = [], reasons: [String] = []
-            // A group records its failure only while it never succeeds: a 429
-            // group retried later must not leave a stale error behind (the
-            // signed dictionaryError names the first group that ultimately
-            // failed, never a group that recovered).
-            var groupErrors: [Int: String] = [:]
-            stage = .dictionary
-            // Signing never stops because of translation: a failed,
-            // mismatched or empty dictionary batch is recorded and the
-            // remaining groups are still attempted, and the texts stay
-            // queued server-side (the queue RPC runs before the provider
-            // call), so the dylib fetches them online after reopen. Only
-            // the account/activation stages above still throw: without a
-            // session there is no translation service at all. A silent
-            // break here used to ship an empty dictionary with no reason
-            // (Reloc signed exactly that: translations {} and no cause).
-            // 429 is a quota refusal, not a translation failure: the group
-            // is retried after the minute rolls over, up to 2 extra passes,
-            // so a burst that outruns the per-minute quota still queues
-            // every group instead of dropping the tail (NusaNX: 58 of 60
-            // groups died on 429 after the daily quota was exhausted).
-            var remaining = Array(groups.enumerated())
-            var pass = 0
-            while !remaining.isEmpty && pass < 3 {
-                if pass > 0 { try await Task.sleep(nanoseconds: 65_000_000_000) }
-                var retry: [(offset: Int, element: [ArabicIPALocalizer.Item])] = []
-                for (index, group) in remaining {
-                    try Task.checkCancellation()
-                    do {
-                        let response = try await http.post(endpoint, token: token, activation: activation, object: [
-                            "action": "dictionary", "consent": true, "bundleId": bundleID, "revision": revision,
-                            "items": group.map { ["id": $0.id, "text": $0.text] }
-                        ])
-                        guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
-                              let map = response["translations"] as? [String: String] else { throw RuntimeTranslationError.invalid }
-                        if let deferred = response["deferred"] as? String {
-                            if let verified = Self.acceptedDeferredReceipt(response, bundleID: bundleID,
-                                revision: revision, sources: group.map(\.text)) { receipts += verified; reasons.append(deferred) }
-                        } else if let verified = Self.queueReceipt(response, sources: group.map(\.text)) { receipts += verified }
-                        for item in group {
-                            if let value = map[item.id], ArabicIPALocalizer.isArabicTranslation(source: item.text, translated: value) { translations[item.text] = value }
-                        }
-                        groupErrors.removeValue(forKey: index)
-                    } catch let cancellation as CancellationError {
-                        throw cancellation
-                    } catch {
-                        let label = Self.dictionaryErrorLabel(error)
-                        groupErrors[index] = label
-                        if label == "http_429" { retry.append((index, group)) }
-                        continue
-                    }
-                }
-                remaining = retry
-                pass += 1
-            }
-            let errors = groupErrors.sorted(by: { $0.key < $1.key }).map(\.value)
-            // Scanner requests alone omit strings learned by previous runtime sessions.
-            // Fetch the entire canonical app/revision under the newly issued capability
-            // BEFORE packaging/signing; first launch must not depend on a later OTA call.
-            // The refresh is precedence-only: a failed, timed-out or mismatched
-            // refresh must not stop signing. Provider translations above are the
-            // base; canonical entries overwrite them in applyRequired when present.
+            // Stored translations only (patch #4, revised): signing NEVER
+            // waits for queue submission. The dictionary request returns
+            // fast with the translations already stored for this
+            // bundle/revision (paged canonical refresh below); signing
+            // then completes without sending any group to the queue.
+            // NusaNX proved the old design fatal: ~400 groups x 0.6-0.9s
+            // ate the 300s signing window, and iOS killed the signing
+            // task when it went to the background mid-submission.
+            // Texts not queued at signing complete after installation
+            // from inside the signed app: the dylib's missing path
+            // reports every untranslated text it renders, in batches
+            // (<=16 per flush, <=2048 chars, <=128/min), and the server
+            // queues each reported text durably before any provider call,
+            // so the watcher loop translates it and it arrives OTA on the
+            // next refresh. A text that fails to report stays pending
+            // (up to 4 attempts with backoff) and is re-reported on every
+            // render until it is translated, so no group is ever lost.
+            // Trade-off, stated plainly: at-signing Gemini translation is
+            // gone. A new app's first launch shows English for texts with
+            // no stored translation until the missing path + watcher loop
+            // deliver the Arabic OTA (typically within one watcher cycle
+            // after first render); the queued notice tells the user more
+            // Arabic is on its way.
             stage = .refresh
             try Task.checkCancellation()
             let canonical: RuntimeCanonicalDictionary?
-            if let capability = online["token"],
-               let refreshed = try? await http.post(endpoint, token: capability, activation: activation,
-                   object: ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision]) {
+            if let capability = online["token"] {
+                // Paginated canonical refresh: the server returns one page
+                // at a time (5000 entries per page, each page byte-bounded
+                // under the 8MiB transport cap); page until nextCursor is
+                // null so a 50k-entry dictionary arrives in full. The
+                // refresh is precedence-only: a failed, timed-out or
+                // mismatched refresh must not stop signing. Reviewed
+                // canonical entries are the embedded table: a Muse
+                // correction (provenance "muse") wins over Gemini output,
+                // like Kat's. A new app with no stored entries signs with
+                // an empty table plus the online capability, and the Arabic
+                // arrives after reopen through the missing path.
                 stage = .canonical
-                // Reviewed canonical entries are fetched for precedence, but they no
-                // longer gate the fresh provider translations: a new app with no reviewed
-                // entries used to sign with an EMPTY dictionary (Reloc shipped exactly
-                // that), because every fresh value was discarded here. Verified provider
-                // translations are embedded at signing; canonical entries overwrite them
-                // in applyRequired when they exist. Reviewers are Kat and Muse: a Muse
-                // correction (provenance "muse") wins over the Gemini provider output.
-                canonical = try? Self.canonicalDictionary(refreshed, bundleID: bundleID, revision: revision)
+                canonical = try? await Self.refreshCanonicalPages(http: http, endpoint: endpoint, token: capability,
+                    activation: activation, bundleID: bundleID, revision: revision)
             } else {
                 canonical = nil
             }
-            return RuntimeTranslationPackage(translations: translations, online: online, queueReceipts: receipts,
-                deferredReasons: reasons, canonicalDictionary: canonical, dictionaryErrors: errors)
+            return RuntimeTranslationPackage(translations: [:], online: online, queueReceipts: [],
+                deferredReasons: [], canonicalDictionary: canonical, dictionaryErrors: [])
         } catch { throw RuntimeTranslationStageError.at(error, stage) }
     }
 
     static func safeCanonicalEntry(source: String, value: String) -> Bool {
-        RuntimeTranslationScanner.safeText(source) && value.utf16.count <= 1024 &&
+        // No length cap on the translation value either (the old 1024 cap
+        // silently dropped every long canonical translation). The remaining
+        // guards still apply: safe source, acceptable translation, Arabic
+        // present, no CJK.
+        RuntimeTranslationScanner.safeText(source) &&
             ArabicIPALocalizer.acceptable(source: source, translated: value) &&
             value.range(of: "[\\u0600-\\u06ff]", options: .regularExpression) != nil &&
             value.range(of: "[\\u3400-\\u9fff\\uf900-\\ufaff\\u3040-\\u30ff\\uac00-\\ud7af]", options: .regularExpression) == nil
@@ -579,7 +566,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
     static func canonicalDictionary(_ response: [String: Any], bundleID: String,
                                     revision: String) throws -> RuntimeCanonicalDictionary {
         guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
-              let entries = response["entries"] as? [[String: Any]], entries.count <= 20_000 else {
+              let entries = response["entries"] as? [[String: Any]] else {
             throw RuntimeTranslationError.invalid
         }
         var table: [String: String] = [:], seen = Set<String>()
@@ -597,6 +584,30 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
         }
         return RuntimeCanonicalDictionary(bundleID: bundleID, revision: revision, translations: table)
     }
+    /// Paged canonical refresh: one page per request (5000 entries, each
+    /// page byte-bounded server-side under the 8MiB transport cap), until
+    /// nextCursor is null. Each page is validated through
+    /// canonicalDictionary; a failed page aborts the whole refresh (the
+    /// caller treats it as no canonical dictionary, never a partial one).
+    /// The 1000-page guard is loop safety only (1000 x 5000 = 5M entries).
+    static func refreshCanonicalPages(http: RuntimeTranslationHTTP, endpoint: URL, token: String,
+                                      activation: String, bundleID: String, revision: String,
+                                      configuration: URLSessionConfiguration = .ephemeral) async throws -> RuntimeCanonicalDictionary {
+        var table: [String: String] = [:]
+        var cursor: String? = nil
+        for _ in 0..<1000 {
+            var object: [String: Any] = ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision, "limit": 5000]
+            if let cursor { object["cursor"] = cursor }
+            let response = try await http.post(endpoint, token: token, activation: activation, object: object, configuration: configuration)
+            let page = try Self.canonicalDictionary(response, bundleID: bundleID, revision: revision)
+            for (source, value) in page.translations { table[source] = value }
+            guard let next = response["nextCursor"] as? String, !next.isEmpty else {
+                return RuntimeCanonicalDictionary(bundleID: bundleID, revision: revision, translations: table)
+            }
+            cursor = next
+        }
+        throw RuntimeTranslationError.invalid
+    }
     func activationScope(_ token: String, account: UUID, bundle: String, revision: String,
                                  installation: String, capability: String) -> Bool {
         let parts = token.split(separator: ".")
@@ -612,19 +623,6 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             claims["aud"] as? String == "mirsa-translated-app" &&
             claims["bundleId"] as? String == bundle && claims["revision"] as? String == revision &&
             claims["installationId"] as? String == installation && claims["capHash"] as? String == hash
-    }
-    /// Stable per-group failure token for the signed package. Status codes
-    /// and error kinds only; never URLs, bodies or credentials.
-    private static func dictionaryErrorLabel(_ error: Error) -> String {
-        guard let e = error as? RuntimeTranslationError else { return "error" }
-        switch e {
-        case .httpStatus(let code): return "http_\(code)"
-        case .network: return "network"
-        case .timeout: return "timeout"
-        case .invalid: return "invalid_response"
-        case .notConfigured: return "not_configured"
-        case .changedOriginal: return "changed_original"
-        }
     }
     /// A deferred result is successful only when this exact app/revision's complete
     /// public source set has a durable, versioned review receipt. No provider fallback.
@@ -750,9 +748,14 @@ final class RuntimeTranslationHTTP: NSObject, URLSessionTaskDelegate, @unchecked
         // Status is safe to diagnose; never include response bodies, URLs or credentials in errors.
         guard response.statusCode == 200 else { throw RuntimeTranslationError.httpStatus(response.statusCode) }
         // Full canonical refreshes include runtime-learned labels, not just a
-        // scanner batch. Match the server's bounded 8 MiB refresh contract;
-        // requests and all other response types keep the smaller 48 KiB limit.
-        let responseLimit = object["action"] as? String == "refresh" ? 8 * 1_048_576 : 48 * 1024
+        // scanner batch. Match the server's bounded 8 MiB refresh contract.
+        // A dictionary reply carries the batch's translations plus its queue
+        // receipts and canonical entries (three copies of the batch's text),
+        // so a 128-item group of long labels exceeds 48 KiB: the dictionary
+        // action gets the server's matching 256 KiB bound. All other
+        // response types keep the smaller 48 KiB limit.
+        let action = object["action"] as? String
+        let responseLimit = action == "refresh" ? 8 * 1_048_576 : action == "dictionary" ? 256 * 1024 : 48 * 1024
         guard response.expectedContentLength <= Int64(responseLimit) else { throw RuntimeTranslationError.invalid }
         var data = Data()
         for try await byte in bytes {

@@ -46,31 +46,26 @@ final class RuntimeStagingNetwork25Tests: XCTestCase {
             ArabicIPALocalizer.Item(id: "d", text: "Save changes")
         ]
         let revision = String(repeating: "ab", count: 32)
+        // Signing-time dictionary() is stored-only (patch #4, revised):
+        // it returns fast with the translations already stored for this
+        // bundle/revision and never posts groups to the queue. A fresh
+        // probe bundle has no stored translations, so the package is
+        // empty — signing completes immediately and the texts reach the
+        // queue after installation through the dylib missing path below.
         let package = try await translator.dictionary(bundleID: "com.example.stagingprobe", revision: revision, items: items)
         let arabic = { (s: String) in s.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } }
-        XCTAssertEqual(package.queueReceipts.count, items.count, "Every source must have a committed label and review outbox receipt")
-        if package.deferredReasons.isEmpty {
-            XCTAssertFalse(package.translations.isEmpty, "Successful provider returned no translations")
-        } else {
-            XCTAssertTrue(package.deferredReasons.allSatisfy { ["provider_429", "provider_503", "provider_throttled", "kat_review_required"].contains($0) })
-            // Missing values render verbatim. No error, fabricated Arabic or crash.
-            for item in items where package.translations[item.text] == nil {
-                XCTAssertEqual(package.translations[item.text] ?? item.text, item.text)
-            }
-            print("Live native provider fallback verified committed queue receipt and original text")
-        }
+        XCTAssertTrue(package.translations.isEmpty, "fresh probe bundle must have no stored translations")
+        XCTAssertTrue(package.queueReceipts.isEmpty, "signing must not post groups to the queue")
+        XCTAssertTrue(package.deferredReasons.isEmpty)
+        XCTAssertTrue(package.dictionaryErrors.isEmpty)
         for (source, translated) in package.translations {
             XCTAssertTrue(arabic(translated), "not Arabic: \(source)")
             for spec in ["%d", "%@"] where source.contains(spec) { XCTAssertTrue(translated.contains(spec), "specifier lost in \(source)") }
         }
-        if package.deferredReasons.isEmpty {
-            XCTAssertNotNil(package.translations["%d items selected"], "specifier string missing from dictionary")
-            XCTAssertNotNil(package.translations["Open %@ settings"])
-        }
-        // Missing/unknown ids must fail open (no throw, no bogus entries).
+        // Unknown ids fail open: a stored-only lookup returns no entries.
         let missing = try await translator.dictionary(bundleID: "com.example.stagingprobe", revision: revision,
             items: [ArabicIPALocalizer.Item(id: "zz", text: "Zzqx unlikelyword")])
-        XCTAssertTrue(missing.translations.values.allSatisfy { arabic($0) })
+        XCTAssertTrue(missing.translations.isEmpty)
         // The issued runtime capability must exist and drive a real 'missing' request exactly as the injected dylib does.
         let online = try XCTUnwrap(package.online, "staging issued no runtime capability")
         XCTAssertNotNil(RuntimeArabicBackendTranslator.validOnline(online, bundleID: "com.example.stagingprobe", revision: revision))
@@ -83,6 +78,11 @@ final class RuntimeStagingNetwork25Tests: XCTestCase {
         XCTAssertNotNil(RuntimeArabicBackendTranslator.queueReceipt(reply, sources: ["删除 %d 张照片"]))
         if let value = map["s0"] {
             XCTAssertTrue(arabic(value)); XCTAssertTrue(value.contains("%d"))
+            // The reported text is now stored: a refresh returns it.
+            let refresh = try await RuntimeTranslationHTTP().post(grantEndpoint, token: grant, activation: online["activation"], object: [
+                "action": "refresh", "consent": true, "bundleId": "com.example.stagingprobe", "revision": revision])
+            let entries = try XCTUnwrap(refresh["entries"] as? [[String: Any]])
+            XCTAssertTrue(entries.contains { $0["source"] as? String == "删除 %d 张照片" }, "missing text did not reach the refresh")
         } else {
             XCTAssertTrue(["provider_429", "provider_503", "provider_throttled", "kat_review_required"].contains(reply["deferred"] as? String ?? ""))
             XCTAssertEqual(map["s0"] ?? "删除 %d 张照片", "删除 %d 张照片")

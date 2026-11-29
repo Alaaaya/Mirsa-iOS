@@ -459,7 +459,7 @@ __attribute__((visibility("default"))) int MirsaRuntimeTestApplyJSON(const char 
   NSData *data=[NSData dataWithBytes:json length:strlen(json)];
   if(data.length>8*1024*1024)return 0;
   id obj=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-  if(![obj isKindOfClass:NSDictionary.class] || ![obj[@"entries"] isKindOfClass:NSArray.class] || [obj[@"entries"] count]>20000)return 0;
+  if(![obj isKindOfClass:NSDictionary.class] || ![obj[@"entries"] isKindOfClass:NSArray.class])return 0;
   ApplyOnlineEntries(obj[@"entries"]);return 1;
  } @catch(__unused NSException *e){return 0;}
 }

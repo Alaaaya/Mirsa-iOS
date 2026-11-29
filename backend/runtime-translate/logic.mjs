@@ -4,11 +4,16 @@ export class Fault extends Error { constructor(code, status = 400) { super(code)
 export const fail = (code, status) => { throw new Fault(code, status); };
 export const byteLength = s => new TextEncoder().encode(s).length;
 export function safeText(s) {
+  // No length cap any more: a long source is translated or stays original,
+  // never rejected for its length (the old 1024 cap dropped long UI labels
+  // at extraction, and one over-long item then failed the whole signing
+  // batch server-side). Per-request totals still bound the request size
+  // (validate maxTotal), and the 48KiB body cap still bounds transport.
   // Digit rule is 7+ CONSECUTIVE digits on purpose: a phone number or long
   // ID always contains such a run ('2298195' in '+49 (179) 2298195'), while
   // an ordinary date ('10.10.2026', longest run 4) is normal UI text and
   // must pass. The old separator-tolerant rule blocked every date.
-  return typeof s === 'string' && s.trim().length > 0 && s.length <= 1024 &&
+  return typeof s === 'string' && s.trim().length > 0 &&
     !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(s) &&
     !/(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b|[0-9０-９]{7,}|(?:bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]|(?:sk-|eyJ)[a-zA-Z0-9_-]{12}|[a-zA-Z0-9_+/=-]{40,}|(?:\/Users\/|\/home\/|file:\/\/))/iu.test(s);
 }
@@ -26,14 +31,30 @@ export function runtimeSafeText(s) {
 export function validate(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail('bad_body');
   if (!['issue','dictionary','missing','refresh'].includes(body.action)) fail('bad_action');
-  const keys = ['action','bundleId','revision','consent',...(body.action === 'issue' ? ['installationId'] : body.action === 'refresh' ? [] : ['items'])];
+  const keys = ['action','bundleId','revision','consent',...(body.action === 'issue' ? ['installationId'] : body.action === 'refresh' ? ['cursor','limit'] : ['items'])];
   if (Object.keys(body).some(k => !keys.includes(k))) fail('bad_fields');
   if (typeof body.bundleId !== 'string' || !BUNDLE_RE.test(body.bundleId) || !body.bundleId.includes('.')) fail('bad_bundle');
   if (typeof body.revision !== 'string' || !HASH_RE.test(body.revision)) fail('bad_revision');
   if (body.consent !== true) fail('consent_required',403);
   if (body.action === 'issue' && (typeof body.installationId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.installationId))) fail('bad_installation');
-  if (['issue','refresh'].includes(body.action)) return { ...body, chars: 0 };
-  const runtime = body.action === 'missing', maxItems = runtime ? 16 : 128, maxTotal = runtime ? 2048 : 8192;
+  if (body.action === 'refresh') {
+    // Paginated refresh: cursor is the id of the last entry of the previous
+    // page (opaque to the client; null/omitted for the first page), limit is
+    // the page size (server default 5000, clamped to 10000 in the RPC).
+    // No total cap: the client pages until nextCursor is null, so a 50k-entry
+    // dictionary arrives in full.
+    if (body.cursor !== undefined && body.cursor !== null &&
+        (typeof body.cursor !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(body.cursor))) fail('bad_cursor');
+    if (body.limit !== undefined && body.limit !== null &&
+        (typeof body.limit !== 'number' || !Number.isInteger(body.limit) || body.limit < 1 || body.limit > 10000)) fail('bad_limit');
+    return { ...body, chars: 0 };
+  }
+  if (body.action === 'issue') return { ...body, chars: 0 };
+  // Dictionary maxTotal is 16384 chars per request (was 8192): a single long
+  // source must fit in its own group, and the client chunks groups at 8192,
+  // so only a lone item over 16384 can trip this. The 48KiB body cap is the
+  // ultimate transport bound. Missing keeps 2048 (the dylib chunks at 2048).
+  const runtime = body.action === 'missing', maxItems = runtime ? 16 : 128, maxTotal = runtime ? 2048 : 16384;
   if (!Array.isArray(body.items) || !body.items.length || body.items.length > maxItems) fail('bad_items');
   const ids = new Set(); let chars = 0;
   for (const item of body.items) {
@@ -71,7 +92,6 @@ export function filterTranslations(items, map) {
 export function unsafeTextReason(value) {
   if (typeof value !== 'string') return 'not a string';
   if (value.trim().length === 0) return 'empty translation';
-  if (value.length > 1024) return 'longer than 1024 characters';
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)) return 'contains control or bidi-override characters';
   if (/(?:https?:|www\.|mailto:)/iu.test(value)) return 'contains a URL or mailto link';
   if (/[\w.+-]+@[\w.-]+/iu.test(value)) return 'contains an email address';

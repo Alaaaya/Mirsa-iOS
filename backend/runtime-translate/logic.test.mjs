@@ -18,11 +18,30 @@ test('consent, unknown fields, invalid actions and request identity',()=>{
 });
 test('bounded sizes and items prevent bulk exfil',()=>{
  rejects({items:Array.from({length:17},(_,i)=>({id:'x'+i,text:'设置'}))},'bad_items');
- // No 256-char ceiling any more: a 257-char label validates (server safeText
- // still caps at 1024); the 1025-char one is unsafe.
+ // No length cap any more, on the source or the translation: a 1025-char
+ // label validates, and so does a 5000-char one; only the per-request total
+ // (16384 chars for dictionary, 2048 for missing) still bounds a batch.
  assert.equal(validate({...base,items:[{id:'x',text:'设'.repeat(257)}]}).items.length,1);
- rejects({items:[{id:'x',text:'设'.repeat(1025)}]},'unsafe_text');
+ assert.equal(validate({...base,items:[{id:'x',text:'设'.repeat(1025)}]}).items.length,1);
+ // Dictionary batches allow 16384 chars per request (missing keeps 2048):
+ // a 5000/9000-char item validates there, a 17000-char one is too large.
+ assert.equal(validate({...base,action:'dictionary',items:[{id:'x',text:'设'.repeat(5000)}]}).items.length,1);
+ assert.equal(validate({...base,action:'dictionary',items:[{id:'x',text:'Settings '.repeat(1000).trim()}]}).items.length,1);
+ rejects({action:'dictionary',items:[{id:'x',text:'设'.repeat(17000)}]},'too_large');
  rejects({items:Array.from({length:16},(_,i)=>({id:'x'+i,text:'设'.repeat(256)}))},'too_large');
+});
+test('refresh accepts pagination cursor and limit, rejects bad ones',()=>{
+ const refresh = {action:'refresh',bundleId:base.bundleId,revision:base.revision,consent:true};
+ assert.equal(validate(refresh).chars,0);
+ assert.equal(validate({...refresh,cursor:null,limit:5000}).chars,0);
+ assert.equal(validate({...refresh,cursor:'11111111-1111-4111-8111-111111111111',limit:100}).chars,0);
+ const bad = (patch,code) => assert.throws(()=>validate({...refresh,...patch}),new RegExp(code));
+ bad({cursor:'not-a-uuid'},'bad_cursor');
+ bad({limit:0},'bad_limit');
+ bad({limit:10001},'bad_limit');
+ bad({limit:1.5},'bad_limit');
+ bad({limit:'5000'},'bad_limit');
+ bad({items:[]},'bad_fields');
 });
 test('private data and secrets rejected wholesale, never echoed to model',()=>{
  for(const text of ['设置 a@b.de','设置 https://example.com','设置 www.foo.io','设置 123456789','设置 +49 (179) 2298195','设置 password: foo','设置 密码：foo','设置 sk-abcdefghijklmnopqrstuvwxyz','设置 eyJabcdefghijklmnopqrstuvwxyz','设置 /Users/alaa/private','设置 file:///foo','设置 \u0000','设置 \u202eabc','设置 '+ 'a'.repeat(45)]) {
@@ -64,7 +83,12 @@ test('translation rejection names the exact failing rule',()=>{
  assert.equal(translationRejection('Settings','الإعدادات password: x'),"contains the word 'password' followed by ':' or '=' (credential/personal-data word)");
  assert.equal(translationRejection('Settings',''),'empty translation');
  assert.equal(translationRejection('Settings',null),'not a string');
- assert.equal(translationRejection('Settings','a'.repeat(1025)),'longer than 1024 characters');
+ assert.equal(translationRejection('Settings','a'.repeat(1025)),'contains a 40+ character token-like run');
+ // No length cap on translations any more (the 1024 cap is gone): a long
+ // Arabic translation passes, and only the 4000-char operator-review guard
+ // still rejects an over-long one.
+ assert.equal(translationRejection('Settings','الإعدادات'.repeat(300)),null);
+ assert.equal(translationRejection('Settings','الإعدادات'.repeat(600)),'longer than 4000 characters');
  assert.equal(translationRejection(null,'الإعدادات'),null);
  assert.equal(translationRejection(null,'Settings'),'contains no Arabic text');
  assert.equal(unsafeTextReason('hello'),null);

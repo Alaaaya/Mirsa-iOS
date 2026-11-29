@@ -113,12 +113,18 @@ static void RefreshBannerCoverage(void) {
  BannerUpdate(pending);
 }
 static BOOL ValidOnlineValue(NSString *s,id v) {
- return DictionarySourceSafe(s) && [v isKindOfClass:NSString.class] && [v length]>0 && [v length]<=1024 &&
+ // No length cap on the translation value either (the old 1024 cap silently
+ // dropped every long online translation, so the app kept showing the
+ // original for long labels). Non-empty + safe source + placeholders
+ // preserved + Arabic present still apply.
+ return DictionarySourceSafe(s) && [v isKindOfClass:NSString.class] && [v length]>0 &&
   PlaceholdersPreserved(s,v) && !HasCJK(v) && [v rangeOfCharacterFromSet:[NSCharacterSet characterSetWithRange:NSMakeRange(0x0600,0x100)]].location!=NSNotFound;
 }
 static void ApplyOnlineEntries(NSArray *entries) {
  if(onlineConfig && !OnlineUsable())return;
- if(![entries isKindOfClass:NSArray.class] || entries.count>20000)return;
+ // No entry-count cap: a page arrives whole (bounded by the 8MiB transport
+ // cap) and the caller pages until the dictionary is complete.
+ if(![entries isKindOfClass:NSArray.class])return;
  BOOL changed=NO;
  for(id item in entries){
   if(![item isKindOfClass:NSDictionary.class])continue;
@@ -150,10 +156,12 @@ static BOOL OnlineUsable(void) {
  return onlineConfig && !OnlineDenied() && OnlineExpiry(onlineConfig[@"expiresAt"])>OnlineNow() &&
   ValidActivation(onlineConfig,OnlineActivationBundle(),OnlineNow());
 }
-static NSDictionary *OnlinePost(NSString *action,NSArray *items) {
+static NSDictionary *OnlinePostPaged(NSString *action,NSArray *items,NSString *cursor,NSUInteger limit) {
  if(!OnlineUsable())return nil;
  NSMutableDictionary *payload=[@{@"action":action,@"consent":@YES,@"bundleId":onlineConfig[@"bundleId"],@"revision":onlineConfig[@"revision"]} mutableCopy];
  if(items)payload[@"items"]=items;
+ if(cursor)payload[@"cursor"]=cursor;
+ if(limit>0)payload[@"limit"]=@(limit);
  NSMutableURLRequest *req=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:onlineConfig[@"endpoint"]] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:5];
  req.HTTPMethod=@"POST";[req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
  [req setValue:@"MirsaRuntimeTranslation/1.0" forHTTPHeaderField:@"User-Agent"];
@@ -177,6 +185,7 @@ static NSDictionary *OnlinePost(NSString *action,NSArray *items) {
  } @finally {[session invalidateAndCancel];}
  return nil;
 }
+static NSDictionary *OnlinePost(NSString *action,NSArray *items) { return OnlinePostPaged(action,items,nil,0); }
 static void ScheduleOnlineRefresh(void) {
  if(onlineRefreshScheduled || onlineRefreshAttempt>=3 || !OnlineUsable())return;
  onlineRefreshScheduled=YES;
@@ -192,8 +201,21 @@ static void RefreshOnlineDictionary(void) { @autoreleasepool {
   if(!OnlineUsable())return;
   if(onlineLastRefresh && OnlineNow()>=onlineLastRefresh && OnlineNow()-onlineLastRefresh<60){ScheduleOnlineRefresh();return;}
   onlineLastRefresh=OnlineNow();
-  NSDictionary *obj=OnlinePost(@"refresh",nil);
-  if(obj)ApplyOnlineEntries(obj[@"entries"]);
+  // Paginated refresh: the server returns one page at a time (5000 entries
+  // per page, each page bounded by the 8MiB transport cap). Page until
+  // nextCursor is null so a 50k-entry dictionary arrives in full. The
+  // 1000-page guard is a loop-safety bound only (1000 x 5000 = 5M entries),
+  // not a dictionary cap; a failed page just ends this cycle and the finite
+  // follow-up below retries it.
+  NSString *cursor=nil;
+  for(NSUInteger page=0;page<1000;page++){
+   NSDictionary *obj=OnlinePostPaged(@"refresh",nil,cursor,5000);
+   if(!obj)break;
+   ApplyOnlineEntries(obj[@"entries"]);
+   id next=obj[@"nextCursor"];
+   if(![next isKindOfClass:NSString.class] || next.length==0)break;
+   cursor=next;
+  }
   // Finite follow-ups also recover a failed foreground refresh without render activity.
   ScheduleOnlineRefresh();
  } @catch(__unused NSException *e){ScheduleOnlineRefresh();}
@@ -332,13 +354,13 @@ static void LoadOnlineCache(void) {
  id map=[NSJSONSerialization JSONObjectWithData:stored options:0 error:NULL];
  if(![map isKindOfClass:NSDictionary.class])return;
  if([map[@"format"] isEqual:@2] && [map[@"entries"] isKindOfClass:NSDictionary.class]){
-  NSDictionary *e=map[@"entries"];if(e.count>20000)return;
+  NSDictionary *e=map[@"entries"];
   for(id source in e){
    id it=e[source];
    if(![source isKindOfClass:NSString.class] || ![it isKindOfClass:NSDictionary.class] || !ValidOnlineValue(source,it[@"t"]) || !ProvenanceValid(it[@"p"]) || !VersionValid(it[@"v"]))continue;
    os_unfair_lock_lock(&onlineLock);MergeOnlineLocked(source,it[@"t"],[it[@"v"] integerValue],it[@"p"]);os_unfair_lock_unlock(&onlineLock);
   }
- } else if([map count]<=20000){
+ } else {
   // Legacy v1 cache: unversioned Gemini, any later entry supersedes it.
   for(id source in map)if([source isKindOfClass:NSString.class] && ValidOnlineValue(source,map[source])){
    os_unfair_lock_lock(&onlineLock);MergeOnlineLocked(source,map[source],0,@"gemini");os_unfair_lock_unlock(&onlineLock);}

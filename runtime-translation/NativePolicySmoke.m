@@ -7,6 +7,7 @@ static NSInteger fixtureCode,fixtureCalls,fixtureItems;
 static NSArray *fixtureItemTexts;
 // Generated public UI fixtures only, no production text, accounts or network.
 static NSArray *fixtureDictionaryEntries;
+static NSUInteger fixtureDictionaryPageSize; // 0 = one unpaged reply (old clients); >0 = slice by cursor/limit
 static NSData *fixtureLargeResponse;
 static NSString *FixtureSource(NSUInteger n) {
  NSMutableString *suffix=[NSMutableString string];
@@ -37,8 +38,24 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
  }
  NSDictionary *request=[NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
  if(fixtureDictionaryEntries || fixtureLargeResponse){
-  NSData *reply=fixtureLargeResponse?:[NSJSONSerialization dataWithJSONObject:
-   @{@"bundleId":request[@"bundleId"],@"revision":request[@"revision"],@"entries":fixtureDictionaryEntries} options:0 error:NULL];
+  NSData *reply;
+  if(fixtureLargeResponse){reply=fixtureLargeResponse;}
+  else if(fixtureDictionaryPageSize>0){
+   // Paged refresh fixture: the cursor is the index of the next entry
+   // (an opaque string to the dylib, like the server's uuid cursor).
+   NSUInteger total=fixtureDictionaryEntries.count;
+   NSUInteger cursor=[request[@"cursor"] isKindOfClass:NSString.class] ? (NSUInteger)[request[@"cursor"] integerValue] : 0;
+   NSUInteger limit=[request[@"limit"] isKindOfClass:NSNumber.class] ? (NSUInteger)[request[@"limit"] unsignedIntegerValue] : 5000;
+   if(cursor>total)cursor=total;
+   NSUInteger end=MIN(total,cursor+limit);
+   NSArray *page=[fixtureDictionaryEntries subarrayWithRange:NSMakeRange(cursor,end-cursor)];
+   id next=end<total ? [NSString stringWithFormat:@"%lu",(unsigned long)end] : [NSNull null];
+   reply=[NSJSONSerialization dataWithJSONObject:
+    @{@"bundleId":request[@"bundleId"],@"revision":request[@"revision"],@"entries":page,@"nextCursor":next,@"total":@(total)} options:0 error:NULL];
+  } else {
+   reply=[NSJSONSerialization dataWithJSONObject:
+    @{@"bundleId":request[@"bundleId"],@"revision":request[@"revision"],@"entries":fixtureDictionaryEntries} options:0 error:NULL];
+  }
   NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc]initWithURL:self.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1"
     headerFields:@{@"Content-Type":@"application/json",@"Content-Length":[NSString stringWithFormat:@"%lu",(unsigned long)reply.length]}];
   [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
@@ -233,21 +250,42 @@ int main(int argc,char **argv) {@autoreleasepool {
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];LoadOnlineCache();assert(!onlinePositive.count);
  [NSUserDefaults.standardUserDefaults setObject:cached forKey:DictionaryCacheKey()];
  LoadOnlineCache();assert(onlinePositive.count==10000);
- // Reject an over-count batch atomically. Test the store ceiling independently.
+ // No entry-count cap any more: a batch of 20001 entries applies in full
+ // (duplicates of one source collapse to that source), and distinct sources
+ // past the old 20k ceiling merge like any other.
  NSMutableArray *tooMany=[NSMutableArray arrayWithCapacity:20001];
  for(NSUInteger i=0;i<20001;i++)[tooMany addObject:large[0]];
  ApplyOnlineEntries(tooMany);assert(onlinePositive.count==10000);
- assert(!MirsaRuntimeTestApplyJSON([[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{@"entries":tooMany} options:0 error:NULL] encoding:NSUTF8StringEncoding] UTF8String]));
+ assert(MirsaRuntimeTestApplyJSON([[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:@{@"entries":tooMany} options:0 error:NULL] encoding:NSUTF8StringEncoding] UTF8String]));
  for(NSUInteger i=10000;i<20001;i++){
   NSString *source=FixtureSource(i);
   os_unfair_lock_lock(&onlineLock);
   BOOL merged=MergeOnlineLocked(source,arabic,1,@"kat");
-  os_unfair_lock_unlock(&onlineLock);assert(merged==(i<20000));
+  os_unfair_lock_unlock(&onlineLock);assert(merged);
  }
- assert(onlinePositive.count==20000 && !OnlineLookup(FixtureSource(20000)));
+ assert(onlinePositive.count==20001 && [OnlineLookup(FixtureSource(20000)) isEqual:arabic]);
  // Existing entries can still receive newer Kat versions at the capacity limit.
  ApplyOnlineEntries(@[@{@"source":last,@"translation":arabic,@"version":@2,@"provenance":@"kat"}]);
  assert([onlineMeta[last][@"v"] integerValue]==2);
+ [NSUserDefaults.standardUserDefaults removeObjectForKey:DictionaryCacheKey()];
+ // Fifty thousand entries arrive through the paged refresh (5000 per page,
+ // 10 pages) and merge in full, with a cache roundtrip under the 8MiB cap.
+ // A short Arabic translation keeps the 50k-entry cache near 3MiB.
+ NSMutableArray *huge=[NSMutableArray array];
+ for(NSUInteger i=0;i<50000;i++)[huge addObject:@{@"source":FixtureSource(i),@"translation":@"ترجمة",@"version":@1,@"provenance":@"kat"}];
+ NSMutableDictionary *hugeConfig=[c mutableCopy];hugeConfig[@"endpoint"]=@"https://staging.fixture.invalid/runtime";
+ onlineConfig=hugeConfig;onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
+ onlineNegative=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
+ onlineQueue=dispatch_queue_create("mirsa.runtime.fixture.huge",DISPATCH_QUEUE_SERIAL);
+ fixtureDictionaryEntries=huge;fixtureDictionaryPageSize=5000;onlineLastRefresh=0;onlineRefreshScheduled=YES;
+ RefreshOnlineDictionary();
+ assert(onlinePositive.count==50000 && [Translate(FixtureSource(49999)) isEqual:@"ترجمة"]);
+ assert([onlineMeta[FixtureSource(49999)][@"p"] isEqual:@"kat"]);
+ NSData *hugeCached=[NSUserDefaults.standardUserDefaults objectForKey:DictionaryCacheKey()];
+ assert(hugeCached.length>1048576 && hugeCached.length<=8*1024*1024);
+ onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
+ LoadOnlineCache();assert(onlinePositive.count==50000 && [Translate(FixtureSource(49999)) isEqual:@"ترجمة"]);
+ fixtureDictionaryEntries=nil;fixtureDictionaryPageSize=0;
  [NSUserDefaults.standardUserDefaults removeObjectForKey:DictionaryCacheKey()];
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlineConfig=c;
  table=savedTable;pieces=savedPieces;rules=savedRules;pieceKeys=savedPieceKeys;

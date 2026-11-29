@@ -28,7 +28,7 @@ declare
  minute_at timestamptz := date_trunc('minute',now_at);
 begin
  if p_action is null or p_action not in ('issue','dictionary','missing','refresh') or p_chars is null or p_chars < 0 or
-    p_chars > (case when p_action='missing' then 2048 else 8192 end) then return false; end if;
+    p_chars > (case when p_action='missing' then 2048 else 16384 end) then return false; end if;
  if p_action in ('missing','refresh') or (p_action='dictionary' and p_hash is not null) then
    select * into c from public.mirsa_runtime_caps where token_hash=p_hash;
    if not found then return false; end if;
@@ -78,7 +78,7 @@ create table if not exists public.mirsa_runtime_labels (
  user_id uuid not null references auth.users(id) on delete cascade,
  bundle_id text not null, revision text not null,
  source text not null check(length(source)>=1),
- translation text check(length(translation) between 1 and 1024 and octet_length(translation)<=4096),
+ translation text check(length(translation)>=1),
  created_at timestamptz not null default now(), resolved_at timestamptz,
  notified_at timestamptz,
  unique(user_id,bundle_id,revision,source)
@@ -132,11 +132,26 @@ alter table public.mirsa_runtime_labels add constraint mirsa_runtime_labels_sour
 -- included (no-op on a fresh DB, fixes an existing one in place).
 alter table public.mirsa_runtime_labels drop constraint if exists mirsa_runtime_labels_provenance_check;
 alter table public.mirsa_runtime_labels add constraint mirsa_runtime_labels_provenance_check check(provenance in ('gemini','kat','muse'));
+-- The translation/candidate checks used to cap translations at 1024 chars /
+-- 4096 bytes. A long source with a long translation then failed the whole
+-- store/review call, so the text could never be translated or corrected.
+-- No length cap remains on translations either (only non-empty): a long text
+-- is translated or stays original, never rejected. Same re-apply caveat as
+-- the source check: an existing constraint needs this explicit migration.
+alter table public.mirsa_runtime_labels drop constraint if exists mirsa_runtime_labels_translation_check;
+alter table public.mirsa_runtime_labels add constraint mirsa_runtime_labels_translation_check check(length(translation)>=1);
+-- The queue's sticky-translation lookup filters by (bundle_id, source):
+-- without this index every new label costs a sequential scan of the whole
+-- labels table, so queueing 50k texts is O(n^2) (a 50k signing burned 8+
+-- minutes at 97% CPU on the test DB before this index). The dedup lookup
+-- is already covered by the unique(user_id,bundle_id,revision,source)
+-- constraint on the table.
+create index if not exists mirsa_runtime_label_sticky on public.mirsa_runtime_labels(bundle_id, source, provenance);
 create table if not exists public.mirsa_runtime_reviews (
  id uuid primary key default gen_random_uuid(),
  label_id uuid not null references public.mirsa_runtime_labels(id) on delete cascade,
  kind text not null check(kind in ('missing','review')),
- candidate text check(length(candidate) between 1 and 1024 and octet_length(candidate)<=4096),
+ candidate text check(length(candidate)>=1),
  version bigint not null default 1 check(version>0),
  status text not null default 'pending' check(status in ('pending','approved','superseded')),
  created_at timestamptz not null default clock_timestamp(),
@@ -149,6 +164,11 @@ create index if not exists mirsa_runtime_review_outbox on public.mirsa_runtime_r
 alter table public.mirsa_runtime_reviews enable row level security;
 revoke all on public.mirsa_runtime_reviews from public,anon,authenticated;
 grant select,insert,update,delete on public.mirsa_runtime_reviews to service_role;
+-- Same re-apply caveat as the labels translation check: an existing
+-- candidate constraint needs this explicit migration (fresh DBs get the new
+-- check from the CREATE TABLE above).
+alter table public.mirsa_runtime_reviews drop constraint if exists mirsa_runtime_reviews_candidate_check;
+alter table public.mirsa_runtime_reviews add constraint mirsa_runtime_reviews_candidate_check check(length(candidate)>=1);
 
 -- Existing dictionaries are conservative Kat-priority until explicitly reviewed, never silently overwritten.
 update public.mirsa_runtime_labels set provenance='kat' where translation is not null and provenance is null;
@@ -229,7 +249,7 @@ begin
  if not found or c.revoked or c.expires_at<=clock_timestamp() or c.bundle_id<>p_bundle or c.revision<>p_revision then return 0;end if;
  if jsonb_typeof(p_entries) is distinct from 'array' or jsonb_array_length(p_entries)>128 then raise exception 'invalid_entries';end if;
  for item in select value from jsonb_array_elements(p_entries) loop
-  if jsonb_typeof(item->'source') is distinct from 'string' or jsonb_typeof(item->'translation') is distinct from 'string' or length(item->>'source')<1 or length(item->>'translation') not between 1 and 1024 or octet_length(item->>'translation')>4096 then raise exception 'invalid_candidate';end if;
+  if jsonb_typeof(item->'source') is distinct from 'string' or jsonb_typeof(item->'translation') is distinct from 'string' or length(item->>'source')<1 or length(item->>'translation')<1 then raise exception 'invalid_candidate';end if;
   perform public.mirsa_runtime_queue(p_hash,p_bundle,p_revision,jsonb_build_array(jsonb_build_object('text',item->>'source')));
   select * into l from public.mirsa_runtime_labels where user_id=c.user_id and bundle_id=p_bundle and revision=p_revision and source=item->>'source' for update;
   -- A reviewed translation (kat/muse) is final for this app and source:
@@ -257,6 +277,80 @@ $$;
 revoke all on function public.mirsa_runtime_refresh(text,text,text) from public,anon,authenticated;
 grant execute on function public.mirsa_runtime_refresh(text,text,text) to service_role;
 
+-- Paginated refresh: one page of the canonical dictionary plus a cursor for
+-- the next page. No total cap: a 50k-entry dictionary arrives in full by
+-- paging (default 5000 entries/page, clamped to 10000). Cursor is the id of
+-- the last entry of the previous page (null for the first page); next is null
+-- on the last page. total is the full translated-label count for progress.
+-- The unpaginated mirsa_runtime_refresh above stays for old clients and
+-- tests; the handler's refresh action uses this function.
+create or replace function public.mirsa_runtime_refresh_page(p_hash text,p_bundle text,p_revision text,p_after uuid,p_limit integer)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare
+ lim integer := least(greatest(coalesce(p_limit,5000),1),10000);
+ page jsonb;
+ last_id uuid;
+ has_more boolean;
+ total_n bigint;
+begin
+ -- One page: at most lim entries AND at most ~6MiB of source+translation
+ -- bytes (leaving headroom under the 8MiB per-response transport cap).
+ -- The byte bound is what keeps a page of very long entries deliverable;
+ -- the row-number condition guarantees at least one row per page, so
+ -- paging always makes progress even for a single huge entry.
+ with page_window as (
+  select l2.id,l2.source,l2.translation,l2.version,coalesce(l2.provenance,'kat') as provenance
+  from public.mirsa_runtime_labels l2 join public.mirsa_runtime_caps c on c.user_id=l2.user_id and c.bundle_id=l2.bundle_id and c.revision=l2.revision
+  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l2.translation is not null
+  and (p_after is null or l2.id>p_after)
+  order by l2.id limit lim
+ ),
+ sized as (
+  select w.*, row_number() over (order by w.id) as rn,
+         sum(octet_length(w.source)+octet_length(coalesce(w.translation,''))) over (order by w.id rows between unbounded preceding and current row) as running
+  from page_window w
+ )
+ select coalesce(jsonb_agg(jsonb_build_object('source',s.source,'translation',s.translation,'version',s.version,'provenance',s.provenance) order by s.id),'[]'::jsonb)
+ into page
+ from sized s where s.rn=1 or s.running<=6*1024*1024;
+ -- The page entries carry no id; re-read the last id from the labels table
+ -- (same order, same window).
+ -- The page is the first N rows in ascending id order (a prefix, after
+ -- the byte bound), so its last row is the Nth smallest id overall.
+ select id into last_id
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+ and (p_after is null or l.id>p_after)
+ order by l.id asc limit 1 offset greatest(jsonb_array_length(page)-1,0);
+ if last_id is null then
+  has_more := false;
+ else
+  select exists(select 1 from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
+   where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+   and l.id>last_id) into has_more;
+ end if;
+ select count(*) into total_n
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null;
+ return jsonb_build_object('entries',page,'next',case when has_more then last_id::text else null end,'total',total_n);
+end $$;
+revoke all on function public.mirsa_runtime_refresh_page(text,text,text,uuid,integer) from public,anon,authenticated;
+grant execute on function public.mirsa_runtime_refresh_page(text,text,text,uuid,integer) to service_role;
+
+-- Targeted lookup for the dictionary flow: entries for exactly the requested
+-- sources. The handler used to fetch the whole dictionary on every dictionary
+-- call and filter in memory; with 50k labels that is a full-table read per
+-- group. This keeps dictionary/store traffic O(batch).
+create or replace function public.mirsa_runtime_lookup(p_hash text,p_bundle text,p_revision text,p_sources jsonb)
+returns jsonb language sql security definer set search_path='' as $$
+ select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'translation',l.translation,'version',l.version,'provenance',coalesce(l.provenance,'kat')) order by l.id),'[]'::jsonb)
+ from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.translation is not null
+ and l.source in(select value from jsonb_array_elements_text(coalesce(p_sources,'[]'::jsonb)));
+$$;
+revoke all on function public.mirsa_runtime_lookup(text,text,text,jsonb) from public,anon,authenticated;
+grant execute on function public.mirsa_runtime_lookup(text,text,text,jsonb) to service_role;
+
 -- A Kat edit is an explicit compare-and-swap, never a last-write-wins overwrite.
 create or replace function public.mirsa_runtime_review(p_id uuid,p_expected bigint,p_translation text)
 returns jsonb language plpgsql security definer set search_path='' as $$
@@ -267,7 +361,7 @@ begin
  perform pg_advisory_xact_lock(hashtextextended(l.user_id::text,812589));
  select * into r from public.mirsa_runtime_reviews where id=p_id for update;
  select * into l from public.mirsa_runtime_labels where id=r.label_id for update;
- if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation) not between 1 and 1024 or octet_length(p_translation)>4096 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
+ if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation)<1 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
  update public.mirsa_runtime_labels set translation=p_translation,provenance='kat',version=version+1,resolved_at=clock_timestamp() where id=l.id returning * into l;
  update public.mirsa_runtime_reviews set status=case when id=p_id then 'approved' else 'superseded' end,reviewed_at=clock_timestamp() where label_id=l.id and status='pending';
  return jsonb_build_object('id',r.id,'resolved',true,'version',l.version,'provenance','kat');
@@ -288,7 +382,7 @@ begin
  perform pg_advisory_xact_lock(hashtextextended(l.user_id::text,812589));
  select * into r from public.mirsa_runtime_reviews where id=p_id for update;
  select * into l from public.mirsa_runtime_labels where id=r.label_id for update;
- if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation) not between 1 and 1024 or octet_length(p_translation)>4096 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
+ if r.status<>'pending' or l.version<>p_expected or p_translation is null or length(p_translation)<1 then raise exception using errcode='40001',message='review_conflict_or_invalid';end if;
  update public.mirsa_runtime_labels set translation=p_translation,provenance='muse',version=version+1,resolved_at=clock_timestamp() where id=l.id returning * into l;
  update public.mirsa_runtime_reviews set status=case when id=p_id then 'approved' else 'superseded' end,reviewed_at=clock_timestamp() where label_id=l.id and status='pending';
  return jsonb_build_object('id',r.id,'resolved',true,'version',l.version,'provenance','muse');

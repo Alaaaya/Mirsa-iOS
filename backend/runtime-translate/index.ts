@@ -80,10 +80,12 @@ return async (req: Request, peerIP?: string) => {
       return json({online:{endpoint:publicEndpoint,token:capability,bundleId:body.bundleId,revision:body.revision,expiresAt,activation,installationId:body.installationId}});
     }
     if(body.action === 'refresh') {
-      const {data,error} = await db.rpc('mirsa_runtime_refresh',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision});
-      if(error || !Array.isArray(data)) fail('unavailable',503);
-      if(data.length>20000) fail('too_large',503);
-      return json({bundleId:body.bundleId,revision:body.revision,entries:data},200,8*1024*1024);
+      // Paginated refresh: one page at a time (default 5000 entries, max
+      // 10000), client pages until nextCursor is null. The 8MiB JSON cap
+      // still bounds each PAGE (transport), never the dictionary total.
+      const {data,error} = await db.rpc('mirsa_runtime_refresh_page',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_after:body.cursor ?? null,p_limit:body.limit ?? 5000});
+      if(error || !data || !Array.isArray(data.entries)) fail('unavailable',503);
+      return json({bundleId:body.bundleId,revision:body.revision,entries:data.entries,nextCursor:data.next ?? null,total:data.total ?? 0},200,8*1024*1024);
     }
     // Every consented input is durable before the provider call, even if the provider fails.
     const queued=await db.rpc('mirsa_runtime_queue',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_items:body.items});
@@ -91,21 +93,29 @@ return async (req: Request, peerIP?: string) => {
     // Receipt is read back from committed rows, not inferred from queue RPC success.
     const receipt=await db.rpc('mirsa_runtime_receipt',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_items:body.items});
     if(receipt.error || !Array.isArray(receipt.data) || receipt.data.length!==new Set(body.items.map((x:{text:string})=>x.text)).size) fail('queue_unavailable',503);
+    // The reply carries the batch's text three times (translations map +
+    // canonical entries + queue receipts), so a 128-item group of long
+    // labels exceeds the 48KiB default: the reply bound is 256KiB, which
+    // covers the worst case (128 items x 16384 total chars, CJK included).
+    // The client raises its dictionary response limit to match.
     const reply=async(deferred?:string)=>{
-      const fresh=await db.rpc('mirsa_runtime_refresh',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision});
+      const fresh=await db.rpc('mirsa_runtime_lookup',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_sources:body.items.map((x:{text:string})=>x.text)});
       if(fresh.error || !Array.isArray(fresh.data)) fail('dictionary_store_unavailable',503);
       const wanted=new Set(body.items.map((x:{text:string})=>x.text));
       const canonical=fresh.data.filter((x:{source:string})=>wanted.has(x.source));
       const bySource=new Map(canonical.map((x:{source:string,translation:string})=>[x.source,x.translation]));
       return json({bundleId:body.bundleId,revision:body.revision,
         translations:Object.fromEntries(body.items.filter((x:{text:string})=>bySource.has(x.text)).map((x:{id:string,text:string})=>[x.id,bySource.get(x.text)])),
-        entries:canonical,queue:{persisted:true,entries:receipt.data},...(deferred?{deferred}:{} )});
+        entries:canonical,queue:{persisted:true,entries:receipt.data},...(deferred?{deferred}:{} )},200,256*1024);
     };
     // Free tier is the first attempt only (20 requests/day on this project),
     // and a re-signing must not burn it: serve from the store first and call
     // the provider only for sources with no stored translation. When
     // everything is already stored, no provider call and no slot are spent.
-    const storedBefore=await db.rpc('mirsa_runtime_refresh',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision});
+    // Targeted lookup for exactly this batch's sources (O(batch), not a
+    // full-dictionary fetch per group: with 50k labels the old refresh call
+    // read the whole dictionary on every group).
+    const storedBefore=await db.rpc('mirsa_runtime_lookup',{p_hash:hash,p_bundle:body.bundleId,p_revision:body.revision,p_sources:body.items.map((x:{text:string})=>x.text)});
     if(storedBefore.error || !Array.isArray(storedBefore.data)) fail('dictionary_store_unavailable',503);
     const haveStored=new Set(storedBefore.data.filter((x:{source:string,translation:string})=>typeof x.translation==='string'&&x.translation).map((x:{source:string})=>x.source));
     const pendingItems=body.items.filter((x:{text:string})=>!haveStored.has(x.text));

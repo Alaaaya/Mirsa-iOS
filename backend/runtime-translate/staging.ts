@@ -42,6 +42,15 @@ const handler = createHandler(env, (url, key, deadline) => ({
         const result=await sql("select public.mirsa_runtime_anomaly(:'p_hash',:'p_ip',:'p_window'::integer,:'p_throttle'::integer,:'p_revoke'::integer);",vars,deadline);
         return {data:result,error:null};
       }
+      if(name === 'mirsa_runtime_refresh_page') {
+        const result=await sql("select public.mirsa_runtime_refresh_page(:'p_hash',:'p_bundle',:'p_revision',nullif(:'p_after','')::uuid,nullif(:'p_limit','')::integer);",vars,deadline);
+        return {data:JSON.parse(result),error:null};
+      }
+      if(name === 'mirsa_runtime_lookup') {
+        vars.p_sources=JSON.stringify(p.p_sources ?? []);
+        const result=await sql("select public.mirsa_runtime_lookup(:'p_hash',:'p_bundle',:'p_revision',:'p_sources'::jsonb);",vars,deadline);
+        return {data:JSON.parse(result),error:null};
+      }
       if(['mirsa_runtime_queue','mirsa_runtime_refresh','mirsa_runtime_store'].includes(name)) {
       if(name === 'mirsa_runtime_queue') vars.p_items=JSON.stringify(p.p_items);
         if(name === 'mirsa_runtime_store') vars.p_entries=JSON.stringify(p.p_entries);

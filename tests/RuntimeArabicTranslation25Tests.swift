@@ -6,14 +6,16 @@ import CryptoKit
 private final class RuntimeRefreshCapProtocol27: URLProtocol {
     static let bundleID = "com.mirsa.refresh.cap.fixture"
     static let revision = String(repeating: "a", count: 64)
-    static func dictionary(count: Int = 910) throws -> Data {
-        let entries: [[String: Any]] = (0..<count).map { index in
+    static func entries(count: Int) -> [[String: Any]] {
+        (0..<count).map { index in
             ["source": "Menu item \(index) with more public interface context before confirming selection",
              "translation": "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد",
              "version": 1, "provenance": "kat"]
         }
-        return try JSONSerialization.data(withJSONObject: [
-            "bundleId": bundleID, "revision": revision, "entries": entries
+    }
+    static func dictionary(count: Int = 910) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "bundleId": bundleID, "revision": revision, "entries": entries(count: count)
         ], options: [.sortedKeys])
     }
     override class func canInit(with request: URLRequest) -> Bool {
@@ -25,6 +27,26 @@ private final class RuntimeRefreshCapProtocol27: URLProtocol {
             let path = request.url!.path
             let data: Data
             if path.contains("oversized") { data = Data(repeating: 32, count: 8 * 1_048_576 + 1) }
+            else if path.contains("paged") {
+                // Paged refresh fixture: the cursor is the index of the next
+                // entry (an opaque string to the client, like the server's
+                // uuid cursor); the client pages until nextCursor is null.
+                let count = path.contains("fifty-thousand") ? 50_000 : 10_000
+                let all = Self.entries(count: count)
+                var cursor = 0, limit = 5000
+                if let body = request.httpBody,
+                   let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    if let c = object["cursor"] as? String, let n = Int(c) { cursor = n }
+                    if let l = object["limit"] as? Int { limit = l }
+                }
+                let end = min(count, cursor + limit)
+                let page = Array(all[cursor..<end])
+                let next: Any = end < count ? String(end) : NSNull()
+                data = try JSONSerialization.data(withJSONObject: [
+                    "bundleId": bundleID, "revision": revision, "entries": page,
+                    "nextCursor": next, "total": count
+                ], options: [.sortedKeys])
+            }
             else { data = try Self.dictionary(count: path.contains("ten-thousand") ? 10_000 : 910) }
             var headers: [String: String] = ["Content-Type": "application/json"]
             if path.contains("known") && !path.contains("unknown") {
@@ -159,6 +181,24 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
                 "Menu item 9999 with more public interface context before confirming selection"],
                 "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد")
         }
+    }
+
+    func testPaginatedCanonicalRefreshReturnsFiftyThousandEntries() async throws {
+        // 50k entries arrive in 10 pages of 5000 and merge into one
+        // canonical dictionary; no 20k cap anywhere on the path.
+        let canonical = try await RuntimeArabicBackendTranslator.refreshCanonicalPages(
+            http: RuntimeTranslationHTTP(),
+            endpoint: URL(string: "https://runtime-cap.example.invalid/fifty-thousand-paged")!,
+            token: "inert-fixture", activation: "inert-fixture",
+            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision,
+            configuration: capConfiguration27())
+        XCTAssertEqual(canonical.translations.count, 50_000)
+        XCTAssertEqual(canonical.translations[
+            "Menu item 49999 with more public interface context before confirming selection"],
+            "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد")
+        XCTAssertEqual(canonical.translations[
+            "Menu item 0 with more public interface context before confirming selection"],
+            "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد")
     }
 
     func testRefreshRejectsOverEightMiBByDeclaredAndActualStreamLength() async {

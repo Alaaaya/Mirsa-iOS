@@ -186,47 +186,43 @@ final class RuntimeTranslationScanner25Tests: XCTestCase {
         XCTAssertEqual(result.items.count, 10_000)
         for (file, bytes) in originals { XCTAssertEqual(try Data(contentsOf: file), bytes) }
     }
-    func testRuntimeTwentyThousandBoundaryAndCombinedResourceCJKOverflowThrows() throws {
+    func testRuntimePastTwentyThousandResourcesScanInFull() throws {
         let url = try app(binary(""))
         try resources((0..<20_000).map { "Public label " + alphabetic($0) }, at: url)
         XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, 20_000)
+        // No item-count cap any more: the 20,001st label scans too.
         try binary("保存").write(to: url.appendingPathComponent("Main"))
-        XCTAssertThrowsError(try RuntimeTranslationScanner.scan(app: url)) {
-            XCTAssertEqual($0 as? RuntimeTranslationScanError, .tooLarge)
-        }
+        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, 20_001)
     }
     func testBinaryCJKTwentyThousandBoundaryAndOverflowThrows() throws {
         let labels = (0..<20_000).map { "选项 " + alphabetic($0) }
         let url = try app(binary(labels.joined(separator: "\0")))
         XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, 20_000)
+        // No item-count cap any more: one more binary label scans too.
         try binary((labels + ["额外"]).joined(separator: "\0")).write(to: url.appendingPathComponent("Main"))
-        XCTAssertThrowsError(try RuntimeTranslationScanner.scan(app: url)) {
-            XCTAssertEqual($0 as? RuntimeTranslationScanError, .tooLarge)
-        }
+        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, 20_001)
     }
     func testRuntimeExactFourMiBBoundaryAndCombinedCJKByteOverflow() throws {
         let url = try app(binary(""))
         let prefix = String(repeating: "Public label ", count: 19) + "xxxxx"
         XCTAssertEqual(prefix.utf8.count, 252)
         let labels = (0..<16_384).map { prefix + alphabetic($0) }
-        XCTAssertEqual(labels.reduce(0) { $0 + $1.utf8.count }, RuntimeTranslationScanner.maxTotalTextBytes)
+        // 4MiB total used to be the scan cap; it no longer bounds anything.
+        XCTAssertEqual(labels.reduce(0) { $0 + $1.utf8.count }, 4 * 1_048_576)
         try resources(labels, at: url)
         XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, labels.count)
         try binary("保存").write(to: url.appendingPathComponent("Main"))
-        XCTAssertThrowsError(try RuntimeTranslationScanner.scan(app: url)) {
-            XCTAssertEqual($0 as? RuntimeTranslationScanError, .tooLarge)
-        }
+        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, labels.count + 1)
     }
     func testRuntimeFourMiBTextOverflowThrowsInsteadOfPartialScan() throws {
         let url = try app(binary(""))
         let prefix = String(repeating: "Public label ", count: 18)
         let labels = (0..<20_000).map { prefix + alphabetic($0) }
         XCTAssertTrue(labels.allSatisfy { RuntimeTranslationScanner.safeText($0) })
-        XCTAssertGreaterThan(labels.reduce(0) { $0 + $1.utf8.count }, RuntimeTranslationScanner.maxTotalTextBytes)
+        // Over 4MiB total used to throw; now the whole scan succeeds.
+        XCTAssertGreaterThan(labels.reduce(0) { $0 + $1.utf8.count }, 4 * 1_048_576)
         try resources(labels, at: url)
-        XCTAssertThrowsError(try RuntimeTranslationScanner.scan(app: url)) {
-            XCTAssertEqual($0 as? RuntimeTranslationScanError, .tooLarge)
-        }
+        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.count, 20_000)
     }
     func testLegacyDefaultStillRejectsOverFifteenHundredItemsAndTotalCharacters() throws {
         let url = try app(binary(""))
@@ -305,9 +301,12 @@ final class RuntimeTranslationScanner25Tests: XCTestCase {
         XCTAssertTrue(try RuntimeTranslationScanner.scan(app: url).items.isEmpty)
     }
     func testContractUTF16AndSensitiveMarkers() {
+        // No length cap any more: long texts validate (256, 257, 5000 chars).
         XCTAssertTrue(RuntimeTranslationScanner.safeText(String(repeating: "中", count: 256)))
-        XCTAssertFalse(RuntimeTranslationScanner.safeText(String(repeating: "中", count: 257)))
-        XCTAssertFalse(RuntimeTranslationScanner.safeText(String(repeating: "𠀀", count: 129)))
+        XCTAssertTrue(RuntimeTranslationScanner.safeText(String(repeating: "中", count: 257)))
+        XCTAssertTrue(RuntimeTranslationScanner.safeText(String(repeating: "𠀀", count: 129)))
+        XCTAssertTrue(RuntimeTranslationScanner.safeText(String(repeating: "Settings ", count: 500)))
+        // The safety checks still reject sensitive markers.
         for text in ["用户 example.com", "用户 abc@host", "用户 123-456-789", "姓名：张三",
                      "密码=测试", "用户 email:foo", "用户 sk-abcdefghijklmnop",
                      "用户 eyJabcdefghijklmnop", "用户 example.app", "用户 https:foo",

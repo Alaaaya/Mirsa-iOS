@@ -76,7 +76,12 @@ enum ArabicIPALocalizer {
     }
 
     static func worthTranslating(_ s: String) -> Bool {
-        guard s.count <= maxText, !s.isEmpty else { return false }
+        // No length cap: a long source is translated or stays original,
+        // never rejected. (The old 2000-char cap would have become the
+        // binding cap once safeText's 1024 cap was removed.) The translation
+        // side is still bounded: acceptable() caps a translation at 4000
+        // chars, and the offline flow keeps its own total budgets.
+        guard !s.isEmpty else { return false }
         if s.range(of: #"^[a-z][a-z0-9+.\-]*://"#, options: .regularExpression) != nil { return false }
         let stripped = tokenRegex.stringByReplacingMatches(in: s, range: NSRange(location: 0, length: (s as NSString).length), withTemplate: "")
         // Unicode letters include CJK, Cyrillic and other non-Latin source languages.
@@ -107,6 +112,14 @@ enum ArabicIPALocalizer {
         static let legacy = ScanPolicy(maxItems: ArabicIPALocalizer.maxItems,
                                        maxTotal: ArabicIPALocalizer.maxTotal,
                                        countsUTF8Bytes: false, textFilter: nil)
+        /// Unbounded scan: every extracted text is queued, even 50k of them.
+        /// The structural bounds (file counts, binary sizes) live in the
+        /// scanner, not here; the offline flow keeps the legacy policy.
+        static func unbounded(textFilter: ((String) -> Bool)? = nil,
+                              includePartialArabic: Bool = false) -> ScanPolicy {
+            ScanPolicy(maxItems: Int.max, maxTotal: Int.max, countsUTF8Bytes: true,
+                       textFilter: textFilter, includePartialArabic: includePartialArabic)
+        }
     }
 
     // MARK: Scan

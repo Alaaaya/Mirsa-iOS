@@ -16,7 +16,9 @@ static BOOL MergeOnlineLocked(NSString *source,NSString *value,NSInteger version
   if(oldReviewed==newReviewed && version<=ov)return NO;
   if(oldReviewed && newReviewed && version<=ov)return NO;
  }
- if(!onlinePositive[source] && onlinePositive.count>=20000)return NO;
+ // No entry-count cap: the dictionary arrives in pages and merges in full
+ // (a 50k-entry dictionary is 50k merged entries). The only bounds are the
+ // 8MiB per-page transport cap and the cache storage cap.
  onlinePositive[source]=value;onlineMeta[source]=@{@"v":@(version),@"p":prov?:@"gemini"};
  [onlineUncovered removeObject:source];return YES;
 }

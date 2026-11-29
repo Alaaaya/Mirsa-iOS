@@ -7,23 +7,15 @@ enum RuntimeTranslationScanError: Error, Equatable {
 
 /// Reads untrusted executable data only. Never loads code or modifies the app.
 enum RuntimeTranslationScanner {
-    static let maxItems = 20_000
-    static let maxTotalTextBytes = 4 * 1_048_576
-
+    // No item-count or total-bytes cap any more: every extracted text is
+    // queued for translation, even 50k of them. The structural bounds stay:
+    // 200k files, 64 binaries, 200MB per binary, 256MB total, catalog and
+    // visited limits (see scan()). The per-string chunk cap in thin() is a
+    // memory bound (64KiB), not a translation cap.
     /// One shared budget for unique static literals and explicit resource strings.
     private struct Texts {
         var values = Set<String>()
-        var bytes = 0
-        mutating func insert(_ text: String) throws {
-            guard !values.contains(text) else { return }
-            let size = text.utf8.count
-            guard values.count < RuntimeTranslationScanner.maxItems,
-                  size <= RuntimeTranslationScanner.maxTotalTextBytes - bytes else {
-                throw RuntimeTranslationScanError.tooLarge
-            }
-            values.insert(text)
-            bytes += size
-        }
+        mutating func insert(_ text: String) { values.insert(text) }
     }
 
     struct Scan {
@@ -52,13 +44,13 @@ enum RuntimeTranslationScanner {
             !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
-    // Mirrors runtime-translate safeText (1024 UTF-16 units). The old 256 cap
-    // dropped long UI labels at extraction, and one over-long item then
-    // failed the whole signing batch server-side. No separate length cap here.
+    // Mirrors runtime-translate safeText: no length cap any more. A long
+    // source is translated or stays original, never rejected for its length.
+    // (The old 1024 cap dropped long UI labels at extraction, and one
+    // over-long item then failed the whole signing batch server-side.)
     // Additional path/control rejection is intentionally stricter than the server.
     static func safeText(_ text: String) -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf16.count <= 1024 else { return false }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         let patterns = [
             #"[\x{0000}-\x{0008}\x{000B}\x{000C}\x{000E}-\x{001F}\x{007F}\x{202A}-\x{202E}\x{2066}-\x{2069}]"#,
             #"(?i)(?:https?:|www\.|mailto:|[\w.+-]+@[\w.-]+|\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b|(?:\d[\s().+-]*){7}|(?:bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]|(?:sk-|eyJ)[a-zA-Z0-9_-]{12}|[a-zA-Z0-9_+/=-]{40,}|(?:/Users/|/home/|file://))"#,
@@ -183,13 +175,11 @@ enum RuntimeTranslationScanner {
         }
         let local: ArabicIPALocalizer.Scan
         do {
-            local = try ArabicIPALocalizer.scan(app: root, policy: .init(
-                maxItems: maxItems, maxTotal: maxTotalTextBytes,
-                countsUTF8Bytes: true, textFilter: safe, includePartialArabic: true))
+            local = try ArabicIPALocalizer.scan(app: root, policy: .unbounded(textFilter: safe, includePartialArabic: true))
         } catch let error as CocoaError where error.code == .fileReadTooLarge {
             throw RuntimeTranslationScanError.tooLarge
         }
-        for item in local.items { try texts.insert(item.text) }
+        for item in local.items { texts.insert(item.text) }
         var keyedTexts: [String: [String: String]] = [:]
         for item in local.items {
             guard let slot = local.slots[item.id], let key = slot.path.first, !key.isEmpty else { continue }
@@ -260,7 +250,7 @@ enum RuntimeTranslationScanner {
                 try units(["stringUnit": source], depth: 0, values: &values)
             }
             if values.isEmpty && displayEnglish(key) { values.append(key) }
-            for value in values where safe(value) { try texts.insert(value); resource.insert(value) }
+            for value in values where safe(value) { texts.insert(value); resource.insert(value) }
             if let first = values.first, safe(first), keyed[tableName]?[key] == nil {
                 keyed[tableName, default: [:]][key] = first
             }
@@ -371,13 +361,13 @@ enum RuntimeTranslationScanner {
             var begin = offset, cursor = offset
             while cursor < offset + bytes {
                 if try r.uint(cursor, unit) == 0 {
-                    if cursor > begin, cursor - begin <= 2048 {
+                    if cursor > begin, cursor - begin <= 65536 {
                         let chunk = data.subdata(in: (start + begin)..<(start + cursor))
                         let encoding: String.Encoding = unit == 1 ? .utf8 : (r.little ? .utf16LittleEndian : .utf16BigEndian)
                         if let text = String(data: chunk, encoding: encoding), eligible(text),
                            text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
                             // Bound memory even when a malicious section has millions of strings.
-                            try texts.insert(text)
+                            texts.insert(text)
                         }
                     }
                     begin = cursor + unit
