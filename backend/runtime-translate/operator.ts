@@ -24,9 +24,45 @@ switch(Deno.args[0]) {
   const [_,id,expected,value]=Deno.args;
   if(!uuid.test(id||'')||!/^\d{1,15}$/.test(expected||'')||!safeText(value))throw Error('expected review UUID, version and safe Arabic correction');
   const source=await query("select l.source from public.mirsa_runtime_labels l join public.mirsa_runtime_reviews r on r.label_id=l.id where r.id=:'id'::uuid and r.status='pending';",{id});
-  const valid=filterTranslations([{id:'s',text:source}],{s:value});
+  // keep-original (ALAA 2026-11-29): a fragment with no translatable words
+  // (symbols, bare codes, format-only strings) is resolved by submitting
+  // the source unchanged; it renders identically and drains the queue.
+  // Anything else must pass the Arabic + placeholder check below.
+  const keep=value===source;
+  const valid=keep?{s:value}:filterTranslations([{id:'s',text:source}],{s:value});
   if(!valid.s)throw Error('unsafe output or changed placeholders');
   console.log(await query("select public.mirsa_runtime_review(:'id'::uuid,:'expected'::bigint,:'value');",{id,expected,value:valid.s}));
+  break;
+ }
+ case 'submit': {
+  // Batch Muse review: reads [{id, expected, translation}] from stdin,
+  // validates each entry exactly like resolve (safeText + placeholder
+  // preservation via filterTranslations, plus keep-original identity),
+  // applies mirsa_runtime_review_muse
+  // (provenance 'muse', so the correction wins over Gemini output), and
+  // prints [{id, ok, result?|error?}]. One SSH call per batch instead of
+  // one resolve call per entry. A bad entry fails alone, never the batch.
+  const raw = await new Response(Deno.stdin.readable).text();
+  let items: Array<{id: string, expected: number, translation: string}>;
+  try { items = JSON.parse(raw); } catch { throw Error('invalid JSON input'); }
+  if (!Array.isArray(items) || !items.length || items.length > 64) throw Error('expected 1-64 entries');
+  const results = [];
+  for (const item of items) {
+    const {id, expected, translation: value} = item ?? {};
+    try {
+      if (!uuid.test(id || '') || !/^\d{1,15}$/.test(String(expected ?? '')) || !safeText(value)) throw Error('expected review UUID, version and safe Arabic correction');
+      const source = await query("select l.source from public.mirsa_runtime_labels l join public.mirsa_runtime_reviews r on r.label_id=l.id where r.id=:'id'::uuid and r.status='pending';", {id});
+      // keep-original: see resolve above — identity passes as a keep.
+      const keep = value === source;
+      const valid = keep ? {s: value} : filterTranslations([{id: 's', text: source}], {s: value});
+      if (!valid.s) throw Error('unsafe output or changed placeholders');
+      const out = await query("select public.mirsa_runtime_review_muse(:'id'::uuid,:'expected'::bigint,:'value');", {id, expected: String(expected), value: valid.s});
+      results.push({id, ok: true, result: JSON.parse(out)});
+    } catch (e) {
+      results.push({id: id ?? null, ok: false, error: e instanceof Error ? e.message : 'submit failed'});
+    }
+  }
+  console.log(JSON.stringify(results));
   break;
  }
  case 'emit': {
@@ -64,5 +100,5 @@ commit;`));
   await query("delete from public.mirsa_runtime_ip_audit where seen_at<clock_timestamp()-interval '24 hours'; delete from public.mirsa_runtime_batches where notified_at<clock_timestamp()-interval '30 days'; delete from public.mirsa_runtime_labels l where created_at<clock_timestamp()-interval '30 days' and not exists(select 1 from public.mirsa_runtime_caps c where c.user_id=l.user_id and c.bundle_id=l.bundle_id and c.revision=l.revision and not c.revoked and c.expires_at>clock_timestamp());");
   console.log('{"pruned":true}');break;
  }
- default:throw Error('expected list, resolve, emit or prune');
+ default:throw Error('expected list, resolve, submit, emit or prune');
 }

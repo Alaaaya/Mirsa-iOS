@@ -112,7 +112,12 @@ grant execute on function public.mirsa_runtime_anomaly(text,text,integer,integer
 -- Canonical dictionaries and an immutable distinct-output review outbox.
 -- Gemini candidates remain reviewable even after a Kat correction wins canonically.
 alter table public.mirsa_runtime_labels add column if not exists version bigint not null default 1;
-alter table public.mirsa_runtime_labels add column if not exists provenance text check(provenance in ('gemini','kat'));
+alter table public.mirsa_runtime_labels add column if not exists provenance text check(provenance in ('gemini','kat','muse'));
+-- The original provenance check allowed only gemini/kat, so review_muse
+-- failed every write with a check violation. Recreate it with 'muse'
+-- included (no-op on a fresh DB, fixes an existing one in place).
+alter table public.mirsa_runtime_labels drop constraint if exists mirsa_runtime_labels_provenance_check;
+alter table public.mirsa_runtime_labels add constraint mirsa_runtime_labels_provenance_check check(provenance in ('gemini','kat','muse'));
 create table if not exists public.mirsa_runtime_reviews (
  id uuid primary key default gen_random_uuid(),
  label_id uuid not null references public.mirsa_runtime_labels(id) on delete cascade,
