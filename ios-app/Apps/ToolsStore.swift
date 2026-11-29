@@ -624,4 +624,6 @@ enum ToolsStoreText {
     static var statusUploading: String { t("Upload incomplete", "الرفع ما كمل", "Upload unvollständig", "بارکردن تەواو نەبوو", "Barkirin neqediya") }
     static var cancel: String { t("Cancel", "إلغاء", "Abbrechen", "هەڵوەشاندنەوە", "Betal") }
     static var close: String { SourcesText.close }
+    static var video: String { t("Video", "فيديو", "Video", "ڤیدیۆ", "Vîdyo") }
+    static var photo: String { t("Photo", "صورة", "Foto", "وێنە", "Wêne") }
 }

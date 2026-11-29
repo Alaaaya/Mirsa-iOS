@@ -11,12 +11,27 @@ struct ToolsStorePreviewMedia: Codable, Hashable, Sendable, Identifiable {
     var url: String
     var posterURL: String?
     var contentType: String?
-    enum CodingKeys: String, CodingKey { case id, kind, url, contentType = "content_type"; case posterURL = "poster_url" }
+    var width: Int? = nil
+    var height: Int? = nil
+    var durationSeconds: Double? = nil
+    var source: String? = nil
+    enum CodingKeys: String, CodingKey {
+        case id, kind, url, width, height, source
+        case contentType = "content_type"
+        case posterURL = "poster_url"
+        case durationSeconds = "duration_seconds"
+    }
 
     var isVideo: Bool { kind == "video" }
     var mediaURL: URL? { Self.safe(url) }
     /// Still frame: the poster for videos, the image itself otherwise.
     var stillURL: URL? { isVideo ? Self.safe(posterURL) : Self.safe(url) }
+    /// "m:ss" for videos that report a duration; nil otherwise.
+    var durationText: String? {
+        guard isVideo, let d = durationSeconds, d.isFinite, d > 0 else { return nil }
+        let total = Int(d.rounded())
+        return "\(total / 60):\(String(format: "%02d", total % 60))"
+    }
     static func safe(_ raw: String?) -> URL? {
         #if DEBUG
         if let raw, raw.hasPrefix("file://"), let u = URL(string: raw) { return u }
@@ -53,31 +68,54 @@ struct ToolsStoreLoopingVideo: UIViewRepresentable {
     }
 }
 
-/// Detail-sheet gallery: swipeable real previews.
+/// Detail-sheet gallery: swipeable real previews. Tap a page to open it fullscreen
+/// (same list, same order, starting at the tapped page).
 struct ToolsStorePreviewGallery: View {
     let items: [ToolsStorePreviewMedia]
     let card: Color
+    @State private var fullscreenIndex: Int?
     var body: some View {
         TabView {
-            ForEach(items) { m in
+            ForEach(items.indices, id: \.self) { i in
+                let m = items[i]
                 ZStack {
                     RoundedRectangle(cornerRadius: 18, style: .continuous).fill(card)
                     if m.isVideo, let v = m.mediaURL {
                         ToolsStoreLoopingVideo(url: v)
-                    } else if let u = m.stillURL {
-                        AsyncImage(url: u) { phase in
-                            if let image = phase.image { image.resizable().scaledToFit() } else { ProgressView() }
+                    } else {
+                        ToolsStorePreviewImage(media: m, maxPixel: 760, contentMode: .fit)
+                    }
+                    if m.isVideo, let d = m.durationText {
+                        HStack(spacing: 4) {
+                            Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
+                            Text(d).font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .accessibilityLabel(ToolsStoreText.video + " " + d)
                     }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .padding(.horizontal, 2)
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .onTapGesture { fullscreenIndex = i }
+                .accessibilityLabel((m.isVideo ? ToolsStoreText.video : ToolsStoreText.photo) + " \(i + 1) / \(items.count)")
+                .accessibilityAddTraits(.isButton)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: items.count > 1 ? .automatic : .never))
         .frame(height: 380)
+        .environment(\.layoutDirection, .leftToRight)
         .accessibilityIdentifier("tools-store-preview-gallery")
+        .fullScreenCover(item: Binding(get: { fullscreenIndex.map(FullIndex.init) },
+                                       set: { fullscreenIndex = $0?.value })) { idx in
+            ToolsStoreFullscreenViewer(items: items, start: idx.value)
+        }
     }
+    private struct FullIndex: Identifiable { let value: Int; var id: Int { value } }
 }
 
 /// A preview the uploader picked, already compressed into a temp file.
