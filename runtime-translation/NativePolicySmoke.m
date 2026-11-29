@@ -145,6 +145,15 @@ int main(int argc,char **argv) {@autoreleasepool {
  assert([onlineMeta[@"设置"][@"p"] isEqual:@"kat"] && [onlineMeta[@"设置"][@"v"] integerValue]==2);
  ApplyOnlineEntries(@[@{@"source":@"设置",@"translation":@"خطأ",@"provenance":@"gemini",@"version":@99}]);
  assert([OnlineLookup(@"设置") isEqual:@"الإعدادات"]); // late Gemini cannot replace Kat
+ // A Muse correction is reviewed text too: it replaces Gemini, and a later
+ // Gemini entry never replaces it, even with a higher version.
+ ApplyOnlineEntries(@[@{@"source":@"Muse test",@"translation":@"اختبار أولي",@"version":@1,@"provenance":@"gemini"}]);
+ assert([OnlineLookup(@"Muse test") isEqual:@"اختبار أولي"]);
+ ApplyOnlineEntries(@[@{@"source":@"Muse test",@"translation":@"تصحيح موسى",@"version":@2,@"provenance":@"muse"}]);
+ assert([OnlineLookup(@"Muse test") isEqual:@"تصحيح موسى"] && [onlineMeta[@"Muse test"][@"p"] isEqual:@"muse"]);
+ ApplyOnlineEntries(@[@{@"source":@"Muse test",@"translation":@"خطأ",@"version":@99,@"provenance":@"gemini"}]);
+ assert([OnlineLookup(@"Muse test") isEqual:@"تصحيح موسى"]); // late Gemini cannot replace Muse
+ assert(ProvenanceValid(@"muse"));
  ApplyOnlineEntries(@[@{@"source":@"说明",@"translation":@"شرح"}]);
  assert(!OnlineLookup(@"说明")); // unversioned candidates remain rejected
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];LoadOnlineCache();

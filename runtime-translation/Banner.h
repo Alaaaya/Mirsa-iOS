@@ -1,5 +1,5 @@
 // All pending-notice UI and state lives on main. Never interrupt another modal.
-static NSString *const BannerText=@"في كم كلمة لسا مو معرّبة. سكّر التطبيق وارجع بعدين، بتتعرّب لحالها";
+static NSString *const BannerText=@"الترجمة عم تنزل على دفعات. ارجع بعد كم دقيقة وبتلاقي التطبيق معرّب، والباقي بيكمل لحالو.";
 static UIAlertController *pendingTranslationAlert;
 static BOOL bannerShownThisProcess,bannerRendering,bannerPending;
 static NSString *BannerPreferenceKey(NSString *bundle) {
@@ -50,10 +50,13 @@ static void BannerPresentInWindow(UIWindow *window,NSUserDefaults *prefs,NSStrin
    if(pendingTranslationAlert!=alert)return;
    UIWindow *visibleWindow=alert.viewIfLoaded.window;
    BOOL active=!visibleWindow.windowScene || visibleWindow.windowScene.activationState==UISceneActivationStateForegroundActive;
-   if(alert.presentingViewController && visibleWindow==window && !window.hidden && window.alpha>0 &&
-      active && !alert.view.hidden && alert.view.alpha>0 &&
-      !CGRectIsEmpty(CGRectIntersection([alert.view convertRect:alert.view.bounds toView:window],window.bounds))){
+   if(alert.presentingViewController && visibleWindow && !visibleWindow.hidden && visibleWindow.alpha>0 &&
+      active && !alert.view.hidden && alert.view.alpha>0){
     // Only a completed, actually visible native presentation consumes the notice.
+    // The alert lives in UIKit's own presentation window, not necessarily the
+    // app's key window, so the check is on the alert's own window — requiring
+    // it to equal the key window never consumed the notice, and it showed on
+    // every launch instead of once.
     [prefs setBool:YES forKey:BannerPreferenceKey(bundle)];bannerShownThisProcess=YES;
     bannerRendering=NO;
    } else BannerRemove();

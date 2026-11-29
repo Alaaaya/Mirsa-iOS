@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validate,safeText,scopeAllowed,filterTranslations,providerConfig,readBounded,newToken,digest} from './logic.mjs';
+import {validate,safeText,scopeAllowed,filterTranslations,providerConfig,readBounded,newToken,digest,translationRejection,unsafeTextReason} from './logic.mjs';
 const base = {action:'missing',bundleId:'com.example.app',revision:'a'.repeat(64),consent:true,items:[{id:'s0',text:'设置 %@'}]};
 const rejects = (patch,code) => assert.throws(()=>validate({...base,...patch}),new RegExp(code));
 test('valid scoped CJK and extracted dictionary',()=>{
@@ -45,6 +45,33 @@ test('translations preserve printf order/multiset and return only requested safe
  for (const out of ['الإعدادات','设置 %@','Settings %@','الإعدادات %@ https://x.com']) assert.equal(Object.keys(filterTranslations(base.items,{s0:out})).length,0);
  assert.equal(Object.keys(filterTranslations([{id:'x',text:'设置 %d %@'}],{x:'إعداد %@ %d'})).length,0);
  assert.equal(Object.keys(filterTranslations([{id:'x',text:'设置 {name}'}],{x:'إعداد {name}'})).length,1);
+});
+test('translation rejection names the exact failing rule',()=>{
+ assert.equal(translationRejection('Settings','الإعدادات'),null);
+ assert.equal(translationRejection('Settings %@','الإعدادات %@'),null);
+ assert.equal(translationRejection('Item %d %@','عنصر %d %@'),null);
+ assert.equal(translationRejection('Settings','Settings'),'contains no Arabic text');
+ assert.equal(translationRejection('Settings','الإعدادات 设置'),'contains CJK characters');
+ assert.equal(translationRejection('Settings %@','الإعدادات'),"placeholders changed: missing placeholder '%@'");
+ assert.equal(translationRejection('Settings','الإعدادات %@'),"placeholders changed: extra placeholder '%@'");
+ assert.equal(translationRejection('Item %d %@','عنصر %@ %d'),'placeholders reordered (source order: %d, %@; translation order: %@, %d)');
+ assert.equal(translationRejection('Settings','الإعدادات https://x.com'),'contains a URL or mailto link');
+ assert.equal(translationRejection('Settings','الإعدادات user@example.com'),'contains an email address');
+ assert.equal(translationRejection('Settings','الإعدادات 1234567'),'contains a run of 7+ consecutive digits (phone/ID-like)');
+ assert.equal(translationRejection('Settings','الإعدادات password: x'),"contains the word 'password' followed by ':' or '=' (credential/personal-data word)");
+ assert.equal(translationRejection('Settings',''),'empty translation');
+ assert.equal(translationRejection('Settings',null),'not a string');
+ assert.equal(translationRejection('Settings','a'.repeat(1025)),'longer than 1024 characters');
+ assert.equal(translationRejection(null,'الإعدادات'),null);
+ assert.equal(translationRejection(null,'Settings'),'contains no Arabic text');
+ assert.equal(unsafeTextReason('hello'),null);
+ assert.equal(unsafeTextReason('https://x.com'),'contains a URL or mailto link');
+ // The diagnostic agrees with filterTranslations on every case above:
+ // a null rejection is exactly a kept translation, and vice versa.
+ for (const [src,out] of [['Settings','الإعدادات'],['Settings %@','الإعدادات %@'],['Settings','Settings'],['Settings %@','الإعدادات'],['Item %d %@','عنصر %@ %d'],['Settings','الإعدادات https://x.com']]) {
+   const kept = Object.keys(filterTranslations([{id:'s',text:src}],{s:out})).length === 1;
+   assert.equal(translationRejection(src,out) === null, kept, src + ' -> ' + out);
+ }
 });
 test('configuration fail closed with no weak or implicit model, no unapproved host',()=>{
  const cfg = {RUNTIME_LLM_MODEL:'gemini-2.5-flash',RUNTIME_LLM_API_KEY:'test',RUNTIME_LLM_BASE_URL:'https://generativelanguage.googleapis.com/v1beta/openai',RUNTIME_STRONG_MODELS:'gemini-2.5-flash',RUNTIME_PROVIDER_ORIGINS:'https://generativelanguage.googleapis.com'};

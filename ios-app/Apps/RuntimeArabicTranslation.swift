@@ -10,7 +10,7 @@ enum RuntimeArabicText {
     static var offline: String { personalText("Arabic dictionary added. Online translation is unavailable.", "انضاف قاموس التعريب. ترجمة النصوص الناقصة عبر الإنترنت مو متاحة.") }
     /// Gemini free-tier exhaustion (429/quota): signing continues, the texts are
     /// queued for review, and the Arabic arrives online after reopening.
-    static var queued: String { personalText("Arabic translation will finish online. Reopen the app later to see it.", "الترجمة العربية رح تكمل أونلاين. أعد فتح التطبيق بعدين ورح تلاقيها جاهزة.") }
+    static var queued: String { personalText("Translation is coming in batches. Come back in a few minutes and you'll find the app Arabized; the rest completes on its own.", "الترجمة عم تنزل على دفعات. ارجع بعد كم دقيقة وبتلاقي التطبيق معرّب، والباقي بيكمل لحالو.") }
 }
 
 /// A complete, authenticated refresh for precisely one account capability/app revision.

@@ -1,4 +1,4 @@
-import { BUNDLE_RE, HASH_RE, acceptable, parseModelMap } from '../ar-localize/logic.mjs';
+import { BUNDLE_RE, HASH_RE, acceptable, parseModelMap, sameTokens, tokens } from '../ar-localize/logic.mjs';
 export { parseModelMap };
 export class Fault extends Error { constructor(code, status = 400) { super(code); this.status = status; } }
 export const fail = (code, status) => { throw new Fault(code, status); };
@@ -63,6 +63,71 @@ export function filterTranslations(items, map) {
       !/[\u3400-\u9fff]/u.test(out)) result[id] = out.trim();
   }
   return result;
+}
+// Name the exact safeText rule a candidate breaks. Returns null when the
+// value passes every safeText check. The branches below are the single
+// safeText alternation split apart in the same order, with the same `iu`
+// flags, so the verdict never disagrees with safeText itself.
+export function unsafeTextReason(value) {
+  if (typeof value !== 'string') return 'not a string';
+  if (value.trim().length === 0) return 'empty translation';
+  if (value.length > 1024) return 'longer than 1024 characters';
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)) return 'contains control or bidi-override characters';
+  if (/(?:https?:|www\.|mailto:)/iu.test(value)) return 'contains a URL or mailto link';
+  if (/[\w.+-]+@[\w.-]+/iu.test(value)) return 'contains an email address';
+  if (/\b[a-z0-9-]+\.(?:com|net|org|de|io|app)\b/iu.test(value)) return 'contains a domain name';
+  if (/[0-9０-９]{7,}/iu.test(value)) return 'contains a run of 7+ consecutive digits (phone/ID-like)';
+  const cred = /(bearer|password|passwd|secret|api[_ -]?key|token|address|phone|email|iban|ssn|姓名|身份证|手机号|密码|邮箱|住址)\s*[:=：]/iu.exec(value);
+  if (cred) return `contains the word '${cred[1]}' followed by ':' or '=' (credential/personal-data word)`;
+  if (/(?:sk-|eyJ)[a-zA-Z0-9_-]{12}/iu.test(value)) return 'looks like an API key or JWT (sk-/eyJ prefix)';
+  if (/[a-zA-Z0-9_+/=-]{40,}/iu.test(value)) return 'contains a 40+ character token-like run';
+  if (/(?:\/Users\/|\/home\/|file:\/\/)/iu.test(value)) return 'contains a local file path';
+  return null;
+}
+// Mirror of the printf conversion pattern in ../ar-localize/logic.mjs
+// (PRINTF_RE, not exported): used ONLY to describe a reordering in the
+// rejection message. The pass/fail decision always comes from sameTokens
+// itself, so a drift here can only blur the wording, never the verdict.
+const PRINTF_RE = /%(?:\d+\$)?#@\w+@|%(?:\d+\$)?[-+ 0#']*(?:\d+|\*(?:\d+\$)?)?(?:\.(?:\d+|\*(?:\d+\$)?))?(?:hh|h|ll|l|q|L|z|t|j)?[@diDuUoOxXeEfFgGaAcCsSpn]|%%/g;
+function tokenRejection(source, out) {
+  const count = (arr) => { const m = new Map(); for (const t of arr) m.set(t, (m.get(t) ?? 0) + 1); return m; };
+  const src = count(tokens(source)), dst = count(tokens(out));
+  const missing = [], extra = [];
+  for (const [t, n] of src) { const d = n - (dst.get(t) ?? 0); for (let i = 0; i < d; i++) missing.push(t); }
+  for (const [t, n] of dst) { const d = n - (src.get(t) ?? 0); for (let i = 0; i < d; i++) extra.push(t); }
+  if (missing.length || extra.length) {
+    const parts = [];
+    if (missing.length) parts.push(`missing placeholder${missing.length > 1 ? 's' : ''} ${missing.map(t => `'${t}'`).join(', ')}`);
+    if (extra.length) parts.push(`extra placeholder${extra.length > 1 ? 's' : ''} ${extra.map(t => `'${t}'`).join(', ')}`);
+    return `placeholders changed: ${parts.join('; ')}`;
+  }
+  // Same token multiset: the only remaining sameTokens failure is order —
+  // the source conversions are implicitly numbered and were reordered.
+  const args = (s) => (s.match(PRINTF_RE) ?? []).filter(t => t !== '%%');
+  const a = args(source), b = args(out);
+  if (a.length !== b.length || a.some((v, i) => v !== b[i]))
+    return `placeholders reordered (source order: ${a.join(', ') || 'none'}; translation order: ${b.join(', ') || 'none'})`;
+  return 'placeholders changed order (same set, different order)';
+}
+// Diagnose exactly why a candidate translation fails the checks
+// filterTranslations applies (safeText, then acceptable, then Arabic, then
+// no CJK), in that order, so the operator can report which text and which
+// rule failed instead of a bare 'unsafe output or changed placeholders'.
+// Returns null when the candidate passes. `source` may be null, in which
+// case only the checks that do not need it run (the token check is skipped).
+export function translationRejection(source, value) {
+  const unsafe = unsafeTextReason(value);
+  if (unsafe) return unsafe;
+  const out = String(value), t = out.trim();
+  // acceptable(): trimmed length and control characters (safeText already
+  // caps at 1024, so the 4000 limit is unreachable through the operator,
+  // but it is part of the rule and kept for parity).
+  if (t.length > 4000) return 'longer than 4000 characters';
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(t)) return 'contains control characters';
+  if (typeof source === 'string' && source && !sameTokens(source, out)) return tokenRejection(source, out);
+  if (!/[\u0600-\u06ff]/u.test(out)) return 'contains no Arabic text';
+  if (/[\u3400-\u9fff]/u.test(out)) return 'contains CJK characters';
+  return null;
 }
 export function providerConfig(env) {
   // Fallback (2026-11-29): the deployed signing endpoint (staging host) had no
