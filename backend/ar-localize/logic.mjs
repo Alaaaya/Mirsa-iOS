@@ -54,9 +54,28 @@ export function validateRequest(b) {
   return null;
 }
 export function parseModelMap(text) {
-  const m = String(text).match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { const o = JSON.parse(m[0]); return o && typeof o === "object" && !Array.isArray(o) ? o : null; } catch { return null; }
+  const s = String(text);
+  const m = s.match(/\{[\s\S]*\}/);
+  if (m) {
+    try { const o = JSON.parse(m[0]); if (o && typeof o === "object" && !Array.isArray(o)) return o; } catch { /* fall through to salvage */ }
+  }
+  // Truncated response (cut off at the output-token cap): the JSON never
+  // closes, so the parse above fails and the whole group used to be lost.
+  // Salvage every complete "id": "value" pair instead: a cut-off group
+  // still yields most of its translations. filterTranslations downstream
+  // still validates each salvaged value (real translation, same
+  // placeholders, Arabic present), so a mangled pair is rejected there,
+  // never embedded. NusaNX: 10 provider calls hit exactly 4096 output
+  // tokens and their groups translated 0 texts before this fix.
+  const out = Object.create(null);
+  const pairRe = /"((?:\\.|[^"\\])*)"\s*:\s*"((?:\\.|[^"\\])*)"/g;
+  let match;
+  while ((match = pairRe.exec(s)) !== null) {
+    let k, v;
+    try { k = JSON.parse(`"${match[1]}"`); v = JSON.parse(`"${match[2]}"`); } catch { continue; }
+    if (typeof k === "string" && typeof v === "string") out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
 }
 export const chunk = (arr, n) => { const o = []; for (let i = 0; i < arr.length; i += n) o.push(arr.slice(i, i + n)); return o; };
 

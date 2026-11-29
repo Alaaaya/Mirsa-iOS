@@ -106,12 +106,30 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         // Local route: HTTPS manifest from our broker, IPA bytes served from 127.0.0.1 on this device.
         // "Serving" is announced only with a running listener AND a reachable manifest. Handoff is only reported
         // after iOS actually requested the IPA from us; otherwise we stop and use upload with the real reason.
+        // The installer prompt is shown AT MOST ONCE per signing attempt:
+        // if the local handoff already opened it and iOS did not fetch in
+        // time (user cancelled, was slow, or the app was backgrounded),
+        // the upload fallback must NOT open it a second time. The signed
+        // IPA is retained and installable later from the signed-apps
+        // folder, which has its own Install button.
         var fallback: OTAUploadReason?
+        var promptShown = false
         switch OTARouteSelector.select(fileReadable: fm.isReadableFile(atPath: kept.path) && size > 0) {
         case .upload(let reason): fallback = reason
         case .local:
             if let reason = try await tryLocalHandoff(file: kept, bundleID: bundleID, version: version, title: title, size: size,
-                                                       control: control, onServing: { signingProgress?(PersonalSigningEvent(stage: .serving)) }) {
+                                                       control: control, promptShown: &promptShown,
+                                                       onServing: { signingProgress?(PersonalSigningEvent(stage: .serving)) }) {
+                if promptShown {
+                    // The prompt was already shown once; never open it
+                    // again for this attempt. Surface the reason (the
+                    // progress view shows it and the log records it) and
+                    // end as handed off: the signed IPA is retained and
+                    // the log screen offers "Install later".
+                    signingProgress?(PersonalSigningEvent(stage: .serving, fallbackReason: reason))
+                    signingProgress?(PersonalSigningEvent(stage: .handedOff))
+                    return signed.verification
+                }
                 fallback = reason
             } else {
                 signingProgress?(PersonalSigningEvent(stage: .handedOff))
@@ -171,8 +189,13 @@ extension CertificateOTA {
     /// the local route failed, so the caller can fall back to upload.
     /// Never re-signs: the archive is served byte-for-byte. Only a
     /// cancellation checkpoint throws.
+    /// `promptShown` is set to true when the iOS installer prompt was
+    /// actually opened for this attempt. A caller that sees a failure
+    /// WITH the prompt shown must not open the installer again (no upload
+    /// fallback): one prompt per attempt, after packaging.
     static func tryLocalHandoff(file: URL, bundleID: String, version: String, title: String, size: Int64,
                                 control: PersonalSigningControl? = nil,
+                                promptShown: inout Bool,
                                 onServing: (() -> Void)? = nil) async throws -> OTAUploadReason? {
         guard let server = try? LocalOTAServer(file: file) else { return .fileUnavailable }
         var bg = UIBackgroundTaskIdentifier.invalid
@@ -190,7 +213,9 @@ extension CertificateOTA {
         OTARouteLog.active?.stop(); OTARouteLog.active = server
         onServing?()
         try control?.checkpoint()
-        _ = await UIApplication.shared.open(target)  // success here does NOT prove download
+        // open() returning true means the installer prompt was shown;
+        // success here does NOT prove download.
+        if await UIApplication.shared.open(target) { promptShown = true }
         let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop() }
         try control?.checkpoint()
         guard got else { server.stop(); OTARouteLog.active = nil; return .noInstallerRequest }
@@ -215,10 +240,19 @@ extension CertificateOTA {
         guard size > 0 else {
             throw SideloadError.message(personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح."))
         }
+        // Same prompt-once rule as the signing flow: if the local handoff
+        // already showed the installer prompt and iOS did not fetch in
+        // time, do not open it a second time through the upload fallback.
+        // The user declined or was slow; tapping Install again retries.
         switch OTARouteSelector.select(fileReadable: true) {
         case .local:
-            if try await tryLocalHandoff(file: url, bundleID: identity.bundleID, version: identity.version,
-                                         title: identity.title, size: size) == nil { return }
+            var promptShown = false
+            if let reason = try await tryLocalHandoff(file: url, bundleID: identity.bundleID, version: identity.version,
+                                                       title: identity.title, size: size, promptShown: &promptShown) {
+                if promptShown {
+                    throw SideloadError.message(personalText("Installation did not start. Tap Install again to retry. ", "التثبيت ما بلّش. اضغط «تثبيت» مرة تانية للمحاولة. ") + personalText(reason.english, reason.arabic))
+                }
+            } else { return }
         case .upload: break
         }
         // Upload fallback, same as the signing flow.

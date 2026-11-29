@@ -41,6 +41,18 @@ test("model map and chunk", () => {
   assert.equal(parseModelMap("nope"), null);
   assert.deepEqual(chunk([1,2,3],2), [[1,2],[3]]);
 });
+test("model map salvages complete pairs from a truncated response", () => {
+  // A 128-item group cut off at the output-token cap: the JSON never
+  // closes, so the old code returned null and the whole group lost every
+  // translation. Complete pairs before the cut must survive.
+  const truncated = '{"0.0": "مرحبا", "0.1": "الإعدادات", "0.2": "تسجيل الدخول", "0.3": "جار';
+  assert.deepEqual({ ...parseModelMap(truncated) }, { "0.0": "مرحبا", "0.1": "الإعدادات", "0.2": "تسجيل الدخول" });
+  // Escaped quotes inside a salvaged value still parse.
+  assert.deepEqual({ ...parseModelMap('{"a": "اضغط \\"موافق\\" للمتابعة", "b": "مقط') }, { a: 'اضغط "موافق" للمتابعة' });
+  // No complete pair at all stays null.
+  assert.equal(parseModelMap('{"a": "مقط'), null);
+  assert.equal(parseModelMap(""), null);
+});
 
 import { cacheHash, completeCachedTranslations } from "./logic.mjs";
 test("cache requires every requested ID and placeholder, never a partial hit", () => {

@@ -506,7 +506,15 @@ enum PersonalCertificateSigner {
         ArabicLocalizationPipeline.lastNotice = nil
         let runtimeAllowed = options.translateToArabic
         if runtimeAllowed {
-            do { _ = try RuntimeTranslationScanner.scan(app: app) }
+            // Same live scan progress as applyRequired below: the preflight
+            // scan runs first and takes ~60s for a big app; without the
+            // hook the bar sits at 0 with no log line until it finishes.
+            do {
+                _ = try RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
+                    translationProgress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: found,
+                                                                           translated: 0, refreshPages: 0, scanFraction: fraction))
+                })
+            }
             catch { throw RuntimeArabicPipeline.failure(RuntimeTranslationStageError.at(error, .preflight)) }
         }
         if options.translateToArabic, let arabicTranslator {

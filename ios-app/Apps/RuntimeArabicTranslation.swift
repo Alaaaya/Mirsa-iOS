@@ -62,8 +62,20 @@ struct RuntimeTranslationProgress: Equatable {
     var pending: Int { max(0, textsFound - translated) }
     /// Refresh pages fetched so far (0 outside the refresh phase).
     var refreshPages: Int
-    /// Fraction of the translation step (translated / textsFound).
-    var fraction: Double { textsFound > 0 ? min(1, max(0, Double(translated) / Double(textsFound))) : 0 }
+    /// Scan progress 0...1 while phase == .scanning: during the scan
+    /// translated is still 0, so fraction would sit at 0 for a minute
+    /// without this. Outside .scanning it is ignored.
+    var scanFraction: Double = 0
+    /// Why the fast Gemini attempt stopped early, when it did
+    /// (provider_429, provider_503, provider_empty, ...). Shown on the
+    /// final line so the user knows the rest arrives OTA, and why.
+    var deferredReason: String? = nil
+    /// Fraction of the translation step: scan progress while scanning,
+    /// translated / textsFound afterwards.
+    var fraction: Double {
+        if phase == .scanning { return min(1, max(0, scanFraction)) }
+        return textsFound > 0 ? min(1, max(0, Double(translated) / Double(textsFound))) : 0
+    }
 }
 
 /// Thread-safe progress sink: the translator runs inside a detached task
@@ -346,9 +358,16 @@ enum RuntimeArabicPipeline {
         defer { if fm.fileExists(atPath: work.path) { try? fm.removeItem(at: work) } }
         var stage = RuntimeTranslationStage.scan
         do {
-            let scan = try RuntimeTranslationScanner.scan(app: app)
+            // Live scan progress: the scan is synchronous and takes ~60s
+            // for a big app, and the bar used to sit at 0 with no log line
+            // until the whole scan finished. Now it moves per binary and
+            // per 1000 found texts (throttled in the scanner).
+            let scan = try RuntimeTranslationScanner.scan(app: app, progress: { found, fraction in
+                progress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: found,
+                                                            translated: 0, refreshPages: 0, scanFraction: fraction))
+            })
             progress?.report(RuntimeTranslationProgress(phase: .scanning, textsFound: scan.items.count,
-                                                        translated: 0, refreshPages: 0))
+                                                        translated: 0, refreshPages: 0, scanFraction: 1))
             stage = .metadata
             let revision = originalRevision ?? scan.revision
             guard revision.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil else { throw RuntimeTranslationError.invalid }
@@ -682,7 +701,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                 }
             }
             progress?.report(RuntimeTranslationProgress(phase: .done, textsFound: items.count,
-                translated: storedForScan + translations.count, refreshPages: 0))
+                translated: storedForScan + translations.count, refreshPages: 0, deferredReason: reasons.first))
             return RuntimeTranslationPackage(translations: translations, online: online, queueReceipts: receipts,
                 deferredReasons: reasons, canonicalDictionary: canonical, dictionaryErrors: errors)
         } catch { throw RuntimeTranslationStageError.at(error, stage) }

@@ -5,7 +5,11 @@ PG_BIN="${PG_BIN:-/usr/lib/postgresql/16/bin}"
 p=$(mktemp -d /tmp/mrt-pg-XXXXXX)
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("",0));print(s.getsockname()[1]);s.close()')
 trap '"$PG_BIN/pg_ctl" -D "$p/db" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$p"' EXIT
-"$PG_BIN/initdb" -D "$p/db" -A trust >/dev/null
+# The test DB must be UTF-8 like the staging DB (it stores Arabic): under
+# a POSIX locale initdb defaults to SQL_ASCII, where the multi-byte ranges
+# in mirsa_runtime_is_fragment misbehave and the fragment test fails.
+# (Seen after a VM replacement: locale POSIX, no UTF-8 default.)
+LC_ALL=C.UTF-8 "$PG_BIN/initdb" -D "$p/db" -A trust -E UTF8 >/dev/null
 "$PG_BIN/pg_ctl" -D "$p/db" -o "-k $p -p $port -c listen_addresses=''" -l "$p/log" start >/dev/null
 psql -h "$p" -p "$port" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
 create role anon; create role authenticated; create role service_role;

@@ -144,7 +144,7 @@ return async (req: Request, peerIP?: string) => {
         response = await fetch(config.url,{
           method:'POST',signal:providerDeadline,redirect:'error',
           headers:{authorization:'Bearer '+config.key,'content-type':'application/json','user-agent':'MirsaRuntimeStaging/1.0'},
-          body:JSON.stringify({model:config.model,max_tokens:4096,reasoning_effort:'none',messages:[
+          body:JSON.stringify({model:config.model,max_tokens:8192,reasoning_effort:'none',messages:[
             {role:'system',content:SYSTEM},
             {role:'user',content:JSON.stringify(Object.fromEntries(pendingItems.map((x:{id:string,text:string})=>[x.id,x.text])))}
           ]})

@@ -124,7 +124,10 @@ final class PersonalSigningOperation: ObservableObject {
                 addLog("Translator", PersonalSigningLabels.translationProgress(update))
             }
             if nextReason != fallbackReason, let nextReason {
-                addLog("Installer", personalText("Local install unavailable, using upload instead. ", "التثبيت المحلي مو متاح، استخدمت الرفع. ") + personalText(nextReason.english, nextReason.arabic), level: "W")
+                // Neutral wording on purpose: the reason is shown whether
+                // the flow falls back to upload or (prompt already shown)
+                // ends here without a second installer prompt.
+                addLog("Installer", personalText("Local install unavailable. ", "التثبيت المحلي مو متاح. ") + personalText(nextReason.english, nextReason.arabic), level: "W")
             }
             stage = event.stage; fraction = nextFraction; fallbackReason = nextReason
             completedUnits = nextCompleted; totalUnits = event.total; translation = nextTranslation
@@ -321,7 +324,7 @@ struct PersonalSigningProgressView: View {
                 Text(PersonalSigningLabels.translationProgress(t)).font(.caption).foregroundStyle(.secondary)
             }
             if let reason = state.fallbackReason {
-                Text(personalText("Local install unavailable, using upload instead. ", "التثبيت المحلي مو متاح، استخدمت الرفع. ") + personalText(reason.english, reason.arabic))
+                Text(personalText("Local install unavailable. ", "التثبيت المحلي مو متاح. ") + personalText(reason.english, reason.arabic))
                     .font(.caption).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("personalSigningFallbackReason")
             }
@@ -356,11 +359,54 @@ enum PersonalSigningLabels {
         case .translating: phase = text("Translating with Gemini", "ترجمة بجيميني", "وەرگێڕان بە Gemini", "Bi Gemini tê wergerandin", language: language)
         case .done: phase = text("Translation ready", "التعريب جاهز", "وەرگێڕان ئامادەیە", "Werger amade ye", language: language)
         }
-        return phase + " — " + text("\(p.translated)/\(p.textsFound) translated, \(p.pending) queued",
+        // During the scan nothing is translated yet, so "0/N translated"
+        // would sit on the log for a minute. Show how many texts were
+        // found so far instead. On the final line, say WHY the fast
+        // Gemini attempt stopped early, when it did: the user sees the
+        // rest arrives OTA, and whether Gemini's daily quota ran out.
+        if p.phase == .scanning {
+            return phase + " — " + text("\(p.textsFound) texts found",
+                                         "\(p.textsFound) نص انلقت",
+                                         "\(p.textsFound) دەق دۆزرایەوە",
+                                         "\(p.textsFound) nivîs hatin dîtin",
+                                         language: language)
+        }
+        var line = phase + " — " + text("\(p.translated)/\(p.textsFound) translated, \(p.pending) queued",
                                      "\(p.translated)/\(p.textsFound) مترجمة، \(p.pending) بالطابور",
                                      "\(p.translated)/\(p.textsFound) وەرگێڕدراو، \(p.pending) لە ڕیز",
                                      "\(p.translated)/\(p.textsFound) hatine wergerandin, \(p.pending) di rêzê de",
                                      language: language)
+        if p.phase == .done, let reason = p.deferredReason {
+            let why: String
+            switch reason {
+            case "provider_429":
+                why = text("Gemini daily quota exhausted — the rest arrives online",
+                           "حصة جيميني اليومية خلصت — الباقي بيوصل أونلاين",
+                           "پشکى ڕۆژانەی Gemini تەواو بوو — ئەوانی تر بە ئۆنلاین دێن",
+                           "Kotaya rojane ya Gemini qediya — yên mayî bi online tên",
+                           language: language)
+            case "provider_503", "provider_empty":
+                why = text("Gemini unavailable this time — the rest arrives online",
+                           "جيميني مو متاح هلأ — الباقي بيوصل أونلاين",
+                           "Gemini ئەمجارە بەردەست نییە — ئەوانی تر بە ئۆنلاین دێن",
+                           "Gemini vê carê ne berdest e — yên mayî bi online tên",
+                           language: language)
+            case "provider_throttled":
+                why = text("Translation busy — the rest arrives online",
+                           "الترجمة مشغولة — الباقي بيوصل أونلاين",
+                           "وەرگێڕان سەرقاڵە — ئەوانی تر بە ئۆنلاین دێن",
+                           "Werger mijûl e — yên mayî bi online tên",
+                           language: language)
+            default:
+                why = text("the rest arrives online",
+                           "الباقي بيوصل أونلاين",
+                           "ئەوانی تر بە ئۆنلاین دێن",
+                           "yên mayî bi online tên",
+                           language: language)
+            }
+            line += " (" + why + ")"
+        }
+        return line
     }
     static func stage(_ stage: PersonalSigningOperation.Stage, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         switch stage {

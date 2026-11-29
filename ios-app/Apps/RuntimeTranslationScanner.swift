@@ -90,7 +90,12 @@ enum RuntimeTranslationScanner {
             ArabicIPALocalizer.worthTranslating(text) && !isCodeLike(text)
     }
 
-    static func scan(app: URL) throws -> Scan {
+    /// `progress` reports live scan progress (texts found so far,
+    /// fraction 0...1) so the signing bar and log move during the scan
+    /// instead of sitting at 0 for a minute. Throttled inside: at most one
+    /// report per 1000 new texts or 0.05 fraction, because the signing log
+    /// records one line per report.
+    static func scan(app: URL, progress: ((Int, Double) -> Void)? = nil) throws -> Scan {
         let fm = FileManager.default
         // Permit only Darwin's system aliases, never an app-controlled symlink.
         let input = app.standardizedFileURL
@@ -161,17 +166,37 @@ enum RuntimeTranslationScanner {
         }
         binaries = Array(Set(binaries)).sorted { $0.path < $1.path }
         var totalBytes = 0, texts = Texts(), hasher = SHA256()
+        // Sizes first, so the binary phase can report real progress
+        // (fraction of total bytes) instead of sitting at 0 for a minute.
+        var binarySizes: [(URL, Int)] = []
         for binary in binaries {
             let size = try binary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
             guard size <= 200 * 1_048_576, size <= 256 * 1_048_576 - totalBytes else { throw RuntimeTranslationScanError.tooLarge }
             totalBytes += size
+            binarySizes.append((binary, size))
+        }
+        var lastReportedCount = 0, lastReportedFraction = 0.0
+        func report(count: Int, fraction: Double) {
+            guard let progress else { return }
+            if count - lastReportedCount >= 1000 || fraction - lastReportedFraction >= 0.05 || fraction >= 1 {
+                lastReportedCount = count; lastReportedFraction = fraction
+                progress(count, min(1, max(0, fraction)))
+            }
+        }
+        var bytesDone = 0
+        for (binary, size) in binarySizes {
             let data = try Data(contentsOf: binary)
             guard data.count == size else { throw RuntimeTranslationScanError.malformed }
             let relative = String(binary.path.dropFirst(root.path.count))
             hasher.update(data: Data(relative.utf8)); hasher.update(data: Data([0]))
             hasher.update(data: Data(String(size).utf8)); hasher.update(data: Data([0]))
             hasher.update(data: data)
-            try parse(data, texts: &texts)
+            // Binaries are ~70% of the scan: fraction follows bytes done.
+            try parse(data, texts: &texts, onFound: { count in
+                report(count: count, fraction: 0.7 * Double(bytesDone) / Double(max(1, totalBytes)))
+            })
+            bytesDone += size
+            report(count: texts.values.count, fraction: 0.7 * Double(bytesDone) / Double(max(1, totalBytes)))
         }
         let local: ArabicIPALocalizer.Scan
         do {
@@ -180,6 +205,7 @@ enum RuntimeTranslationScanner {
             throw RuntimeTranslationScanError.tooLarge
         }
         for item in local.items { texts.insert(item.text) }
+        report(count: texts.values.count, fraction: 0.85)
         var keyedTexts: [String: [String: String]] = [:]
         for item in local.items {
             guard let slot = local.slots[item.id], let key = slot.path.first, !key.isEmpty else { continue }
@@ -189,7 +215,8 @@ enum RuntimeTranslationScanner {
         }
         var catalogBytes = 0
         var resourceTexts = Set(local.items.map(\.text))
-        for url in catalogs.sorted(by: { $0.path < $1.path }) {
+        let sortedCatalogs = catalogs.sorted(by: { $0.path < $1.path })
+        for (index, url) in sortedCatalogs.enumerated() {
             let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
             guard size <= ArabicIPALocalizer.maxFileBytes else { throw RuntimeTranslationScanError.tooLarge }
             guard size <= 16 * ArabicIPALocalizer.maxFileBytes - catalogBytes else { throw RuntimeTranslationScanError.tooLarge }
@@ -197,14 +224,24 @@ enum RuntimeTranslationScanner {
             let data = try Data(contentsOf: url)
             guard data.count == size else { throw RuntimeTranslationScanError.malformed }
             try catalog(data, texts: &texts, keyed: &keyedTexts, tableName: (url.lastPathComponent as NSString).deletingPathExtension, resource: &resourceTexts)
+            report(count: texts.values.count, fraction: 0.85 + 0.15 * Double(index + 1) / Double(max(1, sortedCatalogs.count)))
         }
+        report(count: texts.values.count, fraction: 1)
         // UI first: resource strings (.strings tables and xcstrings catalogs)
         // are the app's own UI; binary literals (code, shaders, log messages)
-        // follow. Alphabetical order inside one bucket used to put
-        // debug/shader text in the first signing batches and leave real UI
-        // labels unsent (NusaNX: UI labels never reached the queue).
-        let resource = texts.values.intersection(resourceTexts).sorted()
-        let literal = texts.values.subtracting(resourceTexts).sorted()
+        // follow. Inside one bucket, short texts go first: a button label or
+        // a title is a few words, while the long tail is error copy and
+        // paragraphs that are rarely the first thing on screen — and a
+        // short-first group also fits far more items inside one Gemini
+        // response. The old alphabetical order put long shader/debug text
+        // in the first signing batches and left real UI labels unsent
+        // (NusaNX: UI labels never reached the queue).
+        let byVisibility: (String, String) -> Bool = {
+            if $0.count != $1.count { return $0.count < $1.count }
+            return $0 < $1
+        }
+        let resource = texts.values.intersection(resourceTexts).sorted(by: byVisibility)
+        let literal = texts.values.subtracting(resourceTexts).sorted(by: byVisibility)
         var items: [ArabicIPALocalizer.Item] = []
         for text in resource + literal {
             items.append(.init(id: digest(Data(text.utf8)), text: text))
@@ -289,7 +326,7 @@ enum RuntimeTranslationScanner {
         }
     }
 
-    private static func parse(_ data: Data, texts: inout Texts) throws {
+    private static func parse(_ data: Data, texts: inout Texts, onFound: ((Int) -> Void)? = nil) throws {
         let outer = Reader(data: data, start: 0, size: data.count, little: false)
         let magic = try outer.uint(0, 4)
         if [0xCAFEBABE, 0xBEBAFECA, 0xCAFEBABF, 0xBFBAFECA].contains(magic) {
@@ -305,14 +342,14 @@ enum RuntimeTranslationScanner {
                 guard offset >= 8 + count * stride, size > 0, fat.valid(offset, size),
                       !ranges.contains(where: { $0.overlaps(offset..<(offset + size)) }) else { throw RuntimeTranslationScanError.malformed }
                 ranges.append(offset..<(offset + size))
-                try thin(data, start: offset, size: size, texts: &texts)
+                try thin(data, start: offset, size: size, texts: &texts, onFound: onFound)
             }
         } else {
-            try thin(data, start: 0, size: data.count, texts: &texts)
+            try thin(data, start: 0, size: data.count, texts: &texts, onFound: onFound)
         }
     }
 
-    private static func thin(_ data: Data, start: Int, size: Int, texts: inout Texts) throws {
+    private static func thin(_ data: Data, start: Int, size: Int, texts: inout Texts, onFound: ((Int) -> Void)? = nil) throws {
         let head = Reader(data: data, start: start, size: size, little: false)
         let magic = try head.uint(0, 4)
         guard [0xCFFAEDFE, 0xFEEDFACF, 0xCEFAEDFE, 0xFEEDFACE].contains(magic) else { throw RuntimeTranslationScanError.malformed }
@@ -358,7 +395,7 @@ enum RuntimeTranslationScanner {
         for (name, offset, bytes) in sections {
             let unit = name == "__ustring" ? 2 : 1
             guard bytes % unit == 0 else { throw RuntimeTranslationScanError.malformed }
-            var begin = offset, cursor = offset
+            var begin = offset, cursor = offset, insertedSinceReport = 0
             while cursor < offset + bytes {
                 if try r.uint(cursor, unit) == 0 {
                     if cursor > begin, cursor - begin <= 65536 {
@@ -368,6 +405,13 @@ enum RuntimeTranslationScanner {
                            text.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
                             // Bound memory even when a malicious section has millions of strings.
                             texts.insert(text)
+                            // Live scan progress: report every 512 newly
+                            // found strings so a big binary moves the bar.
+                            insertedSinceReport += 1
+                            if insertedSinceReport >= 512 {
+                                insertedSinceReport = 0
+                                onFound?(texts.values.count)
+                            }
                         }
                     }
                     begin = cursor + unit
