@@ -11,11 +11,16 @@ import UIKit
 // existing signing/inject flow (ForgeChatInjectSheet) like any other tweak
 // artifact. No claim is made about the safety of compiled user code.
 //
-// Token: the operator provisions one bearer per device (devices.json on WEB).
-// The app never mints a forge token, never contains one, and never sends a
-// device id as identity. The user pastes the token the operator gave them;
-// it lives only in the Keychain. No token = "not set up" state; a 401 shows
-// the same state.
+// Token: automatic registration (30 November follow-up). On first use the
+// app registers this already-verified device with the staging build server
+// (POST /dylib_register, HANDOFF "Automatic device registration") using
+// Mirsa's existing ForgeFix identity — Supabase session + device UUID +
+// device token — read-only, never created or replaced here. The returned
+// device_token is stored silently in the Keychain (ThisDeviceOnly) and
+// reused as the bearer for submit/status/download. No token field, no
+// pasting, no operator provisioning in the UI. A 401 on the forge token
+// re-registers once and retries once; registration itself is staging-only,
+// for the owner's verified device.
 
 // MARK: - Text (en, ar, de, ckb, kmr)
 //
@@ -31,6 +36,7 @@ enum DylibForgeText {
     static var namePlaceholder: String { tr5("MyLibrary", "MyLibrary", de: "MyLibrary", ckb: "MyLibrary", kmr: "MyLibrary") }
     static var nameHint: String { tr5("Starts with an ASCII letter, then letters, digits, _ or -, max 64 chars.", "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.", de: "Beginnt mit einem ASCII-Buchstaben, dann Buchstaben, Ziffern, _ oder -, max. 64 Zeichen.", ckb: "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.", kmr: "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.") }
     static var nameInvalid: String { tr5("The name must start with an ASCII letter and contain only letters, digits, _ or -, max 64 chars.", "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.", de: "Der Name muss mit einem ASCII-Buchstaben beginnen und darf nur Buchstaben, Ziffern, _ oder - enthalten, max. 64 Zeichen.", ckb: "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.", kmr: "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.") }
+    static var nameEmpty: String { tr5("Enter a name for the tool.", "اكتب اسم للأداة.", de: "Gib einen Namen für das Tool ein.", ckb: "اكتب اسم للأداة.", kmr: "اكتب اسم للأداة.") }
 
     static var language: String { tr5("Language", "اللغة", de: "Sprache", ckb: "زمان", kmr: "Ziman") }
 
@@ -66,18 +72,9 @@ enum DylibForgeText {
     static var draftKept: String { tr5("Your draft is kept — the code and name were not cleared.", "مسودتك محفوظة — الكود والاسم ما انمسحوا.", de: "Dein Entwurf bleibt erhalten — Code und Name wurden nicht gelöscht.", ckb: "مسودتك محفوظة — الكود والاسم ما انمسحوا.", kmr: "مسودتك محفوظة — الكود والاسم ما انمسحوا.") }
     static var safetyNote: String { tr5("Compiled code runs like any tweak — review the code before you use it.", "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.", de: "Kompilierter Code läuft wie jeder Tweak — prüfe den Code, bevor du ihn verwendest.", ckb: "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.", kmr: "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.") }
 
-    static var tokenTitle: String { tr5("Device token", "توكن الجهاز", de: "Geräte-Token", ckb: "توكن الجهاز", kmr: "توكن الجهاز") }
-    static var tokenBody: String { tr5("Dylib Forge uses a per-device token from the operator. Paste it here — it is stored only in this iPhone's Keychain and sent only to the build server.", "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.", de: "Dylib Forge nutzt ein gerätespezifisches Token vom Operator. Füge es hier ein — es wird nur im Schlüsselbund dieses iPhones gespeichert und nur an den Build-Server gesendet.", ckb: "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.", kmr: "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.") }
-    static var tokenPlaceholder: String { tr5("Paste the token", "الصق التوكن", de: "Token einfügen", ckb: "الصق التوكن", kmr: "الصق التوكن") }
-    static var tokenSave: String { ToolsStoreText.save }
-    static var tokenRemove: String { tr5("Remove token", "احذف التوكن", de: "Token entfernen", ckb: "احذف التوكن", kmr: "احذف التوكن") }
-    static var tokenSaved: String { tr5("Token saved.", "انحفظ التوكن.", de: "Token gespeichert.", ckb: "انحفظ التوكن.", kmr: "انحفظ التوكن.") }
-    static var tokenRemoved: String { tr5("Token removed.", "انحذف التوكن.", de: "Token entfernt.", ckb: "انحذف التوكن.", kmr: "انحذف التوكن.") }
-    static var tokenSaveFailed: String { tr5("Could not save the token — try again.", "تعذّر حفظ التوكن — جرّب مرة تانية.", de: "Token konnte nicht gespeichert werden — erneut versuchen.", ckb: "تعذّر حفظ التوكن — جرّب مرة تانية.", kmr: "تعذّر حفظ التوكن — جرّب مرة تانية.") }
-    static var tokenSavedRow: String { tr5("Token saved on this device.", "التوكن محفوظ على هالجهاز.", de: "Token auf diesem Gerät gespeichert.", ckb: "التوكن محفوظ على هالجهاز.", kmr: "التوكن محفوظ على هالجهاز.") }
-    static var tokenChange: String { tr5("Change", "تغيير", de: "Ändern", ckb: "گۆڕین", kmr: "Biguherîne") }
-    static var notConfigured: String { tr5("Not set up yet", "مو مهيأ بعد", de: "Noch nicht eingerichtet", ckb: "مو مهيأ بعد", kmr: "مو مهيأ بعد") }
-    static var tokenInvalid: String { tr5("This token is not valid, or the device is not provisioned — ask the operator for a token and paste it here.", "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.", de: "Dieses Token ist ungültig oder das Gerät ist nicht freigeschaltet — bitte den Operator um ein Token und füge es hier ein.", ckb: "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.", kmr: "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.") }
+    static var registrationUnavailable: String { tr5("Could not register this device with Dylib Forge — check that you are signed in and try again.", "تعذّر تسجيل الجهاز بمصنع الأدوات — تأكد من تسجيل الدخول وجرّب مرة تانية.", de: "Dieses Gerät konnte nicht für Dylib Forge registriert werden — prüfe, ob du angemeldet bist, und versuche es erneut.", ckb: "تعذّر تسجيل الجهاز بمصنع الأدوات — تأكد من تسجيل الدخول وجرّب مرة تانية.", kmr: "تعذّر تسجيل الجهاز بمصنع الأدوات — تأكد من تسجيل الدخول وجرّب مرة تانية.") }
+    static var registrationRateLimited: String { tr5("Too many registration attempts — try again later.", "محاولات تسجيل كتيرة — جرّب بعد شوي.", de: "Zu viele Registrierungsversuche — später erneut versuchen.", ckb: "محاولات تسجيل كتيرة — جرّب بعد شوي.", kmr: "محاولات تسجيل كتيرة — جرّب بعد شوي.") }
+    static var requestSize: String { tr5("The build request was rejected (invalid size).", "انرفض طلب البناء (حجم غير صالح).", de: "Die Build-Anfrage wurde abgelehnt (ungültige Größe).", ckb: "انرفض طلب البناء (حجم غير صالح).", kmr: "انرفض طلب البناء (حجم غير صالح).") }
 
     static var dailyLimit: String { tr5("Daily limit reached (10 per day) — try again tomorrow.", "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.", de: "Tageslimit erreicht (10 pro Tag) — morgen erneut versuchen.", ckb: "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.", kmr: "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.") }
     static var networkError: String { tr5("Could not reach the build server — check your connection and try again.", "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.", de: "Build-Server nicht erreichbar — Verbindung prüfen und erneut versuchen.", ckb: "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.", kmr: "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.") }
@@ -88,8 +85,9 @@ enum DylibForgeText {
 // MARK: - Device token (Keychain)
 //
 // Mirrors ToolsStoreAdminToken exactly: its own Keychain service, load/save/
-// delete. No minting endpoint exists for forge tokens — the operator provisions
-// them (devices.json on WEB) and the user pastes the one for this device.
+// delete. The token is written only by automatic registration
+// (DylibForgeRegistration), never pasted by the user; the same service is
+// kept so a token registered by an earlier build keeps working.
 
 enum DylibForgeToken {
     private static let service = "mirsa.dylibForge.deviceToken"
@@ -131,6 +129,78 @@ enum DylibForgeToken {
     }
 }
 
+// MARK: - Automatic registration (30 November follow-up)
+//
+// POST /dylib_register on the staging build server (HANDOFF "Automatic
+// device registration"): the app registers this already-verified device
+// using Mirsa's existing ForgeFix identity — Supabase session + device UUID
+// + device token — read-only, never created or replaced here. The returned
+// device_token is stored silently in the same Keychain item (ThisDeviceOnly)
+// and reused as the bearer for submit/status/download. Registration is
+// transactional and idempotent server-side: a lost response returns the same
+// token and keeps the shared 10/day quota. Single-flight: one shared
+// in-flight registration even if the screen opens twice in parallel.
+
+actor DylibForgeRegistration {
+    static let shared = DylibForgeRegistration()
+    private var inflight: Task<String, Error>?
+
+    /// Returns a stored forge token, or registers once to get one. Concurrent
+    /// callers share the single in-flight registration.
+    func ensureToken() async throws -> String {
+        if let saved = DylibForgeToken.load() { return saved }
+        if let running = inflight { return try await running.value }
+        let task = Task<String, Error> { try await Self.registerOnce() }
+        inflight = task
+        do {
+            let token = try await task.value
+            inflight = nil
+            return token
+        } catch {
+            inflight = nil
+            throw error
+        }
+    }
+
+    /// One registration attempt: read-only ForgeFix identity, POST
+    /// /dylib_register, store the returned token. A 401 refreshes the
+    /// Supabase session once and retries once; a 429 is a clear error with
+    /// no further retry.
+    private static func registerOnce() async throws -> String {
+        do {
+            guard let creds = MirsaRequestReadyNotifications.existingCredentials() else {
+                throw DylibForgeClient.Failure.registrationUnavailable
+            }
+            return try await registerAndStore(credentials: creds)
+        } catch let f as DylibForgeClient.Failure {
+            guard case .unauthorized = f else { throw f }
+            // The session may have expired between the read and the call:
+            // refresh once, re-read the (unchanged) device identity, retry once.
+            let jwt = try await refreshedSessionToken()
+            guard let user = try? ForgeClient.fixUserID(jwt),
+                  let creds = try? ForgeClient.existingFixCredentials(bearer: jwt, user: user) else {
+                throw DylibForgeClient.Failure.registrationUnavailable
+            }
+            return try await registerAndStore(credentials: creds)
+        }
+    }
+
+    private static func registerAndStore(credentials: ForgeFixCredentials) async throws -> String {
+        let token = try await DylibForgeClient.register(credentials: credentials)
+        guard DylibForgeToken.save(token) else {
+            throw DylibForgeClient.Failure.registrationUnavailable
+        }
+        return token
+    }
+
+    private static func refreshedSessionToken() async throws -> String {
+        let auth = DiscoveryAuthClient(projectURL: URL(string: WebBackendConfig.defaultProject)!,
+            publishableKey: WebBackendConfig.defaultPublishableKey,
+            store: KeychainSessionStore(), http: SafeMetadataHTTP())
+        return try await auth.token(forceRefresh: true)
+    }
+}
+
 // MARK: - Client
 //
 // Staging API (HANDOFF dylib-forge30): POST / with {"action": ...} and
@@ -164,7 +234,8 @@ enum DylibForgeClient {
         case unauthorized
         case dailyLimit
         case badRequest(String)
-        case tooLarge
+        case registrationUnavailable
+        case registrationRateLimited
         case jobNotFound
         case server(Int, String?)
         case network(Error)
@@ -173,10 +244,11 @@ enum DylibForgeClient {
 
         var errorDescription: String? {
             switch self {
-            case .unauthorized: return DylibForgeText.tokenInvalid
+            case .unauthorized: return DylibForgeText.registrationUnavailable
             case .dailyLimit: return DylibForgeText.dailyLimit
             case .badRequest(let m): return m
-            case .tooLarge: return DylibForgeText.codeTooBig(maxCodeBytes)
+            case .registrationUnavailable: return DylibForgeText.registrationUnavailable
+            case .registrationRateLimited: return DylibForgeText.registrationRateLimited
             case .jobNotFound: return DylibForgeText.jobNotFound
             case .server(_, let m): return m ?? DylibForgeText.networkError
             case .network: return DylibForgeText.networkError
@@ -228,6 +300,11 @@ enum DylibForgeClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        // The body was computed but never attached before this fix, so every
+        // call went out empty (Content-Length 0) and the server answered 413
+        // "request_size" — which the client then misreported as the code
+        // being larger than 512000 bytes, for any code at all.
+        req.httpBody = payload
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil; config.urlCache = nil
         let session = URLSession(configuration: config)
@@ -242,6 +319,21 @@ enum DylibForgeClient {
 
     private static func errorMessage(_ data: Data) -> String? {
         (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+    }
+
+    /// Translates a server error code to user-facing text. Known codes get a
+    /// proper message; anything else is shown verbatim — the server's real
+    /// error is never replaced by a client guess.
+    static func serverMessage(_ data: Data) -> String? {
+        guard let code = errorMessage(data) else { return nil }
+        switch code {
+        case "code_size_max_512000_bytes": return DylibForgeText.codeTooBig(maxCodeBytes)
+        case "name": return DylibForgeText.nameInvalid
+        case "request_size": return DylibForgeText.requestSize
+        case "daily_limit_10": return DylibForgeText.dailyLimit
+        case "device_auth_required", "existing_device_auth_required": return DylibForgeText.registrationUnavailable
+        default: return code
+        }
     }
 
     /// 202 + job_id. Dispatch failures still return a durable job id; polling
@@ -260,9 +352,8 @@ enum DylibForgeClient {
             return r.jobID
         case 401: throw Failure.unauthorized
         case 429: throw Failure.dailyLimit
-        case 400: throw Failure.badRequest(errorMessage(data) ?? DylibForgeText.nameInvalid)
-        case 413: throw Failure.tooLarge
-        default: throw Failure.server(status, errorMessage(data))
+        case 400: throw Failure.badRequest(serverMessage(data) ?? DylibForgeText.nameInvalid)
+        default: throw Failure.server(status, serverMessage(data))
         }
     }
 
@@ -275,7 +366,50 @@ enum DylibForgeClient {
         case 401: throw Failure.unauthorized
         case 404: throw Failure.jobNotFound
         case 429: throw Failure.dailyLimit
-        default: throw Failure.server(status, errorMessage(data))
+        default: throw Failure.server(status, serverMessage(data))
+        }
+    }
+
+    struct RegisterResponse: Decodable {
+        let deviceToken: String
+        enum CodingKeys: String, CodingKey { case deviceToken = "device_token" }
+    }
+
+    /// POST /dylib_register with Mirsa's existing ForgeFix identity
+    /// (Supabase session + device UUID + device token). Returns the forge
+    /// device_token. The server is idempotent: concurrent or repeated calls
+    /// return the same token and keep the shared 10/day quota. Staging-only,
+    /// for the owner's already-verified device — nothing is enrolled here.
+    static func register(credentials: ForgeFixCredentials) async throws -> String {
+        var req = URLRequest(url: base.appendingPathComponent("dylib_register"),
+                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer " + credentials.accessToken, forHTTPHeaderField: "Authorization")
+        req.setValue(credentials.deviceID, forHTTPHeaderField: "x-mirsa-device")
+        req.setValue(credentials.deviceToken, forHTTPHeaderField: "x-mirsa-device-token")
+        req.httpBody = Data("{}".utf8)
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let data: Data
+        let status: Int
+        do {
+            let (d, response) = try await session.data(for: req)
+            data = d
+            status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        } catch {
+            throw Failure.network(error)
+        }
+        switch status {
+        case 200:
+            guard let r = try? JSONDecoder().decode(RegisterResponse.self, from: data),
+                  !r.deviceToken.isEmpty else { throw Failure.invalidResponse }
+            return r.deviceToken
+        case 401: throw Failure.unauthorized
+        case 429: throw Failure.registrationRateLimited
+        default: throw Failure.server(status, serverMessage(data))
         }
     }
 
@@ -332,9 +466,6 @@ final class DylibForgeModel: ObservableObject {
     }
 
     @Published var token: String?
-    @Published var tokenInvalid = false
-    @Published var tokenField = ""
-    @Published var tokenMessage: String?
     @Published var name = ""
     @Published var language = DylibForgeClient.Language.logos
     @Published var code = ""
@@ -353,8 +484,6 @@ final class DylibForgeModel: ObservableObject {
     private static let draftLanguageKey = "mirsa.dylibForge.draftLanguage"
     private static let draftCodeKey = "mirsa.dylibForge.draftCode"
 
-    var hasToken: Bool { token != nil }
-
     var isBusy: Bool {
         switch phase {
         case .submitting, .polling: return true
@@ -362,9 +491,10 @@ final class DylibForgeModel: ObservableObject {
         }
     }
 
+    /// The name is checked on tap (so an empty name can say so) instead of
+    /// disabling the button; the token is registered silently on first use.
     var canBuild: Bool {
-        hasToken && !isBusy
-            && DylibForgeClient.isValidName(name)
+        !isBusy
             && (1...DylibForgeClient.maxCodeBytes).contains(DylibForgeClient.codeByteCount(code))
     }
 
@@ -378,6 +508,20 @@ final class DylibForgeModel: ObservableObject {
         if let jobID = UserDefaults.standard.string(forKey: Self.jobIDKey), token != nil {
             phase = .polling(jobID: jobID, status: DylibForgeText.queued)
             startPolling(jobID: jobID)
+        }
+        if token == nil {
+            // No forge token yet: register silently on first use
+            // (single-flight across screens). A stored job resumes once
+            // registration succeeds.
+            Task { [weak self] in
+                guard let self else { return }
+                guard let t = try? await DylibForgeRegistration.shared.ensureToken() else { return }
+                self.token = t
+                if let jobID = UserDefaults.standard.string(forKey: Self.jobIDKey) {
+                    self.phase = .polling(jobID: jobID, status: DylibForgeText.queued)
+                    self.startPolling(jobID: jobID)
+                }
+            }
         }
     }
 
@@ -394,30 +538,10 @@ final class DylibForgeModel: ObservableObject {
         UserDefaults.standard.removeObject(forKey: Self.jobNameKey)
     }
 
-    // MARK: Token
-
-    func saveToken() {
-        let t = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        if DylibForgeToken.save(t) {
-            token = t; tokenInvalid = false; tokenField = ""
-            tokenMessage = DylibForgeText.tokenSaved
-        } else {
-            tokenMessage = DylibForgeText.tokenSaveFailed
-        }
-    }
-
-    func removeToken() {
-        DylibForgeToken.delete()
-        token = nil; tokenInvalid = false; tokenField = ""
-        tokenMessage = DylibForgeText.tokenRemoved
-        stopPolling()
-    }
-
     // MARK: Build
 
     func build() async {
-        guard let token else { return }
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { notice = DylibForgeText.nameEmpty; return }
         guard DylibForgeClient.isValidName(name) else { notice = DylibForgeText.nameInvalid; return }
         let bytes = DylibForgeClient.codeByteCount(code)
         guard bytes >= 1 else { notice = DylibForgeText.codeEmpty; return }
@@ -428,7 +552,11 @@ final class DylibForgeModel: ObservableObject {
         saveDraft()
         phase = .submitting
         do {
-            let jobID = try await DylibForgeClient.submit(code: code, name: name, language: language, token: token)
+            // First use registers silently (single-flight); a stored token
+            // is reused and no registration happens at all.
+            let token = try await DylibForgeRegistration.shared.ensureToken()
+            self.token = token
+            let jobID = try await submitWithRecovery(token: token)
             UserDefaults.standard.set(jobID, forKey: Self.jobIDKey)
             UserDefaults.standard.set(name, forKey: Self.jobNameKey)
             phase = .polling(jobID: jobID, status: DylibForgeText.queued)
@@ -438,14 +566,32 @@ final class DylibForgeModel: ObservableObject {
         }
     }
 
+    /// Submits once; a 401 drops the stored token, re-registers once and
+    /// retries the submit once with the fresh token.
+    private func submitWithRecovery(token: String) async throws -> String {
+        do {
+            return try await DylibForgeClient.submit(code: code, name: name, language: language, token: token)
+        } catch let f as DylibForgeClient.Failure {
+            guard case .unauthorized = f else { throw f }
+            let fresh = try await recoverToken()
+            return try await DylibForgeClient.submit(code: code, name: name, language: language, token: fresh)
+        }
+    }
+
+    /// Drops a rejected forge token and re-registers (single-flight) to get
+    /// the same token back. The server returns the same token, so in-flight
+    /// jobs keep their owner and quota.
+    private func recoverToken() async throws -> String {
+        DylibForgeToken.delete()
+        token = nil
+        let fresh = try await DylibForgeRegistration.shared.ensureToken()
+        token = fresh
+        return fresh
+    }
+
     private func applySubmitFailure(_ error: Error) {
         if let f = error as? DylibForgeClient.Failure {
-            if case .unauthorized = f {
-                tokenInvalid = true
-                phase = .error(DylibForgeText.tokenInvalid)
-            } else {
-                phase = .error(f.localizedDescription)
-            }
+            phase = .error(f.localizedDescription)
         } else {
             phase = .error(DylibForgeText.networkError)
         }
@@ -469,13 +615,29 @@ final class DylibForgeModel: ObservableObject {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             guard let self else { return }
+            var recoveredOnce = false
             while !Task.isCancelled {
                 do {
                     guard let token = self.token else { break }
                     let st = try await DylibForgeClient.status(jobID: jobID, token: token)
+                    // The token works — a later 401 may recover once more.
+                    recoveredOnce = false
                     if self.applyStatus(st) { break }
                 } catch {
                     if Task.isCancelled { break }
+                    // The stored forge token was rejected: drop it,
+                    // re-register once and keep polling with the fresh token.
+                    if let f = error as? DylibForgeClient.Failure, case .unauthorized = f, !recoveredOnce {
+                        recoveredOnce = true
+                        do {
+                            _ = try await self.recoverToken()
+                            continue
+                        } catch {
+                            self.phase = .error((error as? DylibForgeClient.Failure)?.localizedDescription ?? DylibForgeText.registrationUnavailable)
+                            self.clearStoredJob()
+                            break
+                        }
+                    }
                     if self.applyPollFailure(error) { break }
                     // Transient failure (network/server): keep polling; the
                     // notice says so, the next cycle retries.
@@ -520,8 +682,7 @@ final class DylibForgeModel: ObservableObject {
         guard let f = error as? DylibForgeClient.Failure else { return false }
         switch f {
         case .unauthorized:
-            tokenInvalid = true
-            phase = .error(DylibForgeText.tokenInvalid)
+            phase = .error(DylibForgeText.registrationUnavailable)
             clearStoredJob()
             return true
         case .jobNotFound:
@@ -545,24 +706,42 @@ final class DylibForgeModel: ObservableObject {
         defer { downloading = false }
         notice = nil
         do {
-            let tmp = try await DylibForgeClient.download(url: info.downloadURL, token: token)
-            let data = try Data(contentsOf: tmp)
-            let hash = DylibForgeClient.sha256Hex(data)
-            guard Int64(data.count) == info.size, hash == info.sha256.lowercased() else {
-                throw DylibForgeClient.Failure.downloadMismatch
+            try await attemptDownload(info: info, token: token)
+        } catch let f as DylibForgeClient.Failure {
+            // The stored forge token was rejected: drop it, re-register once
+            // and retry the download once with the fresh token.
+            if case .unauthorized = f {
+                do {
+                    let fresh = try await recoverToken()
+                    guard case .ready(let info) = phase else { return }
+                    try await attemptDownload(info: info, token: fresh)
+                } catch {
+                    notice = (error as? DylibForgeClient.Failure)?.localizedDescription ?? ForgeChatText.dlFailed
+                }
+            } else {
+                notice = f.localizedDescription
             }
-            endDownloadedFile()
-            let dir = try MirsaManagedTmp.begin("dylib-forge")
-            let fileName = (info.name.isEmpty ? "MirsaUserLibrary" : info.name) + ".dylib"
-            let dest = dir.appendingPathComponent(fileName)
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.moveItem(at: tmp, to: dest)
-            downloadedDir = dir
-            downloadedURL = dest
-            downloadedVerified = true
         } catch {
-            notice = (error as? DylibForgeClient.Failure)?.localizedDescription ?? ForgeChatText.dlFailed
+            notice = ForgeChatText.dlFailed
         }
+    }
+
+    private func attemptDownload(info: ReadyInfo, token: String) async throws {
+        let tmp = try await DylibForgeClient.download(url: info.downloadURL, token: token)
+        let data = try Data(contentsOf: tmp)
+        let hash = DylibForgeClient.sha256Hex(data)
+        guard Int64(data.count) == info.size, hash == info.sha256.lowercased() else {
+            throw DylibForgeClient.Failure.downloadMismatch
+        }
+        endDownloadedFile()
+        let dir = try MirsaManagedTmp.begin("dylib-forge")
+        let fileName = (info.name.isEmpty ? "MirsaUserLibrary" : info.name) + ".dylib"
+        let dest = dir.appendingPathComponent(fileName)
+        try? FileManager.default.removeItem(at: dest)
+        try FileManager.default.moveItem(at: tmp, to: dest)
+        downloadedDir = dir
+        downloadedURL = dest
+        downloadedVerified = true
     }
 
     /// Ends the downloaded file's managed-tmp lease (used when a new download
@@ -584,7 +763,6 @@ final class DylibForgeModel: ObservableObject {
 
 struct DylibForgeView: View {
     @StateObject private var model = DylibForgeModel()
-    @State private var showTokenEditor = false
     @State private var injectFile: ForgeShareItem?
     @State private var shareFile: URL?
     @State private var copiedLog = false
@@ -593,12 +771,6 @@ struct DylibForgeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: MirsaSpacing.m) {
                 MirsaPageHeader(title: DylibForgeText.tab, subtitle: DylibForgeText.subtitle) {}
-
-                if model.token == nil || model.tokenInvalid || showTokenEditor {
-                    tokenCard
-                } else {
-                    tokenSavedRow
-                }
 
                 formCard
 
@@ -649,68 +821,6 @@ struct DylibForgeView: View {
         .sheet(item: Binding(get: { shareFile.map { ForgeShareItem(url: $0) } },
                              set: { if $0 == nil { shareFile = nil } })) { item in
             ForgeChatShare(url: item.url)
-        }
-    }
-
-    // MARK: Token
-
-    private var tokenCard: some View {
-        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
-            HStack(spacing: MirsaSpacing.xs) {
-                Image(systemName: "key.fill")
-                    .foregroundStyle(MirsaPalette.accent)
-                Text(DylibForgeText.tokenTitle)
-                    .font(MirsaFont.cardTitle)
-                Spacer()
-                if model.token == nil {
-                    Text(DylibForgeText.notConfigured)
-                        .font(MirsaFont.badge)
-                        .foregroundStyle(MirsaPalette.warning)
-                }
-            }
-            Text(model.tokenInvalid ? DylibForgeText.tokenInvalid : DylibForgeText.tokenBody)
-                .font(MirsaFont.secondary)
-                .foregroundStyle(MirsaPalette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            SecureField(DylibForgeText.tokenPlaceholder, text: $model.tokenField)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(10)
-                .background(MirsaPalette.row)
-                .cornerRadius(MirsaRadius.s)
-                .accessibilityIdentifier("dylib-forge-token")
-            HStack(spacing: MirsaSpacing.xs) {
-                Button(DylibForgeText.tokenSave) { model.saveToken() }
-                    .buttonStyle(.mirsaPrimary)
-                    .disabled(model.tokenField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("dylib-forge-token-save")
-                if model.token != nil {
-                    Button(DylibForgeText.tokenRemove, role: .destructive) { model.removeToken() }
-                        .buttonStyle(.mirsaSecondary)
-                        .accessibilityIdentifier("dylib-forge-token-remove")
-                }
-            }
-            if let message = model.tokenMessage {
-                Text(message)
-                    .font(MirsaFont.caption)
-                    .foregroundStyle(MirsaPalette.textSecondary)
-            }
-        }
-        .padding(MirsaSpacing.card)
-        .mirsaCard(tint: MirsaPalette.accent)
-    }
-
-    private var tokenSavedRow: some View {
-        HStack(spacing: MirsaSpacing.xs) {
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(MirsaPalette.success)
-            Text(DylibForgeText.tokenSavedRow)
-                .font(MirsaFont.secondary)
-                .foregroundStyle(MirsaPalette.textSecondary)
-            Spacer()
-            Button(DylibForgeText.tokenChange) { showTokenEditor = true }
-                .font(MirsaFont.button)
-                .foregroundStyle(MirsaPalette.accentSoft)
         }
     }
 
