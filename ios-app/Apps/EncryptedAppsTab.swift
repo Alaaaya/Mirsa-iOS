@@ -311,7 +311,7 @@ struct EncryptedAppsTab: View {
                     Section {
                         ForEach(readyEntries) { entry in entryRow(entry) }
                     } header: {
-                        StoreGallerySectionTitle(title: StoreGalleryText.readyToInstall, trailing: "\(readyEntries.count)")
+                        StoreGallerySectionTitle(title: "\(StoreGalleryText.readyToInstall) (\(readyEntries.count))")
                             .textCase(nil)
                             .padding(.vertical, 6)
                             .environment(\.layoutDirection, StoreGallery.direction)
@@ -321,7 +321,7 @@ struct EncryptedAppsTab: View {
                     Section {
                         ForEach(installedEntries) { entry in entryRow(entry) }
                     } header: {
-                        StoreGallerySectionTitle(title: StoreGalleryText.installed, trailing: "\(installedEntries.count)")
+                        StoreGallerySectionTitle(title: "\(StoreGalleryText.installed) (\(installedEntries.count))")
                             .textCase(nil)
                             .padding(.vertical, 6)
                             .environment(\.layoutDirection, StoreGallery.direction)
@@ -355,7 +355,9 @@ struct EncryptedAppsTab: View {
                     .padding(.top, MirsaSpacing.s)
                 introCard
                 benefitsCard
-                Color.clear.frame(height: MirsaSpacing.xl)
+                // The floating capsule + dock overlay the list: reserve their full
+                // height so the last card can scroll clear of them.
+                Color.clear.frame(height: StoreGallery.bottomClearance)
             }
             .modifier(StoreListRow())
         }
@@ -382,7 +384,8 @@ struct EncryptedAppsTab: View {
     /// One saved IPA with its existing swipe actions (install as-is, delete).
     private func entryRow(_ entry: EncryptedIPAEntry) -> some View {
         EncryptedEntryCard(entry: entry, store: store, vm: vm, failed: failedInstalls.contains(entry.id),
-                           onInstall: { install(entry) }) { pendingDelete = entry }
+                           onInstall: { install(entry) },
+                           onInstallDecrypted: { installDecrypted(entry) }) { pendingDelete = entry }
             .modifier(StoreListRow())
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button { install(entry) } label: {
@@ -933,6 +936,8 @@ private struct EncryptedEntryCard: View {
     var failed = false
     /// The existing install call (store.install), wrapped by the page for haptics and queue state.
     let onInstall: () -> Void
+    /// Install the persisted decrypted IPA (store.installDecrypted), wrapped by the page.
+    let onInstallDecrypted: () -> Void
     let onDelete: () -> Void
 
     @State private var installStart: Date?
@@ -940,8 +945,14 @@ private struct EncryptedEntryCard: View {
     @State private var iconTint: Color?
     private var tintKey: String { "store-ipa|" + entry.id.uuidString }
     @State private var showNotes = false
+    /// Share flow for the ••• menu (mirrors StoreShareIPAButton: the menu needs a plain Button).
+    @State private var shareConfirming = false
+    @State private var shareSheet = false
+    @State private var shareURL: URL?
+    @State private var shareError: String?
 
     private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
+    private var openTitle: String { storeText("Open", "فتح", de: "Öffnen", ckb: "بکەرەوە", kmr: "Veke") }
 
     private enum QueueState { case loading, failed, installed, ready }
     private var state: QueueState {
@@ -957,6 +968,9 @@ private struct EncryptedEntryCard: View {
         let installing = store.installingID == entry.id
         let icon = store.icon(entry)
         let tint = iconTint ?? StoreIconTintCache.cached(tintKey) ?? StoreLuxe.seedColor(entry.bundleID)
+        let decrypted = store.decryptedIDs.contains(entry.id)
+        let installed = entry.installedAt != nil
+        let decrypting = store.decryptingID == entry.id
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: MirsaSpacing.s) {
                 Group {
@@ -974,41 +988,88 @@ private struct EncryptedEntryCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.name).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(entry.name).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                        stateBadge
+                    }
                     Text("\(entry.version) · \(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))")
                         .font(.system(size: 13)).foregroundStyle(StoreGallery.secondary).lineLimit(1)
                     Text(entry.bundleID).font(.caption2.monospaced()).foregroundStyle(StoreGallery.tertiary).lineLimit(1)
                         .environment(\.layoutDirection, .leftToRight)
-                }
-                Spacer(minLength: 0)
-                // Install pill: the existing install call (store.install, wrapped by the page).
-                Button { onInstall() } label: {
-                    InstallKeyedLabel(key: "entry:" + entry.id.uuidString) {
-                        Text(StoreGalleryText.install)
+                    // Decrypted entries show the green line here; entries that still
+                    // need decrypting get the Decrypt button in the button row below.
+                    if decrypted {
+                        HStack(spacing: 4) {
+                            Image(systemName: "checkmark.circle.fill")
+                            Text(t("Decryption complete", "تم فك التشفير", "ڕەمزکردنەوە تەواو بوو", "Vekirina şîfreyê qediya"))
+                        }
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(MirsaPalette.success)
+                        .accessibilityIdentifier("encrypted-decrypted")
                     }
-                    .galleryPill(installing ? .accent : .light, height: 34)
-                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .buttonStyle(.mirsaPress)
-                .disabled(store.busy != nil)
-                .opacity(store.busy != nil && !installing ? 0.5 : 1)
-                .accessibilityLabel(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"))
             }
             if installing { installProgress }
+            // One button row: the single primary action, the Decrypt secondary
+            // (only while the IPA still needs decrypting), and the ••• menu
+            // for Share / Install as-is / Delete.
             HStack(spacing: MirsaSpacing.xs) {
-                stateBadge
-                purchaserRow
-                Spacer(minLength: 0)
-                // Share and Delete are icon-only so long labels never wrap mid-word; VoiceOver keeps the full label.
-                StoreShareIPAButton(entry: entry).buttonStyle(.mirsaSecondary)
-                    .labelStyle(.iconOnly).frame(width: 48)
-                Button { StoreHaptics.delete(); onDelete() } label: {
-                    Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
-                        .foregroundStyle(MirsaPalette.danger)
+                Button { primaryAction(decrypted: decrypted, installed: installed) } label: {
+                    Group {
+                        if installed {
+                            Text(openTitle)
+                        } else {
+                            InstallKeyedLabel(key: "entry:" + entry.id.uuidString) {
+                                Text(StoreGalleryText.install)
+                            }
+                        }
+                    }
+                    .galleryPill(installed || installing ? .accent : .light, height: 44)
                 }
-                .buttonStyle(.mirsaSecondary)
-                .labelStyle(.iconOnly).frame(width: 48)
-                .disabled(installing)
+                .buttonStyle(.mirsaPress)
+                .disabled(primaryDisabled(installed: installed, installing: installing))
+                .opacity(primaryDisabled(installed: installed, installing: installing) ? 0.5 : 1)
+                .accessibilityLabel(installed ? openTitle : (decrypted
+                    ? t("Install", "تثبيت", "دامەزراندن", "Saz bike")
+                    : t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike")))
+                .accessibilityIdentifier("encrypted-primary-action")
+                if !decrypted, entry.encryptedBinary == true, entry.hasSinf {
+                    Button { Task { await store.decrypt(entry, vm: vm) } } label: {
+                        HStack(spacing: 6) {
+                            if decrypting { ProgressView().controlSize(.small).tint(MirsaPalette.accent2) }
+                            else { Image(systemName: "lock.open") }
+                            Text(decrypting
+                                 ? t("Decrypting…", "جارٍ فك التشفير…", "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…")
+                                 : t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"))
+                        }
+                        .font(MirsaFont.button).lineLimit(1).minimumScaleFactor(0.75)
+                        .foregroundStyle(MirsaPalette.accent2)
+                        .padding(.horizontal, 14).frame(minHeight: 44)
+                        .background(MirsaPalette.accent2.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MirsaPalette.accent2.opacity(0.45), lineWidth: 1))
+                    }
+                    .buttonStyle(.mirsaPress)
+                    .disabled(store.busy != nil)
+                    .opacity(store.busy != nil ? 0.55 : 1)
+                    .accessibilityIdentifier("encrypted-decrypt")
+                }
+                Spacer(minLength: 0)
+                Menu {
+                    Button { shareConfirming = true } label: {
+                        Label(StoreFeatureText.share, systemImage: "square.and.arrow.up")
+                    }
+                    Button { onInstall() } label: {
+                        Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app")
+                    }
+                    .disabled(store.busy != nil)
+                    Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
+                        Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
+                    }
+                    .disabled(installing)
+                } label: {
+                    StoreGalleryRoundLabel(systemName: "ellipsis", size: 44)
+                }
+                .accessibilityLabel(storeText("More", "المزيد", de: "Mehr", ckb: "زیاتر", kmr: "Zêdetir"))
+                .accessibilityIdentifier("store-entry-more")
             }
             if !notes.isEmpty {
                 Button { withAnimation(.easeOut(duration: 0.2)) { showNotes.toggle() } } label: {
@@ -1049,77 +1110,6 @@ private struct EncryptedEntryCard: View {
                 .padding(10)
                 .background(StoreLuxe.failed.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            if store.decryptingID == entry.id {
-                ProgressView().tint(MirsaPalette.accentSoft)
-            }
-            HStack(spacing: MirsaSpacing.xs) {
-                Button { onInstall() } label: {
-                    InstallKeyedLabel(key: "entry:" + entry.id.uuidString) {
-                            Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app.fill")
-                        }
-                        .font(MirsaFont.button).foregroundStyle(.white)
-                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
-                }
-                .buttonStyle(.mirsaPress)
-                .disabled(store.busy != nil)
-                .opacity(store.busy != nil ? 0.55 : 1)
-                // After a successful decrypt the card flips: the Decrypt
-                // button becomes a "تم فك التشفير" badge and the Share
-                // button becomes an Install button for the decrypted IPA.
-                if store.decryptedIDs.contains(entry.id) {
-                    VStack(spacing: 2) {
-                        Image(systemName: "checkmark.circle.fill")
-                        Text(t("Decryption complete", "تم فك التشفير", "ڕەمزکردنەوە تەواو بوو", "Vekirina şîfreyê qediya"))
-                    }
-                        .font(MirsaFont.button)
-                        .foregroundStyle(MirsaPalette.success)
-                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .accessibilityIdentifier("encrypted-decrypted")
-                    Button { Task { await store.installDecrypted(entry, vm: vm) } } label: {
-                        Image(systemName: "arrow.down.app.fill")
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: 64)
-                    .disabled(store.busy != nil)
-                    .accessibilityLabel(t("Install", "تثبيت", "دامەزراندن", "Saz bike"))
-                    .accessibilityIdentifier("encrypted-install-decrypted")
-                } else {
-                    if entry.encryptedBinary == true, entry.hasSinf {
-                        Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                            // Icon above the text: "التشفير" is one long word and
-                            // truncates next to the icon in the half-width button.
-                            VStack(spacing: 2) {
-                                Image(systemName: "lock.open")
-                                Text(t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"))
-                            }
-                                .font(MirsaFont.button)
-                                .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.mirsaSecondary)
-                        .disabled(store.busy != nil)
-                        .accessibilityIdentifier("encrypted-decrypt")
-                    }
-                    // Share and Delete are icon-only so long labels never wrap mid-word; VoiceOver keeps the full label.
-                    StoreShareIPAButton(entry: entry).buttonStyle(.mirsaSecondary)
-                        .labelStyle(.iconOnly).frame(width: 64)
-                }
-                Button { StoreHaptics.delete(); onDelete() } label: {
-                    Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
-                        .foregroundStyle(MirsaPalette.danger)
-                }
-                .buttonStyle(.mirsaSecondary)
-                .labelStyle(.iconOnly).frame(width: 64)
-                .disabled(installing)
-            }
         }
         .padding(14)
         .galleryGlass(radius: 22, tint: tint.opacity(0.55))
@@ -1141,11 +1131,38 @@ private struct EncryptedEntryCard: View {
             }
             .disabled(installing)
         }
+        // Share flow for the ••• menu (same calls as StoreShareIPAButton).
+        .confirmationDialog(StoreFeatureText.share, isPresented: $shareConfirming, titleVisibility: .visible) {
+            Button(StoreFeatureText.share) {
+                do { shareURL = try StoreIPAProtection.shareURL(id: entry.id); shareSheet = true }
+                catch { shareError = error.localizedDescription }
+            }
+            Button(StoreFeatureText.cancel, role: .cancel) {}
+        } message: { Text(StoreFeatureText.shareWarning) }
+        .sheet(isPresented: $shareSheet, onDismiss: { StoreIPAProtection.endSharing(id: entry.id) }) {
+            if let shareURL { PackageActivitySheet(url: shareURL) { shareSheet = false } }
+        }
+        .alert(StoreFeatureText.share, isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })) {
+            Button("OK") { shareError = nil }
+        } message: { Text(shareError ?? "") }
         .onChange(of: store.installingID) { _, id in installStart = id == entry.id ? Date() : nil }
         .task(id: entry.id) {
             guard iconTint == nil else { return }
             if let c = await StoreIconTintCache.color(tintKey, image: store.icon(entry)) { iconTint = c }
         }
+    }
+
+    /// One primary action per card: open an installed app, install the
+    /// decrypted IPA when one exists, otherwise install as-is.
+    private func primaryAction(decrypted: Bool, installed: Bool) {
+        if installed { _ = AppsStore.openInstalledApp(bundleID: entry.bundleID); return }
+        if decrypted { onInstallDecrypted() } else { onInstall() }
+    }
+
+    /// Open never touches the store, so it stays enabled while another
+    /// import runs; Install waits for any running import.
+    private func primaryDisabled(installed: Bool, installing: Bool) -> Bool {
+        installing || (!installed && store.busy != nil)
     }
 
     @ViewBuilder private var stateBadge: some View {
@@ -1179,15 +1196,6 @@ private struct EncryptedEntryCard: View {
                 }
                 .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
             }
-        }
-    }
-
-    @ViewBuilder private var purchaserRow: some View {
-        let who = entry.metadata?.purchaserAppleID
-        HStack(spacing: 6) {
-            Image(systemName: "person.crop.circle").foregroundStyle(MirsaPalette.textSecondary)
-            Text(t("Bought by: ", "اشتراه: ", "کڕیار: ", "Kirrîyar: ") + (who ?? t("unknown", "غير معروف", "نەزانراو", "nenas")))
-                .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1).truncationMode(.middle)
         }
     }
 
