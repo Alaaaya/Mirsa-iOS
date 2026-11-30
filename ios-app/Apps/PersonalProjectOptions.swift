@@ -31,7 +31,8 @@ struct PersonalProjectOptions: Sendable {
     var fixDarkIcon = true
     var fixWhiteIcon = false
     var newTweaksFirst = false
-    var useLoader = true
+    /// Default is direct, matching IPAEditorService.run (useLoader: false). The project flow sets this explicitly.
+    var useLoader = false
     var iconPNG: Data? = nil
     var customEntitlements: Data? = nil
     var exportExtension = "ipa"
@@ -89,7 +90,9 @@ struct PersonalProjectDraft: Codable, Equatable {
     var iconPNG: Data? = nil
     var customEntitlements: Data? = nil
     var customEntitlementsName: String? = nil
-    var directInjection: Bool? = false
+    /// Default is direct (LCSign-style): new projects inject directly into the main executable, bypassing LoadControl.
+    /// Stored values are never rewritten — a stored false still means LoadControl for that project.
+    var directInjection: Bool? = true
     /// component id (uuid:path) -> InjectionMethod raw value. Absent = migrate from legacy directInjection.
     var injectionMethods: [String: String]? = nil
     /// component id -> selected process target ids for separate_extension (decoded optional, backward compatible).

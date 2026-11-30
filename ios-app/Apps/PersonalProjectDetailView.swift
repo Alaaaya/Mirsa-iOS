@@ -495,7 +495,7 @@ struct PersonalProjectDetailView: View {
             Text((current?.title ?? tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")) + " ▾").font(.caption2).foregroundStyle(.secondary)
         }
         if let current {
-            Text(configured ? current.explanation : tr("Default. Pick a method to configure this tweak.", "الافتراضي. اختار طريقة لتضبط هالإضافة.", ckb: "بنەڕەت. ڕێگایەک هەڵبژێرە بۆ ڕێکخستن.", kmr: "Bingeh. Rêbazekê hilbijêre da ku mîheng bike."))
+            Text(configured ? current.explanation : tr("Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", "الافتراضي: يتم حقن الإضافات مباشرة في الملف التنفيذي الرئيسي، متجاوزة LoadControl؛ ولا يزال بإمكانك اختيار LoadControl يدوياً من القائمة.", ckb: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", kmr: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu."))
                 .font(.caption2).foregroundStyle(.secondary)
             // Show why a method is unavailable whether or not it was configured, once this component was inspected.
             if cc != nil || configured, let reason = injectionCaps.disabledReason(current, component: comp.id), configured || cc != nil {
