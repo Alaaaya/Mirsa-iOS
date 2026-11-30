@@ -546,7 +546,7 @@ final class MirsaStyleScreenshotsUITests: XCTestCase {
     /// Settings picker writes (argument domain, this launch only).
     func testAppStoreSectionPages() {
         let pages: [(tab: String, route: String?, name: String)] = [
-            ("search", nil, "search"), ("search", "detail", "detail"), ("downloads", nil, "downloads"),
+            ("search", nil, "search"), ("search", "detail", "detail"), ("downloads", nil, "downloads"), ("packages", nil, "packages"),
             ("purchases", nil, "purchases"), ("account", nil, "account"), ("account", "settings", "settings"),
         ]
         for style in ["classic", "new"] {

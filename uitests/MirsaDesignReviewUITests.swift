@@ -3,7 +3,7 @@ import XCTest
 final class MirsaDesignReviewUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
     func testConceptGallery() {
-        for page in ["discover", "details", "search", "downloads", "account"] {
+        for page in ["discover", "details", "search", "downloads", "packages", "account"] {
             let app = XCUIApplication()
             app.launchArguments = ["-MirsaUITestHarness", "-MirsaStylePage", "encrypted",
                 "-mirsa.appLanguage", "ar", "-mirsa.theme", "classic",

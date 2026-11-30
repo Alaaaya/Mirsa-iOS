@@ -103,7 +103,7 @@ final class UnderDock23UITests: XCTestCase {
                 app.launch()
                 let tab = app.buttons["main-tab-Encrypted"]
                 XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
-                let pages = style == "new" ? ["discover", "search", "downloads", "account"] : ["search", "downloads", "account"]
+                let pages = style == "new" ? ["discover", "search", "downloads", "packages", "account"] : ["search", "downloads", "packages", "account"]
                 for page in pages {
                     let button = app.buttons["store-tab-" + page]
                     XCTAssertTrue(button.waitForExistence(timeout: 10)); XCTAssertTrue(button.isHittable); button.tap()

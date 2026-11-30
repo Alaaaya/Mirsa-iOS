@@ -561,8 +561,8 @@ enum StoreGalleryPage: String, CaseIterable, Identifiable {
     case discover, search, downloads, packages, purchases, account
     var id: String { rawValue }
 
-    /// The four items of the floating capsule.
-    static let capsule: [StoreGalleryPage] = [.discover, .search, .downloads, .account]
+    /// The five items of the floating capsule.
+    static let capsule: [StoreGalleryPage] = [.discover, .search, .downloads, .packages, .account]
 
     var title: String {
         switch self {
@@ -599,7 +599,7 @@ enum StoreGalleryPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Opens on Discover. UI tests can pick a page (`-MirsaStoreTab discover|search|downloads|purchases|account`).
+    /// Opens on Discover. UI tests can pick a page (`-MirsaStoreTab discover|search|downloads|packages|purchases|account`).
     static var initial: StoreGalleryPage {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments

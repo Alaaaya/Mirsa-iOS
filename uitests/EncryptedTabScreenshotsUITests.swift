@@ -43,7 +43,7 @@ final class EncryptedTabScreenshotsUITests: XCTestCase {
     /// (DEBUG harness only, no Apple request). Arabic and English.
     private func captureStorePages(lang: String) {
         let pages: [(tab: String, route: String?, name: String)] = [
-            ("search", nil, "search"), ("downloads", nil, "downloads"), ("purchases", nil, "purchases"),
+            ("search", nil, "search"), ("downloads", nil, "downloads"), ("packages", nil, "packages"), ("purchases", nil, "purchases"),
             ("account", nil, "account"), ("account", "settings", "settings"),
         ]
         for page in pages {
