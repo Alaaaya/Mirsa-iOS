@@ -5,7 +5,7 @@ PG_BIN=${PG_BIN:-/usr/lib/postgresql/16/bin}
 p=$(mktemp -d /tmp/mrt-fair-pg-XXXXXX)
 port=$(python3 -c 'import socket;s=socket.socket();s.bind(("",0));print(s.getsockname()[1])')
 trap '"$PG_BIN/pg_ctl" -D "$p/db" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$p"' EXIT
-"$PG_BIN/initdb" -D "$p/db" -A trust >/dev/null
+LC_ALL=C.UTF-8 "$PG_BIN/initdb" -D "$p/db" -A trust -E UTF8 >/dev/null
 "$PG_BIN/pg_ctl" -D "$p/db" -o "-k $p -p $port -c listen_addresses=''" -l "$p/log" start >/dev/null
 export PGHOST=$p PGPORT=$port PGDATABASE=postgres
 psql -Xq -v ON_ERROR_STOP=1 <<'SQL'
