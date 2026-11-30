@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
-pub struct State(PathBuf);
+pub struct State(PathBuf, File);
 impl State {
     pub fn open(path: &Path) -> Result<Self> {
         if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
@@ -28,7 +28,16 @@ impl State {
         if m.uid() != unsafe { libc::geteuid() } || m.permissions().mode() & 0o077 != 0 {
             return Err(err("STATE_PERMISSIONS", "State directory must be owned by this user and mode 0700. Permissions were not changed automatically."));
         }
-        Ok(Self(path.to_path_buf()))
+        let dir = OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path).map_err(|_| err("STATE_PATH", "Cannot retain private directory handle."))?;
+        let retained = dir.metadata().map_err(|_| err("STATE_PATH", "Cannot inspect retained directory."))?;
+        if retained.ino() != m.ino() || retained.dev() != m.dev() { return Err(err("STATE_PATH", "Private directory changed while opening.")); }
+        Ok(Self(path.to_path_buf(), dir))
+    }
+    #[cfg(feature = "experimental-signing")]
+    pub fn dir_fd(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.1.as_raw_fd()
     }
     pub fn read_pair(&self) -> Result<Vec<u8>> {
         read_secret(&self.0.join("pairing.json"))

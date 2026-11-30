@@ -24,7 +24,7 @@ struct SavedPair {
     host_alt_irk: [u8; 16],
 }
 pub struct Connection {
-    _handle: tcp::handle::AdapterHandle,
+    pub handle: tcp::handle::AdapterHandle,
     pub handshake: RsdHandshake,
     // Retain the protocol control channel for the duration of the operation.
     // No background keep-alive, dummy media, silent audio or suspension bypass.
@@ -93,7 +93,7 @@ pub async fn connect(state: &State, port: u16) -> Result<Connection> {
         "Cannot connect to Remote Service Discovery through the authenticated tunnel.").await?;
     let handshake = bounded(RsdHandshake::new(rsd_stream), "RSD_HANDSHAKE",
         "Remote Service Discovery handshake failed.").await?;
-    Ok(Connection { _handle: handle, handshake, _control: control })
+    Ok(Connection { handle, handshake, _control: control })
 }
 fn registration_id(value: &Value) -> Option<String> {
     if value.get("ok")?.as_bool()? != true { return None; }

@@ -1,6 +1,10 @@
 mod archive;
 mod pairing;
 mod private;
+#[cfg(feature = "experimental-signing")]
+mod signing;
+#[cfg(feature = "experimental-signing")]
+mod secure_storage;
 
 use clap::{Parser, Subcommand};
 use serde_json::json;
@@ -17,18 +21,11 @@ struct Error {
 fn err(code: &'static str, message: &'static str) -> Error {
     Error { code, message, exit: 1 }
 }
-fn unavailable() -> Error {
-    Error {
-        code: "SIGNING_UNIMPLEMENTED",
-        message: "Local Apple signing and installation are not implemented. Nothing was installed. Only offline verification and experimental pairing diagnostics are available.",
-        exit: 78,
-    }
-}
 fn emit(value: serde_json::Value) {
     println!("{value}");
 }
 #[derive(Parser)]
-#[command(version, about = "Experimental local-only IPA tools. No Apple login or automatic signing.")]
+#[command(version, about = "Local-only IPA tools. Signing requires experimental ARM64 on-device opt-in.")]
 struct Args {
     #[command(subcommand)]
     command: Action,
@@ -40,11 +37,18 @@ enum Action {
         #[arg(long)] ipa: PathBuf,
         #[arg(long)] sha256: String,
     },
-    /// Signing is deliberately unavailable, exits 78 without reading credentials.
+    /// Experimental local signing and installation. Never runs on desktop.
     Install {
         #[arg(long)] ipa: PathBuf,
         #[arg(long)] sha256: String,
-        #[arg(long)] state_dir: Option<PathBuf>,
+        #[arg(long)] state_dir: PathBuf,
+        #[arg(long)] experimental_on_device: bool,
+        /// Repeat installation with the previously recorded account, team and certificate.
+        #[arg(long)] refresh: bool,
+        /// Explicit HTTPS remote-v3 service, disclosed again for local consent.
+        #[arg(long)] anisette_url: Option<String>,
+        #[arg(long, default_value_t = 49152, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
     },
     /// EXPERIMENTAL. Advertise a PIN-protected pairable host using minis-bonjour.
     Pair {
@@ -83,7 +87,13 @@ async fn main() -> std::process::ExitCode {
 }
 async fn run(args: Args) -> Result<()> {
     match args.command {
-        Action::Install { .. } => Err(unavailable()),
+        Action::Install { ipa, sha256, state_dir, experimental_on_device, refresh, anisette_url, port } => {
+            signing_gate(experimental_on_device, cfg!(target_arch = "aarch64"))?;
+            #[cfg(feature = "experimental-signing")]
+            { signing::install(ipa, sha256, state_dir, refresh, anisette_url, port).await }
+            #[cfg(not(feature = "experimental-signing"))]
+            { let _ = (ipa, sha256, state_dir, refresh, anisette_url, port); Err(disabled()) }
+        },
         Action::Verify { ipa, sha256 } => {
             let snapshot = archive::VerifiedIpa::open(&ipa, &sha256)?;
             emit(json!({"ok":true,"stage":"verified_offline","sha256":snapshot.digest,
@@ -108,6 +118,26 @@ async fn run(args: Args) -> Result<()> {
             let state = private::State::open(&state_dir)?;
             let _lock = state.lock()?;
             pairing::import(&state, &pairing_file)
+        }
+    }
+}
+
+fn disabled() -> Error {
+    Error { code: "SIGNING_DISABLED", message: "Signing requires an experimental source build. Nothing was installed.", exit: 78 }
+}
+fn signing_gate(opt_in: bool, arm64: bool) -> Result<()> {
+    if !arm64 || !opt_in {
+        return Err(Error { code: "ON_DEVICE_REQUIRED", message: "Signing requires ARM64 inside Open Minis and explicit --experimental-on-device. No credentials were read or network calls made.", exit: 78 });
+    }
+    if !cfg!(feature = "experimental-signing") { return Err(disabled()); }
+    Ok(())
+}
+#[cfg(test)]
+mod gate_tests {
+    #[test]
+    fn desktop_or_missing_consent_always_blocked() {
+        for (opt, arm) in [(false, false), (true, false), (false, true)] {
+            assert_eq!(super::signing_gate(opt, arm).unwrap_err().code, "ON_DEVICE_REQUIRED");
         }
     }
 }

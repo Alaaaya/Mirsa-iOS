@@ -18,8 +18,22 @@ pub struct VerifiedIpa {
     pub has_signature_files: bool,
 }
 impl VerifiedIpa {
-    #[cfg(test)]
     pub fn path(&self) -> std::path::PathBuf { self._dir.path().join("Mirsa.ipa") }
+    #[cfg(feature = "experimental-signing")]
+    pub fn extract_private(&self) -> Result<std::path::PathBuf> {
+        let target = self._dir.path().join("extracted");
+        std::fs::create_dir(&target).map_err(|_| err("IPA_EXTRACT", "Cannot create private extraction directory."))?;
+        let file = File::open(self.path()).map_err(|_| err("IPA_READ", "Cannot reopen verified snapshot."))?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|_| err("IPA_ZIP", "Cannot reopen verified archive."))?;
+        archive.extract(&target).map_err(|_| err("IPA_EXTRACT", "Cannot extract verified IPA."))?;
+        let payload = target.join("Payload");
+        let entries = std::fs::read_dir(&payload).map_err(|_| err("IPA_EXTRACT", "Missing private Payload."))?;
+        for entry in entries {
+            let path = entry.map_err(|_| err("IPA_EXTRACT", "Cannot read private Payload."))?.path();
+            if path.extension().is_some_and(|s| s == "app") { return Ok(path); }
+        }
+        Err(err("IPA_EXTRACT", "Missing extracted app bundle."))
+    }
     pub fn open(path: &Path, expected: &str) -> Result<Self> {
         if expected.len() != 64 || !expected.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(err("DIGEST_FORMAT", "Expected exactly 64 hexadecimal SHA256 characters."));
@@ -63,6 +77,7 @@ impl VerifiedIpa {
 }
 fn safe_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(['\\', ':', '\0']) && !name.starts_with('/')
+        && name.split('/').count() <= 32
         && name.trim_end_matches('/').split('/').all(|part| !part.is_empty() && part != ".." && part != ".")
         && Path::new(name).components().all(|p| matches!(p, Component::Normal(_)))
 }
@@ -128,9 +143,39 @@ fn inspect(file: File) -> Result<(String, bool)> {
         zip.by_name(&format!("{root}/{executable}")).is_err() {
         return Err(err("IPA_EXECUTABLE", "App executable is missing or its name is unsafe."));
     }
+    inspect_nested_bundles(&mut zip, bundle)?;
     let has_signature_files = names.contains(&format!("{root}/embedded.mobileprovision").to_ascii_lowercase())
         && names.contains(&format!("{root}/_CodeSignature/CodeResources").to_ascii_lowercase());
     Ok((bundle.to_string(), has_signature_files))
+}
+// Bound every executable path used by the upstream recursive bundle signer, not only root.
+fn inspect_nested_bundles(zip: &mut zip::ZipArchive<File>, root_bundle: &str) -> Result<()> {
+    let infos: Vec<String> = zip.file_names().filter(|name| {
+        name.ends_with(".app/Info.plist") || name.ends_with(".appex/Info.plist") || name.ends_with(".framework/Info.plist")
+    }).map(str::to_owned).collect();
+    for name in infos {
+        let parent = name.strip_suffix("/Info.plist").unwrap();
+        let mut file = zip.by_name(&name).map_err(|_| err("IPA_INFO", "Cannot read nested bundle metadata."))?;
+        if file.size() > MAX_PLIST { return Err(err("IPA_INFO", "Nested bundle metadata exceeds safety limit.")); }
+        let mut data = Vec::new();
+        (&mut file).take(MAX_PLIST + 1).read_to_end(&mut data).map_err(|_| err("IPA_INFO", "Cannot read nested metadata."))?;
+        if data.len() as u64 > MAX_PLIST { return Err(err("IPA_INFO", "Nested bundle metadata exceeds safety limit.")); }
+        drop(file);
+        let info = plist::Value::from_reader(std::io::Cursor::new(data)).map_err(|_| err("IPA_INFO", "Nested bundle metadata is invalid."))?;
+        let dict = info.as_dictionary().ok_or_else(|| err("IPA_INFO", "Nested bundle metadata is invalid."))?;
+        let exe = dict.get("CFBundleExecutable").and_then(plist::Value::as_string)
+            .filter(|s| safe_name(s) && !s.contains('/')).ok_or_else(|| err("IPA_EXECUTABLE", "Nested executable name is unsafe or missing."))?;
+        let executable = zip.by_name(&format!("{parent}/{exe}")).map_err(|_| err("IPA_EXECUTABLE", "Nested executable is missing."))?;
+        if executable.is_dir() { return Err(err("IPA_EXECUTABLE", "Nested executable must be a file.")); }
+        if !parent.ends_with(".framework") {
+            let id = dict.get("CFBundleIdentifier").and_then(plist::Value::as_string).ok_or_else(|| err("IPA_INFO", "Nested bundle identifier is missing."))?;
+            if id.len() > 255 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                || (id != root_bundle && !id.starts_with(&format!("{root_bundle}."))) {
+                return Err(err("IPA_EXTENSION_IDENTITY", "Nested app identity is outside the root bundle namespace."));
+            }
+        }
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -184,9 +229,40 @@ mod tests {
         fixture(&p, Some("Payload/Mirsa.app/mirsa"));
         assert_eq!(VerifiedIpa::open(&p, &digest(&p)).err().unwrap().code, "IPA_DUPLICATE_PATH");
     }
+    fn nested_fixture(path: &Path, executable: &str, bundle: &str) {
+        fixture(path, None);
+        let file = OpenOptions::new().read(true).write(true).open(path).unwrap();
+        let mut zip = zip::ZipWriter::new_append(file).unwrap();
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("Payload/Mirsa.app/PlugIns/Test.appex/Info.plist", opts).unwrap();
+        let mut info = plist::Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), bundle.into());
+        info.insert("CFBundleExecutable".into(), executable.into());
+        plist::to_writer_xml(&mut zip, &info).unwrap();
+        zip.start_file("Payload/Mirsa.app/PlugIns/Test.appex/Extension", opts).unwrap();
+        zip.write_all(b"not executed").unwrap();
+        zip.finish().unwrap();
+    }
+    #[test]
+    fn nested_executable_paths_cannot_escape() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.ipa");
+        nested_fixture(&path, "../Mirsa", "com.example.mirsa.extension");
+        assert_eq!(VerifiedIpa::open(&path, &digest(&path)).err().unwrap().code, "IPA_EXECUTABLE");
+    }
+    #[test]
+    fn nested_app_ids_cannot_register_unrelated_apps() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.ipa");
+        nested_fixture(&path, "Extension", "com.other.app");
+        assert_eq!(VerifiedIpa::open(&path, &digest(&path)).err().unwrap().code, "IPA_EXTENSION_IDENTITY");
+        nested_fixture(&path, "Extension", "com.example.mirsa.extension");
+        assert!(VerifiedIpa::open(&path, &digest(&path)).is_ok());
+    }
     #[test]
     fn unsafe_names() {
         for n in ["", "/root", "../a", "a/../b", "C:/a", "a\\b", "./a", "a/./b"] { assert!(!safe_name(n)); }
+        assert!(!safe_name(&format!("{}file", "dir/".repeat(33))));
         for n in ["Payload/", "Payload/Mirsa.app/Mirsa", "Payload/Mirsa.app/_CodeSignature/CodeResources"] { assert!(safe_name(n)); }
     }
 }

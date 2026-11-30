@@ -7,7 +7,8 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/debug/mirsa-local"
+BIN = Path(os.environ.get("MIRSA_TEST_BIN", str(ROOT / "target/debug/mirsa-local")))
+(ROOT / "test-results/tmp").mkdir(parents=True, exist_ok=True, mode=0o700)
 with tempfile.TemporaryDirectory(dir=ROOT / "test-results/tmp") as name:
     root = Path(name)
     ipa = root / "sample.ipa"
@@ -26,7 +27,9 @@ with tempfile.TemporaryDirectory(dir=ROOT / "test-results/tmp") as name:
         checks.append({"command": args[0], "exit": p.returncode, "code": result.get("code"), "stage": result.get("stage")})
     check(["verify", "--ipa", str(ipa), "--sha256", digest], 0)
     check(["verify", "--ipa", str(ipa), "--sha256", "0"*64], 1, "DIGEST_MISMATCH")
-    check(["install", "--ipa", str(root / "does-not-exist.ipa"), "--sha256", digest], 78, "SIGNING_UNIMPLEMENTED")
+    check(["install", "--state-dir", str(root / "state"), "--ipa", str(root / "does-not-exist.ipa"), "--sha256", digest], 78, "ON_DEVICE_REQUIRED")
+    check(["install", "--experimental-on-device", "--state-dir", str(root / "uncreated"), "--ipa", str(root / "does-not-exist.ipa"), "--sha256", digest], 78, "ON_DEVICE_REQUIRED")
+    assert not (root / "uncreated").exists()
     state = root / "state"
     check(["probe", "--state-dir", str(state)], 1, "STATE_READ")
     legacy = root / "legacy.plist"

@@ -5,9 +5,21 @@ edition = "2024"
 license = "MIT"
 description = "Experimental local-only Mirsa IPA verification and RemotePairing transport"
 
+[features]
+default = []
+experimental-signing = ["dep:isideload", "dep:rpassword", "dep:rootcause", "dep:rustls", "dep:zeroize", "dep:url", "dep:apple-codesign-quick", "dep:x509-cert"]
+
 [dependencies]
+isideload = { path = "vendor/isideload", default-features = false, features = ["install", "tokio-mt"], optional = true }
+x509-cert = { version = "0.2", optional = true }
+rpassword = { version = "7", optional = true }
+rootcause = { version = "0.12", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+zeroize = { version = "1", optional = true }
+url = { version = "2", optional = true }
+apple-codesign-quick = { version = "0.1", optional = true }
 clap = { version = "4.5", features = ["derive"] }
-idevice = { git = "https://github.com/jkcoxson/idevice", rev = "c8fff6d7fb2690eaeb591ce510754effa7b1e19b", default-features = false, features = ["ring", "tcp", "remote_pairing", "rsd", "tunnel_tcp_stack"] }
+idevice = { git = "https://github.com/jkcoxson/idevice", rev = "c8fff6d7fb2690eaeb591ce510754effa7b1e19b", default-features = false, features = ["ring", "tcp", "remote_pairing", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy"] }
 libc = "0.2"
 plist = "1.8"
 serde = { version = "1", features = ["derive"] }
@@ -25,3 +37,6 @@ incremental = false
 [profile.release]
 strip = true
 lto = "thin"
+
+[patch.crates-io]
+idevice = { git = "https://github.com/jkcoxson/idevice", rev = "c8fff6d7fb2690eaeb591ce510754effa7b1e19b" }
