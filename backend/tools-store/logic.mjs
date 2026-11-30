@@ -10,6 +10,13 @@ export const EXTENSIONS = {
 };
 export const MAX_BYTES = 150 * 1024 * 1024;
 export const MAX_PENDING_PER_USER = 5;
+// Store previews (gallery images/video, patch #9). The store-add script caps at 4
+// images; the app enforces the same cap, with at most one video per item.
+export const PREVIEW_MAX_COUNT = 4;
+export const PREVIEW_MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+export const PREVIEW_MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+export const PREVIEW_IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
+export const PREVIEW_VIDEO_EXTENSIONS = ["mp4"];
 export const SORTS = { downloads: "downloads", new: "created_at", rating: "rating_avg" };
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const STATUSES = ["uploading", "pending_review", "approved", "rejected"];
@@ -83,6 +90,91 @@ export function validateList(body) {
 export function validateStars(v) {
   const n = Number(v);
   return Number.isInteger(n) && n >= 1 && n <= 5 ? n : null;
+}
+
+/** "image" | "video" | null for a preview file name. */
+export function previewKindOf(fileName) {
+  const ext = extensionOf(fileName);
+  if (PREVIEW_IMAGE_EXTENSIONS.includes(ext)) return "image";
+  if (PREVIEW_VIDEO_EXTENSIONS.includes(ext)) return "video";
+  return null;
+}
+
+/** Content-Type the app must send for a preview file (checked on PUT, best effort). */
+export function previewContentType(fileName) {
+  const ext = extensionOf(fileName);
+  if (ext === "png") return "image/png";
+  if (ext === "webp") return "image/webp";
+  if (ext === "mp4") return "video/mp4";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  return null;
+}
+
+/**
+ * Validates a preview_begin body (patch #13). Returns an error string or null.
+ * The server still checks the count / one-video caps against the stored rows.
+ */
+export function validatePreviewBegin(body) {
+  if (!body || typeof body !== "object") return "bad_request";
+  if (!UUID_RE.test(String(body.id ?? ""))) return "bad_request";
+  const fileName = cleanText(body.file_name, 120);
+  const kind = previewKindOf(fileName);
+  if (!kind) return "bad_preview_type";
+  const size = Number(body.file_size);
+  if (!Number.isInteger(size) || size <= 0) return "bad_request";
+  const max = kind === "video" ? PREVIEW_MAX_VIDEO_BYTES : PREVIEW_MAX_IMAGE_BYTES;
+  if (size > max) return "preview_too_large";
+  if (typeof body.content_type === "string" && body.content_type.length > 0 &&
+      body.content_type !== previewContentType(fileName)) return "bad_preview_type";
+  return null;
+}
+
+/**
+ * Validates an item_edit body (patch #13). Returns an error string or null.
+ * Only shape is checked here: permission, current status, the file extension
+ * against the item's category and the preview ids against the stored rows are
+ * checked by the handler, which owns the row.
+ */
+export function validateEdit(body) {
+  if (!body || typeof body !== "object") return "bad_request";
+  if (!UUID_RE.test(String(body.id ?? ""))) return "bad_request";
+  if (body.title !== undefined) {
+    const t = cleanText(body.title, 80);
+    if (t.length < 2) return "bad_title";
+  }
+  if (body.description !== undefined) {
+    if (typeof body.description !== "string" || body.description.length > 1000) return "bad_description";
+  }
+  if (body.version !== undefined && body.version !== null) {
+    const v = cleanText(body.version, 40);
+    if (v.length < 1) return "bad_version";
+  }
+  if (body.target_app !== undefined && body.target_app !== null) {
+    if (cleanTarget(body.target_app) === null) return "bad_target";
+  }
+  // File replacement is two-phase: staging sends replace_file_name + replace_file_size
+  // (no replace_path); the commit sends the same two plus replace_path.
+  const hasName = body.replace_file_name !== undefined;
+  const hasSize = body.replace_file_size !== undefined;
+  const hasPath = body.replace_path !== undefined;
+  if (hasName !== hasSize) return "bad_request";
+  if (hasName) {
+    if (cleanText(body.replace_file_name, 120).length < 1) return "bad_request";
+    const size = Number(body.replace_file_size);
+    if (!Number.isInteger(size) || size <= 0) return "bad_request";
+  }
+  if (hasPath && typeof body.replace_path !== "string") return "bad_request";
+  if (hasPath && !hasName) return "bad_request";
+  if (body.replace_sha256 !== undefined && body.replace_sha256 !== null &&
+      (typeof body.replace_sha256 !== "string" || !/^[0-9a-f]{64}$/i.test(body.replace_sha256))) return "bad_request";
+  for (const key of ["delete_preview_ids", "preview_order"]) {
+    if (body[key] !== undefined) {
+      if (!Array.isArray(body[key]) || body[key].some((x) => typeof x !== "string" || !UUID_RE.test(x))) return "bad_request";
+    }
+  }
+  if (body.icon_preview_id !== undefined && body.icon_preview_id !== null &&
+      (typeof body.icon_preview_id !== "string" || !UUID_RE.test(body.icon_preview_id))) return "bad_request";
+  return null;
 }
 
 export function ratingAvg(sum, count) {

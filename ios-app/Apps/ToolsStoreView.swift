@@ -296,7 +296,7 @@ struct ToolsStoreView: View {
             actions.vm = vm
             if !loadedOnce { loadedOnce = true; model.reload() }
         }
-        .task { await model.refreshAvailableCategories(); await admin.refresh() }
+        .task { await model.refreshAvailableCategories(); await admin.refresh(); await model.refreshMyUploads() }
         .onChange(of: model.category) { _, _ in model.reload() }
         .onChange(of: model.query) { _, q in if q.isEmpty { model.reload() } }
         .accessibilityIdentifier("tools-store-root")
@@ -670,12 +670,17 @@ private struct ToolsStoreItemSheet: View {
     @State var item: ToolsStoreItem
     @ObservedObject var actions: ToolsStoreActions
     @ObservedObject var model: ToolsStoreModel
+    @ObservedObject private var admin = ToolsStoreAdminModel.shared
     @State private var rating: Int?
     @State private var rateError: String?
     @State private var ratingBusy = false
+    @State private var showEdit = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
+    /// Patch #13: the Edit button shows for an admin, or for the user who uploaded
+    /// this item (myUploads). The server re-checks on every edit.
+    private var canEdit: Bool { admin.isAdmin || model.myUploadIDs.contains(item.id) }
 
     var body: some View {
         let t = theme
@@ -695,6 +700,15 @@ private struct ToolsStoreItemSheet: View {
                         }
                     }
                     Spacer(minLength: 0)
+                    if canEdit {
+                        Button { showEdit = true } label: {
+                            Image(systemName: "pencil").font(.system(size: 14, weight: .bold)).foregroundStyle(t.text)
+                                .frame(width: 34, height: 34).background(Circle().fill(t.card))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(SourcesText.edit)
+                        .accessibilityIdentifier("tools-store-edit-" + item.id)
+                    }
                     Button { dismiss() } label: {
                         Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(t.text)
                             .frame(width: 34, height: 34).background(Circle().fill(t.card))
@@ -773,6 +787,12 @@ private struct ToolsStoreItemSheet: View {
             actions.activeHost = "sheet"
         }
         .onDisappear { actions.activeHost = "main" }
+        .sheet(isPresented: $showEdit) {
+            ToolsStoreEditSheet(itemID: item.id) { fresh in
+                item = fresh
+                model.update(fresh)
+            }
+        }
     }
 
     private func infoCell(_ value: String, _ label: String, _ t: SourcesTheme) -> some View {
@@ -807,6 +827,360 @@ private struct ToolsStoreItemSheet: View {
     }
 }
 
+// MARK: - Edit an item (patch #13)
+
+/// Edit sheet for one store item (admin, or the user who uploaded it). The server
+/// decides who may edit: item_get answers 403 otherwise and the sheet shows the error.
+/// Saving uploads a replacement file and any new previews first, then commits
+/// everything in one item_edit; the status the server returns decides the result line.
+private struct ToolsStoreEditSheet: View {
+    let itemID: String
+    var onSaved: (ToolsStoreItem) -> Void = { _ in }
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
+    private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
+
+    @State private var item: ToolsStoreItem?
+    @State private var loadError: String?
+    @State private var didLoad = false
+    @State private var title = ""
+    @State private var details = ""
+    @State private var version = ""
+    @State private var target: ToolsStoreTargetApp = .youtube
+    @State private var customBundle = ""
+    @State private var replaceFile: URL?
+    @State private var pickingFile = false
+    @State private var pickedPhotos: [PhotosPickerItem] = []
+    @State private var newPreviews: [ToolsStorePickedPreview] = []
+    @State private var previews: [ToolsStorePreviewMedia] = []
+    @State private var deletedIDs: Set<String> = []
+    @State private var coverID: String?
+    @State private var saving = false
+    @State private var result: String?
+    @State private var failure: String?
+
+    private var adminToken: String? { ToolsStoreAdminToken.load() }
+    private var keptPreviews: [ToolsStorePreviewMedia] { previews.filter { !deletedIDs.contains($0.id) } }
+    private var canSave: Bool {
+        item != nil && !saving && title.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2
+    }
+    private var targetValue: String? {
+        guard item?.kind == .appTweaks else { return nil }
+        if target == .other {
+            let b = customBundle.trimmingCharacters(in: .whitespacesAndNewlines)
+            return b.isEmpty ? nil : b
+        }
+        return target.rawValue
+    }
+
+    var body: some View {
+        let t = theme
+        NavigationStack {
+            Group {
+                if let item {
+                    Form {
+                        Section {
+                            TextField(ToolsStoreText.itemTitle, text: $title)
+                            TextField(ToolsStoreText.itemDescription, text: $details, axis: .vertical).lineLimit(3...8)
+                            TextField(ToolsStoreText.itemVersion, text: $version)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            if item.kind == .appTweaks {
+                                Picker(ToolsStoreText.targetApp, selection: $target) {
+                                    ForEach(ToolsStoreTargetApp.allCases) { a in Text(a.title).tag(a) }
+                                }
+                                if target == .other {
+                                    TextField(ToolsStoreText.bundleID, text: $customBundle)
+                                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                }
+                            }
+                        }
+                        Section {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ToolsStoreText.currentFile).font(.caption).foregroundStyle(.secondary)
+                                    Text(item.fileName).font(.subheadline.weight(.semibold)).lineLimit(1)
+                                    if let s = item.fileSize, s > 0 {
+                                        Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if let f = replaceFile {
+                                    Button { replaceFile = nil } label: {
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(ToolsStoreText.cancel)
+                                    Text(f.lastPathComponent).font(.caption).foregroundStyle(t.accent[0]).lineLimit(1)
+                                }
+                            }
+                            Button { pickingFile = true } label: {
+                                Label(ToolsStoreText.replaceFile, systemImage: "doc.badge.plus")
+                            }
+                            .accessibilityIdentifier("tools-store-edit-replace-file")
+                            if let kind = item.kind {
+                                Text(ToolsStoreText.allowedTypes + ": " + kind.allowedExtensions.sorted().map { "." + $0 }.joined(separator: ", "))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Section {
+                            PhotosPicker(selection: $pickedPhotos, maxSelectionCount: max(1, 4 - keptPreviews.count), matching: .any(of: [.images, .videos])) {
+                                Label(ToolsStoreText.addPhotos, systemImage: "photo.on.rectangle.angled")
+                            }
+                            .disabled(keptPreviews.count + newPreviews.count >= 4)
+                            .accessibilityIdentifier("tools-store-edit-preview-picker")
+                            ForEach(keptPreviews.indices, id: \.self) { i in
+                                previewRow(keptPreviews[i], index: i, t: t)
+                            }
+                            ForEach(newPreviews) { p in
+                                newPreviewRow(p, t: t)
+                            }
+                            if keptPreviews.isEmpty && newPreviews.isEmpty {
+                                Text(ToolsStoreText.empty).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        }
+                        Section {
+                            Button { save() } label: {
+                                HStack {
+                                    Spacer()
+                                    if saving {
+                                        ProgressView()
+                                        Text(ToolsStoreText.saving)
+                                    } else {
+                                        Label(ToolsStoreText.saveChanges, systemImage: "checkmark").font(.headline)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("tools-store-edit-save")
+                            if let result { Text(result).font(.footnote).foregroundStyle(t.success) }
+                            if let failure { Text(failure).font(.footnote).foregroundStyle(.orange) }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                } else if let loadError {
+                    VStack(spacing: 12) {
+                        Text(loadError).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Button(ToolsStoreText.retry) { didLoad = false; load() }.font(.subheadline.weight(.bold)).foregroundStyle(t.accent[0])
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(LinearGradient(colors: t.sheetBase, startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .navigationTitle(ToolsStoreText.editTitle)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(ToolsStoreText.close) { dismiss() }.disabled(saving)
+                }
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item], allowsMultipleSelection: false) { picked in
+                failure = nil
+                switch picked {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    if let kind = item?.kind, kind.allowedExtensions.contains(url.pathExtension.lowercased()) {
+                        replaceFile = url
+                    } else {
+                        replaceFile = nil
+                        failure = ToolsStoreError.badFile.localizedDescription
+                    }
+                case .failure(let error):
+                    failure = error.localizedDescription
+                }
+            }
+            .onChange(of: pickedPhotos) { items in
+                Task { @MainActor in
+                    var out: [ToolsStorePickedPreview] = []
+                    var videos = keptPreviews.filter { $0.isVideo }.count
+                    for it in items {
+                        if let p = await ToolsStorePickedPreview.load(it) {
+                            if p.kind == "video" { videos += 1; if videos > 1 { continue } }
+                            out.append(p)
+                        }
+                    }
+                    newPreviews = Array((newPreviews + out).prefix(max(0, 4 - keptPreviews.count)))
+                    pickedPhotos = []
+                }
+            }
+            .task { load() }
+        }
+        .tint(t.accent[0])
+        .environment(\.colorScheme, t.colorScheme)
+        .interactiveDismissDisabled(saving)
+    }
+
+    private func load() {
+        guard !didLoad else { return }
+        didLoad = true
+        Task { @MainActor in
+            do {
+                let fresh = try await ToolsStoreClient.itemGet(itemID, adminToken: adminToken)
+                item = fresh
+                title = fresh.title
+                details = fresh.description ?? ""
+                version = fresh.version ?? ""
+                if let t = fresh.targetApp {
+                    target = ToolsStoreTargetApp(rawValue: t.lowercased()) ?? .other
+                    if target == .other { customBundle = t }
+                }
+                previews = fresh.previews
+                coverID = fresh.previews.first(where: { $0.isCover })?.id
+            } catch {
+                loadError = error.localizedDescription
+            }
+        }
+    }
+
+    private func previewRow(_ m: ToolsStorePreviewMedia, index: Int, t: SourcesTheme) -> some View {
+        HStack(spacing: 10) {
+            ToolsStorePreviewImage(media: m, maxPixel: 200, contentMode: .fill)
+                .frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(m.isVideo ? ToolsStoreText.video : ToolsStoreText.photo).font(.subheadline.weight(.semibold))
+                if m.id == coverID {
+                    Text(ToolsStoreText.cover).font(.caption).foregroundStyle(t.accent[0])
+                }
+            }
+            Spacer()
+            if !m.isVideo {
+                Button { coverID = (coverID == m.id) ? nil : m.id } label: {
+                    Image(systemName: coverID == m.id ? "star.fill" : "star")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(coverID == m.id ? ToolsStoreText.removeCover : ToolsStoreText.setAsCover)
+            }
+            Button { movePreview(m, by: -1) } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.plain).disabled(index == 0)
+                .accessibilityLabel(ToolsStoreText.moveUp)
+            Button { movePreview(m, by: 1) } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.plain).disabled(index == keptPreviews.count - 1)
+                .accessibilityLabel(ToolsStoreText.moveDown)
+            Button {
+                deletedIDs.insert(m.id)
+                if coverID == m.id { coverID = nil }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain).foregroundStyle(.red)
+            .accessibilityLabel(ToolsStoreText.removePhoto)
+        }
+    }
+
+    private func newPreviewRow(_ p: ToolsStorePickedPreview, t: SourcesTheme) -> some View {
+        HStack(spacing: 10) {
+            if let th = p.thumb {
+                Image(uiImage: th).resizable().scaledToFill().frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.kind == "video" ? ToolsStoreText.video : ToolsStoreText.photo).font(.subheadline.weight(.semibold))
+                if coverID == p.id.uuidString {
+                    Text(ToolsStoreText.cover).font(.caption).foregroundStyle(t.accent[0])
+                }
+            }
+            Spacer()
+            if p.kind != "video" {
+                Button { coverID = (coverID == p.id.uuidString) ? nil : p.id.uuidString } label: {
+                    Image(systemName: coverID == p.id.uuidString ? "star.fill" : "star")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(coverID == p.id.uuidString ? ToolsStoreText.removeCover : ToolsStoreText.setAsCover)
+            }
+            Button {
+                newPreviews.removeAll { $0.id == p.id }
+                if coverID == p.id.uuidString { coverID = nil }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain).foregroundStyle(.red)
+            .accessibilityLabel(ToolsStoreText.removePhoto)
+        }
+    }
+
+    private func movePreview(_ m: ToolsStorePreviewMedia, by delta: Int) {
+        var kept = keptPreviews
+        guard let i = kept.firstIndex(where: { $0.id == m.id }) else { return }
+        let j = i + delta
+        guard kept.indices.contains(j) else { return }
+        kept.swapAt(i, j)
+        previews = kept + previews.filter { deletedIDs.contains($0.id) }
+    }
+
+    private func save() {
+        guard let item, canSave else { return }
+        saving = true; result = nil; failure = nil
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                let token = adminToken
+                // 1. Replacement file: copy to a private temp file first (same as the
+                // upload sheet — never depend on a security-scoped URL staying open),
+                // then stage it on the server and PUT the bytes.
+                var replacePath: String?
+                var replaceName: String?
+                var replaceFileSize: Int64?
+                if let file = replaceFile {
+                    let tmp = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("tools-store-edit-" + UUID().uuidString + "." + file.pathExtension)
+                    let scoped = file.startAccessingSecurityScopedResource()
+                    defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+                    try FileManager.default.copyItem(at: file, to: tmp)
+                    defer { try? FileManager.default.removeItem(at: tmp) }
+                    let begin = try await ToolsStoreClient.editFileBegin(id: item.id, file: tmp, adminToken: token)
+                    try await ToolsStoreClient.putFile(tmp, to: begin.uploadURL, contentType: "application/octet-stream")
+                    replacePath = begin.replacePath
+                    replaceName = file.lastPathComponent
+                    replaceFileSize = Int64((try? tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+                }
+                // 2. New previews: upload each, keep the server ids in pick order.
+                var newIDs: [String: String] = [:]
+                for p in newPreviews {
+                    let pid = try await ToolsStoreClient.uploadPreview(p, itemID: item.id, adminToken: token)
+                    newIDs[p.id.uuidString] = pid
+                }
+                // 3. Commit everything in one item_edit.
+                var fields: [String: Any] = [:]
+                let newTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                if newTitle != item.title { fields["title"] = newTitle }
+                let newDetails = details.trimmingCharacters(in: .whitespacesAndNewlines)
+                if newDetails != (item.description ?? "") { fields["description"] = newDetails }
+                let newVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+                if newVersion != (item.version ?? "") { fields["version"] = newVersion.isEmpty ? NSNull() : newVersion }
+                if item.kind == .appTweaks, let tv = targetValue, tv != item.targetApp { fields["target_app"] = tv }
+                if let rp = replacePath, let rn = replaceName, let rs = replaceFileSize {
+                    fields["replace_path"] = rp
+                    fields["replace_file_name"] = rn
+                    fields["replace_file_size"] = rs
+                }
+                if !deletedIDs.isEmpty { fields["delete_preview_ids"] = Array(deletedIDs) }
+                let finalOrder = keptPreviews.map(\.id) + newPreviews.compactMap { newIDs[$0.id.uuidString] }
+                if !newPreviews.isEmpty || !deletedIDs.isEmpty || finalOrder != item.previews.map(\.id) {
+                    fields["preview_order"] = finalOrder
+                }
+                let oldCover = item.previews.first(where: { $0.isCover })?.id
+                let mappedCover: String? = coverID.map { newIDs[$0] ?? $0 }
+                if mappedCover != oldCover {
+                    if let m = mappedCover { fields["icon_preview_id"] = m } else { fields["icon_preview_id"] = NSNull() }
+                }
+                let status = try await ToolsStoreClient.editItem(id: item.id, fields: fields, adminToken: token)
+                switch status {
+                case "approved": result = ToolsStoreText.published
+                case "held": result = ToolsStoreText.editHeld
+                default: result = ToolsStoreText.submitted
+                }
+                if let fresh = try? await ToolsStoreClient.itemGet(item.id, adminToken: token) {
+                    onSaved(fresh)
+                }
+            } catch {
+                failure = ToolsStoreText.editFailed + " " + error.localizedDescription
+            }
+        }
+    }
+}
+
 // MARK: - Upload
 
 private struct ToolsStoreUploadSheet: View {
@@ -827,6 +1201,7 @@ private struct ToolsStoreUploadSheet: View {
     @State private var result: String?
     @State private var failure: String?
     @State private var mine: [ToolsStoreItem] = []
+    @State private var editItem: ToolsStoreItem?
     /// Patch #12: only the button label. A stored admin token renames Submit to Publish;
     /// whether the upload really publishes is decided by the server's reply.
     @State private var hasAdminToken = false
@@ -958,6 +1333,13 @@ private struct ToolsStoreUploadSheet: View {
                                 Spacer()
                                 Text(statusTitle(item.status)).font(.caption.weight(.bold))
                                     .foregroundStyle(statusColor(item.status))
+                                // Patch #13: these are the user's own uploads, so Edit is always shown here.
+                                Button { editItem = item } label: {
+                                    Image(systemName: "pencil").font(.system(size: 13, weight: .semibold))
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(SourcesText.edit)
+                                .accessibilityIdentifier("tools-store-edit-mine-" + item.id)
                             }
                         }
                     }
@@ -987,6 +1369,9 @@ private struct ToolsStoreUploadSheet: View {
                 if let f = file, !c.allowedExtensions.contains(f.pathExtension.lowercased()) { file = nil }
             }
             .task { hasAdminToken = ToolsStoreAdminToken.load() != nil; await loadMine() }
+            .sheet(item: $editItem) { item in
+                ToolsStoreEditSheet(itemID: item.id) { _ in Task { await loadMine() } }
+            }
         }
         .tint(t.accent[0])
         .environment(\.colorScheme, t.colorScheme)
@@ -1162,6 +1547,7 @@ private struct ToolsStoreAdminItemCard: View {
     @State private var fileReviewed = false
     @State private var previewsReviewed = false
     @State private var copiedSHA = false
+    @State private var showEdit = false
 
     private var trimmedNote: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canApprove: Bool { fileReviewed && previewsReviewed && trimmedNote.count >= 3 }
@@ -1185,8 +1571,18 @@ private struct ToolsStoreAdminItemCard: View {
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.12)))
                 .accessibilityIdentifier("tools-store-admin-kat-note-" + item.id)
             }
-            Text(item.title).font(.system(size: 17, weight: .bold)).foregroundStyle(t.text)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 8) {
+                Text(item.title).font(.system(size: 17, weight: .bold)).foregroundStyle(t.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                // Patch #13: an admin edit publishes at once, so the item leaves the queue.
+                Button { showEdit = true } label: {
+                    Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)).foregroundStyle(t.accent[0])
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(SourcesText.edit)
+                .accessibilityIdentifier("tools-store-admin-edit-" + item.id)
+            }
             metaRow(ToolsStoreText.targetApp, item.targetTitle ?? item.targetApp ?? "—", t)
             metaRow(SourcesText.version, item.version?.isEmpty == false ? item.version! : "—", t)
             if let author = item.authorName, !author.isEmpty {
@@ -1277,6 +1673,11 @@ private struct ToolsStoreAdminItemCard: View {
         .padding(12)
         .sourcesGlass(t, radius: 20)
         .accessibilityIdentifier("tools-store-admin-item-" + item.id)
+        .sheet(isPresented: $showEdit) {
+            ToolsStoreEditSheet(itemID: item.id) { fresh in
+                if fresh.status == "approved" { admin.drop(fresh.id) }
+            }
+        }
     }
 
     private func metaRow(_ label: String, _ value: String, _ t: SourcesTheme) -> some View {

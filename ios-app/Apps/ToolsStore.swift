@@ -400,26 +400,45 @@ enum ToolsStoreClient {
         var previewRequired = false
     }
 
+    /// PUT raw bytes to a signed URL. Shared by upload() and the patch #13 edit flow.
+    static func putFile(_ file: URL, to url: URL, contentType: String, timeout: TimeInterval = 600) async throws {
+        var put = URLRequest(url: url, timeoutInterval: timeout)
+        put.httpMethod = "PUT"
+        put.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        let s = session(timeout: timeout)
+        defer { s.finishTasksAndInvalidate() }
+        let (_, response) = try await s.upload(for: put, fromFile: file)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(code) else { throw ToolsStoreError.server(code) }
+    }
+
     /// preview_begin -> PUT raw bytes (matching Content-Type) -> preview_commit. Runs before upload_commit.
-    static func uploadPreview(_ p: ToolsStorePickedPreview, itemID: String) async throws {
+    /// Returns the server preview id, so an edit can order it or make it the icon (patch #13).
+    /// An admin token is only needed when the caller is an admin editing someone else's item.
+    static func uploadPreview(_ p: ToolsStorePickedPreview, itemID: String, adminToken: String? = nil) async throws -> String {
         let isVideo = p.kind == "video"
         guard p.size > 0, p.size <= (isVideo ? ToolsStorePickedPreview.maxVideoBytes : ToolsStorePickedPreview.maxImageBytes) else { throw ToolsStoreError.tooLarge }
         var body: [String: Any] = ["action": "preview_begin", "id": itemID, "file_name": p.file.lastPathComponent,
                                    "file_size": p.size, "content_type": p.contentType]
         if isVideo { body["duration_seconds"] = max(0, min(30, p.duration)) }
         struct Begin: Decodable { let preview_id: String; let upload_url: String }
-        let begin = try JSONDecoder().decode(Begin.self, from: try await call(body))
+        let beginData: Data
+        if let token = adminToken { beginData = try await adminCall(body, adminToken: token) }
+        else { beginData = try await call(body) }
+        let begin = try JSONDecoder().decode(Begin.self, from: beginData)
         guard let url = URL(string: begin.upload_url), url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
               url.user == nil, url.password == nil else { throw ToolsStoreError.unavailable }
-        var put = URLRequest(url: url, timeoutInterval: 300)
-        put.httpMethod = "PUT"
-        put.setValue(p.contentType, forHTTPHeaderField: "Content-Type")
-        let s = session(timeout: 300)
-        defer { s.finishTasksAndInvalidate() }
-        let (_, response) = try await s.upload(for: put, fromFile: p.file)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw ToolsStoreError.server(code) }
-        _ = try await call(["action": "preview_commit", "id": itemID, "preview_id": begin.preview_id])
+        try await putFile(p.file, to: url, contentType: p.contentType, timeout: 300)
+        var commitBody: [String: Any] = ["action": "preview_commit", "id": itemID, "preview_id": begin.preview_id]
+        if let th = p.thumb {
+            commitBody["width"] = Int(th.size.width)
+            commitBody["height"] = Int(th.size.height)
+        }
+        struct Commit: Decodable { let preview_id: String }
+        let commitData: Data
+        if let token = adminToken { commitData = try await adminCall(commitBody, adminToken: token) }
+        else { commitData = try await call(commitBody) }
+        return try JSONDecoder().decode(Commit.self, from: commitData).preview_id
     }
 
     /// upload_begin (server creates the row as `uploading` and returns a signed upload URL) → PUT the bytes
@@ -449,14 +468,7 @@ enum ToolsStoreClient {
         guard let uploadURL = URL(string: begin.upload_url), uploadURL.scheme?.lowercased() == "https", uploadURL.host?.isEmpty == false,
               uploadURL.user == nil, uploadURL.password == nil else { throw ToolsStoreError.unavailable }
         progress(0.05)
-        var put = URLRequest(url: uploadURL, timeoutInterval: 600)
-        put.httpMethod = "PUT"
-        put.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        let s = session(timeout: 600)
-        defer { s.finishTasksAndInvalidate() }
-        let (_, response) = try await s.upload(for: put, fromFile: draft.file)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(code) else { throw ToolsStoreError.server(code) }
+        try await putFile(draft.file, to: uploadURL, contentType: "application/octet-stream", timeout: 600)
         progress(0.7)
         for (i, p) in draft.previews.enumerated() {
             try await uploadPreview(p, itemID: begin.id)
@@ -467,6 +479,53 @@ enum ToolsStoreClient {
         let commit = try JSONDecoder().decode(Commit.self, from: try await call(["action": "upload_commit", "id": begin.id]))
         progress(1)
         return commit.status ?? "pending_review"
+    }
+
+    // MARK: - Edit an item (patch #13)
+
+    /// One editable item with its previews (admin, or the user who uploaded it).
+    /// The server decides: 403 when the caller may not edit this item.
+    static func itemGet(_ id: String, adminToken: String? = nil) async throws -> ToolsStoreItem {
+        struct Answer: Decodable { let item: ToolsStoreItem }
+        let body: [String: Any] = ["action": "item_get", "id": id]
+        let data: Data
+        if let token = adminToken { data = try await adminCall(body, adminToken: token) }
+        else { data = try await call(body) }
+        return try JSONDecoder().decode(Answer.self, from: data).item
+    }
+
+    /// Stages a replacement file for item_edit: returns the signed PUT URL and the
+    /// server path to send back in the commit. Nothing changes on the item yet.
+    static func editFileBegin(id: String, file: URL, adminToken: String? = nil) async throws -> (uploadURL: URL, replacePath: String) {
+        let size = Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        guard size > 0 else { throw ToolsStoreError.badFile }
+        guard size <= ToolsStoreConfig.maxUploadBytes else { throw ToolsStoreError.tooLarge }
+        let body: [String: Any] = ["action": "item_edit", "id": id,
+                                   "replace_file_name": file.lastPathComponent, "replace_file_size": size]
+        struct Begin: Decodable { let upload_url: String; let replace_path: String }
+        let data: Data
+        if let token = adminToken { data = try await adminCall(body, adminToken: token) }
+        else { data = try await call(body) }
+        let begin = try JSONDecoder().decode(Begin.self, from: data)
+        guard let url = URL(string: begin.upload_url), url.scheme?.lowercased() == "https", url.host?.isEmpty == false,
+              url.user == nil, url.password == nil else { throw ToolsStoreError.unavailable }
+        return (url, begin.replace_path)
+    }
+
+    /// Commits an edit. `fields` holds only what changed (title, description,
+    /// version, target_app, replace_* , delete_preview_ids, preview_order,
+    /// icon_preview_id — NSNull clears a value). Returns the new status:
+    /// "approved", "pending_review" or "held". The server decides; the app never
+    /// calls itself admin.
+    static func editItem(id: String, fields: [String: Any], adminToken: String? = nil) async throws -> String {
+        var body = fields
+        body["action"] = "item_edit"
+        body["id"] = id
+        struct Answer: Decodable { let status: String? }
+        let data: Data
+        if let token = adminToken { data = try await adminCall(body, adminToken: token) }
+        else { data = try await call(body) }
+        return try JSONDecoder().decode(Answer.self, from: data).status ?? "pending_review"
     }
 
     // MARK: - Admin review (patch #12)
@@ -599,6 +658,16 @@ final class ToolsStoreModel: ObservableObject {
     @Published private(set) var phase: Phase = .idle
     @Published var query = ""
     private var loadTask: Task<Void, Never>?
+    /// Ids this device uploaded (patch #13). The item sheet shows its Edit button
+    /// for these ids, or for an admin; the server re-checks on every edit.
+    @Published private(set) var myUploadIDs: Set<String> = []
+
+    /// Refreshes the ids above, so the Edit button appears on the user's own items.
+    func refreshMyUploads() async {
+        guard isConfigured else { myUploadIDs = []; return }
+        let mine = (try? await ToolsStoreClient.myUploads()) ?? []
+        myUploadIDs = Set(mine.map(\.id))
+    }
 
     var isConfigured: Bool { ToolsStoreConfig.isConfigured }
 
@@ -688,6 +757,12 @@ final class ToolsStoreAdminModel: ObservableObject {
             // A 403 is not an error to show: it just means this device is not an admin.
             phase = (error as? ToolsStoreError) == .forbidden ? .idle : .failed(error.localizedDescription)
         }
+    }
+
+    /// Drops an item from the queue without a review decision (patch #13: an
+    /// admin edit that published the item takes it out of the queue too).
+    func drop(_ id: String) {
+        items.removeAll { $0.id == id }
     }
 
     /// Sends one review decision and drops the item from the queue on success.
@@ -816,6 +891,21 @@ enum ToolsStoreText {
     static var adminCopySHA: String { t("Copy SHA", "انسخ البصمة", "SHA kopieren", "SHA کۆپی بکە", "SHA-yê kopî bike") }
     static var adminEmpty: String { t("Nothing pending review.", "ما في شي بانتظار المراجعة.", "Nichts in Prüfung.", "هیچ چاوەڕێی پشکنین نییە.", "Tiştek li benda kontrolê tune.") }
     static var adminReviewNoteRequired: String { t("Approval needs a note of at least 3 characters.", "القبول بدو ملاحظة 3 أحرف على الأقل.", "Für die Freigabe ist eine Notiz mit mindestens 3 Zeichen nötig.", "پەسەندکردن پێویستی بە تێبینییەک بە لانیکەم ٣ پیت هەیە.", "Ji bo pejirandinê nîşeyek bi kêmî ve 3 tîpan pêwîst e.") }
+    // Edit an item (patch #13): admin, or the user who uploaded it.
+    static var editTitle: String { t("Edit item", "تعديل العنصر", "Eintrag bearbeiten", "دەستکاریکردنی بڕگە", "Tiştî biguherîne") }
+    static var replaceFile: String { t("Replace file", "تبديل الملف", "Datei ersetzen", "گۆڕینی فایل", "Pelê biguherîne") }
+    static var currentFile: String { t("Current file", "الملف الحالي", "Aktuelle Datei", "فایلی ئێستا", "Pela niha") }
+    static var cover: String { t("Icon", "الأيقونة", "Icon", "ئایکۆن", "Îkon") }
+    static var setAsCover: String { t("Set as icon", "حطّها أيقونة", "Als Icon setzen", "وەک ئایکۆن دابنێ", "Wek îkon danî") }
+    static var removeCover: String { t("Remove icon", "شيل الأيقونة", "Icon entfernen", "ئایکۆن لاببە", "Îkonê rake") }
+    static var addPhotos: String { t("Add photos", "أضف صور", "Fotos hinzufügen", "وێنە زیاد بکە", "Wêneyan zêde bike") }
+    static var saveChanges: String { t("Save changes", "احفظ التغييرات", "Änderungen speichern", "گۆڕانکارییەکان پاشەکەوت بکە", "Guherînan tomar bike") }
+    static var saving: String { t("Saving…", "عم يحفظ…", "Wird gespeichert…", "پاشەکەوت دەکرێت…", "Tê tomarkirin…") }
+    static var editFailed: String { t("Could not save the changes. Try again.", "ما قدرنا نحفظ التغييرات. جرّب كمان مرة.", "Änderungen konnten nicht gespeichert werden. Erneut versuchen.", "نەتوانرا گۆڕانکارییەکان پاشەکەوت بکرێن. دووبارە هەوڵ بدەرەوە.", "Guherîn nehatin tomarkirin. Dîsa biceribîne.") }
+    static var editHeld: String { t("Saved, but held for safety review.", "انحفظ، بس موقوف للمراجعة الأمنية.", "Gespeichert, aber zur Sicherheitsprüfung zurückgehalten.", "پاشەکەوت کرا، بەڵام بۆ پشکنینی ئاسایش ڕاگیراوە.", "Hate tomarkirin, lê ji bo kontrola ewlehiyê hatiye ragirtin.") }
+    static var moveUp: String { t("Move up", "حرّك لفوق", "Nach oben", "بەرەو سەرەوە ببە", "Ber bi jor ve bibe") }
+    static var moveDown: String { t("Move down", "حرّك لتحت", "Nach unten", "بەرەو خوارەوە ببە", "Ber bi jêr ve bibe") }
+    static var removePhoto: String { t("Remove photo", "احذف الصورة", "Foto entfernen", "وێنەکە بسڕەوە", "Wêneyê jê bibe") }
     static var cancel: String { t("Cancel", "إلغاء", "Abbrechen", "هەڵوەشاندنەوە", "Betal") }
     static var close: String { SourcesText.close }
     static var video: String { t("Video", "فيديو", "Video", "ڤیدیۆ", "Vîdyo") }

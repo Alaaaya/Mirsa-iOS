@@ -15,11 +15,15 @@ struct ToolsStorePreviewMedia: Codable, Hashable, Sendable, Identifiable {
     var height: Int? = nil
     var durationSeconds: Double? = nil
     var source: String? = nil
+    /// True when this preview is the item's cover (icon). Patch #13: the server
+    /// marks it (is_cover); older responses omit it and it stays false.
+    var isCover: Bool = false
     enum CodingKeys: String, CodingKey {
         case id, kind, url, width, height, source
         case contentType = "content_type"
         case posterURL = "poster_url"
         case durationSeconds = "duration_seconds"
+        case isCover = "is_cover"
     }
 
     var isVideo: Bool { kind == "video" }

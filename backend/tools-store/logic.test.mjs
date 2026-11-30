@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { validateUpload, validateList, validateStars, ratingAvg, safeFileName, cleanTarget, publicItem, safeEqual, MAX_BYTES } from "./logic.mjs";
+import { validateUpload, validateList, validateStars, ratingAvg, safeFileName, cleanTarget, publicItem, safeEqual, MAX_BYTES, validatePreviewBegin, validateEdit, previewKindOf, previewContentType } from "./logic.mjs";
+
+const editId = "22222222-2222-2222-2222-222222222222";
+const previewId = "44444444-4444-4444-4444-444444444444";
 
 const base = { category: "tweaks", title: "Dark mode", file_name: "Dark.dylib", file_size: 1024 };
 
@@ -91,4 +94,61 @@ test("bounded reads stop oversized bodies and cancel ignored Range responses", a
   await assert.rejects(readBounded(stream(), 100), /body_too_large/);
   assert.equal((await readBounded(stream(), 512, true)).length, 512);
   assert.equal((await readBounded(new Response("abc").body, 100)).length, 3);
+});
+
+test("preview kinds and content types", () => {
+  assert.equal(previewKindOf("a.jpg"), "image");
+  assert.equal(previewKindOf("a.JPEG"), "image");
+  assert.equal(previewKindOf("a.png"), "image");
+  assert.equal(previewKindOf("a.webp"), "image");
+  assert.equal(previewKindOf("a.mp4"), "video");
+  assert.equal(previewKindOf("a.gif"), null);
+  assert.equal(previewKindOf("a.dylib"), null);
+  assert.equal(previewContentType("a.jpg"), "image/jpeg");
+  assert.equal(previewContentType("a.png"), "image/png");
+  assert.equal(previewContentType("a.webp"), "image/webp");
+  assert.equal(previewContentType("a.mp4"), "video/mp4");
+});
+
+test("preview_begin validates type, size and content type", () => {
+  const ok = { id: editId, file_name: "shot.jpg", file_size: 1000, content_type: "image/jpeg" };
+  assert.equal(validatePreviewBegin(ok), null);
+  assert.equal(validatePreviewBegin({ ...ok, file_name: "clip.mp4", file_size: 20 * 1024 * 1024, content_type: "video/mp4" }), null);
+  assert.equal(validatePreviewBegin({ ...ok, file_name: "clip.mp4", file_size: 20 * 1024 * 1024 + 1, content_type: "video/mp4" }), "preview_too_large");
+  assert.equal(validatePreviewBegin({ ...ok, file_size: 8 * 1024 * 1024 + 1 }), "preview_too_large");
+  assert.equal(validatePreviewBegin({ ...ok, file_name: "a.gif" }), "bad_preview_type");
+  assert.equal(validatePreviewBegin({ ...ok, content_type: "image/png" }), "bad_preview_type");
+  assert.equal(validatePreviewBegin({ ...ok, file_size: 0 }), "bad_request");
+  assert.equal(validatePreviewBegin({ ...ok, id: "not-a-uuid" }), "bad_request");
+});
+
+test("item_edit validates metadata, file staging and preview lists", () => {
+  assert.equal(validateEdit({ id: editId }), null);
+  assert.equal(validateEdit({ id: editId, title: "New name" }), null);
+  assert.equal(validateEdit({ id: editId, title: "x" }), "bad_title");
+  // Over-long titles are truncated to 80 by cleanText (same as validateUpload), not rejected.
+  assert.equal(validateEdit({ id: editId, title: "x".repeat(81) }), null);
+  assert.equal(validateEdit({ id: editId, description: "x".repeat(1001) }), "bad_description");
+  assert.equal(validateEdit({ id: editId, version: "" }), "bad_version");
+  assert.equal(validateEdit({ id: editId, version: "2.0" }), null);
+  assert.equal(validateEdit({ id: editId, version: null }), null);
+  assert.equal(validateEdit({ id: editId, target_app: "rm -rf /" }), "bad_target");
+  assert.equal(validateEdit({ id: editId, target_app: "com.burbn.instagram" }), null);
+  // File replacement staging: name and size travel together.
+  assert.equal(validateEdit({ id: editId, replace_file_name: "b.dylib" }), "bad_request");
+  assert.equal(validateEdit({ id: editId, replace_file_size: 10 }), "bad_request");
+  assert.equal(validateEdit({ id: editId, replace_file_name: "b.dylib", replace_file_size: 10 }), null);
+  assert.equal(validateEdit({ id: editId, replace_path: "uploads/edit/x/b.dylib" }), "bad_request");
+  assert.equal(validateEdit({ id: editId, replace_file_name: "b.dylib", replace_file_size: 10, replace_path: "uploads/edit/x/b.dylib" }), null);
+  assert.equal(validateEdit({ id: editId, replace_sha256: "zz" }), "bad_request");
+  assert.equal(validateEdit({ id: editId, replace_sha256: "a".repeat(64) }), null);
+  // Preview lists: arrays of uuids only.
+  assert.equal(validateEdit({ id: editId, delete_preview_ids: [previewId] }), null);
+  assert.equal(validateEdit({ id: editId, delete_preview_ids: ["nope"] }), "bad_request");
+  assert.equal(validateEdit({ id: editId, preview_order: [previewId, previewId] }), null);
+  assert.equal(validateEdit({ id: editId, icon_preview_id: previewId }), null);
+  assert.equal(validateEdit({ id: editId, icon_preview_id: null }), null);
+  assert.equal(validateEdit({ id: editId, icon_preview_id: "nope" }), "bad_request");
+  assert.equal(validateEdit({ id: "nope" }), "bad_request");
+  assert.equal(validateEdit(null), "bad_request");
 });

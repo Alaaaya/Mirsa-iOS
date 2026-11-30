@@ -27,6 +27,10 @@ create table if not exists public.mirsa_tools_items (
 );
 -- Patch #12: SHA-256 of the sealed file, recorded at upload_commit so an admin can verify the reviewed bytes.
 alter table public.mirsa_tools_items add column if not exists file_sha256 text;
+-- Patch #13: display order of an item's previews (mirsa_tools_previews is created
+-- by the store upload tooling, not by this file, so only the column is added
+-- here). Rows added before #13 keep sort_order 0 and stay in created_at order.
+alter table public.mirsa_tools_previews add column if not exists sort_order integer not null default 0;
 create index if not exists mirsa_tools_items_top on public.mirsa_tools_items (status, category, downloads desc);
 create index if not exists mirsa_tools_items_new on public.mirsa_tools_items (status, category, created_at desc);
 create index if not exists mirsa_tools_items_rated on public.mirsa_tools_items (status, category, rating_avg desc, rating_count desc);
