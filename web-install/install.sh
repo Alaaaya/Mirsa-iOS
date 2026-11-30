@@ -6,8 +6,9 @@ set +x
 mode="${1:-install}"
 case "$mode" in install|--prepare|--refresh) ;; *) printf '%s\n' 'Use install.sh [--prepare|--refresh]' >&2; exit 2;; esac
 if [ "$mode" != --prepare ]; then
-  case "$(uname -m)" in arm64|aarch64) ;; *) echo 'Run in Open Minis on the iPhone.' >&2; exit 1;; esac
-  command -v minis-bonjour >/dev/null 2>&1 || { echo 'Open Minis 1.16+ is required.' >&2; exit 1; }
+  echo 'BLOCKED: clean-source on-device pairing/signing/install engine is not approved in this staging build.' >&2
+  echo 'No Apple password requested. Nothing downloaded, installed or refreshed.' >&2
+  exit 78
 fi
 if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
   command -v apk >/dev/null 2>&1 || { echo 'Install python3 and curl first.' >&2; exit 1; }
@@ -65,11 +66,4 @@ with zipfile.ZipFile(path) as z:
     if z.testzip(): raise SystemExit("Corrupt archive.")
 print("Verified official Mirsa IPA SHA256, bundle identifier and ZIP integrity.")
 PY
-if [ "$mode" = --prepare ]; then
-  echo 'Preparation passed. No pairing, credentials, signing or installation attempted.'
-  exit 0
-fi
-# Fail closed until a clean-source local engine is compiled and reviewed.
-echo 'BLOCKED: clean-source on-device pairing/signing/install engine is not approved in this staging build.' >&2
-echo 'No Apple password was requested. Nothing installed or refreshed.' >&2
-exit 78
+echo 'Preparation passed. No pairing, credentials, signing or installation attempted.'
