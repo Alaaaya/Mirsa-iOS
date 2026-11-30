@@ -344,7 +344,7 @@ final class MirsaStyleScreenshotsUITests: XCTestCase {
                     }
                 }
                 dockButton(app, "Pairing").tap()
-                for section in ["pairing", "device", "wallpapers", "tweaks", "store"] {
+                for section in ["pairing", "device", "wallpapers", "tweaks", "forge", "store"] {
                     let button = app.buttons["tools-section-" + section]
                     XCTAssertTrue(button.waitForExistence(timeout: 10), section)
                     XCTAssertTrue(button.isHittable, section)

@@ -10,14 +10,15 @@ struct ToolsStoreActiveKey: PreferenceKey {
 struct ToolsTab: View {
     @EnvironmentObject var vm: AppViewModel
     enum Section: String, CaseIterable, Identifiable {
-        // Fixed physical order in every language (same as the dock): Pairing, Device, Tendies, Tweaks, Store.
-        case pairing, device, wallpapers, tweaks, store
+        // Fixed physical order in every language (same as the dock): Pairing, Device, Tendies, Tweaks, Forge, Store.
+        case pairing, device, wallpapers, tweaks, forge, store
         var id: String { rawValue }
         var icon: String {
             switch self {
             case .pairing: return "antenna.radiowaves.left.and.right"
             case .device: return "iphone.gen3"
                 case .tweaks: return "wand.and.stars"
+            case .forge: return "hammer.fill"
             case .wallpapers: return "play.rectangle.fill"
             case .store: return "bag.fill"
             }
@@ -45,6 +46,7 @@ struct ToolsTab: View {
                 case .device: DeviceToolsView()
                 case .wallpapers: TendiesView()
                 case .tweaks: NavigationView { ForgeView() }.navigationViewStyle(.stack)
+                case .forge: DylibForgeView()
                 case .store: ToolsStoreView()
                 }
             }
@@ -77,7 +79,7 @@ struct ToolsTab: View {
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: s.icon).font(.system(size: 16, weight: .semibold)).frame(height: 18)
-                        Text(s == .device ? MirsaTr.german(tr("Device", "الجهاز")) : s == .wallpapers ? TendiesSection.name : s == .tweaks ? tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak") : s == .store ? ToolsStoreText.tab : L.t("tools.\(s.rawValue)")).font(MirsaFont.tabLabel).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(s == .device ? MirsaTr.german(tr("Device", "الجهاز")) : s == .wallpapers ? TendiesSection.name : s == .tweaks ? tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak") : s == .forge ? DylibForgeText.tab : s == .store ? ToolsStoreText.tab : L.t("tools.\(s.rawValue)")).font(MirsaFont.tabLabel).lineLimit(1).minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(section == s ? .white : MirsaPalette.textTertiary)
                     .frame(maxWidth: .infinity)

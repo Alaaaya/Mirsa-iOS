@@ -1,0 +1,1021 @@
+import SwiftUI
+import CryptoKit
+import Security
+import UIKit
+
+// MARK: - Dylib Forge (Tools › مصنع الأدوات)
+//
+// Builds a dylib from user-pasted code on the staging build server
+// (HANDOFF dylib-forge30). The server compiles; the app never runs, loads or
+// injects the result automatically — the downloaded dylib is offered to the
+// existing signing/inject flow (ForgeChatInjectSheet) like any other tweak
+// artifact. No claim is made about the safety of compiled user code.
+//
+// Token: the operator provisions one bearer per device (devices.json on WEB).
+// The app never mints a forge token, never contains one, and never sends a
+// device id as identity. The user pastes the token the operator gave them;
+// it lives only in the Keychain. No token = "not set up" state; a 401 shows
+// the same state.
+
+// MARK: - Text (en, ar, de, ckb, kmr)
+//
+// Follows ForgeChatInjectText: tr5 statics (German included). Sorani/Kurmanji
+// use the codebase's existing short words where they exist; long explanations
+// fall back to Arabic — the same fallback MirsaTr.pick uses for missing Kurdish.
+
+enum DylibForgeText {
+    static var tab: String { tr5("Dylib Forge", "مصنع الأدوات", de: "Dylib-Forge", ckb: "Dylib Forge", kmr: "Dylib Forge") }
+    static var subtitle: String { tr5("Build a dylib from pasted code", "ابنِ dylib من كود بتلصقو", de: "Baue ein Dylib aus eingefügtem Code", ckb: "ابنِ dylib من كود بتلصقو", kmr: "ابنِ dylib من كود بتلصقو") }
+
+    static var name: String { tr5("Name", "الاسم", de: "Name", ckb: "ناو", kmr: "Nav") }
+    static var namePlaceholder: String { tr5("MyLibrary", "MyLibrary", de: "MyLibrary", ckb: "MyLibrary", kmr: "MyLibrary") }
+    static var nameHint: String { tr5("Starts with an ASCII letter, then letters, digits, _ or -, max 64 chars.", "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.", de: "Beginnt mit einem ASCII-Buchstaben, dann Buchstaben, Ziffern, _ oder -, max. 64 Zeichen.", ckb: "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.", kmr: "بيبلش بحرف إنجليزي، وبعدين أحرف وأرقام و_ و-، حد 64 حرف.") }
+    static var nameInvalid: String { tr5("The name must start with an ASCII letter and contain only letters, digits, _ or -, max 64 chars.", "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.", de: "Der Name muss mit einem ASCII-Buchstaben beginnen und darf nur Buchstaben, Ziffern, _ oder - enthalten, max. 64 Zeichen.", ckb: "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.", kmr: "الاسم لازم يبلش بحرف إنجليزي ويكون أحرف/أرقام/_/- بس، حد 64 حرف.") }
+
+    static var language: String { tr5("Language", "اللغة", de: "Sprache", ckb: "زمان", kmr: "Ziman") }
+
+    static var code: String { tr5("Code", "الكود", de: "Code", ckb: "کۆد", kmr: "Kod") }
+    static var codePlaceholder: String { tr5("Paste the code here…", "الصق الكود هون…", de: "Code hier einfügen…", ckb: "الصق الكود هون…", kmr: "الصق الكود هون…") }
+    static var codeEmpty: String { tr5("Paste the code first.", "الصق الكود أولاً.", de: "Füge zuerst den Code ein.", ckb: "الصق الكود أولاً.", kmr: "الصق الكود أولاً.") }
+    static func codeTooBig(_ max: Int) -> String { tr5("The code is larger than \(max) bytes.", "الكود أكبر من \(max) بايت.", de: "Der Code ist größer als \(max) Byte.", ckb: "الكود أكبر من \(max) بايت.", kmr: "الكود أكبر من \(max) بايت.") }
+
+    static var build: String { tr5("Build", "اصنع", de: "Bauen", ckb: "دروستکردن", kmr: "Avakirin") }
+    static var building: String { tr5("Building…", "عم يبني…", de: "Wird gebaut…", ckb: "عم يبني…", kmr: "عم يبني…") }
+
+    static var queued: String { tr5("Queued", "بالانتظار", de: "In Warteschlange", ckb: "لە ڕیز", kmr: "Di rêzê de") }
+    static var buildingStatus: String { tr5("Building", "عم يتبنى", de: "Wird gebaut", ckb: "عم يتبنى", kmr: "عم يتبنى") }
+    static var ready: String { tr5("Ready", "جاهز", de: "Fertig", ckb: "ئامادەیە", kmr: "Amade ye") }
+    static var failed: String { tr5("Failed", "فشل", de: "Fehlgeschlagen", ckb: "شکستی هێنا", kmr: "Têk çû") }
+
+    static var download: String { tr5("Download dylib", "تنزيل dylib", de: "Dylib laden", ckb: "داگرتنی dylib", kmr: "Dylib daxîne") }
+    static var useInSigning: String { tr5("Use in signing", "استخدمو بالتوقيع", de: "Beim Signieren verwenden", ckb: "استخدمو بالتوقيع", kmr: "استخدمو بالتوقيع") }
+    static var share: String { ForgeChatText.share }
+    static var downloadedVerified: String { tr5("File downloaded and verified.", "انحمّل الملف واتحقق منو.", de: "Datei geladen und geprüft.", ckb: "انحمّل الملف واتحقق منو.", kmr: "انحمّل الملف واتحقق منو.") }
+    static var copyLog: String { tr5("Copy log", "نسخ السجل", de: "Protokoll kopieren", ckb: "نسخ السجل", kmr: "نسخ السجل") }
+    static var copied: String { tr5("Copied", "اننسخ", de: "Kopiert", ckb: "اننسخ", kmr: "اننسخ") }
+    static var buildLog: String { tr5("Build log", "سجل البناء", de: "Build-Protokoll", ckb: "Build log", kmr: "Build log") }
+
+    static var size: String { tr5("Size", "الحجم", de: "Größe", ckb: "قەبارە", kmr: "Mezinahî") }
+    static var architectures: String { tr5("Architectures", "المعماريات", de: "Architekturen", ckb: "Architectures", kmr: "Architectures") }
+    static var job: String { tr5("Job", "الشغلة", de: "Job", ckb: "Job", kmr: "Job") }
+
+    static var stopFollowing: String { tr5("Stop following", "إيقاف المتابعة", de: "Verfolgung stoppen", ckb: "إيقاف المتابعة", kmr: "إيقاف المتابعة") }
+    static var resumeFollowing: String { tr5("Follow again", "تابع من جديد", de: "Erneut verfolgen", ckb: "تابع من جديد", kmr: "تابع من جديد") }
+    static var stopFollowingNote: String { tr5("This only stops following — the build continues on the server and you can check its result when you come back.", "هاد بيوقف المتابعة بس — البناء بيكمل عالسيرفر وبتقدر ترجع تشوف نتيجتو.", de: "Das stoppt nur die Verfolgung — der Build läuft auf dem Server weiter und du kannst später nachsehen.", ckb: "هاد بيوقف المتابعة بس — البناء بيكمل عالسيرفر وبتقدر ترجع تشوف نتيجتو.", kmr: "هاد بيوقف المتابعة بس — البناء بيكمل عالسيرفر وبتقدر ترجع تشوف نتيجتو.") }
+
+    static var draftKept: String { tr5("Your draft is kept — the code and name were not cleared.", "مسودتك محفوظة — الكود والاسم ما انمسحوا.", de: "Dein Entwurf bleibt erhalten — Code und Name wurden nicht gelöscht.", ckb: "مسودتك محفوظة — الكود والاسم ما انمسحوا.", kmr: "مسودتك محفوظة — الكود والاسم ما انمسحوا.") }
+    static var safetyNote: String { tr5("Compiled code runs like any tweak — review the code before you use it.", "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.", de: "Kompilierter Code läuft wie jeder Tweak — prüfe den Code, bevor du ihn verwendest.", ckb: "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.", kmr: "الكود المترجم بيشتغل متل أي تويك — راجع الكود قبل ما تستعملو.") }
+
+    static var tokenTitle: String { tr5("Device token", "توكن الجهاز", de: "Geräte-Token", ckb: "توكن الجهاز", kmr: "توكن الجهاز") }
+    static var tokenBody: String { tr5("Dylib Forge uses a per-device token from the operator. Paste it here — it is stored only in this iPhone's Keychain and sent only to the build server.", "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.", de: "Dylib Forge nutzt ein gerätespezifisches Token vom Operator. Füge es hier ein — es wird nur im Schlüsselbund dieses iPhones gespeichert und nur an den Build-Server gesendet.", ckb: "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.", kmr: "مصنع الأدوات بيشتغل بتوكن خاص بجهازك بيعطيه الـoperator. الصق التوكن هون — بينحفظ بسلسلة المفاتيح تبع جهازك وما بينبعت إلا لسيرفر البناء.") }
+    static var tokenPlaceholder: String { tr5("Paste the token", "الصق التوكن", de: "Token einfügen", ckb: "الصق التوكن", kmr: "الصق التوكن") }
+    static var tokenSave: String { ToolsStoreText.save }
+    static var tokenRemove: String { tr5("Remove token", "احذف التوكن", de: "Token entfernen", ckb: "احذف التوكن", kmr: "احذف التوكن") }
+    static var tokenSaved: String { tr5("Token saved.", "انحفظ التوكن.", de: "Token gespeichert.", ckb: "انحفظ التوكن.", kmr: "انحفظ التوكن.") }
+    static var tokenRemoved: String { tr5("Token removed.", "انحذف التوكن.", de: "Token entfernt.", ckb: "انحذف التوكن.", kmr: "انحذف التوكن.") }
+    static var tokenSaveFailed: String { tr5("Could not save the token — try again.", "تعذّر حفظ التوكن — جرّب مرة تانية.", de: "Token konnte nicht gespeichert werden — erneut versuchen.", ckb: "تعذّر حفظ التوكن — جرّب مرة تانية.", kmr: "تعذّر حفظ التوكن — جرّب مرة تانية.") }
+    static var tokenSavedRow: String { tr5("Token saved on this device.", "التوكن محفوظ على هالجهاز.", de: "Token auf diesem Gerät gespeichert.", ckb: "التوكن محفوظ على هالجهاز.", kmr: "التوكن محفوظ على هالجهاز.") }
+    static var tokenChange: String { tr5("Change", "تغيير", de: "Ändern", ckb: "گۆڕین", kmr: "Biguherîne") }
+    static var notConfigured: String { tr5("Not set up yet", "مو مهيأ بعد", de: "Noch nicht eingerichtet", ckb: "مو مهيأ بعد", kmr: "مو مهيأ بعد") }
+    static var tokenInvalid: String { tr5("This token is not valid, or the device is not provisioned — ask the operator for a token and paste it here.", "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.", de: "Dieses Token ist ungültig oder das Gerät ist nicht freigeschaltet — bitte den Operator um ein Token und füge es hier ein.", ckb: "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.", kmr: "التوكن مو صالح أو الجهاز مو مهيأ — اطلب توكن جديد من الـoperator والصقو هون.") }
+
+    static var dailyLimit: String { tr5("Daily limit reached (10 per day) — try again tomorrow.", "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.", de: "Tageslimit erreicht (10 pro Tag) — morgen erneut versuchen.", ckb: "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.", kmr: "وصلت للحد اليومي (10 باليوم) — جرّب بكرا.") }
+    static var networkError: String { tr5("Could not reach the build server — check your connection and try again.", "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.", de: "Build-Server nicht erreichbar — Verbindung prüfen und erneut versuchen.", ckb: "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.", kmr: "تعذّر الاتصال بسيرفر البناء — تأكد من الاتصال وجرّب.") }
+    static var jobNotFound: String { tr5("This job was not found — it may have expired or belong to another device.", "الشغلة مو موجودة — يمكن انحذفت أو لجهاز تاني.", de: "Dieser Job wurde nicht gefunden — er ist vielleicht abgelaufen oder gehört zu einem anderen Gerät.", ckb: "الشغلة مو موجودة — يمكن انحذفت أو لجهاز تاني.", kmr: "الشغلة مو موجودة — يمكن انحذفت أو لجهاز تاني.") }
+    static var verifying: String { tr5("Verifying the file…", "عم يتحقق من الملف…", de: "Datei wird geprüft…", ckb: "عم يتحقق من الملف…", kmr: "عم يتحقق من الملف…") }
+}
+
+// MARK: - Device token (Keychain)
+//
+// Mirrors ToolsStoreAdminToken exactly: its own Keychain service, load/save/
+// delete. No minting endpoint exists for forge tokens — the operator provisions
+// them (devices.json on WEB) and the user pastes the one for this device.
+
+enum DylibForgeToken {
+    private static let service = "mirsa.dylibForge.deviceToken"
+    private static let account = "device"
+
+    private static func query() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func load() -> String? {
+        var q = query()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: AnyObject?
+        let status = SecItemCopyMatching(q as CFDictionary, &value)
+        guard status == errSecSuccess, let data = value as? Data,
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else { return nil }
+        return token
+    }
+
+    /// Saves (or rotates) the token. Returns false when the Keychain refuses the write.
+    static func save(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let data = Data(trimmed.utf8)
+        let q = query()
+        if SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess { return true }
+        var add = q
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func delete() {
+        SecItemDelete(query() as CFDictionary)
+    }
+}
+
+// MARK: - Client
+//
+// Staging API (HANDOFF dylib-forge30): POST / with {"action": ...} and
+// `Authorization: Bearer <device token>`. Submit returns 202 + job_id;
+// status returns queued/building/ready/failed; downloads are GETs with the
+// same bearer. The job id alone grants nothing — every call needs the token.
+
+enum DylibForgeClient {
+    /// Staging build server. A plain endpoint address, not a secret; the
+    /// per-device bearer is the only credential.
+    static let base = URL(string: "https://brusquely-shamefully-weighty-woodcock.kitten.space")!
+    static let maxCodeBytes = 512_000
+    /// The API default; the UI does not expose a target picker (contract 13.0–29.9).
+    static let defaultDeploymentTarget = "15.0"
+
+    enum Language: String, CaseIterable, Identifiable {
+        case logos, objc, swift, c
+        var id: String { rawValue }
+        /// Short label for the segmented picker.
+        var label: String {
+            switch self {
+            case .logos: return "Logos"
+            case .objc: return "Obj-C"
+            case .swift: return "Swift"
+            case .c: return "C"
+            }
+        }
+    }
+
+    enum Failure: Error, LocalizedError {
+        case unauthorized
+        case dailyLimit
+        case badRequest(String)
+        case tooLarge
+        case jobNotFound
+        case server(Int, String?)
+        case network(Error)
+        case invalidResponse
+        case downloadMismatch
+
+        var errorDescription: String? {
+            switch self {
+            case .unauthorized: return DylibForgeText.tokenInvalid
+            case .dailyLimit: return DylibForgeText.dailyLimit
+            case .badRequest(let m): return m
+            case .tooLarge: return DylibForgeText.codeTooBig(maxCodeBytes)
+            case .jobNotFound: return DylibForgeText.jobNotFound
+            case .server(_, let m): return m ?? DylibForgeText.networkError
+            case .network: return DylibForgeText.networkError
+            case .invalidResponse: return DylibForgeText.networkError
+            case .downloadMismatch: return ForgeChatText.dlFailed
+            }
+        }
+    }
+
+    struct SubmitResponse: Decodable {
+        let jobID: String
+        enum CodingKeys: String, CodingKey { case jobID = "job_id" }
+    }
+
+    struct StatusResponse: Decodable {
+        let jobID: String
+        let status: String
+        let error: String?
+        let buildLog: String?
+        let logURL: URL?
+        let downloadURL: URL?
+        let sha256: String?
+        let size: Int64?
+        let architectures: [String]?
+        enum CodingKeys: String, CodingKey {
+            case jobID = "job_id", status, error
+            case buildLog = "build_log", logURL = "log_url", downloadURL = "download_url"
+            case sha256, size, architectures
+        }
+    }
+
+    /// Name rule from the contract: ASCII letter first, then letters, digits,
+    /// underscore or hyphen, at most 64 chars.
+    static func isValidName(_ name: String) -> Bool {
+        guard (1...64).contains(name.count), let first = name.first,
+              first.isASCII, first.isLetter else { return false }
+        return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    }
+
+    static func codeByteCount(_ code: String) -> Int { code.data(using: .utf8)?.count ?? 0 }
+
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func post(_ body: [String: Any], token: String, timeout: TimeInterval = 60) async throws -> (Data, Int) {
+        let payload = try JSONSerialization.data(withJSONObject: body)
+        var req = URLRequest(url: base, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        do {
+            let (data, response) = try await session.data(for: req)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        } catch {
+            throw Failure.network(error)
+        }
+    }
+
+    private static func errorMessage(_ data: Data) -> String? {
+        (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+    }
+
+    /// 202 + job_id. Dispatch failures still return a durable job id; polling
+    /// then reports the specific error.
+    static func submit(code: String, name: String, language: Language, token: String) async throws -> String {
+        let (data, status) = try await post([
+            "action": "dylib_submit",
+            "code": code,
+            "name": name,
+            "language": language.rawValue,
+            "deployment_target": defaultDeploymentTarget,
+        ], token: token)
+        switch status {
+        case 202:
+            guard let r = try? JSONDecoder().decode(SubmitResponse.self, from: data) else { throw Failure.invalidResponse }
+            return r.jobID
+        case 401: throw Failure.unauthorized
+        case 429: throw Failure.dailyLimit
+        case 400: throw Failure.badRequest(errorMessage(data) ?? DylibForgeText.nameInvalid)
+        case 413: throw Failure.tooLarge
+        default: throw Failure.server(status, errorMessage(data))
+        }
+    }
+
+    static func status(jobID: String, token: String) async throws -> StatusResponse {
+        let (data, status) = try await post(["action": "dylib_status", "job_id": jobID], token: token)
+        switch status {
+        case 200:
+            guard let r = try? JSONDecoder().decode(StatusResponse.self, from: data) else { throw Failure.invalidResponse }
+            return r
+        case 401: throw Failure.unauthorized
+        case 404: throw Failure.jobNotFound
+        case 429: throw Failure.dailyLimit
+        default: throw Failure.server(status, errorMessage(data))
+        }
+    }
+
+    /// Download task with the same bearer (the HANDOFF requires it: the job id
+    /// / URL alone grants no access). Returns the system temp file; the caller
+    /// verifies sha256 + size and moves it promptly.
+    static func download(url: URL, token: String) async throws -> URL {
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 120)
+        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil; config.urlCache = nil
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let (tmp, response) = try await session.download(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 401 { throw Failure.unauthorized }
+        guard code == 200 else { throw Failure.server(code, nil) }
+        // The bearer must never follow a redirect off the build server.
+        guard response.url?.host == base.host else { throw Failure.invalidResponse }
+        return tmp
+    }
+}
+
+// MARK: - Model
+
+/// Owns the draft, the token, the build phase and the poll loop. The draft
+/// (name/language/code) is never cleared — not on failure, not on success —
+/// and is saved to UserDefaults so it survives leaving the section. The
+/// in-flight job id is saved too, so a build that is still running when the
+/// section is left resumes polling when it is opened again; the job id alone
+/// grants nothing, the bearer stays in the Keychain. There is no server-side
+/// cancel API: "stop following" only stops the local poll loop.
+
+@MainActor
+final class DylibForgeModel: ObservableObject {
+    enum Phase: Equatable {
+        case idle
+        case submitting
+        case polling(jobID: String, status: String)
+        case stopped(jobID: String)
+        case ready(ReadyInfo)
+        case failed(message: String, log: String?)
+        case error(String)
+    }
+
+    struct ReadyInfo: Equatable {
+        let jobID: String
+        let name: String
+        let downloadURL: URL
+        let sha256: String
+        let size: Int64
+        let architectures: [String]
+        let log: String?
+    }
+
+    @Published var token: String?
+    @Published var tokenInvalid = false
+    @Published var tokenField = ""
+    @Published var tokenMessage: String?
+    @Published var name = ""
+    @Published var language = DylibForgeClient.Language.logos
+    @Published var code = ""
+    @Published var phase: Phase = .idle
+    @Published var notice: String?
+    @Published var downloading = false
+    @Published var downloadedURL: URL?
+    @Published var downloadedDir: URL?
+    @Published var downloadedVerified = false
+
+    private var pollTask: Task<Void, Never>?
+
+    private static let jobIDKey = "mirsa.dylibForge.jobID"
+    private static let jobNameKey = "mirsa.dylibForge.jobName"
+    private static let draftNameKey = "mirsa.dylibForge.draftName"
+    private static let draftLanguageKey = "mirsa.dylibForge.draftLanguage"
+    private static let draftCodeKey = "mirsa.dylibForge.draftCode"
+
+    var hasToken: Bool { token != nil }
+
+    var isBusy: Bool {
+        switch phase {
+        case .submitting, .polling: return true
+        default: return false
+        }
+    }
+
+    var canBuild: Bool {
+        hasToken && !isBusy
+            && DylibForgeClient.isValidName(name)
+            && (1...DylibForgeClient.maxCodeBytes).contains(DylibForgeClient.codeByteCount(code))
+    }
+
+    init() {
+        token = DylibForgeToken.load()
+        name = UserDefaults.standard.string(forKey: Self.draftNameKey) ?? ""
+        if let raw = UserDefaults.standard.string(forKey: Self.draftLanguageKey),
+           let lang = DylibForgeClient.Language(rawValue: raw) { language = lang }
+        code = UserDefaults.standard.string(forKey: Self.draftCodeKey) ?? ""
+        // Resume a build that was still running when the section was left.
+        if let jobID = UserDefaults.standard.string(forKey: Self.jobIDKey), token != nil {
+            phase = .polling(jobID: jobID, status: DylibForgeText.queued)
+            startPolling(jobID: jobID)
+        }
+    }
+
+    deinit { pollTask?.cancel() }
+
+    func saveDraft() {
+        UserDefaults.standard.set(name, forKey: Self.draftNameKey)
+        UserDefaults.standard.set(language.rawValue, forKey: Self.draftLanguageKey)
+        UserDefaults.standard.set(code, forKey: Self.draftCodeKey)
+    }
+
+    private func clearStoredJob() {
+        UserDefaults.standard.removeObject(forKey: Self.jobIDKey)
+        UserDefaults.standard.removeObject(forKey: Self.jobNameKey)
+    }
+
+    // MARK: Token
+
+    func saveToken() {
+        let t = tokenField.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        if DylibForgeToken.save(t) {
+            token = t; tokenInvalid = false; tokenField = ""
+            tokenMessage = DylibForgeText.tokenSaved
+        } else {
+            tokenMessage = DylibForgeText.tokenSaveFailed
+        }
+    }
+
+    func removeToken() {
+        DylibForgeToken.delete()
+        token = nil; tokenInvalid = false; tokenField = ""
+        tokenMessage = DylibForgeText.tokenRemoved
+        stopPolling()
+    }
+
+    // MARK: Build
+
+    func build() async {
+        guard let token else { return }
+        guard DylibForgeClient.isValidName(name) else { notice = DylibForgeText.nameInvalid; return }
+        let bytes = DylibForgeClient.codeByteCount(code)
+        guard bytes >= 1 else { notice = DylibForgeText.codeEmpty; return }
+        guard bytes <= DylibForgeClient.maxCodeBytes else { notice = DylibForgeText.codeTooBig(DylibForgeClient.maxCodeBytes); return }
+        notice = nil
+        stopPolling()
+        endDownloadedFile()
+        saveDraft()
+        phase = .submitting
+        do {
+            let jobID = try await DylibForgeClient.submit(code: code, name: name, language: language, token: token)
+            UserDefaults.standard.set(jobID, forKey: Self.jobIDKey)
+            UserDefaults.standard.set(name, forKey: Self.jobNameKey)
+            phase = .polling(jobID: jobID, status: DylibForgeText.queued)
+            startPolling(jobID: jobID)
+        } catch {
+            applySubmitFailure(error)
+        }
+    }
+
+    private func applySubmitFailure(_ error: Error) {
+        if let f = error as? DylibForgeClient.Failure {
+            if case .unauthorized = f {
+                tokenInvalid = true
+                phase = .error(DylibForgeText.tokenInvalid)
+            } else {
+                phase = .error(f.localizedDescription)
+            }
+        } else {
+            phase = .error(DylibForgeText.networkError)
+        }
+    }
+
+    // MARK: Polling (every ~5s until ready/failed; no server cancel API)
+
+    func resumePolling(jobID: String) {
+        guard token != nil else { return }
+        phase = .polling(jobID: jobID, status: DylibForgeText.queued)
+        startPolling(jobID: jobID)
+    }
+
+    func stopPolling() {
+        pollTask?.cancel()
+        pollTask = nil
+        if case .polling(let jobID, _) = phase { phase = .stopped(jobID: jobID) }
+    }
+
+    private func startPolling(jobID: String) {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled {
+                do {
+                    guard let token = self.token else { break }
+                    let st = try await DylibForgeClient.status(jobID: jobID, token: token)
+                    if self.applyStatus(st) { break }
+                } catch {
+                    if Task.isCancelled { break }
+                    if self.applyPollFailure(error) { break }
+                    // Transient failure (network/server): keep polling; the
+                    // notice says so, the next cycle retries.
+                    self.notice = (error as? DylibForgeClient.Failure)?.localizedDescription
+                        ?? DylibForgeText.networkError
+                }
+                do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { break }
+            }
+        }
+    }
+
+    /// Applies one status answer. Returns true when the job reached a
+    /// terminal state (poll loop stops).
+    private func applyStatus(_ st: DylibForgeClient.StatusResponse) -> Bool {
+        let status = st.status.lowercased()
+        if status == "ready" || status == "succeeded" || status == "done" || st.downloadURL != nil {
+            guard let url = st.downloadURL, let sha = st.sha256, let size = st.size else {
+                phase = .error(DylibForgeText.networkError)
+                clearStoredJob()
+                return true
+            }
+            let name = UserDefaults.standard.string(forKey: Self.jobNameKey) ?? ""
+            phase = .ready(ReadyInfo(jobID: st.jobID, name: name, downloadURL: url,
+                                     sha256: sha.lowercased(), size: size,
+                                     architectures: st.architectures ?? [], log: st.buildLog))
+            clearStoredJob()
+            return true
+        }
+        if status == "failed" || status == "error" || st.error != nil {
+            phase = .failed(message: st.error ?? DylibForgeText.failed, log: st.buildLog)
+            clearStoredJob()
+            return true
+        }
+        phase = .polling(jobID: st.jobID,
+                         status: status == "building" ? DylibForgeText.buildingStatus : DylibForgeText.queued)
+        return false
+    }
+
+    /// Applies a polling error. Returns true when the loop must stop
+    /// (terminal: 401 / 404 / 429); anything else retries next cycle.
+    private func applyPollFailure(_ error: Error) -> Bool {
+        guard let f = error as? DylibForgeClient.Failure else { return false }
+        switch f {
+        case .unauthorized:
+            tokenInvalid = true
+            phase = .error(DylibForgeText.tokenInvalid)
+            clearStoredJob()
+            return true
+        case .jobNotFound:
+            phase = .error(DylibForgeText.jobNotFound)
+            clearStoredJob()
+            return true
+        case .dailyLimit:
+            phase = .error(DylibForgeText.dailyLimit)
+            clearStoredJob()
+            return true
+        default:
+            return false
+        }
+    }
+
+    // MARK: Download (URLSession download task + sha256/size verification)
+
+    func downloadDylib() async {
+        guard case .ready(let info) = phase, let token else { return }
+        downloading = true
+        defer { downloading = false }
+        notice = nil
+        do {
+            let tmp = try await DylibForgeClient.download(url: info.downloadURL, token: token)
+            let data = try Data(contentsOf: tmp)
+            let hash = DylibForgeClient.sha256Hex(data)
+            guard Int64(data.count) == info.size, hash == info.sha256.lowercased() else {
+                throw DylibForgeClient.Failure.downloadMismatch
+            }
+            endDownloadedFile()
+            let dir = try MirsaManagedTmp.begin("dylib-forge")
+            let fileName = (info.name.isEmpty ? "MirsaUserLibrary" : info.name) + ".dylib"
+            let dest = dir.appendingPathComponent(fileName)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.moveItem(at: tmp, to: dest)
+            downloadedDir = dir
+            downloadedURL = dest
+            downloadedVerified = true
+        } catch {
+            notice = (error as? DylibForgeClient.Failure)?.localizedDescription ?? ForgeChatText.dlFailed
+        }
+    }
+
+    /// Ends the downloaded file's managed-tmp lease (used when a new download
+    /// replaces it, when a new build starts, and when the inject sheet reports
+    /// that nobody took the file).
+    func endDownloadedFile() {
+        if let dir = downloadedDir { MirsaManagedTmp.end(dir) }
+        downloadedDir = nil
+        downloadedURL = nil
+        downloadedVerified = false
+    }
+}
+
+// MARK: - View
+//
+// Solid cards in Mirsa's violet identity (`.mirsaCard(tint: accent)`), little
+// glass: no extra materials, no glass effects — the cards are the solid
+// surface, like the rest of the Tools sections.
+
+struct DylibForgeView: View {
+    @StateObject private var model = DylibForgeModel()
+    @State private var showTokenEditor = false
+    @State private var injectFile: ForgeShareItem?
+    @State private var shareFile: URL?
+    @State private var copiedLog = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: MirsaSpacing.m) {
+                MirsaPageHeader(title: DylibForgeText.tab, subtitle: DylibForgeText.subtitle) {}
+
+                if model.token == nil || model.tokenInvalid || showTokenEditor {
+                    tokenCard
+                } else {
+                    tokenSavedRow
+                }
+
+                formCard
+
+                if case .submitting = model.phase {
+                    submittingCard
+                }
+                if case .polling(let jobID, let status) = model.phase {
+                    statusCard(jobID: jobID, status: status)
+                }
+                if case .stopped(let jobID) = model.phase {
+                    stoppedCard(jobID: jobID)
+                }
+                if case .ready(let info) = model.phase {
+                    readyCard(info)
+                }
+                if case .failed(let message, let log) = model.phase {
+                    failedCard(message: message, log: log)
+                }
+                if case .error(let message) = model.phase {
+                    errorCard(message: message)
+                }
+
+                if let notice = model.notice {
+                    Text(notice)
+                        .font(MirsaFont.caption)
+                        .foregroundStyle(MirsaPalette.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+
+                Text(DylibForgeText.safetyNote)
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, MirsaSpacing.page)
+            .padding(.top, MirsaSpacing.s)
+        }
+        .mirsaDockClearance()
+        .onDisappear { model.saveDraft() }
+        .sheet(item: $injectFile) { item in
+            ForgeChatInjectSheet(file: item.url) { keep in
+                // Another owner took the file (the attach sheet snapshots it);
+                // otherwise the managed-tmp lease ends with the file.
+                if !keep { model.endDownloadedFile() }
+            }
+        }
+        .sheet(item: Binding(get: { shareFile.map { ForgeShareItem(url: $0) } },
+                             set: { if $0 == nil { shareFile = nil } })) { item in
+            ForgeChatShare(url: item.url)
+        }
+    }
+
+    // MARK: Token
+
+    private var tokenCard: some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            HStack(spacing: MirsaSpacing.xs) {
+                Image(systemName: "key.fill")
+                    .foregroundStyle(MirsaPalette.accent)
+                Text(DylibForgeText.tokenTitle)
+                    .font(MirsaFont.cardTitle)
+                Spacer()
+                if model.token == nil {
+                    Text(DylibForgeText.notConfigured)
+                        .font(MirsaFont.badge)
+                        .foregroundStyle(MirsaPalette.warning)
+                }
+            }
+            Text(model.tokenInvalid ? DylibForgeText.tokenInvalid : DylibForgeText.tokenBody)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            SecureField(DylibForgeText.tokenPlaceholder, text: $model.tokenField)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(MirsaPalette.row)
+                .cornerRadius(MirsaRadius.s)
+                .accessibilityIdentifier("dylib-forge-token")
+            HStack(spacing: MirsaSpacing.xs) {
+                Button(DylibForgeText.tokenSave) { model.saveToken() }
+                    .buttonStyle(.mirsaPrimary)
+                    .disabled(model.tokenField.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("dylib-forge-token-save")
+                if model.token != nil {
+                    Button(DylibForgeText.tokenRemove, role: .destructive) { model.removeToken() }
+                        .buttonStyle(.mirsaSecondary)
+                        .accessibilityIdentifier("dylib-forge-token-remove")
+                }
+            }
+            if let message = model.tokenMessage {
+                Text(message)
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textSecondary)
+            }
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    private var tokenSavedRow: some View {
+        HStack(spacing: MirsaSpacing.xs) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(MirsaPalette.success)
+            Text(DylibForgeText.tokenSavedRow)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
+            Spacer()
+            Button(DylibForgeText.tokenChange) { showTokenEditor = true }
+                .font(MirsaFont.button)
+                .foregroundStyle(MirsaPalette.accentSoft)
+        }
+    }
+
+    // MARK: Form
+
+    private var formCard: some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            Text(DylibForgeText.name)
+                .font(MirsaFont.cardTitle)
+            TextField(DylibForgeText.namePlaceholder, text: $model.name)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(10)
+                .background(MirsaPalette.row)
+                .cornerRadius(MirsaRadius.s)
+                .accessibilityIdentifier("dylib-forge-name")
+            Text(DylibForgeText.nameHint)
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(DylibForgeText.language)
+                .font(MirsaFont.cardTitle)
+            Picker(DylibForgeText.language, selection: $model.language) {
+                ForEach(DylibForgeClient.Language.allCases) { lang in
+                    Text(lang.label).tag(lang)
+                }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("dylib-forge-language")
+
+            Text(DylibForgeText.code)
+                .font(MirsaFont.cardTitle)
+            TextEditor(text: $model.code)
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 260)
+                .scrollContentBackground(.hidden)
+                .background(MirsaPalette.row)
+                .cornerRadius(MirsaRadius.s)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .accessibilityIdentifier("dylib-forge-code")
+            HStack {
+                Text(DylibForgeText.codePlaceholder)
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                Spacer()
+                Text("\(DylibForgeClient.codeByteCount(model.code)) / \(DylibForgeClient.maxCodeBytes)")
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                    .monospacedDigit()
+            }
+
+            Button {
+                Task { await model.build() }
+            } label: {
+                if case .submitting = model.phase {
+                    ProgressView().tint(.white)
+                } else {
+                    Text(DylibForgeText.build)
+                }
+            }
+            .buttonStyle(.mirsaPrimary)
+            .frame(maxWidth: .infinity)
+            .disabled(!model.canBuild)
+            .accessibilityIdentifier("dylib-forge-build")
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    // MARK: Status
+
+    private var submittingCard: some View {
+        HStack(spacing: MirsaSpacing.s) {
+            ProgressView()
+            Text(DylibForgeText.building)
+                .font(MirsaFont.cardTitle)
+        }
+        .padding(MirsaSpacing.card)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    private func statusCard(jobID: String, status: String) -> some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            HStack(spacing: MirsaSpacing.s) {
+                ProgressView()
+                Text(status)
+                    .font(MirsaFont.cardTitle)
+                Spacer()
+                Text(shortJobID(jobID))
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                    .textSelection(.enabled)
+            }
+            Text(DylibForgeText.stopFollowingNote)
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(DylibForgeText.stopFollowing) { model.stopPolling() }
+                .buttonStyle(.mirsaSecondary)
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    private func stoppedCard(jobID: String) -> some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            HStack(spacing: MirsaSpacing.s) {
+                Image(systemName: "pause.circle.fill")
+                    .foregroundStyle(MirsaPalette.warning)
+                Text(DylibForgeText.job)
+                    .font(MirsaFont.cardTitle)
+                Spacer()
+                Text(shortJobID(jobID))
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                    .textSelection(.enabled)
+            }
+            Text(DylibForgeText.stopFollowingNote)
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(DylibForgeText.resumeFollowing) { model.resumePolling(jobID: jobID) }
+                .buttonStyle(.mirsaPrimary)
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    // MARK: Ready / failed / error
+
+    private func readyCard(_ info: DylibForgeModel.ReadyInfo) -> some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            HStack(spacing: MirsaSpacing.xs) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(MirsaPalette.success)
+                Text(DylibForgeText.ready)
+                    .font(MirsaFont.cardTitle)
+                Spacer()
+                Text(info.name)
+                    .font(MirsaFont.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                    .lineLimit(1)
+            }
+            detailRow(DylibForgeText.size,
+                      ByteCountFormatter.string(fromByteCount: info.size, countStyle: .file))
+            if !info.architectures.isEmpty {
+                detailRow(DylibForgeText.architectures, info.architectures.joined(separator: ", "))
+            }
+            HStack(spacing: MirsaSpacing.xs) {
+                Text("SHA-256")
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                Text(shortHash(info.sha256))
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                    .lineLimit(1)
+                    .textSelection(.enabled)
+            }
+
+            if model.downloading {
+                HStack(spacing: MirsaSpacing.s) {
+                    ProgressView()
+                    Text(DylibForgeText.verifying)
+                        .font(MirsaFont.secondary)
+                }
+            } else if let url = model.downloadedURL, model.downloadedVerified {
+                HStack(spacing: MirsaSpacing.xs) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(MirsaPalette.success)
+                    Text(url.lastPathComponent)
+                        .font(MirsaFont.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text("·")
+                        .foregroundStyle(MirsaPalette.textTertiary)
+                    Text(DylibForgeText.downloadedVerified)
+                        .font(MirsaFont.caption)
+                        .foregroundStyle(MirsaPalette.textSecondary)
+                }
+            }
+
+            Button {
+                Task { await model.downloadDylib() }
+            } label: {
+                Text(DylibForgeText.download)
+            }
+            .buttonStyle(.mirsaPrimary)
+            .frame(maxWidth: .infinity)
+            .disabled(model.downloading)
+            .accessibilityIdentifier("dylib-forge-download")
+
+            Button(DylibForgeText.useInSigning) {
+                if let url = model.downloadedURL { injectFile = ForgeShareItem(url: url) }
+            }
+            .buttonStyle(.mirsaSecondary)
+            .frame(maxWidth: .infinity)
+            .disabled(model.downloadedURL == nil || model.downloading)
+            .accessibilityIdentifier("dylib-forge-use-in-signing")
+
+            Button(DylibForgeText.share) {
+                shareFile = model.downloadedURL
+            }
+            .buttonStyle(.mirsaSecondary)
+            .frame(maxWidth: .infinity)
+            .disabled(model.downloadedURL == nil || model.downloading)
+            .accessibilityIdentifier("dylib-forge-share")
+
+            if let log = info.log, !log.isEmpty {
+                logView(log)
+            }
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.accent)
+    }
+
+    private func failedCard(message: String, log: String?) -> some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+            HStack(spacing: MirsaSpacing.xs) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(MirsaPalette.danger)
+                Text(DylibForgeText.failed)
+                    .font(MirsaFont.cardTitle)
+            }
+            Text(message)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Text(DylibForgeText.draftKept)
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let log, !log.isEmpty {
+                logView(log)
+            }
+        }
+        .padding(MirsaSpacing.card)
+        .mirsaCard(tint: MirsaPalette.danger)
+    }
+
+    private func errorCard(message: String) -> some View {
+        HStack(spacing: MirsaSpacing.xs) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(MirsaPalette.warning)
+            Text(message)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .padding(MirsaSpacing.card)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .mirsaCard(tint: MirsaPalette.warning)
+    }
+
+    private func logView(_ log: String) -> some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.xs) {
+            HStack {
+                Text(DylibForgeText.buildLog)
+                    .font(MirsaFont.cardTitle)
+                Spacer()
+                Button(DylibForgeText.copyLog) {
+                    UIPasteboard.general.string = log
+                    copiedLog = true
+                }
+                .buttonStyle(.mirsaSecondary)
+                .controlSize(.small)
+            }
+            TextEditor(text: .constant(log))
+                .font(.system(.caption, design: .monospaced))
+                .frame(minHeight: 180)
+                .scrollContentBackground(.hidden)
+                .background(MirsaPalette.row)
+                .cornerRadius(MirsaRadius.s)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("dylib-forge-build-log")
+            if copiedLog {
+                Text(DylibForgeText.copied)
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.success)
+            }
+        }
+    }
+
+    private func detailRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textTertiary)
+            Spacer()
+            Text(value)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textPrimary)
+                .lineLimit(1)
+        }
+    }
+
+    private func shortJobID(_ id: String) -> String {
+        id.count > 12 ? String(id.prefix(8)) + "…" : id
+    }
+
+    private func shortHash(_ hash: String) -> String {
+        hash.count > 24 ? String(hash.prefix(16)) + "…" : hash
+    }
+}
