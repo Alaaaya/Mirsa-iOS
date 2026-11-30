@@ -30,6 +30,14 @@ struct EncryptedAppsTab: View {
     @State private var failedInstalls: Set<UUID> = []
     @State private var storageSizes: [UUID: Int64] = [:]
     @State private var storageFree: Int64?
+    /// Packages tab: which segment is shown, and its debounced search.
+    @State private var packagesSegment: PackageSegment = .original
+    @State private var packagesQuery = ""
+    @State private var appliedPackagesQuery = ""
+    @State private var packageSort: PackageSort = .newestFirst
+    /// Share / Save-to-Files targets for the Packages tab.
+    @State private var packageShareTarget: PackageShareTarget?
+    @State private var packageExportTarget: PackageExportTarget?
 
     private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
 
@@ -40,6 +48,7 @@ struct EncryptedAppsTab: View {
             StoreGalleryBackground()
             page(section == .discover || section == .search) { searchPage }
             page(section == .downloads) { downloadsPage }
+            page(section == .packages) { packagesPage }
             page(section == .purchases) {
                 AppStorePurchasesPage(store: store, model: storeAccount, vm: vm, isActive: section == .purchases,
                                       onBack: { withAnimation(MirsaMotion.select) { section = .account } })
@@ -112,6 +121,12 @@ struct EncryptedAppsTab: View {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { url in
                 Task { await store.importIPA(from: url) }
             }
+        }
+        .sheet(item: $packageShareTarget) { target in
+            PackageActivitySheet(url: target.url) { StoreIPAProtection.endSharing(id: target.id) }
+        }
+        .sheet(item: $packageExportTarget) { target in
+            PackageExportPicker(url: target.url) { StoreIPAProtection.endSharing(id: target.id) }
         }
         .confirmationDialog(t("Add a download", "إضافة تنزيل", "زیادکردنی داگرتن", "Daxistinekê zêde bike"),
                             isPresented: $showingAdd, titleVisibility: .visible) {
@@ -315,6 +330,22 @@ struct EncryptedAppsTab: View {
                 Group {
                     StoreStorageSummary(slices: storageSlices, total: storageTotal, free: storageFree)
                     importButton
+                    Button {
+                        withAnimation(MirsaMotion.select) { section = .packages }
+                    } label: {
+                        HStack {
+                            Image(systemName: "shippingbox.fill")
+                            Text(AppStoreSectionTab.packages.title)
+                            Spacer()
+                            if !store.decryptedIDs.isEmpty {
+                                Text("\(store.decryptedIDs.count)").font(MirsaFont.caption)
+                            }
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("store-open-packages")
                 }
                 .modifier(StoreListRow())
             }
@@ -464,6 +495,275 @@ struct EncryptedAppsTab: View {
         return live.phaseText.isEmpty ? speed : speed + " · " + live.phaseText
     }
 
+    // MARK: - Packages tab
+
+    private var packageFilteredEntries: [EncryptedIPAEntry] {
+        let q = appliedPackagesQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.entries }
+        return store.entries.filter {
+            $0.name.localizedCaseInsensitiveContains(q) || $0.version.localizedCaseInsensitiveContains(q)
+                || $0.bundleID.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var packageOriginalEntries: [EncryptedIPAEntry] { packageFilteredEntries }
+
+    private var packageDecryptedEntries: [EncryptedIPAEntry] {
+        packageFilteredEntries.filter { store.decryptedIDs.contains($0.id) }
+    }
+
+    /// Originals sorted by the pill-row filter (newest first by default).
+    private var packageSortedOriginal: [EncryptedIPAEntry] {
+        switch packageSort {
+        case .newestFirst: return packageOriginalEntries.sorted { $0.addedAt > $1.addedAt }
+        case .oldestFirst: return packageOriginalEntries.sorted { $0.addedAt < $1.addedAt }
+        case .name: return packageOriginalEntries.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    /// Originals added today, for the "اليوم" timeline group.
+    private var packageTodayOriginal: [EncryptedIPAEntry] {
+        packageSortedOriginal.filter { Calendar.current.isDateInToday($0.addedAt) }
+    }
+
+    /// Originals added before today, for the "سابقًا" timeline group.
+    private var packageEarlierOriginal: [EncryptedIPAEntry] {
+        packageSortedOriginal.filter { !Calendar.current.isDateInToday($0.addedAt) }
+    }
+
+    /// Decrypted outputs sorted by the pill-row filter (newest decrypt first by default).
+    private var packageSortedDecrypted: [EncryptedIPAEntry] {
+        switch packageSort {
+        case .newestFirst:
+            return packageDecryptedEntries.sorted { (store.decryptedDate($0) ?? .distantPast) > (store.decryptedDate($1) ?? .distantPast) }
+        case .oldestFirst:
+            return packageDecryptedEntries.sorted { (store.decryptedDate($0) ?? .distantPast) < (store.decryptedDate($1) ?? .distantPast) }
+        case .name:
+            return packageDecryptedEntries.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    /// The Packages library: original source IPAs and their decrypted
+    /// outputs, in two segments. Swipe left on a card for Install /
+    /// Share / Delete; long-press for the full action menu.
+    private var packagesPage: some View {
+        List {
+            Group {
+                StorePageHeader(title: AppStoreSectionTab.packages.title, subtitle: EncryptedText.tabTitle) {
+                    HStack(spacing: MirsaSpacing.xs) {
+                        Button { showingAdd = true } label: { MirsaIconButtonLabel(systemName: "plus") }
+                            .storeGlassCapsule()
+                            .disabled(store.busy != nil)
+                            .accessibilityLabel(t("Add a download", "إضافة تنزيل", "زیادکردنی داگرتن", "Daxistinekê zêde bike"))
+                        Button { showingTools = true } label: { MirsaIconButtonLabel(systemName: "wrench.and.screwdriver") }
+                            .storeGlassCapsule()
+                            .accessibilityLabel(StoreFeatureText.tools)
+                        LanguageGlobeMenu(size: MirsaIconSize.button)
+                            .storeGlassCapsule()
+                    }
+                    .buttonStyle(.plain)
+                }
+                AppStoreSearchField(placeholder: storeText("Search by name, version or Bundle ID", "البحث بالاسم أو الإصدار أو Bundle ID",
+                                                           de: "Nach Name, Version oder Bundle-ID suchen",
+                                                           ckb: "گەڕان بە ناو، وەشان یان Bundle ID", kmr: "Bi nav, guherto an Bundle ID bigere"),
+                                    text: $packagesQuery)
+                packageSegmentPills
+                    .modifier(StoreListRow())
+            }
+            .modifier(StoreListRow())
+
+            if packagesSegment == .original {
+                if packageOriginalEntries.isEmpty {
+                    Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
+                        .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
+                        .modifier(StoreListRow())
+                } else {
+                    if !packageTodayOriginal.isEmpty {
+                        timelineSection(title: t("Today", "اليوم", "ئەمڕۆ", "Îro"),
+                                        entries: packageTodayOriginal, kind: .original, dotColor: .orange)
+                    }
+                    if !packageEarlierOriginal.isEmpty {
+                        timelineSection(title: t("Earlier", "سابقًا", "پێشتر", "Berê"),
+                                        entries: packageEarlierOriginal, kind: .original, dotColor: .orange)
+                    }
+                }
+                Text(storeText("Original IPA files are the source files; they may be encrypted or not encrypted originally.",
+                                   "ملفات IPA الأصلية هي ملفات المصدر، وقد تكون مشفّرة أو غير مشفّرة أصلاً.",
+                                   de: "Originale IPA-Dateien sind die Quelldateien; sie können ursprünglich verschlüsselt sein oder auch nicht.",
+                                   ckb: "فایلە IPA ئەسڵییەکان فایلە سەرچاوەییەکانن؛ لەوانەیە لە بنەڕەتدا شفرەکرابن یان نا.",
+                                   kmr: "Pelên IPA yên orjînal pelên çavkaniyê ne; dibe ku di eslê xwe de şîfrekirî bin an na."))
+                        .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
+                        .modifier(StoreListRow())
+            } else {
+                if packageDecryptedEntries.isEmpty {
+                    Text(t("Nothing decrypted yet.", "لسّا ما انفك تشفير شي.", "هێشتا هیچ شتێک ڕەمز نەکراوەتەوە.", "Hêj tiştek nehatiye vekirin."))
+                        .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
+                        .modifier(StoreListRow())
+                } else {
+                    timelineSection(title: storeText("Passed verification", "اجتاز التحقق", de: "Verifizierung bestanden", ckb: "پشکنینی تێپەڕاند", kmr: "Verastkirin derbas bû"),
+                                    count: packageDecryptedEntries.count,
+                                    entries: packageSortedDecrypted, kind: .decrypted, dotColor: MirsaPalette.success)
+                }
+            }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 1)
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: packagesQuery) {
+            if packagesQuery.isEmpty { appliedPackagesQuery = ""; return }
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            if !Task.isCancelled { appliedPackagesQuery = packagesQuery }
+        }
+        .refreshable { await refreshDownloads() }
+    }
+
+    /// Pill row replacing the segmented control: a filter button plus
+    /// "الأصلية · N" / "المفككة · N" pills; the selected pill is white.
+    /// In RTL the first pill (الأصلية) sits on the right, matching the mockup.
+    private var packageSegmentPills: some View {
+        HStack(spacing: 8) {
+            packagePill(title: t("Original", "الأصلية", "ئەسڵییەکان", "Orjînal"),
+                        count: packageOriginalEntries.count,
+                        selected: packagesSegment == .original) {
+                withAnimation(MirsaMotion.select) { packagesSegment = .original }
+            }
+            packagePill(title: t("Decrypted", "المفككة", "ڕەمزکراوە", "Vekirî"),
+                        count: packageDecryptedEntries.count,
+                        selected: packagesSegment == .decrypted) {
+                withAnimation(MirsaMotion.select) { packagesSegment = .decrypted }
+            }
+            Menu {
+                Button(t("Newest first", "الأحدث أولاً", "نوێترین سەرەتا", "Ya herî nû pêşî")) { packageSort = .newestFirst }
+                Button(t("Oldest first", "الأقدم أولاً", "کۆنترین سەرەتا", "Ya herî kevin pêşî")) { packageSort = .oldestFirst }
+                Button(t("Name", "الاسم", "ناو", "Nav")) { packageSort = .name }
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 40, height: 40)
+                    .background(Color.white.opacity(0.12), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(t("Sort", "ترتيب", "ڕیزکردن", "Rêzkirin"))
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func packagePill(title: String, count: Int, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("\(title) · \(count)")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(selected ? Color.white : Color.white.opacity(0.12), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// One timeline group: a purple section title plus cards on a vertical
+    /// rail with a dot per card (orange = original, green = decrypted).
+    @ViewBuilder
+    private func timelineSection(title: String, count: Int? = nil, entries: [EncryptedIPAEntry], kind: PackageSegment, dotColor: Color) -> some View {
+        Section {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                timelineRow(entry, kind: kind, dotColor: dotColor, isFirst: index == 0, isLast: index == entries.count - 1)
+            }
+        } header: {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(MirsaFont.sectionTitle)
+                    .foregroundStyle(MirsaPalette.accent)
+                if let count {
+                    Text("· \(count)")
+                        .font(MirsaFont.sectionTitle)
+                        .foregroundStyle(MirsaPalette.accent)
+                        .monospacedDigit()
+                }
+                Spacer()
+            }
+            .textCase(nil)
+            .padding(.vertical, 6)
+        }
+    }
+
+    /// One card on the timeline rail. In RTL the rail (first in the HStack)
+    /// sits on the right edge and the card on the left, matching the mockup.
+    @ViewBuilder
+    private func timelineRow(_ entry: EncryptedIPAEntry, kind: PackageSegment, dotColor: Color, isFirst: Bool, isLast: Bool) -> some View {
+        HStack(spacing: 10) {
+            VStack(spacing: 0) {
+                Rectangle()
+                    .fill(Color.white.opacity(0.18))
+                    .frame(width: 2)
+                    .frame(maxHeight: .infinity)
+                    .opacity(isFirst ? 0 : 1)
+                Circle()
+                    .fill(dotColor)
+                    .frame(width: 12, height: 12)
+                Rectangle()
+                    .fill(Color.white.opacity(0.18))
+                    .frame(width: 2)
+                    .frame(maxHeight: .infinity)
+                    .opacity(isLast ? 0 : 1)
+            }
+            .frame(width: 16)
+            packageCard(entry, kind: kind)
+        }
+        .modifier(StoreListRow())
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            packageSwipeActions(entry, kind: kind)
+        }
+    }
+
+    /// The card itself (glass), without list-row chrome. The timeline row
+    /// wraps it with the rail and applies the row insets + swipe actions.
+    @ViewBuilder
+    private func packageCard(_ entry: EncryptedIPAEntry, kind: PackageSegment) -> some View {
+        PackageEntryRow(entry: entry, kind: kind, store: store, vm: vm,
+                        onInstall: { install(entry) },
+                        onInstallDecrypted: { installDecrypted(entry) },
+                        onDelete: { pendingDelete = entry },
+                        onShareURL: { url in packageShareTarget = PackageShareTarget(id: entry.id, url: url) },
+                        onSaveURL: { url in packageExportTarget = PackageExportTarget(id: entry.id, url: url) },
+                        onShowDecrypted: { withAnimation(MirsaMotion.select) { packagesSegment = .decrypted } })
+    }
+
+    /// Swipe actions for a Packages card (Install / Share / Delete).
+    @ViewBuilder
+    private func packageSwipeActions(_ entry: EncryptedIPAEntry, kind: PackageSegment) -> some View {
+        Button {
+            if kind == .decrypted { installDecrypted(entry) } else { install(entry) }
+        } label: {
+            Label(t("Install", "تثبيت", "دامەزراندن", "Saz bike"), systemImage: "arrow.down.app.fill")
+        }
+        .tint(StoreLuxe.accent)
+        .disabled(store.busy != nil)
+        Button {
+            do {
+                let url = kind == .decrypted ? try StoreIPAProtection.shareDecryptedURL(id: entry.id) : try StoreIPAProtection.shareURL(id: entry.id)
+                packageShareTarget = PackageShareTarget(id: entry.id, url: url)
+            } catch { store.error = error.localizedDescription }
+        } label: {
+            Label(t("Share", "مشاركة", "هاوبەشکردن", "Parve bike"), systemImage: "square.and.arrow.up.fill")
+        }
+        .tint(.blue)
+        Button { StoreHaptics.delete(); pendingDelete = entry } label: {
+            Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash.fill")
+        }
+        .tint(MirsaPalette.danger)
+        .disabled(store.installingID == entry.id)
+    }
+
+    /// Install the persisted decrypted IPA (Packages › Decrypted).
+    private func installDecrypted(_ entry: EncryptedIPAEntry) {
+        guard store.busy == nil else { return }
+        failedInstalls.remove(entry.id)
+        StoreHaptics.install()
+        Task { await store.installDecrypted(entry, vm: vm) }
+    }
+
     private var openSearchAction: (() -> Void)? {
         guard storeLoginAvailable else { return nil }
         return { withAnimation(MirsaMotion.select) { section = .search } }
@@ -549,6 +849,11 @@ struct EncryptedAppsTab: View {
                          "ما بينتهي بعد 7 أيام، وما بدو إعادة توقيع.",
                          "دوای ٧ ڕۆژ بەسەرناچێت و پێویستی بە دووبارە واژۆکردن نییە.",
                          "Piştî 7 rojan naqede û ji nû ve îmzekirin ne pêwîst e."))
+            benefitRow("lock.open",
+                       t("Decrypt an app you bought, on this iPhone, to edit it or inject tweaks. The decrypted copy goes to the Apps tab.",
+                         "فك تشفير تطبيق اشتريته، على هالآيفون، لتعدّله أو تحقن تويكس. النسخة المفكوكة بتروح على تبويب التطبيقات.",
+                         "ئەپێک کە کڕیوتە لەسەر ئەم ئایفۆنە ڕەمز بکەرەوە بۆ دەستکاریکردن یان چەسپاندنی تویک. کۆپییە ڕەمزکراوەکە دەچێتە بەشی ئەپەکان.",
+                         "Sepanek ku te kirî li ser vê iPhone şîfre veke da ku biguherînî an tweak bixî. Kopiya vekirî diçe tabloya Sepanan."))
         }
         .padding(MirsaSpacing.card)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -744,6 +1049,77 @@ private struct EncryptedEntryCard: View {
                 .padding(10)
                 .background(StoreLuxe.failed.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
+            if store.decryptingID == entry.id {
+                ProgressView().tint(MirsaPalette.accentSoft)
+            }
+            HStack(spacing: MirsaSpacing.xs) {
+                Button { onInstall() } label: {
+                    InstallKeyedLabel(key: "entry:" + entry.id.uuidString) {
+                            Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app.fill")
+                        }
+                        .font(MirsaFont.button).foregroundStyle(.white)
+                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 0.8))
+                }
+                .buttonStyle(.mirsaPress)
+                .disabled(store.busy != nil)
+                .opacity(store.busy != nil ? 0.55 : 1)
+                // After a successful decrypt the card flips: the Decrypt
+                // button becomes a "تم فك التشفير" badge and the Share
+                // button becomes an Install button for the decrypted IPA.
+                if store.decryptedIDs.contains(entry.id) {
+                    VStack(spacing: 2) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text(t("Decryption complete", "تم فك التشفير", "ڕەمزکردنەوە تەواو بوو", "Vekirina şîfreyê qediya"))
+                    }
+                        .font(MirsaFont.button)
+                        .foregroundStyle(MirsaPalette.success)
+                        .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("encrypted-decrypted")
+                    Button { Task { await store.installDecrypted(entry, vm: vm) } } label: {
+                        Image(systemName: "arrow.down.app.fill")
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: 64)
+                    .disabled(store.busy != nil)
+                    .accessibilityLabel(t("Install", "تثبيت", "دامەزراندن", "Saz bike"))
+                    .accessibilityIdentifier("encrypted-install-decrypted")
+                } else {
+                    if entry.encryptedBinary == true, entry.hasSinf {
+                        Button { Task { await store.decrypt(entry, vm: vm) } } label: {
+                            // Icon above the text: "التشفير" is one long word and
+                            // truncates next to the icon in the half-width button.
+                            VStack(spacing: 2) {
+                                Image(systemName: "lock.open")
+                                Text(t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"))
+                            }
+                                .font(MirsaFont.button)
+                                .lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.mirsaSecondary)
+                        .disabled(store.busy != nil)
+                        .accessibilityIdentifier("encrypted-decrypt")
+                    }
+                    // Share and Delete are icon-only so long labels never wrap mid-word; VoiceOver keeps the full label.
+                    StoreShareIPAButton(entry: entry).buttonStyle(.mirsaSecondary)
+                        .labelStyle(.iconOnly).frame(width: 64)
+                }
+                Button { StoreHaptics.delete(); onDelete() } label: {
+                    Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
+                        .foregroundStyle(MirsaPalette.danger)
+                }
+                .buttonStyle(.mirsaSecondary)
+                .labelStyle(.iconOnly).frame(width: 64)
+                .disabled(installing)
+            }
         }
         .padding(14)
         .galleryGlass(radius: 22, tint: tint.opacity(0.55))
@@ -848,5 +1224,228 @@ private struct EncryptedEntryCard: View {
                          "Apple ID ya kirrîyar di vê IPA de tune. Tenê li ser iPhone ku bi hesabê ku ew kirî ketiye vedibe."))
         }
         return out
+    }
+}
+
+// MARK: - Packages tab
+
+/// The two segments of the Packages library.
+private enum PackageSegment: String, CaseIterable {
+    case original, decrypted
+}
+
+/// Sort order for the Packages tab (filter button in the pill row).
+private enum PackageSort: String, CaseIterable {
+    case newestFirst, oldestFirst, name
+}
+
+/// A share-sheet target: the entry id (for StoreIPAProtection.endSharing)
+/// plus the file URL to share.
+private struct PackageShareTarget: Identifiable {
+    let id: UUID
+    let url: URL
+}
+
+/// A Save-to-Files target: the entry id plus the file URL to export.
+private struct PackageExportTarget: Identifiable {
+    let id: UUID
+    let url: URL
+}
+
+/// Share sheet for a Packages IPA file.
+private struct PackageActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+    let onDismiss: () -> Void
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let c = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        c.completionWithItemsHandler = { _, _, _, _ in onDismiss() }
+        return c
+    }
+    func updateUIViewController(_ c: UIActivityViewController, context: Context) {}
+}
+
+/// Save-to-Files export picker for a Packages IPA file.
+private struct PackageExportPicker: UIViewControllerRepresentable {
+    let url: URL
+    let onDismiss: () -> Void
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let p = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        p.delegate = context.coordinator
+        return p
+    }
+    func updateUIViewController(_ c: UIDocumentPickerViewController, context: Context) {}
+    func makeCoordinator() -> Coordinator { Coordinator(onDismiss: onDismiss) }
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onDismiss: () -> Void
+        init(onDismiss: @escaping () -> Void) { self.onDismiss = onDismiss }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { onDismiss() }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { onDismiss() }
+    }
+}
+
+/// One row in the Packages tab: the app icon, name, version, size and a
+/// green decrypt status. Swipe left (from the tab) reveals Install /
+/// Share / Delete; long-press opens the full action menu.
+private struct PackageEntryRow: View {
+    let entry: EncryptedIPAEntry
+    let kind: PackageSegment
+    @ObservedObject var store: EncryptedAppsStore
+    let vm: AppViewModel
+    let onInstall: () -> Void
+    let onInstallDecrypted: () -> Void
+    let onDelete: () -> Void
+    let onShareURL: (URL) -> Void
+    let onSaveURL: (URL) -> Void
+    let onShowDecrypted: () -> Void
+
+    private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
+
+    private var isDecrypted: Bool { store.decryptedIDs.contains(entry.id) }
+
+    private var sizeBytes: Int64 {
+        if kind == .decrypted { return store.decryptedSize(entry) ?? entry.sizeBytes }
+        return entry.sizeBytes
+    }
+
+    /// Decryption completion time (the decrypted file's modification time).
+    private var timeText: String? {
+        guard kind == .decrypted, let date = store.decryptedDate(entry) else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "HH:mm"
+        return f.string(from: date)
+    }
+
+    /// Status pill shown inline after the version · size line:
+    /// orange "مشفر" for an encrypted original, green "اكتمل فك التشفير"
+    /// for a decrypted output. A plain (non-encrypted) original shows
+    /// grey "غير مشفّر" text instead of a pill.
+    @ViewBuilder
+    private var statusPill: some View {
+        if kind == .decrypted {
+            Text(t("Decryption complete", "اكتمل فك التشفير", "ڕەمزکردنەوە تەواو بوو", "Vekirina şîfreyê temam bû"))
+                .font(MirsaFont.caption).fontWeight(.semibold)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(MirsaPalette.success, in: Capsule())
+        } else if entry.encryptedBinary == true {
+            Text(t("Encrypted", "مشفر", "شفرەکراوە", "Şîfrekirî"))
+                .font(MirsaFont.caption).fontWeight(.semibold)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color.orange, in: Capsule())
+        } else {
+            Text(t("Not encrypted", "غير مشفّر", "شفرە نەکراوە", "Ne şîfrekirî"))
+                .font(MirsaFont.caption)
+                .foregroundStyle(MirsaPalette.textSecondary)
+        }
+    }
+
+    /// Green "decrypted output available" line under the version · size row
+    /// (original cards that already have a decrypted output).
+    @ViewBuilder
+    private var decryptedAvailableLine: some View {
+        if kind == .original && isDecrypted {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.down.left")
+                Text(t("Decrypted output available", "يتوفر ناتج مفكوك التشفير", "ئەنجامی ڕەمزکراوە بەردەستە", "Encama vekirî berdest e"))
+            }
+            .font(MirsaFont.caption).foregroundStyle(MirsaPalette.success)
+        }
+    }
+
+    private func shareOriginal() {
+        do { onShareURL(try StoreIPAProtection.shareURL(id: entry.id)) }
+        catch { store.error = error.localizedDescription }
+    }
+
+    private func shareDecrypted() {
+        do { onShareURL(try StoreIPAProtection.shareDecryptedURL(id: entry.id)) }
+        catch { store.error = error.localizedDescription }
+    }
+
+    private func saveOriginal() {
+        do { onSaveURL(try StoreIPAProtection.shareURL(id: entry.id)) }
+        catch { store.error = error.localizedDescription }
+    }
+
+    private func saveDecrypted() {
+        do { onSaveURL(try StoreIPAProtection.shareDecryptedURL(id: entry.id)) }
+        catch { store.error = error.localizedDescription }
+    }
+
+    var body: some View {
+        HStack(spacing: MirsaSpacing.s) {
+            Group {
+                if let img = store.icon(entry) { Image(uiImage: img).resizable().scaledToFill() }
+                else {
+                    ZStack {
+                        LinearGradient(colors: [StoreLuxe.seedColor(entry.bundleID), StoreLuxe.seedColor(entry.bundleID + "~")], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        Text(String(entry.name.prefix(1)).uppercased()).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    }
+                }
+            }
+            .frame(width: 64, height: 64)
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(entry.name).font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text("\(entry.version) · \(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file))")
+                        .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
+                    statusPill
+                }
+                decryptedAvailableLine
+            }
+            Spacer(minLength: 0)
+            if let time = timeText {
+                Text(time).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary).monospacedDigit()
+            }
+        }
+        .padding(MirsaSpacing.m)
+        .storeGlass(radius: MirsaRadius.l)
+        .contextMenu {
+            if kind == .original {
+                if isDecrypted {
+                    Button { onShowDecrypted() } label: {
+                        Label(t("View decrypt result", "عرض نتيجة فك التشفير", "بینینی ئەنجامی ڕەمزکردنەوە", "Encama vekirinê bibîne"), systemImage: "checkmark.circle")
+                    }
+                }
+                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
+                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
+                }
+                .disabled(store.busy != nil)
+                Button { saveOriginal() } label: {
+                    Label(t("Save original IPA", "حفظ IPA الأصلي", "پاشەکەوتکردنی IPA ئەسڵییەکە", "IPA ya orjînal tomar bike"), systemImage: "folder")
+                }
+                Button { shareOriginal() } label: {
+                    Label(t("Share original IPA", "مشاركة IPA الأصلي", "هاوبەشکردنی IPA ئەسڵییەکە", "IPA ya orjînal parve bike"), systemImage: "square.and.arrow.up")
+                }
+                Button { Task { await store.reinspect(entry) } } label: {
+                    Label(t("Re-inspect", "الفحص مجددًا", "دووبارە پشکنین", "Dîsa kontrol bike"), systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(store.busy != nil)
+                Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
+                    Label(t("Delete original IPA", "حذف IPA الأصلي", "سڕینەوەی IPA ئەسڵییەکە", "IPA ya orjînal jê bibe"), systemImage: "trash")
+                }
+            } else {
+                Button { saveDecrypted() } label: {
+                    Label(t("Save to Files", "حفظ في الملفات", "پاشەکەوتکردن لە Files", "Di Files de tomar bike"), systemImage: "folder")
+                }
+                Button { shareDecrypted() } label: {
+                    Label(t("Share IPA", "مشاركة IPA", "هاوبەشکردنی IPA", "IPA parve bike"), systemImage: "square.and.arrow.up")
+                }
+                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
+                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
+                }
+                .disabled(store.busy != nil)
+                Button(role: .destructive) { StoreHaptics.delete(); store.deleteDecrypted(entry) } label: {
+                    Label(t("Delete output file", "حذف ملف الناتج", "سڕینەوەی فایلی ئەنجام", "Pelê encamê jê bibe"), systemImage: "trash")
+                }
+                Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
+                    Label(t("Remove processing record", "إزالة سجل المعالجة", "لابردنی تۆماری پرۆسەکردن", "Tomara pêvajoyê jê bibe"), systemImage: "clock.badge.xmark")
+                }
+            }
+        }
     }
 }

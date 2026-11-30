@@ -1248,7 +1248,11 @@ struct ForgeChatThreadView: View {
         .accessibilityIdentifier("chat-black-background")
     }
 
-    private var inputBar: some View {
+    @ViewBuilder private var inputBar: some View {
+        if classicChat { classicInputBar } else { isletInputBar }
+    }
+
+    private var classicInputBar: some View {
         VStack(alignment: .leading, spacing: 4) {
             if draftCount >= 3600 {
                 Text(draftCount > ForgeChatText.messageMax ? ForgeChatText.tooLong : ForgeChatText.counter(draftCount))
@@ -1360,6 +1364,62 @@ struct ForgeChatThreadView: View {
             } catch let e as ChatAttachmentError { actionError = e.message }
             catch { actionError = ChatVoiceText.failed }
         }
+    }
+
+    private var isletInputBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if draftCount >= 3600 {
+                Text(draftCount > ForgeChatText.messageMax ? ForgeChatText.tooLong : ForgeChatText.counter(draftCount))
+                    .font(.caption).foregroundStyle(draftCount > ForgeChatText.messageMax ? Color.red : chatMuted)
+                    .accessibilityIdentifier("chat-character-limit")
+                    .accessibilityLabel(ForgeChatText.counter(draftCount))
+                    .accessibilityValue(draftCount > ForgeChatText.messageMax ? ForgeChatText.tooLong : "")
+            }
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    if attachmentsUI {
+                        attachMenu
+                    } else {
+                        PhotosPicker(selection: $photo, matching: .images) { Image(systemName: "photo").font(.system(size: 20)).foregroundStyle(chatMuted).frame(width: 36, height: 36) }.accessibilityLabel(ForgeChatText.photo)
+                    }
+                    TextField("", text: $text, prompt: Text(ForgeChatText.placeholder).foregroundColor(chatMuted), axis: .vertical).lineLimit(1...5).accessibilityIdentifier("chat-input").focused($composerFocused).foregroundStyle(chatInk).tint(MirsaPalette.accent)
+                }.padding(.leading, 10).padding(.vertical, 8)
+                Button {
+                    started = true
+                    if let eid = editingID {
+                        let newText = text
+                        Task {
+                            let r = await store.editMessage(threadID: threadID, messageID: eid, text: newText)
+                            if r == .ok { editingID = nil; text = ""; actionError = nil } else { actionError = ForgeChatExtrasText.editFailed }
+                        }
+                        return
+                    }
+                    let quote = replyTo
+                    replyTo = nil
+                    if attachmentsUI {
+                        drafts.expireStale(threadID)
+                        guard let ids = drafts.readyIDs(threadID) else { attachNote = ChatAttachmentText.needsUpload; return }
+                        // Same draft thread UUID the uploads used; the first send still says newThread true.
+                        store.send(threadID: threadID, text: text, jpeg: nil, attachmentIDs: ids, replyTo: quote)
+                        drafts.clearAfterSend(threadID); attachNote = nil
+                        text = ""; jpeg = nil; photo = nil
+                    } else {
+                        store.send(threadID: threadID, text: text, jpeg: jpeg, replyTo: quote)
+                        text = ""; jpeg = nil; photo = nil
+                    }
+                } label: { Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).background((canSend ? MirsaPalette.accent : Color(white: 0.30)).opacity(canSend ? 1 : 0.45), in: Circle()) }
+                    .disabled(!canSend).accessibilityLabel(ForgeChatText.send).accessibilityIdentifier("chat-send")
+                    .scaleEffect(canSend ? 1 : 0.94).animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: canSend)
+                    .sensoryFeedback(.impact(weight: .light), trigger: store.outgoing.count)
+            }
+            .padding(.trailing, 7).padding(.vertical, 4)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(chatRim, lineWidth: 1))
+            .shadow(color: .black.opacity(darkChat ? 0.16 : 0.05), radius: 18, y: 5)
+        }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
+        // Do not assign an identifier to this transparent layout container.
+        // SwiftUI propagates it to the text editor and buttons, replacing their
+        // distinct identifiers and hiding those controls from accessibility queries.
     }
 
     @ViewBuilder private func userBubble(_ t: String) -> some View {

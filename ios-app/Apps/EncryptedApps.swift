@@ -2,13 +2,21 @@ import Foundation
 import UIKit
 import ImageIO
 
-// MARK: - "App Store" tab: App Store IPAs installed exactly as they are.
+// MARK: - "App Store" tab: App Store IPAs installed exactly as they are,
+// or decrypted on this iPhone when the app belongs to the signed-in account.
 //
-// Mirsa never decrypts, re-signs or edits these packages. It reads the package
-// metadata (iTunesMetadata.plist, Info.plist, SC_Info/*.sinf) to show who bought
-// the app, then hands the original file to installation_proxy on Wi-Fi or serves it
-// locally to the iOS installer on cellular. iOS
-// alone decides whether the FairPlay purchase is valid on this device.
+// Install-as-is never decrypts, re-signs or edits a package: Mirsa reads
+// the package metadata (iTunesMetadata.plist, Info.plist, SC_Info/*.sinf)
+// to show who bought the app, then hands the original file to
+// installation_proxy on Wi-Fi or serves it locally to the iOS installer on
+// cellular. iOS alone decides whether the FairPlay purchase is valid on this device.
+//
+// Decrypt is a separate, explicit action (FairPlayDecryptor): it decrypts
+// the stored copy on-device using the account's own licence, keeps the
+// encrypted original untouched, and hands the decrypted IPA to the normal
+// Apps-tab importer for signing and install (edit, tweaks, container,
+// real app, certificate). It only works for apps the signed-in Apple ID
+// bought, because fairplayd finds the licence by the binary's own path.
 
 enum EncryptedText {
     static func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String {
@@ -183,8 +191,14 @@ final class EncryptedAppsStore: ObservableObject {
     @Published var progress: Double = 0
     @Published var installingID: UUID?
     private var installAttemptID: UUID?
+    @Published var decryptingID: UUID?
     @Published var error: String?
     @Published var toast: String?
+    /// IDs of entries with a decrypted IPA persisted on disk. The card
+    /// shows "تم فك التشفير" + an Install button for these, and the
+    /// Decrypted section lists them. Rebuilt from the decrypted files
+    /// on launch, so the state survives app restarts.
+    @Published var decryptedIDs: Set<UUID> = []
 
     nonisolated static let root: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -197,6 +211,10 @@ final class EncryptedAppsStore: ObservableObject {
     }()
     nonisolated static func ipaURL(_ id: UUID) -> URL { root.appendingPathComponent("\(id.uuidString).ipa") }
     nonisolated static func iconURL(_ id: UUID) -> URL { root.appendingPathComponent("\(id.uuidString).png") }
+    /// The persisted decrypted IPA for an entry (written on a successful
+    /// decrypt, next to the encrypted file). The card's Install button
+    /// hands this file to the installer.
+    nonisolated static func decryptedURL(_ id: UUID) -> URL { root.appendingPathComponent("\(id.uuidString)-decrypted.ipa") }
     private var indexURL: URL { Self.root.appendingPathComponent("index.json") }
 
     init() {
@@ -206,6 +224,7 @@ final class EncryptedAppsStore: ObservableObject {
         if let d = try? Data(contentsOf: indexURL), let list = try? JSONDecoder().decode([EncryptedIPAEntry].self, from: d) {
             entries = list.filter { FileManager.default.fileExists(atPath: Self.ipaURL($0.id).path) }
         }
+        decryptedIDs = Set(entries.map(\.id).filter { FileManager.default.fileExists(atPath: Self.decryptedURL($0).path) })
     }
 
     private func save() {
@@ -260,6 +279,8 @@ final class EncryptedAppsStore: ObservableObject {
     func delete(_ entry: EncryptedIPAEntry) {
         try? FileManager.default.removeItem(at: Self.ipaURL(entry.id))
         try? FileManager.default.removeItem(at: Self.iconURL(entry.id))
+        try? FileManager.default.removeItem(at: Self.decryptedURL(entry.id))
+        decryptedIDs.remove(entry.id)
         entries.removeAll { $0.id == entry.id }
         save()
     }
@@ -267,6 +288,138 @@ final class EncryptedAppsStore: ObservableObject {
     func icon(_ entry: EncryptedIPAEntry) -> UIImage? {
         // Cached decode, revalidated by file date; rows call this on every render.
         MirsaIconCache.image(id: "encrypted|" + entry.id.uuidString, path: Self.iconURL(entry.id).path)
+    }
+
+    /// On-disk size of the persisted decrypted IPA, if one exists.
+    func decryptedSize(_ entry: EncryptedIPAEntry) -> Int64? {
+        let url = Self.decryptedURL(entry.id)
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .totalFileAllocatedSizeKey]) else { return nil }
+        return Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+    }
+
+    /// When the persisted decrypted IPA was written (decryption completion time).
+    func decryptedDate(_ entry: EncryptedIPAEntry) -> Date? {
+        let url = Self.decryptedURL(entry.id)
+        return (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    }
+
+    /// Delete only the decrypted output file, keeping the original entry.
+    /// The entry leaves the Decrypted section and returns to Waiting.
+    func deleteDecrypted(_ entry: EncryptedIPAEntry) {
+        try? FileManager.default.removeItem(at: Self.decryptedURL(entry.id))
+        decryptedIDs.remove(entry.id)
+    }
+
+    /// Re-read the original IPA's metadata (name, version, size, licence)
+    /// and update the entry in place, keeping its id so the decrypted
+    /// file stays linked.
+    func reinspect(_ entry: EncryptedIPAEntry) async {
+        guard busy == nil, AppsStore.shared.busy == nil else {
+            error = tr("Finish the current import first.", "خلّص الاستيراد الحالي أولاً.")
+            return
+        }
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try EncryptedIPAInspector.inspect(Self.ipaURL(entry.id))
+            }.value
+            guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+            var updated = entries[idx]
+            let fresh = result.entry
+            updated.name = fresh.name
+            updated.bundleID = fresh.bundleID
+            updated.version = fresh.version
+            updated.sizeBytes = fresh.sizeBytes
+            updated.hasSinf = fresh.hasSinf
+            updated.hasMetadata = fresh.hasMetadata
+            updated.encryptedBinary = fresh.encryptedBinary
+            updated.metadata = fresh.metadata
+            entries[idx] = updated
+            if let icon = result.icon { try? icon.write(to: Self.iconURL(entry.id), options: .atomic) }
+            save()
+            toast = EncryptedText.t("Re-inspected \(entry.name)", "أعدنا فحص \(entry.name)",
+                                    "\(entry.name) دووبارە پشکنرا", "\(entry.name) dîsa hate kontrolkirin")
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Decrypts the stored encrypted IPA on this iPhone (own-account only)
+    /// and hands the decrypted copy to the normal Apps-tab importer, which
+    /// shows the usual install sheet (edit & tweaks, container, real app,
+    /// certificate). The stored encrypted file is kept untouched.
+    func decrypt(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
+        guard busy == nil, AppsStore.shared.busy == nil else {
+            error = tr("Finish the current import first.", "خلّص الاستيراد الحالي أولاً.")
+            return
+        }
+        guard entry.encryptedBinary != false else {
+            error = EncryptedText.t("This IPA is not encrypted.", "هالـIPA مو مشفّر.",
+                                    "ئەم IPAیە شفرەکراو نییە.", "Ev IPA ne şîfrekirî ye.")
+            return
+        }
+        guard entry.hasSinf else {
+            error = EncryptedText.t("No purchase licence (sinf) in this IPA. Decryption needs the Apple ID that bought the app.",
+                                    "ما في رخصة شراء (sinf) بهالـIPA. فك التشفير بدو حساب Apple يلي اشترى التطبيق.",
+                                    "هیچ مۆڵەتی کڕین (sinf) لەم IPAیەدا نییە. ڕەمزکردنەوە پێویستی بە Apple IDی کڕیار هەیە.",
+                                    "Di vê IPA de lîsansa kirînê (sinf) tune. Vekirina şîfreyê Apple ID ya kirrîyar dixwaze.")
+            return
+        }
+        busy = EncryptedText.t("Decrypting…", "عم نفك التشفير…",
+                               "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…")
+        decryptingID = entry.id
+        defer { busy = nil; decryptingID = nil }
+        do {
+            let source = Self.ipaURL(entry.id)
+            let report = try await Task.detached(priority: .userInitiated) {
+                try FairPlayDecryptor.decryptIPA(at: source)
+            }.value
+            // The decryptor returned success — confirm the output file is
+            // really on disk before telling the user it worked.
+            guard FileManager.default.fileExists(atPath: report.outputURL.path) else {
+                throw FairPlayDecryptor.Error.ioError("Decrypted IPA missing at \(report.outputURL.path)")
+            }
+            // Decryption succeeded. Persist the decrypted IPA next to the
+            // encrypted one so the card can offer Install later, then end
+            // the FairPlay workdir. The card flips to "تم فك التشفير" +
+            // Install, and the entry moves to the Decrypted section.
+            let dest = Self.decryptedURL(entry.id)
+            try? FileManager.default.removeItem(at: dest)
+            try FileManager.default.copyItem(at: report.outputURL, to: dest)
+            FairPlayDecryptor.endWorkDir(report)
+            guard FileManager.default.fileExists(atPath: dest.path) else {
+                throw FairPlayDecryptor.Error.ioError("Decrypted IPA missing at \(dest.path)")
+            }
+            decryptedIDs.insert(entry.id)
+            toast = EncryptedText.t("Decryption complete — \(entry.name)",
+                                    "تم فك التشفير — \(entry.name)",
+                                    "ڕەمزکردنەوە تەواو بوو — \(entry.name)",
+                                    "Vekirina şîfreyê qediya — \(entry.name)")
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Install the persisted decrypted IPA: hand it to the normal
+    /// Apps-tab importer (install sheet). The card's Install button
+    /// (shown on a decrypted entry, in place of Share) calls this
+    /// directly — no alert, no race: the file is already on disk.
+    func installDecrypted(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
+        let url = Self.decryptedURL(entry.id)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            decryptedIDs.remove(entry.id)
+            error = EncryptedText.t("Decrypted file not found. Decrypt the app again.",
+                                    "ملف المفكوك مو موجود. فك تشفير التطبيق مرة تانية.",
+                                    "فایلی ڕەمزکراوەکە نەدۆزرایەوە. دووبارە ڕەمزکردنەوە بکە.",
+                                    "Pelê şîfrevekirî nehat dîtin. Sepanê dîsa şîfre veke.")
+            return
+        }
+        await AppsStore.shared.importIPA(from: url)
+        if let message = AppsStore.shared.error {
+            AppsStore.shared.error = nil
+            self.error = message
+            return
+        }
+        vm?.selectedTab = .apps
     }
 
     /// Keeps the existing Wi-Fi tunnel path; cellular serves the same IPA locally, without signing or upload.

@@ -558,7 +558,7 @@ struct StoreGalleryAccountCard: View {
 /// The New store style's pages. Discover and Search share one App Store screen (one sign-in,
 /// one search, one download at a time); Purchases opens from Account.
 enum StoreGalleryPage: String, CaseIterable, Identifiable {
-    case discover, search, downloads, purchases, account
+    case discover, search, downloads, packages, purchases, account
     var id: String { rawValue }
 
     /// The four items of the floating capsule.
@@ -569,6 +569,7 @@ enum StoreGalleryPage: String, CaseIterable, Identifiable {
         case .discover: return StoreGalleryText.discover
         case .search: return AppStoreSectionTab.search.title
         case .downloads: return AppStoreSectionTab.downloads.title
+        case .packages: return AppStoreSectionTab.packages.title
         case .purchases: return AppStoreSectionTab.purchases.title
         case .account: return AppStoreSectionTab.account.title
         }
@@ -579,6 +580,7 @@ enum StoreGalleryPage: String, CaseIterable, Identifiable {
         case .discover: return "safari"
         case .search: return "magnifyingglass"
         case .downloads: return "arrow.down.circle"
+        case .packages: return "shippingbox.fill"
         case .purchases: return "bag"
         case .account: return "person.crop.circle"
         }
@@ -591,6 +593,7 @@ enum StoreGalleryPage: String, CaseIterable, Identifiable {
         switch tab {
         case .search: self = .search
         case .downloads: self = .downloads
+        case .packages: self = .packages
         case .purchases: self = .purchases
         case .account: self = .account
         }
