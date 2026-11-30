@@ -10,31 +10,60 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     @ViewBuilder let menu: (PersonalLibraryApp) -> Menu
     /// Optional per-icon overlay (for example the signing-ring state). Parent supplies it.
     @ViewBuilder let iconOverlay: (PersonalLibraryApp) -> Overlay
+    /// Called when the user confirms deleting the selected apps. The parent owns
+    /// the confirmation dialog and reuses the single-delete path per app.
+    let onDeleteSelected: ([PersonalLibraryApp]) -> Void
     @ObservedObject var library: PersonalAppsLibrary
     @StateObject private var store = MirsaHomeLayoutStore(namespace: "personal")
     @State private var editing = false
     @State private var jiggle = false
     @State private var openFolder: String?
+    /// Multi-select mode: taps toggle selection instead of opening, and the
+    /// delete bar below deletes the selection via the parent. Never active
+    /// together with reorder (`editing`) mode.
+    @State private var selecting = false
+    @State private var selectedIDs: Set<String> = []
 
     init(apps: [PersonalLibraryApp], allAppIDs: [UUID], library: PersonalAppsLibrary,
          onOpen: @escaping (PersonalLibraryApp) -> Void,
          @ViewBuilder menu: @escaping (PersonalLibraryApp) -> Menu,
-         @ViewBuilder iconOverlay: @escaping (PersonalLibraryApp) -> Overlay) {
+         @ViewBuilder iconOverlay: @escaping (PersonalLibraryApp) -> Overlay,
+         onDeleteSelected: @escaping ([PersonalLibraryApp]) -> Void = { _ in }) {
         self.apps = apps; self.allAppIDs = allAppIDs; self.library = library
         self.onOpen = onOpen; self.menu = menu; self.iconOverlay = iconOverlay
+        self.onDeleteSelected = onDeleteSelected
     }
 
     private var visibleIDs: Set<String> { Set(apps.map { $0.id.uuidString }) }
     private func app(_ id: String) -> PersonalLibraryApp? { apps.first { $0.id.uuidString == id } }
     private func reconcile() {
         store.reconcile(visible: apps.map { $0.id.uuidString }, all: allAppIDs.map(\.uuidString))
+        // Deleted (or newly hidden) apps drop out of the selection.
+        selectedIDs = selectedIDs.intersection(visibleIDs)
     }
     private func startEditing() {
         guard !editing else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation { editing = true }
+        withAnimation { editing = true; selecting = false; selectedIDs.removeAll() }
         jiggle = false
         DispatchQueue.main.async { jiggle = true }
+    }
+    private var allVisibleSelected: Bool { !apps.isEmpty && selectedIDs.count == apps.count }
+    private var selectedApps: [PersonalLibraryApp] { apps.filter { selectedIDs.contains($0.id.uuidString) } }
+    private func toggleSelect(_ a: PersonalLibraryApp) {
+        let id = a.id.uuidString
+        withAnimation { selectedIDs.contains(id) ? selectedIDs.remove(id) : selectedIDs.insert(id) }
+    }
+    private func startSelecting() {
+        guard !selecting else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation { editing = false; jiggle = false; selecting = true }
+    }
+    private func stopSelecting() {
+        withAnimation { selecting = false; selectedIDs.removeAll() }
+    }
+    private func selectAllVisible() {
+        withAnimation { selectedIDs = allVisibleSelected ? [] : Set(apps.map { $0.id.uuidString }) }
     }
 
     var body: some View {
@@ -50,6 +79,22 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                                     .background(.white.opacity(0.2), in: Capsule())
                             }
                         }
+                    } else if selecting {
+                        HStack {
+                            Button { selectAllVisible() } label: {
+                                Text(allVisibleSelected ? tr("Deselect all", "إلغاء تحديد الكل") : tr("Select all", "تحديد الكل"))
+                                    .fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
+                                    .background(.white.opacity(0.2), in: Capsule())
+                            }
+                            Spacer()
+                            Text("\(selectedIDs.count) \(tr("selected", "محددة"))")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                            Spacer()
+                            Button { stopSelecting() } label: {
+                                Text(tr("Cancel", "إلغاء")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
+                                    .background(.white.opacity(0.2), in: Capsule())
+                            }
+                        }
                     }
                     MirsaHomeItemsGrid(store: store, items: items, editing: editing, jiggle: jiggle,
                                        onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
@@ -58,11 +103,32 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                     MirsaHomeEndZone(store: store, editing: editing)
                 }
                 .padding(16)
+                // Room for the floating delete bar so it never covers the last row.
+                .padding(.bottom, selecting && !selectedIDs.isEmpty ? 64 : 0)
             }
             if let fid = openFolder {
                 MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs,
                                    onClose: { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } },
                                    tile: { id in if let a = app(id) { tile(a) } })
+            }
+            // Bulk-delete bar: only while something is selected, gone when empty.
+            if selecting && !selectedIDs.isEmpty {
+                VStack {
+                    Spacer()
+                    Button { onDeleteSelected(selectedApps) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "trash")
+                            Text(tr("Delete", "حذف") + " (\(selectedIDs.count))").fontWeight(.semibold)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 48)
+                        .background(MirsaPalette.danger, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onAppear(perform: reconcile)
@@ -72,13 +138,21 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     }
 
     private func tile(_ a: PersonalLibraryApp) -> some View {
-        MirsaHomeTileShell(appID: a.id.uuidString, name: a.name, enabled: !editing, onTap: { onOpen(a) }) {
+        MirsaHomeTileShell(appID: a.id.uuidString, name: a.name, enabled: !editing,
+                           onTap: { selecting ? toggleSelect(a) : onOpen(a) }) {
             VStack(spacing: 8) {
                 PersonalHomeIcon(app: a, library: library)
                     .frame(width: 64, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay { MirsaHomeOperationBadge(appID: a.id.uuidString) }
                     .overlay { iconOverlay(a) }
+                    .overlay(alignment: .topTrailing) { if selecting { selectionBadge(for: a) } }
+                    .overlay {
+                        if selecting && selectedIDs.contains(a.id.uuidString) {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(MirsaPalette.accent, lineWidth: 2.5)
+                        }
+                    }
                     .shadow(color: .black.opacity(0.2), radius: 6, y: 4)
                 Text(a.name).font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -87,8 +161,11 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         }
         .rotationEffect(.degrees(editing ? (jiggle ? 1.6 : -1.6) : 0))
         .animation(editing ? .easeInOut(duration: 0.12).repeatForever(autoreverses: true) : .default, value: jiggle)
-        .modifier(MirsaEditLongPress(editing: editing) { startEditing() })
-        .modifier(MirsaHomeContextMenu(editing: editing) {
+        .modifier(MirsaEditLongPress(editing: editing || selecting) { startEditing() })
+        .modifier(MirsaHomeContextMenu(editing: editing || selecting) {
+            Button { startSelecting() } label: {
+                Label(tr("Select", "تحديد"), systemImage: "checkmark.circle")
+            }
             Button { startEditing() } label: {
                 Label(tr("Arrange apps", "ترتيب التطبيقات"), systemImage: "square.grid.3x3")
             }
@@ -96,14 +173,32 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
             menu(a)
         })
     }
+
+    /// Checkmark badge shown on every icon while selecting: accent-filled with
+    /// a check when selected, an empty ring otherwise.
+    private func selectionBadge(for a: PersonalLibraryApp) -> some View {
+        let selected = selectedIDs.contains(a.id.uuidString)
+        return ZStack {
+            Circle().fill(selected ? MirsaPalette.accent : Color.black.opacity(0.45))
+            Circle().stroke(.white.opacity(selected ? 0 : 0.8), lineWidth: 1.5)
+            if selected {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+            }
+        }
+        .frame(width: 24, height: 24)
+        .offset(x: 6, y: -6)
+        .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
+        .accessibilityHidden(true)
+    }
 }
 
 extension PersonalAppsHome where Overlay == EmptyView {
     init(apps: [PersonalLibraryApp], allAppIDs: [UUID], library: PersonalAppsLibrary,
          onOpen: @escaping (PersonalLibraryApp) -> Void,
-         @ViewBuilder menu: @escaping (PersonalLibraryApp) -> Menu) {
+         @ViewBuilder menu: @escaping (PersonalLibraryApp) -> Menu,
+         onDeleteSelected: @escaping ([PersonalLibraryApp]) -> Void = { _ in }) {
         self.init(apps: apps, allAppIDs: allAppIDs, library: library, onOpen: onOpen, menu: menu,
-                  iconOverlay: { _ in EmptyView() })
+                  iconOverlay: { _ in EmptyView() }, onDeleteSelected: onDeleteSelected)
     }
 }
 

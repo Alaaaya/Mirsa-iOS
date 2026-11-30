@@ -396,6 +396,9 @@ struct PersonalAppsHub: View {
     @State private var showSignedApps = false
     @State private var sharing: PersonalLibraryApp?
     @State private var deleting: PersonalLibraryApp?
+    /// Bulk delete: apps selected in grid mode, confirmed in one dialog that
+    /// reuses the single-delete path (`library.delete`) per app.
+    @State private var deletingMany: [PersonalLibraryApp]?
     @AppStorage("mirsa.personal.projects.sort") private var sort = "newest"
     @State private var drafts: [UUID: PersonalProjectDraft] = [:]
     /// Newest signed apps, for the mini grid on the signed-apps card.
@@ -420,6 +423,12 @@ struct PersonalAppsHub: View {
         if hiddenStore.health == .faulted {
             message = personalText("Hidden apps are unavailable right now. Nothing was hidden.", "التطبيقات المخفية مو متاحة هلأ. ما انخفى شي.")
         } else { pendingHide = app.id; showHidden = true }
+    }
+    /// Names shown in the bulk-delete confirmation (first three + ellipsis).
+    private func bulkDeleteSummary(_ apps: [PersonalLibraryApp]) -> String {
+        var text = apps.prefix(3).map(\.name).joined(separator: "، ")
+        if apps.count > 3 { text += "، …" }
+        return text
     }
     @ViewBuilder
     private func appMenu(_ app: PersonalLibraryApp) -> some View {
@@ -623,7 +632,11 @@ struct PersonalAppsHub: View {
                     }
                     if gridMode {
                         PersonalAppsHome(apps: sortedApps, allAppIDs: library.apps.map(\.id), library: library,
-                                         onOpen: { detail = $0 }, menu: { appMenu($0) }, iconOverlay: { _ in EmptyView() })
+                                         onOpen: { detail = $0 }, menu: { appMenu($0) }, iconOverlay: { _ in EmptyView() },
+                                         onDeleteSelected: { apps in
+                                             // One app goes through the exact single-delete dialog.
+                                             if apps.count == 1 { deleting = apps[0] } else { deletingMany = apps }
+                                         })
                             .frame(minHeight: 520)
                     } else {
                     ForEach(sortedApps) { app in
@@ -686,6 +699,19 @@ struct PersonalAppsHub: View {
             }
         } message: { app in
             Text(app.name)
+        }
+        .confirmationDialog(personalText("Delete the selected apps from your personal library?", "حذف التطبيقات المحددة من مكتبتك؟"),
+                            isPresented: Binding(get: { deletingMany != nil }, set: { if !$0 { deletingMany = nil } }),
+                            titleVisibility: .visible, presenting: deletingMany) { apps in
+            Button(personalText("Delete", "حذف") + " (\(apps.count))", role: .destructive) {
+                // Same single-delete path per app: index entry + IPA + manifest + icon + draft.
+                for app in apps {
+                    do { try library.delete(app) } catch { message = error.localizedDescription; break }
+                }
+                deletingMany = nil
+            }
+        } message: { apps in
+            Text(bulkDeleteSummary(apps))
         }
         .alert(personalText("Couldn't import", "ما قدرت استورد"),
                isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
