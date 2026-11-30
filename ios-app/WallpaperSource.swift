@@ -130,7 +130,9 @@ final class WallpaperSourceStore: ObservableObject {
         let needsCommunityMigration = !defaults.bool(forKey: Self.communityMigrationKey)
         if needsCommunityMigration { saved.append(CAPlaygroundSource.manifest.absoluteString) }
         var seen = Set<URL>()
-        urls = ([Self.official] + saved.compactMap(URL.init(string:))).filter {
+        // Patch #12: the official feed is opt-in, never a default. It only joins urls when
+        // the user taps its suggestion button (or when it was saved explicitly before).
+        urls = saved.compactMap(URL.init(string:)).filter {
             WallpaperSourceFeed.allowed($0) && seen.insert($0).inserted
         }
         if needsCommunityMigration {
@@ -145,6 +147,10 @@ final class WallpaperSourceStore: ObservableObject {
         error = nil
         #if DEBUG
         if WallpaperSourceFixture.active {
+            // The fixture stands in for the official feed in UI tests. The store itself
+            // no longer adds it by default; this in-memory step keeps the fixture grid
+            // reachable without persisting anything.
+            if !urls.contains(Self.official) { urls.append(Self.official) }
             feeds[Self.official] = WallpaperSourceFixture.feed
             return
         }
@@ -167,7 +173,8 @@ final class WallpaperSourceStore: ObservableObject {
         } catch { self.error = WallpaperSourceText.text(.failed) }
     }
     func remove(_ url: URL) {
-        guard url != Self.official else { return }
+        // Every source can be removed, including the official feed: after removal its
+        // suggestion button comes back (same `!store.urls.contains(...)` condition).
         urls.removeAll { $0 == url }; feeds[url] = nil; persist()
     }
     private func persist() { defaults.set(urls.map(\.absoluteString), forKey: Self.sourcesKey) }

@@ -105,6 +105,7 @@ final class WallpaperSourceUITests: XCTestCase {
             app.swipeUp(velocity: .slow)
             shot(language + "_wallpaper_source_grid_scrolled")
             XCTAssertFalse(app.buttons["wallpaper-source-add-caplayground"].exists, "Community source is already enabled by default")
+            XCTAssertFalse(app.buttons["wallpaper-source-add-mirsa"].exists, "Fixture stands in for the official feed")
 
             // This is Tools Store's real vertical ScrollView, not the horizontal
             // category bar or a screen-wide gesture that could start on the dock.
@@ -290,6 +291,12 @@ final class WallpaperSourceUITests: XCTestCase {
         app.buttons["tools-store-cat-wallpapers"].tap()
         XCTAssertTrue(app.textFields["wallpaper-source-url"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["wallpaper-source-add-caplayground"].exists)
+        // Patch #12: the official feed is opt-in — its suggestion button shows until tapped.
+        let mirsaSuggest = app.buttons["wallpaper-source-add-mirsa"]
+        XCTAssertTrue(mirsaSuggest.waitForExistence(timeout: 10))
+        mirsaSuggest.tap()
+        XCTAssertTrue(app.staticTexts["Mirsa Wallpapers"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["wallpaper-source-add-mirsa"].exists)
         XCTAssertFalse(app.buttons["tools-store-cat-tweaks"].exists, "Hide placeholder deb/dylib category, retain underlying data")
         XCTAssertFalse(app.buttons["tools-store-cat-sounds"].exists, "Sounds always hidden regardless of inventory")
         shot("ar_tools_store_categories_placeholder_hidden")

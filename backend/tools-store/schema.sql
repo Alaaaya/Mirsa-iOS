@@ -25,6 +25,8 @@ create table if not exists public.mirsa_tools_items (
   submitted_at timestamptz,
   reviewed_at timestamptz
 );
+-- Patch #12: SHA-256 of the sealed file, recorded at upload_commit so an admin can verify the reviewed bytes.
+alter table public.mirsa_tools_items add column if not exists file_sha256 text;
 create index if not exists mirsa_tools_items_top on public.mirsa_tools_items (status, category, downloads desc);
 create index if not exists mirsa_tools_items_new on public.mirsa_tools_items (status, category, created_at desc);
 create index if not exists mirsa_tools_items_rated on public.mirsa_tools_items (status, category, rating_avg desc, rating_count desc);

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import SwiftUI
 
 // MARK: - Tools Store: models, backend client and local bookmarks
@@ -84,6 +85,12 @@ struct ToolsStoreItem: Codable, Identifiable, Hashable, Sendable {
     var status: String?
     var reviewNote: String?
     var createdAt: String?
+    /// SHA-256 of the sealed file, recorded at upload_commit (patch #12). Nil for older uploads.
+    var fileSHA256: String?
+    /// Short-lived signed URL for the file, admin review only.
+    var reviewURL: String?
+    /// Device that uploaded the item, admin review only.
+    var uploaderDevice: String?
 
     enum CodingKeys: String, CodingKey {
         case id, category, title, description, version, downloads, status
@@ -99,6 +106,9 @@ struct ToolsStoreItem: Codable, Identifiable, Hashable, Sendable {
         case myRating = "my_rating"
         case reviewNote = "review_note"
         case createdAt = "created_at"
+        case fileSHA256 = "file_sha256"
+        case reviewURL = "review_url"
+        case uploaderDevice = "uploader_device"
     }
 
     init(from decoder: Decoder) throws {
@@ -122,6 +132,9 @@ struct ToolsStoreItem: Codable, Identifiable, Hashable, Sendable {
         status = try? c.decodeIfPresent(String.self, forKey: .status)
         reviewNote = try? c.decodeIfPresent(String.self, forKey: .reviewNote)
         createdAt = try? c.decodeIfPresent(String.self, forKey: .createdAt)
+        fileSHA256 = try? c.decodeIfPresent(String.self, forKey: .fileSHA256)
+        reviewURL = try? c.decodeIfPresent(String.self, forKey: .reviewURL)
+        uploaderDevice = try? c.decodeIfPresent(String.self, forKey: .uploaderDevice)
     }
 
     /// Gallery media: the previews array, or the legacy single image/video fields.
@@ -148,6 +161,19 @@ struct ToolsStoreItem: Codable, Identifiable, Hashable, Sendable {
     var targetTitle: String? {
         guard let t = targetApp?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
         return ToolsStoreTargetApp(rawValue: t.lowercased()).map(\.title) ?? t
+    }
+
+    /// Source link embedded in the description (the upload script cites github.com/owner/repo
+    /// there; the items table has no source column). Nil when the description cites none.
+    var sourceURL: URL? {
+        guard let d = description else { return nil }
+        for word in d.split(whereSeparator: \.isWhitespace) {
+            let token = word.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:()[]<>\"'"))
+            guard token.contains("github.com/") else { continue }
+            let raw = token.hasPrefix("http") ? token : "https://" + token
+            if let u = URL(string: raw), u.scheme?.lowercased() == "https", u.host == "github.com" { return u }
+        }
+        return nil
     }
 }
 
@@ -192,6 +218,7 @@ enum ToolsStoreError: LocalizedError, Equatable {
     case notConfigured
     case unavailable
     case rateLimited
+    case forbidden
     case rejected(String)
     case server(Int)
     case badFile
@@ -202,6 +229,7 @@ enum ToolsStoreError: LocalizedError, Equatable {
         case .notConfigured: return ToolsStoreText.notConfigured
         case .unavailable: return ToolsStoreText.unavailable
         case .rateLimited: return ToolsStoreText.rateLimited
+        case .forbidden: return ToolsStoreText.adminForbidden
         case .rejected(let m): return m
         case .server(let code): return ToolsStoreText.serverError + " (\(code))"
         case .badFile: return ToolsStoreText.badFile
@@ -257,6 +285,7 @@ enum ToolsStoreClient {
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let error = object?["error"] as? String ?? ""
         switch (code, error) {
+        case (403, _): return .forbidden
         case (404, "not_found"): return .rejected(ToolsStoreText.notFound)
         case (404, _), (502, _), (503, _): return .unavailable
         case (429, _): return .rateLimited
@@ -395,7 +424,9 @@ enum ToolsStoreClient {
 
     /// upload_begin (server creates the row as `uploading` and returns a signed upload URL) → PUT the bytes
     /// → upload_commit (server verifies the object and moves the row to `pending_review`).
-    static func upload(_ draft: UploadDraft, progress: @escaping @Sendable (Double) -> Void) async throws {
+    /// Returns the commit status: `approved` when the server self-published an admin upload,
+    /// otherwise `pending_review`. The server decides; the app never calls itself admin.
+    static func upload(_ draft: UploadDraft, progress: @escaping @Sendable (Double) -> Void) async throws -> String {
         let ext = draft.file.pathExtension.lowercased()
         guard draft.category.allowedExtensions.contains(ext) else { throw ToolsStoreError.badFile }
         let size = Int64((try? draft.file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -432,8 +463,90 @@ enum ToolsStoreClient {
             progress(0.7 + 0.2 * Double(i + 1) / Double(max(draft.previews.count, 1)))
         }
         progress(0.9)
-        _ = try await call(["action": "upload_commit", "id": begin.id])
+        struct Commit: Decodable { let status: String? }
+        let commit = try JSONDecoder().decode(Commit.self, from: try await call(["action": "upload_commit", "id": begin.id]))
         progress(1)
+        return commit.status ?? "pending_review"
+    }
+
+    // MARK: - Admin review (patch #12)
+
+    /// Admin calls use the x-admin-token header only; the backend checks it before any user JWT,
+    /// so no anonymous session is needed (or fetched) here.
+    static func adminCall(_ body: [String: Any], adminToken: String, timeout: TimeInterval = 30) async throws -> Data {
+        guard let endpoint = ToolsStoreConfig.endpoint else { throw ToolsStoreError.notConfigured }
+        let payload = try JSONSerialization.data(withJSONObject: body)
+        var req = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(adminToken, forHTTPHeaderField: "x-admin-token")
+        req.setValue(MirsaDeviceIdentity.deviceID(), forHTTPHeaderField: "x-mirsa-device")
+        let s = session(timeout: timeout)
+        defer { s.finishTasksAndInvalidate() }
+        let (data, response) = try await s.data(for: req)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if (200..<300).contains(code) { return data }
+        throw failure(code, data)
+    }
+
+    /// Pending-review and held items with previews, SHA and uploader device. A 403 means the
+    /// stored token is not an admin token and the admin section must stay hidden.
+    static func adminPending(adminToken: String) async throws -> [ToolsStoreItem] {
+        try decodeItems(try await adminCall(["action": "admin_pending"], adminToken: adminToken))
+    }
+
+    /// One review decision. Approval sends file_reviewed and previews_reviewed together;
+    /// the backend rejects an approval that lacks either (409).
+    static func adminReview(id: String, decision: String, note: String,
+                            fileReviewed: Bool, previewsReviewed: Bool, adminToken: String) async throws {
+        let body: [String: Any] = ["action": "admin_review", "id": id, "decision": decision,
+                                   "note": note, "file_reviewed": fileReviewed, "previews_reviewed": previewsReviewed]
+        _ = try await adminCall(body, adminToken: adminToken)
+    }
+}
+
+// MARK: - Admin token (Keychain only)
+
+/// Admin review token for the Tools Store. Entered once by the owner in the store settings
+/// and stored in the device Keychain only. Never hardcoded, never in UserDefaults, never logged,
+/// never read back into any UI field.
+enum ToolsStoreAdminToken {
+    private static let service = "mirsa.toolsStore.adminToken"
+    private static let account = "admin"
+
+    private static func query() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    static func load() -> String? {
+        var q = query()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: AnyObject?
+        let status = SecItemCopyMatching(q as CFDictionary, &value)
+        guard status == errSecSuccess, let data = value as? Data,
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else { return nil }
+        return token
+    }
+
+    /// Saves (or rotates) the token. Returns false when the Keychain refuses the write.
+    static func save(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let data = Data(trimmed.utf8)
+        let q = query()
+        if SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess { return true }
+        var add = q
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func delete() {
+        SecItemDelete(query() as CFDictionary)
     }
 }
 
@@ -545,6 +658,58 @@ final class ToolsStoreModel: ObservableObject {
     }
 }
 
+// MARK: - Admin review state (patch #12)
+
+/// The admin section only exists while a stored token proves admin: admin_pending answers
+/// 403 otherwise and the UI hides the button, the counter and the list entirely.
+@MainActor
+final class ToolsStoreAdminModel: ObservableObject {
+    static let shared = ToolsStoreAdminModel()
+    enum Phase: Equatable { case idle, loading, loaded, failed(String) }
+    @Published private(set) var isAdmin = false
+    @Published private(set) var items: [ToolsStoreItem] = []
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var busyID: String?
+    @Published var notice: String?
+
+    var hasToken: Bool { ToolsStoreAdminToken.load() != nil }
+
+    /// No stored token means no network call and no admin section at all.
+    func refresh() async {
+        guard let token = ToolsStoreAdminToken.load() else { isAdmin = false; items = []; phase = .idle; return }
+        phase = .loading
+        do {
+            items = try await ToolsStoreClient.adminPending(adminToken: token)
+            isAdmin = true
+            phase = .loaded
+        } catch {
+            isAdmin = false
+            items = []
+            // A 403 is not an error to show: it just means this device is not an admin.
+            phase = (error as? ToolsStoreError) == .forbidden ? .idle : .failed(error.localizedDescription)
+        }
+    }
+
+    /// Sends one review decision and drops the item from the queue on success.
+    func review(_ item: ToolsStoreItem, decision: String, note: String,
+                fileReviewed: Bool, previewsReviewed: Bool) async -> Bool {
+        guard let token = ToolsStoreAdminToken.load(), busyID == nil else { return false }
+        busyID = item.id
+        defer { busyID = nil }
+        do {
+            try await ToolsStoreClient.adminReview(id: item.id, decision: decision, note: note,
+                                                   fileReviewed: fileReviewed, previewsReviewed: previewsReviewed,
+                                                   adminToken: token)
+            items.removeAll { $0.id == item.id }
+            notice = decision == "approve" ? ToolsStoreText.adminApproved : ToolsStoreText.adminRejected
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
+    }
+}
+
 // MARK: - Text (en, ar, de, ckb, kmr)
 
 enum ToolsStoreText {
@@ -614,6 +779,8 @@ enum ToolsStoreText {
     static var allowedTypes: String { t("Allowed types", "الأنواع المسموحة", "Erlaubte Typen", "جۆرە ڕێگەپێدراوەکان", "Cureyên destûrdayî") }
     static var confirmRights: String { t("I made this or have the right to share it, and it contains nothing harmful.", "أنا عملته أو عندي حق مشاركته، وما فيه شي مؤذي.", "Ich habe es erstellt oder darf es teilen, und es enthält nichts Schädliches.", "خۆم دروستم کردووە یان مافی هاوبەشکردنیم هەیە، و هیچ شتێکی زیانبەخشی تێدا نییە.", "Min ew çêkiriye an mafê parvekirinê heye, û tiştekî zirardar tê de tune.") }
     static var submit: String { t("Submit for review", "إرسال للمراجعة", "Zur Prüfung senden", "ناردن بۆ پشکنین", "Ji bo kontrolê bişîne") }
+    static var publish: String { t("Publish", "نشر", "Veröffentlichen", "بڵاوکردنەوە", "Weşandin") }
+    static var published: String { t("Published. It is now available in the store.", "تم النشر. صار متاح بالمتجر.", "Veröffentlicht. Es ist jetzt im Store verfügbar.", "بڵاوکرایەوە. ئێستا لە فرۆشگا بەردەستە.", "Hate weşandin. Niha di firoşgehê de berdest e.") }
     static var submitted: String { t("Uploaded. It is now pending review and will appear in the store once approved.", "انرفع. هلق بانتظار المراجعة ورح يظهر بالمتجر بعد الموافقة.", "Hochgeladen. Es wartet jetzt auf Prüfung und erscheint nach der Freigabe im Store.", "بارکرا. ئێستا چاوەڕێی پشکنینە و دوای پەسەندکردن لە فرۆشگا دەردەکەوێت.", "Hate barkirin. Niha li benda kontrolê ye û piştî pejirandinê di firoşgehê de xuya dibe.") }
     static var uploading: String { t("Uploading…", "عم يرفع…", "Wird hochgeladen…", "بار دەکرێت…", "Tê barkirin…") }
     static var myUploads: String { t("My uploads", "ملفاتي المرفوعة", "Meine Uploads", "بارکراوەکانم", "Barkirinên min") }
@@ -622,6 +789,33 @@ enum ToolsStoreText {
     static var statusHeld: String { t("Held for safety review", "موقوف للمراجعة الأمنية", "Zur Sicherheitsprüfung zurückgehalten", "بۆ پشکنینی ئاسایش ڕاگیراوە", "Ji bo kontrola ewlehiyê hatiye ragirtin") }
     static var statusRejected: String { t("Rejected", "مرفوض", "Abgelehnt", "ڕەتکرایەوە", "Hate redkirin") }
     static var statusUploading: String { t("Upload incomplete", "الرفع ما كمل", "Upload unvollständig", "بارکردن تەواو نەبوو", "Barkirin neqediya") }
+    // Admin review (patch #12): only visible while a stored token proves admin.
+    static var adminPending: String { t("Pending review", "قيد المراجعة", "In Prüfung", "چاوەڕێی پشکنین", "Li benda kontrolê") }
+    static var adminSettings: String { t("Store settings", "إعدادات المتجر", "Store-Einstellungen", "ڕێکخستنەکانی فرۆشگا", "Mîhengên firoşgehê") }
+    static var adminToken: String { t("Admin token", "رمز الأدمن", "Admin-Token", "تۆکێنی ئەدمین", "Tokena admin") }
+    static var adminTokenHint: String { t("Enter the review token once. It is stored only in this device's Keychain.",
+                                           "أدخل رمز المراجعة مرة واحدة. يُحفظ في Keychain الجهاز فقط.",
+                                           "Gib das Prüf-Token einmal ein. Es wird nur im Schlüsselbund dieses Geräts gespeichert.",
+                                           "تۆکێنی پشکنین جارێک بنووسە. تەنها لە Keychainـی ئەم ئامێرەدا پاشەکەوت دەکرێت.",
+                                           "Tokena kontrolê carekê binivîse. Tenê di Keychaina vê cîhazê de tê tomarkirin.") }
+    static var adminTokenSaved: String { t("Token saved.", "انحفظ الرمز.", "Token gespeichert.", "تۆکێنەکە پاشەکەوت کرا.", "Token hate tomarkirin.") }
+    static var adminTokenCleared: String { t("Token removed.", "انحذف الرمز.", "Token entfernt.", "تۆکێنەکە سڕایەوە.", "Token hate jêbirin.") }
+    static var adminTokenInvalid: String { t("Could not save the token. Try again.", "ما قدرنا نحفظ الرمز. جرّب كمان مرة.", "Token konnte nicht gespeichert werden. Erneut versuchen.", "نەتوانرا تۆکێنەکە پاشەکەوت بکرێت. دووبارە هەوڵ بدەرەوە.", "Token nehat tomarkirin. Dîsa biceribîne.") }
+    static var adminRemoveToken: String { t("Remove token", "احذف الرمز", "Token entfernen", "تۆکێنەکە بسڕەوە", "Tokenê jê bibe") }
+    static var adminForbidden: String { t("This device is not an admin.", "هالجهاز مو أدمن.", "Dieses Gerät ist kein Admin.", "ئەم ئامێرە ئەدمین نییە.", "Ev cîhaz ne admin e.") }
+    static var adminApprove: String { t("Approve", "قبول", "Freigeben", "پەسەندکردن", "Pejirandin") }
+    static var adminReject: String { t("Reject", "رفض", "Ablehnen", "ڕەتکردنەوە", "Redkirin") }
+    static var adminNote: String { t("Review note", "ملاحظة المراجعة", "Prüfnotiz", "تێبینی پشکنین", "Nîşeya kontrolê") }
+    static var adminFileReviewed: String { t("I reviewed the file", "راجعت الملف", "Ich habe die Datei geprüft", "فایلەکەم پشکنی", "Min pel kontrol kir") }
+    static var adminPreviewsReviewed: String { t("I reviewed the previews", "راجعت الصور", "Ich habe die Vorschauen geprüft", "پێشبینینەکانم پشکنی", "Min pêşdîtinan kontrol kir") }
+    static var adminApproved: String { t("Approved.", "تم القبول.", "Freigegeben.", "پەسەندکرا.", "Hate pejirandin.") }
+    static var adminRejected: String { t("Rejected.", "تم الرفض.", "Abgelehnt.", "ڕەتکرایەوە.", "Hate redkirin.") }
+    static var adminKatNote: String { t("Kat's note", "ملاحظة كات", "Kats Notiz", "تێبینی Kat", "Nîşeya Kat") }
+    static var adminUploaderDevice: String { t("Uploader device", "جهاز الرافع", "Gerät des Hochladers", "ئامێری بارکەر", "Cîhaza barkirî") }
+    static var adminSource: String { t("Source", "المصدر", "Quelle", "سەرچاوە", "Çavkanî") }
+    static var adminCopySHA: String { t("Copy SHA", "انسخ البصمة", "SHA kopieren", "SHA کۆپی بکە", "SHA-yê kopî bike") }
+    static var adminEmpty: String { t("Nothing pending review.", "ما في شي بانتظار المراجعة.", "Nichts in Prüfung.", "هیچ چاوەڕێی پشکنین نییە.", "Tiştek li benda kontrolê tune.") }
+    static var adminReviewNoteRequired: String { t("Approval needs a note of at least 3 characters.", "القبول بدو ملاحظة 3 أحرف على الأقل.", "Für die Freigabe ist eine Notiz mit mindestens 3 Zeichen nötig.", "پەسەندکردن پێویستی بە تێبینییەک بە لانیکەم ٣ پیت هەیە.", "Ji bo pejirandinê nîşeyek bi kêmî ve 3 tîpan pêwîst e.") }
     static var cancel: String { t("Cancel", "إلغاء", "Abbrechen", "هەڵوەشاندنەوە", "Betal") }
     static var close: String { SourcesText.close }
     static var video: String { t("Video", "فيديو", "Video", "ڤیدیۆ", "Vîdyo") }

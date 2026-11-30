@@ -25,10 +25,11 @@ function reset(fn: typeof route) {
     return Promise.resolve(route(url, init));
   }) as typeof fetch;
 }
-async function request(body: unknown, admin = false, auth = true) {
+async function request(body: unknown, admin = false, auth = true, adminToken?: string) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (auth) headers.authorization = "Bearer test.jwt.signature";
-  if (admin) headers["x-admin-token"] = "test-admin-token-at-least-24-chars";
+  if (adminToken !== undefined) headers["x-admin-token"] = adminToken;
+  else if (admin) headers["x-admin-token"] = "test-admin-token-at-least-24-chars";
   const r = await handler!(new Request("https://edge.invalid", { method: "POST", headers, body: JSON.stringify(body) }));
   return { status: r.status, body: await r.json() };
 }
@@ -99,12 +100,103 @@ Deno.test("real handler security regressions with mocked Supabase", async () => 
       assert.equal(result.body.status, suspicious ? "held" : "pending_review");
     }
 
+    // Patch #12: admin self-publish — a valid admin token approves at upload_commit;
+    // a missing or wrong token keeps the normal pending_review path.
+    for (const adminToken of [undefined, "wrong-token", "test-admin-token-at-least-24-chars"]) {
+      const isAdmin = adminToken === "test-admin-token-at-least-24-chars";
+      let sealed = "";
+      const patches: { patch: any; status: string | null }[] = [];
+      reset((url, init) => {
+        if (url.pathname === "/rest/v1/mirsa_tools_items" && init.method !== "PATCH") return response(row);
+        if (url.pathname.endsWith("/copy")) {
+          sealed = JSON.parse(String(init.body)).destinationKey;
+          return response({ Key: sealed });
+        }
+        if (url.pathname.endsWith("/list/mirsa-tools")) return response([{ name: row.file_name, metadata: { size: 4 } }]);
+        if (url.pathname.includes("/object/sign/")) return response({ signedURL: "/object/sign/mirsa-tools/" + sealed + "?token=test" });
+        if (url.pathname === "/rest/v1/mirsa_tools_items" && init.method === "PATCH") {
+          const patch = JSON.parse(String(init.body));
+          patches.push({ patch, status: url.searchParams.get("status") });
+          return response([{ id }]);
+        }
+        if (url.pathname === "/storage/v1/object/mirsa-tools" && init.method === "DELETE") return response([]);
+        throw new Error("unexpected " + url.pathname);
+      });
+      const baseRoute = route;
+      route = (url, init) => {
+        if (url.pathname.includes("/object/sign/") && (!init.method || init.method === "GET")) {
+          return new Response(new Uint8Array([0xcf, 0xfa, 0xed, 0xfe]));
+        }
+        return baseRoute(url, init);
+      };
+      const result = await request({ action: "upload_commit", id }, false, true, adminToken);
+      assert.equal(result.status, 200, JSON.stringify(result));
+      assert.equal(result.body.status, isAdmin ? "approved" : "pending_review");
+      assert.equal(patches.length, isAdmin ? 2 : 1, "admin publishes in a second update, others in one");
+      assert.equal(patches[0].patch.status, "pending_review");
+      assert.equal(patches[0].patch.storage_path, sealed);
+      assert.equal(patches[0].status, "eq.uploading");
+      if (isAdmin) {
+        assert.equal(patches[1].patch.status, "approved");
+        assert.equal(patches[1].status, "eq.pending_review", "guard only allows approved from pending_review");
+        assert.ok(patches[1].patch.reviewed_at);
+        assert.equal(patches[1].patch.review_note, "admin self-publish");
+      }
+    }
+
     reset(() => response({ ...row, storage_path: "review/test/a", status: "held" }));
     assert.equal((await request({ action: "admin_review", id, decision: "approve", file_reviewed: true, note: "reviewed" }, true)).status, 409);
     assert.ok(!calls.some(c => c.init.method === "PATCH"));
     reset(() => response({ ...row, storage_path: "review/test/a", status: "pending_review" }));
     assert.equal((await request({ action: "admin_review", id, decision: "approve" }, true)).status, 409);
     assert.ok(!calls.some(c => c.init.method === "PATCH"));
+
+    // Patch #12: approval needs previews_reviewed too, in the same request as file_reviewed.
+    reset((url, init) => {
+      if (url.pathname === "/rest/v1/mirsa_tools_items" && init.method === "PATCH") {
+        const patch = JSON.parse(String(init.body));
+        assert.equal(patch.status, "approved");
+        return response([{ id }]);
+      }
+      return response({ ...row, storage_path: "review/test/a", status: "pending_review" });
+    });
+    assert.equal((await request({ action: "admin_review", id, decision: "approve", file_reviewed: true, note: "reviewed" }, true)).status, 409);
+    assert.ok(!calls.some(c => c.init.method === "PATCH"));
+    const approved = await request({ action: "admin_review", id, decision: "approve", file_reviewed: true, previews_reviewed: true, note: "reviewed" }, true);
+    assert.equal(approved.status, 200, JSON.stringify(approved));
+    assert.equal(approved.body.status, "approved");
+    assert.ok(calls.some(c => c.init.method === "PATCH"));
+
+    // Patch #12: admin_pending returns file_sha256 and signed preview URLs per item.
+    const pendingRow = {
+      ...row, category: "tweaks", title: "T", description: "See github.com/o/r", target_app: null,
+      version: "1", author_name: null, file_name: "a.dylib", file_ext: "dylib", file_size: 4,
+      file_sha256: "b".repeat(64), storage_path: "review/test/a", status: "pending_review",
+      review_note: null, submitted_at: "2026-01-01T00:00:00Z", uploader_device: "dev-1",
+    };
+    reset((url, init) => {
+      if (url.pathname === "/rest/v1/mirsa_tools_items") return response([pendingRow]);
+      if (url.pathname === "/rest/v1/mirsa_tools_previews") return response([{
+        id: "p1", item_id: id, kind: "image", content_type: "image/jpeg", file_name: "preview-1.jpg",
+        file_size: 10, storage_path: "review-previews/x/p1/preview-1.jpg", status: "uploaded",
+        source: "uploader", width: 100, height: 100,
+      }]);
+      if (url.pathname === "/storage/v1/object/sign/mirsa-tools") {
+        const body = JSON.parse(String(init.body ?? "{}"));
+        const paths = Array.isArray(body.paths) ? body.paths : [];
+        // storage-js builds the usable URL as storageUrl + signedURL, like the real server does.
+        return response(paths.map((p: string) => ({ path: p, signedURL: "/object/sign/mirsa-tools/" + p + "?token=test" })));
+      }
+      throw new Error("unexpected " + url.pathname);
+    });
+    const pending = await request({ action: "admin_pending" }, true);
+    assert.equal(pending.status, 200, JSON.stringify(pending));
+    assert.equal(pending.body.items.length, 1);
+    assert.equal(pending.body.items[0].file_sha256, "b".repeat(64));
+    assert.equal(pending.body.items[0].review_url, "https://test.invalid/storage/v1/object/sign/mirsa-tools/review/test/a?token=test");
+    assert.equal(pending.body.items[0].previews.length, 1);
+    assert.equal(pending.body.items[0].previews[0].url, "https://test.invalid/storage/v1/object/sign/mirsa-tools/review-previews/x/p1/preview-1.jpg?token=test");
+    assert.equal(pending.body.items[0].previews[0].kind, "image");
 
     reset((url) => {
       assert.equal(url.pathname, "/rest/v1/mirsa_tools_alerts");

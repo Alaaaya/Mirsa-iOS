@@ -130,7 +130,7 @@ async function uploadBegin(req: Request, body: any, uid: string) {
   return json({ id, upload_url: data.signedUrl });
 }
 
-async function uploadCommit(body: any, uid: string) {
+async function uploadCommit(req: Request, body: any, uid: string) {
   if (!UUID_RE.test(String(body.id))) return json({ error: "bad_request" }, 400);
   const { data: row, error: re } = await db.from("mirsa_tools_items").select("id,storage_path,file_size,file_ext,file_name,status")
     .eq("id", body.id).eq("uploader", uid).maybeSingle();
@@ -163,29 +163,66 @@ async function uploadCommit(body: any, uid: string) {
   }
   // Held state and owner alert outbox are committed atomically by the SQL trigger.
   const status = flag ? "held" : "pending_review";
-  const { data: updated, error } = await db.from("mirsa_tools_items").update({
+  // Optional SHA-256 of the sealed bytes, sent by the uploader (mirsa-store-add). A malformed
+  // value is dropped, never stored: the column only ever holds a real 64-hex digest.
+  const sha = typeof body.file_sha256 === "string" && /^[0-9a-f]{64}$/i.test(body.file_sha256)
+    ? body.file_sha256.toLowerCase() : null;
+  const update: Record<string, unknown> = {
     status, storage_path: sealed, submitted_at: new Date().toISOString(),
     review_note: flag ? "Held for suspicious file: " + flag : null,
-  }).eq("id", row.id).eq("uploader", uid).eq("status", "uploading").select("id");
+  };
+  if (sha) update.file_sha256 = sha;
+  const { data: updated, error } = await db.from("mirsa_tools_items").update(update).eq("id", row.id).eq("uploader", uid).eq("status", "uploading").select("id");
   if (error || !updated?.length) {
     await db.storage.from(BUCKET).remove([sealed]);
     return json({ error: error ? "server_error" : "state_changed" }, error ? 500 : 409);
   }
   await db.storage.from(BUCKET).remove([row.storage_path]);
+  // Patch #12: admin self-publish. The SQL guard only allows `approved` from
+  // `pending_review`, so this is a second, separate update — never a shortcut
+  // around the trigger (sealed review/ path, reviewed_at and a >=3-char note are
+  // all set here). Suspicious files (flag) stay held for review instead.
+  if (!flag && isAdmin(req)) {
+    const { data: published, error: pubError } = await db.from("mirsa_tools_items").update({
+      status: "approved", reviewed_at: new Date().toISOString(), review_note: "admin self-publish",
+    }).eq("id", row.id).eq("uploader", uid).eq("status", "pending_review").select("id");
+    if (!pubError && published?.length) return json({ status: "approved" });
+    // If the second step fails, the item is already safely pending_review.
+  }
   return json({ status });
 }
 
 async function adminPending() {
   const { data, error } = await db.from("mirsa_tools_items")
-    .select("id,category,title,description,target_app,version,author_name,file_name,file_ext,file_size,storage_path,status,review_note,submitted_at,uploader_device")
+    .select("id,category,title,description,target_app,version,author_name,file_name,file_ext,file_size,file_sha256,storage_path,status,review_note,submitted_at,uploader_device")
     .in("status", ["pending_review", "held"]).order("submitted_at", { ascending: true }).limit(100);
   if (error) return json({ error: "server_error" }, 500);
   const rows = data ?? [];
-  const { data: signed } = rows.length
-    ? await db.storage.from(BUCKET).createSignedUrls(rows.map((r) => r.storage_path), SIGNED_TTL)
+  const ids = rows.map((r) => r.id);
+  const { data: prevRows, error: prevError } = ids.length
+    ? await db.from("mirsa_tools_previews").select("id,item_id,kind,content_type,file_name,file_size,storage_path,width,height,source")
+      .in("item_id", ids).eq("status", "uploaded").order("created_at", { ascending: true })
+    : { data: [] as any[], error: null };
+  if (prevError) return json({ error: "server_error" }, 500);
+  const previews = prevRows ?? [];
+  // One signing round for the files and every preview, so the admin sees the same bytes
+  // the reviewer (Kat) saw: review_url for the file, url per preview.
+  const paths = [...rows.map((r) => r.storage_path), ...previews.map((p) => p.storage_path)];
+  const { data: signed } = paths.length
+    ? await db.storage.from(BUCKET).createSignedUrls(paths, SIGNED_TTL)
     : { data: [] as any[] };
   const urls = new Map((signed ?? []).map((s: any) => [s.path, s.signedUrl]));
-  return json({ items: rows.map(({ storage_path, ...r }) => ({ ...r, review_url: urls.get(storage_path) ?? null })) });
+  const byItem = new Map<string, any[]>();
+  for (const p of previews) {
+    const { storage_path, ...rest } = p;
+    const list = byItem.get(p.item_id) ?? [];
+    list.push({ ...rest, url: urls.get(storage_path) ?? null });
+    byItem.set(p.item_id, list);
+  }
+  return json({ items: rows.map(({ storage_path, ...r }) => ({
+    ...r, file_sha256: r.file_sha256 ?? null, review_url: urls.get(storage_path) ?? null,
+    previews: byItem.get(r.id) ?? [],
+  })) });
 }
 
 async function adminReview(body: any) {
@@ -198,8 +235,10 @@ async function adminReview(body: any) {
   if (hold && cleanText(body.note, 300).length < 3) return json({ error: "hold_reason_required" }, 400);
   // Acknowledgement is required for every file, including every dylib. Header checks
   // are not a review. Suspicious files cannot be approved through this endpoint.
-  if (approve && (row.status === "held" || body.file_reviewed !== true || cleanText(body.note, 300).length < 3 ||
-      !row.storage_path.startsWith("review/"))) return json({ error: "review_required" }, 409);
+  // Approval also requires the previews to have been reviewed: file_reviewed and
+  // previews_reviewed must both be sent as true in the same request.
+  if (approve && (row.status === "held" || body.file_reviewed !== true || body.previews_reviewed !== true ||
+      cleanText(body.note, 300).length < 3 || !row.storage_path.startsWith("review/"))) return json({ error: "review_required" }, 409);
   const patch: Record<string, unknown> = {
     status: approve ? "approved" : hold ? "held" : "rejected", reviewed_at: new Date().toISOString(), review_note: cleanText(body.note, 300) || null,
   };
@@ -244,7 +283,7 @@ Deno.serve(async (req) => {
       case "rate": return await rate(body, u.id);
       case "download": return await download(body, u.id);
       case "upload_begin": return await uploadBegin(req, body, u.id);
-      case "upload_commit": return await uploadCommit(body, u.id);
+      case "upload_commit": return await uploadCommit(req, body, u.id);
       default: return json({ error: "bad_request" }, 400);
     }
   } catch (e) {

@@ -81,12 +81,13 @@ final class CAPlaygroundSourceTests: XCTestCase {
             XCTAssertThrowsError(try CAPlaygroundSource.asset(path, prefix: "wallpapers/", extension: "tendies"))
         }
     }
-    @MainActor func testEnabledByDefault() {
+    @MainActor func testCommunityEnabledByDefaultOfficialIsOptIn() {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = WallpaperSourceStore(defaults: defaults)
-        XCTAssertEqual(store.urls, [WallpaperSourceStore.official, CAPlaygroundSource.manifest])
+        XCTAssertEqual(store.urls, [CAPlaygroundSource.manifest])
+        XCTAssertFalse(store.urls.contains(WallpaperSourceStore.official))
     }
     func testMalformedAndOversized() {
         XCTAssertThrowsError(try CAPlaygroundSource.decode(Data("{}".utf8)))

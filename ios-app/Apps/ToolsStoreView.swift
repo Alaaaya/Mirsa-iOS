@@ -191,8 +191,11 @@ struct ToolsStoreView: View {
     @StateObject private var model = ToolsStoreModel()
     @StateObject private var actions = ToolsStoreActions()
     @ObservedObject private var saved = ToolsStoreSaved.shared
+    @ObservedObject private var admin = ToolsStoreAdminModel.shared
     @State private var showSaved = false
     @State private var showUpload = false
+    @State private var showAdmin = false
+    @State private var showAdminSettings = false
     @State private var selected: ToolsStoreItem?
     @State private var loadedOnce = false
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
@@ -208,6 +211,25 @@ struct ToolsStoreView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header(t)
                 reviewBanner(t)
+                // Patch #12: admin-only. A 403 from admin_pending hides this whole row:
+                // no button, no counter, nothing at all for regular users.
+                if admin.isAdmin {
+                    Button { showAdmin = true } label: {
+                        HStack {
+                            Label(ToolsStoreText.adminPending, systemImage: "tray.full")
+                                .font(.system(size: 15, weight: .bold)).foregroundStyle(t.text)
+                            Spacer(minLength: 0)
+                            Text("\(admin.items.count)")
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 9).padding(.vertical, 4)
+                                .background(Capsule().fill(t.accentGradient))
+                        }
+                        .padding(12)
+                        .sourcesGlass(t, radius: 18)
+                    }
+                    .buttonStyle(.mirsaPress)
+                    .accessibilityIdentifier("tools-store-admin-pending")
+                }
                 SourcesSearchField(placeholder: ToolsStoreText.search, theme: t, text: $model.query, identifier: "tools-store-search")
                     .onSubmit { model.reload() }
                 categoryBar(t)
@@ -264,11 +286,17 @@ struct ToolsStoreView: View {
         .sheet(isPresented: $showUpload) {
             ToolsStoreUploadSheet(initialCategory: model.category)
         }
+        .sheet(isPresented: $showAdmin) {
+            ToolsStoreAdminListView(admin: admin)
+        }
+        .sheet(isPresented: $showAdminSettings) {
+            ToolsStoreAdminSettingsView(admin: admin)
+        }
         .onAppear {
             actions.vm = vm
             if !loadedOnce { loadedOnce = true; model.reload() }
         }
-        .task { await model.refreshAvailableCategories() }
+        .task { await model.refreshAvailableCategories(); await admin.refresh() }
         .onChange(of: model.category) { _, _ in model.reload() }
         .onChange(of: model.query) { _, q in if q.isEmpty { model.reload() } }
         .accessibilityIdentifier("tools-store-root")
@@ -297,6 +325,12 @@ struct ToolsStoreView: View {
             .buttonStyle(.mirsaPress)
             .accessibilityLabel(ToolsStoreText.upload)
             .accessibilityIdentifier("tools-store-upload")
+            Button { showAdminSettings = true } label: {
+                SourcesCircleLabel(systemName: "gearshape", theme: t)
+            }
+            .buttonStyle(.mirsaPress)
+            .accessibilityLabel(ToolsStoreText.adminSettings)
+            .accessibilityIdentifier("tools-store-admin-settings")
         }
         .padding(.top, 6)
     }
@@ -793,6 +827,9 @@ private struct ToolsStoreUploadSheet: View {
     @State private var result: String?
     @State private var failure: String?
     @State private var mine: [ToolsStoreItem] = []
+    /// Patch #12: only the button label. A stored admin token renames Submit to Publish;
+    /// whether the upload really publishes is decided by the server's reply.
+    @State private var hasAdminToken = false
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
@@ -898,7 +935,7 @@ private struct ToolsStoreUploadSheet: View {
                                 ProgressView(value: progress).frame(width: 120)
                                 Text(ToolsStoreText.uploading)
                             } else {
-                                Label(ToolsStoreText.submit, systemImage: "paperplane.fill").font(.headline)
+                                Label(hasAdminToken ? ToolsStoreText.publish : ToolsStoreText.submit, systemImage: "paperplane.fill").font(.headline)
                             }
                             Spacer()
                         }
@@ -949,7 +986,7 @@ private struct ToolsStoreUploadSheet: View {
             .onChange(of: category) { _, c in
                 if let f = file, !c.allowedExtensions.contains(f.pathExtension.lowercased()) { file = nil }
             }
-            .task { await loadMine() }
+            .task { hasAdminToken = ToolsStoreAdminToken.load() != nil; await loadMine() }
         }
         .tint(t.accent[0])
         .environment(\.colorScheme, t.colorScheme)
@@ -999,10 +1036,12 @@ private struct ToolsStoreUploadSheet: View {
                 let draft = ToolsStoreClient.UploadDraft(category: draftCategory, title: draftTitle, description: draftDetails,
                                                          version: draftVersion, targetApp: draftTarget, authorName: draftAuthor, file: local,
                                                          previews: draftPreviews, previewRequired: draftCategory == .wallpapers)
-                try await ToolsStoreClient.upload(draft) { value in
+                let status = try await ToolsStoreClient.upload(draft) { value in
                     Task { @MainActor in progress = value }
                 }
-                result = ToolsStoreText.submitted
+                // The server decides: approved means the admin upload self-published,
+                // anything else means it is pending review like a regular upload.
+                result = status == "approved" ? ToolsStoreText.published : ToolsStoreText.submitted
                 title = ""; details = ""; version = ""; file = nil; confirmed = false; previews = []; pickedPhotos = []
                 await loadMine()
             } catch {
@@ -1043,3 +1082,280 @@ struct ToolsStorePreviewShotHost: View {
     }
 }
 #endif
+
+// MARK: - Admin review (patch #12)
+//
+// The admin section exists only while a stored Keychain token proves admin: a 403 from
+// admin_pending hides the button, the counter and this list entirely. Regular users
+// never see any of it. Held items (Kat did not approve) stay in the queue with Kat's
+// note shown above the item.
+
+private struct ToolsStoreAdminListView: View {
+    @ObservedObject var admin: ToolsStoreAdminModel
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
+    private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
+
+    var body: some View {
+        let t = theme
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let notice = admin.notice {
+                        Text(notice).font(.subheadline.weight(.semibold)).foregroundStyle(t.text)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12).sourcesGlass(t, radius: 16)
+                            .accessibilityIdentifier("tools-store-admin-notice")
+                    }
+                    switch admin.phase {
+                    case .loading:
+                        HStack { Spacer(); ProgressView().tint(t.text); Spacer() }.padding(.vertical, 40)
+                    case .failed(let message):
+                        VStack(spacing: 10) {
+                            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Button(ToolsStoreText.retry) { Task { await admin.refresh() } }
+                                .font(.subheadline.weight(.bold)).foregroundStyle(t.accent[0])
+                        }
+                        .frame(maxWidth: .infinity).padding(22).sourcesGlass(t, radius: 22)
+                    case .loaded, .idle:
+                        if admin.items.isEmpty {
+                            Text(ToolsStoreText.adminEmpty).font(.subheadline).foregroundStyle(t.secondary)
+                                .frame(maxWidth: .infinity).padding(22).sourcesGlass(t, radius: 22)
+                                .accessibilityIdentifier("tools-store-admin-empty")
+                        } else {
+                            ForEach(admin.items) { item in
+                                ToolsStoreAdminItemCard(item: item, admin: admin, theme: t)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 30)
+            }
+            .background(LinearGradient(colors: t.sheetBase, startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .navigationTitle(ToolsStoreText.adminPending + " (\(admin.items.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(ToolsStoreText.close) { dismiss() }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { Task { await admin.refresh() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel(ToolsStoreText.retry)
+                    .accessibilityIdentifier("tools-store-admin-refresh")
+                }
+            }
+        }
+        .tint(t.accent[0])
+        .environment(\.colorScheme, t.colorScheme)
+        .environment(\.layoutDirection, .leftToRight)
+        .task { await admin.refresh() }
+    }
+}
+
+private struct ToolsStoreAdminItemCard: View {
+    let item: ToolsStoreItem
+    @ObservedObject var admin: ToolsStoreAdminModel
+    let theme: SourcesTheme
+    @State private var note = ""
+    @State private var fileReviewed = false
+    @State private var previewsReviewed = false
+    @State private var copiedSHA = false
+
+    private var trimmedNote: String { note.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canApprove: Bool { fileReviewed && previewsReviewed && trimmedNote.count >= 3 }
+    private var busy: Bool { admin.busyID == item.id }
+
+    var body: some View {
+        let t = theme
+        VStack(alignment: .leading, spacing: 10) {
+            if item.status == "held", let katNote = item.reviewNote, !katNote.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ToolsStoreText.adminKatNote).font(.system(size: 13, weight: .bold)).foregroundStyle(t.text)
+                        Text(katNote).font(.system(size: 13)).foregroundStyle(t.text.opacity(0.88))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.orange.opacity(0.12)))
+                .accessibilityIdentifier("tools-store-admin-kat-note-" + item.id)
+            }
+            Text(item.title).font(.system(size: 17, weight: .bold)).foregroundStyle(t.text)
+                .fixedSize(horizontal: false, vertical: true)
+            metaRow(ToolsStoreText.targetApp, item.targetTitle ?? item.targetApp ?? "—", t)
+            metaRow(SourcesText.version, item.version?.isEmpty == false ? item.version! : "—", t)
+            if let author = item.authorName, !author.isEmpty {
+                metaRow(ToolsStoreText.by, author, t)
+            }
+            metaRow(ToolsStoreText.adminUploaderDevice, shortDevice(item.uploaderDevice), t)
+            if let size = item.fileSize, size > 0 {
+                metaRow(SourcesText.size, ByteCountFormatter.string(fromByteCount: size, countStyle: .file), t)
+            }
+            HStack(alignment: .top, spacing: 6) {
+                Text("SHA-256").font(.system(size: 12, weight: .bold)).foregroundStyle(t.secondary)
+                    .frame(width: 110, alignment: .leading)
+                if let sha = item.fileSHA256, !sha.isEmpty {
+                    Text(sha).font(.system(size: 11, design: .monospaced)).foregroundStyle(t.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                    Spacer(minLength: 0)
+                    Button { UIPasteboard.general.string = sha; copiedSHA = true } label: {
+                        Image(systemName: copiedSHA ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(t.accent[0])
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(ToolsStoreText.adminCopySHA)
+                    .accessibilityIdentifier("tools-store-admin-copy-sha-" + item.id)
+                } else {
+                    Text("—").font(.system(size: 12)).foregroundStyle(t.secondary)
+                }
+            }
+            if let source = item.sourceURL {
+                Link(destination: source) {
+                    HStack(spacing: 6) {
+                        Text(ToolsStoreText.adminSource).font(.system(size: 12, weight: .bold)).foregroundStyle(t.secondary)
+                            .frame(width: 110, alignment: .leading)
+                        Text(source.absoluteString).font(.system(size: 12)).foregroundStyle(t.accent[0])
+                            .lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("tools-store-admin-source-" + item.id)
+            }
+            if !item.gallery.isEmpty {
+                ToolsStorePreviewGallery(items: item.gallery, card: t.card)
+            }
+            TextField(ToolsStoreText.adminNote, text: $note, axis: .vertical)
+                .lineLimit(2...4)
+                .padding(10)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(t.card))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(t.stroke))
+                .accessibilityIdentifier("tools-store-admin-note-" + item.id)
+            Toggle(ToolsStoreText.adminFileReviewed, isOn: $fileReviewed)
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(t.text)
+                .accessibilityIdentifier("tools-store-admin-file-reviewed-" + item.id)
+            Toggle(ToolsStoreText.adminPreviewsReviewed, isOn: $previewsReviewed)
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(t.text)
+                .accessibilityIdentifier("tools-store-admin-previews-reviewed-" + item.id)
+            if !canApprove {
+                Text(ToolsStoreText.adminReviewNoteRequired).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    Task { await admin.review(item, decision: "approve", note: trimmedNote,
+                                              fileReviewed: fileReviewed, previewsReviewed: previewsReviewed) }
+                } label: {
+                    Label(ToolsStoreText.adminApprove, systemImage: "checkmark")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Capsule().fill(t.accentGradient))
+                }
+                .buttonStyle(.mirsaPress)
+                .disabled(!canApprove || busy)
+                .accessibilityIdentifier("tools-store-admin-approve-" + item.id)
+                Button(role: .destructive) {
+                    Task { await admin.review(item, decision: "reject", note: trimmedNote,
+                                              fileReviewed: fileReviewed, previewsReviewed: previewsReviewed) }
+                } label: {
+                    Label(ToolsStoreText.adminReject, systemImage: "xmark")
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Capsule().fill(Color.red.gradient))
+                }
+                .buttonStyle(.mirsaPress)
+                .disabled(busy)
+                .accessibilityIdentifier("tools-store-admin-reject-" + item.id)
+            }
+            if busy { ProgressView().tint(t.text).frame(maxWidth: .infinity) }
+        }
+        .padding(12)
+        .sourcesGlass(t, radius: 20)
+        .accessibilityIdentifier("tools-store-admin-item-" + item.id)
+    }
+
+    private func metaRow(_ label: String, _ value: String, _ t: SourcesTheme) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(label).font(.system(size: 12, weight: .bold)).foregroundStyle(t.secondary)
+                .frame(width: 110, alignment: .leading)
+            Text(value).font(.system(size: 12)).foregroundStyle(t.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func shortDevice(_ device: String?) -> String {
+        guard let d = device?.trimmingCharacters(in: .whitespacesAndNewlines), !d.isEmpty else { return "—" }
+        return d.count > 8 ? String(d.prefix(8)) + "…" : d
+    }
+}
+
+private struct ToolsStoreAdminSettingsView: View {
+    @ObservedObject var admin: ToolsStoreAdminModel
+    @State private var token = ""
+    @State private var message: String?
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
+    private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
+
+    var body: some View {
+        let t = theme
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField(ToolsStoreText.adminToken, text: $token)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("tools-store-admin-token")
+                    Text(ToolsStoreText.adminTokenHint).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Section {
+                    Button(ToolsStoreText.save) { save() }
+                        .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("tools-store-admin-token-save")
+                    if admin.hasToken {
+                        Button(ToolsStoreText.adminRemoveToken, role: .destructive) { clear() }
+                            .accessibilityIdentifier("tools-store-admin-token-remove")
+                    }
+                }
+                if let message {
+                    Text(message).font(.footnote).foregroundStyle(t.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(LinearGradient(colors: t.sheetBase, startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+            .navigationTitle(ToolsStoreText.adminSettings)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(ToolsStoreText.close) { dismiss() }
+                }
+            }
+        }
+        .tint(t.accent[0])
+        .environment(\.colorScheme, t.colorScheme)
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func save() {
+        // The stored token is never read back into this field.
+        if ToolsStoreAdminToken.save(token) {
+            message = ToolsStoreText.adminTokenSaved
+            token = ""
+            Task { await admin.refresh() }
+        } else {
+            message = ToolsStoreText.adminTokenInvalid
+        }
+    }
+
+    private func clear() {
+        ToolsStoreAdminToken.delete()
+        message = ToolsStoreText.adminTokenCleared
+        Task { await admin.refresh() }
+    }
+}

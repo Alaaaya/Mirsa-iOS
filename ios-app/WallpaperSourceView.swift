@@ -67,6 +67,14 @@ struct WallpaperSourcesView: View {
                     }.disabled(store.loading)
                     .accessibilityIdentifier("wallpaper-source-add-caplayground")
                 }
+                if !store.urls.contains(WallpaperSourceStore.official) {
+                    Button {
+                        Task { await store.add(WallpaperSourceStore.official.absoluteString) }
+                    } label: {
+                        Label("Mirsa Wallpapers · Mirsa", systemImage: "plus.circle")
+                    }.disabled(store.loading)
+                    .accessibilityIdentifier("wallpaper-source-add-mirsa")
+                }
                 if store.loading { ProgressView() }
                 if let error = store.error { Text(error).foregroundStyle(.red).font(.callout) }
                 ForEach(store.urls, id: \.self) { url in
@@ -77,10 +85,8 @@ struct WallpaperSourcesView: View {
                                 if let author = store.feeds[url]?.author { Text(author).font(.caption).foregroundStyle(.secondary) }
                             }
                             Spacer()
-                            if url != WallpaperSourceStore.official {
-                                Button(role: .destructive) { store.remove(url) } label: { Image(systemName: "minus.circle") }
-                                    .accessibilityLabel(WallpaperSourceText.text(.remove))
-                            }
+                            Button(role: .destructive) { store.remove(url) } label: { Image(systemName: "minus.circle") }
+                                .accessibilityLabel(WallpaperSourceText.text(.remove))
                         }
                         if url == CAPlaygroundSource.manifest {
                             Link("CAPlayground · GitHub · GPL-3.0", destination: CAPlaygroundSource.repository)

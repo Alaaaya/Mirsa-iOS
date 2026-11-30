@@ -25,7 +25,7 @@ Supabase Edge Function for the in-app **Tools Store** (Tools tab › Store): deb
 | `download` | `id` | `{url}` signed, counts once per user |
 | `rate` | `id`, `stars` 1–5 | `{rating_avg, rating_count, my_rating}` |
 | `upload_begin` | `category`, `title`, `description?`, `version?`, `author_name?`, `target_app` (app_tweaks: `youtube`/`instagram`/`tiktok`/bundle id), `file_name`, `file_size` | `{id, upload_url}` → PUT the bytes |
-| `upload_commit` | `id` | `{status:"pending_review"}` |
+| `upload_commit` | `id`, `file_sha256?` (64 hex, recorded when present) | `{status:"pending_review"}` — `"approved"` when the request carries a valid `x-admin-token` (admin self-publish) |
 | `my_uploads` | – | `{items:[…, status, review_note]}` |
 
 Admin (header `x-admin-token`, no user JWT needed):
@@ -34,7 +34,7 @@ curl -s -X POST "$FN" -H "x-admin-token: $TOKEN" -H 'content-type: application/j
 curl -s -X POST "$FN" -H "x-admin-token: $TOKEN" -H 'content-type: application/json' \
   -d '{"action":"admin_review","id":"<uuid>","decision":"approve","file_reviewed":true,"note":"checked"}'
 ```
-`admin_pending` returns each pending item with a 10-minute `review_url` so the file (every dylib) can be inspected before approval. An optional `preview_path` (an object you uploaded under `previews/` in the bucket) can be attached on approve.
+`admin_pending` returns each pending item with a 10-minute `review_url` so the file (every dylib) can be inspected before approval. An optional `preview_path` (an object you uploaded under `previews/` in the bucket) can be attached on approve. With a valid `x-admin-token`, `upload_commit` self-publishes the upload (`approved`, review note `admin self-publish`); suspicious files still become `held` and go through review.
 
 Tests: `node --test backend/tools-store/logic.test.mjs`
 
@@ -42,7 +42,7 @@ Tests: `node --test backend/tools-store/logic.test.mjs`
 
 Nothing in this directory has been deployed. Apply only to a fresh test schema first. If an older schema has ever been applied, write an explicit migration for its status constraint before using held; CREATE TABLE IF NOT EXISTS does not migrate existing columns or constraints.
 
-Every file, including every dylib, requires manual review. Approval now requires file_reviewed: true and a review note of at least 3 characters. Neither magic bytes nor this checkbox establishes that a binary is safe. Reviewers must inspect uploads using an isolated analysis environment, never execute uploaded code on the server or personal device. ZIP/deb/tendies archives are not extracted or recursively scanned here, so nested payloads, archive bombs, malformed fonts/media, malicious valid Mach-O files and disguised icon-pack contents require review. No icon category is accepted.
+Every file, including every dylib, requires manual review. Approval now requires file_reviewed: true, previews_reviewed: true and a review note of at least 3 characters. `admin_pending` returns each item with its `file_sha256`, its `previews` (signed URLs from mirsa_tools_previews) and its `review_url`. Neither magic bytes nor this checkbox establishes that a binary is safe. Reviewers must inspect uploads using an isolated analysis environment, never execute uploaded code on the server or personal device. ZIP/deb/tendies archives are not extracted or recursively scanned here, so nested payloads, archive bombs, malformed fonts/media, malicious valid Mach-O files and disguised icon-pack contents require review. No icon category is accepted.
 
 upload_commit copies the upload to an unpredictable service-only review/ path before inspecting it. The original signed upload URL never addresses the reviewed/published object. Exact stored size and bounded prefix checks detect obvious type mismatches. Only approved rows can download; direct app-client access to the bucket is denied by a restrictive storage policy, even if a preexisting permissive policy would allow it. Existing buckets are explicitly made private with the configured size cap.
 

@@ -217,7 +217,13 @@ final class WallpaperSourceTests: XCTestCase {
     #endif
 
     @MainActor
-    func testOfficialSourceIsPresentDeduplicatedAndCannotBeRemoved() throws {
+    func testOfficialSourceIsOptInDeduplicatedAndRemovable() throws {
+        let freshSuite = "WallpaperSourceOptIn." + UUID().uuidString
+        let freshDefaults = try XCTUnwrap(UserDefaults(suiteName: freshSuite))
+        defer { freshDefaults.removePersistentDomain(forName: freshSuite) }
+        XCTAssertEqual(WallpaperSourceStore(defaults: freshDefaults).urls, [CAPlaygroundSource.manifest])
+        XCTAssertFalse(WallpaperSourceStore(defaults: freshDefaults).urls.contains(WallpaperSourceStore.official))
+
         let suite = "WallpaperSourceTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -228,11 +234,28 @@ final class WallpaperSourceTests: XCTestCase {
         let store = WallpaperSourceStore(defaults: defaults)
         XCTAssertEqual(store.urls, [official, custom, CAPlaygroundSource.manifest])
         store.remove(official)
-        XCTAssertEqual(store.urls, [official, custom, CAPlaygroundSource.manifest])
+        XCTAssertEqual(store.urls, [custom, CAPlaygroundSource.manifest])
         store.remove(custom)
-        XCTAssertEqual(store.urls, [official, CAPlaygroundSource.manifest])
-        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [official, CAPlaygroundSource.manifest])
+        XCTAssertEqual(store.urls, [CAPlaygroundSource.manifest])
+        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [CAPlaygroundSource.manifest])
         XCTAssertEqual(official.absoluteString, "https://mirsa-source.mooo.com/wallpapers.json")
+    }
+
+    /// Patch #12: the official feed is an opt-in suggestion (CAPlayground style), every
+    /// source renders its own section, and removal is not gated on the official feed.
+    func testMirsaOfficialIsOptInSuggestionAndEverySourceHasItsOwnSection() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let storeSource = try String(contentsOf: root.appendingPathComponent("ios-app/WallpaperSource.swift"), encoding: .utf8)
+        XCTAssertFalse(storeSource.contains("[Self.official] + saved"), "Official must not be prepended by default")
+        XCTAssertFalse(storeSource.contains("guard url != Self.official"), "Official must be removable like any source")
+        let view = try String(contentsOf: root.appendingPathComponent("ios-app/WallpaperSourceView.swift"), encoding: .utf8)
+        XCTAssertTrue(view.contains("wallpaper-source-add-mirsa"))
+        XCTAssertTrue(view.contains("!store.urls.contains(WallpaperSourceStore.official)"))
+        XCTAssertTrue(view.contains("Mirsa Wallpapers · Mirsa"))
+        XCTAssertTrue(view.contains("store.add(WallpaperSourceStore.official.absoluteString)"))
+        XCTAssertTrue(view.contains("ForEach(store.urls, id: \\.self)"), "One section per source, not one mixed list")
+        XCTAssertTrue(view.contains("store.feeds[url]?.name"))
+        XCTAssertFalse(view.contains("if url != WallpaperSourceStore.official"), "Delete button must not hide for the official feed")
     }
 }
 
@@ -243,19 +266,18 @@ extension WallpaperSourceTests {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let custom = URL(string: "https://example.com/custom.json")!
-        let official = WallpaperSourceStore.official
         let community = CAPlaygroundSource.manifest
         defaults.set([custom.absoluteString, community.absoluteString, community.absoluteString],
                      forKey: "mirsa.wallpaper.sources.v1")
         let migrated = WallpaperSourceStore(defaults: defaults)
-        XCTAssertEqual(migrated.urls, [official, custom, community])
+        XCTAssertEqual(migrated.urls, [custom, community])
         XCTAssertTrue(defaults.bool(forKey: "mirsa.wallpaper.sources.caplayground.default.v1"))
         XCTAssertEqual(defaults.stringArray(forKey: "mirsa.wallpaper.sources.v1"),
-                       [official, custom, community].map(\.absoluteString))
+                       [custom, community].map(\.absoluteString))
         migrated.remove(community)
-        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [official, custom])
+        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [custom])
         migrated.remove(custom)
-        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [official])
+        XCTAssertEqual(WallpaperSourceStore(defaults: defaults).urls, [])
     }
 
     @MainActor
