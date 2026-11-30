@@ -18,6 +18,13 @@ class InstallerTests(unittest.TestCase):
             result=subprocess.run(["sh",str(SCRIPT),"--prepare"],env=env,text=True,capture_output=True)
             self.assertFalse(list((p/"home/.mirsa-web-install").glob("run.*")))
             return result
+    def test_refresh_blocked_before_network(self):
+        r=subprocess.run(["sh",str(SCRIPT),"--refresh"],env={"PATH":"/usr/bin:/bin"},capture_output=True,text=True)
+        self.assertEqual(r.returncode,78)
+        self.assertIn("Nothing downloaded",r.stderr)
+    def test_install_blocked_before_network(self):
+        r=subprocess.run(["sh",str(SCRIPT)],env={"PATH":"/usr/bin:/bin"},capture_output=True,text=True)
+        self.assertEqual(r.returncode,78)
     def test_valid(self): self.assertEqual(self.run_case().returncode,0)
     def test_wrong_bundle(self): self.assertNotEqual(self.run_case(bundle="bad").returncode,0)
     def test_traversal(self): self.assertNotEqual(self.run_case(unsafe=True).returncode,0)
