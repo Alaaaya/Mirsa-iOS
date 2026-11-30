@@ -2,6 +2,10 @@ name: Final integrated bundle private validation
 on:
   workflow_dispatch:
     inputs:
+      full_languages:
+        description: Require all five supported UI languages for publication
+        type: boolean
+        default: false
       test_build_only:
         description: Compile-only unverified private IPA, no simulator or snapshots
         type: boolean
@@ -23,7 +27,8 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.543.12"
+  MIRSA_RELEASE_BUILD: "8.544.1"
+  FULL_LANGUAGES_REQUESTED: ${{ inputs.full_languages && 'true' || 'false' }}
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
