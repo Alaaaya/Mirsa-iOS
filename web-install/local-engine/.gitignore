@@ -1,0 +1,6 @@
+/target/
+/.cargo-home/
+/upstream-idevice/
+/upstream-isideload/
+/test-results/
+*.private
