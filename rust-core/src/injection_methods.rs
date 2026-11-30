@@ -41,7 +41,7 @@ fn reachable(
     Ok(())
 }
 pub(super) fn shared_candidates(app: &Path, processes: &[String]) -> Result<Vec<String>> {
-    tweak_targets::checked_tree(app)?;
+    tweak_targets::checked_ipa_tree(app)?;
     let app = fs::canonicalize(app).map_err(err)?;
     let targets = tweak_targets::targets(&app)?;
     if processes.len() < 2 || processes.len() > 65 { return Err("shared_requires_main_and_extension".into()); }
@@ -156,7 +156,7 @@ fn probe_method(app:&Path,item:&tweak_targets::Injection)->Result<()> {
     let root=std::env::temp_dir().join(format!("mirsa-capability-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
     fs::create_dir(&root).map_err(err)?;
     let work=root.join("Probe.app");
-    let result=(||{tweak_targets::checked_tree(app)?;copy_tree(app,&work)?;
+    let result=(||{tweak_targets::checked_ipa_tree(app)?;copy_tree(app,&work)?;
         tweak_targets::inject_plan(&work,&[item.clone()],&[],false,false)})();
     let _=fs::remove_dir_all(&root);result
 }

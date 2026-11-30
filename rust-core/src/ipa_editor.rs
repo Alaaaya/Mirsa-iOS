@@ -26,15 +26,38 @@ use std::{
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 type Result<T> = std::result::Result<T, String>;
+// Package-code limits (Debian packages, injected libraries, package roots).
+// Deliberately tight: a tweak package or a dylib is never this big. Do not
+// raise these to fit apps; app trees use the IPA limits below instead.
 const FILE_LIMIT: u64 = 512 * 1024 * 1024;
 const TOTAL_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
 const ENTRY_LIMIT: usize = 100_000;
-// Match IPALimits.standard for IPA resources. Debian/code editing keep their
-// smaller independent limits; archive IO always streams through a bounded copy.
-const IPA_FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
-const IPA_TOTAL_LIMIT: u64 = 6 * 1024 * 1024 * 1024;
+// Match IPALimits.standard for IPA resources. Apple caps App Store downloads
+// at 4 GiB compressed, so a max-size app extracts to roughly 12-16 GiB;
+// the 16 GiB total covers any real App Store app plus injected libraries
+// (TikTok 47.9.0 already extracts to 4-6 GiB). Debian/code editing keep
+// their smaller independent limits; archive IO always streams through a
+// bounded copy.
+pub(crate) const IPA_FILE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const IPA_TOTAL_LIMIT: u64 = 16 * 1024 * 1024 * 1024;
 const IPA_EXECUTABLE_LIMIT: u64 = 1_500_000_000;
 const IPA_PLIST_LIMIT: u64 = 2 * 1024 * 1024;
+/// Human-readable byte size for limit errors ("4.6 GiB"), so the user sees
+/// which limit broke and by how much instead of a bare "limit exceeded".
+pub(crate) fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = n as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < 4 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{n} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -74,7 +97,7 @@ fn checked_write<R: Read>(reader: R, path: &Path, size: u64, mode: u32) -> Resul
 }
 fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32, limit: u64) -> Result<()> {
     if size > limit {
-        return Err("Archive size limit exceeded".into());
+        return Err(format!("Limit exceeded: archive entry is {} (limit {})", human_bytes(size), human_bytes(limit)));
     }
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(err)?;
@@ -124,8 +147,12 @@ fn validate_zip(zip: &mut ZipArchive<File>) -> Result<()> {
         }
         if !f.is_dir() { files.insert(key); }
         total = total.checked_add(f.size()).ok_or("Archive too large")?;
-        if f.size() > IPA_FILE_LIMIT || total > IPA_TOTAL_LIMIT {
-            return Err("Archive size limit exceeded".into());
+        if f.size() > IPA_FILE_LIMIT {
+            let name = Path::new(f.name()).file_name().and_then(|s| s.to_str()).unwrap_or("?");
+            return Err(format!("Limit exceeded: archive entry '{name}' is {} (limit {})", human_bytes(f.size()), human_bytes(IPA_FILE_LIMIT)));
+        }
+        if total > IPA_TOTAL_LIMIT {
+            return Err(format!("Limit exceeded: archive total {} is over the {} limit", human_bytes(total), human_bytes(IPA_TOTAL_LIMIT)));
         }
         // Same per-entry ratio ceiling as IPA import, checked without overflow.
         if f.size() > f.compressed_size().saturating_mul(1000) {
@@ -173,7 +200,7 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
             .and_then(|f| relative(f.name()).ok()).as_ref() == Some(&plist_path))
             .ok_or("App Info.plist is missing")?;
         let mut f = zip.by_index(plist_index).map_err(err)?;
-        if f.size() > IPA_PLIST_LIMIT { return Err("App Info.plist exceeds 2 MiB".into()); }
+        if f.size() > IPA_PLIST_LIMIT { return Err(format!("Limit exceeded: app Info.plist is {} (limit {})", human_bytes(f.size()), human_bytes(IPA_PLIST_LIMIT))); }
         let mut bytes = Vec::new();
         (&mut f).take(IPA_PLIST_LIMIT + 1).read_to_end(&mut bytes).map_err(err)?;
         if bytes.len() as u64 != f.size() { return Err("Truncated or oversized archive entry".into()); }
@@ -190,7 +217,7 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
             .and_then(|f| relative(f.name()).ok()).as_ref() == Some(executable))
             .ok_or("App executable is missing")?;
         let f = zip.by_index(executable_index).map_err(err)?;
-        if f.is_dir() || f.size() > IPA_EXECUTABLE_LIMIT { return Err("App executable size limit exceeded".into()); }
+        if f.is_dir() || f.size() > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: app executable is {} (limit {})", human_bytes(f.size()), human_bytes(IPA_EXECUTABLE_LIMIT))); }
     }
     fresh_dir(dest)?;
     let result = (|| {
@@ -284,8 +311,9 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
 
 /// Debian ar envelope only. tar/gzip/xz decoding uses maintained libraries.
 fn deb_data(input: &Path) -> Result<(String, Vec<u8>)> {
-    if fs::metadata(input).map_err(err)?.len() > FILE_LIMIT {
-        return Err("Package too large".into());
+    let input_len = fs::metadata(input).map_err(err)?.len();
+    if input_len > FILE_LIMIT {
+        return Err(format!("Limit exceeded: Debian package file is {} (limit {})", human_bytes(input_len), human_bytes(FILE_LIMIT)));
     }
     let mut f = File::open(input).map_err(err)?;
     let length = f.metadata().map_err(err)?.len();
@@ -328,7 +356,7 @@ fn deb_data(input: &Path) -> Result<(String, Vec<u8>)> {
                 return Err("Duplicate data archive".into());
             }
             if size > 128 * 1024 * 1024 {
-                return Err("Compressed Debian payload exceeds 128 MiB".into());
+                return Err(format!("Limit exceeded: compressed Debian payload is {} (limit 128 MiB)", human_bytes(size)));
             }
             let mut data = vec![0; size as usize];
             f.read_exact(&mut data).map_err(err)?;
@@ -398,8 +426,12 @@ fn extract_deb_bounded(input: &Path, dest: &Path, file_limit: u64, total_limit: 
             }
             let size = entry.size();
             total = total.checked_add(size).ok_or("Package too large")?;
-            if size > file_limit || total > total_limit {
-                return Err("Package expansion limit exceeded".into());
+            if size > file_limit {
+                let name = rel.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+                return Err(format!("Limit exceeded: package entry '{name}' is {} (limit {})", human_bytes(size), human_bytes(file_limit)));
+            }
+            if total > total_limit {
+                return Err(format!("Limit exceeded: package total {} is over the {} limit", human_bytes(total), human_bytes(total_limit)));
             }
             let out = dest.join(rel);
             if kind.is_dir() {
@@ -467,7 +499,7 @@ impl AsRef<[u8]> for MachBytes { fn as_ref(&self)->&[u8] { self } }
 fn read_macho(p: &Path) -> Result<MachBytes> {
     let mut input=File::open(p).map_err(err)?;
     let size=input.metadata().map_err(err)?.len();
-    if size > IPA_EXECUTABLE_LIMIT { return Err("Mach-O exceeds safe editing size limit".into()); }
+    if size > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: Mach-O file is {} (limit {})", human_bytes(size), human_bytes(IPA_EXECUTABLE_LIMIT))); }
     if size <= 16 * 1024 * 1024 {
         let mut data=Vec::new();
         input.take(size+1).read_to_end(&mut data).map_err(err)?;
@@ -895,8 +927,9 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 }
 fn framework_executable(framework: &Path) -> Result<String> {
     let info = framework.join("Info.plist");
-    if fs::metadata(&info).map_err(err)?.len() > 4 * 1024 * 1024 {
-        return Err("Framework Info.plist exceeds 4 MiB".into());
+    let info_len = fs::metadata(&info).map_err(err)?.len();
+    if info_len > 4 * 1024 * 1024 {
+        return Err(format!("Limit exceeded: framework Info.plist is {} (limit 4 MiB)", human_bytes(info_len)));
     }
     let p = plist::Value::from_file(info).map_err(err)?;
     let name = p
@@ -1058,7 +1091,7 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
             .checked_add(data.len())
             .ok_or("Code size overflow")?;
         if total_code > 256 * 1024 * 1024 {
-            return Err("Injected code exceeds the 256 MiB editing limit".into());
+            return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code)));
         }
         patches.insert(p, data);
     }
@@ -1938,7 +1971,7 @@ mod archive_inspection_tests {
     }
     #[test] fn ipa_limits_match_import_without_relaxing_package_code_limits() {
         assert_eq!(IPA_FILE_LIMIT,4*1024*1024*1024);
-        assert_eq!(IPA_TOTAL_LIMIT,6*1024*1024*1024);
+        assert_eq!(IPA_TOTAL_LIMIT,16*1024*1024*1024);
         assert_eq!(IPA_EXECUTABLE_LIMIT,1_500_000_000);
         assert_eq!(FILE_LIMIT,512*1024*1024);
     }

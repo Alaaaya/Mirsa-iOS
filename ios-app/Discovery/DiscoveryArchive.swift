@@ -7,7 +7,11 @@ import Compression
 
 struct IPALimits {
     var maxEntries = 30_000
-    var maxTotalUncompressed: UInt64 = 6 * 1024 * 1024 * 1024
+    // Matches Rust IPA_TOTAL_LIMIT: a max-size App Store app extracts to
+    // roughly 12-16 GiB (TikTok 47.9.0 is already 4-6 GiB), so the old 6 GiB
+    // cap would refuse the same big apps at decrypt time that signing now
+    // accepts. Still a hard bound against expansion bombs.
+    var maxTotalUncompressed: UInt64 = 16 * 1024 * 1024 * 1024
     var maxExecutable: UInt64 = 1_500_000_000
     var maxPlist: UInt64 = 2 * 1024 * 1024
     var maxCompressionRatio: UInt64 = 1000      // per entry that we actually decompress

@@ -100,7 +100,7 @@ fn list_edge_eligible(load_path:&str,bundled:Option<&str>)->bool {
 }
 fn binaries(app:&Path)->Result<Vec<PathBuf>> {binaries_filtered(app,false)}
 fn binaries_filtered(app:&Path,list_only:bool)->Result<Vec<PathBuf>> {
- tweak_targets::checked_tree(app)?;let mut files=Vec::new();walk(app,&mut files)?;
+ tweak_targets::checked_ipa_tree(app)?;let mut files=Vec::new();walk(app,&mut files)?;
  let mut out=Vec::new();for p in files {if !p.is_file(){continue}
  if list_only {let rel=p.strip_prefix(app).ok().and_then(|r|r.to_str());if !rel.map(list_candidate).unwrap_or(false){continue}}let mut f=File::open(&p).map_err(err)?;let mut magic=[0;4];if f.read(&mut magic).map_err(err)?!=4{continue}
  if matches!(magic,[0xcf,0xfa,0xed,0xfe]|[0xca,0xfe,0xba,0xbe]|[0xbe,0xba,0xfe,0xca]|[0xca,0xfe,0xba,0xbf]|[0xbf,0xba,0xfe,0xca]){out.push(p)}
@@ -108,7 +108,7 @@ fn binaries_filtered(app:&Path,list_only:bool)->Result<Vec<PathBuf>> {
 }
 pub(super) fn graph(app:&Path)->Result<Vec<Library>> {scan(app,false)}
 fn scan(app:&Path,list_only:bool)->Result<Vec<Library>> {
- tweak_targets::checked_tree(app)?;let app=fs::canonicalize(app).map_err(err)?;let mut out:Vec<Library>=Vec::new();
+ tweak_targets::checked_ipa_tree(app)?;let app=fs::canonicalize(app).map_err(err)?;let mut out:Vec<Library>=Vec::new();
  for p in binaries_filtered(&app,list_only)? {
   let d=read_macho(&p)?;let owner=p.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 owner")?.to_owned();
   for (a,b) in ranges(&d)? {let s=&d[a..b];if s[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}let cmds=commands(s)?;let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);

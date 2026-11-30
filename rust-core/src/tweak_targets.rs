@@ -17,7 +17,7 @@ fn executable(bundle:&Path)->Result<String>{
  if relative(s)?.components().count()!=1 {return Err("Invalid bundle executable".into())} Ok(s.into())
 }
 pub(super) fn targets(app:&Path)->Result<Vec<Target>>{
- checked_tree(app)?;let app=fs::canonicalize(app).map_err(err)?;
+ checked_ipa_tree(app)?;let app=fs::canonicalize(app).map_err(err)?;
  let mut files=Vec::new();walk(&app,&mut files)?;
  let main=executable(&app)?;
  let mut result=Vec::new();
@@ -36,7 +36,7 @@ pub(super) fn package_roots(root:&Path,out:&Path)->Result<()> {
  if fs::symlink_metadata(root).map_err(err)?.file_type().is_symlink(){return Err("Package root cannot be a symlink".into())}
  let mut files=Vec::new();walk(root,&mut files)?;
  let mut total=0u64;
- for p in &files {let m=fs::symlink_metadata(p).map_err(err)?;if m.is_file(){total=total.checked_add(m.len()).ok_or("Package size overflow")?;if m.len()>FILE_LIMIT||total>TOTAL_LIMIT{return Err("Package root size limit exceeded".into())}}}
+ for p in &files {let m=fs::symlink_metadata(p).map_err(err)?;if m.is_file(){total=total.checked_add(m.len()).ok_or("Package size overflow")?;if m.len()>FILE_LIMIT{let name=p.file_name().and_then(|s|s.to_str()).unwrap_or("?");return Err(format!("Limit exceeded: package file '{name}' is {} (limit {})",human_bytes(m.len()),human_bytes(FILE_LIMIT)))}if total>TOTAL_LIMIT{return Err(format!("Limit exceeded: package total {} is over the {} limit",human_bytes(total),human_bytes(TOTAL_LIMIT)))}}}
  let mut result=Vec::new();let mut names=HashSet::new();
  for p in files {
   let rel=p.strip_prefix(root).map_err(err)?;
@@ -124,22 +124,65 @@ pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bo
  let temp=parent.join(format!(".mirsa-plan-{suffix}.app"));let backup=parent.join(format!(".mirsa-backup-{suffix}.app"));
  if temp.exists()||backup.exists(){return Err("Plan transaction collision".into())}
  let result=(||{
-  checked_tree(&app)?;copy_tree(&app,&temp)?;
+  checked_ipa_tree(&app)?;copy_tree(&app,&temp)?;
   // Snapshot selected libraries so validation and edits never revisit caller paths.
   let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(err)?;
   let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(err)?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest)?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
   let _=fs::remove_dir_all(&imports);work?;
   // Recheck original immediately before swap; reject new symlinks/case aliases.
-  checked_tree(&app)?;fs::rename(&app,&backup).map_err(err)?;
+  checked_ipa_tree(&app)?;fs::rename(&app,&backup).map_err(err)?;
   if let Err(e)=fs::rename(&temp,&app){let restore=fs::rename(&backup,&app);return Err(format!("Plan commit failed: {e}; rollback: {restore:?}"))}
   let _=fs::remove_dir_all(&backup);Ok(())
  })();if result.is_err(){let _=fs::remove_dir_all(&temp);}result
 }
-pub(super) fn checked_tree(root:&Path)->Result<()> {
- let m=fs::symlink_metadata(root).map_err(err)?;if m.file_type().is_symlink()||!(m.is_file()||m.is_dir()){return Err("Links or special files not supported".into())}
- if m.is_file(){if m.len()>FILE_LIMIT{return Err("Library too large".into())}return Ok(())}
- let mut files=Vec::new();walk(root,&mut files)?;let mut names=BTreeMap::new();let mut total=0u64;
- for p in files {let rel=p.strip_prefix(root).map_err(err)?.to_str().ok_or("Non UTF8 tree path")?.to_owned();relative(&rel)?;if names.insert(rel.to_lowercase(),rel).is_some(){return Err("Case aliased tree path".into())}let m=fs::symlink_metadata(&p).map_err(err)?;if m.is_file(){total=total.checked_add(m.len()).ok_or("Tree size overflow")?;if m.len()>FILE_LIMIT||total>TOTAL_LIMIT{return Err("Tree resource limit".into())}}}Ok(())
+/// Bounded tree walk shared by package-code trees and app trees. `file_limit`
+/// / `total_limit` pick the budget: package code (dylib/deb sources, package
+/// roots) uses the tight FILE_LIMIT/TOTAL_LIMIT, while an extracted app tree
+/// is IPA content and uses the IPA limits. Errors name the broken limit and
+/// the actual size, with the "Limit exceeded: " prefix the Swift side passes
+/// through verbatim so the numbers reach the user.
+fn checked_tree_limits(root: &Path, file_limit: u64, total_limit: u64) -> Result<()> {
+    let m = fs::symlink_metadata(root).map_err(err)?;
+    if m.file_type().is_symlink() || !(m.is_file() || m.is_dir()) {
+        return Err("Links or special files not supported".into());
+    }
+    if m.is_file() {
+        if m.len() > file_limit {
+            return Err(format!("Limit exceeded: library is {} (limit {})", human_bytes(m.len()), human_bytes(file_limit)));
+        }
+        return Ok(());
+    }
+    let mut files = Vec::new();
+    walk(root, &mut files)?;
+    let mut names = BTreeMap::new();
+    let mut total = 0u64;
+    for p in files {
+        let rel = p.strip_prefix(root).map_err(err)?.to_str().ok_or("Non UTF8 tree path")?.to_owned();
+        relative(&rel)?;
+        if names.insert(rel.to_lowercase(), rel.clone()).is_some() {
+            return Err("Case aliased tree path".into());
+        }
+        let m = fs::symlink_metadata(&p).map_err(err)?;
+        if m.is_file() {
+            total = total.checked_add(m.len()).ok_or("Tree size overflow")?;
+            if m.len() > file_limit {
+                let name = Path::new(&rel).file_name().and_then(|s| s.to_str()).unwrap_or(&rel);
+                return Err(format!("Limit exceeded: file '{name}' is {} (limit {})", human_bytes(m.len()), human_bytes(file_limit)));
+            }
+            if total > total_limit {
+                return Err(format!("Limit exceeded: tree total {} is over the {} limit", human_bytes(total), human_bytes(total_limit)));
+            }
+        }
+    }
+    Ok(())
+}
+pub(super) fn checked_tree(root: &Path) -> Result<()> {
+    checked_tree_limits(root, FILE_LIMIT, TOTAL_LIMIT)
+}
+/// App trees are IPA content, not package code: a real App Store app extracts
+/// to several GiB (TikTok 47.9.0 is 4-6 GiB), so they use the IPA limits.
+pub(super) fn checked_ipa_tree(root: &Path) -> Result<()> {
+    checked_tree_limits(root, IPA_FILE_LIMIT, IPA_TOTAL_LIMIT)
 }
 #[cfg(test)]mod tests{
  use super::*;

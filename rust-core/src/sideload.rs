@@ -430,11 +430,19 @@ fn snapshot_app(workspace: &crate::install_workspace::InstallWorkspace, source: 
         if meta.is_dir() {
             std::fs::create_dir_all(output).map_err(|e| format!("Preparing extracted app: {e}"))?;
         } else {
-            if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 512 * 1024 * 1024 {
-                return Err("Preparing extracted app: invalid file type or size".into());
+            // Same IPA budget as the signing path: a real App Store app
+            // extracts to several GiB (TikTok 47.9.0 is 4-6 GiB), so the old
+            // hardcoded 512 MiB / 4 GiB pair would reject it again here after
+            // signing succeeded.
+            if !meta.is_file() || meta.file_type().is_symlink() {
+                return Err("Preparing extracted app: invalid file type".into());
+            }
+            if meta.len() > crate::ipa_editor::IPA_FILE_LIMIT {
+                let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("?");
+                return Err(format!("Preparing extracted app: file '{name}' is {} (limit {})", crate::ipa_editor::human_bytes(meta.len()), crate::ipa_editor::human_bytes(crate::ipa_editor::IPA_FILE_LIMIT)));
             }
             total = total.checked_add(meta.len()).ok_or("Preparing extracted app: size limit exceeded")?;
-            if total > 4 * 1024 * 1024 * 1024 { return Err("Preparing extracted app: size limit exceeded".into()); }
+            if total > crate::ipa_editor::IPA_TOTAL_LIMIT { return Err(format!("Preparing extracted app: total {} is over the {} limit", crate::ipa_editor::human_bytes(total), crate::ipa_editor::human_bytes(crate::ipa_editor::IPA_TOTAL_LIMIT))); }
             std::fs::copy(&path, output).map_err(|e| format!("Preparing extracted app: {e}"))?;
         }
     }

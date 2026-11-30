@@ -120,6 +120,12 @@ enum IPAEditorService {
             }
         }
         let lower = detail.lowercased()
+        // Detailed backend limit errors ("Limit exceeded: tree total 4.6 GiB
+        // is over the 16 GiB limit") carry the actual size and the broken
+        // limit; pass them through verbatim so the numbers reach the user
+        // instead of the generic text below. Only the backend's own
+        // "Limit exceeded: " messages match this prefix.
+        if lower.hasPrefix("limit exceeded:") { return detail }
         if lower.contains("size limit") || lower.contains("too large") || lower.contains("exceeds") {
             return text("This IPA exceeds the safe extraction limits. Choose a smaller IPA.",
                         "حجم هالـ IPA أكبر من حد فك الضغط الآمن. اختار ملف أصغر.",

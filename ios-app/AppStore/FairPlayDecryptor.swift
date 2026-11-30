@@ -78,7 +78,10 @@ enum FairPlayDecryptor {
     }
 
     private static let maxEntries = 30_000
-    private static let maxTotalUncompressed: UInt64 = 6 * 1024 * 1024 * 1024
+    // Matches Rust IPA_TOTAL_LIMIT (and IPALimits.standard): a max-size App
+    // Store app extracts to roughly 12-16 GiB (TikTok 47.9.0 is already
+    // 4-6 GiB). Still a hard bound against expansion bombs.
+    private static let maxTotalUncompressed: UInt64 = 16 * 1024 * 1024 * 1024
     private static let chunk: UInt64 = 4 << 20
 
     /// Decrypts the encrypted IPA at `url` into a new IPA. The input file is
@@ -562,7 +565,7 @@ enum FairPlayDecryptor {
                 files.append((rel, item, true))
             } else if values.isRegularFile == true {
                 total += UInt64(values.fileSize ?? 0)
-                guard total <= maxTotalUncompressed else { throw Error.ioError("IPA too large") }
+                guard total <= maxTotalUncompressed else { throw Error.ioError("IPA too large: total \(total / (1024 * 1024 * 1024)) GiB exceeds the 16 GiB limit") }
                 files.append((rel, item, false))
             }
         }
