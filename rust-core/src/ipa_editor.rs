@@ -484,7 +484,7 @@ struct Mach {
 // snapshot, never the caller's file: writing the patched target cannot truncate
 // or mutate its backing store. Only changed header pages become resident COW.
 enum MachStorage { Owned(Vec<u8>), Mapped(memmap2::MmapMut) }
-struct MachBytes { storage: MachStorage, start: usize, end: usize }
+pub(crate) struct MachBytes { storage: MachStorage, start: usize, end: usize }
 impl From<Vec<u8>> for MachBytes {
     fn from(v: Vec<u8>) -> Self { let end=v.len(); Self {storage:MachStorage::Owned(v),start:0,end} }
 }
