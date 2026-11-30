@@ -192,6 +192,12 @@ final class EncryptedAppsStore: ObservableObject {
     @Published var installingID: UUID?
     private var installAttemptID: UUID?
     @Published var decryptingID: UUID?
+    /// Live decrypt progress (0...1 of real work) for the entry in
+    /// `decryptingID`, plus when it started (for elapsed / remaining time
+    /// in the UI). Reset when the decrypt finishes. The install path uses
+    /// `progress` instead, so the two never interfere.
+    @Published var decryptProgress: Double = 0
+    @Published var decryptStartedAt: Date?
     @Published var error: String?
     @Published var toast: String?
     /// IDs of entries with a decrypted IPA persisted on disk. The card
@@ -343,6 +349,37 @@ final class EncryptedAppsStore: ObservableObject {
         }
     }
 
+    /// Display percent while decrypting, 1...100 (never 0% once work started).
+    var decryptPercent: Int { min(100, max(1, Int((decryptProgress * 100).rounded()))) }
+
+    /// "MM:SS" for a duration, capped at 99:59.
+    nonisolated static func mmss(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "00:00" }
+        let total = min(Int(seconds.rounded()), 5999)
+        return String(format: "%02d:%02d", total / 60, total % 60)
+    }
+
+    /// Estimated remaining seconds from elapsed time + fraction; nil while
+    /// the fraction is too small for a stable estimate, or at completion.
+    nonisolated static func estimatedRemaining(elapsed: Double, fraction: Double) -> Double? {
+        guard elapsed > 1, fraction > 0.05, fraction < 1 else { return nil }
+        let remaining = elapsed * (1 - fraction) / fraction
+        guard remaining.isFinite, remaining > 0 else { return nil }
+        return remaining
+    }
+
+    /// Banner time line while decrypting: remaining time once the estimate
+    /// is stable, otherwise elapsed time. Read during rendering, so it
+    /// moves with every progress publish.
+    var decryptTimeLine: String? {
+        guard let start = decryptStartedAt, decryptingID != nil else { return nil }
+        let elapsed = Date().timeIntervalSince(start)
+        if let remaining = Self.estimatedRemaining(elapsed: elapsed, fraction: decryptProgress) {
+            return "\(Self.mmss(remaining)) " + EncryptedText.t("left", "متبقي", "ماوە", "mayî")
+        }
+        return "\(Self.mmss(elapsed)) " + EncryptedText.t("elapsed", "منقضي", "تێپەڕبوو", "derbasbûyî")
+    }
+
     /// Decrypts the stored encrypted IPA on this iPhone (own-account only)
     /// and hands the decrypted copy to the normal Apps-tab importer, which
     /// shows the usual install sheet (edit & tweaks, container, real app,
@@ -367,11 +404,24 @@ final class EncryptedAppsStore: ObservableObject {
         busy = EncryptedText.t("Decrypting…", "عم نفك التشفير…",
                                "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…")
         decryptingID = entry.id
-        defer { busy = nil; decryptingID = nil }
+        decryptProgress = 0
+        decryptStartedAt = Date()
+        defer { busy = nil; decryptingID = nil; decryptProgress = 0; decryptStartedAt = nil }
         do {
             let source = Self.ipaURL(entry.id)
             let report = try await Task.detached(priority: .userInitiated) {
-                try FairPlayDecryptor.decryptIPA(at: source)
+                try FairPlayDecryptor.decryptIPA(at: source) { fraction in
+                    Task { @MainActor in
+                        guard self.decryptingID == entry.id else { return }
+                        // Publish only real movement (0.5%+) or completion,
+                        // so a ~1 GB rezip doesn't spam the UI with
+                        // thousands of renders.
+                        let f = min(max(fraction, 0), 1)
+                        if f >= 1 || f - self.decryptProgress >= 0.005 {
+                            self.decryptProgress = f
+                        }
+                    }
+                }
             }.value
             // The decryptor returned success — confirm the output file is
             // really on disk before telling the user it worked.

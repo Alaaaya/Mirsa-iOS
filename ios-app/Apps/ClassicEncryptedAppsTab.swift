@@ -547,7 +547,7 @@ private struct ClassicEncryptedEntryCard: View {
             if store.decryptingID == entry.id {
                 HStack(spacing: 8) {
                     ProgressView().tint(MirsaPalette.accentSoft)
-                    Text(t("Decrypting…", "عم يفك التشفير…", "ڕەمز دەکاتەوە…", "Şîfre tê vekirin…"))
+                    Text(t("Decrypting…", "عم يفك التشفير…", "ڕەمز دەکاتەوە…", "Şîfre tê vekirin…") + " \(store.decryptPercent)%")
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
             } else if store.decryptedIDs.contains(entry.id) {
@@ -827,7 +827,7 @@ private struct ClassicPackageEntryRow: View {
             if store.decryptingID == entry.id {
                 HStack(spacing: 8) {
                     ProgressView().tint(MirsaPalette.accentSoft)
-                    Text(t("Decrypting…", "عم يفك التشفير…", "ڕەمز دەکاتەوە…", "Şîfre tê vekirin…"))
+                    Text(t("Decrypting…", "عم يفك التشفير…", "ڕەمز دەکاتەوە…", "Şîfre tê vekirin…") + " \(store.decryptPercent)%")
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
             }

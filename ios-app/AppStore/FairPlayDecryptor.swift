@@ -83,38 +83,51 @@ enum FairPlayDecryptor {
 
     /// Decrypts the encrypted IPA at `url` into a new IPA. The input file is
     /// never modified. Must run off the main actor (blocking file I/O + syscalls).
-    static func decryptIPA(at url: URL) throws -> Report {
+    ///
+    /// `progress` is called from the decrypt thread with a 0...1 fraction of
+    /// real work done (bytes extracted, binaries decrypted, bytes re-zipped).
+    /// It is never a timer or an interpolation: the value only moves when
+    /// work happens, and it reaches exactly 1 when the output is written.
+    /// The handler must hop to the main actor itself before touching UI state.
+    static func decryptIPA(at url: URL, progress: ((Double) -> Void)? = nil) throws -> Report {
+        let tracker = ProgressTracker(handler: progress)
         let (work, isAppGroup) = try workDir()
         var handedOff = false
         defer { if !handedOff { endWorkDir(work, isAppGroup: isAppGroup) } }
         let extracted = work.appendingPathComponent("extracted", isDirectory: true)
         let output = work.appendingPathComponent("decrypted.ipa")
         do {
-            try extract(archive: url, to: extracted)
+            try extract(archive: url, to: extracted) { tracker.setExtract($0) }
             let appDir = try findApp(in: extracted)
             let executable = try mainExecutable(in: appDir)
             let binaries = try collectBinaries(appDir: appDir, executable: executable)
             guard !binaries.isEmpty else { throw Error.noExecutable }
+            tracker.setSetup(1.0 / 3.0)
             // Licences are only staged for binaries that are actually
             // encrypted: an already-clear binary never talks to fairplayd.
             var encrypted: [Binary] = [], alreadyClear: [String] = []
             for binary in binaries {
                 if try isEncrypted(binary.url) { encrypted.append(binary) } else { alreadyClear.append(binary.name) }
             }
+            tracker.setSetup(2.0 / 3.0)
             let staged = try stageLicences(appDir: appDir, binaries: encrypted)
             defer { removeStaged(staged) }
+            tracker.setSetup(1.0)
             var decrypted: [String] = []
-            for binary in encrypted {
+            for (i, binary) in encrypted.enumerated() {
                 switch decryptFile(binary.url) {
                 case .decrypted: decrypted.append(binary.name)
                 case .alreadyClear: alreadyClear.append(binary.name)
                 case .failed(let message): throw Error.decryptFailed(binary: binary.name, message: message)
                 }
+                tracker.setDecrypt(Double(i + 1) / Double(encrypted.count))
             }
-            for binary in binaries {
+            if encrypted.isEmpty { tracker.setDecrypt(1) }
+            for (i, binary) in binaries.enumerated() {
                 guard try isClear(binary.url) else { throw Error.verificationFailed(binary: binary.name) }
+                tracker.setVerify(Double(i + 1) / Double(binaries.count))
             }
-            try rezip(tree: extracted, to: output)
+            try rezip(tree: extracted, to: output) { tracker.setRezip($0) }
             handedOff = true
             return Report(decrypted: decrypted, alreadyClear: alreadyClear, outputURL: output, workDir: work, workDirIsAppGroup: isAppGroup)
         } catch let e as Error {
@@ -122,6 +135,33 @@ enum FairPlayDecryptor {
         } catch {
             throw Error.ioError(error.localizedDescription)
         }
+    }
+
+    /// Combines the five phase fractions (each 0...1, real work) into one
+    /// 0...1 progress value. Weights are rough time shares for a large IPA:
+    /// extract 30%, setup 5%, decrypt 15%, verify 5%, rezip 45% (deflate
+    /// dominates a ~1 GB IPA). The value is monotonic when phases complete
+    /// in order, and is exactly 1 when rezip finishes.
+    static func overallProgress(extract: Double, setup: Double, decrypt: Double, verify: Double, rezip: Double) -> Double {
+        func c(_ v: Double) -> Double { min(max(v, 0), 1) }
+        return min(1, 0.30 * c(extract) + 0.05 * c(setup) + 0.15 * c(decrypt) + 0.05 * c(verify) + 0.45 * c(rezip))
+    }
+
+    /// Tracks the five phase fractions and reports one combined value.
+    /// Called from the decrypt thread; the handler must hop to the main
+    /// actor itself before touching UI state.
+    private final class ProgressTracker {
+        private let handler: ((Double) -> Void)?
+        private var extract = 0.0, setup = 0.0, decrypt = 0.0, verify = 0.0, rezip = 0.0
+        init(handler: ((Double) -> Void)?) { self.handler = handler }
+        private func report() {
+            handler?(FairPlayDecryptor.overallProgress(extract: extract, setup: setup, decrypt: decrypt, verify: verify, rezip: rezip))
+        }
+        func setExtract(_ f: Double) { extract = f; report() }
+        func setSetup(_ f: Double) { setup = f; report() }
+        func setDecrypt(_ f: Double) { decrypt = f; report() }
+        func setVerify(_ f: Double) { verify = f; report() }
+        func setRezip(_ f: Double) { rezip = f; report() }
     }
 
     /// Removes a workdir created by decryptIPA. The caller ends the lease
@@ -209,7 +249,7 @@ enum FairPlayDecryptor {
     // MARK: - Extraction (ZipReader with the standard IPA limits, not the
     // 64 MB file-tools cap: real IPAs are far larger).
 
-    private static func extract(archive: URL, to dest: URL) throws {
+    private static func extract(archive: URL, to dest: URL, progress: (Double) -> Void) throws {
         var limits = IPALimits.standard
         limits.rejectSymlinks = true
         let data: Data
@@ -218,6 +258,9 @@ enum FairPlayDecryptor {
         do { zip = try ZipReader(data: data, limits: limits) } catch { throw Error.notIPA }
         let fm = FileManager.default
         try fm.createDirectory(at: dest, withIntermediateDirectories: false)
+        // Total bytes to write: progress is bytes written / this total.
+        let total = zip.entries.reduce(UInt64(0)) { $0 + $1.uncompressedSize }
+        var written: UInt64 = 0
         var seen = Set<String>(), dirs = Set<String>()
         for e in zip.entries {
             let isDir = e.name.hasSuffix("/")
@@ -247,6 +290,8 @@ enum FairPlayDecryptor {
                     if bytes.isEmpty { break }
                     try h.write(contentsOf: bytes)
                     off += UInt64(bytes.count)
+                    written += UInt64(bytes.count)
+                    if total > 0 { progress(Double(written) / Double(total)) }
                 }
                 guard off == e.uncompressedSize else { throw Error.ioError("corrupt entry " + clean) }
                 // Restore the zip entry's Unix mode. FileManager.createFile
@@ -268,6 +313,9 @@ enum FairPlayDecryptor {
                 throw Error.ioError("extracting \(clean): \(error.localizedDescription)")
             }
         }
+        // Skipped entries (__MACOSX, .DS_Store) never counted toward `total`,
+        // so finish the phase exactly at 1.
+        progress(1)
     }
 
     // MARK: - App layout
@@ -498,7 +546,7 @@ enum FairPlayDecryptor {
 
     // MARK: - Re-zip (ZIPFoundation, streaming, deterministic order)
 
-    private static func rezip(tree: URL, to dest: URL) throws {
+    private static func rezip(tree: URL, to dest: URL, progress: (Double) -> Void) throws {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(at: tree, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .isRegularFileKey]) else {
             throw Error.ioError("cannot list extracted files")
@@ -522,6 +570,10 @@ enum FairPlayDecryptor {
         files.sort { $0.rel < $1.rel }
         try? fm.removeItem(at: dest)
         let archive = try Archive(url: dest, accessMode: .create)
+        // Bytes served to the writer so far: progress is served / total.
+        // The provider is called once per chunk per file, so this moves
+        // steadily through the (usually longest) deflate phase.
+        var served: Int64 = 0
         for entry in files {
             if entry.isDir {
                 try archive.addEntry(with: entry.rel + "/", type: .directory, uncompressedSize: Int64(0),
@@ -585,10 +637,14 @@ enum FairPlayDecryptor {
                         throw Error.ioError("short read: " + entry.rel)
                     }
 
+                    served += Int64(bytes.count)
+                    if total > 0 { progress(Double(served) / Double(total)) }
                     return bytes
                 }
             }
         }
+        // Serve counting stops at the last byte read; finish exactly at 1.
+        progress(1)
         // Archive deallocates (and finalises the file) when it leaves scope.
     }
 }

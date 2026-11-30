@@ -190,6 +190,55 @@ final class EncryptedAppsTests: XCTestCase {
         XCTAssertNotNil(outZip.entry("iTunesMetadata.plist"))
     }
 
+    /// Progress must be real work, never a timer: values stay in 0...1,
+    /// never go backwards, and the last one is exactly 1.
+    func testDecryptProgressIsMonotonicAndCompletes() throws {
+        let info = try plist(["CFBundleIdentifier": "com.example.notes", "CFBundleExecutable": "Notes",
+                              "CFBundleDisplayName": "Notes Pro", "CFBundleShortVersionString": "5.2.1"])
+        let meta = try plist(["itemName": "Notes Pro"])
+        let bytes = zip([("Payload/Notes.app/Info.plist", info), ("Payload/Notes.app/Notes", machO()),
+                         ("iTunesMetadata.plist", meta)])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Notes.ipa")
+        try bytes.write(to: file)
+        var seen: [Double] = []
+        let report = try FairPlayDecryptor.decryptIPA(at: file) { seen.append($0) }
+        addTeardownBlock { FairPlayDecryptor.endWorkDir(report) }
+        XCTAssertFalse(seen.isEmpty, "decrypt must report progress")
+        XCTAssertTrue(seen.allSatisfy { $0 >= 0 && $0 <= 1 }, "progress out of range: \(seen)")
+        XCTAssertEqual(seen, seen.sorted(), "progress must never go backwards")
+        XCTAssertEqual(seen.last, 1.0, "progress must end exactly at 1")
+        XCTAssertTrue(seen.contains { $0 > 0 && $0 < 1 }, "progress must move through the middle, not just jump to 1")
+    }
+
+    /// Phase weights: extract alone ends at 0.30, all phases at 1 end at 1.
+    func testOverallProgressWeights() {
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: 0, setup: 0, decrypt: 0, verify: 0, rezip: 0), 0)
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: 1, setup: 0, decrypt: 0, verify: 0, rezip: 0), 0.30, accuracy: 1e-9)
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: 1, setup: 1, decrypt: 1, verify: 1, rezip: 0), 0.55, accuracy: 1e-9)
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: 1, setup: 1, decrypt: 1, verify: 1, rezip: 1), 1.0, accuracy: 1e-9)
+        // Out-of-range phase fractions are clamped, never overflow the bar.
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: 2, setup: 0, decrypt: 0, verify: 0, rezip: 0), 0.30, accuracy: 1e-9)
+        XCTAssertEqual(FairPlayDecryptor.overallProgress(extract: -1, setup: 0, decrypt: 0, verify: 0, rezip: 0), 0, accuracy: 1e-9)
+    }
+
+    /// MM:SS formatting and the remaining-time estimate.
+    func testDecryptTimeHelpers() {
+        XCTAssertEqual(EncryptedAppsStore.mmss(0), "00:00")
+        XCTAssertEqual(EncryptedAppsStore.mmss(65), "01:05")
+        XCTAssertEqual(EncryptedAppsStore.mmss(3599), "59:59")
+        XCTAssertEqual(EncryptedAppsStore.mmss(-5), "00:00")
+        XCTAssertEqual(EncryptedAppsStore.mmss(99999), "99:59")
+        // Half done after 60s: ~60s left.
+        XCTAssertEqual(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 0.5), 60, accuracy: 1e-9)
+        // Too early for a stable estimate, and nothing left at completion.
+        XCTAssertNil(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 0.02))
+        XCTAssertNil(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 1.0))
+        XCTAssertNil(EncryptedAppsStore.estimatedRemaining(elapsed: 0.5, fraction: 0.5))
+    }
+
     /// A ZIP entry that ZipReader accepts but the path guard rejects
     /// (empty component from "//") must fail with the entry name and the
     /// guard reason in the message, not a bare "BundleFileError error 1".

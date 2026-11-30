@@ -801,16 +801,28 @@ struct EncryptedAppsTab: View {
 
     /// Compact queued row with a thin bar while a file is imported.
     private var importingRow: some View {
-        HStack(spacing: MirsaSpacing.s) {
+        // While decrypting this row is the live progress banner: real
+        // fraction on the bar, percent on the side, elapsed / remaining
+        // time underneath. Imports keep the old indeterminate look.
+        let decrypting = store.decryptingID != nil
+        return HStack(spacing: MirsaSpacing.s) {
             ProgressView().tint(.white)
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(StoreGallery.violet.opacity(0.25)))
             VStack(alignment: .leading, spacing: 6) {
                 Text(store.busy ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(2)
-                StoreGalleryThinBar(fraction: nil)
+                StoreGalleryThinBar(fraction: decrypting ? store.decryptProgress : nil)
+                if decrypting, let time = store.decryptTimeLine {
+                    Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(StoreGallery.secondary).lineLimit(1)
+                }
             }
-            Text(storeText("Loading", "عم يحمّل", de: "Lädt", ckb: "بارکردن", kmr: "Tê barkirin"))
-                .font(.system(size: 12)).foregroundStyle(StoreGallery.secondary)
+            if decrypting {
+                Text("\(store.decryptPercent)%")
+                    .font(.system(size: 13, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+            } else {
+                Text(storeText("Loading", "عم يحمّل", de: "Lädt", ckb: "بارکردن", kmr: "Tê barkirin"))
+                    .font(.system(size: 12)).foregroundStyle(StoreGallery.secondary)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .galleryGlass(radius: 18)
@@ -1038,7 +1050,7 @@ private struct EncryptedEntryCard: View {
                             if decrypting { ProgressView().controlSize(.small).tint(MirsaPalette.accent2) }
                             else { Image(systemName: "lock.open") }
                             Text(decrypting
-                                 ? t("Decrypting…", "جارٍ فك التشفير…", "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…")
+                                 ? t("Decrypting…", "جارٍ فك التشفير…", "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…") + " \(store.decryptPercent)%"
                                  : t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"))
                         }
                         .font(MirsaFont.button).lineLimit(1).minimumScaleFactor(0.75)
