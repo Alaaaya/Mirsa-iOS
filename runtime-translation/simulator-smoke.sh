@@ -26,10 +26,12 @@ xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/MirsaTranslate.dylib" embedded
 # Offline embedded dictionaries are intentionally usable without online activation.
 # A separate empty-table library must still leave unmatched source UI untouched.
 cp Table.h EmbeddedTable.h
+mv MirsaTranslations.json EmbeddedTranslations.json
 printf 'static const unsigned char runtime_table[]={123,125};\nstatic const unsigned long runtime_table_len=sizeof(runtime_table);\n' > Table.h
 xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror -dynamiclib RuntimeTranslate.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o EmptyTranslate.dylib
 xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/EmptyTranslate.dylib" empty
 mv EmbeddedTable.h Table.h
+mv EmbeddedTranslations.json MirsaTranslations.json
 
 xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror NativePolicySmoke.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o policy-smoke
 xcrun simctl spawn "$DEVICE" "$TMP/policy-smoke" "$TMP/ActivationPublicVector.json"
