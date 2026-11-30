@@ -30,7 +30,7 @@ def jwt(secret,sub):
 os.umask(0o077)
 with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp:
  t=Path(tmp);pgport=port();httpport=port();relayport=port();children=[]
- run([pg+'/initdb','-D',str(t/'db'),'-A','trust'])
+ run([pg+'/initdb','-D',str(t/'db'),'-A','trust','-E','UTF8'],env={**os.environ,'LC_ALL':'C.UTF-8'})
  run([pg+'/pg_ctl','-D',str(t/'db'),'-o',f"-k {t} -p {pgport} -c listen_addresses=''",'-l',str(t/'pg.log'),'start'])
  def sql(text):
   return run(['/usr/bin/psql','-XAt','-h',str(t),'-p',pgport,'-d','postgres','-v','ON_ERROR_STOP=1'],input=text)
@@ -111,19 +111,18 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   status,reply=post({**scope,'action':'dictionary','items':[{'id':'s','text':'Cancel'}]},bootstrap,activation)
   assert status==200 and reply['translations']=={'s':'إلغاء'} and reply['entries'][0]['provenance']=='gemini',(status,reply)
-  # Runtime fallback must enqueue every Gemini candidate, but never replace a Kat correction.
+  # Runtime fallback returns final Kat corrections without reopening their review.
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   status,reply=post(missing,token,activation)
   assert status==200 and reply['translations']=={'s0':'الإعدادات %d'} and reply['entries'][0]['provenance']=='kat',(status,reply)
   rows=json.loads(run(op+['list'],env=openv))
-  fallback=next(r for r in rows if r['candidate']=='خيارات %d')
+  assert not any(r['candidate']=='خيارات %d' for r in rows)
   dictionary=next(r for r in rows if r['candidate']=='إلغاء')
-  assert fallback['kind']=='review' and fallback['provenance']=='kat'
   assert dictionary['kind']=='review' and dictionary['provenance']=='gemini'
   assert json.loads(run(op+['resolve',dictionary['id'],str(dictionary['version']),'إلغاء العملية'],env=openv))['resolved']
   stale=subprocess.run(op+['resolve',dictionary['id'],str(dictionary['version']),'نص قديم'],env=openv,capture_output=True)
   assert stale.returncode!=0
-  # Same Gemini candidate remains immutable and deduped after the correction.
+  # The reviewed correction remains final and does not open a provider review.
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   status,reply=post({**scope,'action':'dictionary','items':[{'id':'s','text':'Cancel'}]},bootstrap,activation)
   assert status==200 and reply['translations']=={'s':'إلغاء العملية'} and reply['entries'][0]['provenance']=='kat'
@@ -136,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
   status,reply=post({**scope,'action':'dictionary','items':[{'id':'l'+str(i),'text':'Label '+str(i)} for i in range(33)]},bootstrap,activation)
   assert status==200 and len(reply['entries'])==33,(status,reply)
   result=json.loads(run(op+['emit'],env=openv))
-  assert result['emitted']==67 and result['batches']==(33+31)//32+(34+31)//32,result
+  assert result['emitted']==66 and result['batches']==2*((33+31)//32),result
   events=json.loads(rpc('mirsa_pending_translation_events')['content'][0]['text'])['events']
   assert len(events)==5
   for event in events:
@@ -184,7 +183,9 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
    assert post(forced,freshToken,freshActivation)[0]==503
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   answers.write_text(json.dumps({'__network':True}))
-  assert post(forced,freshToken,freshActivation)[0]==503
+  # Exhausted transient transport retries defer with the same durable queue.
+  status,reply=post(forced,freshToken,freshActivation)
+  assert status==200 and reply['deferred']=='provider_503' and reply['queue']['persisted'] and reply['translations']=={},(status,reply)
   # Multi-worker budget uses a single DB lock: exactly one slot, no quota burst.
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   with __import__('concurrent.futures',fromlist=['ThreadPoolExecutor']).ThreadPoolExecutor(max_workers=12) as pool:
