@@ -28,6 +28,10 @@ struct ClassicEncryptedAppsTab: View {
     @State private var showingAdd = false
     @State private var showingTools = false
     @State private var priorAccountID: String?
+    /// Same keyboard rule as the main dock (see ContentView): the folded row's
+    /// bottom padding also reads the keyboard-adjusted safe area, so hide it
+    /// while any keyboard is visible instead of floating it mid-screen.
+    @StateObject private var keyboardVisibility = MirsaKeyboardVisibility()
 
     private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
 
@@ -57,12 +61,13 @@ struct ClassicEncryptedAppsTab: View {
         .contentMargins(.bottom, MirsaTabBarMetrics.scrollClearance(bottomSafeArea), for: .scrollContent)
         .ignoresSafeArea(.container, edges: .bottom)
         .overlay(alignment: .bottom) {
-            if dockState.classicStoreFolded {
+            if dockState.classicStoreFolded && !keyboardVisibility.isVisible {
                 ClassicStoreFoldedRow(section: $section, selection: $vm.selectedTab, onRestore: { unfoldDock() })
                     .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(bottomSafeArea))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
         .onAppear { if vm.selectedTab == .encrypted { foldDock() } }
         .onDisappear { unfoldDock() }
         .onChange(of: vm.selectedTab) { _, tab in

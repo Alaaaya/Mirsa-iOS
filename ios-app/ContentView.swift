@@ -628,6 +628,9 @@ struct ContentView: View {
     private var newStoreStyle: Bool { StoreStyle.from(storeStyle) == .new }
     @State private var chatComposerFocused = false
     @State private var wallpaperMakerFocused = false
+    /// The floating dock never rides up with the software keyboard (see the
+    /// dock overlay below): hide it while any keyboard is visible.
+    @StateObject private var keyboardVisibility = MirsaKeyboardVisibility()
     @State private var toolsStoreActive = false
     @AppStorage(SourcesTheme.key) private var sourceThemeRaw = SourcesTheme.aurora.rawValue
     private var usesSourcesBackdrop: Bool {
@@ -716,7 +719,10 @@ struct ContentView: View {
             // Store tab, where it folds away and the store bar takes the middle
             // slot of one unified row (ClassicStoreFoldedRow). The New style
             // keeps the dock and floats its capsule above it.
-            if liquidTheme && !chatComposerFocused && !wallpaperMakerFocused {
+            // The dock also hides while the software keyboard is visible: its
+            // bottom padding reads the keyboard-adjusted safe area, so without
+            // this it floats up mid-screen and covers the search chips.
+            if liquidTheme && !chatComposerFocused && !wallpaperMakerFocused && !keyboardVisibility.isVisible {
                 GeometryReader { dockViewport in
                     // The overlay receives the safe viewport. Extend ONLY its
                     // layout to the window edge, then add the shared indicator
@@ -748,6 +754,7 @@ struct ContentView: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
+        .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
         .overlay(alignment: .topLeading) {
             #if DEBUG
             if MirsaUITestHarness.active {
