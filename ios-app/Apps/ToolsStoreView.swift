@@ -211,8 +211,10 @@ struct ToolsStoreView: View {
             VStack(alignment: .leading, spacing: 14) {
                 header(t)
                 reviewBanner(t)
-                // Patch #12: admin-only. A 403 from admin_pending hides this whole row:
-                // no button, no counter, nothing at all for regular users.
+                // Patch #12/#14: admin-only. isAdmin comes from the server
+                // (admin_whoami); a 403 from admin_pending still hides this
+                // whole row as a safety belt: no button, no counter, nothing
+                // at all for regular users.
                 if admin.isAdmin {
                     Button { showAdmin = true } label: {
                         HStack {
@@ -1202,9 +1204,10 @@ private struct ToolsStoreUploadSheet: View {
     @State private var failure: String?
     @State private var mine: [ToolsStoreItem] = []
     @State private var editItem: ToolsStoreItem?
-    /// Patch #12: only the button label. A stored admin token renames Submit to Publish;
+    /// Patch #14: the button label follows the server-verified isAdmin
+    /// (admin_whoami). A stored token alone never renames Submit to Publish;
     /// whether the upload really publishes is decided by the server's reply.
-    @State private var hasAdminToken = false
+    @ObservedObject private var admin = ToolsStoreAdminModel.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
@@ -1310,7 +1313,7 @@ private struct ToolsStoreUploadSheet: View {
                                 ProgressView(value: progress).frame(width: 120)
                                 Text(ToolsStoreText.uploading)
                             } else {
-                                Label(hasAdminToken ? ToolsStoreText.publish : ToolsStoreText.submit, systemImage: "paperplane.fill").font(.headline)
+                                Label(admin.isAdmin ? ToolsStoreText.publish : ToolsStoreText.submit, systemImage: "paperplane.fill").font(.headline)
                             }
                             Spacer()
                         }
@@ -1368,7 +1371,7 @@ private struct ToolsStoreUploadSheet: View {
             .onChange(of: category) { _, c in
                 if let f = file, !c.allowedExtensions.contains(f.pathExtension.lowercased()) { file = nil }
             }
-            .task { hasAdminToken = ToolsStoreAdminToken.load() != nil; await loadMine() }
+            .task { await loadMine() }
             .sheet(item: $editItem) { item in
                 ToolsStoreEditSheet(itemID: item.id) { _ in Task { await loadMine() } }
             }

@@ -593,8 +593,12 @@ Deno.serve(async (req) => {
     catch (e) { return json({ error: "bad_request" }, String((e as Error).message) === "body_too_large" ? 413 : 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "bad_request" }, 400);
     const action = String(body.action ?? "");
-    if (action === "admin_pending" || action === "admin_review" || action === "admin_alerts" || action === "admin_ack_alert") {
+    if (action === "admin_pending" || action === "admin_review" || action === "admin_alerts" || action === "admin_ack_alert" || action === "admin_whoami") {
       if (!isAdmin(req)) return json({ error: "forbidden" }, 403);
+      // Patch #14: the server is the single source of truth for admin status.
+      // The app gates the Publish label and the review queue on this call
+      // instead of trusting a locally stored token.
+      if (action === "admin_whoami") return json({ is_admin: true });
       if (action === "admin_alerts") {
         const { data, error } = await db.from("mirsa_tools_alerts").select("*").is("acknowledged_at", null).order("created_at").limit(100);
         return error ? json({ error: "server_error" }, 500) : json({ alerts: data });

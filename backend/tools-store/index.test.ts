@@ -42,6 +42,15 @@ Deno.test("real handler security regressions with mocked Supabase", async () => 
     assert.equal((await request({ action: "download", id }, false, false)).status, 401);
     assert.equal((await request({ action: "list", q: "x".repeat(17_000) })).status, 413);
 
+    // Patch #14: admin_whoami — valid token -> 200 {is_admin: true} with no
+    // user JWT and no DB access; wrong or missing token -> 403.
+    reset(() => { throw new Error("unexpected DB"); });
+    const whoami = await request({ action: "admin_whoami" }, true, false);
+    assert.equal(whoami.status, 200, JSON.stringify(whoami));
+    assert.equal(whoami.body.is_admin, true);
+    assert.equal((await request({ action: "admin_whoami" }, false, true, "wrong-token")).status, 403);
+    assert.equal((await request({ action: "admin_whoami" })).status, 403);
+
     reset((url) => {
       assert.equal(url.pathname, "/rest/v1/rpc/mirsa_tools_allow");
       return response({ message: "database unavailable" }, 500);

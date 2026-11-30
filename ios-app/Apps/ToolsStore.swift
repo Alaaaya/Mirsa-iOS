@@ -554,6 +554,24 @@ enum ToolsStoreClient {
         try decodeItems(try await adminCall(["action": "admin_pending"], adminToken: adminToken))
     }
 
+    /// Patch #14: asks the server whether the stored token is an admin token.
+    /// The server is the single source of truth for admin status: 200 means
+    /// admin, 403 means the token is wrong or stale, and any other failure
+    /// (network, server error, unconfigured endpoint) also means "not admin".
+    /// The UI never claims admin from a locally stored token.
+    static func adminWhoami(adminToken: String) async -> Bool {
+        struct Answer: Decodable {
+            let isAdmin: Bool?
+            enum CodingKeys: String, CodingKey { case isAdmin = "is_admin" }
+        }
+        do {
+            let data = try await adminCall(["action": "admin_whoami"], adminToken: adminToken)
+            return (try? JSONDecoder().decode(Answer.self, from: data).isAdmin) ?? false
+        } catch {
+            return false
+        }
+    }
+
     /// One review decision. Approval sends file_reviewed and previews_reviewed together;
     /// the backend rejects an approval that lacks either (409).
     static func adminReview(id: String, decision: String, note: String,
@@ -729,8 +747,9 @@ final class ToolsStoreModel: ObservableObject {
 
 // MARK: - Admin review state (patch #12)
 
-/// The admin section only exists while a stored token proves admin: admin_pending answers
-/// 403 otherwise and the UI hides the button, the counter and the list entirely.
+/// The admin section only exists while the server says this device is admin
+/// (patch #14: admin_whoami). A stored token alone proves nothing, and a 403
+/// from admin_pending still hides the section as an extra safety belt.
 @MainActor
 final class ToolsStoreAdminModel: ObservableObject {
     static let shared = ToolsStoreAdminModel()
@@ -743,19 +762,29 @@ final class ToolsStoreAdminModel: ObservableObject {
 
     var hasToken: Bool { ToolsStoreAdminToken.load() != nil }
 
+    /// Patch #14: isAdmin comes from the server (admin_whoami) only — never
+    /// from a locally stored token and never from admin_pending. The result
+    /// lives in this model only (session state, nothing persisted) and is
+    /// re-checked every time the store opens or a token is saved or removed.
     /// No stored token means no network call and no admin section at all.
     func refresh() async {
         guard let token = ToolsStoreAdminToken.load() else { isAdmin = false; items = []; phase = .idle; return }
         phase = .loading
+        guard await ToolsStoreClient.adminWhoami(adminToken: token) else { isAdmin = false; items = []; phase = .idle; return }
+        isAdmin = true
         do {
             items = try await ToolsStoreClient.adminPending(adminToken: token)
-            isAdmin = true
             phase = .loaded
         } catch {
-            isAdmin = false
             items = []
-            // A 403 is not an error to show: it just means this device is not an admin.
-            phase = (error as? ToolsStoreError) == .forbidden ? .idle : .failed(error.localizedDescription)
+            if (error as? ToolsStoreError) == .forbidden {
+                // The token stopped being valid between whoami and
+                // admin_pending: hide the section like before.
+                isAdmin = false
+                phase = .idle
+            } else {
+                phase = .failed(error.localizedDescription)
+            }
         }
     }
 
