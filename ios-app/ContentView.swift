@@ -690,8 +690,9 @@ struct ContentView: View {
                 ToolsTab()
                     .modifier(LiquidTabChrome(liquid: liquidTheme, chatEditing: chatComposerFocused || wallpaperMakerFocused, nestedNavigation: true))
             }
-            // Classic (default) keeps the original store; New (gallery) floats its capsule above the main
-            // dock and reserves the space for both itself. The main dock shows on this tab in both styles.
+            // Classic keeps the original store and folds the main dock into one unified row
+            // (restore circle, store bar, Mirsa AI); New (gallery) floats its capsule above the
+            // main dock and reserves the space for both itself.
             sixTab(.encrypted) { StoreStyleTab().modifier(LiquidTabChrome(liquid: liquidTheme, ownsBottomBar: true)) }
             sixTab(.personalHub) {
                 PersonalAppsHub()
@@ -711,7 +712,10 @@ struct ContentView: View {
         .onChange(of: vm.selectedTab) { _, t in loadedTabs.insert(t) }
         .environment(\.layoutDirection, .leftToRight)
         .overlay(alignment: .bottom) {
-            // The main dock stays visible on every tab, the App Store included in both store styles.
+            // The main dock stays visible on every tab — except the Classic App
+            // Store tab, where it folds away and the store bar takes the middle
+            // slot of one unified row (ClassicStoreFoldedRow). The New style
+            // keeps the dock and floats its capsule above it.
             if liquidTheme && !chatComposerFocused && !wallpaperMakerFocused {
                 GeometryReader { dockViewport in
                     // The overlay receives the safe viewport. Extend ONLY its
@@ -730,8 +734,11 @@ struct ContentView: View {
                         }
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
-                            ExpandableGlassDock(selection: $vm.selectedTab, items: LiquidTabItem.mainTabs, light: lightSourcesDock)
-                                .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
+                            if !dockState.classicStoreFolded {
+                                ExpandableGlassDock(selection: $vm.selectedTab, items: LiquidTabItem.mainTabs, light: lightSourcesDock)
+                                    .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
+                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                            }
                         }
                     }
                     .frame(width: dockViewport.size.width,

@@ -12,6 +12,7 @@ struct ClassicEncryptedAppsTab: View {
     @EnvironmentObject var vm: AppViewModel
     @ObservedObject private var store = EncryptedAppsStore.shared
     @ObservedObject private var storeAccount = AppStoreSectionModel.shared
+    @ObservedObject private var dockState = MirsaDockState.shared
     @State private var picking = false
     @State private var storeLoginAvailable = false
     @State private var showingAppStore = false
@@ -50,13 +51,22 @@ struct ClassicEncryptedAppsTab: View {
                                     onSignedOut: { storeViewID = UUID() })
             }
         }
-        .contentMargins(.bottom, 56 + MirsaSpacing.xs + MirsaTabBarMetrics.scrollClearance(bottomSafeArea), for: .scrollContent)
+        // The folded row sits in the dock's own band, so the dock clearance
+        // alone keeps content clear of it; the old bar-above-the-dock reserve
+        // (56 + xs) is gone with the old bar.
+        .contentMargins(.bottom, MirsaTabBarMetrics.scrollClearance(bottomSafeArea), for: .scrollContent)
         .ignoresSafeArea(.container, edges: .bottom)
         .overlay(alignment: .bottom) {
-            ClassicAppStoreSectionBar(selection: $section)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("store-classic-capsule")
-                .padding(.bottom, MirsaTabBarMetrics.scrollClearance(bottomSafeArea))
+            if dockState.classicStoreFolded {
+                ClassicStoreFoldedRow(section: $section, selection: $vm.selectedTab, onRestore: { unfoldDock() })
+                    .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(bottomSafeArea))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onAppear { if vm.selectedTab == .encrypted { foldDock() } }
+        .onDisappear { unfoldDock() }
+        .onChange(of: vm.selectedTab) { _, tab in
+            if tab == .encrypted { foldDock() } else { unfoldDock() }
         }
         .task {
             storeLoginAvailable = false
@@ -167,6 +177,18 @@ struct ClassicEncryptedAppsTab: View {
             storeViewID = UUID()
             await storeAccount.refresh()
         }
+    }
+
+    /// The Classic store tab folds the main dock away (see MirsaDockState):
+    /// entering this tab folds, leaving it or tapping the restore circle unfolds.
+    private func foldDock() {
+        guard !dockState.classicStoreFolded else { return }
+        withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = true }
+    }
+
+    private func unfoldDock() {
+        guard dockState.classicStoreFolded else { return }
+        withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = false }
     }
 
     // MARK: pages
@@ -872,5 +894,63 @@ private struct ClassicPackageEntryRow: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Folded dock row (Classic only)
+//
+// When the Classic store tab is active the main dock folds away and this one
+// unified bottom row takes its band: a small restore circle on the left, the
+// store bar in the middle, Mirsa AI's circle on the right. Tapping the left
+// circle brings the main dock back; tapping the store tab again re-folds.
+struct ClassicStoreFoldedRow: View {
+    @Binding var section: AppStoreSectionTab
+    @Binding var selection: AppTab
+    var onRestore: () -> Void
+    private var aiItem: LiquidTabItem? { LiquidTabItem.mainTabs.first { $0.tab == .mirsaAI } }
+
+    private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 10) {
+            restoreCircle
+            ClassicAppStoreSectionBar(selection: $section, embedded: true)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("store-classic-capsule")
+            if let ai = aiItem {
+                MirsaAICircleButton(selection: $selection, item: ai, light: false)
+            }
+        }
+        .padding(.horizontal, MirsaTabBarMetrics.sideInset)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("store-classic-folded-row")
+    }
+
+    /// Small glass circle that brings the main dock back.
+    private var restoreCircle: some View {
+        Button {
+            onRestore()
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Circle())
+        }
+        .padding(5)
+        .frame(width: 46, height: 46)
+        .background {
+            Color.clear
+                .modifier(MirsaDockGlass(shape: Circle(), light: false))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.mirsaPress)
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("store-classic-dock-restore")
+        .accessibilityLabel(t("Show the main bar", "إظهار الشريط الأساسي", "پیشاندانی شریتی سەرەکی", "Darika sereke nîşan bide"))
+        .accessibilityAddTraits(.isButton)
     }
 }

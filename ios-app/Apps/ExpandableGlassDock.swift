@@ -7,6 +7,11 @@ final class MirsaDockState: ObservableObject {
     static let shared = MirsaDockState()
     @Published var expansionHeight: CGFloat = 0
     @Published var isExpanded = false
+    /// Classic App Store style: the main dock is folded away and the store bar
+    /// takes the middle slot of one unified bottom row (restore circle, store
+    /// bar, Mirsa AI circle — see ClassicStoreFoldedRow). Owned by the Classic
+    /// store tab while it is the selected tab; false everywhere else.
+    @Published var classicStoreFolded = false
 }
 
 extension Notification.Name {
@@ -25,10 +30,8 @@ struct ExpandableGlassDock: View {
     private var expanded: Bool { dockState.isExpanded }
     @State private var lastHold = Date.distantPast
     @ObservedObject private var dockState = MirsaDockState.shared
-    @ObservedObject private var chatStore = ForgeChatStore.shared
-    @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    @AppStorage(StoreStyle.key) private var storeStyle = StoreStyle.fallback.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
     /// The bar itself holds the five non-AI tabs; Mirsa AI is its own circular
     /// button beside the bar (right side), with the unread badge.
     private var barItems: [LiquidTabItem] { items.filter { $0.tab != .mirsaAI } }
@@ -69,6 +72,14 @@ struct ExpandableGlassDock: View {
                 }
                 LiquidTabBar(selection: $selection, items: barItems, light: light, embedded: true,
                              onReselect: {
+                                 // Classic App Store style: re-tapping its tab folds the dock
+                                 // away again and the store bar takes the middle slot (see
+                                 // ClassicStoreFoldedRow). Downloads stays reachable there,
+                                 // so the expandable card does not open for this tab.
+                                 if selection == .encrypted && StoreStyle.from(storeStyle) == .classic {
+                                     withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = true }
+                                     return
+                                 }
                                  // The press that ends a hold must not toggle it shut again.
                                  guard Date().timeIntervalSince(lastHold) > 0.8 else { return }
                                  setExpanded(!expanded)
@@ -89,7 +100,7 @@ struct ExpandableGlassDock: View {
                     .accessibilityHidden(true)
             }
             if let ai = aiItem {
-                aiCircle(ai)
+                MirsaAICircleButton(selection: $selection, item: ai, light: light)
             }
         }
         .padding(.horizontal, MirsaTabBarMetrics.sideInset)
@@ -149,12 +160,22 @@ struct ExpandableGlassDock: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("dock-expanded-card")
     }
+}
 
-    /// Mirsa AI as its own circular button beside the bar (right side), with
-    /// the unread badge — the one addition on top of the 7bb3594 layout.
-    /// Visuals mirror LiquidTabBar.tabButton's AI rendering exactly (same
-    /// icon, glow, badge offset, label, Circle selection fill, Circle glass).
-    private func aiCircle(_ item: LiquidTabItem) -> some View {
+/// Mirsa AI as its own circular button beside the bar (right side), with the
+/// unread badge — the one addition on top of the 7bb3594 layout. Shared by the
+/// main dock and the Classic store's folded row, so both render the same
+/// button. Visuals mirror LiquidTabBar.tabButton's AI rendering exactly (same
+/// icon, glow, badge offset, label, Circle selection fill, Circle glass).
+struct MirsaAICircleButton: View {
+    @Binding var selection: AppTab
+    let item: LiquidTabItem
+    var light = false
+    @ObservedObject private var chatStore = ForgeChatStore.shared
+    @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
+
+    var body: some View {
         let selected = selection == item.tab
         return Button {
             withAnimation(MirsaMotion.select) { selection = item.tab }

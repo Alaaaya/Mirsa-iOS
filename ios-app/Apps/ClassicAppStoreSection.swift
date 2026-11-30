@@ -12,6 +12,9 @@ import CryptoKit
 
 struct ClassicAppStoreSectionBar: View {
     @Binding var selection: AppStoreSectionTab
+    /// In the folded dock row the bar takes the middle slot: no outer margins,
+    /// the row supplies them (side inset + the dock band's bottom gap).
+    var embedded = false
     @Namespace private var ns
 
     var body: some View {
@@ -47,9 +50,9 @@ struct ClassicAppStoreSectionBar: View {
         .padding(5)
         .frame(height: 56)
         .modifier(MirsaSolidCard(shape: Capsule(), tint: nil, elevation: 1))
-        .padding(.horizontal, MirsaSpacing.page + MirsaSpacing.xs)
-        .padding(.top, MirsaSpacing.xxs)
-        .padding(.bottom, MirsaSpacing.xs)
+        .padding(.horizontal, embedded ? 0 : MirsaSpacing.page + MirsaSpacing.xs)
+        .padding(.top, embedded ? 0 : MirsaSpacing.xxs)
+        .padding(.bottom, embedded ? 0 : MirsaSpacing.xs)
         .environment(\.layoutDirection, .leftToRight)
     }
 }

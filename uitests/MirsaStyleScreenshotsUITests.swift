@@ -319,6 +319,22 @@ final class MirsaStyleScreenshotsUITests: XCTestCase {
                     XCTAssertTrue(button.waitForExistence(timeout: 10), id)
                     XCTAssertTrue(button.isHittable, id)
                     button.tap()
+                    if style == "classic" && id == "Encrypted" {
+                        // Classic folds the dock into the unified row: the dock button is
+                        // gone, the store bar sits in the dock's band. Restore the dock
+                        // so the remaining tabs stay reachable.
+                        let bar = app.otherElements["store-classic-capsule"]
+                        XCTAssertTrue(bar.waitForExistence(timeout: 10), "classic store bar must fold into the dock band")
+                        let name = id.replacingOccurrences(of: " ", with: "_")
+                        shot(app, prefix + "_" + name + "_top")
+                        scrollToBottom(app)
+                        shot(app, prefix + "_" + name + "_bottom")
+                        let restore = app.buttons["store-classic-dock-restore"]
+                        XCTAssertTrue(restore.waitForExistence(timeout: 10)); restore.tap()
+                        XCTAssertTrue(dockButton(app, "Personal Apps Hub").waitForExistence(timeout: 10),
+                                      "main dock must return after restore")
+                        continue
+                    }
                     XCTAssertTrue(button.isSelected, id)
                     let name = id.replacingOccurrences(of: " ", with: "_")
                     shot(app, prefix + "_" + name + "_top")

@@ -66,7 +66,8 @@ final class UnderDock23UITests: XCTestCase {
             app.terminate()
         }
     }
-    private func assertDockAtWindowBottom(_ app: XCUIApplication, _ name: String) {
+    /// Real UIWindow geometry from the DEBUG probe (height + bottom safe area).
+    private func dockWindowGeometry(_ app: XCUIApplication) -> (height: CGFloat, safe: CGFloat)? {
         let probe = app.otherElements["mirsa-dock-window-geometry"]
         XCTAssertTrue(probe.waitForExistence(timeout: 10))
         let values = (probe.value as? String ?? "").split(separator: ";").reduce(into: [String: Double]()) { result, item in
@@ -74,10 +75,15 @@ final class UnderDock23UITests: XCTestCase {
             if pair.count == 2 { result[String(pair[0])] = Double(pair[1]) }
         }
         guard let heightValue = values["height"], let safeValue = values["safeBottom"] else {
-            XCTFail("Missing actual UIWindow safe-area geometry"); return
+            XCTFail("Missing actual UIWindow safe-area geometry"); return nil
         }
         let height = CGFloat(heightValue), safe = CGFloat(safeValue)
         XCTAssertGreaterThan(height, 100)
+        return (height, safe)
+    }
+
+    private func assertDockAtWindowBottom(_ app: XCUIApplication, _ name: String) {
+        guard let (height, safe) = dockWindowGeometry(app) else { return }
         let dock = app.otherElements["mirsa-tab-dock"]
         let expectedBottom = height - max(8, safe / 2)
         XCTAssertEqual(dock.frame.maxY, expectedBottom, accuracy: 1, name + " dock must sit near the actual home indicator")
@@ -93,6 +99,25 @@ final class UnderDock23UITests: XCTestCase {
         print("DOCK24 \(name) windowHeight=\(height) safeBottom=\(safe) dock=\(dock.frame)")
     }
 
+    /// Classic store tab: the folded row (restore circle, store bar, Mirsa AI)
+    /// sits in the dock's own band, so the AI circle's bottom is the dock's
+    /// old bottom and the 56pt store bar is centred 5pt above it.
+    private func assertClassicFoldedRowAtWindowBottom(_ app: XCUIApplication, _ name: String) {
+        guard let (height, safe) = dockWindowGeometry(app) else { return }
+        let expectedBottom = height - max(8, safe / 2)
+        let ai = app.buttons["main-tab-Mirsa AI"]
+        XCTAssertTrue(ai.waitForExistence(timeout: 10))
+        XCTAssertEqual(ai.frame.maxY, expectedBottom, accuracy: 1, name + " folded row must sit near the actual home indicator")
+        let bar = app.otherElements["store-classic-capsule"]
+        XCTAssertEqual(bar.frame.maxY, expectedBottom - 5, accuracy: 2, name + " store bar is centred in the 66pt folded row")
+        if safe > 20 {
+            XCTAssertGreaterThan(ai.frame.maxY, height - safe - 8 + 10,
+                                name + " must lower the old safe-area-anchored dock, not only raise the store bar")
+        }
+        XCTAssertLessThanOrEqual(ai.frame.maxY, app.frame.maxY - 8)
+        print("DOCK24 \(name) windowHeight=\(height) safeBottom=\(safe) foldedRowAI=\(ai.frame) bar=\(bar.frame)")
+    }
+
     func testBothStoreStylesKeepEveryInnerPageAboveLoweredMainDock() {
         for lang in MirsaUILanguages.selected(["en", "ar"]) {
             for style in ["new", "classic"] {
@@ -103,27 +128,63 @@ final class UnderDock23UITests: XCTestCase {
                 app.launch()
                 let tab = app.buttons["main-tab-Encrypted"]
                 XCTAssertTrue(tab.waitForExistence(timeout: 15)); tab.tap()
+                // Let the Classic fold animation finish before asserting the dock is gone.
+                if style == "classic" { Thread.sleep(forTimeInterval: 0.8) }
                 let pages = style == "new" ? ["discover", "search", "downloads", "packages", "account"] : ["search", "downloads", "packages", "account"]
                 for page in pages {
                     let button = app.buttons["store-tab-" + page]
                     XCTAssertTrue(button.waitForExistence(timeout: 10)); XCTAssertTrue(button.isHittable); button.tap()
                     let bar = app.otherElements[style == "new" ? "store-gallery-capsule" : "store-classic-capsule"]
                     XCTAssertTrue(bar.waitForExistence(timeout: 10))
-                    let dock = app.otherElements["mirsa-tab-dock"]
                     let name = lang + "-" + style + "-" + page
-                    assertDockAtWindowBottom(app, name)
-                    XCTAssertLessThanOrEqual(bar.frame.maxY, dock.frame.minY - 8,
-                                             name + " inner bar must be fully above the main dock")
-                    XCTAssertGreaterThanOrEqual(bar.frame.minX, app.frame.minX)
-                    XCTAssertLessThanOrEqual(bar.frame.maxX, app.frame.maxX)
-                    for item in pages {
-                        let control = app.buttons["store-tab-" + item]
-                        XCTAssertTrue(control.isHittable, name + " inner control must not be covered")
-                        XCTAssertLessThanOrEqual(control.frame.maxY, dock.frame.minY - 8)
+                    if style == "classic" {
+                        // Classic folds the main dock into one unified row: the store bar
+                        // sits in the dock's own band between the restore circle and Mirsa AI.
+                        let dock = app.otherElements["mirsa-tab-dock"]
+                        XCTAssertFalse(dock.exists, name + " main dock must be folded away on the Classic store tab")
+                        assertClassicFoldedRowAtWindowBottom(app, name)
+                        let restore = app.buttons["store-classic-dock-restore"]
+                        XCTAssertTrue(restore.waitForExistence(timeout: 10))
+                        XCTAssertTrue(restore.isHittable, name + " restore circle must be tappable")
+                        let ai = app.buttons["main-tab-Mirsa AI"]
+                        XCTAssertTrue(ai.exists, name + " Mirsa AI must stay visible in the folded row")
+                        XCTAssertEqual(ai.frame.midY, bar.frame.midY, accuracy: 1, name + " AI circle and store bar share the folded row")
+                        XCTAssertGreaterThanOrEqual(bar.frame.minX, app.frame.minX)
+                        XCTAssertLessThanOrEqual(bar.frame.maxX, app.frame.maxX)
+                        for item in pages {
+                            let control = app.buttons["store-tab-" + item]
+                            XCTAssertTrue(control.isHittable, name + " inner control must not be covered")
+                        }
+                    } else {
+                        let dock = app.otherElements["mirsa-tab-dock"]
+                        assertDockAtWindowBottom(app, name)
+                        XCTAssertLessThanOrEqual(bar.frame.maxY, dock.frame.minY - 8,
+                                                 name + " inner bar must be fully above the main dock")
+                        XCTAssertGreaterThanOrEqual(bar.frame.minX, app.frame.minX)
+                        XCTAssertLessThanOrEqual(bar.frame.maxX, app.frame.maxX)
+                        for item in pages {
+                            let control = app.buttons["store-tab-" + item]
+                            XCTAssertTrue(control.isHittable, name + " inner control must not be covered")
+                            XCTAssertLessThanOrEqual(control.frame.maxY, dock.frame.minY - 8)
+                        }
                     }
                     shot("dock24-" + name)
                     let ax = XCTAttachment(string: app.debugDescription)
                     ax.name = "dock24-" + name + "-geometry"; ax.lifetime = .keepAlways; add(ax)
+                }
+                if style == "classic" {
+                    // Restore circle brings the main dock back; re-tapping the store tab folds again.
+                    let restore = app.buttons["store-classic-dock-restore"]
+                    XCTAssertTrue(restore.waitForExistence(timeout: 10)); restore.tap()
+                    let dock = app.otherElements["mirsa-tab-dock"]
+                    XCTAssertTrue(dock.waitForExistence(timeout: 10), "main dock must return after restore")
+                    Thread.sleep(forTimeInterval: 0.8)
+                    XCTAssertFalse(app.otherElements["store-classic-capsule"].exists, "store bar must hide while the main dock is back")
+                    let tabAgain = app.buttons["main-tab-Encrypted"]
+                    XCTAssertTrue(tabAgain.isHittable); tabAgain.tap()
+                    XCTAssertTrue(app.otherElements["store-classic-capsule"].waitForExistence(timeout: 10), "store bar must fold back on re-tap")
+                    Thread.sleep(forTimeInterval: 0.8)
+                    XCTAssertFalse(app.otherElements["mirsa-tab-dock"].exists, "main dock must fold away again")
                 }
                 app.terminate()
             }
