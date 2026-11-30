@@ -290,7 +290,11 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         let p = &profiles[index].parsed;
         if p.team_id() != team { return Err(format!("فريق البروفايل مختلف للتطبيق {id}.")); }
         let executable = node.executable().map_err(|e| nested::file_error(app, &node.path, e))?;
-        let bytes = std::fs::read(&executable).map_err(|e| nested::file_error(app, &executable, e))?;
+        // Stream the entitlements read: fs::read loaded the whole executable
+        // into RAM (hundreds of MB for TikTok) just to parse its small
+        // signature blob. read_macho maps big files from disk instead, so
+        // only the header and signature pages are ever faulted in.
+        let bytes = crate::ipa_editor::read_macho(&executable).map_err(|e| nested::file_error(app, &executable, e))?;
         let mut requested = nested::read_entitlements(&bytes)
             .map_err(|e| nested::file_error(app, &executable, e))?;
         if node.path == app && !opts.custom_entitlements_path.is_empty() {

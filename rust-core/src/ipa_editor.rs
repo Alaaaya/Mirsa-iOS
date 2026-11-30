@@ -496,7 +496,11 @@ impl std::ops::DerefMut for MachBytes {
     fn deref_mut(&mut self)->&mut[u8] { let all: &mut[u8]=match &mut self.storage {MachStorage::Owned(v)=>v, MachStorage::Mapped(m)=>m}; &mut all[self.start..self.end] }
 }
 impl AsRef<[u8]> for MachBytes { fn as_ref(&self)->&[u8] { self } }
-fn read_macho(p: &Path) -> Result<MachBytes> {
+/// Disk-backed Mach-O reader shared with the signer: files over 16 MiB are
+/// mapped from an unlinked snapshot instead of being loaded into a Vec, so
+/// reading a hundreds-of-MB executable (TikTok) never spikes RAM. Only the
+/// pages the caller actually touches (header, signature) become resident.
+pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
     let mut input=File::open(p).map_err(err)?;
     let size=input.metadata().map_err(err)?.len();
     if size > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: Mach-O file is {} (limit {})", human_bytes(size), human_bytes(IPA_EXECUTABLE_LIMIT))); }
@@ -1091,7 +1095,7 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
             .checked_add(data.len())
             .ok_or("Code size overflow")?;
         if total_code > 256 * 1024 * 1024 {
-            return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code)));
+            return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code as u64)));
         }
         patches.insert(p, data);
     }

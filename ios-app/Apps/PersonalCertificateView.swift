@@ -706,6 +706,16 @@ enum PersonalCertificateSigner {
                                           return url.path
                                       }]
         try control.checkpoint()
+        // Crash-reason record (#26): if Mirsa is jetsammed mid-signing the
+        // process dies without running any defer, so this file is the only
+        // trace. Written before the heavy step; the defer below clears it on
+        // every normal exit (success or handled error).
+        let crashRecord = SigningCrashRecordStore.begin(
+            operation: "personal_sign",
+            appName: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String ?? runtimeBundleID),
+            bundleId: runtimeBundleID,
+            step: "signing")
+        defer { SigningCrashRecordStore.clear() }
         let callback = PersonalSigningCallback(control: control, report: progress)
         let context = Unmanaged.passRetained(callback).toOpaque()
         defer { Unmanaged<PersonalSigningCallback>.fromOpaque(context).release() }
@@ -741,6 +751,7 @@ enum PersonalCertificateSigner {
         try RuntimeOriginalIPA.verify(ipa, expected: originalSHA)
         try PersonalInjectionProof.verify(injectionProof, app: app)
         progress(PersonalSigningEvent(stage: .packaging))
+        SigningCrashRecordStore.update(crashRecord, step: "packaging")
         let output = try pack(root: root, options: options)
         var handedOff = false
         defer { if !handedOff { MirsaManagedTmp.end(output.deletingLastPathComponent()) } }
@@ -769,6 +780,7 @@ enum PersonalCertificateSigner {
         r.signedInfoPlist = try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .binary, options: 0)
         if install {
             // Real device install of the just-signed bundle. The packed IPA is kept on failure.
+            SigningCrashRecordStore.update(crashRecord, step: "installing")
             do {
                 try control.checkpoint()
                 progress(PersonalSigningEvent(stage: .connecting))

@@ -288,7 +288,12 @@ pub(super) fn check_macho_file(path: &Path) -> Result<()> {
     if file.read_exact(&mut magic).is_ok() && matches!(magic,
         [0xcf,0xfa,0xed,0xfe] | [0xfe,0xed,0xfa,0xcf] | [0xce,0xfa,0xed,0xfe] | [0xfe,0xed,0xfa,0xce] |
         [0xca,0xfe,0xba,0xbe] | [0xbe,0xba,0xfe,0xca] | [0xca,0xfe,0xba,0xbf] | [0xbf,0xba,0xfe,0xca]) {
-        crate::ipa_editor::encryption_status(&fs::read(path).map_err(error)?)?;
+        // Stream the encryption check: fs::read loaded the whole executable
+        // into RAM (hundreds of MB for TikTok) although only the header and
+        // load commands are parsed. read_macho maps big files from disk.
+        // The 4-byte magic pre-check above keeps non-Mach-O files (huge
+        // assets) from ever reaching read_macho's executable size limit.
+        crate::ipa_editor::encryption_status(&crate::ipa_editor::read_macho(path).map_err(error)?)?;
     }
     Ok(())
 }

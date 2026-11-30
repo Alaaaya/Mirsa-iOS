@@ -13,6 +13,8 @@ struct MirsaApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var vm = AppViewModel()
     @StateObject private var language = AppLanguageStore.shared
+    // #26: signing interrupted by a crash (jetsam) in the previous run, if any.
+    @State private var staleSigningCrash: SigningCrashRecord?
 
     init() {
         // Route Rust tracing/idevice logs into the app's vm log array.
@@ -69,6 +71,19 @@ struct MirsaApp: App {
                 if !MirsaUITestHarness.active { await ForgeStore.shared.syncFixInbox() }
             }
             .task { if !MirsaUITestHarness.active { await AppStoreSectionModel.shared.refresh() } }
+            // #26: a stale signing record means the previous run died
+            // mid-signing (jetsam/OOM). Show it once, then it is gone.
+            .task { staleSigningCrash = SigningCrashRecordStore.consumeStale() }
+            .alert(MirsaTr.lit("Signing was interrupted"), isPresented: Binding(
+                get: { staleSigningCrash != nil },
+                set: { if !$0 { staleSigningCrash = nil } }
+            )) {
+                Button(MirsaTr.lit("OK")) { staleSigningCrash = nil }
+            } message: {
+                if let record = staleSigningCrash {
+                    Text("\(MirsaTr.lit("App")): \(record.appName)\n\(MirsaTr.lit("Step")): \(record.displayStep)\n\(MirsaTr.lit("Started")): \(record.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
