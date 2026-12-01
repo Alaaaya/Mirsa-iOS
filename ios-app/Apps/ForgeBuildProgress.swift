@@ -1,19 +1,18 @@
 import Foundation
 
-/// Build progress for the Dylib Forge "waiting" card (#33).
+/// Build progress for the Dylib Forge "waiting" card (#33, stage support #34).
 ///
 /// What is REAL here and what is estimated — read before changing the math:
-/// - The server's dylib_status answers only queued / building / ready / failed
-///   (verified in server.py: no stage, percent or ETA field). So the only
-///   true signals are: code sent (submit returned a job id), queued,
-///   building, ready, failed.
-/// - The six steps and the 0–10 / 10–30 / 30–85 / 85–100 bands are the
-///   owner's spec: inside "building" the step follows the percent band,
-///   and the percent follows elapsed time against the average of the last
-///   successful builds on this device (default 5 min with no history).
-///   Nothing here is presented as a server-reported stage. For TRUE
-///   GitHub-run stages the server's status endpoint would need a `stage`
-///   field — a server-side change, not a client one.
+/// - The server's dylib_status answers queued / building / ready / failed and,
+///   since #34, a `stage` field ("decrypt" / "assemble" / "encrypt_upload")
+///   reported live by the GitHub runner. When the stage is present the card
+///   step is REAL; only the percent inside the band is estimated, from the
+///   time spent in the stage against its share of the average.
+/// - When the stage is absent (older server, or the runner's ping hasn't
+///   arrived yet) the step falls back to the time estimate against the
+///   average of the last successful builds on this device (default 5 min
+///   with no history). The six steps and the 0–10 / 10–30 / 30–85 / 85–100
+///   bands are the owner's spec.
 
 enum ForgeBuildStep: Int, CaseIterable {
     case sent = 0, queued, decrypt, assemble, encryptUpload, ready
@@ -44,14 +43,28 @@ struct ForgeBuildProgress {
     static let defaultAverage: TimeInterval = 300
 
     /// Progress from the raw server status ("queued" / "building" / "ready").
-    static func current(rawStatus: String, startedAt: Date?, buildingSince: Date?,
-                        average: TimeInterval, now: Date) -> ForgeBuildProgress {
+    /// `stage` is the real GitHub-run stage from the server (#34); when it is
+    /// present the step is real and only the percent inside the band is
+    /// estimated from the time spent in the stage. When it is absent the
+    /// step falls back to the time estimate against the average.
+    static func current(rawStatus: String, stage: String? = nil, startedAt: Date? = nil,
+                        buildingSince: Date? = nil, stageSince: Date? = nil,
+                        average: TimeInterval = defaultAverage, now: Date = Date()) -> ForgeBuildProgress {
         let start = startedAt ?? now
         let elapsed = max(0, now.timeIntervalSince(start))
         switch rawStatus {
         case "ready":
             return ForgeBuildProgress(step: .ready, fraction: 1, elapsed: elapsed, remaining: 0, isFailed: false)
         case "building":
+            if let step = step(forStage: stage) {
+                // Real stage: percent inside its band from time spent in it.
+                let (bandStart, bandWidth, share) = band(for: step)
+                let inStage = stageSince.map { max(0, now.timeIntervalSince($0)) } ?? 0
+                let expected = max(30, share * average)
+                let fraction = min(bandStart + min(inStage / expected, 1) * bandWidth, bandStart + bandWidth)
+                return ForgeBuildProgress(step: step, fraction: fraction, elapsed: elapsed,
+                                          remaining: max(0, average - elapsed), isFailed: false)
+            }
             let queueElapsed = max(0, (buildingSince ?? start).timeIntervalSince(start))
             let expectedBuild = max(average - queueElapsed, 60)
             let buildElapsed = max(0, now.timeIntervalSince(buildingSince ?? start))
@@ -64,6 +77,27 @@ struct ForgeBuildProgress {
             let fraction = min(elapsed / max(average, 1), 0.10)
             return ForgeBuildProgress(step: .queued, fraction: fraction, elapsed: elapsed,
                                       remaining: max(0, average - elapsed), isFailed: false)
+        }
+    }
+
+    /// Server stage string ("decrypt" / "assemble" / "encrypt_upload") to the
+    /// card step. "queued" and anything unknown return nil → time estimate.
+    static func step(forStage stage: String?) -> ForgeBuildStep? {
+        switch stage {
+        case "decrypt": return .decrypt
+        case "assemble": return .assemble
+        case "encrypt_upload": return .encryptUpload
+        default: return nil
+        }
+    }
+
+    /// Percent band start, width and expected share of the average per step.
+    static func band(for step: ForgeBuildStep) -> (start: Double, width: Double, share: Double) {
+        switch step {
+        case .decrypt: return (0.10, 0.20, 0.20)
+        case .assemble: return (0.30, 0.55, 0.55)
+        case .encryptUpload: return (0.85, 0.15, 0.15)
+        default: return (0, 0, 0)
         }
     }
 

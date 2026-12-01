@@ -274,10 +274,13 @@ enum DylibForgeClient {
         let sha256: String?
         let size: Int64?
         let architectures: [String]?
+        /// Real GitHub-run stage from the server (#34): "queued" / "decrypt" /
+        /// "assemble" / "encrypt_upload". Absent on older servers.
+        let stage: String?
         enum CodingKeys: String, CodingKey {
             case jobID = "job_id", status, error
             case buildLog = "build_log", logURL = "log_url", downloadURL = "download_url"
-            case sha256, size, architectures
+            case sha256, size, architectures, stage
         }
     }
 
@@ -337,9 +340,38 @@ enum DylibForgeClient {
         }
     }
 
+    /// For Logos / Obj-C only: prepends the UIKit + Foundation imports when
+    /// the code lacks them, so the build never fails on a missing import.
+    /// Each import is added only when no such import line exists already.
+    static func ensureImports(code: String, language: Language) -> String {
+        guard language == .logos || language == .objc else { return code }
+        guard !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return code }
+        var missing: [String] = []
+        if !hasImport(code: code, header: "UIKit/UIKit\\.h", module: "UIKit") {
+            missing.append("#import <UIKit/UIKit.h>")
+        }
+        if !hasImport(code: code, header: "Foundation/Foundation\\.h", module: "Foundation") {
+            missing.append("#import <Foundation/Foundation.h>")
+        }
+        guard !missing.isEmpty else { return code }
+        return (missing + [code]).joined(separator: "\n")
+    }
+
+    /// True when the code has a real import line for the header or the module.
+    /// Only import lines count — a mention inside a comment doesn't.
+    private static func hasImport(code: String, header: String, module: String) -> Bool {
+        let pattern = "^[ \\t]*#\\s*(?:import|include)\\s*[<\"]" + header + "[>\"]"
+            + "|^[ \\t]*@import\\s+" + module + "\\s*;"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines]) else { return false }
+        return regex.firstMatch(in: code, options: [], range: NSRange(code.startIndex..., in: code)) != nil
+    }
+
     /// 202 + job_id. Dispatch failures still return a durable job id; polling
     /// then reports the specific error.
     static func submit(code: String, name: String, language: Language, token: String) async throws -> String {
+        // Defensive: the model normalizes the visible code too, but any other
+        // submit path still gets the imports.
+        let code = ensureImports(code: code, language: language)
         let (data, status) = try await post([
             "action": "dylib_submit",
             "code": code,
@@ -478,6 +510,11 @@ final class DylibForgeModel: ObservableObject {
     @Published var buildingSince: Date?
     /// Raw server status ("queued" / "building") behind the localized text.
     @Published var lastRawStatus = "queued"
+    /// Real GitHub-run stage from the server ("decrypt" / "assemble" /
+    /// "encrypt_upload"), when the server reported one.
+    @Published var lastStage: String?
+    /// When the stage last changed — drives the percent inside its band.
+    private var stageSince: Date?
     /// Fraction reached at the last poll — kept for the failure snapshot.
     private var lastFraction: Double = 0
     @Published var notice: String?
@@ -577,8 +614,8 @@ final class DylibForgeModel: ObservableObject {
     func progress(now: Date) -> ForgeBuildProgress {
         switch phase {
         case .polling:
-            return ForgeBuildProgress.current(rawStatus: lastRawStatus, startedAt: startedAt,
-                                              buildingSince: buildingSince, average: averageDuration, now: now)
+            return ForgeBuildProgress.current(rawStatus: lastRawStatus, stage: lastStage, startedAt: startedAt,
+                                              buildingSince: buildingSince, stageSince: stageSince, average: averageDuration, now: now)
         case .ready:
             return ForgeBuildProgress.current(rawStatus: "ready", startedAt: startedAt,
                                               buildingSince: buildingSince, average: averageDuration, now: now)
@@ -595,6 +632,11 @@ final class DylibForgeModel: ObservableObject {
     func build() async {
         guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { notice = DylibForgeText.nameEmpty; return }
         guard DylibForgeClient.isValidName(name) else { notice = DylibForgeText.nameInvalid; return }
+        // Auto-add the UIKit + Foundation imports for Logos / Obj-C when the
+        // code lacks them, so the build never fails on a missing import. The
+        // editor shows exactly what is sent, so compiler line numbers match.
+        let normalized = DylibForgeClient.ensureImports(code: code, language: language)
+        if normalized != code { code = normalized }
         let bytes = DylibForgeClient.codeByteCount(code)
         guard bytes >= 1 else { notice = DylibForgeText.codeEmpty; return }
         guard bytes <= DylibForgeClient.maxCodeBytes else { notice = DylibForgeText.codeTooBig(DylibForgeClient.maxCodeBytes); return }
@@ -614,6 +656,8 @@ final class DylibForgeModel: ObservableObject {
             startedAt = Date()
             buildingSince = nil
             lastRawStatus = "queued"
+            lastStage = nil
+            stageSince = nil
             lastFraction = 0
             UserDefaults.standard.set(startedAt, forKey: Self.jobStartedAtKey)
             UserDefaults.standard.removeObject(forKey: Self.jobBuildingSinceKey)
@@ -729,8 +773,8 @@ final class DylibForgeModel: ObservableObject {
         }
         if status == "failed" || status == "error" || st.error != nil {
             let now = Date()
-            let current = ForgeBuildProgress.current(rawStatus: lastRawStatus, startedAt: startedAt,
-                                                     buildingSince: buildingSince, average: averageDuration, now: now)
+            let current = ForgeBuildProgress.current(rawStatus: lastRawStatus, stage: lastStage, startedAt: startedAt,
+                                                     buildingSince: buildingSince, stageSince: stageSince, average: averageDuration, now: now)
             lastFraction = current.fraction
             let errorLine = st.buildLog.flatMap { ForgeBuildLog.firstErrorLine(ForgeBuildLog.sanitize($0)) }
             phase = .failed(message: st.error ?? DylibForgeText.failed, log: st.buildLog,
@@ -744,8 +788,9 @@ final class DylibForgeModel: ObservableObject {
             buildingSince = Date()
             UserDefaults.standard.set(buildingSince, forKey: Self.jobBuildingSinceKey)
         }
-        let current = ForgeBuildProgress.current(rawStatus: status, startedAt: startedAt,
-                                                 buildingSince: buildingSince, average: averageDuration, now: Date())
+        if st.stage != lastStage { lastStage = st.stage; stageSince = Date() }
+        let current = ForgeBuildProgress.current(rawStatus: status, stage: st.stage, startedAt: startedAt,
+                                                 buildingSince: buildingSince, stageSince: stageSince, average: averageDuration, now: Date())
         lastFraction = current.fraction
         phase = .polling(jobID: st.jobID,
                          status: status == "building" ? DylibForgeText.buildingStatus : DylibForgeText.queued)
