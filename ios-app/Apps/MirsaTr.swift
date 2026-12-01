@@ -2289,6 +2289,27 @@ enum MirsaTr {
         "Zoom & Framing": "Zoom & Ausschnitt",
         "iOS 27.2 beta 3 or newer detected: Apple patched the AirTraffic exploit on this version. Operations will likely fail.": "iOS 27.2 Beta 3 oder neuer erkannt: Apple hat den AirTraffic-Exploit in dieser Version gepatcht. Vorgänge schlagen wahrscheinlich fehl.",
         "• In iLoader: Settings › Export Pairing File › save to Files.\n• In Jitterbug: Export your <UDID>.mobiledevicepairing.\n• On PC/Mac: Run jitterbugpair or export from SideServer / AltServer, then AirDrop to your iPhone.": "• In iLoader: Einstellungen › Pairing-Datei exportieren › in Dateien sichern.\n• In Jitterbug: Exportiere deine <UDID>.mobiledevicepairing.\n• Auf PC/Mac: Führe jitterbugpair aus oder exportiere aus SideServer / AltServer und sende die Datei per AirDrop an dein iPhone.",
+        // Sounds («الأصوات»)
+        "Sounds": "Sounds",
+        "Scan sounds": "Sounds scannen",
+        "Sounds apply before signing.": "Sounds werden vor dem Signieren angewendet.",
+        "No audio files in this app.": "Keine Audiodateien in dieser App.",
+        "Main app": "Haupt-App",
+        "Replace": "Ersetzen",
+        "Replace from Files": "Aus Dateien ersetzen",
+        "Create sound": "Sound erstellen",
+        "Restore original": "Original wiederherstellen",
+        "Replaced": "Ersetzt",
+        "Sound replaced. It will be used when you sign.": "Sound ersetzt. Er wird beim Signieren verwendet.",
+        "Original restored.": "Original wiederhergestellt.",
+        "Could not read this sound file.": "Diese Sounddatei konnte nicht gelesen werden.",
+        "Could not convert this sound. MP3 encoding is not supported — pick an MP3 file instead.": "Dieser Sound konnte nicht konvertiert werden. MP3-Kodierung wird nicht unterstützt — wähle stattdessen eine MP3-Datei.",
+        "Voice creation is not available on the server yet.": "Die Spracherstellung ist auf dem Server noch nicht verfügbar.",
+        "Write some text first.": "Schreib zuerst einen Text.",
+        "Text is too long (max 500 characters).": "Text ist zu lang (max. 500 Zeichen).",
+        "Type the text for the new sound. It will replace this file in the same format.": "Gib den Text für den neuen Sound ein. Er ersetzt diese Datei im gleichen Format.",
+        "The generated sound is too large.": "Der generierte Sound ist zu groß.",
+        "The server answered with something that is not a sound.": "Der Server hat mit etwas geantwortet, das kein Sound ist.",
     ]
 
     /// German for a string some helper already resolved to English (the four-language `tr`).

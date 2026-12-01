@@ -43,6 +43,12 @@ struct PersonalProjectDetailView: View {
     /// Linked-device steps sheet (patch #10) for the attempt that just finished.
     @State private var linkedStepsPlan: LinkedDeviceNotifications.Plan?
     @StateObject private var versionArchive = MirsaVersionArchive.shared
+    /// Sounds replacement («الأصوات»): scan / preview / replace / restore.
+    @StateObject private var sounds = SoundReplacementStore()
+    @State private var soundTarget: SoundFile?
+    @State private var pickingSoundFile = false
+    @State private var soundCreating: SoundFile?
+    @State private var soundText = ""
 
     private var configOnly: Bool { selected == nil }
     private var selected: PersonalIdentityVault.SavedIdentity? {
@@ -78,6 +84,14 @@ struct PersonalProjectDetailView: View {
                     throw SideloadError.message("Choose an image smaller than 16 MB.")
                 }
                 try setProjectIcon(Data(contentsOf: url))
+            } catch { message = error.localizedDescription }
+        }
+        .fileImporter(isPresented: $pickingSoundFile, allowedContentTypes: SoundReplacementStore.audioTypes) { result in
+            guard let sound = soundTarget else { return }
+            soundTarget = nil
+            do {
+                let url = try result.get()
+                replaceSoundFromFiles(sound, picked: url)
             } catch { message = error.localizedDescription }
         }
         // Keep the presenter on the editor, not inside the transient Menu.
@@ -126,6 +140,33 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
+        .sheet(item: $soundCreating) { sound in
+            NavigationStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(sound.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(tr("Type the text for the new sound. It will replace this file in the same format.", "اكتب النص للصوت الجديد. رح يبدّل هالملف بنفس الصيغة.", ckb: "Type the text for the new sound. It will replace this file in the same format.", kmr: "Type the text for the new sound. It will replace this file in the same format."))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    TextEditor(text: $soundText).frame(minHeight: 120)
+                        .padding(8).background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    HStack {
+                        Text("\(soundText.count)/\(SoundTTSClient.maxTextCharacters)").font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        if sounds.generatingPath == sound.path { ProgressView().controlSize(.small) }
+                    }
+                    Button {
+                        let text = soundText
+                        soundCreating = nil
+                        createSound(sound, text: text)
+                    } label: {
+                        Label(tr("Create sound", "إنشاء صوت", ckb: "Create sound", kmr: "Create sound"), systemImage: "waveform")
+                            .frame(maxWidth: .infinity)
+                    }.buttonStyle(.borderedProminent).disabled(soundText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sounds.generatingPath != nil)
+                    Spacer()
+                }.padding()
+                    .navigationTitle(tr("Create sound", "إنشاء صوت", ckb: "Create sound", kmr: "Create sound"))
+                    .toolbar { ToolbarItem(placement: .topBarLeading) { Button(personalText("Close", "إغلاق")) { soundCreating = nil } } }
+            }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        }
         .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil } })) {
             Button(personalText("OK", "تمام")) { resultAlert = nil }
         } message: { Text(resultAlert ?? "") }
@@ -149,7 +190,7 @@ struct PersonalProjectDetailView: View {
             }
         }
         .onChange(of: scenePhase) { phase in if phase != .active { draftWriter.flush() } }
-        .onDisappear { draftWriter.flush(); if !sharing { cleanOutput() } }
+        .onDisappear { draftWriter.flush(); sounds.stopPreview(); if !sharing { cleanOutput() } }
     }
 
     // MARK: Classic (default, original design)
@@ -163,6 +204,7 @@ struct PersonalProjectDetailView: View {
                     appCard
                     outputCard
                     tweaksCard
+                    soundsCard
                     settingsCard
                     depsCard
                     certificateCard
@@ -361,6 +403,118 @@ struct PersonalProjectDetailView: View {
             }
         }.lcCard()
     }
+
+    // MARK: - Sounds («الأصوات»)
+
+    /// Lists the app's audio files with preview, Files replacement,
+    /// server-generated sound («إنشاء صوت») and per-file restore. Replacements
+    /// are staged as BundleOverlay writeFile ops, so prepare() applies them
+    /// to the signing workspace copy before injection and signing.
+    private var soundsCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label(tr("Sounds", "الأصوات", ckb: "Sounds", kmr: "Sounds"), systemImage: "speaker.wave.2.fill").font(.subheadline.weight(.semibold))
+                Spacer()
+                if sounds.scanning { ProgressView().controlSize(.small) }
+                else if sounds.loaded { Text("\(sounds.sounds.count)").font(.caption2).foregroundStyle(.secondary) }
+                Button { Task { sounds.loaded = false; await loadSounds() } } label: {
+                    Label(tr("Scan sounds", "فحص الأصوات", ckb: "Scan sounds", kmr: "Scan sounds"), systemImage: "arrow.clockwise")
+                }.disabled(sounds.scanning).buttonStyle(.mirsaPress)
+            }
+            if !sounds.loaded {
+                Text(tr("Sounds apply before signing.", "الأصوات بتنحط قبل التوقيع.", ckb: "Sounds apply before signing.", kmr: "Sounds apply before signing."))
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button { Task { await loadSounds() } } label: {
+                    Label(tr("Scan sounds", "فحص الأصوات", ckb: "Scan sounds", kmr: "Scan sounds"), systemImage: "magnifyingglass")
+                }.disabled(sounds.scanning).buttonStyle(.mirsaPress)
+            } else if sounds.sounds.isEmpty {
+                Text(tr("No audio files in this app.", "ما في ملفات صوت بهالتطبيق.", ckb: "No audio files in this app.", kmr: "No audio files in this app."))
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(sounds.sounds) { sound in soundRow(sound) }
+            }
+        }.lcCard()
+            .task { if !sounds.loaded && !sounds.scanning { await loadSounds() } }
+    }
+
+    private func soundRow(_ sound: SoundFile) -> some View {
+        let replaced = sounds.isReplaced(sound.path, overlay: draft.bundleOverlay)
+        let busy = sounds.busyPath == sound.path || sounds.generatingPath == sound.path
+        return HStack(spacing: 10) {
+            Button { sounds.togglePreview(sound, appRoot: bundleDirs.original, overlay: draft.bundleOverlay, staging: bundleDirs.staging) } label: {
+                Image(systemName: sounds.playingPath == sound.path ? "stop.circle.fill" : "play.circle.fill")
+            }.buttonStyle(.mirsaPress)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(sound.name).font(.subheadline).lineLimit(1)
+                Text(((sound.directory.isEmpty ? tr("Main app", "التطبيق الرئيسي", ckb: "Main app", kmr: "Main app") : sound.directory) + " · " + sound.displaySize + (replaced ? " · " + tr("Replaced", "مستبدل", ckb: "Replaced", kmr: "Replaced") : "")))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if replaced {
+                Button { restoreSound(sound) } label: {
+                    Text(tr("Restore original", "رجّع الأصلي", ckb: "Restore original", kmr: "Restore original")).font(.caption)
+                }.buttonStyle(.mirsaPress).disabled(busy)
+            }
+            Menu {
+                Button { soundTarget = sound; pickingSoundFile = true } label: {
+                    Label(tr("Replace from Files", "استبدال من الملفات", ckb: "Replace from Files", kmr: "Replace from Files"), systemImage: "folder")
+                }
+                Button { soundText = ""; soundCreating = sound } label: {
+                    Label(tr("Create sound", "إنشاء صوت", ckb: "Create sound", kmr: "Create sound"), systemImage: "waveform")
+                }
+            } label: {
+                Text(tr("Replace", "استبدال", ckb: "Replace", kmr: "Replace")).font(.caption)
+            }.disabled(busy)
+        }.buttonStyle(.mirsaPress).padding(10).background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func loadSounds() async {
+        do { try await sounds.load(ipa: library.url(app), dirs: bundleDirs) }
+        catch { message = error.localizedDescription }
+    }
+
+    private func replaceSoundFromFiles(_ sound: SoundFile, picked: URL) {
+        let scoped = picked.startAccessingSecurityScopedResource()
+        defer { if scoped { picked.stopAccessingSecurityScopedResource() } }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mirsa-picked-\(UUID().uuidString).\(picked.pathExtension)")
+        do { try FileManager.default.copyItem(at: picked, to: tmp) } catch { message = error.localizedDescription; return }
+        Task {
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            do {
+                var overlay = draft.bundleOverlay ?? BundleOverlay()
+                try await sounds.applyReplacement(sound: sound, fileURL: tmp, appRoot: bundleDirs.original, staging: bundleDirs.staging, overlay: &overlay)
+                draft.bundleOverlay = overlay.isEmpty ? nil : overlay
+                message = tr("Sound replaced. It will be used when you sign.", "تبدّل الصوت. رح ينحط وقت التوقيع.", ckb: "Sound replaced. It will be used when you sign.", kmr: "Sound replaced. It will be used when you sign.")
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func createSound(_ sound: SoundFile, text: String) {
+        Task {
+            sounds.generatingPath = sound.path
+            defer { sounds.generatingPath = nil }
+            do {
+                let (data, ext) = try await SoundTTSClient.generate(text: text, language: AppLanguageStore.snapshot.rawValue)
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("mirsa-tts-\(UUID().uuidString).\(ext)")
+                try data.write(to: tmp, options: .atomic)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                var overlay = draft.bundleOverlay ?? BundleOverlay()
+                try await sounds.applyReplacement(sound: sound, fileURL: tmp, appRoot: bundleDirs.original, staging: bundleDirs.staging, overlay: &overlay)
+                draft.bundleOverlay = overlay.isEmpty ? nil : overlay
+                message = tr("Sound replaced. It will be used when you sign.", "تبدّل الصوت. رح ينحط وقت التوقيع.", ckb: "Sound replaced. It will be used when you sign.", kmr: "Sound replaced. It will be used when you sign.")
+            } catch { message = error.localizedDescription }
+        }
+    }
+
+    private func restoreSound(_ sound: SoundFile) {
+        var overlay = draft.bundleOverlay ?? BundleOverlay()
+        sounds.restore(sound: sound, staging: bundleDirs.staging, overlay: &overlay)
+        draft.bundleOverlay = overlay.isEmpty ? nil : overlay
+        message = tr("Original restored.", "رجّعنا الملف الأصلي.", ckb: "Original restored.", kmr: "Original restored.")
+    }
+
     /// "Add" menu: import a file or pick one already in the tweak library.
     private func addTweakMenu<MenuLabel: View>(@ViewBuilder label: () -> MenuLabel) -> some View {
         Menu {
