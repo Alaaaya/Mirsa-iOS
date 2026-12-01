@@ -49,6 +49,23 @@ enum CertificateInstall {
 
     static func shouldUseOTA(ownCertificateMode: Bool, wifi: Bool) -> Bool { true }
 
+    /// Whether this device is in the identity's profile. nil = UDID unknown
+    /// (no verdict yet). Enterprise profiles (ProvisionsAllDevices) include
+    /// every device.
+    static func deviceIncluded(_ identity: PersonalIdentityVault.SavedIdentity, udid: String?) -> Bool? {
+        guard let udid else { return nil }
+        if identity.profileType == "Enterprise" { return true }
+        return identity.devices.contains { $0.caseInsensitiveCompare(udid) == .orderedSame }
+    }
+
+    /// Whether the identity can install right now without asking: not expired
+    /// and, when the device UDID is known, included in the profile. An
+    /// unknown UDID is no verdict, so the chooser stays.
+    static func defaultUsable(_ identity: PersonalIdentityVault.SavedIdentity, udid: String?) -> Bool {
+        if let expiry = identity.expiry, expiry <= Date() { return false }
+        return deviceIncluded(identity, udid: udid) == true
+    }
+
     // Snapshot the import/source toggle before the asynchronous signing attempt.
     static func signingOptions(appID: String?) -> PersonalProjectOptions {
         var options = PersonalProjectOptions()
@@ -115,6 +132,11 @@ struct CertificateInstallSheet: View {
     let pending: PendingImport
     @ObservedObject var store: AppsStore
     let onDone: () -> Void
+    /// Fast-path leftovers (#48): when the direct install with the default
+    /// certificate fails, the chooser opens with the error (and the kept
+    /// signed IPA, when there is one) instead of swallowing it.
+    let initialMessage: String? = nil
+    let initialRetainedURL: URL? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var identities: [PersonalIdentityVault.SavedIdentity] = []
     @State private var loaded = false
@@ -122,6 +144,7 @@ struct CertificateInstallSheet: View {
     @State private var message: String?
     @State private var retainedURL: URL?
     @State private var sharing = false
+    @State private var consumedInitial = false
     /// This device's stored UDID (nil = never captured). Loaded in reload()
     /// and refreshed after any capture in the setup section below.
     @State private var storedUDID: String?
@@ -129,9 +152,7 @@ struct CertificateInstallSheet: View {
     /// Whether this device is in the identity's profile. nil = UDID unknown
     /// (no verdict yet). Enterprise profiles include every device.
     private func deviceIncluded(_ id: PersonalIdentityVault.SavedIdentity) -> Bool? {
-        guard let udid = storedUDID else { return nil }
-        if id.profileType == "Enterprise" { return true }
-        return id.devices.contains { $0.caseInsensitiveCompare(udid) == .orderedSame }
+        CertificateInstall.deviceIncluded(id, udid: storedUDID)
     }
 
     var body: some View {
@@ -203,7 +224,15 @@ struct CertificateInstallSheet: View {
         Task {
             do {
                 identities = try await PersonalIdentityVault.offMain { try PersonalIdentityVault.savedIdentities() }
-                message = nil
+                // #48: the first load keeps the fast-path error (and kept
+                // IPA); later reloads clear the message as before.
+                if !consumedInitial {
+                    consumedInitial = true
+                    message = initialMessage
+                    retainedURL = initialRetainedURL
+                } else {
+                    message = nil
+                }
             } catch { identities = []; message = error.localizedDescription }
             loaded = true
         }

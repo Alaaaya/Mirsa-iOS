@@ -837,6 +837,11 @@ struct InstallChoiceSheet: View {
     @State private var afterLogin: AppLocation?
     @State private var showCertificate = false
     @State private var savingPersonal = false
+    /// #48: while the default certificate is being resolved, and the error /
+    /// kept IPA a failed direct install hands to the chooser.
+    @State private var resolvingDefault = false
+    @State private var certificateError: String?
+    @State private var certificateRetainedURL: URL?
 
     var body: some View {
         ZStack {
@@ -880,12 +885,16 @@ struct InstallChoiceSheet: View {
                                icon: "key.fill", iconTint: Color(red: 0.95, green: 0.7, blue: 0.2),
                                title: personalText("Install with certificate", "تثبيت عبر الشهادة"),
                                sub: personalText("Saved P12, no Apple ID. ∞ does not bypass certificate, profile or device limits.", "شهادتك المحفوظة، بدون Apple ID. علامة ∞ ما بتتجاوز حدود الشهادة أو البروفايل أو الجهاز."),
-                               trailing: "∞", disabled: store.busy != nil) {
-                        showCertificate = true
+                               trailing: "∞", disabled: store.busy != nil || resolvingDefault) {
+                        installWithCertificate()
                     }
                     .sheet(isPresented: $showCertificate) {
-                        CertificateInstallSheet(pending: current, store: store) { store.cancelPending(); dismiss() }
+                        CertificateInstallSheet(pending: current, store: store, onDone: { store.cancelPending(); dismiss() }, initialMessage: certificateError, initialRetainedURL: certificateRetainedURL)
                     }
+                    .onChange(of: showCertificate) { _, shown in
+                        if !shown { certificateError = nil; certificateRetainedURL = nil }
+                    }
+                    if resolvingDefault { ProgressView() }
                     if let onPersonal {
                         optionCard(selected: false, icon: "square.stack.3d.up.fill", iconTint: .teal,
                                    title: tr("Certificate Library", "مكتبة الشهادة", ckb: "کتێبخانەی بڕوانامە", kmr: "Pirtûkxaneya sertîfîkayê"),
@@ -959,6 +968,40 @@ struct InstallChoiceSheet: View {
             showLogin = true
         } else {
             onChoose(l)
+        }
+    }
+
+    /// "Install with certificate" tap (#48): with a usable default certificate
+    /// (chosen in Settings, or the only one saved) that is not expired and
+    /// includes this device, install directly without the chooser. Otherwise
+    /// the chooser opens — no default, expired default, device not in the
+    /// profile, or a UDID that was never captured. A failed direct install
+    /// opens the chooser with the error (and the kept signed IPA).
+    private func installWithCertificate() {
+        resolvingDefault = true
+        certificateError = nil; certificateRetainedURL = nil
+        Task {
+            do {
+                let (all, selected) = try await PersonalIdentityVault.offMain {
+                    (try PersonalIdentityVault.savedIdentities(), try PersonalIdentityVault.selectedID())
+                }
+                let udid = try? OwnCertificateDevice.require()
+                if let identity = all.first(where: { $0.id == selected }) ?? all.first,
+                   CertificateInstall.defaultUsable(identity, udid: udid) {
+                    _ = try await CertificateInstall.run(input: current.originalIPA, appID: current.bundleID,
+                                                         identity: identity, store: store)
+                    resolvingDefault = false
+                    store.cancelPending(); dismiss()
+                } else {
+                    resolvingDefault = false
+                    showCertificate = true
+                }
+            } catch {
+                resolvingDefault = false
+                certificateError = error.localizedDescription
+                if case CertificateInstall.Failure.retained(_, let url) = error { certificateRetainedURL = url }
+                showCertificate = true
+            }
         }
     }
 

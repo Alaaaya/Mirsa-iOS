@@ -146,11 +146,15 @@ enum PersonalIdentityVault {
         if let existing = list.entries.first(where: { $0.material.p12 == material.p12 && $0.material.profile == material.profile }) {
             list.entries.removeAll { $0.id == existing.id }
             list.entries.append(Entry(id: existing.id, material: material))
-            list.selected = existing.id
+            // #48: the default stays fixed once chosen. Re-importing the same
+            // certificate does not move it; only the first certificate
+            // (nothing selected yet) becomes the default.
+            if list.selected == nil { list.selected = existing.id }
         } else {
             guard list.entries.count < 30 else { throw SideloadError.message("احذف شهادة قديمة قبل إضافة شهادة جديدة.") }
             let entry = Entry(id: UUID().uuidString, material: material)
-            list.entries.append(entry); list.selected = entry.id
+            list.entries.append(entry)
+            if list.selected == nil { list.selected = entry.id }
         }
         try store(list)
     }
@@ -822,6 +826,8 @@ struct PersonalCertificateView: View {
     @State private var saving = false
     @State private var latest: PersonalIdentityVault.SavedIdentity?
     @State private var count = 0
+    @State private var allIdentities: [PersonalIdentityVault.SavedIdentity] = []
+    @State private var defaultID: String?
     @State private var phase = 0.0
     @State private var showQueue = false
     @FocusState private var passwordFocused: Bool
@@ -850,6 +856,28 @@ struct PersonalCertificateView: View {
                     .opacity(canSave ? 1 : 0.3), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }.buttonStyle(.mirsaPress).disabled(!canSave)
             if let latest { savedCard(latest) }
+            if count >= 1 {
+                HStack {
+                    Text(personalText("Default certificate", "الشهادة الافتراضية")).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Picker(personalText("Default certificate", "الشهادة الافتراضية"), selection: $defaultID) {
+                        ForEach(allIdentities) { item in
+                            Text(item.name).tag(Optional(item.id))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+                .padding(14).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .onChange(of: defaultID) { _, id in
+                    guard let id else { return }
+                    do {
+                        try PersonalIdentityVault.select(id)
+                        reloadSaved()
+                    } catch { message = error.localizedDescription }
+                }
+                Text(personalText("Install with certificate uses this certificate directly, without asking. With a single certificate it is the default automatically.", "التثبيت عبر الشهادة بيستخدم هالشهادة فوراً بلا ما يسأل. ولما تكون شهادة وحدة بس، هي الافتراضية تلقائياً."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Button { showQueue = true } label: {
                 Label(sgText("Signing queue and app clone", "طابور التوقيع ونسخ التطبيقات", "ڕیزی واژووکردن و کلۆنی ئەپ", "Rêzika îmzekirinê û klona sepanê"), systemImage: "square.stack.3d.up.fill")
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
@@ -950,6 +978,8 @@ struct PersonalCertificateView: View {
                     (try PersonalIdentityVault.savedIdentities(), try PersonalIdentityVault.selectedID())
                 }
                 count = all.count
+                allIdentities = all
+                defaultID = id ?? all.first?.id
                 latest = all.first { $0.id == id } ?? all.first
             } catch { message = error.localizedDescription }
         }
