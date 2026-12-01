@@ -184,6 +184,9 @@ struct AppsTab: View {
 
             if let busy = store.busy, !(store.isDownloading && operationOnTile) { BusyOverlay(text: busy, progress: store.progress, isDownloading: store.isDownloading, hasKnownSize: store.downloadHasKnownSize, onCancel: { store.cancelDownload() }) }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            MirsaOwnExpiryBanner(expiration: store.ownExpiry)
+        }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showURLImport) {
             // Same downloader as the personal library; importIPA copies the file into
@@ -1525,5 +1528,65 @@ struct LicensesView: View {
                 }
             }
             .padding(.vertical, 4)
+    }
+}
+
+/// Applies to this installed Mirsa copy, not the earliest managed app expiry.
+/// No permission prompt, network work, or background execution is needed.
+private struct MirsaOwnExpiryBanner: View {
+    let expiration: Date?
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.mirsaTabActive) private var tabActive
+
+    var body: some View {
+        // Retained hidden tabs and background scenes do not tick. Reopening the
+        // screen evaluates against the current clock, including after expiry.
+        if let expiration, scenePhase == .active, tabActive {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                let status = MirsaProvisioningExpiry.status(expiration: expiration, now: context.date)
+                if status == .expiring || status == .expired {
+                    banner(expiration: expiration, expired: status == .expired)
+                }
+            }
+        }
+    }
+
+    private func banner(expiration: Date, expired: Bool) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: expired ? "exclamationmark.octagon.fill" : "clock.badge.exclamationmark")
+                .font(.title3)
+                .foregroundStyle(expired ? Color.red : Color.orange)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(expired
+                     ? tr5("Mirsa signing has expired", "انتهت صلاحية توقيع مرسى",
+                           de: "Mirsas Signierung ist abgelaufen", ckb: "ماوەی واژۆی میرسا بەسەرچووە", kmr: "Dema îmzeya Mirsa qediya")
+                     : tr5("Mirsa signing expires in less than 48 hours", "توقيع مرسى بينتهي خلال أقل من ٤٨ ساعة",
+                           de: "Mirsas Signierung läuft in weniger als 48 Stunden ab", ckb: "ماوەی واژۆی میرسا لە کەمتر لە ٤٨ کاتژمێردا بەسەردەچێت", kmr: "Dema îmzeya Mirsa di kêmtir ji 48 saetan de diqede"))
+                    .font(.subheadline.weight(.semibold))
+                Text(expiration.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(L.lang.locale)))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Text(tr5("Sign and install Mirsa again to renew it. This reminder does not renew it automatically.",
+                         "جدّد توقيع مرسى وثبّته من جديد. هالتنبيه ما بيجدّد التوقيع تلقائياً.",
+                         de: "Signiere und installiere Mirsa erneut. Diese Erinnerung verlängert die Signierung nicht automatisch.",
+                         ckb: "میرسا دووبارە واژۆ بکە و دایبمەزرێنە. ئەم بیرخستنەوەیە خۆکارانە واژۆ نوێ ناکاتەوە.",
+                         kmr: "Mirsa ji nû ve îmze bike û saz bike. Ev bîrxistin îmzeyê bixweber nû nake."))
+                    .font(.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder((expired ? Color.red : Color.orange).opacity(0.45), lineWidth: 1)
+        }
+        .padding(.horizontal, MirsaSpacing.page)
+        .padding(.vertical, 6)
+        .environment(\.locale, L.lang.locale)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("mirsa-own-provisioning-expiry")
     }
 }

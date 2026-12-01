@@ -467,16 +467,11 @@ final class AppsStore: ObservableObject {
         return own != acct
     }
 
-    /// Expiry of AirCard's own provisioning profile, when it has one.
+    /// Actual expiry of this installed Mirsa copy. Missing profiles stay unknown.
     lazy var ownExpiry: Date? = {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let s = String(data: data, encoding: .isoLatin1),
-              let a = s.range(of: "<?xml"), let b = s.range(of: "</plist>") else { return nil }
-        let xml = String(s[a.lowerBound..<b.upperBound])
-        guard let d = xml.data(using: .isoLatin1),
-              let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return nil }
-        return p["ExpirationDate"] as? Date
+              let data = try? Data(contentsOf: url) else { return nil }
+        return MirsaProvisioningExpiry.expirationDate(in: data)
     }()
 
     /// The date shown on the hero ring: soonest real-app expiry, else AirCard's own.
@@ -1264,3 +1259,34 @@ func MirsaRelaunchSelf() -> Int32
 
 @_silgen_name("MirsaProcessFlags")
 func MirsaProcessFlags() -> UnsafeMutablePointer<CChar>?
+
+// BEGIN PURE MIRSA PROVISIONING EXPIRY
+/// Local display policy only, never a first-launch estimate or a renewal engine.
+enum MirsaProvisioningExpiry {
+    enum Status: Equatable { case unknown, valid, expiring, expired }
+    static let warningInterval: TimeInterval = 48 * 60 * 60
+
+    static func status(expiration: Date?, now: Date = Date()) -> Status {
+        guard let expiration, expiration.timeIntervalSinceReferenceDate.isFinite,
+              now.timeIntervalSinceReferenceDate.isFinite else { return .unknown }
+        let remaining = expiration.timeIntervalSince(now)
+        if remaining <= 0 { return .expired }
+        return remaining < warningInterval ? .expiring : .valid
+    }
+
+    /// Provisioning profiles wrap an XML plist in CMS bytes. Slice bytes, not a
+    /// lossy text decoding, so non-ASCII profile names do not affect the date.
+    /// This reads metadata of our installed bundle, not signature validity.
+    static func expirationDate(in profile: Data) -> Date? {
+        guard let start = profile.range(of: Data("<?xml".utf8)),
+              let end = profile.range(of: Data("</plist>".utf8),
+                                      in: start.lowerBound..<profile.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: profile.subdata(in: start.lowerBound..<end.upperBound), format: nil),
+              let fields = plist as? [String: Any],
+              let date = fields["ExpirationDate"] as? Date,
+              date.timeIntervalSinceReferenceDate.isFinite else { return nil }
+        return date
+    }
+}
+// END PURE MIRSA PROVISIONING EXPIRY

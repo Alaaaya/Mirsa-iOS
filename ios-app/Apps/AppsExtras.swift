@@ -120,7 +120,7 @@ extension AppsStore {
     }
 
     /// One local notification per real app (and Mirsa itself), a day before it expires.
-    func scheduleExpiryReminders() {
+    func scheduleExpiryReminders(requestPermission: Bool = false) {
         // Seeded UI fixtures must not schedule real notifications or present an
         // unrelated system permission sheet during composer/rotation assertions.
         guard !MirsaUITestHarness.active else { return }
@@ -129,8 +129,7 @@ extension AppsStore {
         if let own = ownExpiry { items.append(("mirsa.self", "Mirsa", own)) }
         center.getPendingNotificationRequests { reqs in
             center.removePendingNotificationRequests(withIdentifiers: reqs.map(\.identifier).filter { $0.hasPrefix("mirsa.expiry.") })
-            center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
-                guard granted else { return }
+            let schedule = {
                 for (id, name, exp) in items {
                     let fire = exp.addingTimeInterval(-86_400)
                     guard fire > Date() else { continue }
@@ -141,6 +140,20 @@ extension AppsStore {
                     let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
                     center.add(UNNotificationRequest(identifier: "mirsa.expiry.\(id)", content: c,
                                                      trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+                }
+            }
+            // Launch/background callers never open a permission sheet. Only the
+            // explicit reminder button below may request notification access.
+            center.getNotificationSettings { settings in
+                switch settings.authorizationStatus {
+                case .authorized, .provisional, .ephemeral:
+                    schedule()
+                case .notDetermined where requestPermission:
+                    center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+                        if granted { schedule() }
+                    }
+                default:
+                    break
                 }
             }
         }
@@ -437,7 +450,7 @@ struct ExpiryListView: View {
         let own = store.ownExpiry
         ForEach(store.realApps) { a in row(a.name, a.expires) }
         row("Mirsa", own)
-        Button { store.scheduleExpiryReminders() } label: {
+        Button { store.scheduleExpiryReminders(requestPermission: true) } label: {
             Label(tr("Remind me a day before", "نبّهني قبل بيوم"), systemImage: "bell.badge")
         }
     }
