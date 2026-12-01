@@ -69,7 +69,18 @@ enum BundleZipWriter {
         }
         let output = try FileHandle(forWritingTo: temp)
         defer { try? output.close() }
-        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
+        // #40: compression_stream's pointer fields are non-optional in
+        // Swift, so they cannot start as nil. Two real 1-byte dummy buffers
+        // stand in until drain() arms the real output buffer and the chunk
+        // loop arms the real input. They are explicitly allocated (not array
+        // storage) so the pointers stay valid for the stream's whole life;
+        // the destroy defer is registered after these, so it runs first.
+        let dummyOut = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummyOut.deallocate() }
+        let dummyIn = UnsafeMutablePointer<UInt8>.allocate(capacity: 1)
+        defer { dummyIn.deallocate() }
+        var stream = compression_stream(dst_ptr: dummyOut, dst_size: 0,
+                                        src_ptr: UnsafePointer(dummyIn), src_size: 0, state: nil)
         guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
             throw BundleFileError.applyFailed("compression unavailable")
         }
@@ -85,7 +96,8 @@ enum BundleZipWriter {
             var status = COMPRESSION_STATUS_OK
             repeat {
                 status = outBuf.withUnsafeMutableBytes { dst in
-                    stream.dst_ptr = dst.bindMemory(to: UInt8.self).baseAddress
+                    // baseAddress is non-nil: outBuf always holds 64 KiB.
+                    stream.dst_ptr = dst.bindMemory(to: UInt8.self).baseAddress!
                     stream.dst_size = outBuf.count
                     return compression_stream_process(&stream, finalize ? COMPRESSION_STREAM_FINALIZE : 0)
                 }
@@ -103,6 +115,10 @@ enum BundleZipWriter {
         while true {
             let chunk = try input.read(upToCount: chunkSize) ?? Data()
             if chunk.isEmpty {
+                // Point src back at the dummy before finalize: the previous
+                // chunk's storage is already dead, and src_size is 0 anyway.
+                stream.src_ptr = UnsafePointer(dummyIn)
+                stream.src_size = 0
                 let status = try drain(finalize: true)
                 guard status == COMPRESSION_STATUS_END else {
                     throw BundleFileError.applyFailed("compression failed")
@@ -112,7 +128,8 @@ enum BundleZipWriter {
             crc = CRC32.update(crc, chunk)
             rawSize += UInt64(chunk.count)
             try chunk.withUnsafeBytes { src in
-                stream.src_ptr = src.bindMemory(to: UInt8.self).baseAddress
+                // baseAddress is non-nil: chunk is non-empty here.
+                stream.src_ptr = src.bindMemory(to: UInt8.self).baseAddress!
                 stream.src_size = chunk.count
                 try drain(finalize: false)
             }
