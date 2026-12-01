@@ -143,6 +143,24 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         }
     }
 
+    /// Bottom inset while the bulk-delete bar floats above the grid (#50:
+    /// hoisted out of `body` — the compiler timed out type-checking it inline).
+    private var bottomPad: CGFloat { (selecting && !selectedIDs.isEmpty) ? 64 : 0 }
+    /// App IDs in the parent's order, hoisted out of `body` (#50): used by
+    /// the grid animation and the reconcile watcher.
+    private var appIDs: [UUID] { apps.map(\.id) }
+    /// App UUID strings in the parent's order, for the folder overlay.
+    private var appIDStrings: [String] { apps.map { $0.id.uuidString } }
+
+    /// The open folder's overlay, hoisted out of `body` (#50) with the
+    /// closures written with explicit types.
+    @ViewBuilder private func folderOverlay(_ fid: String) -> some View {
+        let closeOverlay: () -> Void = { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } }
+        return MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs, order: appIDStrings,
+                                  onClose: closeOverlay,
+                                  tile: { (id: String) in if let a = app(id) { tile(a) } })
+    }
+
     var body: some View {
         ZStack {
             ScrollView {
@@ -152,18 +170,16 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                 }
                 .padding(16)
                 // Room for the floating delete bar so it never covers the last row.
-                .padding(.bottom, selecting && !selectedIDs.isEmpty ? 64 : 0)
-                .animation(.easeInOut(duration: 0.25), value: apps.map(\.id))
+                .padding(.bottom, bottomPad)
+                .animation(.easeInOut(duration: 0.25), value: appIDs)
             }
             if let fid = openFolder {
-                MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs, order: apps.map { $0.id.uuidString },
-                                   onClose: { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } },
-                                   tile: { id in if let a = app(id) { tile(a) } })
+                folderOverlay(fid)
             }
             deleteBar
         }
         .onAppear(perform: reconcile)
-        .onChange(of: apps.map(\.id)) { _, _ in reconcile() }
+        .onChange(of: appIDs) { _, _ in reconcile() }
         .onChange(of: allAppIDs) { _, _ in reconcile() }
         .environment(\.layoutDirection, .leftToRight)
     }
