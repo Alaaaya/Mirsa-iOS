@@ -168,7 +168,8 @@ actor DylibForgeRegistration {
     /// no further retry.
     private static func registerOnce() async throws -> String {
         do {
-            guard let creds = await MainActor.run { MirsaRequestReadyNotifications.existingCredentials() } else {
+            let maybeCreds = await MainActor.run { MirsaRequestReadyNotifications.existingCredentials() }
+            guard let creds = maybeCreds else {
                 throw DylibForgeClient.Failure.registrationUnavailable
             }
             return try await registerAndStore(credentials: creds)
