@@ -1232,6 +1232,7 @@ struct AppsSettingsSheet: View {
     @State private var adminCode = ""
     @State private var adminNote: String?
     @State private var showCertificates = false
+    @State private var showDailyShortcut = false
     private func claim() async {
         do { _ = try await ForgeClient.json(["action": "admin-claim", "code": adminCode]); NotificationCenter.default.post(name: .mirsaDiagnosticIdentityChanged, object: nil); adminCode = ""; adminNote = tr("Admin access enabled on this device.", "تفعّلت صلاحية المشرف.", ckb: "چالاک کرا.", kmr: "Çalak bû.") }
         catch { adminNote = tr("Invalid or expired code.", "الكود غلط أو منتهي.", ckb: "کۆدەکە هەڵەیە یان بەسەرچووە.", kmr: "Kod çewt an qediyaye.") }
@@ -1321,6 +1322,14 @@ struct AppsSettingsSheet: View {
                 } footer: { Text(L.t("settings.limitFoot")) }
 
                 Section {
+                    Button { showDailyShortcut = true } label: {
+                        Label(tr("Add daily refresh shortcut", "ضيف شورتكت التجديد اليومي"), systemImage: "arrow.triangle.2.circlepath")
+                    }
+                } footer: {
+                    Text(tr("Renews all your apps every day at 3 AM through Shortcuts, without opening Mirsa.", "بيجدّد كل تطبيقاتك كل يوم 3 الصبح من تطبيق Shortcuts، بلا ما تفتح مرسى."))
+                }
+
+                Section {
                     Button {
                         Task { await MirsaUpdater.shared.updateNow(vm: vm) }
                     } label: {
@@ -1370,6 +1379,7 @@ struct AppsSettingsSheet: View {
                 }
             }.listRowBackground(MirsaPalette.row) }
             .mirsaScreen()
+            .sheet(isPresented: $showDailyShortcut) { DailyRefreshShortcutSheet(store: store) }
             .onChange(of: store.pending?.id) { _, new in if new != nil { dismiss() } }
             .navigationTitle(L.t("settings.title"))
             .navigationBarTitleDisplayMode(.inline)

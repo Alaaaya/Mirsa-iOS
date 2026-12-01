@@ -152,6 +152,8 @@ enum L {
         "badge.days": "%d T",
         "toast.installed": "%@ installiert",
         "toast.refreshed": "%d App(s) erneuert",
+        "refresh.report.ok": "%d von %d Apps erneuert",
+        "refresh.failedGeneric": "Konnte nicht erneuert werden",
     ]
 
     private static let en: [String: String] = [
@@ -285,6 +287,8 @@ enum L {
         "badge.days": "%dd",
         "toast.installed": "%@ installed",
         "toast.refreshed": "Renewed %d app(s)",
+        "refresh.report.ok": "Renewed %d of %d apps",
+        "refresh.failedGeneric": "Could not be renewed",
     ]
 
     private static let ar: [String: String] = [
@@ -418,5 +422,7 @@ enum L {
         "badge.days": "%d ي",
         "toast.installed": "تم تثبيت %@",
         "toast.refreshed": "تم تجديد %d تطبيق",
+        "refresh.report.ok": "تم تجديد %d من %d تطبيق",
+        "refresh.failedGeneric": "ما تجدد",
     ]
 }

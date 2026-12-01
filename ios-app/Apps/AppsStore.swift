@@ -942,21 +942,41 @@ final class AppsStore: ObservableObject {
     /// `withinDays`: only renew apps that expire within that many days (nil = all).
     /// When Mirsa itself is due too, it renews itself last (which relaunches it).
     func refreshAll(vm: AppViewModel?, withinDays: Int? = nil) async -> Int {
-        var n = 0
+        (await refreshAllDetailed(vm: vm, withinDays: withinDays)).renewed.count
+    }
+
+    /// Per-app outcome of a refresh run, so the App Intent can report exactly
+    /// which apps renewed and why each failure failed (instead of one last error).
+    struct RefreshReport {
+        var renewed: [String] = []
+        var failed: [(name: String, reason: String)] = []
+        var attempted: Int { renewed.count + failed.count }
+    }
+
+    /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
+    /// last failure's reason (nil when everything renewed), like before.
+    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil) async -> RefreshReport {
+        var report = RefreshReport()
         let due = { (exp: Date?) -> Bool in
             guard let w = withinDays, let exp else { return true }
             return exp.timeIntervalSinceNow <= Double(w) * 86_400
         }
         for app in realApps where due(app.expires) {
-            if await renewCurrent(app.id, vm: vm, feedback: false) { n += 1 }
+            error = nil
+            if await renewCurrent(app.id, vm: vm, feedback: false) {
+                report.renewed.append(app.name)
+            } else {
+                report.failed.append((app.name, error ?? L.t("refresh.failedGeneric")))
+            }
         }
+        error = report.failed.last?.reason
         await resignContainerIfCertChanged()
-        if n > 0 { toast = L.f("toast.refreshed", n) }
+        if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
         if withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()
             await installSelf(vm: vm, feedback: false)
         }
-        return n
+        return report
     }
 
     // MARK: Move / delete
