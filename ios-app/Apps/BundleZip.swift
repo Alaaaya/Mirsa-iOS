@@ -150,7 +150,20 @@ enum BundleZipWriter {
         let fm = FileManager.default
         guard fm.createFile(atPath: dest.path, contents: nil) else { throw BundleFileError.conflict("cannot create archive") }
         let out = try FileHandle(forWritingTo: dest); defer { try? out.close() }
-        var central = Data(), offset: UInt64 = 0, count = 0
+        // #43: the central directory streams to its own temp file instead
+        // of accumulating in a Data array — on a huge tree that array holds
+        // megabytes of archive structure in memory for no reason.
+        let centralTemp = dest.deletingLastPathComponent()
+            .appendingPathComponent(".mirsa-zip-central-\(UUID().uuidString).tmp")
+        guard fm.createFile(atPath: centralTemp.path, contents: nil) else { throw BundleFileError.conflict("cannot create archive") }
+        let centralOut = try FileHandle(forWritingTo: centralTemp)
+        defer { try? fm.removeItem(at: centralTemp) }
+        defer { try? centralOut.close() }
+        var centralSize: UInt64 = 0
+        var offset: UInt64 = 0, count = 0
+        // #43: memory log every 200 files (see add()).
+        var loggedFiles = 0
+        print("[BundleZip] start mem=\(SigningMemoryFootprint.residentMB.map { "\($0)MB" } ?? "?")")
         func le16(_ v: UInt16) -> Data { Data([UInt8(v & 0xFF), UInt8(v >> 8)]) }
         func le32(_ v: UInt32) -> Data { Data([UInt8(v & 0xFF), UInt8((v >> 8) & 0xFF), UInt8((v >> 16) & 0xFF), UInt8(v >> 24)]) }
         func add(name: String, fileURL: URL?, isDir: Bool) throws {
@@ -214,10 +227,22 @@ enum BundleZipWriter {
                 local += le32(UInt32(payloadSize)) + le32(UInt32(rawSize)) + le16(UInt16(nameData.count)) + le16(0) + nameData
                 try out.write(contentsOf: local)
                 if let payloadSource { try BundleZipWriter.copyFile(payloadSource, to: out) }
-                central += le32(0x02014b50) + le16(20) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
-                central += le32(UInt32(payloadSize)) + le32(UInt32(rawSize)) + le16(UInt16(nameData.count)) + le16(0) + le16(0) + le16(0) + le16(0)
-                central += le32(isDir ? 0x41ED0000 : 0x81A40000) + le32(UInt32(offset)) + nameData
+                // #43: central entry goes straight to the temp file.
+                var centralEntry = Data()
+                centralEntry += le32(0x02014b50) + le16(20) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
+                centralEntry += le32(UInt32(payloadSize)) + le32(UInt32(rawSize)) + le16(UInt16(nameData.count)) + le16(0) + le16(0) + le16(0) + le16(0)
+                centralEntry += le32(isDir ? 0x41ED0000 : 0x81A40000) + le32(UInt32(offset)) + nameData
+                try centralOut.write(contentsOf: centralEntry)
+                centralSize += UInt64(centralEntry.count)
                 offset += UInt64(local.count) + payloadSize; count += 1
+                // #43: memory log every 200 files — the 2456MB jetsam needs
+                // a footprint timeline, not just the final number.
+                if !isDir {
+                    loggedFiles += 1
+                    if loggedFiles % 200 == 0 {
+                        print("[BundleZip] file \(loggedFiles) mem=\(SigningMemoryFootprint.residentMB.map { "\($0)MB" } ?? "?") current=\(name)")
+                    }
+                }
             }
         }
         let isDirRoot = (try? tree.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
@@ -235,11 +260,15 @@ enum BundleZipWriter {
             for (rel, d, u) in rels.sorted(by: { $0.0 < $1.0 }) { try add(name: rootName + "/" + rel, fileURL: d ? nil : u, isDir: d) }
         }
         let cdOffset = offset
-        try out.write(contentsOf: central)
+        // #43: central directory was streamed to its temp file — close it
+        // and copy it in, then the end record with its real size.
+        try? centralOut.close()
+        try BundleZipWriter.copyFile(centralTemp, to: out)
         var end = Data()
         end += le32(0x06054b50) + le16(0) + le16(0) + le16(UInt16(count)) + le16(UInt16(count))
-        end += le32(UInt32(central.count)) + le32(UInt32(cdOffset)) + le16(0)
+        end += le32(UInt32(centralSize)) + le32(UInt32(cdOffset)) + le16(0)
         try out.write(contentsOf: end)
+        print("[BundleZip] done files=\(loggedFiles) mem=\(SigningMemoryFootprint.residentMB.map { "\($0)MB" } ?? "?")")
     }
 }
 

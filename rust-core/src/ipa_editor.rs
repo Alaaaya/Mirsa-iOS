@@ -281,6 +281,69 @@ fn is_stored_media(path: &Path, size: u64) -> bool {
         )
     )
 }
+/// Resident footprint (phys_footprint) in MiB, or None when unreadable
+/// (#43). Local extern declarations of the stable libSystem ABI — no new
+/// dependency. The prefix struct follows XNU osfmk/mach/task_info.h field
+/// order; the kernel accepts any count <= the current struct revision and
+/// fills exactly that prefix.
+#[cfg(target_os = "ios")]
+fn resident_mb() -> Option<u64> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct TaskVmInfoPrefix {
+        virtual_size: u64,
+        region_count: i32,
+        page_size: i32,
+        resident_size: u64,
+        resident_size_peak: u64,
+        device: u64,
+        device_peak: u64,
+        internal: u64,
+        internal_peak: u64,
+        external: u64,
+        external_peak: u64,
+        reusable: u64,
+        reusable_peak: u64,
+        purgeable_volatile_pmap: u64,
+        purgeable_volatile_resident: u64,
+        purgeable_volatile_virtual: u64,
+        compressed: u64,
+        compressed_peak: u64,
+        compressed_lifetime: u64,
+        phys_footprint: u64,
+    }
+    extern "C" {
+        fn mach_task_self() -> u32;
+        fn task_info(
+            target_task: u32,
+            flavor: u32,
+            task_info_out: *mut i32,
+            task_info_out_cnt: *mut u32,
+        ) -> i32;
+    }
+    const TASK_VM_INFO: u32 = 23;
+    const KERN_SUCCESS: i32 = 0;
+    unsafe {
+        let mut info = TaskVmInfoPrefix::default();
+        let mut count =
+            (std::mem::size_of::<TaskVmInfoPrefix>() / std::mem::size_of::<i32>()) as u32;
+        let ret = task_info(
+            mach_task_self(),
+            TASK_VM_INFO,
+            &mut info as *mut TaskVmInfoPrefix as *mut i32,
+            &mut count,
+        );
+        if ret != KERN_SUCCESS {
+            return None;
+        }
+        Some(info.phys_footprint / 1_048_576)
+    }
+}
+#[cfg(not(target_os = "ios"))]
+fn resident_mb() -> Option<u64> {
+    None
+}
+
 fn pack(root: &Path, output: &Path) -> Result<()> {
     let mut files = Vec::new();
     walk(root, &mut files)?;
@@ -294,8 +357,24 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
         .open(output)
         .map_err(err)?;
     let mut zip = ZipWriter::new(file);
+    let total = files.len();
+    // #43: memory log every 200 files — the 2456MB jetsam needs a footprint
+    // timeline, not just the final number in the crash record. The start
+    // reading is the baseline: if pack starts already high, the memory is
+    // left over from the signing step, not from packing.
+    eprintln!("[mirsa-pack] start files={} mem={:?}MB", total, resident_mb());
     let result = (|| {
-        for p in files {
+        for (i, p) in files.into_iter().enumerate() {
+            if i % 200 == 0 {
+                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy();
+                eprintln!(
+                    "[mirsa-pack] file {}/{} mem={:?}MB current={}",
+                    i,
+                    total,
+                    resident_mb(),
+                    rel
+                );
+            }
             let name = p
                 .strip_prefix(root)
                 .map_err(err)?
@@ -332,6 +411,7 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
         zip.finish().map_err(err)?;
         Ok(())
     })();
+    eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
     if result.is_err() {
         let _ = fs::remove_file(output);
     }
