@@ -23,6 +23,9 @@ struct PersonalProjectDetailView: View {
     private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running }
     @State private var message: String?
     @State private var resultAlert: String?
+    // #44: the result alert offers the direct-injection retry when signing
+    // failed on the LoadControl eager graph while direct injection is off.
+    @State private var eagerRetryOffered = false
     @State private var output: URL?
     @State private var sharing = false
     @State private var icon: UIImage?
@@ -126,8 +129,13 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
-        .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil } })) {
-            Button(personalText("OK", "تمام")) { resultAlert = nil }
+        .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil; eagerRetryOffered = false } })) {
+            Button(personalText("OK", "تمام")) { resultAlert = nil; eagerRetryOffered = false }
+            // #44: LoadControl eager failure with direct injection off —
+            // enable it and sign again right away.
+            if eagerRetryOffered {
+                Button(personalText("Enable it and retry", "شغّلو وجرّب")) { enableDirectInjectionAndRetry() }
+            }
         } message: { Text(resultAlert ?? "") }
         .task { await load(); await inspect(); consumeSigningResult() }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { note in
@@ -989,15 +997,63 @@ struct PersonalProjectDetailView: View {
                 message = personalText("Configuration applied. This IPA is NOT signed.", "انطبقت الإعدادات. هاد الـ IPA غير موقّع.")
                 if let notice = ArabicLocalizationPipeline.lastNotice { message = (message ?? "") + "\n" + notice }
                 sharing = true
-            } catch { message = error.localizedDescription }
+            } catch {
+                // #44: same translated eager-dependency message as the
+                // signed path (no retry button here — the message is inline).
+                message = eagerDependencyMessage(for: error.localizedDescription) ?? error.localizedDescription
+            }
             configBusy = false
         }
+    }
+
+    // #44: the LoadControl eager-graph failure ("Unresolved or ambiguous
+    // eager dependency: <load path>"). Returns the missing library's display
+    // name, "" when the error carries no name (older build), nil when the
+    // error is not that failure at all.
+    private func eagerDependencyLibrary(in text: String?) -> String? {
+        guard let text, text.contains("Unresolved or ambiguous eager dependency") else { return nil }
+        guard let range = text.range(of: "Unresolved or ambiguous eager dependency: ") else { return "" }
+        let raw = String(text[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? "" : URL(fileURLWithPath: raw).lastPathComponent
+    }
+
+    // #44: the user-facing text for that failure. With direct injection off
+    // it tells the user to turn it on (the alert adds the retry button);
+    // with it already on it shows the translated error with the library name.
+    private func eagerDependencyMessage(for text: String?) -> String? {
+        guard let library = eagerDependencyLibrary(in: text) else { return nil }
+        if draft.directInjection == false {
+            return tr("This tweak didn't work with LoadControl. Turn on “Direct injection (main executable)” and try again.",
+                      "هالإضافة ما اشتغلت مع LoadControl. شغّل «حقن مباشر بالملف الرئيسي» وجرّب مرة تانية.",
+                      ckb: "ئەم تویکە لەگەڵ LoadControl کار ناکات. «دەرزی لێدانی ڕاستەوخۆ لە فایلی سەرەکی» چالاک بکە و دووبارە هەوڵ بدەرەوە.",
+                      kmr: "Ev tweak bi LoadControl re nexebitî. «Derzîkirina rasterast di pelê sereke de» çalak bike û dîsa biceribîne.")
+        }
+        if library.isEmpty {
+            return tr("Signing failed: an unresolved dependency.",
+                      "فشل التوقيع: في اعتمادية ما انحلّت.",
+                      ckb: "واژۆکردن سەرکەوتوو نەبوو: پێداویستییەک چارەسەر نەکرا.",
+                      kmr: "Îmzekirin têk çû: girêdayîtiyek nehat çareserkirin.")
+        }
+        return tr("Signing failed: unresolved dependency \(library).",
+                  "فشل التوقيع: في اعتمادية ما انحلّت: \(library).",
+                  ckb: "واژۆکردن سەرکەوتوو نەبوو: پێداویستییەک چارەسەر نەکرا: \(library).",
+                  kmr: "Îmzekirin têk çû: girêdayîtiyek nehat çareserkirin: \(library).")
+    }
+
+    // #44: the alert's retry — turn direct injection on and sign again.
+    // sign() flushes the draft first, so the new toggle is what runs.
+    private func enableDirectInjectionAndRetry() {
+        resultAlert = nil
+        eagerRetryOffered = false
+        draft.directInjection = true
+        sign()
     }
 
     private func consumeSigningResult() {
         guard let state = signing.state, state.projectID == app.id, !state.running,
               consumedResult != state.id else { return }
         consumedResult = state.id
+        eagerRetryOffered = false
         guard state.shouldPresentResultAlert else {
             // Opening itms-services is a system handoff, never verified installation.
             // Keep this inline in the bottom bar instead of showing a success/failure modal.
@@ -1011,7 +1067,14 @@ struct PersonalProjectDetailView: View {
         }
         guard let result = state.result else {
             let text = state.error?.trimmingCharacters(in: .whitespacesAndNewlines)
-            message = (text?.isEmpty == false) ? text : personalText("Signing stopped before it finished. Try again.", "توقف التوقيع قبل ما يكتمل. جرّب من جديد.")
+            // #44: LoadControl eager failure — translated message, and the
+            // retry button when direct injection is off.
+            if let eager = eagerDependencyMessage(for: text) {
+                message = eager
+                eagerRetryOffered = draft.directInjection == false
+            } else {
+                message = (text?.isEmpty == false) ? text : personalText("Signing stopped before it finished. Try again.", "توقف التوقيع قبل ما يكتمل. جرّب من جديد.")
+            }
             resultAlert = message; return
         }
         output = result.url

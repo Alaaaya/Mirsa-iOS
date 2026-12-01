@@ -128,9 +128,11 @@ fn reject_eager_roots(
 // never the older Frameworks/basename fallback. All code remains contained.
 fn reject_eager_graph(container:&Path, main:&Path, roots:&[PathBuf])->Result<()> {
     let root=fs::canonicalize(container).map_err(err)?;
-    let mut graph:BTreeMap<String,Vec<Option<String>>>=BTreeMap::new();
+    // #44: keep the raw load path next to the resolved one, so the failure
+    // can name the missing library instead of a bare English sentence.
+    let mut graph:BTreeMap<String,Vec<(Option<String>,String)>>=BTreeMap::new();
     for edge in existing_libraries::graph(&root)? {
-        graph.entry(edge.owner).or_default().push(edge.bundled_path);
+        graph.entry(edge.owner).or_default().push((edge.bundled_path, edge.load_path));
     }
     let id=main.strip_prefix(&root).map_err(err)?.to_str().ok_or("Invalid eager target")?.to_owned();
     let mut queue=vec![id];let mut seen=HashSet::new();
@@ -139,7 +141,7 @@ fn reject_eager_graph(container:&Path, main:&Path, roots:&[PathBuf])->Result<()>
         if seen.len()>4096{return Err("Eager graph exceeds limit".into())}
         let path=root.join(relative(&id)?);macho(read_macho(&path)?,false)?;
         if roots.contains(&fs::canonicalize(&path).map_err(err)?){return Err("A managed tweak is already eagerly loaded by the app".into())}
-        if let Some(edges)=graph.get(&id){for edge in edges{queue.push(edge.clone().ok_or("Unresolved or ambiguous eager dependency")?);}}
+        if let Some(edges)=graph.get(&id){for (bundled, load_path) in edges{queue.push(bundled.clone().ok_or_else(|| format!("Unresolved or ambiguous eager dependency: {}", load_path))?);}}
     }
     Ok(())
 }
