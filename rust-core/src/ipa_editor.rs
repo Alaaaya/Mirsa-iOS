@@ -651,7 +651,7 @@ fn resolve_deb_link(dest: &Path, out_rel: &Path, cur_rel: &Path, target: &str, l
     if m.is_file() {
         let size = m.len();
         if size > file_limit {
-            return Err(format!("Limit exceeded: package entry '{}' is {} (limit {})", rel.display(), human_bytes(size), human_bytes(file_limit)));
+            return Err(format!("Limit exceeded: package entry '{}' is {} (limit {})", out_rel.display(), human_bytes(size), human_bytes(file_limit)));
         }
         *total = total.checked_add(size).ok_or("Package too large")?;
         if *total > total_limit {
@@ -1433,7 +1433,7 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     if first { added.extend(commands); commands = added; } else { commands.extend(added); }
     patches.insert(main, write_commands(m, commands)?);
     for (path, data) in patches {
-        fs::write(path, data).map_err(|e| io_err(&path, "write", e))?;
+        fs::write(&path, data).map_err(|e| io_err(&path, "write", e))?;
     }
     Ok(())
 }
@@ -2048,8 +2048,24 @@ mod integration_tests {
         tar.append_link(&mut h, "a", "../../escaped").unwrap();
         let deb = t.join("bad.deb");
         fs::write(&deb, ar_data("data.tar/", &tar.into_inner().unwrap())).unwrap();
-        assert!(extract_deb(&deb, &t.join("x")).is_err());
-        assert!(!t.join("x").exists());
+        // #51: escaping links are skipped, not errors (Feather drops them
+        // too) — the package extracts, but nothing escapes the tree.
+        assert!(extract_deb(&deb, &t.join("x")).is_ok());
+        assert!(t.join("x").read_dir().unwrap().next().is_none());
+        assert!(!t.join("x").join("a").exists());
+        assert!(!t.parent().unwrap().join("escaped").exists());
+        // Special files (fifo/device) are still rejected, and the
+        // destination is removed on failure.
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_mode(0o644);
+        h.set_entry_type(tar::EntryType::Fifo);
+        h.set_size(0);
+        h.set_cksum();
+        tar.append_data(&mut h, "pipe", std::io::empty()).unwrap();
+        fs::write(&deb, ar_data("data.tar/", &tar.into_inner().unwrap())).unwrap();
+        assert!(extract_deb(&deb, &t.join("y")).is_err());
+        assert!(!t.join("y").exists());
         fs::write(&deb, b"!<arch>\ntruncated").unwrap();
         assert!(deb_data(&deb).is_err());
         fs::remove_dir_all(t).unwrap();
