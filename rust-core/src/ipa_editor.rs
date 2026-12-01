@@ -1934,16 +1934,31 @@ mod archive_inspection_tests {
             assert!(extract_inspection(&ipa,&t.join("x")).is_err());assert!(!t.join("x").exists());
             fs::remove_dir_all(t).unwrap();
         }
+        // Total IPA limit (16 GiB after #24): five 4 GiB entries stay under
+        // the per-entry cap but total 20 GiB, so the total-limit error fires.
+        // A single entry can no longer trip the per-entry cap in a plain zip:
+        // the 32-bit size field tops out at u32::MAX = IPA_FILE_LIMIT - 1, so
+        // the per-entry guard is what stands for Zip64 archives and for
+        // checked_write_limit callers; it is covered directly afterwards.
         let t=temp();let ipa=t.join("a.ipa");
-        fixture(&ipa,&[("Payload/Test.app/A",b"x"),("Payload/Test.app/B",b"x")],"Main");
+        fixture(&ipa,&[("Payload/Test.app/A",b"x"),("Payload/Test.app/B",b"x"),("Payload/Test.app/C",b"x"),("Payload/Test.app/D",b"x"),("Payload/Test.app/E",b"x")],"Main");
         let mut d=fs::read(&ipa).unwrap();
         let offsets:Vec<_>=d.windows(4).enumerate().filter(|(_,b)|*b==b"PK\x01\x02").map(|(i,_)|i).collect();
-        for o in offsets.into_iter().rev().take(2) {
+        for o in offsets.into_iter().rev().take(5) {
             d[o+20..o+24].copy_from_slice(&(4_000_000u32).to_le_bytes());
             d[o+24..o+28].copy_from_slice(&(4_000_000_000u32).to_le_bytes());
         }
         fs::write(&ipa,d).unwrap();
-        assert!(extract_inspection(&ipa,&t.join("x")).unwrap_err().contains("size limit"));
+        let err=extract_inspection(&ipa,&t.join("x")).unwrap_err();
+        assert!(err.contains("Limit exceeded")&&err.contains("archive total"),"unexpected error: {err}");
+        assert!(!t.join("x").exists());
+        fs::remove_dir_all(t).unwrap();
+        // Per-entry IPA file limit (4 GiB after #24), exercised directly:
+        // checked_write_limit must still refuse an entry over the cap.
+        let t=temp();
+        let err=checked_write_limit(Cursor::new(b""),&t.join("bad"),IPA_FILE_LIMIT+1,0o644,IPA_FILE_LIMIT).unwrap_err();
+        assert!(err.contains("Limit exceeded")&&err.contains("archive entry"),"unexpected error: {err}");
+        assert!(!t.join("bad").exists());
         fs::remove_dir_all(t).unwrap();
     }
     #[test] fn streamed_copy_checks_actual_size_and_preserves_existing_destination() {
@@ -2113,7 +2128,11 @@ mod large_binary_tests {
         assert!(dependencies(&app.join("Main")).unwrap().iter().any(|p| p.ends_with("/MirsaLoader.dylib")));
         let oversized = root.join("Oversized");
         File::create(&oversized).unwrap().set_len(IPA_EXECUTABLE_LIMIT+1).unwrap();
-        assert!(read_macho(&oversized).err().unwrap().contains("safe editing size limit"));
+        // #24 renamed the limit error to the "Limit exceeded: ..." wording
+        // (with the size and the limit); the guard still rejects oversized
+        // executables, now naming the 1.5 GB cap.
+        let err=read_macho(&oversized).err().unwrap();
+        assert!(err.contains("Limit exceeded")&&err.contains(&human_bytes(IPA_EXECUTABLE_LIMIT)),"unexpected error: {err}");
         drop(patched);
         fs::remove_dir_all(root).unwrap();
     }
