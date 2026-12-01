@@ -25,6 +25,14 @@ enum ForgeBuildLog {
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// First compiler "error:" line (file:line + message), if any.
+    static func firstErrorLine(_ clean: String) -> String? {
+        clean.split(separator: "\n")
+            .first(where: { $0.contains("error:") && !$0.hasPrefix("make") })
+            .map { String($0).trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : String($0.prefix(300)) }
+    }
+
     /// First compiler "error:" line (file:line + message) or a generic message.
     static func summary(_ clean: String) -> String {
         let lower = clean.lowercased()

@@ -452,7 +452,7 @@ final class DylibForgeModel: ObservableObject {
         case polling(jobID: String, status: String)
         case stopped(jobID: String)
         case ready(ReadyInfo)
-        case failed(message: String, log: String?)
+        case failed(message: String, log: String?, step: ForgeBuildStep, errorLine: String?)
         case error(String)
     }
 
@@ -471,6 +471,15 @@ final class DylibForgeModel: ObservableObject {
     @Published var language = DylibForgeClient.Language.logos
     @Published var code = ""
     @Published var phase: Phase = .idle
+    /// When "اصنع" was tapped (persisted so the card resumes the same
+    /// progress after leaving the section) and when the server first
+    /// reported "building".
+    @Published var startedAt: Date?
+    @Published var buildingSince: Date?
+    /// Raw server status ("queued" / "building") behind the localized text.
+    @Published var lastRawStatus = "queued"
+    /// Fraction reached at the last poll — kept for the failure snapshot.
+    private var lastFraction: Double = 0
     @Published var notice: String?
     @Published var downloading = false
     @Published var downloadedURL: URL?
@@ -481,6 +490,9 @@ final class DylibForgeModel: ObservableObject {
 
     private static let jobIDKey = "mirsa.dylibForge.jobID"
     private static let jobNameKey = "mirsa.dylibForge.jobName"
+    private static let jobStartedAtKey = "mirsa.dylibForge.jobStartedAt"
+    private static let jobBuildingSinceKey = "mirsa.dylibForge.jobBuildingSince"
+    private static let durationsKey = "mirsa.dylibForge.durations"
     private static let draftNameKey = "mirsa.dylibForge.draftName"
     private static let draftLanguageKey = "mirsa.dylibForge.draftLanguage"
     private static let draftCodeKey = "mirsa.dylibForge.draftCode"
@@ -507,6 +519,8 @@ final class DylibForgeModel: ObservableObject {
         code = UserDefaults.standard.string(forKey: Self.draftCodeKey) ?? ""
         // Resume a build that was still running when the section was left.
         if let jobID = UserDefaults.standard.string(forKey: Self.jobIDKey), token != nil {
+            startedAt = UserDefaults.standard.object(forKey: Self.jobStartedAtKey) as? Date
+            buildingSince = UserDefaults.standard.object(forKey: Self.jobBuildingSinceKey) as? Date
             phase = .polling(jobID: jobID, status: DylibForgeText.queued)
             startPolling(jobID: jobID)
         }
@@ -519,6 +533,8 @@ final class DylibForgeModel: ObservableObject {
                 guard let t = try? await DylibForgeRegistration.shared.ensureToken() else { return }
                 self.token = t
                 if let jobID = UserDefaults.standard.string(forKey: Self.jobIDKey) {
+                    self.startedAt = UserDefaults.standard.object(forKey: Self.jobStartedAtKey) as? Date
+                    self.buildingSince = UserDefaults.standard.object(forKey: Self.jobBuildingSinceKey) as? Date
                     self.phase = .polling(jobID: jobID, status: DylibForgeText.queued)
                     self.startPolling(jobID: jobID)
                 }
@@ -537,6 +553,41 @@ final class DylibForgeModel: ObservableObject {
     private func clearStoredJob() {
         UserDefaults.standard.removeObject(forKey: Self.jobIDKey)
         UserDefaults.standard.removeObject(forKey: Self.jobNameKey)
+        UserDefaults.standard.removeObject(forKey: Self.jobStartedAtKey)
+        UserDefaults.standard.removeObject(forKey: Self.jobBuildingSinceKey)
+    }
+
+    /// Mean duration of the last successful builds on this device (last 10),
+    /// default 5 min with no history. Drives the percent bands and the ETA.
+    var averageDuration: TimeInterval {
+        let list = (UserDefaults.standard.array(forKey: Self.durationsKey) as? [Double] ?? [])
+            .filter { $0 > 5 && $0 < 900 }
+        guard !list.isEmpty else { return ForgeBuildProgress.defaultAverage }
+        return list.reduce(0, +) / Double(list.count)
+    }
+
+    private func recordDuration(_ seconds: TimeInterval) {
+        guard seconds > 5 && seconds < 900 else { return }
+        var list = (UserDefaults.standard.array(forKey: Self.durationsKey) as? [Double] ?? [])
+        list.append(seconds)
+        UserDefaults.standard.set(Array(list.suffix(10)), forKey: Self.durationsKey)
+    }
+
+    /// Current card progress for a given clock time (the view ticks every second).
+    func progress(now: Date) -> ForgeBuildProgress {
+        switch phase {
+        case .polling:
+            return ForgeBuildProgress.current(rawStatus: lastRawStatus, startedAt: startedAt,
+                                              buildingSince: buildingSince, average: averageDuration, now: now)
+        case .ready:
+            return ForgeBuildProgress.current(rawStatus: "ready", startedAt: startedAt,
+                                              buildingSince: buildingSince, average: averageDuration, now: now)
+        case .failed(_, _, let step, _):
+            let elapsed = startedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0
+            return ForgeBuildProgress.failed(at: step, fraction: lastFraction, elapsed: elapsed)
+        default:
+            return ForgeBuildProgress(step: .sent, fraction: 0, elapsed: 0, remaining: nil, isFailed: false)
+        }
     }
 
     // MARK: Build
@@ -560,6 +611,12 @@ final class DylibForgeModel: ObservableObject {
             let jobID = try await submitWithRecovery(token: token)
             UserDefaults.standard.set(jobID, forKey: Self.jobIDKey)
             UserDefaults.standard.set(name, forKey: Self.jobNameKey)
+            startedAt = Date()
+            buildingSince = nil
+            lastRawStatus = "queued"
+            lastFraction = 0
+            UserDefaults.standard.set(startedAt, forKey: Self.jobStartedAtKey)
+            UserDefaults.standard.removeObject(forKey: Self.jobBuildingSinceKey)
             phase = .polling(jobID: jobID, status: DylibForgeText.queued)
             startPolling(jobID: jobID)
         } catch {
@@ -664,14 +721,29 @@ final class DylibForgeModel: ObservableObject {
             phase = .ready(ReadyInfo(jobID: st.jobID, name: name, downloadURL: url,
                                      sha256: sha.lowercased(), size: size,
                                      architectures: st.architectures ?? [], log: st.buildLog))
+            if let start = startedAt { recordDuration(Date().timeIntervalSince(start)) }
             clearStoredJob()
             return true
         }
         if status == "failed" || status == "error" || st.error != nil {
-            phase = .failed(message: st.error ?? DylibForgeText.failed, log: st.buildLog)
+            let now = Date()
+            let current = ForgeBuildProgress.current(rawStatus: lastRawStatus, startedAt: startedAt,
+                                                     buildingSince: buildingSince, average: averageDuration, now: now)
+            lastFraction = current.fraction
+            let errorLine = st.buildLog.flatMap { ForgeBuildLog.firstErrorLine(ForgeBuildLog.sanitize($0)) }
+            phase = .failed(message: st.error ?? DylibForgeText.failed, log: st.buildLog,
+                            step: current.step, errorLine: errorLine)
             clearStoredJob()
             return true
         }
+        lastRawStatus = status
+        if status == "building", buildingSince == nil {
+            buildingSince = Date()
+            UserDefaults.standard.set(buildingSince, forKey: Self.jobBuildingSinceKey)
+        }
+        let current = ForgeBuildProgress.current(rawStatus: status, startedAt: startedAt,
+                                                 buildingSince: buildingSince, average: averageDuration, now: Date())
+        lastFraction = current.fraction
         phase = .polling(jobID: st.jobID,
                          status: status == "building" ? DylibForgeText.buildingStatus : DylibForgeText.queued)
         return false
@@ -787,8 +859,8 @@ struct DylibForgeView: View {
                 if case .ready(let info) = model.phase {
                     readyCard(info)
                 }
-                if case .failed(let message, let log) = model.phase {
-                    failedCard(message: message, log: log)
+                if case .failed(let message, let log, let step, let errorLine) = model.phase {
+                    failedCard(message: message, log: log, step: step, errorLine: errorLine)
                 }
                 if case .error(let message) = model.phase {
                     errorCard(message: message)
@@ -907,26 +979,74 @@ struct DylibForgeView: View {
     }
 
     private func statusCard(jobID: String, status: String) -> some View {
-        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
-            HStack(spacing: MirsaSpacing.s) {
-                ProgressView()
-                Text(status)
-                    .font(MirsaFont.cardTitle)
-                Spacer()
-                Text(shortJobID(jobID))
+        TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
+            let progress = model.progress(now: timeline.date)
+            VStack(alignment: .leading, spacing: MirsaSpacing.s) {
+                HStack(spacing: MirsaSpacing.s) {
+                    Text(progress.step.title)
+                        .font(MirsaFont.cardTitle)
+                    Spacer()
+                    Text("\(Int((progress.fraction * 100).rounded()))%")
+                        .font(MirsaFont.secondary)
+                        .monospacedDigit()
+                    Text(shortJobID(jobID))
+                        .font(MirsaFont.caption)
+                        .foregroundStyle(MirsaPalette.textTertiary)
+                        .textSelection(.enabled)
+                }
+                ProgressView(value: progress.fraction)
+                    .tint(MirsaPalette.accent)
+                    .accessibilityIdentifier("dylib-forge-progress-bar")
+                ForEach(ForgeBuildStep.allCases, id: \.self) { step in
+                    stepRow(step: step, progress: progress)
+                }
+                HStack(spacing: MirsaSpacing.xs) {
+                    Text(ForgeBuildProgress.elapsedLabel)
+                        .font(MirsaFont.caption)
+                        .foregroundStyle(MirsaPalette.textTertiary)
+                    Text(ForgeBuildProgress.elapsedText(progress.elapsed))
+                        .font(MirsaFont.secondary)
+                        .monospacedDigit()
+                    Spacer()
+                    if let remaining = progress.remaining {
+                        Text(ForgeBuildProgress.remainingText(remaining))
+                            .font(MirsaFont.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
+                    }
+                }
+                Text(DylibForgeText.stopFollowingNote)
                     .font(MirsaFont.caption)
-                    .foregroundStyle(MirsaPalette.textTertiary)
-                    .textSelection(.enabled)
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(DylibForgeText.stopFollowing) { model.stopPolling() }
+                    .buttonStyle(.mirsaSecondary)
             }
-            Text(DylibForgeText.stopFollowingNote)
-                .font(MirsaFont.caption)
-                .foregroundStyle(MirsaPalette.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(DylibForgeText.stopFollowing) { model.stopPolling() }
-                .buttonStyle(.mirsaSecondary)
+            .padding(MirsaSpacing.card)
+            .mirsaCard(tint: MirsaPalette.accent)
         }
-        .padding(MirsaSpacing.card)
-        .mirsaCard(tint: MirsaPalette.accent)
+        .accessibilityIdentifier("dylib-forge-progress-card")
+    }
+
+    private func stepRow(step: ForgeBuildStep, progress: ForgeBuildProgress) -> some View {
+        let done = step.rawValue < progress.step.rawValue
+        let current = step == progress.step && !progress.isFailed
+        return HStack(spacing: MirsaSpacing.xs) {
+            if done {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(MirsaPalette.success)
+            } else if current {
+                ProgressView().controlSize(.mini).tint(MirsaPalette.accent)
+            } else {
+                Image(systemName: "circle")
+                    .foregroundStyle(MirsaPalette.textTertiary)
+            }
+            Text(step.title)
+                .font(MirsaFont.secondary)
+                .foregroundStyle(done ? MirsaPalette.textSecondary : (current ? MirsaPalette.textPrimary : MirsaPalette.textTertiary))
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(step.title)
     }
 
     private func stoppedCard(jobID: String) -> some View {
@@ -1040,7 +1160,7 @@ struct DylibForgeView: View {
         .mirsaCard(tint: MirsaPalette.accent)
     }
 
-    private func failedCard(message: String, log: String?) -> some View {
+    private func failedCard(message: String, log: String?, step: ForgeBuildStep, errorLine: String?) -> some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             HStack(spacing: MirsaSpacing.xs) {
                 Image(systemName: "xmark.circle.fill")
@@ -1048,11 +1168,29 @@ struct DylibForgeView: View {
                 Text(DylibForgeText.failed)
                     .font(MirsaFont.cardTitle)
             }
+            Text(ForgeBuildProgress.failedAt(step: step))
+                .font(MirsaFont.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text(message)
                 .font(MirsaFont.secondary)
                 .foregroundStyle(MirsaPalette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            if let errorLine, !errorLine.isEmpty {
+                VStack(alignment: .leading, spacing: MirsaSpacing.xs) {
+                    Text(ForgeBuildProgress.errorLineTitle)
+                        .font(MirsaFont.cardTitle)
+                    Text(errorLine)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(MirsaPalette.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                .padding(MirsaSpacing.s)
+                .background(MirsaPalette.row)
+                .cornerRadius(MirsaRadius.s)
+            }
             Text(DylibForgeText.draftKept)
                 .font(MirsaFont.caption)
                 .foregroundStyle(MirsaPalette.textSecondary)
