@@ -548,10 +548,13 @@ struct ClassicAppStorePurchasesPage: View {
     @ObservedObject var model: AppStoreSectionModel
     let vm: AppViewModel
     let isActive: Bool
+    /// Goes to the Apple Store home (search) from the detail sheet.
+    var onGoHome: (() -> Void)? = nil
     @State private var query = ""
     @State private var months = 0
     @State private var purchases: [MirsaStorePurchase] = []
     @State private var artwork: [Int64: String] = [:]
+    @State private var prices: [Int64: Double] = [:]
     @State private var loading = false
     @State private var error: String?
     @State private var recovery: StoreFreeLicenseRecovery?
@@ -611,10 +614,20 @@ struct ClassicAppStorePurchasesPage: View {
         .refreshable { _ = try? await model.purchases(force: true); await reload() }
         .sheet(item: $openDetail) { item in
             NavigationStack {
+                // Direct open: the purchase record already carries id, bundle ID,
+                // name and version, so the classic detail opens at once, with no
+                // search step in between. Back dismisses this sheet to the
+                // purchases list, which keeps its scroll position underneath.
                 ClassicAppStoreAccountView(onDownloaded: { url in
                     let entry = try await EncryptedAppsStore.adopt(file: url, move: false)
                     store.add(entry)
-                }, searchOnly: true, openAppID: item.id)
+                }, searchOnly: true,
+                   openApp: MirsaStoreApp(id: item.id, bundleID: item.bundleID, name: item.name,
+                                          version: item.version, price: prices[item.id],
+                                          artworkURL: artwork[item.id] ?? ""),
+                   fromPurchases: true,
+                   onClose: { openDetail = nil },
+                   onGoHome: { openDetail = nil; onGoHome?() })
             }
             .preferredColorScheme(.dark)
         }
@@ -775,11 +788,14 @@ struct ClassicAppStorePurchasesPage: View {
                 url.queryItems = [URLQueryItem(name: "id", value: ids), URLQueryItem(name: "country", value: account.country)]
                 var request = URLRequest(url: url.url!); request.timeoutInterval = 20
                 guard let (data, _) = try? await URLSession.shared.data(for: request) else { continue }
-                struct Icon: Decodable { let trackId: Int64; let artworkUrl100: String? }
+                struct Icon: Decodable { let trackId: Int64; let artworkUrl100: String?; let price: Double? }
                 struct Reply: Decodable { let results: [Icon] }
                 if let reply = try? JSONDecoder().decode(Reply.self, from: data) {
                     guard isCurrent() else { return }
-                    for item in reply.results { artwork[item.trackId] = item.artworkUrl100 }
+                    for item in reply.results {
+                        artwork[item.trackId] = item.artworkUrl100
+                        if let price = item.price { prices[item.trackId] = price }
+                    }
                 }
             }
         } catch is CancellationError {}

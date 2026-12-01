@@ -15,6 +15,16 @@ struct ClassicAppStoreAccountView: View {
     var searchOnly = false
     /// Opens straight on this app detail (used from the purchases list).
     var openAppID: Int64? = nil
+    /// Opens straight on this app's classic detail, with no search step.
+    /// Built from the purchase record (id, bundle ID, name, version, price, artwork).
+    var openApp: MirsaStoreApp? = nil
+    /// The detail was opened from the purchases list: the app is owned, and
+    /// back closes the sheet to the purchases list instead of a search screen.
+    var fromPurchases = false
+    /// Dismisses the sheet hosting this view (purchases flow).
+    var onClose: (() -> Void)? = nil
+    /// Goes to the Apple Store home (search).
+    var onGoHome: (() -> Void)? = nil
     var onOpenAccount: () -> Void = {}
     @AppStorage("mirsa.store.recentSearches.v1") private var recentSearchData = Data()
 
@@ -85,22 +95,14 @@ struct ClassicAppStoreAccountView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: MirsaSpacing.m) {
                 Color.clear.frame(height: 0).id("store-top")
-                if let account, let app = selected {
+                // Direct open from purchases renders the classic detail on the
+                // first frame already (selected is set by the task right after).
+                if let account, let app = selected ?? openApp {
                     if busy != nil { busyCard }
                     detailView(app, account: account)
                 } else {
+                    if searchOnly { searchTopBar }
                     if searchOnly { searchHeader }
-                    if searchOnly && StoreSearchNavigation(term: term, resultCount: results.count, searched: searched, genreActive: discoveryGenre != nil, detailOpen: false).showsBack {
-                        HStack {
-                            Button { StoreHaptics.select(); exitSearchToMain() } label: {
-                                Label(storeText("Back", "رجوع", de: "Zurück", ckb: "گەڕانەوە", kmr: "Vegere"), systemImage: "chevron.left")
-                                    .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft).frame(minHeight: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("store-search-back")
-                            Spacer()
-                        }
-                    }
                     if !searchOnly {
                         Text(t("My App Store", "حسابي بالـApp Store", "ئەپستۆری من", "App Store ya min"))
                             .font(MirsaFont.pageTitle).foregroundStyle(.white)
@@ -168,6 +170,7 @@ struct ClassicAppStoreAccountView: View {
             loadVersions(app)
         }
         .task { if let id = openAppID, account != nil, results.isEmpty, selected == nil { term = String(id); search() } }
+        .task(id: openApp?.id) { if let app = openApp, selected == nil { selected = app } }
         .onDisappear { preflightTask?.cancel(); password = ""; code = ""; work?.cancel(); cancelMetadata() }
         .alert(t("Notice", "تنبيه", "ئاگاداری", "Agahdarî"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button(t("OK", "تمام", "باشە", "Baş e")) { notice = nil }
@@ -363,6 +366,51 @@ struct ClassicAppStoreAccountView: View {
             ForEach(results) { app in resultRow(app) }
         }
         }
+    }
+
+    /// Always on top of the search screen: back goes one step back, home goes
+    /// to the Apple Store home. The old button only appeared after a search had
+    /// run and only cleared it, so the screen opened from purchases was a dead
+    /// end with no way back and no way home.
+    private var searchTopBar: some View {
+        HStack {
+            Button { searchBack() } label: {
+                Label(storeText("Back", "رجوع", de: "Zurück", ckb: "گەڕانەوە", kmr: "Vegere"), systemImage: "chevron.left")
+                    .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("store-search-back")
+            Spacer()
+            Button { searchHome() } label: {
+                Label(t("Home", "الرئيسية", "سەرەتا", "Mal"), systemImage: "house")
+                    .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("store-search-home")
+        }
+    }
+
+    /// One step back from the search screen: clear a running search first,
+    /// otherwise leave this screen (dismiss the sheet, or back to the Account tab).
+    private func searchBack() {
+        StoreHaptics.select()
+        if !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || searched || !results.isEmpty {
+            exitSearchToMain()
+        } else if let onClose {
+            onClose()
+        } else {
+            onOpenAccount()
+        }
+    }
+
+    /// Straight to the Apple Store home: reset the search, then go home.
+    private func searchHome() {
+        StoreHaptics.select()
+        selected = nil
+        exitSearchToMain()
+        if let onGoHome { onGoHome() }
+        else if let onClose { onClose() }
+        else { onOpenAccount() }
     }
 
     private var searchHeader: some View {
@@ -670,14 +718,37 @@ struct ClassicAppStoreAccountView: View {
         ids.sorted { (UInt64($0) ?? 0) > (UInt64($1) ?? 0) }
     }
 
+    /// Back from the detail: from purchases it closes the sheet to the
+    /// purchases list (which keeps its scroll position underneath);
+    /// otherwise back to the search results.
+    private func detailBack() {
+        StoreHaptics.select()
+        withAnimation(.easeOut(duration: 0.2)) {
+            if fromPurchases, let onClose { onClose() } else { selected = nil }
+        }
+    }
+
     @ViewBuilder private func detailView(_ app: MirsaStoreApp, account a: MirsaStoreAccount) -> some View {
         let key = app.bundleID
-        Button { withAnimation(.easeOut(duration: 0.2)) { selected = nil } } label: {
-            Label(t("Results", "النتائج", "ئەنجامەکان", "Encam"), systemImage: "chevron.left")
-                .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft)
+        HStack {
+            Button { detailBack() } label: {
+                Label(fromPurchases
+                      ? t("Purchases", "المشتريات", "کڕینەکان", "Kirîn")
+                      : t("Results", "النتائج", "ئەنجامەکان", "Encam"), systemImage: "chevron.left")
+                    .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("store-detail-back")
+            Spacer()
+            if fromPurchases, onGoHome != nil {
+                Button { onClose?(); onGoHome?() } label: {
+                    Label(t("Home", "الرئيسية", "سەرەتا", "Mal"), systemImage: "house")
+                        .font(MirsaFont.button).foregroundStyle(MirsaPalette.accentSoft)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("store-detail-home")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("store-detail-back")
         HStack(alignment: .top, spacing: MirsaSpacing.m) {
             artwork(app, size: 96)
             VStack(alignment: .leading, spacing: 4) {
@@ -685,7 +756,14 @@ struct ClassicAppStoreAccountView: View {
                 Text(t("Version ", "الإصدار ", "وەشان ", "Guherto ") + app.version)
                     .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                 Text(app.bundleID).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)
-                priceBadge(app)
+                if fromPurchases {
+                    // Opened from the purchase history: the account owns this app,
+                    // so there is no price to show (the lookup price may be unknown).
+                    Text(t("Purchased", "مشتراة", "کڕدراوە", "Kirî"))
+                        .font(MirsaFont.badge).foregroundStyle(MirsaPalette.success)
+                } else {
+                    priceBadge(app)
+                }
             }
             Spacer(minLength: 0)
         }

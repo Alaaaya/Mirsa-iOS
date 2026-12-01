@@ -43,7 +43,8 @@ struct ClassicEncryptedAppsTab: View {
             page(.search) { searchPage }
             page(.downloads) { downloadsPage }
             page(.packages) { packagesPage }
-            page(.purchases) { ClassicAppStorePurchasesPage(store: store, model: storeAccount, vm: vm, isActive: section == .purchases) }
+            page(.purchases) { ClassicAppStorePurchasesPage(store: store, model: storeAccount, vm: vm, isActive: section == .purchases,
+                                                            onGoHome: { withAnimation(MirsaMotion.select) { section = .search } }) }
             page(.account) {
                 ClassicAppStoreAccountPage(model: storeAccount, library: store, storeAvailable: storeLoginAvailable,
                                     onAddAccount: { Task {
@@ -206,6 +207,8 @@ struct ClassicEncryptedAppsTab: View {
                 store.add(entry)
             }, searchOnly: true, onOpenAccount: {
                 withAnimation(MirsaMotion.select) { section = .account }
+            }, onGoHome: {
+                withAnimation(MirsaMotion.select) { section = .search }
             })
             .id(storeViewID)
         } else {
