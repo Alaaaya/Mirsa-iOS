@@ -1078,6 +1078,7 @@ struct PersonalProjectDetailView: View {
             resultAlert = message; return
         }
         output = result.url
+        library.markSigned(app)
         draft.appliedTweakIDs = state.selectedTweakIDs
         if result.installed { message = personalText("Signed and installed.", "تم التوقيع والتثبيت.") }
         else {

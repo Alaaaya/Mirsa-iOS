@@ -402,10 +402,22 @@ struct MirsaFolderOverlay<Tile: View>: View {
     @ObservedObject var store: MirsaHomeLayoutStore
     let folderID: String
     let visible: Set<String>
+    /// Optional caller sort order (app UUID strings, best first). When given,
+    /// members show in that order; otherwise the stored manual order stands
+    /// (main home). The projects grid passes its sorted order here.
+    let order: [String]? = nil
     let onClose: () -> Void
     @ViewBuilder let tile: (String) -> Tile
 
     private var folder: MirsaHomeFolder? { store.layout.folder(folderID) }
+    /// Members in the caller's sort order when one is given, otherwise the
+    /// stored manual order.
+    private func orderedMembers(_ f: MirsaHomeFolder) -> [String] {
+        let ids = f.appIDs.filter { visible.contains($0) }
+        guard let order else { return ids }
+        let pos = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
+        return ids.sorted { (pos[$0] ?? .max) < (pos[$1] ?? .max) }
+    }
     private var name: Binding<String> {
         Binding(get: { folder?.name ?? "" }, set: { v in store.mutate { $0.rename(folder: folderID, to: v) } })
     }
@@ -425,7 +437,7 @@ struct MirsaFolderOverlay<Tile: View>: View {
                         .font(.title3.weight(.semibold)).multilineTextAlignment(.center)
                         .textInputAutocapitalization(.words)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                        ForEach(f.appIDs.filter { visible.contains($0) }, id: \.self) { id in
+                        ForEach(orderedMembers(f), id: \.self) { id in
                             tile(id)
                                 .draggable(MirsaHomeLayout.appItemID(id))
                                 .dropDestination(for: String.self) { items, _ in

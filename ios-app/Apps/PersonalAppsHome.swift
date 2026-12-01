@@ -36,6 +36,14 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
 
     private var visibleIDs: Set<String> { Set(apps.map { $0.id.uuidString }) }
     private func app(_ id: String) -> PersonalLibraryApp? { apps.first { $0.id.uuidString == id } }
+    /// Position of a top-level item in the parent's sorted order. Folders
+    /// sit where their best-ranked member sits; unknown IDs go last.
+    private func sortKey(_ item: MirsaHomeItem, order: [String: Int]) -> Int {
+        switch item {
+        case .app(let id): return order[id] ?? .max
+        case .folder(let f): return f.appIDs.compactMap { order[$0] }.min() ?? .max
+        }
+    }
     private func reconcile() {
         store.reconcile(visible: apps.map { $0.id.uuidString }, all: allAppIDs.map(\.uuidString))
         // Deleted (or newly hidden) apps drop out of the selection.
@@ -67,7 +75,14 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     }
 
     var body: some View {
-        let items = store.layout.displayItems(visible: visibleIDs)
+        // The grid follows the parent's sort: `apps` arrives already sorted
+        // (newest/oldest by last signing, name alphabetically), so the
+        // display items are reordered to match it. The layout store's manual
+        // order only breaks ties; a folder sits where its best-ranked member
+        // sits. Without this the grid kept the store's order and the sort
+        // menu only moved the checkmark.
+        let order = Dictionary(uniqueKeysWithValues: apps.enumerated().map { ($1.id.uuidString, $0) })
+        let items = store.layout.displayItems(visible: visibleIDs).sorted { sortKey($0, order: order) < sortKey($1, order: order) }
         ZStack {
             ScrollView {
                 VStack(spacing: 12) {
@@ -105,9 +120,10 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                 .padding(16)
                 // Room for the floating delete bar so it never covers the last row.
                 .padding(.bottom, selecting && !selectedIDs.isEmpty ? 64 : 0)
+                .animation(.easeInOut(duration: 0.25), value: apps.map(\.id))
             }
             if let fid = openFolder {
-                MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs,
+                MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs, order: apps.map { $0.id.uuidString },
                                    onClose: { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } },
                                    tile: { id in if let a = app(id) { tile(a) } })
             }

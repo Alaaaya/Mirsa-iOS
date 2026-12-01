@@ -10,6 +10,10 @@ struct PersonalLibraryApp: Codable, Identifiable, Equatable {
     var version: String
     let signed: Bool
     let date: Date
+    /// Last successful signing of this project in Mirsa (nil = never signed
+    /// here). The projects sort (newest/oldest) uses it, falling back to
+    /// the import date. Old library.json files decode it as nil.
+    var lastSignedAt: Date? = nil
     var filename: String { id.uuidString + ".ipa" }
 }
 
@@ -70,6 +74,16 @@ final class PersonalAppsLibrary: ObservableObject {
         guard loadError == nil else { throw SideloadError.message(personalText("Personal library could not be opened. Unlock your device and reopen Mirsa.", "المكتبة ما انفتحت. افتح قفل الجهاز وافتح ميرسا من جديد.")) }
         try JSONEncoder().encode(list).write(to: index, options: [.atomic, .completeFileProtection])
         apps = list
+    }
+
+    /// Stamps the last successful signing time, so the projects sort
+    /// (newest/oldest) follows the last signing, not the import date.
+    /// Called from the project detail when a signing produces a signed IPA.
+    func markSigned(_ app: PersonalLibraryApp) {
+        var list = apps
+        guard let i = list.firstIndex(where: { $0.id == app.id }) else { return }
+        list[i].lastSignedAt = Date()
+        try? persist(list)
     }
     func delete(_ app: PersonalLibraryApp) throws {
         try persist(apps.filter { $0.id != app.id })
@@ -414,8 +428,8 @@ struct PersonalAppsHub: View {
         let base = hiddenStore.visible(library.apps, ns: .personal, id: { $0.id.uuidString })
         switch sort {
         case "name": return base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        case "oldest": return base.sorted { $0.date < $1.date }
-        default: return base.sorted { $0.date > $1.date }
+        case "oldest": return base.sorted { ($0.lastSignedAt ?? $0.date) < ($1.lastSignedAt ?? $1.date) }
+        default: return base.sorted { ($0.lastSignedAt ?? $0.date) > ($1.lastSignedAt ?? $1.date) }
         }
     }
     private func hide(_ app: PersonalLibraryApp) {
@@ -643,6 +657,7 @@ struct PersonalAppsHub: View {
                         projectCard(app)
                         .contextMenu { appMenu(app) }
                     }
+                    .animation(.easeInOut(duration: 0.25), value: sort)
                     }
                     if let error = library.loadError ?? message {
                         Text(error).font(.footnote).foregroundStyle(.secondary)
