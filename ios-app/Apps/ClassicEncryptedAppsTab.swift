@@ -25,6 +25,12 @@ struct ClassicEncryptedAppsTab: View {
     /// Recreates the inline sign-in/search screen when the session changed elsewhere.
     @State private var storeViewID = UUID()
     @State private var libraryQuery = ""
+    /// Filtered library lists, computed once per data change, never in body:
+    /// the downloads/packages pages must not re-filter (and re-build every
+    /// card) on every keystroke or store update while scrolling.
+    @State private var shownEntries: [EncryptedIPAEntry] = []
+    @State private var shownOriginal: [EncryptedIPAEntry] = []
+    @State private var shownDecrypted: [EncryptedIPAEntry] = []
     @State private var showingAdd = false
     @State private var showingTools = false
     @State private var priorAccountID: String?
@@ -69,8 +75,12 @@ struct ClassicEncryptedAppsTab: View {
             }
         }
         .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
-        .onAppear { if vm.selectedTab == .encrypted { foldDock() } }
+        .onAppear { if vm.selectedTab == .encrypted { foldDock() }; refreshShownEntries(); refreshShownPackages() }
         .onDisappear { unfoldDock() }
+        .onChange(of: libraryQuery) { refreshShownEntries() }
+        .onChange(of: packagesQuery) { refreshShownPackages() }
+        .onReceive(store.$entries) { _ in refreshShownEntries(); refreshShownPackages() }
+        .onReceive(store.$decryptedIDs) { _ in refreshShownPackages() }
         .onChange(of: vm.selectedTab) { _, tab in
             if tab == .encrypted { foldDock() } else { unfoldDock() }
         }
@@ -258,15 +268,18 @@ struct ClassicEncryptedAppsTab: View {
                     emptyCard
                     importButton
                 } else {
-                    Text(t("Items: ", "العناصر: ", "بڕگەکان: ", "Tişt: ") + "\(filteredEntries.count)")
+                    Text(t("Items: ", "العناصر: ", "بڕگەکان: ", "Tişt: ") + "\(shownEntries.count)")
                         .font(MirsaFont.sectionTitle).foregroundStyle(.white)
                         .padding(.top, MirsaSpacing.xs)
-                    if filteredEntries.isEmpty {
+                    if shownEntries.isEmpty {
                         Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
                             .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                     }
-                    ForEach(filteredEntries) { entry in
-                        ClassicEncryptedEntryCard(entry: entry, store: store, vm: vm) { pendingDelete = entry }
+                    // Lazy: a big library must not build every card up front.
+                    LazyVStack(alignment: .leading, spacing: MirsaSpacing.m) {
+                        ForEach(shownEntries) { entry in
+                            ClassicEncryptedEntryCard(entry: entry, store: store, vm: vm) { pendingDelete = entry }
+                        }
                     }
                     importButton
                 }
@@ -301,6 +314,12 @@ struct ClassicEncryptedAppsTab: View {
         packageFilteredEntries.filter { store.decryptedIDs.contains($0.id) }
     }
 
+    private func refreshShownEntries() { shownEntries = filteredEntries }
+    private func refreshShownPackages() {
+        shownOriginal = packageOriginalEntries
+        shownDecrypted = packageDecryptedEntries
+    }
+
     private var packagesPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: MirsaSpacing.m) {
@@ -321,23 +340,26 @@ struct ClassicEncryptedAppsTab: View {
                                                    "گەڕان بە ناو، وەشان یان Bundle ID", "Bi nav, guherto an Bundle ID bigere"),
                                     text: $packagesQuery)
                 Picker(t("Packages", "الحزم", "پاکێجەکان", "Pakêt"), selection: $packagesSegment) {
-                    Text(t("Original", "الأصلية", "ئەسڵییەکان", "Orjînal") + " · \(packageOriginalEntries.count)").tag(ClassicPackageSegment.original)
-                    Text(t("Decrypted", "المفككة", "ڕەمزکراوە", "Vekirî") + " · \(packageDecryptedEntries.count)").tag(ClassicPackageSegment.decrypted)
+                    Text(t("Original", "الأصلية", "ئەسڵییەکان", "Orjînal") + " · \(shownOriginal.count)").tag(ClassicPackageSegment.original)
+                    Text(t("Decrypted", "المفككة", "ڕەمزکراوە", "Vekirî") + " · \(shownDecrypted.count)").tag(ClassicPackageSegment.decrypted)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("classic-packages-segment")
                 if packagesSegment == .original {
-                    if packageOriginalEntries.isEmpty {
+                    if shownOriginal.isEmpty {
                         Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
                             .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                     } else {
-                        ForEach(packageOriginalEntries) { entry in
-                            ClassicPackageEntryRow(entry: entry, kind: .original, store: store, vm: vm,
-                                onInstall: { installPackage(entry, kind: .original) },
-                                onDelete: { pendingDelete = entry },
-                                onShareURL: { url in packageShareTarget = ClassicPackageShareTarget(id: entry.id, url: url) },
-                                onSaveURL: { url in packageExportTarget = ClassicPackageExportTarget(id: entry.id, url: url) },
-                                onShowDecrypted: { withAnimation(MirsaMotion.select) { packagesSegment = .decrypted } })
+                        // Lazy: a big library must not build every row up front.
+                        LazyVStack(alignment: .leading, spacing: MirsaSpacing.m) {
+                            ForEach(shownOriginal) { entry in
+                                ClassicPackageEntryRow(entry: entry, kind: .original, store: store, vm: vm,
+                                    onInstall: { installPackage(entry, kind: .original) },
+                                    onDelete: { pendingDelete = entry },
+                                    onShareURL: { url in packageShareTarget = ClassicPackageShareTarget(id: entry.id, url: url) },
+                                    onSaveURL: { url in packageExportTarget = ClassicPackageExportTarget(id: entry.id, url: url) },
+                                    onShowDecrypted: { withAnimation(MirsaMotion.select) { packagesSegment = .decrypted } })
+                            }
                         }
                     }
                     Text(t("Original IPA files are the source files; they may be encrypted or not encrypted originally.",
@@ -347,17 +369,20 @@ struct ClassicEncryptedAppsTab: View {
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    if packageDecryptedEntries.isEmpty {
+                    if shownDecrypted.isEmpty {
                         Text(t("Nothing decrypted yet.", "لسّا ما انفك تشفير شي.", "هێشتا هیچ شتێک ڕەمز نەکراوەتەوە.", "Hêj tiştek nehatiye vekirin."))
                             .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                     } else {
-                        ForEach(packageDecryptedEntries) { entry in
-                            ClassicPackageEntryRow(entry: entry, kind: .decrypted, store: store, vm: vm,
-                                onInstall: { installPackage(entry, kind: .decrypted) },
-                                onDelete: { pendingDelete = entry },
-                                onShareURL: { url in packageShareTarget = ClassicPackageShareTarget(id: entry.id, url: url) },
-                                onSaveURL: { url in packageExportTarget = ClassicPackageExportTarget(id: entry.id, url: url) },
-                                onShowDecrypted: {})
+                        // Lazy: a big library must not build every row up front.
+                        LazyVStack(alignment: .leading, spacing: MirsaSpacing.m) {
+                            ForEach(shownDecrypted) { entry in
+                                ClassicPackageEntryRow(entry: entry, kind: .decrypted, store: store, vm: vm,
+                                    onInstall: { installPackage(entry, kind: .decrypted) },
+                                    onDelete: { pendingDelete = entry },
+                                    onShareURL: { url in packageShareTarget = ClassicPackageShareTarget(id: entry.id, url: url) },
+                                    onSaveURL: { url in packageExportTarget = ClassicPackageExportTarget(id: entry.id, url: url) },
+                                    onShowDecrypted: {})
+                            }
                         }
                     }
                 }

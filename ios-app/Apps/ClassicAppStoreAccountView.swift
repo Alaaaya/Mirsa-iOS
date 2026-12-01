@@ -564,9 +564,9 @@ struct ClassicAppStoreAccountView: View {
                             ForEach(chartApps) { app in
                                 Button { openChartApp(app) } label: {
                                     VStack(alignment: .leading, spacing: 9) {
-                                        AsyncImage(url: app.artworkURL) { image in
-                                            image.resizable().scaledToFill()
-                                        } placeholder: {
+                                        // Cached + downsampled (92pt ≈ 276px): AsyncImage
+                                        // re-downloads the icon on every appearance.
+                                        MirsaRemoteImage(url: app.artworkURL, maxPixel: 276) {
                                             ZStack { MirsaPalette.cardRaised; Image(systemName: "app").foregroundStyle(MirsaPalette.textTertiary) }
                                         }
                                         .frame(width: 92, height: 92)

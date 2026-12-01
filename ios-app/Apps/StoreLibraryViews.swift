@@ -153,7 +153,9 @@ struct StoreCatalogDetailCard: View {
                 if !item.screenshots.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack { ForEach(item.screenshots, id: \.self) { u in
-                            AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: { Color.gray.opacity(0.2) }
+                            // Cached + downsampled (180pt ≈ 540px): AsyncImage
+                            // re-downloads and decodes the full-size shot on every appearance.
+                            MirsaRemoteImage(url: u, maxPixel: 540, contentMode: .fit) { Color.gray.opacity(0.2) }
                                 .frame(height: 180).clipShape(RoundedRectangle(cornerRadius: 10))
                         } }
                     }

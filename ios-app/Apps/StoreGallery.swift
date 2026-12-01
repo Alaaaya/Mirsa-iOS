@@ -789,7 +789,9 @@ struct StoreGalleryCatalogSection: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(item.screenshots, id: \.self) { url in
-                            AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: {
+                            // Cached + downsampled (320pt ≈ 960px): AsyncImage
+                            // re-downloads and decodes the full-size shot on every appearance.
+                            MirsaRemoteImage(url: url, maxPixel: 960, contentMode: .fit) {
                                 RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08))
                                     .frame(width: 160)
                             }

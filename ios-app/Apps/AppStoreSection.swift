@@ -871,6 +871,10 @@ struct AppStorePurchasesPage: View {
     @State private var openDetail: MirsaStorePurchase?
     @State private var reloadID = UUID()
     @State private var reloadTask: Task<Void, Never>?
+    /// Filtered + grouped purchases, computed once per data change, never in body:
+    /// scrolling must not re-run the filter, the sort or the month grouping.
+    @State private var shownItems: [MirsaStorePurchase] = []
+    @State private var shownGroups: [StorePurchaseGroups.Group] = []
     @ObservedObject private var tints = StoreArtworkTint.shared
     private var loadIdentity: String { "\(model.sessionRevision)|\(model.account?.email ?? "")|\(isActive)" }
     private var visible: [MirsaStorePurchase] {
@@ -881,8 +885,11 @@ struct AppStorePurchasesPage: View {
              $0.bundleID.localizedCaseInsensitiveContains(appliedQuery) || String($0.id).contains(appliedQuery))
         }
     }
+    private func refreshShownPurchases() {
+        shownItems = visible
+        shownGroups = StorePurchaseGroups.make(visible)
+    }
     var body: some View {
-        let shown = visible
         return ScrollView {
             VStack(alignment: .leading, spacing: MirsaSpacing.m) {
                 if let onBack {
@@ -916,7 +923,7 @@ struct AppStorePurchasesPage: View {
                     AppStoreSearchField(placeholder: storeText("Search purchases or App ID", "البحث بالمشتريات أو App ID", de: "Käufe oder App-ID suchen", ckb: "گەڕان لە کڕینەکان", kmr: "Li kirînan bigere"), text: $query)
                     purchaseFilters
                     HStack(spacing: MirsaSpacing.xs) {
-                        Text((purchases.isEmpty && (loading || model.refreshingPurchases) ? "…" : String(shown.count)) + storeText(" items", " عنصراً", de: " Einträge", ckb: " بڕگە", kmr: " tişt"))
+                        Text((purchases.isEmpty && (loading || model.refreshingPurchases) ? "…" : String(shownItems.count)) + storeText(" items", " عنصراً", de: " Einträge", ckb: " بڕگە", kmr: " tişt"))
                             .font(MirsaFont.caption.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -941,7 +948,7 @@ struct AppStorePurchasesPage: View {
                         .galleryGlass(radius: 20, tint: MirsaPalette.warning)
                     } else if purchases.isEmpty && (loading || model.refreshingPurchases) {
                         ForEach(0..<4, id: \.self) { _ in StoreSkeletonCard(iconSize: 52) }
-                    } else if !loading && !model.refreshingPurchases && shown.isEmpty {
+                    } else if !loading && !model.refreshingPurchases && shownItems.isEmpty {
                         StoreEmptyState(icon: query.isEmpty ? "bag" : "magnifyingglass",
                                         title: query.isEmpty
                                             ? storeText("No purchases here yet", "ما في مشتريات لسا", de: "Noch keine Käufe", ckb: "هێشتا هیچ کڕینێک نییە", kmr: "Hêj kirîn tune")
@@ -953,7 +960,7 @@ struct AppStorePurchasesPage: View {
                                                            kmr: "Sepanên ku vî hesabî girtine an kirîne li vir li gorî mehê xuya dibin."))
                     }
                     LazyVStack(alignment: .leading, spacing: MirsaSpacing.m, pinnedViews: [.sectionHeaders]) {
-                        ForEach(StorePurchaseGroups.make(shown)) { group in
+                        ForEach(shownGroups) { group in
                             purchaseGroup(group)
                         }
                     }
@@ -1004,6 +1011,10 @@ struct AppStorePurchasesPage: View {
             if purchases != items { purchases = items }
         }
         .onDisappear { reloadTask?.cancel() }
+        .onAppear { refreshShownPurchases() }
+        .onChange(of: appliedQuery) { refreshShownPurchases() }
+        .onChange(of: months) { refreshShownPurchases() }
+        .onChange(of: purchases) { refreshShownPurchases() }
         .task(id: query) {
             if query.isEmpty { appliedQuery = ""; return }
             try? await Task.sleep(nanoseconds: 220_000_000)
@@ -1043,7 +1054,8 @@ struct AppStorePurchasesPage: View {
     /// One month of the timeline: a sticky glass header, then the rows along a glowing rail.
     private func purchaseGroup(_ group: StorePurchaseGroups.Group) -> some View {
         Section {
-            VStack(alignment: .leading, spacing: 10) {
+            // Lazy: a month with many purchases must not build all its rows up front.
+            LazyVStack(alignment: .leading, spacing: 10) {
                 ForEach(group.items) { item in
                     HStack(alignment: .center, spacing: 10) {
                         ZStack {

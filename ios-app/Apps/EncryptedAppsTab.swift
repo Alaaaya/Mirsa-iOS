@@ -23,6 +23,17 @@ struct EncryptedAppsTab: View {
     @State private var libraryQuery = ""
     /// Follows `libraryQuery` after a short pause so typing does not re-filter the queue per keystroke.
     @State private var appliedLibraryQuery = ""
+    /// Filtered downloads, computed once per data change, never in body:
+    /// the List must not re-filter the whole library on every render.
+    @State private var shownReady: [EncryptedIPAEntry] = []
+    @State private var shownInstalled: [EncryptedIPAEntry] = []
+    @State private var shownEyebrow: String?
+    /// Filtered + sorted packages, computed once per data change, never in body.
+    @State private var shownPkgToday: [EncryptedIPAEntry] = []
+    @State private var shownPkgEarlier: [EncryptedIPAEntry] = []
+    @State private var shownPkgDecrypted: [EncryptedIPAEntry] = []
+    @State private var shownPkgOriginalCount = 0
+    @State private var shownPkgDecryptedCount = 0
     @State private var showingAdd = false
     @State private var showingTools = false
     @State private var priorAccountID: String?
@@ -95,6 +106,12 @@ struct EncryptedAppsTab: View {
             if value == .discover { storeMode = .discover } else if value == .search { storeMode = .search }
             Task { await storeAccount.refresh() }
         }
+        .onAppear { refreshShownDownloads(); refreshShownPackages() }
+        .onChange(of: appliedLibraryQuery) { refreshShownDownloads() }
+        .onChange(of: appliedPackagesQuery) { refreshShownPackages() }
+        .onChange(of: packageSort) { refreshShownPackages() }
+        .onReceive(store.$entries) { _ in refreshShownDownloads(); refreshShownPackages() }
+        .onReceive(store.$decryptedIDs) { _ in refreshShownPackages() }
         .onReceive(NotificationCenter.default.publisher(for: MirsaStoreIdentityLoader.readyNotification)) { _ in
             Task { storeLoginAvailable = true; await storeAccount.refresh() }
         }
@@ -260,10 +277,24 @@ struct EncryptedAppsTab: View {
         return "\(StoreGalleryText.readyToInstall) \(ready) · \(StoreGalleryText.installed) \(store.entries.count - ready)"
     }
 
+    private func refreshShownDownloads() {
+        shownReady = readyEntries
+        shownInstalled = installedEntries
+        shownEyebrow = downloadsEyebrow
+    }
+
+    private func refreshShownPackages() {
+        shownPkgToday = packageTodayOriginal
+        shownPkgEarlier = packageEarlierOriginal
+        shownPkgDecrypted = packageSortedDecrypted
+        shownPkgOriginalCount = packageOriginalEntries.count
+        shownPkgDecryptedCount = packageDecryptedEntries.count
+    }
+
     private var downloadsPage: some View {
         List {
             Group {
-                StoreGalleryHeader(eyebrow: downloadsEyebrow, title: AppStoreSectionTab.downloads.title) {
+                StoreGalleryHeader(eyebrow: shownEyebrow, title: AppStoreSectionTab.downloads.title) {
                     HStack(spacing: MirsaSpacing.xs) {
                         Button { showingAdd = true } label: { StoreGalleryRoundLabel(systemName: "plus", size: 40) }
                             .disabled(store.busy != nil)
@@ -302,26 +333,26 @@ struct EncryptedAppsTab: View {
                 }
                 .modifier(StoreListRow())
             } else {
-                if filteredEntries.isEmpty {
+                if shownReady.isEmpty && shownInstalled.isEmpty {
                     Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
                         .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                         .modifier(StoreListRow())
                 }
-                if !readyEntries.isEmpty {
+                if !shownReady.isEmpty {
                     Section {
-                        ForEach(readyEntries) { entry in entryRow(entry) }
+                        ForEach(shownReady) { entry in entryRow(entry) }
                     } header: {
-                        StoreGallerySectionTitle(title: "\(StoreGalleryText.readyToInstall) (\(readyEntries.count))")
+                        StoreGallerySectionTitle(title: "\(StoreGalleryText.readyToInstall) (\(shownReady.count))")
                             .textCase(nil)
                             .padding(.vertical, 6)
                             .environment(\.layoutDirection, StoreGallery.direction)
                     }
                 }
-                if !installedEntries.isEmpty {
+                if !shownInstalled.isEmpty {
                     Section {
-                        ForEach(installedEntries) { entry in entryRow(entry) }
+                        ForEach(shownInstalled) { entry in entryRow(entry) }
                     } header: {
-                        StoreGallerySectionTitle(title: "\(StoreGalleryText.installed) (\(installedEntries.count))")
+                        StoreGallerySectionTitle(title: "\(StoreGalleryText.installed) (\(shownInstalled.count))")
                             .textCase(nil)
                             .padding(.vertical, 6)
                             .environment(\.layoutDirection, StoreGallery.direction)
@@ -576,18 +607,18 @@ struct EncryptedAppsTab: View {
             .modifier(StoreListRow())
 
             if packagesSegment == .original {
-                if packageOriginalEntries.isEmpty {
+                if shownPkgOriginalCount == 0 {
                     Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
                         .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                         .modifier(StoreListRow())
                 } else {
-                    if !packageTodayOriginal.isEmpty {
+                    if !shownPkgToday.isEmpty {
                         timelineSection(title: t("Today", "اليوم", "ئەمڕۆ", "Îro"),
-                                        entries: packageTodayOriginal, kind: .original, dotColor: .orange)
+                                        entries: shownPkgToday, kind: .original, dotColor: .orange)
                     }
-                    if !packageEarlierOriginal.isEmpty {
+                    if !shownPkgEarlier.isEmpty {
                         timelineSection(title: t("Earlier", "سابقًا", "پێشتر", "Berê"),
-                                        entries: packageEarlierOriginal, kind: .original, dotColor: .orange)
+                                        entries: shownPkgEarlier, kind: .original, dotColor: .orange)
                     }
                 }
                 Text(storeText("Original IPA files are the source files; they may be encrypted or not encrypted originally.",
@@ -598,14 +629,14 @@ struct EncryptedAppsTab: View {
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                         .modifier(StoreListRow())
             } else {
-                if packageDecryptedEntries.isEmpty {
+                if shownPkgDecryptedCount == 0 {
                     Text(t("Nothing decrypted yet.", "لسّا ما انفك تشفير شي.", "هێشتا هیچ شتێک ڕەمز نەکراوەتەوە.", "Hêj tiştek nehatiye vekirin."))
                         .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                         .modifier(StoreListRow())
                 } else {
                     timelineSection(title: storeText("Passed verification", "اجتاز التحقق", de: "Verifizierung bestanden", ckb: "پشکنینی تێپەڕاند", kmr: "Verastkirin derbas bû"),
-                                    count: packageDecryptedEntries.count,
-                                    entries: packageSortedDecrypted, kind: .decrypted, dotColor: MirsaPalette.success)
+                                    count: shownPkgDecryptedCount,
+                                    entries: shownPkgDecrypted, kind: .decrypted, dotColor: MirsaPalette.success)
                 }
             }
         }
@@ -627,12 +658,12 @@ struct EncryptedAppsTab: View {
     private var packageSegmentPills: some View {
         HStack(spacing: 8) {
             packagePill(title: t("Original", "الأصلية", "ئەسڵییەکان", "Orjînal"),
-                        count: packageOriginalEntries.count,
+                        count: shownPkgOriginalCount,
                         selected: packagesSegment == .original) {
                 withAnimation(MirsaMotion.select) { packagesSegment = .original }
             }
             packagePill(title: t("Decrypted", "المفككة", "ڕەمزکراوە", "Vekirî"),
-                        count: packageDecryptedEntries.count,
+                        count: shownPkgDecryptedCount,
                         selected: packagesSegment == .decrypted) {
                 withAnimation(MirsaMotion.select) { packagesSegment = .decrypted }
             }

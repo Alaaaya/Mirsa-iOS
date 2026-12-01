@@ -562,6 +562,10 @@ struct ClassicAppStorePurchasesPage: View {
     @State private var openDetail: MirsaStorePurchase?
     @State private var reloadID = UUID()
     @State private var reloadTask: Task<Void, Never>?
+    /// Filtered + grouped purchases, computed once per data change, never in body:
+    /// scrolling must not re-run the filter, the sort or the month grouping.
+    @State private var shownItems: [MirsaStorePurchase] = []
+    @State private var shownGroups: [StorePurchaseGroups.Group] = []
     private var loadIdentity: String { "\(model.sessionRevision)|\(model.account?.email ?? "")|\(isActive)" }
     private var visible: [MirsaStorePurchase] {
         let cutoff = Calendar.current.date(byAdding: .month, value: -months, to: Date()) ?? .distantPast
@@ -570,6 +574,10 @@ struct ClassicAppStorePurchasesPage: View {
             (query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) ||
              $0.bundleID.localizedCaseInsensitiveContains(query) || String($0.id).contains(query))
         }
+    }
+    private func refreshShownPurchases() {
+        shownItems = visible
+        shownGroups = StorePurchaseGroups.make(visible)
     }
     var body: some View {
         ScrollView {
@@ -583,7 +591,7 @@ struct ClassicAppStorePurchasesPage: View {
                     ClassicAppStoreSearchField(placeholder: tr("Search purchases or App ID", "البحث بالمشتريات أو App ID", ckb: "گەڕان لە کڕینەکان", kmr: "Li kirînan bigere"), text: $query)
                     purchaseFilters
                     HStack {
-                        Text((purchases.isEmpty && (loading || model.refreshingPurchases) ? "…" : String(visible.count)) + tr(" items", " عنصراً", ckb: " بڕگە", kmr: " tişt"))
+                        Text((purchases.isEmpty && (loading || model.refreshingPurchases) ? "…" : String(shownItems.count)) + tr(" items", " عنصراً", ckb: " بڕگە", kmr: " tişt"))
                             .font(MirsaFont.caption.weight(.semibold))
                             .foregroundStyle(MirsaPalette.accentSoft)
                             .padding(.horizontal, 12).padding(.vertical, 7)
@@ -597,11 +605,11 @@ struct ClassicAppStorePurchasesPage: View {
                     }
                     if let error {
                         Text(error).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.warning)
-                    } else if !loading && !model.refreshingPurchases && visible.isEmpty {
+                    } else if !loading && !model.refreshingPurchases && shownItems.isEmpty {
                         Text(tr("No matching purchases.", "ما في مشتريات مطابقة.", ckb: "هیچ کڕینێک ناگونجێت.", kmr: "Kirînek li hev nayê.")).foregroundStyle(MirsaPalette.textSecondary)
                     }
                     LazyVStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                        ForEach(StorePurchaseGroups.make(visible)) { group in
+                        ForEach(shownGroups) { group in
                             purchaseGroup(group)
                         }
                     }
@@ -655,6 +663,10 @@ struct ClassicAppStorePurchasesPage: View {
             if purchases != items { purchases = items }
         }
         .onDisappear { reloadTask?.cancel() }
+        .onAppear { refreshShownPurchases() }
+        .onChange(of: query) { refreshShownPurchases() }
+        .onChange(of: months) { refreshShownPurchases() }
+        .onChange(of: purchases) { refreshShownPurchases() }
         .scrollDismissesKeyboard(.interactively)
         .background(AuroraBackground().ignoresSafeArea())
         .environment(\.layoutDirection, .leftToRight)
@@ -702,7 +714,9 @@ struct ClassicAppStorePurchasesPage: View {
                     }
                 }
             }
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            // Flat fill instead of ultraThinMaterial: every month card re-samples
+            // its backdrop while scrolling, which costs frames at 120 Hz.
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .background(MirsaPalette.accentSoft.opacity(0.035), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
