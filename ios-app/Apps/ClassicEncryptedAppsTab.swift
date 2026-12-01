@@ -215,10 +215,10 @@ struct ClassicEncryptedAppsTab: View {
             ClassicAppStoreAccountView(onDownloaded: { url in
                 let entry = try await EncryptedAppsStore.adopt(file: url, move: false)
                 store.add(entry)
-            }, searchOnly: true, onOpenAccount: {
-                withAnimation(MirsaMotion.select) { section = .account }
-            }, onGoHome: {
+            }, searchOnly: true, onGoHome: {
                 withAnimation(MirsaMotion.select) { section = .search }
+            }, onOpenAccount: {
+                withAnimation(MirsaMotion.select) { section = .account }
             })
             .id(storeViewID)
         } else {
