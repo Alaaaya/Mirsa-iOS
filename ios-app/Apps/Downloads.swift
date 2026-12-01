@@ -86,6 +86,8 @@ final class DownloadsLibrary: ObservableObject {
 struct DownloadsList: View {
     @ObservedObject var lib = DownloadsLibrary.shared
     @ObservedObject var store: AppsStore
+    @State private var hexItem: DownloadItem?
+    @State private var notice: String?
 
     var body: some View {
         if lib.items.isEmpty {
@@ -105,6 +107,23 @@ struct DownloadsList: View {
                 Text(tr("Total ", "المجموع ") + ByteCountFormatter.string(fromByteCount: lib.totalSize, countStyle: .file))
                     .font(.caption).foregroundStyle(.white.opacity(0.5))
             }
+            .sheet(item: $hexItem) { i in
+                NavigationStack {
+                    PagedHexEditorView(url: DownloadsLibrary.ipaURL(i), displayName: i.name, onSaveCopy: { tmp in
+                        let dir = DownloadsLibrary.folder(i.bundleID, i.version)
+                        let dest = dir.appendingPathComponent(tmp.lastPathComponent)
+                        guard !FileManager.default.fileExists(atPath: dest.path) else {
+                            throw BundleFileError.alreadyExists(tmp.lastPathComponent)
+                        }
+                        try FileManager.default.copyItem(at: tmp, to: dest)
+                    }, onSaved: {
+                        notice = tr("Saved a copy next to the original file.", "انحفظت نسخة جنب الملف الأصلي.")
+                    })
+                }
+            }
+            .alert(tr("Mirsa", "مرسى"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+                Button(tr("OK", "تمام")) {}
+            } message: { Text(notice ?? "") }
         }
     }
 
@@ -143,6 +162,8 @@ struct DownloadsList: View {
         .appsGlass(cornerRadius: 20)
         .contextMenu {
             Button { install(i) } label: { Label(tr("Install", "نصّب"), systemImage: "arrow.down.app") }
+            Button { importToLibrary(i) } label: { Label(tr("Import to app library", "استيراد لمكتبة التطبيقات"), systemImage: "square.and.arrow.down.on.square") }
+            Button { hexItem = i } label: { Label(tr("Hex editor", "محرر Hex"), systemImage: "number") }
             ShareLink(item: DownloadsLibrary.ipaURL(i)) { Label(tr("Share IPA", "شارك الـIPA"), systemImage: "square.and.arrow.up") }
             Divider()
             Button(role: .destructive) { lib.remove(i) } label: { Label(tr("Delete", "حذف"), systemImage: "trash") }
@@ -151,6 +172,17 @@ struct DownloadsList: View {
 
     private func install(_ i: DownloadItem) {
         Task { await store.importIPA(from: DownloadsLibrary.ipaURL(i)) }
+    }
+
+    /// Adds the downloaded IPA to the app library (Projects) without
+    /// installing it — unlike Install, which opens the install flow.
+    private func importToLibrary(_ i: DownloadItem) {
+        Task {
+            do {
+                try await PersonalAppsLibrary.shared.add(DownloadsLibrary.ipaURL(i), signed: false)
+                notice = tr("Added to the app library (Projects).", "انضاف لمكتبة التطبيقات (المشاريع).")
+            } catch { notice = String(describing: error) }
+        }
     }
 }
 

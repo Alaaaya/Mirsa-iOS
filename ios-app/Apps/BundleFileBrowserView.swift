@@ -19,6 +19,11 @@ struct BundleFileBrowserView: View {
     @State private var hasClipboard = BundleFileManager.Clipboard.path != nil
     /// Direct-child counts for folder rows ("12 عنصر"), loaded with the listing.
     @State private var folderCounts: [String: Int] = [:]
+    /// Long file-tool work (install / import / sign / package) + its result.
+    @State private var busy = false
+    @State private var notice: String?
+    @State private var hexTarget: HexTarget?
+    @State private var dumpTarget: DumpTarget?
     enum CreateKind { case folder, file }
 
     var body: some View {
@@ -30,6 +35,12 @@ struct BundleFileBrowserView: View {
                             .swipeActions { Button(MirsaTr.lit("Undo")) { manager.unstage(at: i); reload() }.tint(.orange) }
                     }
                 }
+            }
+            if busy {
+                Section { HStack { ProgressView(); Text(MirsaTr.ft("Working…")).font(.footnote).foregroundStyle(.secondary) } }
+            }
+            if let notice {
+                Section { Text(notice).font(.footnote).foregroundStyle(.green) }
             }
             Section(directory.isEmpty ? MirsaTr.lit("App bundle") : directory) {
                 ForEach(entries) { e in row(e) }
@@ -73,6 +84,16 @@ struct BundleFileBrowserView: View {
             Button(MirsaTr.lit("Cancel"), role: .cancel) {}
         }
         .onAppear(perform: reload)
+        .sheet(item: $hexTarget) { t in
+            NavigationStack {
+                PagedHexEditorView(url: t.url, displayName: t.entry.name, onSaveCopy: { tmp in
+                    try manager.stageImport(from: tmp, intoDirectory: directory)
+                }, onSaved: { onChange(); reload() })
+            }
+        }
+        .sheet(item: $dumpTarget) { t in
+            NavigationStack { ClassDumpView(url: t.url, title: t.title) }
+        }
     }
 
     @ViewBuilder private func row(_ e: BundleEntry) -> some View {
@@ -94,6 +115,33 @@ struct BundleFileBrowserView: View {
             }
         }
         .contextMenu {
+            // File-tool menus (patch #45): the actions depend on the type.
+            if isIPA(e) {
+                Button { installIPA(e) } label: { Label(MirsaTr.ft("Install"), systemImage: "arrow.down.app") }
+                Button { importIPA(e) } label: { Label(MirsaTr.ft("Import to app library"), systemImage: "square.and.arrow.down.on.square") }
+                Button { openHex(e) } label: { Label(MirsaTr.ft("Hex editor"), systemImage: "number") }
+                Divider()
+            } else if isAppFolder(e) {
+                Button { signApp(e) } label: { Label(MirsaTr.ft("Sign"), systemImage: "signature") }
+                Button { packageApp(e) } label: { Label(MirsaTr.ft("Package as IPA"), systemImage: "archivebox") }
+                Button { dumpApp(e) } label: { Label(MirsaTr.ft("Class dump"), systemImage: "list.bullet.rectangle") }
+                Divider()
+            } else if e.kind != .directory {
+                Button { openHex(e) } label: { Label(MirsaTr.ft("Hex editor"), systemImage: "number") }
+                if isMachOFile(e) {
+                    Button { dumpFile(e) } label: { Label(MirsaTr.ft("Class dump"), systemImage: "list.bullet.rectangle") }
+                }
+                if let url = try? manager.fileURL(of: e.path) {
+                    ShareLink(item: url) { Label(MirsaTr.ft("Share"), systemImage: "square.and.arrow.up") }
+                }
+                if reason == nil {
+                    Button(role: .destructive) { confirmDelete = e } label: { Label(MirsaTr.ft("Delete"), systemImage: "trash") }
+                }
+                Divider()
+            } else if reason == nil {
+                Button(role: .destructive) { confirmDelete = e } label: { Label(MirsaTr.ft("Delete"), systemImage: "trash") }
+                Divider()
+            }
             Button { BundleFileManager.Clipboard.path = e.path; BundleFileManager.Clipboard.isCut = false; hasClipboard = true } label: { Label(MirsaTr.ft("Copy"), systemImage: "doc.on.doc") }
             if reason == nil { Button { BundleFileManager.Clipboard.path = e.path; BundleFileManager.Clipboard.isCut = true; hasClipboard = true } label: { Label(MirsaTr.ft("Cut"), systemImage: "scissors") } }
             Button { run { try manager.stageZip(e.path, intoDirectory: directory) } } label: { Label(MirsaTr.ft("Compress to zip"), systemImage: "archivebox") }
@@ -155,7 +203,107 @@ struct BundleFileBrowserView: View {
         }
         folderCounts = counts
     }
+
+    // MARK: - file tools (patch #45)
+
+    private func isIPA(_ e: BundleEntry) -> Bool {
+        e.kind != .directory && e.name.lowercased().hasSuffix(".ipa")
+    }
+    private func isAppFolder(_ e: BundleEntry) -> Bool {
+        e.kind == .directory && e.name.lowercased().hasSuffix(".app")
+    }
+    /// A loose Mach-O file: a dylib, or an extensionless binary (the main
+    /// executable usually has no extension). Anything else reports
+    /// "not a Mach-O" in the dump view instead of crashing.
+    private func isMachOFile(_ e: BundleEntry) -> Bool {
+        guard e.kind == .binary else { return false }
+        let ext = (e.name as NSString).pathExtension.lowercased()
+        return ext == "dylib" || ext.isEmpty
+    }
+
+    private func openHex(_ e: BundleEntry) {
+        run { hexTarget = HexTarget(entry: e, url: try manager.fileURL(of: e.path)) }
+    }
+    private func dumpFile(_ e: BundleEntry) {
+        run { dumpTarget = DumpTarget(url: try manager.fileURL(of: e.path), title: e.name) }
+    }
+    /// Class dump of an .app folder targets its main executable
+    /// (CFBundleExecutable in its Info.plist).
+    private func dumpApp(_ e: BundleEntry) {
+        run {
+            let appURL = try manager.fileURL(of: e.path)
+            let info = try IPAEditorService.info(in: appURL)
+            guard let exe = info["CFBundleExecutable"] as? String, !exe.isEmpty else {
+                throw BundleFileError.notFound("CFBundleExecutable")
+            }
+            let binaryURL = appURL.appendingPathComponent(exe)
+            guard FileManager.default.isReadableFile(atPath: binaryURL.path) else {
+                throw BundleFileError.notFound(exe)
+            }
+            dumpTarget = DumpTarget(url: binaryURL, title: e.name)
+        }
+    }
+
+    /// Long work (install / import / sign / package) with a busy indicator
+    /// and a green success line; errors land in the red section as usual.
+    private func runAsync(_ work: @escaping () async throws -> String?) {
+        busy = true; notice = nil; error = nil
+        Task {
+            do {
+                if let msg = try await work() { notice = msg }
+                onChange()
+            } catch { self.error = String(describing: error) }
+            busy = false
+            reload()
+        }
+    }
+
+    /// Installs a signed IPA straight from the bundle (unsigned IPAs fail
+    /// with a clear message from the installer itself).
+    private func installIPA(_ e: BundleEntry) {
+        runAsync {
+            let url = try self.manager.fileURL(of: e.path)
+            try await CertificateOTA.installSignedArchive(url: url)
+            return MirsaTr.ft("iOS installer opened — finish the install on screen.")
+        }
+    }
+
+    /// Imports an IPA into the app library (Projects) without installing it.
+    private func importIPA(_ e: BundleEntry) {
+        runAsync {
+            let url = try self.manager.fileURL(of: e.path)
+            try await PersonalAppsLibrary.shared.add(url, signed: false)
+            return MirsaTr.ft("Added to the app library (Projects).")
+        }
+    }
+
+    /// "Sign" for an .app folder: package it as an IPA and add it as a new
+    /// project. Signing itself happens in the project detail view, one tap
+    /// away — the browser has no signing UI of its own.
+    private func signApp(_ e: BundleEntry) {
+        runAsync {
+            let ipa = try await Task.detached { try self.manager.packageIPA(appPath: e.path) }.value
+            defer { try? FileManager.default.removeItem(at: ipa) }
+            try await PersonalAppsLibrary.shared.add(ipa, signed: false)
+            return MirsaTr.ft("Added to Projects — open it there to sign it.")
+        }
+    }
+
+    /// Packages an .app folder as Payload/<name>.app and stages the .ipa
+    /// next to it in this directory.
+    private func packageApp(_ e: BundleEntry) {
+        runAsync {
+            let ipa = try await Task.detached { try self.manager.packageIPA(appPath: e.path) }.value
+            defer { try? FileManager.default.removeItem(at: ipa) }
+            let name = String(e.name.dropLast(4)) + ".ipa"
+            try self.manager.stageImport(from: ipa, intoDirectory: self.directory, name: name)
+            return MirsaTr.ft("Saved %@", name)
+        }
+    }
 }
+
+private struct HexTarget: Identifiable { let entry: BundleEntry; let url: URL; var id: String { entry.path } }
+private struct DumpTarget: Identifiable { let url: URL; let title: String; var id: String { url.path } }
 
 /// Type-coloured row icon (patch #7): images purple, folders blue,
 /// plist/JSON orange, executables and libraries red, text grey, the rest

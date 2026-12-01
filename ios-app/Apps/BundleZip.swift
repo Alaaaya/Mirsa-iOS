@@ -186,7 +186,12 @@ enum BundleZipWriter {
                     guard values.isRegularFile == true, let fileSize = values.fileSize else {
                         throw BundleFileError.notFound(name)
                     }
-                    guard fileSize <= FileToolsLimits.maxTreeBytes else {
+                    // #45: the writer streams (1 MiB chunks) and holds no file
+                    // in memory, so the old 64 MiB per-file cap no longer
+                    // protects anything — a real app binary is often bigger.
+                    // Zip32 fields are 32-bit, and the archive offset guard
+                    // below still bounds the total archive.
+                    guard fileSize <= Int(UInt32.max) else {
                         throw BundleFileError.tooLarge(fileSize)
                     }
                     let size = UInt64(fileSize)

@@ -14,10 +14,15 @@ enum FileToolsLimits {
 
 final class TreeBudget {
     var bytes = 0, entries = 0
+    let maxBytes: Int
+    let maxEntries: Int
+    init(maxBytes: Int = FileToolsLimits.maxTreeBytes, maxEntries: Int = FileToolsLimits.maxTreeEntries) {
+        self.maxBytes = maxBytes; self.maxEntries = maxEntries
+    }
     func add(bytes b: Int) throws {
         bytes += b; entries += 1
-        if bytes > FileToolsLimits.maxTreeBytes { throw BundleFileError.importTooLarge(bytes) }
-        if entries > FileToolsLimits.maxTreeEntries { throw BundleFileError.tooLarge(entries) }
+        if bytes > maxBytes { throw BundleFileError.importTooLarge(bytes) }
+        if entries > maxEntries { throw BundleFileError.tooLarge(entries) }
     }
 }
 
@@ -190,6 +195,32 @@ extension BundleFileManager {
             stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])
         return dest
+    }
+
+    // MARK: package .app as .ipa
+    /// Packages an .app folder as Payload/<name>.app inside a .ipa, streaming
+    /// (1 MiB chunks, no whole-file loads). Returns a temp .ipa URL the
+    /// caller owns (delete after use). The budgets are the library-import
+    /// ones (4 GiB / 50k entries), not the 64 MiB staging cap — a real app
+    /// bundle is bigger than that.
+    func packageIPA(appPath: String) throws -> URL {
+        let e = try entry(appPath)
+        guard e.kind == .directory, appPath.lowercased().hasSuffix(".app") else { throw BundleFileError.notFound(appPath) }
+        let name = BundlePath.lastComponent(appPath)
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("mirsa-package-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let ipa = fm.temporaryDirectory.appendingPathComponent("mirsa-package-\(UUID().uuidString).ipa")
+        do {
+            try materialize(appPath, to: tmp.appendingPathComponent(name),
+                            budget: TreeBudget(maxBytes: 4 * 1024 * 1024 * 1024, maxEntries: 50_000))
+            try BundleZipWriter.write(tree: tmp, rootName: "Payload", to: ipa)
+        } catch {
+            try? fm.removeItem(at: tmp); try? fm.removeItem(at: ipa)
+            throw error
+        }
+        try? fm.removeItem(at: tmp)
+        return ipa
     }
 
     // MARK: search
