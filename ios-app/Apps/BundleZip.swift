@@ -99,7 +99,10 @@ enum BundleZipWriter {
                     // baseAddress is non-nil: outBuf always holds 64 KiB.
                     stream.dst_ptr = dst.bindMemory(to: UInt8.self).baseAddress!
                     stream.dst_size = outBuf.count
-                    return compression_stream_process(&stream, finalize ? COMPRESSION_STREAM_FINALIZE : 0)
+                    // #41: compression_stream_process takes Int32 flags, so
+                    // both ternary branches must be Int32 — the rawValue of
+                    // the FINALIZE constant, or 0 for a plain pass.
+                    return compression_stream_process(&stream, finalize ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0)
                 }
                 guard status != COMPRESSION_STATUS_ERROR else {
                     throw BundleFileError.applyFailed("compression failed")
