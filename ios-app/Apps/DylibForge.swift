@@ -714,6 +714,7 @@ final class DylibForgeModel: ObservableObject {
         if status == "ready" || status == "succeeded" || status == "done" || st.downloadURL != nil {
             guard let url = st.downloadURL, let sha = st.sha256, let size = st.size else {
                 phase = .error(DylibForgeText.networkError)
+                notice = nil
                 clearStoredJob()
                 return true
             }
@@ -722,6 +723,7 @@ final class DylibForgeModel: ObservableObject {
                                      sha256: sha.lowercased(), size: size,
                                      architectures: st.architectures ?? [], log: st.buildLog))
             if let start = startedAt { recordDuration(Date().timeIntervalSince(start)) }
+            notice = nil
             clearStoredJob()
             return true
         }
@@ -733,6 +735,7 @@ final class DylibForgeModel: ObservableObject {
             let errorLine = st.buildLog.flatMap { ForgeBuildLog.firstErrorLine(ForgeBuildLog.sanitize($0)) }
             phase = .failed(message: st.error ?? DylibForgeText.failed, log: st.buildLog,
                             step: current.step, errorLine: errorLine)
+            notice = nil
             clearStoredJob()
             return true
         }
@@ -756,14 +759,17 @@ final class DylibForgeModel: ObservableObject {
         switch f {
         case .unauthorized:
             phase = .error(DylibForgeText.registrationUnavailable)
+            notice = nil
             clearStoredJob()
             return true
         case .jobNotFound:
             phase = .error(DylibForgeText.jobNotFound)
+            notice = nil
             clearStoredJob()
             return true
         case .dailyLimit:
             phase = .error(DylibForgeText.dailyLimit)
+            notice = nil
             clearStoredJob()
             return true
         default:
@@ -772,6 +778,16 @@ final class DylibForgeModel: ObservableObject {
     }
 
     // MARK: Download (URLSession download task + sha256/size verification)
+
+    /// Downloads + verifies the ready dylib when it isn't already; true when
+    /// a verified file is available. The ready card's buttons call this so a
+    /// tap never needs a prior explicit download.
+    @discardableResult
+    func ensureDownloaded() async -> Bool {
+        if downloadedURL != nil, downloadedVerified { return true }
+        await downloadDylib()
+        return downloadedURL != nil && downloadedVerified
+    }
 
     func downloadDylib() async {
         guard case .ready(let info) = phase, let token else { return }
@@ -1137,19 +1153,25 @@ struct DylibForgeView: View {
             .accessibilityIdentifier("dylib-forge-download")
 
             Button(DylibForgeText.useInSigning) {
-                if let url = model.downloadedURL { injectFile = ForgeShareItem(url: url) }
+                Task {
+                    guard await model.ensureDownloaded(), let url = model.downloadedURL else { return }
+                    injectFile = ForgeShareItem(url: url)
+                }
             }
             .buttonStyle(.mirsaSecondary)
             .frame(maxWidth: .infinity)
-            .disabled(model.downloadedURL == nil || model.downloading)
+            .disabled(model.downloading)
             .accessibilityIdentifier("dylib-forge-use-in-signing")
 
             Button(DylibForgeText.share) {
-                shareFile = model.downloadedURL
+                Task {
+                    guard await model.ensureDownloaded(), let url = model.downloadedURL else { return }
+                    shareFile = url
+                }
             }
             .buttonStyle(.mirsaSecondary)
             .frame(maxWidth: .infinity)
-            .disabled(model.downloadedURL == nil || model.downloading)
+            .disabled(model.downloading)
             .accessibilityIdentifier("dylib-forge-share")
 
             if let log = info.log, !log.isEmpty {
