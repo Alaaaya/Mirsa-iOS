@@ -75,7 +75,7 @@ enum SigningCrashRecordStore {
     private static func save(_ record: SigningCrashRecord) {
         guard let data = try? JSONEncoder().encode(record) else { return }
         let fm = FileManager.default
-        let url = fileURL
+        var url = fileURL
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let tmp = url.appendingPathExtension("tmp")
         do {

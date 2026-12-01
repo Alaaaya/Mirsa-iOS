@@ -52,7 +52,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     private var selectedApps: [PersonalLibraryApp] { apps.filter { selectedIDs.contains($0.id.uuidString) } }
     private func toggleSelect(_ a: PersonalLibraryApp) {
         let id = a.id.uuidString
-        withAnimation { selectedIDs.contains(id) ? selectedIDs.remove(id) : selectedIDs.insert(id) }
+        withAnimation { if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) } }
     }
     private func startSelecting() {
         guard !selecting else { return }
