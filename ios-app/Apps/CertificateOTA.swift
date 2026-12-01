@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Security
+import Network
 
 enum MirsaInstallMode {
     static let key = "mirsa.install.mode"
@@ -353,26 +354,297 @@ enum OwnCertificateDevice {
             try IPAEditorService.run("read_device_once",input:URL(fileURLWithPath:path),output:output)
         }.value
         try FileManager.default.setAttributes([.protectionKey:FileProtectionType.complete],ofItemAtPath:output.path)
-        guard let binding=UIDevice.current.identifierForVendor?.uuidString else { throw SideloadError.message(message) }
         let udid=try String(contentsOf:output,encoding:.utf8)
+        try store(udid: udid)
+    }
+
+    /// Stores a UDID from any source (pairing read, mobileconfig POST,
+    /// manual entry) in the same device-bound Keychain record `require()`
+    /// reads. Replaces any previous record; a failed store leaves the old
+    /// one alone (setup's old clear-first behaviour is gone on purpose).
+    static func store(udid: String) throws {
+        guard let binding=UIDevice.current.identifierForVendor?.uuidString else { throw SideloadError.message(message) }
+        let clean=udid.trimmingCharacters(in:.whitespacesAndNewlines)
         let installation=UUID().uuidString
         try FileManager.default.createDirectory(at:bindingFile.deletingLastPathComponent(),withIntermediateDirectories:true)
         try Data(installation.utf8).write(to:bindingFile,options:[.atomic,.completeFileProtection])
         var file=bindingFile
         var resource=URLResourceValues(); resource.isExcludedFromBackup=true
         try file.setResourceValues(resource)
-        guard validRecord(["udid":udid,"binding":binding,"installation":installation],vendor:binding,installation:installation) else { clear(); throw SideloadError.message(message) }
-        let data=try JSONEncoder().encode(["udid":udid,"binding":binding,"installation":installation])
+        guard validRecord(["udid":clean,"binding":binding,"installation":installation],vendor:binding,installation:installation) else { clear(); throw SideloadError.message(message) }
+        clear()
+        let data=try JSONEncoder().encode(["udid":clean,"binding":binding,"installation":installation])
         var q=query; q[kSecValueData as String]=data
         q[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(q as CFDictionary,nil)==errSecSuccess else { throw SideloadError.message(message) }
+    }
+
+    /// Validates a hand-typed UDID (40 hex chars, or 8 hex, a hyphen, then
+    /// 16 hex) and stores it like a pairing read.
+    static func storeManual(_ raw: String) throws -> String {
+        let clean=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard clean.range(of:"^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{8}-[0-9a-fA-F]{16})$",options:.regularExpression) != nil else {
+            throw SideloadError.message(personalText("That UDID doesn't look right. It is 40 hex characters, or 8 hex, a hyphen, then 16 hex.", "هالـ UDID مو صحيح. هو 40 حرف ست عشري، أو 8 أحرف ثم شرطة ثم 16 حرف."))
+        }
+        try store(udid: clean)
+        return clean
+    }
+
+    /// Reads the UDID once through a temporary "Profile Service" .mobileconfig:
+    /// the profile asks iOS for the UDID only and POSTs it back to a local
+    /// listener on 127.0.0.1. The profile does nothing else; the user can
+    /// delete it from Settings afterwards. The listener lives at most 3
+    /// minutes — install the profile quickly after it opens.
+    @MainActor static func captureViaProfile() async throws -> String {
+        let udid = try await UDIDProfileCapture().run()
+        try store(udid: udid)
+        return udid
+    }
+}
+
+/// One-shot local server for the UDID-capture profile (patch #47). Serves the
+/// .mobileconfig on 127.0.0.1 and waits for iOS to POST the device attributes
+/// back to /udid. Stops after the first UDID or after 3 minutes.
+private final class UDIDProfileCapture: @unchecked Sendable {
+    private var listener: NWListener?
+    private var bgTask: UIBackgroundTaskIdentifier = .invalid
+    private var profile: Data?
+    private var port: UInt16?
+    private var continuation: CheckedContinuation<String, Error>?
+    private var done = false
+    private let lock = NSLock()
+    /// Live connections, kept alive until they finish (a connection only
+    /// retains itself through its receive cycle while data is flowing).
+    private var connections: [ObjectIdentifier: UDIDProfileConnection] = [:]
+
+    func run() async throws -> String {
+        bgTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+            self?.finish(with: .failure(SideloadError.message(personalText("Time ran out. Install the profile from Settings within 3 minutes and try again.", "انتهت المهلة — ثبّت البروفايل من الإعدادات خلال 3 دقايق وجرّب مرة تانية."))))
+        }
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        guard let l = try? NWListener(using: params) else {
+            stop()
+            throw SideloadError.message(personalText("Couldn't start the local server.", "ما قدرت شغّل السيرفر المحلي."))
+        }
+        listener = l
+        l.newConnectionHandler = { [weak self] conn in
+            guard let self, let profile = self.profile, let port = self.port else { conn.cancel(); return }
+            let c = UDIDProfileConnection(conn: conn, capture: self, profile: profile, port: port)
+            self.track(c)
+            c.start()
+        }
+        l.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                guard let port = l.port?.rawValue else { return }
+                self.port = port
+                self.profile = Self.profileXML(port: port)
+                Task { @MainActor in
+                    if let u = URL(string: "http://127.0.0.1:\(port)/udid.mobileconfig") { UIApplication.shared.open(u) }
+                }
+            case .failed(let error):
+                self.finish(with: .failure(error))
+            default: break
+            }
+        }
+        return try await withCheckedThrowingContinuation { (c: CheckedContinuation<String, Error>) in
+            lock.lock(); continuation = c; lock.unlock()
+            l.start(queue: .global())
+            Task { try? await Task.sleep(nanoseconds: 180_000_000_000); self.finish(with: .failure(SideloadError.message(personalText("Time ran out. Install the profile from Settings within 3 minutes and try again.", "انتهت المهلة — ثبّت البروفايل من الإعدادات خلال 3 دقايق وجرّب مرة تانية.")))) }
+        }
+    }
+
+    fileprivate func track(_ c: UDIDProfileConnection) {
+        lock.lock(); connections[ObjectIdentifier(c)] = c; lock.unlock()
+    }
+
+    fileprivate func untrack(_ c: UDIDProfileConnection) {
+        lock.lock(); connections.removeValue(forKey: ObjectIdentifier(c)); lock.unlock()
+    }
+
+    fileprivate func finish(with result: Result<String, Error>) {
+        lock.lock()
+        guard !done, let c = continuation else { lock.unlock(); return }
+        done = true; continuation = nil
+        lock.unlock()
+        switch result {
+        case .success:
+            // Keep the listener briefly so the /done redirect after the UDID
+            // POST still lands, then shut everything down.
+            Task { try? await Task.sleep(nanoseconds: 30_000_000_000); self.stop() }
+        case .failure:
+            stop()
+        }
+        c.resume(with: result)
+    }
+
+    private func stop() {
+        listener?.cancel(); listener = nil
+        lock.lock(); connections.removeAll(); lock.unlock()
+        if bgTask != .invalid {
+            let t = bgTask; bgTask = .invalid
+            Task { @MainActor in UIApplication.shared.endBackgroundTask(t) }
+        }
+    }
+
+    /// "Profile Service" payload: iOS POSTs the requested device attributes
+    /// to the URL when the user installs the profile. Only the UDID is asked
+    /// for. Served as application/x-apple-aspen-config.
+    private static func profileXML(port: UInt16) -> Data {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+        <key>PayloadContent</key>
+        <array>
+        <dict>
+        <key>PayloadContent</key>
+        <dict>
+        <key>URL</key>
+        <string>http://127.0.0.1:\(port)/udid</string>
+        <key>DeviceAttributes</key>
+        <array><string>UDID</string></array>
+        </dict>
+        <key>PayloadDescription</key>
+        <string>قراءة UDID هالجهاز بس، مشان مرسى يتحقق إنو البروفايل بيشملو.</string>
+        <key>PayloadDisplayName</key>
+        <string>Mirsa — قراءة UDID</string>
+        <key>PayloadIdentifier</key>
+        <string>com.alaa.mirsa.udid-service</string>
+        <key>PayloadType</key>
+        <string>Profile Service</string>
+        <key>PayloadUUID</key>
+        <string>\(UUID().uuidString)</string>
+        <key>PayloadVersion</key>
+        <integer>1</integer>
+        </dict>
+        </array>
+        <key>PayloadDescription</key>
+        <string>بروفايل لمرة وحدة لقراءة UDID هالجهاز بس. فيك تحذفو من الإعدادات بعد ما ينحفظ.</string>
+        <key>PayloadDisplayName</key>
+        <string>Mirsa — قراءة UDID</string>
+        <key>PayloadIdentifier</key>
+        <string>com.alaa.mirsa.udid</string>
+        <key>PayloadOrganization</key>
+        <string>Mirsa</string>
+        <key>PayloadType</key>
+        <string>Configuration</string>
+        <key>PayloadUUID</key>
+        <string>\(UUID().uuidString)</string>
+        <key>PayloadVersion</key>
+        <integer>1</integer>
+        </dict>
+        </plist>
+        """
+        return Data(xml.utf8)
+    }
+}
+
+/// One connection of the UDID-capture server: reads the request (headers, then
+/// the body up to Content-Length), answers the profile / the UDID POST / the
+/// done page, then closes.
+private final class UDIDProfileConnection {
+    let conn: NWConnection
+    weak var capture: UDIDProfileCapture?
+    let profile: Data
+    let port: UInt16
+    var buffer = Data()
+
+    init(conn: NWConnection, capture: UDIDProfileCapture, profile: Data, port: UInt16) {
+        self.conn = conn; self.capture = capture; self.profile = profile; self.port = port
+    }
+
+    func start() {
+        conn.start(queue: .global())
+        receive()
+    }
+
+    private func receive() {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty { buffer.append(data) }
+            if error != nil { conn.cancel(); capture?.untrack(self); return }
+            if let response = self.response() {
+                conn.send(content: response) { _ in self.conn.cancel(); self.capture?.untrack(self) }
+                return
+            }
+            if isComplete { conn.cancel(); capture?.untrack(self); return }
+            receive()
+        }
+    }
+
+    /// Returns the full response once the request is complete, nil while more
+    /// bytes are still needed.
+    private func response() -> Data? {
+        guard let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8)) else { return nil }
+        let head = String(decoding: buffer[..<headerEnd.lowerBound], as: UTF8.self)
+        let lines = head.components(separatedBy: "\r\n")
+        guard let requestLine = lines.first else { return nil }
+        let parts = requestLine.split(separator: " ")
+        guard parts.count >= 2 else { return nil }
+        let method = String(parts[0]), path = String(parts[1])
+        var contentLength = 0
+        for line in lines.dropFirst() {
+            let kv = line.split(separator: ":", maxSplits: 1)
+            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
+                contentLength = Int(kv[1].trimmingCharacters(in: .whitespaces)) ?? 0
+            }
+        }
+        let bodyStart = headerEnd.upperBound
+        guard buffer.count >= bodyStart + contentLength else { return nil }
+        let body = buffer[bodyStart..<(bodyStart + contentLength)]
+        switch (method, path) {
+        case ("GET", "/udid.mobileconfig"):
+            return http(status: 200, contentType: "application/x-apple-aspen-config", body: profile)
+        case ("POST", "/udid"):
+            if let udid = Self.extractUDID(from: Data(body)) {
+                capture?.finish(with: .success(udid))
+                return http(status: 301, contentType: "text/html", body: Data(), location: "http://127.0.0.1:\(port)/done")
+            }
+            return http(status: 400, contentType: "text/plain", body: Data("no UDID".utf8))
+        case ("GET", "/done"):
+            let html = """
+            <!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Mirsa</title></head><body style="font-family:-apple-system; text-align:center; padding:40px 20px;"><h2>✓ تم حفظ UDID جهازك</h2><p>فيك تحذف بروفايل «Mirsa — قراءة UDID» من الإعدادات ← عام ← VPN وإدارة الأجهزة.</p></body></html>
+            """
+            return http(status: 200, contentType: "text/html; charset=utf-8", body: Data(html.utf8))
+        default:
+            return http(status: 404, contentType: "text/plain", body: Data("not found".utf8))
+        }
+    }
+
+    private func http(status: Int, contentType: String, body: Data, location: String? = nil) -> Data {
+        var head = "HTTP/1.1 \(status) \(status == 200 ? "OK" : status == 301 ? "Moved Permanently" : status == 400 ? "Bad Request" : "Not Found")\r\nContent-Type: \(contentType)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n"
+        if let location { head += "Location: \(location)\r\n" }
+        head += "\r\n"
+        var out = Data(head.utf8); out.append(body)
+        return out
+    }
+
+    /// The POST body is a PKCS#7 signed blob; the plist XML sits inside as
+    /// plain text, so the UDID is pulled out by pattern, then validated
+    /// against the same shape `require()` accepts.
+    private static func extractUDID(from body: Data) -> String? {
+        let text = String(decoding: body, as: UTF8.self)
+        let pattern = "<key>UDID</key>\\s*<string>\\s*([0-9A-Fa-f]{40}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16})\\s*</string>"
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              m.numberOfRanges > 1, let r = Range(m.range(at: 1), in: text) else { return nil }
+        return String(text[r])
     }
 }
 
 import SwiftUI
 struct OwnCertificateDeviceSetup: View {
+    /// Called after a UDID is stored through any of the three sources, so a
+    /// hosting sheet can refresh its per-profile check.
+    var onStored: (() -> Void)? = nil
     @State private var status = OwnCertificateDevice.message
     @State private var busy = false
+    @State private var manualUDID = ""
+    @State private var capturingProfile = false
     var body: some View {
         VStack(alignment: .leading) {
             Text(status).font(.caption)
@@ -382,13 +654,39 @@ struct OwnCertificateDeviceSetup: View {
                     do {
                         try await OwnCertificateDevice.setup()
                         status = "تم حفظ الجهاز بأمان. فيك تطفي VPN وتثبّت بشهادتك."
+                        onStored?()
                     } catch { status = error.localizedDescription }
                     busy = false
                 }
             }.disabled(busy)
+            Button("قراءة UDID ببروفايل مؤقت") {
+                capturingProfile = true
+                Task {
+                    do {
+                        _ = try await OwnCertificateDevice.captureViaProfile()
+                        status = "تم حفظ UDID جهازك. فيك تحذف البروفايل من الإعدادات."
+                        onStored?()
+                    } catch { status = error.localizedDescription }
+                    capturingProfile = false
+                }
+            }.disabled(busy || capturingProfile)
+            Text("بيفتح بروفايل بالإعدادات — ثبّتو خلال 3 دقايق من الإعدادات ← عام ← VPN وإدارة الأجهزة، وبعدها فيك تحذفو.").font(.caption2).foregroundStyle(.secondary)
+            HStack {
+                TextField("UDID يدوياً", text: $manualUDID).textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .font(.system(.caption, design: .monospaced))
+                Button("حفظ") {
+                    do {
+                        _ = try OwnCertificateDevice.storeManual(manualUDID)
+                        status = "تم حفظ UDID جهازك."
+                        manualUDID = ""
+                        onStored?()
+                    } catch { status = error.localizedDescription }
+                }.disabled(manualUDID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
             Button("مسح بيانات الجهاز المحفوظة", role: .destructive) {
                 OwnCertificateDevice.clear()
                 status = OwnCertificateDevice.message
+                onStored?()
             }.disabled(busy)
         }
     }

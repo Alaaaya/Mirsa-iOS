@@ -122,15 +122,34 @@ struct CertificateInstallSheet: View {
     @State private var message: String?
     @State private var retainedURL: URL?
     @State private var sharing = false
+    /// This device's stored UDID (nil = never captured). Loaded in reload()
+    /// and refreshed after any capture in the setup section below.
+    @State private var storedUDID: String?
+
+    /// Whether this device is in the identity's profile. nil = UDID unknown
+    /// (no verdict yet). Enterprise profiles include every device.
+    private func deviceIncluded(_ id: PersonalIdentityVault.SavedIdentity) -> Bool? {
+        guard let udid = storedUDID else { return nil }
+        if id.profileType == "Enterprise" { return true }
+        return id.devices.contains { $0.caseInsensitiveCompare(udid) == .orderedSame }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(personalText("Install with certificate", "تثبيت عبر الشهادة")).font(.title3.bold())
-                    if (try? OwnCertificateDevice.require()) == nil {
+                    if let udid = storedUDID {
+                        HStack {
+                            Text(personalText("✓ Device UDID saved.", "✓ UDID جهازك محفوظ.")).font(.footnote).foregroundStyle(.green)
+                            Spacer()
+                            Text(udid).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                            Button(personalText("Clear", "مسح")) { OwnCertificateDevice.clear(); storedUDID = nil }.font(.caption)
+                        }
+                    } else {
                         Text(personalText("Device inclusion is not verified. iOS decides whether this profile permits installation.", "شمول هالجهاز بالبروفايل مو متحقق منه. iOS بيقرر قبول التثبيت."))
                             .font(.footnote).foregroundStyle(.orange)
+                        OwnCertificateDeviceSetup(onStored: { storedUDID = try? OwnCertificateDevice.require() })
                     }
                     Text(personalText("Works only while your certificate and profile are valid and include this device.",
                                       "بيشتغل بس لما تكون الشهادة والبروفايل صالحين وبيشملوا هالجهاز."))
@@ -145,6 +164,12 @@ struct CertificateInstallSheet: View {
                                 if !id.verification.isVerified {
                                     Text(id.verification.warningText).font(.caption).foregroundStyle(.orange)
                                 }
+                                if let included = deviceIncluded(id) {
+                                    Text(included
+                                         ? personalText("✓ Your device is included in this profile.", "✓ جهازك مشمول بهالبروفايل.")
+                                         : personalText("This device is not in this profile. Installation is blocked.", "هالجهاز مو مضاف بهالبروفايل — التثبيت موقوف."))
+                                        .font(.caption).foregroundStyle(included ? .green : .red)
+                                }
                                 Text([id.teamID, id.expiry.map { $0.formatted(date: .abbreviated, time: .omitted) }]
                                     .compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption).foregroundStyle(.secondary)
@@ -152,7 +177,7 @@ struct CertificateInstallSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             .mirsaCard(radius: MirsaRadius.m)
                         }
-                        .buttonStyle(.mirsaPress).disabled(working)
+                        .buttonStyle(.mirsaPress).disabled(working || deviceIncluded(id) == false)
                     }
                     if working { ProgressView() }
                     if let message { Text(message).font(.footnote).foregroundStyle(.orange) }
@@ -174,6 +199,7 @@ struct CertificateInstallSheet: View {
     }
 
     private func reload() {
+        storedUDID = try? OwnCertificateDevice.require()
         Task {
             do {
                 identities = try await PersonalIdentityVault.offMain { try PersonalIdentityVault.savedIdentities() }
@@ -184,6 +210,13 @@ struct CertificateInstallSheet: View {
     }
 
     private func install(_ identity: PersonalIdentityVault.SavedIdentity) {
+        // Defence in depth: the button is already disabled for a device that
+        // is not in the profile, but re-check here in case the UDID was
+        // cleared or the list reloaded since the row rendered.
+        if deviceIncluded(identity) == false {
+            message = personalText("This device is not in this profile. Installation is blocked. Add the device UDID in your Apple developer account and import the new profile.", "هالجهاز مو مضاف بهالبروفايل — التثبيت موقوف. أضف UDID الجهاز ببوابة Apple واستورد البروفايل الجديد.")
+            return
+        }
         working = true; message = nil
         Task {
             do {
