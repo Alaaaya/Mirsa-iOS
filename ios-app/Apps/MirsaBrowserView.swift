@@ -198,7 +198,7 @@ private struct BrowserBody: View {
             ZStack(alignment: .topTrailing) {
                 BrowserWebView(webView: model.webView)
                 if chromeHidden {
-                    Button { withAnimation { chromeHidden = false } } {
+                    Button { withAnimation { chromeHidden = false } } label: {
                         Image(systemName: "arrow.down.right.and.arrow.up.left")
                             .font(.system(size: 15, weight: .semibold))
                             .frame(width: 36, height: 36)
@@ -253,7 +253,7 @@ private struct BrowserBody: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .frame(maxWidth: .infinity)
-            Button { onClose() } {
+            Button { onClose() } label: {
                 Text(tr("Done", "تم"))
                     .font(.subheadline.weight(.semibold))
                     .foregroundColor(.white)
@@ -275,7 +275,7 @@ private struct BrowserBody: View {
                     .frame(width: 22, height: 22)
                     .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 5))
                     .foregroundColor(.white)
-                Button { focused.wrappedValue = true } {
+                Button { focused.wrappedValue = true } label: {
                     Text(tabTitle)
                         .font(.subheadline)
                         .foregroundColor(.white)
@@ -285,7 +285,7 @@ private struct BrowserBody: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tr("Edit address", "تعديل العنوان"))
-                Button { model.newTab() } {
+                Button { model.newTab() } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white.opacity(0.7))
                         .frame(width: 24, height: 24)
@@ -357,7 +357,7 @@ private struct BrowserBody: View {
                     .accessibilityLabel(tr("Share", "مشاركة"))
             }
             Spacer()
-            Button { showTabs = true } {
+            Button { showTabs = true } label: {
                 Text("1")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.blue)
@@ -430,7 +430,7 @@ private struct BrowserBody: View {
                             .font(.caption).foregroundColor(.secondary).lineLimit(1)
                     }
                     Spacer()
-                    Button { showTabs = false; model.newTab() } {
+                    Button { showTabs = false; model.newTab() } label: {
                         Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
                             .foregroundColor(.secondary)
                             .frame(width: 28, height: 28)
