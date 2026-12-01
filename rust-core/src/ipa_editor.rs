@@ -261,6 +261,26 @@ fn walk_depth(root: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result<()> {
     }
     Ok(())
 }
+/// Already-compressed media (#38): deflating these buys nothing and burns
+/// CPU (and compressor state) across a 4-6 GB tree, so large ones are
+/// stored. Small files still go through deflate, which is cheap and can
+/// only help. Keep in sync with BundleZipWriter.storedExtensions (Swift).
+fn is_stored_media(path: &Path, size: u64) -> bool {
+    if size < 1 << 20 {
+        return false;
+    }
+    matches!(
+        path.extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .as_deref(),
+        Some(
+            "mp4" | "mov" | "m4v" | "3gp" | "mkv" | "webm" | "avi" | "jpg" | "jpeg" | "png"
+                | "webp" | "heic" | "heif" | "gif" | "mp3" | "m4a" | "aac" | "ogg" | "opus"
+                | "flac" | "gz" | "bz2" | "xz" | "zst" | "zip" | "7z" | "car"
+        )
+    )
+}
 fn pack(root: &Path, output: &Path) -> Result<()> {
     let mut files = Vec::new();
     walk(root, &mut files)?;
@@ -291,13 +311,22 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
             #[cfg(not(unix))]
             let mode = 0o755;
             let opt = SimpleFileOptions::default()
-                .compression_method(zip::CompressionMethod::Deflated)
+                .compression_method(if is_stored_media(&p, m.len()) {
+                    zip::CompressionMethod::Stored
+                } else {
+                    zip::CompressionMethod::Deflated
+                })
                 .unix_permissions(mode & 0o777);
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
             } else {
                 zip.start_file(name, opt).map_err(err)?;
-                io::copy(&mut File::open(&p).map_err(err)?, &mut zip).map_err(err)?;
+                // 1 MiB chunks (#38): io::copy's 8 KiB default makes
+                // thousands of tiny deflater calls on a 4-6 GB tree.
+                // Content still streams — nothing here holds a whole file.
+                let mut reader =
+                    io::BufReader::with_capacity(1 << 20, File::open(&p).map_err(err)?);
+                io::copy(&mut reader, &mut zip).map_err(err)?;
             }
         }
         zip.finish().map_err(err)?;
@@ -1600,6 +1629,47 @@ mod integration_tests {
         assert_eq!(
             fs::read(y.join("Payload/Test.app/Test")).unwrap(),
             b"binary"
+        );
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn pack_stores_large_media_and_deflates_text() {
+        // #38: a 2 MiB incompressible .mp4 must be Stored (deflating it
+        // buys nothing on a 4-6 GB tree), small text stays Deflated, and
+        // the stored entry round-trips byte-for-byte.
+        let t = temporary();
+        let root = t.join("root");
+        let app = root.join("Payload/Test.app");
+        fs::create_dir_all(&app).unwrap();
+        let mut state: u64 = 0x9E3779B97F4A7C15;
+        let mut media = Vec::with_capacity(2 << 20);
+        for _ in 0..(2 << 20) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            media.push((state >> 32) as u8);
+        }
+        fs::write(app.join("clip.mp4"), &media).unwrap();
+        fs::write(app.join("notes.txt"), b"hello world, hello world, hello world").unwrap();
+        fs::write(app.join("small.png"), vec![0u8; 1024]).unwrap();
+        let out = t.join("out.ipa");
+        pack(&root, &out).unwrap();
+        let mut zip = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+        let mp4 = zip.by_name("Payload/Test.app/clip.mp4").unwrap();
+        assert_eq!(mp4.compression(), zip::CompressionMethod::Stored);
+        assert_eq!(mp4.size(), media.len() as u64);
+        drop(mp4);
+        let txt = zip.by_name("Payload/Test.app/notes.txt").unwrap();
+        assert_eq!(txt.compression(), zip::CompressionMethod::Deflated);
+        drop(txt);
+        let png = zip.by_name("Payload/Test.app/small.png").unwrap();
+        assert_eq!(png.compression(), zip::CompressionMethod::Deflated);
+        drop(png);
+        drop(zip);
+        extract_zip(&out, &t.join("x")).unwrap();
+        assert_eq!(
+            fs::read(t.join("x/Payload/Test.app/clip.mp4")).unwrap(),
+            media
         );
         fs::remove_dir_all(t).unwrap();
     }

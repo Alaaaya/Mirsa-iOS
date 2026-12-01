@@ -19,6 +19,8 @@ extension MirsaTr {
         "Delete all": ("حذف الكل", "سڕینەوەی هەمووی", "Hemûyan jê bibe"),
         // #26: signing crash record (Kurdish falls back to English here).
         "Signing was interrupted": ("التوقيع انقطع فجأة", "Signing was interrupted", "Signing was interrupted"),
+        "Memory": ("الذاكرة", "Memory", "Memory"),
+        "Free memory": ("الذاكرة الحرة", "Free memory", "Free memory"),
         "Signing": ("التوقيع", "Signing", "Signing"),
         "Packaging": ("التغليف", "Packaging", "Packaging"),
         "Installing": ("التثبيت", "Installing", "Installing"),

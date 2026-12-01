@@ -81,7 +81,7 @@ struct MirsaApp: App {
                 Button(MirsaTr.lit("OK")) { staleSigningCrash = nil }
             } message: {
                 if let record = staleSigningCrash {
-                    Text("\(MirsaTr.lit("App")): \(record.appName)\n\(MirsaTr.lit("Step")): \(record.displayStep)\n\(MirsaTr.lit("Started")): \(record.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text("\(MirsaTr.lit("App")): \(record.appName)\n\(MirsaTr.lit("Step")): \(record.displayStep)\n\(MirsaTr.lit("Started")): \(record.startedAt.formatted(date: .abbreviated, time: .shortened))" + (record.memoryMB.map { "\n\(MirsaTr.lit("Memory")): \($0) MB" } ?? "") + (record.availableMB.map { "\n\(MirsaTr.lit("Free memory")): \($0) MB" } ?? ""))
                 }
             }
             .onChange(of: scenePhase) { _, phase in

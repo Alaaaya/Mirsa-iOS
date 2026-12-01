@@ -716,6 +716,18 @@ enum PersonalCertificateSigner {
             bundleId: runtimeBundleID,
             step: "signing")
         defer { SigningCrashRecordStore.clear() }
+        // #38: sample the footprint through the heavy steps, so a jetsam
+        // leaves the memory that proves it — not just the step it died in.
+        // This defer is registered after clear's, so it runs first and the
+        // sampler can never resurrect the cleared record.
+        let memorySampler = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled else { break }
+                SigningCrashRecordStore.updateMemory(crashRecord)
+            }
+        }
+        defer { memorySampler.cancel() }
         let callback = PersonalSigningCallback(control: control, report: progress)
         let context = Unmanaged.passRetained(callback).toOpaque()
         defer { Unmanaged<PersonalSigningCallback>.fromOpaque(context).release() }

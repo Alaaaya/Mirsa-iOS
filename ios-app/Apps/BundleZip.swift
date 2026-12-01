@@ -17,7 +17,110 @@ enum CRC32 {
 }
 
 /// Minimal zip writer (store or deflate), no zip64, symlinks never followed. Used for "Compress".
+///
+/// Streaming (#38): every file is read in 1 MiB chunks, never loaded whole,
+/// deflate goes through a streaming compressor into a temp file (the local
+/// header needs the sizes first), and each file runs in its own
+/// autoreleasepool. Large already-compressed media is stored, not deflated.
 enum BundleZipWriter {
+    /// Already-compressed media: deflating these buys nothing.
+    /// Keep in sync with is_stored_media() in rust-core/src/ipa_editor.rs.
+    static let storedExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "3gp", "mkv", "webm", "avi",
+        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif",
+        "mp3", "m4a", "aac", "ogg", "opus", "flac",
+        "gz", "bz2", "xz", "zst", "zip", "7z", "car",
+    ]
+    /// Files at or above this size with a stored extension skip deflate.
+    static let storeThreshold: UInt64 = 1 << 20
+    /// Streaming chunk: one buffer, reused per file, never a whole file.
+    static let chunkSize = 1 << 20
+
+    /// CRC32 of a file, streamed in 1 MiB chunks.
+    static func crcOfFile(_ url: URL) throws -> UInt32 {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        var crc: UInt32 = 0
+        while let chunk = try input.read(upToCount: chunkSize), !chunk.isEmpty {
+            crc = CRC32.update(crc, chunk)
+        }
+        return crc
+    }
+
+    /// Copy a file to the output handle in 1 MiB chunks.
+    static func copyFile(_ url: URL, to out: FileHandle) throws {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        while let chunk = try input.read(upToCount: chunkSize), !chunk.isEmpty {
+            try out.write(contentsOf: chunk)
+        }
+    }
+
+#if canImport(Compression)
+    /// Stream-compress `url` into `temp` in one pass (1 MiB chunks),
+    /// returning the CRC and both sizes. The temp file holds the compressed
+    /// payload; the caller writes the local header (which needs the sizes
+    /// first) and then copies the temp file into the archive.
+    static func deflateStreamed(_ url: URL, to temp: URL) throws -> (crc: UInt32, rawSize: UInt64, compressedSize: UInt64) {
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        guard FileManager.default.createFile(atPath: temp.path, contents: nil) else {
+            throw BundleFileError.conflict("cannot create archive")
+        }
+        let output = try FileHandle(forWritingTo: temp)
+        defer { try? output.close() }
+        var stream = compression_stream(dst_ptr: nil, dst_size: 0, src_ptr: nil, src_size: 0, state: nil)
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_ENCODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw BundleFileError.applyFailed("compression unavailable")
+        }
+        defer { compression_stream_destroy(&stream) }
+        var crc: UInt32 = 0
+        var rawSize: UInt64 = 0
+        var compressedSize: UInt64 = 0
+        var outBuf = [UInt8](repeating: 0, count: 64 * 1024)
+        // Drain whatever the compressor produced into `temp`, re-arming the
+        // destination buffer on every call. With finalize it loops until END;
+        // otherwise it stops once the fed chunk is fully consumed.
+        func drain(finalize: Bool) throws -> compression_status {
+            var status = COMPRESSION_STATUS_OK
+            repeat {
+                status = outBuf.withUnsafeMutableBytes { dst in
+                    stream.dst_ptr = dst.bindMemory(to: UInt8.self).baseAddress
+                    stream.dst_size = outBuf.count
+                    return compression_stream_process(&stream, finalize ? COMPRESSION_STREAM_FINALIZE : 0)
+                }
+                guard status != COMPRESSION_STATUS_ERROR else {
+                    throw BundleFileError.applyFailed("compression failed")
+                }
+                let written = outBuf.count - stream.dst_size
+                if written > 0 {
+                    try output.write(contentsOf: Data(outBuf[0..<written]))
+                    compressedSize += UInt64(written)
+                }
+            } while (finalize && status != COMPRESSION_STATUS_END) || (!finalize && stream.src_size > 0)
+            return status
+        }
+        while true {
+            let chunk = try input.read(upToCount: chunkSize) ?? Data()
+            if chunk.isEmpty {
+                let status = try drain(finalize: true)
+                guard status == COMPRESSION_STATUS_END else {
+                    throw BundleFileError.applyFailed("compression failed")
+                }
+                break
+            }
+            crc = CRC32.update(crc, chunk)
+            rawSize += UInt64(chunk.count)
+            try chunk.withUnsafeBytes { src in
+                stream.src_ptr = src.bindMemory(to: UInt8.self).baseAddress
+                stream.src_size = chunk.count
+                try drain(finalize: false)
+            }
+        }
+        return (crc, rawSize, compressedSize)
+    }
+#endif
+
     static func write(tree: URL, rootName: String, to dest: URL) throws {
         let fm = FileManager.default
         guard fm.createFile(atPath: dest.path, contents: nil) else { throw BundleFileError.conflict("cannot create archive") }
@@ -28,26 +131,69 @@ enum BundleZipWriter {
         func add(name: String, fileURL: URL?, isDir: Bool) throws {
             guard count < 0xFFFE, offset < 0xF000_0000 else { throw BundleFileError.tooLarge(count) }
             let nameData = Data((isDir ? name + "/" : name).utf8)
-            var raw = Data()
-            if let u = fileURL { raw = try BundleFileManager.readLimited(u, FileToolsLimits.maxTreeBytes) }
-            let crc = CRC32.update(0, raw)
-            var method: UInt16 = 0, payload = raw
-            #if canImport(Compression)
-            if raw.count > 64 {
-                let cap = raw.count + raw.count / 8 + 1024
-                var buf = [UInt8](repeating: 0, count: cap)
-                let n = raw.withUnsafeBytes { s in compression_encode_buffer(&buf, cap, s.bindMemory(to: UInt8.self).baseAddress!, raw.count, nil, COMPRESSION_ZLIB) }
-                if n > 0 && n < raw.count { method = 8; payload = Data(buf[0..<n]) }
+            // #38: one autorelease pool per file — a huge tree must not
+            // accumulate autoreleased temporaries across files.
+            try autoreleasepool {
+                var crc: UInt32 = 0
+                var rawSize: UInt64 = 0
+                var method: UInt16 = 0
+                var payloadSize: UInt64 = 0
+                // Where the payload bytes come from: the original file, or
+                // a staged temp file holding the deflated bytes.
+                var payloadSource: URL? = fileURL
+                var stagedTemp: URL? = nil
+                defer { if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) } }
+                if let u = fileURL {
+                    let values = try u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                    guard values.isRegularFile == true, let fileSize = values.fileSize else {
+                        throw BundleFileError.notFound(name)
+                    }
+                    guard fileSize <= FileToolsLimits.maxTreeBytes else {
+                        throw BundleFileError.tooLarge(fileSize)
+                    }
+                    let size = UInt64(fileSize)
+                    rawSize = size
+                    let ext = u.pathExtension.lowercased()
+                    if size >= BundleZipWriter.storeThreshold && BundleZipWriter.storedExtensions.contains(ext) {
+                        // Already-compressed media: store, no deflate attempt.
+                        crc = try BundleZipWriter.crcOfFile(u)
+                        payloadSize = size
+                    } else if size > 64 {
+                        #if canImport(Compression)
+                        let temp = dest.deletingLastPathComponent()
+                            .appendingPathComponent(".mirsa-zip-\(UUID().uuidString).tmp")
+                        stagedTemp = temp
+                        let r = try BundleZipWriter.deflateStreamed(u, to: temp)
+                        crc = r.crc
+                        rawSize = r.rawSize
+                        if r.compressedSize < r.rawSize {
+                            method = 8
+                            payloadSize = r.compressedSize
+                            payloadSource = temp
+                        } else {
+                            // Incompressible: store the original.
+                            payloadSize = r.rawSize
+                            payloadSource = u
+                        }
+                        #else
+                        crc = try BundleZipWriter.crcOfFile(u)
+                        payloadSize = size
+                        #endif
+                    } else {
+                        crc = try BundleZipWriter.crcOfFile(u)
+                        payloadSize = size
+                    }
+                }
+                var local = Data()
+                local += le32(0x04034b50) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
+                local += le32(UInt32(payloadSize)) + le32(UInt32(rawSize)) + le16(UInt16(nameData.count)) + le16(0) + nameData
+                try out.write(contentsOf: local)
+                if let payloadSource { try BundleZipWriter.copyFile(payloadSource, to: out) }
+                central += le32(0x02014b50) + le16(20) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
+                central += le32(UInt32(payloadSize)) + le32(UInt32(rawSize)) + le16(UInt16(nameData.count)) + le16(0) + le16(0) + le16(0) + le16(0)
+                central += le32(isDir ? 0x41ED0000 : 0x81A40000) + le32(UInt32(offset)) + nameData
+                offset += UInt64(local.count) + payloadSize; count += 1
             }
-            #endif
-            var local = Data()
-            local += le32(0x04034b50) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
-            local += le32(UInt32(payload.count)) + le32(UInt32(raw.count)) + le16(UInt16(nameData.count)) + le16(0) + nameData
-            try out.write(contentsOf: local); try out.write(contentsOf: payload)
-            central += le32(0x02014b50) + le16(20) + le16(20) + le16(0x0800) + le16(method) + le16(0) + le16(0x21) + le32(crc)
-            central += le32(UInt32(payload.count)) + le32(UInt32(raw.count)) + le16(UInt16(nameData.count)) + le16(0) + le16(0) + le16(0) + le16(0)
-            central += le32(isDir ? 0x41ED0000 : 0x81A40000) + le32(UInt32(offset)) + nameData
-            offset += UInt64(local.count + payload.count); count += 1
         }
         let isDirRoot = (try? tree.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
         if !isDirRoot { try add(name: rootName, fileURL: tree, isDir: false) }
