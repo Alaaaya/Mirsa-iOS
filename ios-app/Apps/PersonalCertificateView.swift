@@ -287,7 +287,10 @@ struct PersonalEncryptionWarning: Error, Decodable {
     @MainActor static func signWithConsent(_ operation: @escaping (Bool) throws -> PersonalCertificateSigner.Result) async throws -> PersonalCertificateSigner.Result {
         do { return try await signOnWorker { try operation(false) } }
         catch let warning as PersonalEncryptionWarning {
-            guard await warning.confirm() else { throw CancellationError() }
+            guard await warning.confirm() else {
+                PreparedSigningCache.shared.discardAll()
+                throw CancellationError()
+            }
             try Task.checkCancellation()
             return try await signOnWorker { try operation(true) }
         }
@@ -485,6 +488,46 @@ enum PersonalInjectionProof {
     }
 }
 
+/// One prepared app kept across the encryption-consent retry, so an
+/// encrypted app is prepared (extract + translate + inject) once, not
+/// twice. Single slot, 10-minute expiry; a new store evicts the old stage.
+/// The stage is handed over before signing starts, so it is never a signed
+/// tree. (#54, audit b-9)
+private final class PreparedSigningCache: @unchecked Sendable {
+    static let shared = PreparedSigningCache()
+    private let lock = NSLock()
+    private var entry: Entry?
+    private struct Entry {
+        let key: String
+        let storedAt: Date
+        let stage: URL
+        let root: URL
+        let app: URL
+        let info: [String: Any]
+    }
+    private func key(ipa: URL, revision: String?) -> String { ipa.path + "|" + (revision ?? "") }
+    func store(ipa: URL, revision: String?, stage: URL, root: URL, app: URL, info: [String: Any]) {
+        lock.lock(); defer { lock.unlock() }
+        if let old = entry { MirsaManagedTmp.end(old.stage) }
+        entry = Entry(key: key(ipa: ipa, revision: revision), storedAt: Date(), stage: stage, root: root, app: app, info: info)
+    }
+    func take(ipa: URL, revision: String?) -> (stage: URL, root: URL, app: URL, info: [String: Any])? {
+        lock.lock(); defer { lock.unlock() }
+        guard let e = entry, e.key == key(ipa: ipa, revision: revision) else { return nil }
+        entry = nil
+        if Date().timeIntervalSince(e.storedAt) >= 600 {
+            MirsaManagedTmp.end(e.stage)
+            return nil
+        }
+        return (e.stage, e.root, e.app, e.info)
+    }
+    func discardAll() {
+        lock.lock(); defer { lock.unlock() }
+        if let old = entry { MirsaManagedTmp.end(old.stage) }
+        entry = nil
+    }
+}
+
 enum PersonalCertificateSigner {
     struct Result {
         let url: URL
@@ -659,25 +702,41 @@ enum PersonalCertificateSigner {
         try control.checkpoint()
         progress(PersonalSigningEvent(stage: .preparing))
         let fm = FileManager.default
-        let stage = try MirsaManagedTmp.begin("sign")
-        defer { MirsaManagedTmp.end(stage) }
-        try fm.createDirectory(at: stage, withIntermediateDirectories: true,
-                               attributes: [.protectionKey: FileProtectionType.complete])
         let hashes = try PersonalInjectionProof.componentHashes(options)
-        // Live Arabic translation progress during preparation: the sink
-        // reports scan/refresh/Gemini counts, mapped to preparing-stage
-        // events so the install log shows real numbers (texts found,
-        // translated, still queued) instead of sitting on "Preparing".
-        // The handler reaches the signing operation through the same
-        // progress callback as the signer events (MainActor hop included).
-        let translationSink = RuntimeTranslationProgressSink()
-        translationSink.handler = { update in
-            progress(PersonalSigningEvent(stage: .preparing, fraction: update.fraction,
-                                          completed: UInt64(update.translated), total: UInt64(update.textsFound),
-                                          translation: update))
+        // #54: reuse the stage prepared for the encryption-consent retry
+        // instead of extracting + translating + injecting a second time.
+        let cached = PreparedSigningCache.shared.take(ipa: ipa, revision: options.draftRevision)
+        let stage: URL
+        var keepStage = false
+        if let cached {
+            stage = cached.stage
+        } else {
+            stage = try MirsaManagedTmp.begin("sign")
+            try fm.createDirectory(at: stage, withIntermediateDirectories: true,
+                                   attributes: [.protectionKey: FileProtectionType.complete])
         }
-        let (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
+        defer { if !keepStage { MirsaManagedTmp.end(stage) } }
+        let root: URL
+        let app: URL
+        let info: [String: Any]
+        if let cached {
+            (root, app, info) = (cached.root, cached.app, cached.info)
+        } else {
+            // Live Arabic translation progress during preparation: the sink
+            // reports scan/refresh/Gemini counts, mapped to preparing-stage
+            // events so the install log shows real numbers (texts found,
+            // translated, still queued) instead of sitting on "Preparing".
+            // The handler reaches the signing operation through the same
+            // progress callback as the signer events (MainActor hop included).
+            let translationSink = RuntimeTranslationProgressSink()
+            translationSink.handler = { update in
+                progress(PersonalSigningEvent(stage: .preparing, fraction: update.fraction,
+                                              completed: UInt64(update.translated), total: UInt64(update.textsFound),
+                                              translation: update))
+            }
+            (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
                                             translationProgress: translationSink)
+        }
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
@@ -686,7 +745,11 @@ enum PersonalCertificateSigner {
         let reportURL = stage.appendingPathComponent("encryption.json")
         try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
         let encryption = try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
-        if encryption.requiresConsent && !allowEncryptedSigning { throw encryption }
+        if encryption.requiresConsent && !allowEncryptedSigning {
+            PreparedSigningCache.shared.store(ipa: ipa, revision: options.draftRevision, stage: stage, root: root, app: app, info: info)
+            keepStage = true
+            throw encryption
+        }
         let profile = stage.appendingPathComponent("profile.mobileprovision")
         try material.profile.write(to: profile, options: [.atomic, .completeFileProtection])
         let (key, certificate) = try PersonalIdentityVault.identity(material)
