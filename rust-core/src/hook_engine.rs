@@ -118,7 +118,7 @@ fn owned_binary(data: &[u8]) -> Result<bool> {
 pub(super) fn stage(scope: &Path) -> Result<PathBuf> {
     validate(BINARY, INFO)?;
     let frameworks = scope.join("Frameworks");
-    for entry in fs::read_dir(&frameworks).map_err(err)? {
+    for entry in fs::read_dir(&frameworks).map_err(|e| io_err(&frameworks, "read dir", e))? {
         let name = entry.map_err(err)?.file_name();
         if name.to_string_lossy().eq_ignore_ascii_case(FRAMEWORK) && name != FRAMEWORK {
             return Err("Case-colliding hook engine destination".into());
@@ -127,25 +127,30 @@ pub(super) fn stage(scope: &Path) -> Result<PathBuf> {
     let dir = frameworks.join(FRAMEWORK);
     if fs::symlink_metadata(&dir).is_ok() {
         tweak_targets::checked_tree(&dir)?;
-        if !owned_binary(&fs::read(dir.join("CydiaSubstrate")).map_err(err)?).unwrap_or(false) {
+        let substrate_path = dir.join("CydiaSubstrate");
+        if !owned_binary(&fs::read(&substrate_path).map_err(|e| io_err(&substrate_path, "read", e))?).unwrap_or(false) {
             return Err("Existing CydiaSubstrate.framework conflicts with Mirsa hook engine".into());
         }
         // Signers may serialize metadata differently. Verify code first, then
         // validate only the framework ABI fields, not mutable signing metadata.
-        let p=plist::Value::from_file(dir.join("Info.plist")).map_err(err)?;
+        let info_path = dir.join("Info.plist");
+        let p=plist::Value::from_file(&info_path).map_err(|e| io_err(&info_path, "read plist", e))?;
         let d=p.as_dictionary().ok_or("Invalid existing hook engine metadata")?;
         if d.get("CFBundleExecutable").and_then(|v|v.as_string())!=Some("CydiaSubstrate") || d.get("CFBundlePackageType").and_then(|v|v.as_string())!=Some("FMWK") {
             return Err("Existing hook engine metadata conflicts".into());
         }
     } else {
-        fs::create_dir(&dir).map_err(err)?;
+        fs::create_dir(&dir).map_err(|e| io_err(&dir, "create dir", e))?;
         checked_write(Cursor::new(BINARY), &dir.join("CydiaSubstrate"), BINARY.len() as u64, 0o755)?;
     }
     let mut info=plist::Value::from_reader(Cursor::new(INFO)).map_err(err)?;
     info.as_dictionary_mut().ok_or("Invalid hook engine Info.plist")?.insert("CFBundleIdentifier".into(),plist::Value::String(scope_identifier(scope)));
-    info.to_file_xml(dir.join("Info.plist")).map_err(err)?;
-    fs::write(dir.join("LICENSE"),LICENSE).map_err(err)?;
-    fs::canonicalize(dir.join("CydiaSubstrate")).map_err(err)
+    let info_path = dir.join("Info.plist");
+    info.to_file_xml(&info_path).map_err(|e| io_err(&info_path, "write plist", e))?;
+    let license_path = dir.join("LICENSE");
+    fs::write(&license_path,LICENSE).map_err(|e| io_err(&license_path, "write", e))?;
+    let substrate_path = dir.join("CydiaSubstrate");
+    fs::canonicalize(&substrate_path).map_err(|e| io_err(&substrate_path, "canonicalize", e))
 }
 /// Each importing image owns a loader-relative runpath, including nested frameworks.
 pub(super) fn runpath(from: &Path, scope: &Path) -> Result<Vec<u8>> {
@@ -160,7 +165,8 @@ pub(super) fn runpath(from: &Path, scope: &Path) -> Result<Vec<u8>> {
 /// Load-control's validation accepts only our exact runpath dependency here.
 pub(super) fn resolve(scope: &Path, dep: &str) -> Result<PathBuf> {
     if dep != DEPENDENCY { return Err("Unresolved hook engine dependency".into()); }
-    let p = fs::canonicalize(scope.join("Frameworks").join(FRAMEWORK).join("CydiaSubstrate")).map_err(err)?;
+    let p = scope.join("Frameworks").join(FRAMEWORK).join("CydiaSubstrate");
+    let p = fs::canonicalize(&p).map_err(|e| io_err(&p, "canonicalize", e))?;
     if !p.starts_with(scope) { return Err("Hook engine escapes selected bundle".into()); }
     Ok(p)
 }

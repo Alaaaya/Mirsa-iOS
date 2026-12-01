@@ -10,14 +10,15 @@ pub(super) struct Injection {
  #[serde(default)] pub(super) targets: Vec<String>,
  #[serde(default, alias="sharedTarget")] pub(super) shared_target: Option<String>,
 }
-fn json(out: &Path, value: &impl Serialize)->Result<()> { fs::write(out,serde_json::to_vec(value).map_err(err)?).map_err(err) }
+fn json(out: &Path, value: &impl Serialize)->Result<()> { fs::write(out,serde_json::to_vec(value).map_err(err)?).map_err(|e| io_err(out, "write", e)) }
 fn executable(bundle:&Path)->Result<String>{
- let value=plist::Value::from_file(bundle.join("Info.plist")).map_err(err)?;
+ let info=bundle.join("Info.plist");
+ let value=plist::Value::from_file(&info).map_err(|e| io_err(&info, "read plist", e))?;
  let s=value.as_dictionary().and_then(|d|d.get("CFBundleExecutable")).and_then(|v|v.as_string()).ok_or("Bundle missing executable")?;
  if relative(s)?.components().count()!=1 {return Err("Invalid bundle executable".into())} Ok(s.into())
 }
 pub(super) fn targets(app:&Path)->Result<Vec<Target>>{
- checked_ipa_tree(app)?;let app=fs::canonicalize(app).map_err(err)?;
+ checked_ipa_tree(app)?;let app=fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;
  let mut files=Vec::new();walk(&app,&mut files)?;
  let main=executable(&app)?;
  let mut result=Vec::new();
@@ -118,19 +119,19 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
 pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
  if items.is_empty()||items.len()>64||order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
  use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
- if fs::symlink_metadata(app).map_err(err)?.file_type().is_symlink(){return Err("App root cannot be a symlink".into())}
- let app=fs::canonicalize(app).map_err(err)?;let parent=app.parent().ok_or("Invalid app path")?;
+ if fs::symlink_metadata(app).map_err(|e| io_err(app, "stat", e))?.file_type().is_symlink(){return Err("App root cannot be a symlink".into())}
+ let app=fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;let parent=app.parent().ok_or("Invalid app path")?;
  let suffix=format!("{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed));
  let temp=parent.join(format!(".mirsa-plan-{suffix}.app"));let backup=parent.join(format!(".mirsa-backup-{suffix}.app"));
  if temp.exists()||backup.exists(){return Err("Plan transaction collision".into())}
  let result=(||{
   checked_ipa_tree(&app)?;copy_tree(&app,&temp)?;
   // Snapshot selected libraries so validation and edits never revisit caller paths.
-  let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(err)?;
-  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(err)?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
+  let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(|e| io_err(&imports, "create dir", e))?;
+  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
   let _=fs::remove_dir_all(&imports);work?;
   // Recheck original immediately before swap; reject new symlinks/case aliases.
-  checked_ipa_tree(&app)?;fs::rename(&app,&backup).map_err(err)?;
+  checked_ipa_tree(&app)?;fs::rename(&app,&backup).map_err(|e| format!("Cannot move {} to backup {}: {e}", app.display(), backup.display()))?;
   if let Err(e)=fs::rename(&temp,&app){let restore=fs::rename(&backup,&app);return Err(format!("Plan commit failed: {e}; rollback: {restore:?}"))}
   let _=fs::remove_dir_all(&backup);Ok(())
  })();if result.is_err(){let _=fs::remove_dir_all(&temp);}result
@@ -213,6 +214,19 @@ pub(super) fn checked_ipa_tree(root: &Path) -> Result<()> {
  inject_plan(&a,&[item("b",&fw,"Main")],&[],false,false).unwrap();
  assert_eq!(fs::metadata(a.join("Frameworks/Big.framework/Big")).unwrap().len(),17*1024*1024);
  assert!(dependencies(&a.join("Main")).unwrap()[0].ends_with("Big.framework/Big"));
+ fs::remove_dir_all(p).unwrap();
+}
+#[test]fn large_transitive_dep_does_not_trip_code_cap(){
+ // #52: a tweak depending on a 260 MB app framework used to fail with
+ // "Limit exceeded: injected code" — the cap counted whole dep files.
+ // Only the root's size plus added load-command bytes count now.
+ let(p,a)=setup("cap");
+ bundle(&a.join("Frameworks/F.framework"),"F",6);
+ let exe=a.join("Frameworks/F.framework/F");let mut data=fs::read(&exe).unwrap();data.resize(260*1024*1024,0);fs::write(&exe,data).unwrap();
+ let lib=p.join("T.dylib");fs::write(&lib,fixture(6)).unwrap();
+ add_load(&lib,"@rpath/F.framework/F");
+ inject_plan(&a,&[item("t",&lib,"Main")],&[],false,false).unwrap();
+ assert!(dependencies(&a.join("Main")).unwrap()[0].ends_with("T.dylib"));
  fs::remove_dir_all(p).unwrap();
 }
 #[test]fn mixed_targets_and_stable_order(){let(p,a)=setup("mixed");bundle(&a.join("PlugIns/X.appex"),"X",2);bundle(&a.join("Frameworks/F.framework"),"F",6);for n in["A","B","C","D"]{fs::write(p.join(format!("{n}.dylib")),fixture(6)).unwrap()}

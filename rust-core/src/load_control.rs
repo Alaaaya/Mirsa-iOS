@@ -41,7 +41,7 @@ fn target_local(app: &Path, from: &Path, dep: &str) -> Result<PathBuf> {
     } else {
         return Err(format!("Unresolved loader dependency: {dep}"));
     };
-    let p = fs::canonicalize(p).map_err(err)?;
+    let p = fs::canonicalize(&p).map_err(|e| io_err(&p, "canonicalize", e))?;
     if !p.starts_with(app) {
         return Err("Loader dependency escapes app".into());
     }
@@ -107,7 +107,8 @@ fn reject_eager_roots(
                 continue;
             }
             let target = if let Some(s) = dep.strip_prefix("@rpath/") {
-                fs::canonicalize(app.join("Frameworks").join(s)).map_err(err)?
+                let candidate = app.join("Frameworks").join(s);
+                fs::canonicalize(&candidate).map_err(|e| io_err(&candidate, "canonicalize", e))?
             } else {
                 target_local(app, p, dep)?
             };
@@ -127,7 +128,7 @@ fn reject_eager_roots(
 // in the enclosing app. Resolve exact commands using the conservative graph,
 // never the older Frameworks/basename fallback. All code remains contained.
 fn reject_eager_graph(container:&Path, main:&Path, roots:&[PathBuf])->Result<()> {
-    let root=fs::canonicalize(container).map_err(err)?;
+    let root=fs::canonicalize(container).map_err(|e| io_err(container, "canonicalize", e))?;
     // #44: keep the raw load path next to the resolved one, so the failure
     // can name the missing library instead of a bare English sentence.
     let mut graph:BTreeMap<String,Vec<(Option<String>,String)>>=BTreeMap::new();
@@ -140,7 +141,7 @@ fn reject_eager_graph(container:&Path, main:&Path, roots:&[PathBuf])->Result<()>
         if !seen.insert(id.clone()){continue}
         if seen.len()>4096{return Err("Eager graph exceeds limit".into())}
         let path=root.join(relative(&id)?);macho(read_macho(&path)?,false)?;
-        if roots.contains(&fs::canonicalize(&path).map_err(err)?){return Err("A managed tweak is already eagerly loaded by the app".into())}
+        if roots.contains(&fs::canonicalize(&path).map_err(|e| io_err(&path, "canonicalize", e))?){return Err("A managed tweak is already eagerly loaded by the app".into())}
         if let Some(edges)=graph.get(&id){for (bundled, load_path) in edges{queue.push(bundled.clone().ok_or_else(|| format!("Unresolved or ambiguous eager dependency: {}", load_path))?);}}
     }
     Ok(())
@@ -171,7 +172,7 @@ pub(super) fn inject_loader_scoped(
     if entries.iter().any(|s| !seen.insert(s)) {
         return Err("Duplicate loader root".into());
     }
-    let app = fs::canonicalize(app).map_err(err)?;
+    let app = fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;
     let mut checked = Vec::new();
     walk(&app, &mut checked)?; // reject symlinks before creating/copying anything
     let main = app.join(relative(executable)?);
@@ -190,13 +191,13 @@ pub(super) fn inject_loader_scoped(
     inject(&app, executable, libraries, first)?;
     let roots: Vec<PathBuf> = entries
         .iter()
-        .map(|s| fs::canonicalize(frameworks.join(s)).map_err(err))
+        .map(|s| { let p = frameworks.join(s); fs::canonicalize(&p).map_err(|e| io_err(&p, "canonicalize", e)) })
         .collect::<Result<_>>()?;
     // Temporarily inspect original main commands, not direct refs just added by inject.
     let patched_main = read_macho(&main)?;
-    fs::write(&main, &original_main).map_err(err)?;
+    fs::write(&main, &original_main).map_err(|e| io_err(&main, "write", e))?;
     let eager_check = reject_eager_graph(container, &main, &roots);
-    fs::write(&main, &patched_main).map_err(err)?;
+    fs::write(&main, &patched_main).map_err(|e| io_err(&main, "write", e))?;
     eager_check?;
     for (i, r) in roots.iter().enumerate() {
         visit(&app, r, &roots, i, &mut HashSet::new(), &mut HashSet::new())?;
@@ -226,9 +227,11 @@ pub(super) fn inject_loader_scoped(
         commands.push(load);
     }
     let main_data = write_commands(m, commands)?;
-    fs::write(frameworks.join(NAME), LOADER).map_err(err)?;
-    fs::write(frameworks.join(ORDER), format!("{}\n", entries.join("\n"))).map_err(err)?;
-    fs::write(main, main_data).map_err(err)?;
+    let loader_path = frameworks.join(NAME);
+    fs::write(&loader_path, LOADER).map_err(|e| io_err(&loader_path, "write", e))?;
+    let order_path = frameworks.join(ORDER);
+    fs::write(&order_path, format!("{}\n", entries.join("\n"))).map_err(|e| io_err(&order_path, "write", e))?;
+    fs::write(&main, main_data).map_err(|e| io_err(&main, "write", e))?;
     Ok(())
 }
 

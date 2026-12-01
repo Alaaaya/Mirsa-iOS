@@ -19,7 +19,7 @@ impl InstallWorkspace {
             match fs::create_dir(&root) {
                 Ok(()) => return Ok(Self { root }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(e) => return Err(format!("Preparing install workspace: {e}")),
+                Err(e) => return Err(format!("Preparing install workspace: {}: {e}", root.display())),
             }
         }
     }
@@ -29,7 +29,7 @@ impl InstallWorkspace {
         // canonical path while this descriptor still owns the previous bytes.
         let mut input = File::open(source).map_err(|e| {
             if e.kind() == io::ErrorKind::NotFound && source.extension().and_then(|s| s.to_str()) == Some("ipa") { "MIRSA_SOURCE_IPA_MISSING".into() }
-            else { format!("Reading source app: {e}") }
+            else { format!("Reading source app: {}: {e}", source.display()) }
         })?;
         let meta = input.metadata().map_err(|e| format!("Reading source app: {e}"))?;
         if meta.is_dir() { return Err("Preparing app archive: expected an IPA file".into()); }
@@ -38,7 +38,7 @@ impl InstallWorkspace {
         }
         let partial = self.root.join("source.partial");
         let mut output = OpenOptions::new().write(true).create_new(true).open(&partial)
-            .map_err(|e| format!("Preparing app snapshot: {e}"))?;
+            .map_err(|e| format!("Preparing app snapshot: {}: {e}", partial.display()))?;
         use std::io::Read;
         let copied = io::copy(&mut input.by_ref().take(meta.len() + 1), &mut output)
             .map_err(|e| format!("Reading source app: {e}"))?;
@@ -46,7 +46,7 @@ impl InstallWorkspace {
         output.sync_all().map_err(|e| format!("Saving app snapshot: {e}"))?;
         drop(output);
         let ready = self.root.join("source.ipa");
-        fs::rename(partial, &ready).map_err(|e| format!("Publishing app snapshot: {e}"))?;
+        fs::rename(&partial, &ready).map_err(|e| format!("Publishing app snapshot: {}: {e}", partial.display()))?;
         Ok(ready)
     }
     pub(crate) fn single_app(&self, extraction: &Path) -> Result<PathBuf, String> {
@@ -100,7 +100,7 @@ mod tests {
         let parent=fixture(); let source=parent.root.join("a.ipa"); fs::write(&source,b"archive").unwrap();
         let w=fixture(); fs::remove_dir_all(w.root()).unwrap();
         let error=w.snapshot(&source).unwrap_err();
-        assert!(error.starts_with("Preparing app snapshot:")); assert!(!error.contains("MIRSA_SOURCE"));
+        assert!(error.starts_with("Preparing app snapshot:")); assert!(error.contains("source.partial")); assert!(!error.contains("MIRSA_SOURCE"));
         let fresh=fixture(); assert!(fresh.snapshot(&source).is_ok());
     }
     #[test] fn unique_workspaces_across_threads() {

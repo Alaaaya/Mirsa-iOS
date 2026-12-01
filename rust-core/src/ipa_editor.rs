@@ -61,6 +61,12 @@ pub(crate) fn human_bytes(n: u64) -> String {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
+/// Name the file and the operation on IO errors, so a bare `os error 2`
+/// never hides which file was missing. Paths are shown as given; the Swift
+/// side keeps only the relative tail for display. (#52, audit d-3)
+fn io_err(path: impl AsRef<Path>, op: &str, e: impl std::fmt::Display) -> String {
+    format!("{} {}: {}", op, path.as_ref().display(), e)
+}
 
 fn relative(name: &str) -> Result<PathBuf> {
     if name.is_empty() || name.contains(['\\', '\0', ':']) || name.len() > 4096 {
@@ -1139,18 +1145,18 @@ fn dependency_target(
     names.get(base).cloned().ok_or_else(|| format!("Missing dependency: {dep}. Import its compatible dylib/framework yourself."))
 }
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    let m = fs::symlink_metadata(from).map_err(err)?;
+    let m = fs::symlink_metadata(from).map_err(|e| io_err(from, "stat", e))?;
     if m.file_type().is_symlink() {
         return Err("Framework symlinks are unsupported".into());
     }
     if m.is_dir() {
-        fs::create_dir(to).map_err(err)?;
-        for e in fs::read_dir(from).map_err(err)? {
+        fs::create_dir(to).map_err(|e| io_err(to, "create dir", e))?;
+        for e in fs::read_dir(from).map_err(|e| io_err(from, "read dir", e))? {
             let e = e.map_err(err)?;
             copy_tree(&e.path(), &to.join(e.file_name()))?;
         }
     } else if m.is_file() {
-        fs::copy(from, to).map_err(err)?;
+        fs::copy(from, to).map_err(|e| format!("Cannot copy {} to {}: {e}", from.display(), to.display()))?;
     } else {
         return Err("Special files are unsupported".into());
     }
@@ -1221,7 +1227,7 @@ fn framework_executable(framework: &Path) -> Result<String> {
     if info_len > 4 * 1024 * 1024 {
         return Err(format!("Limit exceeded: framework Info.plist is {} (limit 4 MiB)", human_bytes(info_len)));
     }
-    let p = plist::Value::from_file(info).map_err(err)?;
+    let p = plist::Value::from_file(&info).map_err(|e| io_err(&info, "read plist", e))?;
     let name = p
         .as_dictionary()
         .and_then(|d| d.get("CFBundleExecutable"))
@@ -1269,7 +1275,7 @@ fn inject(app: &Path, executable: &str, libraries: &[String], first: bool) -> Re
     inject_scoped(app,executable,libraries,first,false)
 }
 fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool, explicit_targets: bool) -> Result<()> {
-    let app = fs::canonicalize(app).map_err(err)?;
+    let app = fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;
     let ex = relative(executable)?;
     if ex.components().count() != 1 {
         return Err("Invalid executable name".into());
@@ -1311,7 +1317,7 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     for p in files.iter().filter(|p| p.is_file()) {
         let base = p.file_name().unwrap().to_string_lossy().to_string();
         // Only Mach-O dependencies are candidates. Non-code resources stay untouched.
-        let mut f = File::open(p).map_err(err)?;
+        let mut f = File::open(p).map_err(|e| io_err(p, "open", e))?;
         let mut head = [0u8; 4];
         if f.read_exact(&mut head).is_ok()
             && (head == [0xcf, 0xfa, 0xed, 0xfe]
@@ -1331,10 +1337,22 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     }
     let mut patches = BTreeMap::new();
     let mut total_code = 0usize;
+    // #52: roots are newly copied-in code — their full size counts. A
+    // transitive dep below contributes only its added load-command bytes,
+    // never its whole file size (a 300 MB app framework used to trip the
+    // 256 MiB "injected code" cap by itself).
+    for root in &roots {
+        total_code = total_code
+            .checked_add(fs::metadata(root).map_err(|e| io_err(root, "stat", e))?.len() as usize)
+            .ok_or("Code size overflow")?;
+    }
+    if total_code > 256 * 1024 * 1024 {
+        return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code as u64)));
+    }
     let mut queue = roots.clone();
     let mut seen = HashSet::new();
     while let Some(p) = queue.pop() {
-        let p = fs::canonicalize(p).map_err(err)?;
+        let p = fs::canonicalize(&p).map_err(|e| io_err(&p, "canonicalize", e))?;
         if !p.starts_with(&app) {
             return Err("Dependency escapes app".into());
         }
@@ -1376,9 +1394,13 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
             let runpath = hook_engine::runpath(&p, &app)?;
             if !commands.iter().any(|c| c == &runpath) { commands.insert(0, runpath); }
         }
+        // #52: only the load-command bytes ADDED by the rewrite count —
+        // write_commands rewrites in place, so data.len() is the whole file.
+        let old_size = u32at(&m.data, 20)? as usize;
+        let new_size: usize = commands.iter().map(Vec::len).sum();
         let data = write_commands(m, commands)?;
         total_code = total_code
-            .checked_add(data.len())
+            .checked_add(new_size.saturating_sub(old_size))
             .ok_or("Code size overflow")?;
         if total_code > 256 * 1024 * 1024 {
             return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code as u64)));
@@ -1399,11 +1421,19 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
             added.push(dylib_command(0xc, &load, None)?);
         }
     }
+    // #52: the main binary's added load commands count too (it used to be
+    // exempt while every transitive dep counted its whole file size).
+    total_code = total_code
+        .checked_add(added.iter().map(Vec::len).sum::<usize>())
+        .ok_or("Code size overflow")?;
+    if total_code > 256 * 1024 * 1024 {
+        return Err(format!("Limit exceeded: injected code is {} (limit 256 MiB)", human_bytes(total_code as u64)));
+    }
     // Optional: injected tweaks load before the app's own libraries (list order kept).
     if first { added.extend(commands); commands = added; } else { commands.extend(added); }
     patches.insert(main, write_commands(m, commands)?);
     for (path, data) in patches {
-        fs::write(path, data).map_err(err)?;
+        fs::write(path, data).map_err(|e| io_err(&path, "write", e))?;
     }
     Ok(())
 }
