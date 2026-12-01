@@ -91,7 +91,7 @@ struct ClassDumpView: View {
         } catch ClassDump.Failure.notMachO {
             error = MirsaTr.ft("Not a Mach-O executable or dylib.")
         } catch {
-            error = String(describing: error)
+            self.error = String(describing: error)
         }
     }
 

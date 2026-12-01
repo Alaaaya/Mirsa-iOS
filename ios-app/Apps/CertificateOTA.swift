@@ -568,7 +568,7 @@ private final class UDIDProfileConnection {
             if let data, !data.isEmpty { buffer.append(data) }
             if error != nil { conn.cancel(); capture?.untrack(self); return }
             if let response = self.response() {
-                conn.send(content: response) { _ in self.conn.cancel(); self.capture?.untrack(self) }
+                conn.send(content: response, completion: .contentProcessed { _ in self.conn.cancel(); self.capture?.untrack(self) })
                 return
             }
             if isComplete { conn.cancel(); capture?.untrack(self); return }

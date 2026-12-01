@@ -74,48 +74,81 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         withAnimation { selectedIDs = allVisibleSelected ? [] : Set(apps.map { $0.id.uuidString }) }
     }
 
-    var body: some View {
-        // The grid follows the parent's sort: `apps` arrives already sorted
-        // (newest/oldest by last signing, name alphabetically), so the
-        // display items are reordered to match it. The layout store's manual
-        // order only breaks ties; a folder sits where its best-ranked member
-        // sits. Without this the grid kept the store's order and the sort
-        // menu only moved the checkmark.
+    /// Display items in the parent's sorted order (#46): the layout store's
+    /// manual order only breaks ties; a folder sits where its best-ranked
+    /// member sits. Without this the grid kept the store's order and the
+    /// sort menu only moved the checkmark.
+    private var displayItems: [MirsaHomeItem] {
         let order = Dictionary(uniqueKeysWithValues: apps.enumerated().map { ($1.id.uuidString, $0) })
-        let items = store.layout.displayItems(visible: visibleIDs).sorted { sortKey($0, order: order) < sortKey($1, order: order) }
+        return store.layout.displayItems(visible: visibleIDs).sorted { sortKey($0, order: order) < sortKey($1, order: order) }
+    }
+
+    /// Header row while reordering or multi-selecting (#49: split out of
+    /// `body` so the compiler type-checks it on its own).
+    @ViewBuilder private var headerView: some View {
+        if editing {
+            HStack {
+                Spacer()
+                Button { withAnimation { editing = false } } label: {
+                    Text(tr("Done", "تم")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
+                        .background(.white.opacity(0.2), in: Capsule())
+                }
+            }
+        } else if selecting {
+            HStack {
+                Button { selectAllVisible() } label: {
+                    Text(allVisibleSelected ? tr("Deselect all", "إلغاء تحديد الكل") : tr("Select all", "تحديد الكل"))
+                        .fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
+                        .background(.white.opacity(0.2), in: Capsule())
+                }
+                Spacer()
+                Text("\(selectedIDs.count) \(tr("selected", "محددة"))")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                Spacer()
+                Button { stopSelecting() } label: {
+                    Text(tr("Cancel", "إلغاء")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
+                        .background(.white.opacity(0.2), in: Capsule())
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var gridView: some View {
+        MirsaHomeItemsGrid(store: store, items: displayItems, editing: editing, jiggle: jiggle,
+                           onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
+                           tile: { id in if let a = app(id) { tile(a) } },
+                           icon: { id in if let a = app(id) { PersonalHomeIcon(app: a, library: library) } })
+        MirsaHomeEndZone(store: store, editing: editing)
+    }
+
+    /// Bulk-delete bar: only while something is selected, gone when empty.
+    @ViewBuilder private var deleteBar: some View {
+        if selecting && !selectedIDs.isEmpty {
+            VStack {
+                Spacer()
+                Button { onDeleteSelected(selectedApps) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "trash")
+                        Text(tr("Delete", "حذف") + " (\(selectedIDs.count))").fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 48)
+                    .background(MirsaPalette.danger, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(.white)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    var body: some View {
         ZStack {
             ScrollView {
                 VStack(spacing: 12) {
-                    if editing {
-                        HStack {
-                            Spacer()
-                            Button { withAnimation { editing = false } } label: {
-                                Text(tr("Done", "تم")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
-                                    .background(.white.opacity(0.2), in: Capsule())
-                            }
-                        }
-                    } else if selecting {
-                        HStack {
-                            Button { selectAllVisible() } label: {
-                                Text(allVisibleSelected ? tr("Deselect all", "إلغاء تحديد الكل") : tr("Select all", "تحديد الكل"))
-                                    .fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
-                                    .background(.white.opacity(0.2), in: Capsule())
-                            }
-                            Spacer()
-                            Text("\(selectedIDs.count) \(tr("selected", "محددة"))")
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
-                            Spacer()
-                            Button { stopSelecting() } label: {
-                                Text(tr("Cancel", "إلغاء")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
-                                    .background(.white.opacity(0.2), in: Capsule())
-                            }
-                        }
-                    }
-                    MirsaHomeItemsGrid(store: store, items: items, editing: editing, jiggle: jiggle,
-                                       onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
-                                       tile: { id in if let a = app(id) { tile(a) } },
-                                       icon: { id in if let a = app(id) { PersonalHomeIcon(app: a, library: library) } })
-                    MirsaHomeEndZone(store: store, editing: editing)
+                    headerView
+                    gridView
                 }
                 .padding(16)
                 // Room for the floating delete bar so it never covers the last row.
@@ -127,25 +160,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                                    onClose: { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } },
                                    tile: { id in if let a = app(id) { tile(a) } })
             }
-            // Bulk-delete bar: only while something is selected, gone when empty.
-            if selecting && !selectedIDs.isEmpty {
-                VStack {
-                    Spacer()
-                    Button { onDeleteSelected(selectedApps) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "trash")
-                            Text(tr("Delete", "حذف") + " (\(selectedIDs.count))").fontWeight(.semibold)
-                        }
-                        .frame(maxWidth: .infinity).frame(height: 48)
-                        .background(MirsaPalette.danger, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            deleteBar
         }
         .onAppear(perform: reconcile)
         .onChange(of: apps.map(\.id)) { _, _ in reconcile() }

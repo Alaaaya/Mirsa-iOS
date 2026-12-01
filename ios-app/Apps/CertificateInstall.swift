@@ -149,6 +149,18 @@ struct CertificateInstallSheet: View {
     /// and refreshed after any capture in the setup section below.
     @State private var storedUDID: String?
 
+    /// Explicit initializer (#49): the call site passes the fast-path
+    /// leftovers (initialMessage / initialRetainedURL), and the memberwise
+    /// initializer does not accept them.
+    init(pending: PendingImport, store: AppsStore, onDone: @escaping () -> Void,
+         initialMessage: String? = nil, initialRetainedURL: URL? = nil) {
+        self.pending = pending
+        self.store = store
+        self.onDone = onDone
+        self.initialMessage = initialMessage
+        self.initialRetainedURL = initialRetainedURL
+    }
+
     /// Whether this device is in the identity's profile. nil = UDID unknown
     /// (no verdict yet). Enterprise profiles include every device.
     private func deviceIncluded(_ id: PersonalIdentityVault.SavedIdentity) -> Bool? {
