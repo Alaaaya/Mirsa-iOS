@@ -127,7 +127,7 @@ pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bo
   checked_ipa_tree(&app)?;copy_tree(&app,&temp)?;
   // Snapshot selected libraries so validation and edits never revisit caller paths.
   let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(err)?;
-  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(err)?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest)?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
+  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(err)?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
   let _=fs::remove_dir_all(&imports);work?;
   // Recheck original immediately before swap; reject new symlinks/case aliases.
   checked_ipa_tree(&app)?;fs::rename(&app,&backup).map_err(err)?;
@@ -190,7 +190,32 @@ pub(super) fn checked_ipa_tree(root: &Path) -> Result<()> {
  fn bundle(p:&Path,exe:&str,kind:u32){fs::create_dir_all(p).unwrap();fs::write(p.join(exe),fixture(kind)).unwrap();let mut d=plist::Dictionary::new();d.insert("CFBundleExecutable".into(),plist::Value::String(exe.into()));plist::Value::Dictionary(d).to_file_xml(p.join("Info.plist")).unwrap()}
  fn setup(tag:&str)->(PathBuf,PathBuf){let p=std::env::temp_dir().join(format!("mirsa-targets-{}-{tag}",std::process::id()));let _=fs::remove_dir_all(&p);let app=p.join("A.app");bundle(&app,"Main",2);(p,app)}
  fn item(id:&str,lib:&Path,target:&str)->Injection{Injection{id:id.into(),library:lib.to_string_lossy().into(),target:target.into(),method:None,targets:Vec::new(),shared_target:None}}
- #[test]fn mixed_targets_and_stable_order(){let(p,a)=setup("mixed");bundle(&a.join("PlugIns/X.appex"),"X",2);bundle(&a.join("Frameworks/F.framework"),"F",6);for n in["A","B","C","D"]{fs::write(p.join(format!("{n}.dylib")),fixture(6)).unwrap()}
+ #[test]fn framework_tweak_with_nested_rpath_dependency_injects(){
+ // #51: iGameGod shape — a framework tweak whose executable links an
+ // @rpath dylib shipped INSIDE the framework. Must inject like a dylib.
+ let(p,a)=setup("framework-tweak");
+ let fw=p.join("T.framework");bundle(&fw,"T",6);
+ let inner=fw.join("Inner.dylib");fs::write(&inner,fixture(6)).unwrap();
+ add_load(&fw.join("T"),"@rpath/Inner.dylib");
+ inject_plan(&a,&[item("t",&fw,"Main")],&[],false,false).unwrap();
+ assert!(a.join("Frameworks/T.framework/T").is_file());
+ assert!(a.join("Frameworks/T.framework/Inner.dylib").is_file());
+ assert!(a.join("Frameworks/T.framework/Info.plist").is_file());
+ assert!(dependencies(&a.join("Main")).unwrap()[0].ends_with("T.framework/T"));
+ fs::remove_dir_all(p).unwrap();
+}
+#[test]fn large_framework_executable_injects_via_mmap_path(){
+ // #51: a framework executable over the 16 MiB read_macho threshold must
+ // still inject (tempfile + mmap path, like iGameGod's 22.5 MB binary).
+ let(p,a)=setup("framework-large");
+ let fw=p.join("Big.framework");bundle(&fw,"Big",6);
+ let exe=fw.join("Big");let mut data=fs::read(&exe).unwrap();data.resize(17*1024*1024,0);fs::write(&exe,data).unwrap();
+ inject_plan(&a,&[item("b",&fw,"Main")],&[],false,false).unwrap();
+ assert_eq!(fs::metadata(a.join("Frameworks/Big.framework/Big")).unwrap().len(),17*1024*1024);
+ assert!(dependencies(&a.join("Main")).unwrap()[0].ends_with("Big.framework/Big"));
+ fs::remove_dir_all(p).unwrap();
+}
+#[test]fn mixed_targets_and_stable_order(){let(p,a)=setup("mixed");bundle(&a.join("PlugIns/X.appex"),"X",2);bundle(&a.join("Frameworks/F.framework"),"F",6);for n in["A","B","C","D"]{fs::write(p.join(format!("{n}.dylib")),fixture(6)).unwrap()}
  let items=vec![item("a",&p.join("A.dylib"),"Main"),item("b",&p.join("B.dylib"),"Main"),item("c",&p.join("C.dylib"),"PlugIns/X.appex/X"),item("d",&p.join("D.dylib"),"Frameworks/F.framework/F")];
  inject_plan(&a,&items,&["missing".into(),"b".into()],false,false).unwrap();let deps=dependencies(&a.join("Main")).unwrap();assert!(deps[0].ends_with("B.dylib"));assert!(deps[1].ends_with("A.dylib"));assert!(dependencies(&a.join("PlugIns/X.appex/X")).unwrap()[0].ends_with("C.dylib"));assert!(dependencies(&a.join("Frameworks/F.framework/F")).unwrap()[0].ends_with("D.dylib"));fs::remove_dir_all(p).unwrap();}
  #[test]fn unsupported_and_duplicate_fail(){let(p,a)=setup("reject");bundle(&a.join("PlugIns/X.appex"),"X",2);let lib=p.join("T.dylib");fs::write(&lib,fixture(6)).unwrap();let mut bad=item("a",&lib,"PlugIns/X.appex/X");bad.method=Some("nonsense".into());assert!(inject_plan(&a,&[bad],&[],true,false).is_err());assert!(inject_plan(&a,&[item("a",&lib,"Main"),item("a",&lib,"Main")],&[],false,false).is_err());assert!(inject_plan(&a,&[item("a",&lib,"../outside")],&[],false,false).is_err());let mut d=fixture(6);put32(&mut d,8,2);fs::write(&lib,d).unwrap();assert!(inject_plan(&a,&[item("a",&lib,"Main")],&[],false,false).is_err());fs::remove_dir_all(p).unwrap();}

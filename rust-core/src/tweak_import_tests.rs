@@ -32,10 +32,11 @@ fn deb(entries:Vec<(&str,Vec<u8>)>)->Vec<u8>{
  }
  let bytes=builder.into_inner().unwrap();ar(&bytes)
 }
-fn ar(bytes:&[u8])->Vec<u8>{
+fn ar(bytes:&[u8])->Vec<u8>{ar_named("data.tar/",bytes)}
+fn ar_named(name:&str,bytes:&[u8])->Vec<u8>{
  let mut result=b"!<arch>\n".to_vec();
- for (name,data) in [("debian-binary/",b"2.0\n".as_slice()),("data.tar/",bytes)]{
-  let header=format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}\x60\n",name,0,0,0,100644,data.len());
+ for (n,data) in [("debian-binary/",b"2.0\n".as_slice()),(name,bytes)]{
+  let header=format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}\x60\n",n,0,0,0,100644,data.len());
   assert_eq!(header.len(),60);result.extend(header.as_bytes());result.extend(data);if data.len()%2!=0{result.push(b'\n')}
  }result
 }
@@ -91,13 +92,54 @@ fn ar(bytes:&[u8])->Vec<u8>{
  bytes[end+12..end+16].copy_from_slice(&((record.len()*2)as u32).to_le_bytes());
  let (_g,r)=run(&bytes,"zip");assert!(r.is_err());
 }
-#[test]fn symlink_zip_and_deb_hardlink_rejected(){
+#[test]fn symlink_resolves_in_tree_and_skips_outside(){
+ // #51: links become real copies of in-tree targets; outside targets are
+ // skipped and the rest of the package still imports (LCSign-like).
+ let code=payload();
+ let mut zip=ZipWriter::new(Cursor::new(Vec::new()));
+ zip.add_symlink("B.dylib","A.dylib",SimpleFileOptions::default()).unwrap();
+ zip.start_file("A.dylib",SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+ zip.write_all(&code).unwrap();
+ let (g,r)=run(&zip.finish().unwrap().into_inner(),"zip");let items=r.unwrap();assert_eq!(items.len(),2);
+ assert_eq!(fs::read(g.0.join("contents/B.dylib")).unwrap(),code);
+ // Outside target: the link is skipped, the other files still import.
  let mut zip=ZipWriter::new(Cursor::new(Vec::new()));zip.add_symlink("A.dylib","/tmp/escape",SimpleFileOptions::default()).unwrap();
- let (_g,r)=run(&zip.finish().unwrap().into_inner(),"zip");assert!(r.is_err());
+ zip.start_file("C.dylib",SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+ zip.write_all(&code).unwrap();
+ let (g,r)=run(&zip.finish().unwrap().into_inner(),"zip");let items=r.unwrap();assert_eq!(items.len(),1);assert_eq!(items[0].name,"C.dylib");
+ assert!(!g.0.join("contents/A.dylib").exists());
+ // Same for deb links (symlink and hardlink), plus a lone outside link.
  for kind in [tar::EntryType::Link,tar::EntryType::Symlink]{
-  let mut builder=tar::Builder::new(Vec::new());let mut h=tar::Header::new_gnu();h.set_size(0);h.set_mode(0o777);h.set_entry_type(kind);h.set_link_name("/tmp/escape").unwrap();h.set_cksum();builder.append_data(&mut h,"A.dylib",io::empty()).unwrap();
-  let (_g,r)=run(&ar(&builder.into_inner().unwrap()),"deb");assert!(r.is_err());
+  let mut builder=tar::Builder::new(Vec::new());
+  let mut h=tar::Header::new_gnu();h.set_size(code.len() as u64);h.set_mode(0o644);h.set_cksum();
+  builder.append_data(&mut h,"Library/MobileSubstrate/DynamicLibraries/One.dylib",Cursor::new(code.clone())).unwrap();
+  let mut h=tar::Header::new_gnu();h.set_size(0);h.set_mode(0o777);h.set_entry_type(kind);h.set_link_name("One.dylib").unwrap();h.set_cksum();
+  builder.append_data(&mut h,"Library/MobileSubstrate/DynamicLibraries/Alias.dylib",io::empty()).unwrap();
+  let (g,r)=run(&ar(&builder.into_inner().unwrap()),"deb");let items=r.unwrap();assert_eq!(items.len(),2);
+  assert_eq!(fs::read(g.0.join("deb-0/Library/MobileSubstrate/DynamicLibraries/Alias.dylib")).unwrap(),code);
+  let mut builder=tar::Builder::new(Vec::new());
+  let mut h=tar::Header::new_gnu();h.set_size(code.len() as u64);h.set_mode(0o644);h.set_cksum();
+  builder.append_data(&mut h,"Library/MobileSubstrate/DynamicLibraries/One.dylib",Cursor::new(code.clone())).unwrap();
+  let mut h=tar::Header::new_gnu();h.set_size(0);h.set_mode(0o777);h.set_entry_type(kind);h.set_link_name("/tmp/escape").unwrap();h.set_cksum();
+  builder.append_data(&mut h,"Library/MobileSubstrate/DynamicLibraries/Alias.dylib",io::empty()).unwrap();
+  let (g,r)=run(&ar(&builder.into_inner().unwrap()),"deb");let items=r.unwrap();assert_eq!(items.len(),1);assert_eq!(items[0].name,"One.dylib");
+  assert!(!g.0.join("deb-0/Library/MobileSubstrate/DynamicLibraries/Alias.dylib").exists());
  }
+}
+#[test]fn lzma_deb_with_symlink_imports_like_lcsign(){
+ // #51: the iGameGod 0.8.9.5 shape — data.tar.lzma plus a symlink to an
+ // in-tree plist. The stock .deb used to fail twice (compression, links).
+ // The .lzma payload rides as base64 (no binary fixtures on the snapshot
+ // push); it holds a tar with two tiny synthetic dylibs, the framework
+ // plist, and the in-tree symlink target.
+ use base64::Engine;
+ let lzma=base64::engine::general_purpose::STANDARD.decode("XQAAgAD//////////wAmGkhHVWXX5EASQsGQ0Jbh/3BJRcKFNthDFBsIi6u8UKETvfv5HI5arkxY0WNoRkNzQiBBZiQ98HNZi2GZhXLyQWHr0uFOdtGUUW48tkVsqye8oBHhiDGYUsQ91X1FggaWlKhJvq8eT3d36ZK/NuIAoacNSbKcnlwHIKGla9KI/KadsqFMdogtlFC9u4UDv2YNnXmF71zzKVY1TpCdzru7B12YwnZrIloewFyrK2ZjmtabLSyjqkYhuynqe6fktBmYoCRhAu0nujc4spyqkw6kBqsbTdK16X8RYNuYfg1PcQSOqL1mYMiDKjFd2wAJuYYN15fn2mO3p0bbGX74VsxJJwyoZFbXvBX6Gfy9/6iPOcWyykEjaOmQMUHj8Zy7wOaHzM0sobI95Yg8sj3HLItuKkUuRSDycAylR5c8NKYW7qG+UD3bQ231cYq2a49IRFvQOcfQ+nIRY7RY5fZAia1fO592M1P+4o4gODxD5BP36MRQDT8CQKZ+jnEvdO6EAms/pW6vwHP1aCnv//6zXCk=").unwrap();
+ let (g,r)=run(&ar_named("data.tar.lzma",&lzma),"deb");let items=r.unwrap();
+ assert!(items.iter().any(|x|x.kind=="framework"));
+ assert!(items.iter().any(|x|x.name=="One.dylib"));
+ let plist=g.0.join("deb-0/Library/MobileSubstrate/DynamicLibraries/iGameGodLoader.plist");
+ assert!(plist.is_file());
+ assert_eq!(fs::read(&plist).unwrap(),b"fake-substrate-plist");
 }
 #[test]fn no_recursive_archives_or_ipa_auto_import(){
  for name in ["nested.zip","Other.ipa","random.txt"]{

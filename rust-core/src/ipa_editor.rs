@@ -492,9 +492,14 @@ fn extract_deb_bounded(input: &Path, dest: &Path, file_limit: u64, total_limit: 
             false,
             64 * 1024,
         )),
+        // #51: legacy LZMA-Alone payloads (iGameGod 0.8.9.5 ships data.tar.lzma).
+        "data.tar.lzma" => Box::new(
+            lzma_rust2::LzmaReader::new_mem_limit(Cursor::new(data), 64 * 1024, None)
+                .map_err(|e| format!("Unsupported Debian compression: {e}"))?,
+        ),
         _ => {
             return Err(format!(
-                "Unsupported Debian compression: {name}. Use data.tar, .gz or .xz."
+                "Unsupported Debian compression: {name}. Use data.tar, .gz, .xz or .lzma."
             ))
         }
     };
@@ -505,6 +510,7 @@ fn extract_deb_bounded(input: &Path, dest: &Path, file_limit: u64, total_limit: 
         let mut count = 0;
         let mut seen = HashSet::new();
         let mut path_spellings = BTreeMap::new();
+        let mut links: Vec<(PathBuf, String)> = Vec::new();
         for entry in archive.entries().map_err(err)? {
             count += 1;
             if count > entry_limit {
@@ -530,8 +536,22 @@ fn extract_deb_bounded(input: &Path, dest: &Path, file_limit: u64, total_limit: 
                 }
             }
             let kind = entry.header().entry_type();
+            // #51: links become real copies of in-tree targets (resolved
+            // below), or are skipped when the target is outside/missing.
+            if kind.is_symlink() || kind.is_hard_link() {
+                let target = entry
+                    .link_name()
+                    .map_err(err)?
+                    .ok_or("Debian link without target")?;
+                let target = target
+                    .to_str()
+                    .ok_or("Non UTF8 Debian link target")?
+                    .to_owned();
+                links.push((rel.clone(), target));
+                continue;
+            }
             if !kind.is_dir() && !kind.is_file() {
-                return Err("Debian links and special files are not supported".into());
+                return Err("Debian special files are not supported".into());
             }
             let size = entry.size();
             total = total.checked_add(size).ok_or("Package too large")?;
@@ -550,12 +570,109 @@ fn extract_deb_bounded(input: &Path, dest: &Path, file_limit: u64, total_limit: 
                 checked_write_limit(&mut entry, &out, size, mode, file_limit)?;
             }
         }
+        resolve_deb_links(dest, &links, file_limit, &mut total, total_limit, &mut seen, &path_spellings)?;
         Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(dest);
     }
     result
+}
+/// Resolve recorded tar links to real copies inside `dest`. A link whose
+/// target lives inside the tree becomes a copy; outside/missing targets
+/// are skipped. Keeps extracted trees link-free. (#51)
+fn resolve_deb_links(dest: &Path, links: &[(PathBuf, String)], file_limit: u64, total: &mut u64, total_limit: u64, seen: &mut HashSet<String>, spellings: &BTreeMap<String, String>) -> Result<()> {
+    for (rel, target) in links {
+        resolve_deb_link(dest, rel, rel, target, links, file_limit, total, total_limit, seen, spellings, 0)?;
+    }
+    Ok(())
+}
+/// `out_rel` is the path that gets the copy; `cur_rel` is the link whose
+/// target is being resolved right now (they differ when following a chain
+/// of links across directories — a chain target is always relative to the
+/// link that names it). (#51)
+fn resolve_deb_link(dest: &Path, out_rel: &Path, cur_rel: &Path, target: &str, links: &[(PathBuf, String)], file_limit: u64, total: &mut u64, total_limit: u64, seen: &mut HashSet<String>, spellings: &BTreeMap<String, String>, depth: usize) -> Result<()> {
+    if depth > 8 {
+        return Ok(());
+    }
+    let rel_key = out_rel.to_string_lossy().to_lowercase();
+    if seen.contains(&rel_key) {
+        return Ok(());
+    }
+    // Must not sit under a real file, and must not shadow a real subtree.
+    if seen.iter().any(|f| rel_key.starts_with(&format!("{f}/")) || f.starts_with(&format!("{rel_key}/")))
+        || spellings.keys().any(|s| s.starts_with(&format!("{rel_key}/")))
+        || spellings.get(&rel_key).map_or(false, |old| *old != out_rel.to_string_lossy())
+    {
+        return Ok(());
+    }
+    // Case-colliding parent spelling (mirrors the entry loop's rule).
+    let mut parent = out_rel.parent();
+    while let Some(p) = parent {
+        if p.as_os_str().is_empty() {
+            break;
+        }
+        let spelling = match p.to_str() {
+            Some(s) => s,
+            None => return Ok(()),
+        };
+        if let Some(old) = spellings.get(&spelling.to_lowercase()) {
+            if old != spelling {
+                return Ok(());
+            }
+        }
+        parent = p.parent();
+    }
+    let out = dest.join(out_rel);
+    if out.exists() {
+        return Ok(());
+    }
+    let resolved = match resolve_inside(dest, cur_rel, target) {
+        Some(p) => p,
+        None => return Ok(()),
+    };
+    let inner_rel = resolved.strip_prefix(dest).map_err(err)?;
+    if let Some((_, inner_target)) = links.iter().find(|(p, _)| p == inner_rel) {
+        return resolve_deb_link(dest, out_rel, inner_rel, inner_target, links, file_limit, total, total_limit, seen, spellings, depth + 1);
+    }
+    let m = match fs::symlink_metadata(&resolved) {
+        Ok(m) => m,
+        Err(_) => return Ok(()),
+    };
+    if m.file_type().is_symlink() {
+        return Ok(());
+    }
+    if m.is_file() {
+        let size = m.len();
+        if size > file_limit {
+            return Err(format!("Limit exceeded: package entry '{}' is {} (limit {})", rel.display(), human_bytes(size), human_bytes(file_limit)));
+        }
+        *total = total.checked_add(size).ok_or("Package too large")?;
+        if *total > total_limit {
+            return Err(format!("Limit exceeded: package total {} is over the {} limit", human_bytes(*total), human_bytes(total_limit)));
+        }
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).map_err(err)?;
+        }
+        fs::copy(&resolved, &out).map_err(err)?;
+        seen.insert(rel_key);
+    } else if m.is_dir() {
+        fs::create_dir_all(&out).map_err(err)?;
+        let mut copy_file = |sp: &Path, dp: &Path, size: u64| -> Result<()> {
+            if size > file_limit {
+                return Err(format!("Limit exceeded: package entry '{}' is {} (limit {})", dp.display(), human_bytes(size), human_bytes(file_limit)));
+            }
+            *total = total.checked_add(size).ok_or("Package too large")?;
+            if *total > total_limit {
+                return Err(format!("Limit exceeded: package total {} is over the {} limit", human_bytes(*total), human_bytes(total_limit)));
+            }
+            fs::copy(sp, dp).map_err(err)?;
+            Ok(())
+        };
+        copy_dir_resolved(&resolved, &out, &mut copy_file, depth)?;
+        seen.insert(rel_key);
+    }
+    Ok(())
 }
 
 fn u32at(d: &[u8], o: usize) -> Result<u32> {
@@ -610,7 +727,8 @@ impl AsRef<[u8]> for MachBytes { fn as_ref(&self)->&[u8] { self } }
 /// reading a hundreds-of-MB executable (TikTok) never spikes RAM. Only the
 /// pages the caller actually touches (header, signature) become resident.
 pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
-    let mut input=File::open(p).map_err(err)?;
+    // #51: name the file — a bare "os error 2" hid which binary was missing.
+    let mut input = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
     let size=input.metadata().map_err(err)?.len();
     if size > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: Mach-O file is {} (limit {})", human_bytes(size), human_bytes(IPA_EXECUTABLE_LIMIT))); }
     if size <= 16 * 1024 * 1024 {
@@ -1038,9 +1156,68 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Lexically resolve a package link target against the link's parent dir.
+/// Returns None when the target is absolute or escapes `dest`. (#51)
+fn resolve_inside(dest: &Path, link: &Path, target: &str) -> Option<PathBuf> {
+    if target.is_empty() || target.contains('\0') {
+        return None;
+    }
+    let target_path = Path::new(target);
+    if target_path.is_absolute() {
+        return None;
+    }
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    let base = link.parent().unwrap_or(Path::new(""));
+    for c in base.components().chain(target_path.components()) {
+        match c {
+            std::path::Component::Normal(s) => parts.push(s.to_os_string()),
+            std::path::Component::ParentDir => {
+                parts.pop()?;
+            }
+            std::path::Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    let mut out = dest.to_path_buf();
+    for p in parts {
+        out.push(p);
+    }
+    Some(out)
+}
+/// Copy a directory tree, skipping nested links (their own records resolve
+/// them) and existing files. `copy_file` copies one file with the caller's
+/// budget accounting. (#51)
+fn copy_dir_resolved(src: &Path, dst: &Path, copy_file: &mut dyn FnMut(&Path, &Path, u64) -> Result<()>, depth: usize) -> Result<()> {
+    if depth > 8 {
+        return Ok(());
+    }
+    for e in fs::read_dir(src).map_err(err)? {
+        let e = e.map_err(err)?;
+        let sp = e.path();
+        let dp = dst.join(e.file_name());
+        let m = fs::symlink_metadata(&sp).map_err(err)?;
+        if m.file_type().is_symlink() {
+            continue;
+        }
+        if m.is_dir() {
+            fs::create_dir_all(&dp).map_err(err)?;
+            copy_dir_resolved(&sp, &dp, copy_file, depth + 1)?;
+        } else if m.is_file() {
+            if dp.exists() {
+                continue;
+            }
+            copy_file(&sp, &dp, m.len())?;
+        }
+    }
+    Ok(())
+}
 fn framework_executable(framework: &Path) -> Result<String> {
     let info = framework.join("Info.plist");
-    let info_len = fs::metadata(&info).map_err(err)?.len();
+    // #51: name the missing file — a bare "os error 2" hid which framework
+    // copy lost its Info.plist.
+    let info_len = fs::metadata(&info)
+        .map_err(|e| format!("Framework Info.plist is missing at {}: {e}", info.display()))?
+        .len();
     if info_len > 4 * 1024 * 1024 {
         return Err(format!("Limit exceeded: framework Info.plist is {} (limit 4 MiB)", human_bytes(info_len)));
     }

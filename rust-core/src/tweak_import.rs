@@ -94,14 +94,14 @@ fn zip_extract(input:&Path,dest:&Path,budget:&mut Budget)->Result<()>{
   central.push((f.central_header_start(),46+f.name_raw().len() as u64+f.extra_data().map_or(0,|x|x.len()) as u64+f.comment().len() as u64));
   let raw=std::str::from_utf8(f.name_raw()).map_err(|_|failure("unsafe_path"))?;
   let p=safe(raw)?;let mode=f.unix_mode().unwrap_or(0o100644);
-  if !matches!(mode&0o170000,0|0o040000|0o100000)||f.is_symlink(){return Err(failure("links"))}
+  // #51: links are recorded and resolved to copies below, not rejected.
+  if !matches!(mode&0o170000,0|0o040000|0o100000|0o120000){return Err(failure("links"))}
   if f.is_dir()&&f.size()!=0{return Err(failure("corrupt"))}
-  paths.add(&p,f.is_dir())?;
+  if !f.is_symlink(){paths.add(&p,f.is_dir())?;}
   total=total.checked_add(f.size()).ok_or_else(||failure("limits"))?;
   if f.size()>INPUT||total>EXPANDED||f.size()>f.compressed_size().saturating_mul(200){return Err(failure("limits"))}
   declarations.insert(raw.to_owned(),(f.size(),f.crc32(),f.is_dir()));
  }
- paths.finish()?;
  central.sort();let mut end=zip.central_directory_start();
  for (start,len) in central{if start!=end{return Err(failure("collision"))}end=end.checked_add(len).ok_or_else(||failure("limits"))?;}
  let mut check=File::open(input).map_err(err)?;check.seek(SeekFrom::Start(end)).map_err(err)?;
@@ -121,14 +121,26 @@ fn zip_extract(input:&Path,dest:&Path,budget:&mut Budget)->Result<()>{
   let size=f.size();scan.entry(size)?;scan.copy(&mut f,&mut io::sink(),size)?;
  }
  if checked.len()!=declarations.len(){return Err(failure("corrupt"))}
+ let mut links:Vec<(PathBuf,String)>=Vec::new();
  for i in 0..zip.len(){
   budget.check()?;
   let mut f=zip.by_index(i).map_err(|_|failure("corrupt"))?;
   let p=safe(std::str::from_utf8(f.name_raw()).map_err(|_|failure("unsafe_path"))?)?;
-  let out=dest.join(p);let size=f.size();budget.entry(size)?;
+  let out=dest.join(&p);let size=f.size();budget.entry(size)?;
+  if f.is_symlink(){
+   // The entry data IS the link target. Non-UTF8 targets are skipped.
+   let mut raw=Vec::new();
+   if f.read_to_end(&mut raw).is_ok()&&(raw.len() as u64)==size{
+    if let Ok(target)=String::from_utf8(raw){links.push((p,target));}
+   }
+   continue;
+  }
   if f.is_dir(){fs::create_dir_all(out).map_err(|_|failure("disk"))?}
   else{let mut file=output_file(&out)?;budget.copy(&mut f,&mut file,size)?;}
- } Ok(())
+ }
+ resolve_links(dest,&links,budget,&mut paths)?;
+ paths.finish()?;
+ Ok(())
 }
 /// Uses the existing audited ar decoder and maintained tar/gzip/xz libraries.
 /// Full tar stream is consumed (including end padding), bounded and cancellable.
@@ -140,27 +152,103 @@ fn deb_extract(input:&Path,dest:&Path,budget:&mut Budget)->Result<()>{
   "data.tar"=>Box::new(Cursor::new(data)),
   "data.tar.gz"=>Box::new(flate2::read::GzDecoder::new(Cursor::new(data))),
   "data.tar.xz"=>Box::new(lzma_rust2::XzReader::new_mem_limit(Cursor::new(data),false,64*1024)),
+  // #51: legacy LZMA-Alone payloads (iGameGod 0.8.9.5 ships data.tar.lzma).
+  "data.tar.lzma"=>Box::new(lzma_rust2::LzmaReader::new_mem_limit(Cursor::new(data),64*1024,None).map_err(|_|failure("corrupt"))?),
   _=>return Err(failure("compression"))
  };
  disk(dest.parent().ok_or_else(||failure("disk"))?,0)?;
  fs::create_dir(dest).map_err(|_|failure("disk"))?;
  let mut archive=tar::Archive::new(reader.take(expanded_limit+1));let mut paths=Paths::default();
+ let mut links:Vec<(PathBuf,String)>=Vec::new();
  for entry in archive.entries().map_err(|_|failure("corrupt"))?{
   budget.check()?;let mut entry=entry.map_err(|_|failure("corrupt"))?;
   let raw=std::str::from_utf8(&entry.path_bytes()).map_err(|_|failure("unsafe_path"))?.to_owned();
   let kind=entry.header().entry_type();
   if (raw=="."||raw=="./")&&kind.is_dir(){continue}
   let clean=raw.strip_prefix("./").unwrap_or(&raw);let rel=safe(clean)?;
+  // #51: links never fail the package. Record them; after the archive is
+  // fully consumed they become real copies of in-tree targets, or are
+  // skipped when the target is outside the tree or missing (LCSign-like).
+  if kind.is_symlink()||kind.is_hard_link(){
+   let target=entry.link_name().map_err(|_|failure("corrupt"))?.ok_or_else(||failure("corrupt"))?;
+   let target=target.to_str().ok_or_else(||failure("unsafe_path"))?.to_owned();
+   links.push((rel,target));continue;
+  }
   if !kind.is_dir()&&!kind.is_file(){return Err(failure("links"))}
   paths.add(&rel,kind.is_dir())?;let size=entry.size();budget.entry(size)?;disk(dest,size)?;
   if kind.is_dir(){if size!=0{return Err(failure("corrupt"))}fs::create_dir_all(dest.join(rel)).map_err(|_|failure("disk"))?}
   else{let mut out=output_file(&dest.join(rel))?;budget.copy(&mut entry,&mut out,size)?;}
  }
- paths.finish()?;
  let mut reader=archive.into_inner();let mut buffer=[0u8;65536];
  // No unbounded trailing compressed bomb after the tar terminator.
  loop{budget.check()?;let n=reader.read(&mut buffer).map_err(|_|failure("corrupt"))?;if n==0{break}}
  if reader.limit()==0{return Err(failure("limits"))}
+ resolve_links(dest,&links,budget,&mut paths)?;
+ paths.finish()?;
+ Ok(())
+}
+/// Links inside a package are never recreated as links: a link whose target
+/// lives inside the extracted tree becomes a real copy of the target (file
+/// or directory); a link pointing outside the tree, at a missing target, or
+/// forming a cycle is skipped. The extracted tree stays link-free, so every
+/// downstream check keeps rejecting links. (#51)
+fn resolve_links(dest:&Path,links:&[(PathBuf,String)],budget:&mut Budget,paths:&mut Paths)->Result<()>{
+ for (rel,target) in links{budget.check()?;resolve_link(dest,rel,rel,target,links,budget,paths,0)?;}
+ Ok(())
+}
+/// `rel` is the path that gets the copy; `cur` is the link whose target is
+/// being resolved right now (they differ when following a chain of links
+/// across directories — a chain target is always relative to the link that
+/// names it). (#51)
+fn resolve_link(dest:&Path,rel:&Path,cur:&Path,target:&str,links:&[(PathBuf,String)],budget:&mut Budget,paths:&mut Paths,depth:usize)->Result<()>{
+ if depth>8{return Ok(());}
+ let rel_key=fold(&rel.to_string_lossy());
+ if paths.seen.contains(&rel_key){return Ok(());}
+ // Must not sit under a real file, and must not shadow a real subtree.
+ if paths.files.iter().any(|f|rel_key.starts_with(&format!("{f}/"))||f.starts_with(&format!("{rel_key}/")))
+  ||paths.spellings.keys().any(|s|s.starts_with(&format!("{rel_key}/")))
+  ||paths.spellings.get(&rel_key).map_or(false,|old|*old!=rel.to_string_lossy()){return Ok(());}
+ // Case-colliding parent spelling (mirrors Paths::add's rule).
+ let mut parent=rel.parent();
+ while let Some(p)=parent{
+  if p.as_os_str().is_empty(){break;}
+  let spelling=match p.to_str(){Some(s)=>s,None=>return Ok(())};
+  if let Some(old)=paths.spellings.get(&fold(spelling)){
+   if *old!=spelling{return Ok(());}
+  }
+  parent=p.parent();
+ }
+ let out=dest.join(rel);
+ if out.exists(){return Ok(());}
+ let resolved=match resolve_inside(dest,cur,target){Some(p)=>p,None=>return Ok(())};
+ // Follow a chain of recorded links.
+ let inner_rel=resolved.strip_prefix(dest).map_err(|_|failure("corrupt"))?;
+ if let Some((_,inner_target))=links.iter().find(|(p,_)|fold(&p.to_string_lossy())==fold(&inner_rel.to_string_lossy())){
+  return resolve_link(dest,rel,inner_rel,inner_target,links,budget,paths,depth+1);
+ }
+ let m=match fs::symlink_metadata(&resolved){Ok(m)=>m,Err(_)=>return Ok(())};
+ if m.file_type().is_symlink(){return Ok(());}
+ if m.is_file(){
+  let size=m.len();budget.entry(size)?;
+  let mut src=File::open(&resolved).map_err(|_|failure("corrupt"))?;
+  let mut w=output_file(&out)?;
+  budget.copy(&mut src,&mut w,size)?;
+  paths.add(rel,false)?;
+ }else if m.is_dir(){
+  fs::create_dir_all(&out).map_err(|_|failure("disk"))?;
+  let mut copy_file=|sp:&Path,dp:&Path,size:u64|->Result<()>{
+   let r=dp.strip_prefix(dest).map_err(|_|failure("corrupt"))?.to_path_buf();
+   if paths.seen.contains(&fold(&r.to_string_lossy())){return Ok(());}
+   budget.entry(size)?;
+   let mut s=File::open(sp).map_err(|_|failure("corrupt"))?;
+   let mut w=output_file(dp)?;
+   budget.copy(&mut s,&mut w,size)?;
+   paths.add(&r,false)?;
+   Ok(())
+  };
+  copy_dir_resolved(&resolved,&out,&mut copy_file,depth)?;
+  paths.add(rel,true)?;
+ }
  Ok(())
 }
 #[derive(Serialize,Deserialize,Clone)]
