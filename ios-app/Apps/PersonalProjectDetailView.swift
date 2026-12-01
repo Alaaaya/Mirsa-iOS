@@ -57,13 +57,13 @@ struct PersonalProjectDetailView: View {
         classicPage
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
-        .sheet(isPresented: $showCertificates, onDismiss: reloadIdentities) { PersonalCertificateManagerView() }
+        .sheet(isPresented: $showCertificates, onDismiss: { Task { await reloadIdentities() } }) { PersonalCertificateManagerView() }
         .sheet(isPresented: $pickingTweak) {
             DocumentPickerView(allowedContentTypes: ["zip", "dylib", "deb", "framework"].compactMap { UTType(filenameExtension: $0) } + [.data]) { url in
                 intake.beginImport(url, library: tweaks) { result in
                     switch result {
                     case .success(let imported):
-                        if !draft.tweakIDs.contains(imported.id) { draft.tweakIDs.append(imported.id) }
+                        if !draft.tweakIDs.contains(imported.id) { draft.tweakIDs.append(imported.id); maybeLoadTargets() }
                     case .failure(let error): message = error.localizedDescription
                     }
                 }
@@ -375,7 +375,7 @@ struct PersonalProjectDetailView: View {
             Button { pickingTweak = true } label: { Label(personalText("Import file", "استيراد ملف"), systemImage: "folder") }
             let rest = tweaks.items.filter { !draft.tweakIDs.contains($0.id) }
             ForEach(rest) { item in
-                Button(item.name) { draft.tweakIDs.append(item.id) }
+                Button(item.name) { draft.tweakIDs.append(item.id); maybeLoadTargets() }
             }
         } label: { label() }
     }
@@ -587,23 +587,29 @@ struct PersonalProjectDetailView: View {
         let input = library.url(app)
         let comps = visibleComponents()
         Task {
-            let loaded: ([(id: String, kind: String, label: String)], InjectionCapabilities)? = await Task.detached(priority: .userInitiated) {
+            // #53: keep the failure reason — the old `catch { return nil }`
+            // swallowed it and the user only saw "Could not read the app targets."
+            let result: Result<([(id: String, kind: String, label: String)], InjectionCapabilities), Error> = await Task.detached(priority: .userInitiated) {
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 do {
                     try IPAEditorService.run("extract", input: input, output: stage)
                     let app = try IPAEditorService.app(in: stage)
                     let list = try IPAEditorService.targets(app: app, scratch: stage)
-                    guard let main = list.first(where: { $0.kind == "main" })?.id else { return nil }
+                    guard let main = list.first(where: { $0.kind == "main" })?.id else {
+                        throw SideloadError.message(personalText("The app has no main executable.", "التطبيق ما فيه ملف تنفيذي رئيسي."))
+                    }
                     // Backend probes each component with its own library; method here is only a placeholder it overrides.
                     let entries = comps.map { InjectionPlanEntry(id: $0.id, library: $0.url.path, target: main, method: .direct) }
                     let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
-                    return (list, caps)
-                } catch { return nil }
+                    return .success((list, caps))
+                } catch { return .failure(error) }
             }.value
             targetsLoading = false
-            if let loaded { targetList = loaded.0; injectionCaps = loaded.1 }
-            else { message = tr("Could not read the app targets.", "ما قدرت أقرأ أهداف التطبيق.", ckb: "نەتوانرا ئامانجەکانی ئەپ بخوێندرێتەوە.", kmr: "Armancên sepanê nehatin xwendin.") }
+            switch result {
+            case .success(let loaded): targetList = loaded.0; injectionCaps = loaded.1
+            case .failure(let error): message = personalText("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)")
+            }
         }
     }
     private var loaderOn: Bool { draft.directInjection == false }
@@ -849,7 +855,7 @@ struct PersonalProjectDetailView: View {
             }
             if identities.count > 1 {
                 Menu {
-                    ForEach(identities) { i in Button(i.name + " · " + i.teamID) { try? PersonalIdentityVault.select(i.id); reloadIdentities() } }
+                    ForEach(identities) { i in Button(i.name + " · " + i.teamID) { try? PersonalIdentityVault.select(i.id); Task { await reloadIdentities() } } }
                 } label: { Label(personalText("Choose certificate", "اختيار الشهادة"), systemImage: "checkmark.seal") }
             }
             if selected == nil {
@@ -864,7 +870,7 @@ struct PersonalProjectDetailView: View {
     }
 
     private func load() async {
-        reloadIdentities()
+        await reloadIdentities()
         icon = library.icon(for: app)
         if let refreshed = await library.ensureIcon(for: app) { icon = refreshed }
         var d = PersonalProjectDraft(name: app.name, bundleID: app.bundleID, version: app.version,
@@ -886,17 +892,54 @@ struct PersonalProjectDetailView: View {
         #endif
         draftDestination = library.draftURL(app)
         draft = d; loaded = true
+        maybeLoadTargets()
         #if DEBUG
         if MirsaUITestHarness.active && ProcessInfo.processInfo.arguments.contains("-MirsaRuntimeEncryptedFixture") {
             message = RuntimeArabicPipeline.encryptedFixtureNotice()
         }
         #endif
     }
-    private func reloadIdentities() {
+    /// Same offMain pattern as the certificate manager: listing identities
+    /// decodes every saved P12, which froze this screen on open. (#53, audit b-10)
+    private func reloadIdentities() async {
         do {
-            identities = try PersonalIdentityVault.savedIdentities()
-            selectedID = try PersonalIdentityVault.selectedID()
+            let (all, id) = try await PersonalIdentityVault.offMain {
+                (try PersonalIdentityVault.savedIdentities(), try PersonalIdentityVault.selectedID())
+            }
+            identities = all
+            selectedID = id
         } catch { message = error.localizedDescription }
+    }
+    /// Auto-load targets when tweaks are configured but no capabilities were
+    /// loaded yet — the manual reload was hidden inside a method menu. (#53, audit b-11)
+    /// Only the first time: loadTargets clears caps while re-inspecting.
+    /// Skipped under the UI test harness (fixtures present a static screen).
+    private func maybeLoadTargets() {
+        #if DEBUG
+        if MirsaUITestHarness.active { return }
+        #endif
+        if !draft.tweakIDs.isEmpty && injectionCaps.mainTarget == nil { loadTargets() }
+    }
+    /// Names the failing tweak, method and target for a plan error. (#53, audit b-12)
+    private func planMessage(component: TweakComponent, error: InjectionMethodStore.PlanError) -> String {
+        let name = "\(component.subtitle) (\(component.title))"
+        switch error {
+        case .unsupported(let m):
+            return personalText("«\(name)»: the \(m.title) method is not supported for this target. Reload targets and pick the method again.",
+                                "«\(name)»: طريقة \(m.title) مو مدعومة لهالهدف. أعد تحميل الأهداف واختار الطريقة مرة تانية.")
+        case .staleTarget(let t):
+            return personalText("«\(name)»: target \(t) is no longer available. Reload targets and pick again.",
+                                "«\(name)»: الهدف \(t) ما عاد موجود. أعد تحميل الأهداف واختار من جديد.")
+        case .missingSelection(let m):
+            return personalText("«\(name)\": the \(m.title) method needs a selection first.",
+                                "«\(name)»: طريقة \(m.title) بدها اختيار أولاً.")
+        case .duplicateProcess(let p):
+            return personalText("«\(name)\": process \(p) is selected twice.",
+                                "«\(name)»: العملية \(p) مختارة مرتين.")
+        case .unknownMethod(let raw):
+            return personalText("«\(name)\": unknown injection method «\(raw)». Pick the method again.",
+                                "«\(name)»: طريقة حقن مو معروفة «\(raw)». اختار الطريقة مرة تانية.")
+        }
     }
     private func cleanOutput() {
         if let output, output != signing.state?.result?.url { MirsaManagedTmp.end(output.deletingLastPathComponent()) }
@@ -964,15 +1007,19 @@ struct PersonalProjectDetailView: View {
             let methods = draft.injectionMethods ?? [:]
             if comps.contains(where: { targets[$0.id] != nil || methods[$0.id] != nil }) {
                 guard injectionCaps.mainTarget != nil else { message = personalText("Load targets first.", "حمّل الأهداف أولاً."); return }
-                do {
-                    options.injections = try comps.map { c in
-                        try InjectionMethodStore.entry(id: c.id, library: c.url.path, tweakTarget: targets[c.id], methods: draft.injectionMethods, legacyDirect: draft.directInjection,
-                                                       processTargets: draft.injectionProcessTargets, sharedTargets: draft.injectionSharedTargets, caps: injectionCaps)
+                // #53: name the failing tweak + method + target instead of one
+                // generic sentence for every PlanError (audit b-12).
+                var entries: [InjectionPlanEntry] = []
+                for c in comps {
+                    do {
+                        entries.append(try InjectionMethodStore.entry(id: c.id, library: c.url.path, tweakTarget: targets[c.id], methods: draft.injectionMethods, legacyDirect: draft.directInjection,
+                                                                       processTargets: draft.injectionProcessTargets, sharedTargets: draft.injectionSharedTargets, caps: injectionCaps))
+                    } catch let plan as InjectionMethodStore.PlanError {
+                        message = planMessage(component: c, error: plan)
+                        return
                     }
-                } catch {
-                    message = tr("An injection choice is missing, unsupported or outdated. Reload targets and pick the method again.", "في اختيار حقن ناقص أو مو مدعوم أو قديم. أعد تحميل الأهداف واختار الطريقة مرة تانية.", ckb: "هەڵبژاردنێکی تێخستن کەمە، پشتگیری ناکرێت یان کۆنە. ئامانجەکان دووبارە بار بکە و ڕێگا هەڵبژێرە.", kmr: "Hilbijartineke derzîkirinê kêm e, nayê piştgirîkirin an kevn e. Armancan ji nû ve bar bike û rêbazê dîsa hilbijêre.")
-                    return
                 }
+                options.injections = entries
                 options.injectionOrder = comps.map(\.id)
             }
         } catch { message = error.localizedDescription; return }

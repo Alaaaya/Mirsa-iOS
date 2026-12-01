@@ -55,7 +55,30 @@ enum InstallErrorText {
         if text.contains("cancelled") || text.contains("canceled") {
             return arabic ? "انلغت العملية. ابدأ التثبيت من جديد إذا لسا بدك تثبّت التطبيق." : "The operation was cancelled. Start it again if you still want to install."
         }
+        if text.contains("no such file") || text.contains("os error 2") {
+            return arabic ? "الملف أو المجلد المؤقت انحذف قبل ما يخلص التوقيع. جرّب من جديد فوراً، وإذا تكرر، أعد تشغيل مرسى قبل التوقيع." : "A temporary file or folder was removed before signing finished. Retry right away; if it repeats, restart Mirsa before signing."
+        }
         return arabic ? "انسخ السجل من هالتنبيه وابعتو مع وصف اللي صار قبل ما تعيد المحاولة." : "Copy the log from this alert and send it with what happened before retrying."
+    }
+
+    /// Keep only the relative tail of absolute paths (last two components),
+    /// so the failing file stays named without leaking sandbox paths.
+    /// e.g. "/private/var/.../mirsa-install-1-2/source.partial" -> "…/mirsa-install-1-2/source.partial". (#53, audit b-6)
+    private static func relativeTails(_ text: String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9:])/(?:[^\s\x22'<>\[\]()]+)"#) else { return text }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        var out = ""
+        var cursor = 0
+        for match in matches {
+            let r = match.range
+            out += ns.substring(with: NSRange(location: cursor, length: r.location - cursor))
+            let parts = ns.substring(with: r).split(separator: "/").filter { !$0.isEmpty }
+            out += "…/" + parts.suffix(2).joined(separator: "/")
+            cursor = r.location + r.length
+        }
+        out += ns.substring(from: cursor)
+        return out
     }
 
     static func sanitize(_ raw: String, arabic: Bool, languageCode: String? = nil) -> String {
@@ -69,8 +92,7 @@ enum InstallErrorText {
         // Rootcause appends a compiler-machine source location after the cause.
         text = text.replacingOccurrences(of: #"(?m)^\s*(?:at\s+)?/[^\n]+\.rs:\d+(?::\d+)?\s*$"#,
                                          with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"(?<![A-Za-z0-9:])/(?:[^\s\x22'<>\[\]()]+)"#,
-                                         with: "[path]", options: .regularExpression)
+        text = relativeTails(text)
         text = text.replacingOccurrences(of: #"\b[A-Za-z]:\\[^\s\x22'<>]+"#,
                                          with: "[path]", options: .regularExpression)
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)

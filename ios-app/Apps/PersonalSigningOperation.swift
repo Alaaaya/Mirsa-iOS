@@ -163,7 +163,7 @@ final class PersonalSigningOperation: ObservableObject {
         guard state?.running == true, state?.stoppedByUser == false else { return }
         state?.stoppedByUser = true
         state?.addLog("System", personalText("Stop requested. Waiting for the next safe checkpoint.", "طُلب الإيقاف. بانتظار نقطة التوقّف الآمنة التالية."), level: "W")
-        control?.cancel()
+        control?.cancelByUser()
     }
 
     func start(projectID: UUID, title: String, input: URL, material: PersonalIdentityVault.Material,
@@ -310,10 +310,14 @@ struct PersonalSigningEvent {
 final class PersonalSigningControl: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
+    private var byUser = false
     func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    /// User pressed Stop: the checkpoint error must say so, not "background time ended". (#53, audit b-16)
+    func cancelByUser() { lock.lock(); cancelled = true; byUser = true; lock.unlock() }
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
     func checkpoint() throws {
-        if isCancelled { throw SideloadError.message("انتهى وقت الخلفية. افتح Mirsa وجرّب التوقيع من جديد.") }
+        lock.lock(); let wasCancelled = cancelled; let user = byUser; lock.unlock()
+        if wasCancelled { throw SideloadError.message(user ? "تم الإيقاف." : "انتهى وقت الخلفية. افتح Mirsa وجرّب التوقيع من جديد.") }
     }
 }
 
