@@ -98,7 +98,10 @@ enum BundleZipWriter {
                 status = outBuf.withUnsafeMutableBytes { dst in
                     // baseAddress is non-nil: outBuf always holds 64 KiB.
                     stream.dst_ptr = dst.bindMemory(to: UInt8.self).baseAddress!
-                    stream.dst_size = outBuf.count
+                    // #42: dst.count, not outBuf.count — reading outBuf
+                    // inside its own withUnsafeMutableBytes is an
+                    // overlapping access (the buffer is borrowed here).
+                    stream.dst_size = dst.count
                     // #41: compression_stream_process takes Int32 flags, so
                     // both ternary branches must be Int32 — the rawValue of
                     // the FINALIZE constant, or 0 for a plain pass.
@@ -133,7 +136,9 @@ enum BundleZipWriter {
             try chunk.withUnsafeBytes { src in
                 // baseAddress is non-nil: chunk is non-empty here.
                 stream.src_ptr = src.bindMemory(to: UInt8.self).baseAddress!
-                stream.src_size = chunk.count
+                // #42: same pattern as dst above — read the size off the
+                // buffer pointer, never off chunk inside its own closure.
+                stream.src_size = src.count
                 try drain(finalize: false)
             }
         }
