@@ -1135,7 +1135,23 @@ fn system_dependency(s: &str) -> bool {
     {
         return false;
     }
-    s.starts_with("/System/Library/") || s.starts_with("/usr/lib/")
+    s.starts_with("/System/Library/") || s.starts_with("/usr/lib/") || swift_runtime_dependency(s)
+}
+/// `@rpath/libswift*.dylib` is the Swift runtime. iOS ships it in /usr/lib/swift
+/// and dyld resolves it through the loading binary's own LC_RPATH order (for
+/// example `/usr/lib/swift` before `@loader_path/Frameworks`). Frameworks may
+/// carry a back-deployment copy for old iOS, e.g. iGameGod.framework ships
+/// libswift_Concurrency.dylib, which itself loads `@rpath/libswiftCore.dylib`.
+/// Following that copy demanded libswiftCore inside the app and aborted the
+/// injection; rewriting the load to the copy would also force the back-deploy
+/// runtime on current iOS. Keep these loads exactly as built. The bundled copy
+/// stays in its framework and is signed with it.
+fn swift_runtime_dependency(s: &str) -> bool {
+    s.strip_prefix("@rpath/libswift")
+        .and_then(|rest| rest.strip_suffix(".dylib"))
+        .is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
 }
 fn relative_loader(from: &Path, to: &Path) -> String {
     let a: Vec<_> = from.parent().unwrap().components().collect();
@@ -2229,6 +2245,15 @@ mod integration_tests {
             "/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"
         ));
         assert!(system_dependency("/usr/lib/libobjc.A.dylib"));
+        // Swift runtime loads are OS-resolved; arbitrary @rpath code is not.
+        assert!(system_dependency("@rpath/libswiftCore.dylib"));
+        assert!(system_dependency("@rpath/libswift_Concurrency.dylib"));
+        assert!(!system_dependency("@rpath/libswift.dylib"));
+        assert!(!system_dependency("@rpath/libswiftCore.dylib/../Evil.dylib"));
+        assert!(!system_dependency("@rpath/libswiftX/Evil.dylib"));
+        assert!(!system_dependency("@rpath/Swift.framework/Swift"));
+        assert!(!system_dependency("@rpath/libsubstrate.dylib"));
+        assert!(!system_dependency("@loader_path/libswiftCore.dylib"));
         fs::remove_dir_all(t).unwrap();
     }
     #[test]

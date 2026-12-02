@@ -299,6 +299,28 @@ pub(super) fn checked_ipa_tree(root: &Path) -> Result<()> {
   assert!(!a.join("Frameworks/MirsaLoader.dylib").exists());
   assert_eq!(dependencies(&a.join("Main")).unwrap(),vec!["@loader_path/Frameworks/T.dylib"]);fs::remove_dir_all(p).unwrap();
  }
+ // Real iGameGod.framework layout: the framework weakly loads
+ // @rpath/libswift_Concurrency.dylib and carries a back-deploy copy of it,
+ // whose own @rpath/libswiftCore.dylib is provided by iOS, never by the app.
+ #[test] fn swift_runtime_backdeploy_inside_framework_injects_unchanged() {
+  let(p,a)=setup("swift-runtime");let fw=p.join("Tool.framework");bundle(&fw,"Tool",6);
+  let m=macho(read_macho(&fw.join("Tool")).unwrap(),true).unwrap();
+  let mut cs:Vec<_>=m.commands.iter().map(|c|c.data.clone()).collect();
+  cs.push(dylib_command(0x80000018,"@rpath/libswift_Concurrency.dylib",None).unwrap());
+  fs::write(fw.join("Tool"),write_commands(m,cs).unwrap()).unwrap();
+  fs::write(fw.join("libswift_Concurrency.dylib"),fixture(6)).unwrap();
+  add_load(&fw.join("libswift_Concurrency.dylib"),"@rpath/libswiftCore.dylib");
+  let concurrency=fs::read(fw.join("libswift_Concurrency.dylib")).unwrap();
+  inject_plan(&a,&[method_item("tool",&fw,"direct",&["Main"])],&[],false,false).unwrap();
+  assert_eq!(dependencies(&a.join("Main")).unwrap(),vec!["@loader_path/Frameworks/Tool.framework/Tool"]);
+  assert_eq!(dependencies(&a.join("Frameworks/Tool.framework/Tool")).unwrap(),vec!["@rpath/libswift_Concurrency.dylib"]);
+  assert_eq!(fs::read(a.join("Frameworks/Tool.framework/libswift_Concurrency.dylib")).unwrap(),concurrency);
+  // Loader packaging walks the same graph and must accept it as well.
+  let(q,b)=setup("swift-runtime-loader");
+  inject_plan(&b,&[method_item("tool",&fw,"load_control",&["Main"])],&[],false,false).unwrap();
+  assert!(b.join("Frameworks/Tool.framework/libswift_Concurrency.dylib").is_file());
+  fs::remove_dir_all(p).unwrap();fs::remove_dir_all(q).unwrap();
+ }
  #[test] fn extension_scoped_loader_uses_own_resources_and_signable_nested_layout() {
   let(p,a)=setup("extension-loader");bundle(&a.join("PlugIns/X.appex"),"X",2);
   let l=p.join("T.dylib");fs::write(&l,fixture(6)).unwrap();let original=fs::read(a.join("Main")).unwrap();
