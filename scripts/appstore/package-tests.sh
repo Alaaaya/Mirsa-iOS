@@ -5,6 +5,21 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/Sources/MirsaStoreKit" "$WORK/Tests/MirsaStoreKitTests"
 cp "$ROOT"/ios-app/AppStore/*.swift "$WORK/Sources/MirsaStoreKit/"
+# Compile the production decryption dependencies in the standalone test module.
+cp "$ROOT/ios-app/Discovery/DiscoveryArchive.swift" "$WORK/Sources/MirsaStoreKit/"
+for source in BundlePathGuard BundleFileModel MachOViewer; do
+    cp "$ROOT/ios-app/Apps/$source.swift" "$WORK/Sources/MirsaStoreKit/"
+done
+# SwiftPM uses a Clang module instead of the application's bridging header.
+mkdir -p "$WORK/Sources/MirsaFairPlayCore/include"
+cp "$ROOT/ios-app/AppStore/FairPlayDecrypt.c" "$WORK/Sources/MirsaFairPlayCore/"
+cp "$ROOT/ios-app/AppStore/FairPlayDecrypt.h" "$WORK/Sources/MirsaFairPlayCore/include/"
+python3 - "$WORK/Sources/MirsaStoreKit/FairPlayDecryptor.swift" <<'IMPORT'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+p.write_text("import MirsaFairPlayCore\n" + p.read_text())
+IMPORT
 cp "$ROOT/tests/StoreClientTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
 cp "$ROOT/tests/StoreRangeLogicTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
 cp "$ROOT/tests/StoreResumableDownloadTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
@@ -54,7 +69,9 @@ let package = Package(name: "MirsaStoreKit", platforms: [.macOS(.v14), .iOS(.v18
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0")
     ],
     targets: [
+        .target(name: "MirsaFairPlayCore"),
         .target(name: "MirsaStoreKit", dependencies: [
+            "MirsaFairPlayCore",
             .product(name: "ApplePackage", package: "ApplePackage"),
             .product(name: "ZIPFoundation", package: "ZIPFoundation"),
             .product(name: "Logging", package: "swift-log")
@@ -75,7 +92,8 @@ cd "$WORK"
 # An unsigned macOS runner must never prompt for a real Keychain or Apple login.
 python3 - <<'WATCHDOG'
 import os, signal, subprocess, sys
-process = subprocess.Popen(["swift", "test", "--parallel"], start_new_session=True)
+command = ["swift", "build", "--build-tests"] if os.environ.get("MIRSA_PACKAGE_BUILD_ONLY") == "1" else ["swift", "test", "--parallel"]
+process = subprocess.Popen(command, start_new_session=True)
 try:
     sys.exit(process.wait(timeout=600))
 except subprocess.TimeoutExpired:

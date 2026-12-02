@@ -1,6 +1,11 @@
 name: Unsigned Mirsa IPA
 on:
   workflow_dispatch:
+    inputs:
+      package_tests_only:
+        description: Compile the standalone backend test package without building an IPA
+        type: boolean
+        default: false
   push:
     branches: [apps-sideloader]
 permissions:
@@ -8,7 +13,24 @@ permissions:
 env:
   MIRSA_VERSION: "2.9.5"
 jobs:
+  package-preflight:
+    if: ${{ inputs.package_tests_only == true }}
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+      - name: Compile standalone backend and tests
+        env:
+          MIRSA_PACKAGE_BUILD_ONLY: "1"
+        run: |
+          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+          bash scripts/appstore/package-tests.sh
   build:
+    if: ${{ inputs.package_tests_only != true }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +121,11 @@ jobs:
             -output AirliftFFI.xcframework
 
       - name: Generate Xcode project
-        run: brew install xcodegen && xcodegen generate
+        run: |
+          brew install xcodegen
+          python3 scripts/prepare-device-build-spec26.py
+          xcodegen generate --spec project.device.generated.yml
+          rm project.device.generated.yml
 
       - name: Install committed dependency lock
         run: |

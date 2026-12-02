@@ -20,7 +20,10 @@ out=work/'Sources/MirsaStoreKit'
 (out/'MirsaSourceFeed.swift').write_text((root/'ios-app/Apps/MirsaSourceFeed.swift').read_text())
 # SourceCatalogTests also exercises the real global search model, not its SwiftUI screen.
 discovery=(root/'ios-app/Discovery/DiscoveryView.swift').read_text()
-discovery=discovery[discovery.index('@MainActor\nfinal class DiscoveryStore:'):discovery.index('\nstruct DiscoveryView: View {')]
+# Keep the production search extension too; it lives after the SwiftUI views.
+search_extension=discovery[discovery.index('\nextension SourcesStore {'):]
+assert 'func appMatches(query: String)' in search_extension
+discovery=discovery[discovery.index('@MainActor\nfinal class DiscoveryStore:'):discovery.index('\nstruct DiscoveryView: View {')]+search_extension
 (out/'DiscoveryStoreHarness.swift').write_text(headers+discovery)
 
 (out/'SourceTestLocalization.swift').write_text('func tr(_ en: String, _ ar: String) -> String { en }\nenum MirsaTr { static func f(_ key: String, _ n: Int) -> String { "HTTP \\(n)" } }\n')
