@@ -26,7 +26,7 @@ def open_navigator(url):
         raise BoundaryError("a-Shell could not open its local navigator")
 
 
-def wizard(language="ar", directory=None):
+def wizard(language="ar", directory=None, auto_open=False):
     ar = language == "ar"
     store = StateStore(directory)
     with store.locked():
@@ -40,19 +40,28 @@ def wizard(language="ar", directory=None):
         worker.start()
         url = "http://127.0.0.1:" + str(server.server_port) + "/#token=" + session.token
         print("Mirsa " + __version__)
-        print("Next time, just type mirsa")
         print("نسخة تحضير فقط، مو مثبّت جاهز." if ar else "Preparation build only, NOT a working installer.")
-        for text in (["فعّل وضع المطور", "وصّل LocalDevVPN على Wi-Fi", "اسمح بالشبكة المحلية", "خلّي a-Shell مفتوح"] if ar else
-                     ["Enable Developer Mode", "Connect LocalDevVPN on Wi-Fi", "Allow Local Network", "Keep a-Shell open"]):
-            print(text)
-        print("Picture in Picture مو متوفر." if ar else "Picture in Picture is unavailable.")
-        print("اضغط Return لفتح الصفحة. quit للإغلاق، log للتشخيص." if ar else
-              "Press Return to open the navigator. quit closes; log shows safe diagnostics.")
+        # Setup steps (Developer Mode, LocalDevVPN, Local Network, keep
+        # a-Shell open) live in the wizard page checklist, not the terminal.
+        if auto_open:
+            try:
+                open_navigator(url)
+            except BoundaryError:
+                print("ما قدرت افتح المتصفح الداخلي. شغّل mirsa من a-Shell." if ar else
+                      "Cannot open the internal navigator. Run mirsa inside a-Shell.")
+            print("الصفحة انفتحت. اضغط Ctrl+C للإغلاق." if ar else "Page opened. Press Ctrl+C to close.")
+        else:
+            print("اضغط Return لفتح الصفحة. quit للإغلاق، log للتشخيص." if ar else
+                  "Press Return to open the navigator. quit closes; log shows safe diagnostics.")
         try:
             while True:
                 try:
                     text = input().strip()
                 except EOFError:
+                    if auto_open:
+                        # stdin is the curl pipe (EOF after the script): keep
+                        # serving until Ctrl+C instead of exiting at once.
+                        threading.Event().wait()
                     break
                 if text == "quit":
                     break
@@ -141,6 +150,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="mirsa", description="Original a-Shell preparation build, not a complete installer")
     parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device"), default="wizard")
     parser.add_argument("--lang", choices=("ar", "en"), default="ar")
+    parser.add_argument("--auto-open", action="store_true", help="Open the wizard page immediately, without waiting for Return")
     parser.add_argument("--state-dir", help=argparse.SUPPRESS)
     parser.add_argument("--host", default="127.0.0.1", help="Device IP on the LocalDevVPN")
     parser.add_argument("--pairing-port", type=int, default=0, help="Device pairing port (from mDNS _remotepairing._tcp)")
@@ -170,7 +180,7 @@ def main(argv=None):
             print(DISCLOSURE[args.lang])
             print(json.dumps(servers(), ensure_ascii=False, indent=2))
         else:
-            wizard(args.lang, args.state_dir)
+            wizard(args.lang, args.state_dir, auto_open=args.auto_open)
         return 0
     except BoundaryError:
         # Never print arbitrary exception text because third-party exceptions may
