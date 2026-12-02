@@ -144,15 +144,19 @@ struct MirsaTabBarSettingsView: View {
             } header: {
                 Text(tr("Launch page", "صفحة الإطلاق"))
             }
-            // Patch #77 (build fix): header/footer as explicit labeled
-            // closures — the `Section(title) { } footer: { }` form failed to
-            // resolve (CI 46802755213).
-            Section(header: { Text(tr("Tabs", "التبويبات")) },
-                    footer: { Text(tr("The first tab always stays visible.", "التبويب الأول بيضل ظاهر دايمًا.")) }) {
+            // Patch #82 (audit hardening): same trailing-closure form as
+            // the Launch page section — `Section(header:footer:) { }`
+            // compiled, but the header-as-regular-argument pattern already
+            // failed twice (CI 46838673240, 46887196708). Use the safe form.
+            Section {
                 ForEach(orderedTabs) { item in
                     tabRow(item)
                 }
                 .onMove(perform: moveTabs)
+            } header: {
+                Text(tr("Tabs", "التبويبات"))
+            } footer: {
+                Text(tr("The first tab always stays visible.", "التبويب الأول بيضل ظاهر دايمًا."))
             }
         }
         .environment(\.editMode, .constant(.active))
