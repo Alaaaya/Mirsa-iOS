@@ -316,7 +316,9 @@ struct MirsaHomeItemsGrid<Tile: View, Icon: View>: View {
     let items: [MirsaHomeItem]
     let editing: Bool
     let jiggle: Bool
-    let columns: Int = 3
+    // Patch #83: no default here — the explicit init assigns `columns`
+    // (a `let` with a default cannot also be assigned in init).
+    let columns: Int
     let onOpenFolder: (String) -> Void
     /// Called after an app was dropped into the grid (main home unpins docked apps here).
     var onPlaced: (String) -> Void = { _ in }
@@ -462,7 +464,9 @@ struct MirsaFolderOverlay<Tile: View>: View {
     /// Optional caller sort order (app UUID strings, best first). When given,
     /// members show in that order; otherwise the stored manual order stands
     /// (main home). The projects grid passes its sorted order here.
-    let order: [String]? = nil
+    /// Patch #83: no default here — the explicit init assigns `order`
+    /// (a `let` with a default cannot also be assigned in init).
+    let order: [String]?
     let onClose: () -> Void
     @ViewBuilder let tile: (String) -> Tile
 

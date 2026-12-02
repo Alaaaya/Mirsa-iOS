@@ -135,8 +135,10 @@ struct CertificateInstallSheet: View {
     /// Fast-path leftovers (#48): when the direct install with the default
     /// certificate fails, the chooser opens with the error (and the kept
     /// signed IPA, when there is one) instead of swallowing it.
-    let initialMessage: String? = nil
-    let initialRetainedURL: URL? = nil
+    /// Patch #83: no defaults here — the explicit init assigns both
+    /// (a `let` with a default cannot also be assigned in init).
+    let initialMessage: String?
+    let initialRetainedURL: URL?
     @Environment(\.dismiss) private var dismiss
     @State private var identities: [PersonalIdentityVault.SavedIdentity] = []
     @State private var loaded = false
