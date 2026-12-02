@@ -3,8 +3,60 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+# Patch #80: the two launch-host fixture IPAs are referenced by project.yml
+# (MirsaTests resources) but were never committed to git. Generate them
+# here — this script runs before xcodegen in unsigned-ipa.yml — so the
+# Xcode project generation finds them. Skipped when the iOS SDK is
+# unavailable (workflows that only run the backend tests do not need them).
+if [ ! -f "$ROOT/tests/fixtures/generic-injection25/GenericLaunch25Fixture.ipa" ] || [ ! -f "$ROOT/tests/fixtures/exact-hooks25/ExactLaunch25Fixture.ipa" ]; then
+  if xcrun --sdk iphoneos clang --version >/dev/null 2>&1; then
+    cd "$ROOT"
+    mkdir -p build/GenericLaunch/Payload/GenericLaunch25.app
+    xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -fobjc-arc tests/fixtures/generic-injection25/LaunchHost.m -framework UIKit -framework Foundation -Wl,-headerpad,4096 -o build/GenericLaunch/Payload/GenericLaunch25.app/GenericLaunch25
+    python3 - <<'PY'
+import pathlib,plistlib
+app=pathlib.Path('build/GenericLaunch/Payload/GenericLaunch25.app')
+(app/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='com.mirsa.ci.genericlaunch25',CFBundleExecutable='GenericLaunch25',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0')))
+PY
+    codesign --force --sign - build/GenericLaunch/Payload/GenericLaunch25.app
+    (cd build/GenericLaunch && zip -q -r ../../tests/fixtures/generic-injection25/GenericLaunch25Fixture.ipa Payload)
+    mkdir -p build/ExactLaunch/Payload/ExactLaunch25.app
+    xcrun --sdk iphoneos clang -target arm64-apple-ios18.0 -fobjc-arc tests/fixtures/exact-hooks25/ExactLaunch25.m -framework UIKit -framework Foundation -Wl,-headerpad,4096 -o build/ExactLaunch/Payload/ExactLaunch25.app/ExactLaunch25
+    python3 - <<'PY25'
+import pathlib,plistlib,hashlib
+for name,digest in [('Alaa','04afc06b8a95d5ef1761bfa221bd1386f8762452970226d3c1ff64a4642d6565'),('MirsaHookTest','58e1161b49abb5ff332d6d9a368ab2d04c83a67d904b4cd5e92360b807b88997')]:
+    assert hashlib.sha256(pathlib.Path('tests/fixtures/exact-hooks25/'+name+'.dylib').read_bytes()).hexdigest()==digest
+app=pathlib.Path('build/ExactLaunch/Payload/ExactLaunch25.app')
+info=dict(CFBundleIdentifier='com.mirsa.ci.exactlaunch25',CFBundleExecutable='ExactLaunch25',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',CFBundleSupportedPlatforms=['iPhoneOS'],LSRequiresIPhoneOS=True,UILaunchScreen={},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Exact25','UISceneDelegateClassName':'ExactScene25'}]}})
+(app/'Info.plist').write_bytes(plistlib.dumps(info))
+PY25
+    codesign --force --sign - build/ExactLaunch/Payload/ExactLaunch25.app
+    (cd build/ExactLaunch && zip -q -r ../../tests/fixtures/exact-hooks25/ExactLaunch25Fixture.ipa Payload)
+  else
+    echo "Patch #80: iOS SDK unavailable, skipping fixture generation (backend tests do not need them)." >&2
+  fi
+fi
 mkdir -p "$WORK/Sources/MirsaStoreKit" "$WORK/Tests/MirsaStoreKitTests"
 cp "$ROOT"/ios-app/AppStore/*.swift "$WORK/Sources/MirsaStoreKit/"
+# Patch #80: FairPlayDecryptor.swift needs symbols that live outside
+# ios-app/AppStore — copy the four Swift files that define them.
+cp "$ROOT/ios-app/Discovery/DiscoveryArchive.swift" "$WORK/Sources/MirsaStoreKit/"
+cp "$ROOT/ios-app/Apps/BundlePathGuard.swift" "$WORK/Sources/MirsaStoreKit/"
+cp "$ROOT/ios-app/Apps/MachOViewer.swift" "$WORK/Sources/MirsaStoreKit/"
+cp "$ROOT/ios-app/Apps/BundleFileModel.swift" "$WORK/Sources/MirsaStoreKit/"
+# Patch #80: mirsa_fp_decrypt_macho is C — a C file cannot be copied into a
+# Swift target. Ship it as its own C target (CFairPlayDecrypt) with a public
+# header, and import it from FairPlayDecryptor.swift below.
+mkdir -p "$WORK/Sources/CFairPlayDecrypt/include"
+cp "$ROOT/ios-app/AppStore/FairPlayDecrypt.c" "$WORK/Sources/CFairPlayDecrypt/"
+cp "$ROOT/ios-app/AppStore/FairPlayDecrypt.h" "$WORK/Sources/CFairPlayDecrypt/include/"
+python3 - "$WORK/Sources/MirsaStoreKit/FairPlayDecryptor.swift" <<'IMPORT'
+import sys
+from pathlib import Path
+p=Path(sys.argv[1]); s=p.read_text()
+assert 'mirsa_fp_decrypt_macho' in s and 'import CFairPlayDecrypt' not in s
+p.write_text(s.replace('import Security\n', 'import Security\nimport CFairPlayDecrypt\n', 1))
+IMPORT
 cp "$ROOT/tests/StoreClientTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
 cp "$ROOT/tests/StoreRangeLogicTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
 cp "$ROOT/tests/StoreResumableDownloadTests.swift" "$WORK/Tests/MirsaStoreKitTests/"
@@ -54,7 +106,9 @@ let package = Package(name: "MirsaStoreKit", platforms: [.macOS(.v14), .iOS(.v18
         .package(url: "https://github.com/apple/swift-log.git", from: "1.5.0")
     ],
     targets: [
+        .target(name: "CFairPlayDecrypt", publicHeadersPath: "include"),
         .target(name: "MirsaStoreKit", dependencies: [
+            "CFairPlayDecrypt",
             .product(name: "ApplePackage", package: "ApplePackage"),
             .product(name: "ZIPFoundation", package: "ZIPFoundation"),
             .product(name: "Logging", package: "swift-log")

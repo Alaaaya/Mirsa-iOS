@@ -19,9 +19,13 @@ out=work/'Sources/MirsaStoreKit'
 (out/'SourcesCatalogHarness.swift').write_text(headers+body+'\n'+screen+'\n'+policy)
 (out/'MirsaSourceFeed.swift').write_text((root/'ios-app/Apps/MirsaSourceFeed.swift').read_text())
 # SourceCatalogTests also exercises the real global search model, not its SwiftUI screen.
-discovery=(root/'ios-app/Discovery/DiscoveryView.swift').read_text()
-discovery=discovery[discovery.index('@MainActor\nfinal class DiscoveryStore:'):discovery.index('\nstruct DiscoveryView: View {')]
-(out/'DiscoveryStoreHarness.swift').write_text(headers+discovery)
+discovery_text=(root/'ios-app/Discovery/DiscoveryView.swift').read_text()
+discovery=discovery_text[discovery_text.index('@MainActor\nfinal class DiscoveryStore:'):discovery_text.index('\nstruct DiscoveryView: View {')]
+# Patch #80: SourcesStore.appMatches lives in an extension AFTER struct
+# DiscoveryView, so the class-only slice drops it — but DiscoveryStore
+# calls it (DiscoveryView.swift:31). Append the extension to the harness.
+app_matches=discovery_text[discovery_text.index('extension SourcesStore {'):]
+(out/'DiscoveryStoreHarness.swift').write_text(headers+discovery+'\n'+app_matches)
 
 (out/'SourceTestLocalization.swift').write_text('func tr(_ en: String, _ ar: String) -> String { en }\nenum MirsaTr { static func f(_ key: String, _ n: Int) -> String { "HTTP \\(n)" } }\n')
 tests=work/'Tests/MirsaStoreKitTests'
