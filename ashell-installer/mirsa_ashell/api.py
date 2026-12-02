@@ -3,12 +3,13 @@ import hmac
 import json
 import mimetypes
 import pkgutil
+import re
 import secrets
 import sys
 import threading
 import time
 from collections import deque
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, unquote
 from . import __version__
@@ -17,6 +18,47 @@ from .net import FEED_URL, public_json
 from .source import select, download
 from .archive import inspect_ipa
 from .runtime import BLOCKERS
+
+# The wizard session (token + port) survives the process being killed by
+# iOS in the background: it is written to disk, and a later `mirsa` run
+# restores the SAME token and port, so the page (which kept the token in
+# storage) reconnects to the same address. The token is loopback-only and
+# expires 24h after creation; re-running mirsa after that starts fresh.
+SESSION_TTL_SECONDS = 86400
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{40,80}$")
+
+
+def _session_file():
+    return Path.home() / ".mirsa-installer" / "session.json"
+
+
+def _load_persisted_session():
+    """Return (token, port, created) from disk, or None if absent/expired."""
+    try:
+        value = json.loads(_session_file().read_text())
+        if not isinstance(value, dict):
+            return None
+        token = value.get("token", "")
+        created = value.get("created", 0)
+        port = value.get("port", 0)
+        if not _TOKEN_RE.match(token):
+            return None
+        if not isinstance(created, (int, float)) or time.time() - created > SESSION_TTL_SECONDS:
+            return None
+        if not isinstance(port, int) or not 0 <= port <= 65535:
+            port = 0
+        return token, port, created
+    except Exception:
+        return None
+
+
+def _save_persisted_session(token, port, created):
+    try:
+        path = _session_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"token": token, "port": port, "created": created}))
+    except Exception:
+        pass
 
 CAPABILITIES = {"apps": [{"id": "mirsa", "name": "Mirsa", "available": True}],
     "channels": {"stable": True, "nightly": False},
@@ -120,14 +162,34 @@ def resolve_web_dir(web_directory=None):
 
 class Session:
     def __init__(self, private_directory, web_directory=None):
-        self.token = secrets.token_urlsafe(32)
+        restored = _load_persisted_session()
+        if restored is not None:
+            self.token, self.port, self.created = restored
+            self.restored = True
+        else:
+            self.token = secrets.token_urlsafe(32)
+            self.port = 0
+            self.created = time.time()
+            self.restored = False
+            _save_persisted_session(self.token, 0, self.created)
         self.started = time.monotonic()
         self.directory = Path(private_directory)
         self.web = resolve_web_dir(web_directory)
         self.events = deque(maxlen=100)
         self.downloaded = None
         self.download_info = None
+        # Download runs in a background thread (see do_POST): the page
+        # polls /api/state for the status, so a long download survives
+        # the page being suspended and resumed.
+        self.download_status = "idle"
+        self.download_error = None
+        self._download_thread = None
         self.record("session_started")
+
+    def save(self, port=None):
+        if port is not None:
+            self.port = port
+        _save_persisted_session(self.token, self.port, self.created)
 
     def record(self, code):
         if code not in {"session_started", "download_verified", "download_refused", "stage_unavailable"}:
@@ -142,7 +204,33 @@ class Session:
                 "lang": "ar", "stage": "blocked",
                 "message": MESSAGE, "message_ar": MESSAGE_AR,
                 "capabilities": CAPABILITIES, "steps": steps, "blockers": BLOCKERS,
-                "device_verified": False, "download": self.download_info}
+                "device_verified": False, "download": self.download_info,
+                "download_status": self.download_status,
+                "download_error": self.download_error}
+
+    def _run_download(self):
+        """Background download worker: select, fetch, verify. Runs off the
+        HTTP thread so /api/state stays responsive while it works."""
+        try:
+            release = select(public_json(FEED_URL))
+            path = download(release, self.directory)
+            try:
+                inspect_ipa(path, release.bundle, download_only=True)
+            except BaseException:
+                path.unlink(missing_ok=True)
+                raise
+            if self.downloaded:
+                self.downloaded.unlink(missing_ok=True)
+            self.downloaded = path
+            self.download_info = {"bundle": release.bundle, "version": release.version,
+                                  "sha256": release.sha256}
+            self.download_status = "done"
+            self.download_error = None
+            self.record("download_verified")
+        except Exception as exc:
+            self.download_status = "failed"
+            self.download_error = type(exc).__name__
+            self.record("download_refused")
 
 
 def make_server(session, port=0):
@@ -208,7 +296,7 @@ def make_server(session, port=0):
             if self.headers.get("Origin") not in origin_ok:
                 self._refuse(403, "origin_rejected", "origin_rejected")
                 return False
-            if time.monotonic() - session.started > 1800:
+            if time.time() - session.created > SESSION_TTL_SECONDS:
                 self._refuse(401, "session_expired", "session_expired")
                 return False
             if self.path.startswith("/api/"):
@@ -301,25 +389,32 @@ def make_server(session, port=0):
                 body = json.loads(self.rfile.read(length))
                 if body != {"app": "mirsa", "channel": "stable"}:
                     raise BoundaryError("Only stable Mirsa is supported")
-                release = select(public_json(FEED_URL))
-                path = download(release, session.directory)
-                try:
-                    inspect_ipa(path, release.bundle, download_only=True)
-                except BaseException:
-                    path.unlink(missing_ok=True)
-                    raise
-                if session.downloaded:
-                    session.downloaded.unlink(missing_ok=True)
-                session.downloaded = path
-                session.download_info = {"bundle": release.bundle, "version": release.version, "sha256": release.sha256}
-                session.record("download_verified")
-                self.respond(200, {"ok": True, "verified_download": True, **session.download_info})
+                # Async: the download runs in a background thread and the
+                # page polls /api/state for download_status, so the HTTP
+                # server stays responsive and a suspended page resumes the
+                # download state instead of losing it.
+                if session.download_status == "downloading":
+                    self.respond(202, {"ok": True, "download_status": "downloading"})
+                    return
+                session.download_status = "downloading"
+                session.download_error = None
+                thread = threading.Thread(target=session._run_download, daemon=True)
+                session._download_thread = thread
+                thread.start()
+                self.respond(202, {"ok": True, "download_status": "downloading"})
             except (ValueError, TypeError, KeyError, BoundaryError):
+                session.download_status = "failed"
                 session.record("download_refused")
                 self.error(400, "download_refused", "Catalog, digest, identity or archive rejected", "المصدر أو بصمة الملف أو هوية التطبيق مو مطابقة")
             except Exception:
+                session.download_status = "failed"
                 session.record("download_refused")
                 self.error(502, "download_failed", "Public download failed", "فشل تنزيل الملف العام")
 
-    server = HTTPServer(("127.0.0.1", port), Handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError:
+        # Preferred port (restored session) is taken by a still-running
+        # wizard: fall back to a fresh port and let the caller persist it.
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     return server

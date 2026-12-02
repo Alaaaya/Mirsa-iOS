@@ -67,9 +67,13 @@ def wizard(language="ar", directory=None, auto_open=False):
             read_web_asset("index.html", searched)
             print("صفحة الواجهة مو موجودة. دوّرت هون: %s. أعد تثبيت الحزمة." % "; ".join(searched) if ar else
                   "Wizard page missing. Searched: %s. Reinstall the package." % "; ".join(searched))
-        server = make_server(session)
+        server = make_server(session, port=session.port)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
+        # Persist the actual bound port with the token, so a later `mirsa`
+        # run reopens the SAME session on the SAME port and the page (which
+        # kept the token in storage) reconnects to it.
+        session.save(port=server.server_port)
         url = "http://127.0.0.1:" + str(server.server_port) + "/?token=" + session.token
         # Fresh port, verified ours: ask the server for its own state (with
         # this session's token) and confirm it answers (a stale server on
@@ -84,6 +88,12 @@ def wizard(language="ar", directory=None, auto_open=False):
         except Exception:
             _ok = False
         print("Mirsa " + __version__ + build_label + " — port " + str(server.server_port) + (" — verified" if _ok else " — NOT VERIFIED"))
+        if session.restored:
+            # iOS may have suspended/killed the previous wizard in the
+            # background; the session (same token, same port) is restored
+            # so the page reconnects instead of showing "session ended".
+            print("رجّعت الجلسة السابقة (نفس التوكن ونفس البورت). الصفحة بتعيد الاتصال لحالها." if ar else
+                  "Restored the previous session (same token, same port). The page reconnects by itself.")
         print("نسخة تحضير فقط، مو مثبّت جاهز." if ar else "Preparation build only, NOT a working installer.")
         # Setup steps (Developer Mode, LocalDevVPN, Local Network, keep
         # a-Shell open) live in the wizard page checklist, not the terminal.
