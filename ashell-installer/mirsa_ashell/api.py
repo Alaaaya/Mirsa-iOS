@@ -186,21 +186,26 @@ def make_server(session, port=0):
 
         def _refuse(self, status, code, reason):
             # Every refused request, printed to the terminal with the reason,
-            # Host and path, so a refusal on the device is diagnosable at a
-            # glance. Never prints auth headers, tokens or bodies.
+            # Host, Origin and path, so a refusal on the device is
+            # diagnosable at a glance. Never prints auth headers, tokens
+            # or bodies.
             host = self.headers.get("Host", "")
-            print("[refused] %s host=%s path=%s" % (reason, host, self.path))
+            origin = self.headers.get("Origin", "")
+            print("[refused] %s host=%s origin=%s path=%s" % (reason, host, origin, self.path))
             self.error(status, code)
 
         def authorize(self, post=False):
             # Full protection, /api/ only. Static assets use the loopback
             # check alone (see do_GET).
             hosts = self._loopback_hosts()
-            origin_ok = ("http://" + h for h in hosts)
+            # WKWebView (a-Shell navigator) sends Origin: null, or no Origin
+            # at all. Accept empty/null/loopback and rely on the Bearer
+            # token + loopback Host for protection.
+            origin_ok = tuple(["http://" + h for h in hosts] + [None, "", "null"])
             if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") not in hosts:
                 self._refuse(403, "host_rejected", "host_rejected")
                 return False
-            if self.headers.get("Origin") not in (None, *origin_ok) or (post and self.headers.get("Origin") not in origin_ok):
+            if self.headers.get("Origin") not in origin_ok:
                 self._refuse(403, "origin_rejected", "origin_rejected")
                 return False
             if time.monotonic() - session.started > 1800:

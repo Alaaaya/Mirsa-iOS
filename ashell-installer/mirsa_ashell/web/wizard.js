@@ -1,5 +1,5 @@
 "use strict";
-const T={ar:{title:"ميرسا من جهازك",prep:"نسخة تحضير، مو مثبّت جاهز",version:"الإصدار",
+const T={ar:{title:"مرسى من جهازك",prep:"نسخة تحضير، مو مثبّت جاهز",version:"الإصدار",
  subtitle:"الربط وتسجيل الدخول والتوقيع والتثبيت مو منفّذين بهالنسخة. ما رح نطلب كلمة سر أو رمز اقتران قبل ما يصير المسار جاهز.",
  blocked:"المثبّت المحلي مو متصل أو الجلسة انتهت. سكّر الصفحة وافتحها من أمر mirsa داخل a-Shell.",
  steps:["الاقتران","الجهاز","حساب Apple","التنزيل","التوقيع","التثبيت"],
@@ -46,7 +46,7 @@ function render(){
  const caps=state.capabilities.steps||{};
  const list=el("div",{class:"steps","aria-label":t("prep")},names.map((k,n)=>
   el("p",{},T[lang].steps[n]+" · "+(caps[k]?t("ready"):t("unavail")))));
- view.append(el("div",{class:"card"},el("small",{},t("version")+" "+state.version+buildLine(state)),
+ view.append(el("div",{class:"card"},el("small",{},t("version")+" ",el("span",{dir:"ltr"},state.version+buildLine(state))),
   el("h1",{},t("title")),el("p",{class:"msg er",role:"status"},t("prep")),el("p",{},t("subtitle")),list,
   el("button",{class:"btn",disabled:busy||!caps.download,on:{onclick:download}},busy?t("downloading"):t("download")),
   el("small",{},t("stable")),note?el("p",{class:"msg "+(note.ok?"ok":"er"),role:"status"},note.text):null));
