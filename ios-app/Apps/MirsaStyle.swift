@@ -290,11 +290,6 @@ struct LiquidTabBar: View {
         }
     }
 
-    private func glass<S: InsettableShape>(_ shape: S) -> some View {
-        Color.clear.modifier(MirsaDockGlass(shape: shape, light: light))
-            .allowsHitTesting(false)
-    }
-
     private func tabButton(_ item: LiquidTabItem) -> some View {
         let selected = selection == item.tab
         return Button {
@@ -331,8 +326,15 @@ struct LiquidTabBar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if selected {
+                    // ONE selection surface that travels between tabs:
+                    // matchedGeometryEffect interpolates its frame from the old
+                    // tab to the new one (the expand/slide), on every iOS.
                     if #available(iOS 26.0, *) {
+                        // Geometry first, then glass: the native glass is drawn in
+                        // the interpolated frame, and glassEffectID lets the shared
+                        // GlassEffectContainer morph it instead of cross-fading.
                         Color.clear
+                            .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
                             .glassEffect(.regular.interactive(), in: Capsule())
                             .glassEffectID("dock-selection", in: selectionGlass)
                     } else if item.tab == .mirsaAI && !embedded {
@@ -343,6 +345,7 @@ struct LiquidTabBar: View {
                         Capsule()
                             .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
                             .overlay(Capsule().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                            .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
                     }
                 }
             }
@@ -391,7 +394,8 @@ struct LiquidTabBar: View {
             }
             .padding(5)
             .frame(height: MirsaTabBarMetrics.height)
-            .background { glass(Capsule()) }
+            // Glass on the control itself (same as the dock), not an inert layer behind it.
+            .modifier(MirsaDockGlass(shape: Capsule(), light: light))
             // Give the pill its own container so its identifier cannot replace child IDs.
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mirsa-main-tab-pill")
@@ -402,7 +406,7 @@ struct LiquidTabBar: View {
                     .frame(width: MirsaTabBarMetrics.height, height: MirsaTabBarMetrics.height)
                     // No clipShape here: the glass and the selection fill are already
                     // circles, and clipping cut off the unread badge at the top edge.
-                    .background { glass(Circle()) }
+                    .modifier(MirsaDockGlass(shape: Circle(), light: light))
                     .contentShape(Circle())
             }
         }

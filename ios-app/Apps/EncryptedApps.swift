@@ -536,7 +536,13 @@ final class EncryptedAppsStore: ObservableObject {
                 try SideloadService.installStoreIPA(ipaPath: path) { f, _ in
                     Task { @MainActor in
                         guard self.installAttemptID == attemptID else { return }
-                        self.progress = f
+                        // Same rule as decryptProgress: publish real movement (0.5%+)
+                        // or completion only. Every publish re-renders each store screen
+                        // observing this model.
+                        let clamped = min(max(f, 0), 1)
+                        if clamped >= 1 || abs(clamped - self.progress) >= 0.005 {
+                            self.progress = clamped
+                        }
                     }
                 }
             }.value

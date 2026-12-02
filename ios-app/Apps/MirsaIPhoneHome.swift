@@ -314,17 +314,38 @@ struct MirsaIPhoneHome<Menu: View>: View {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("mirsa-home-wallpaper.jpg")
     }
     private func loadWallpaper() {
-        wallpaper = wallpaperStamp > 0 ? UIImage(contentsOfFile: Self.wallpaperURL.path) : nil
+        // File read + JPEG decode off the main actor; a lazily decoded
+        // UIImage(contentsOfFile:) was decoded on the main thread at first draw,
+        // on every appearance of this screen. The decoded image is kept per stamp.
+        let stamp = wallpaperStamp
+        guard stamp > 0 else { wallpaper = nil; return }
+        if let hit = MirsaHomeWallpaperCache.image(stamp: stamp) { wallpaper = hit; return }
+        let url = Self.wallpaperURL
+        Task {
+            let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                UIImage(contentsOfFile: url.path).map { $0.preparingForDisplay() ?? $0 }
+            }.value
+            guard stamp == wallpaperStamp else { return }
+            if let decoded { MirsaHomeWallpaperCache.store(decoded, stamp: stamp) }
+            wallpaper = decoded
+        }
     }
     private func saveWallpaper(_ item: PhotosPickerItem) async {
-        guard let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
-        let maxSide: CGFloat = 2400
-        let scale = min(1, maxSide / max(image.size.width, image.size.height))
-        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-        let resized = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        guard let jpeg = resized.jpegData(compressionQuality: 0.88) else { return }
-        try? FileManager.default.createDirectory(at: Self.wallpaperURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? jpeg.write(to: Self.wallpaperURL, options: .atomic)
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        let url = Self.wallpaperURL
+        // Decode, resize and JPEG-encode the picked photo off the main actor.
+        let saved = await Task.detached(priority: .userInitiated) { () -> Bool in
+            guard let image = UIImage(data: data) else { return false }
+            let maxSide: CGFloat = 2400
+            let scale = min(1, maxSide / max(image.size.width, image.size.height))
+            let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+            let resized = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+            guard let jpeg = resized.jpegData(compressionQuality: 0.88) else { return false }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? jpeg.write(to: url, options: .atomic)
+            return true
+        }.value
+        guard saved else { return }
         await MainActor.run { wallpaperStamp = Date().timeIntervalSince1970; loadWallpaper() }
     }
 
@@ -927,4 +948,16 @@ private final class MirsaDragEndProvider: NSItemProvider {
         guard let f = onEnd else { return }
         DispatchQueue.main.async { f() }
     }
+}
+
+/// The decoded Mirsa iPhone-home wallpaper, kept for the current stamp so returning
+/// to the screen does not re-read and re-decode the JPEG.
+@MainActor
+enum MirsaHomeWallpaperCache {
+    private static var current: (stamp: Double, image: UIImage)?
+    static func image(stamp: Double) -> UIImage? {
+        guard let current, current.stamp == stamp else { return nil }
+        return current.image
+    }
+    static func store(_ image: UIImage, stamp: Double) { current = (stamp, image) }
 }

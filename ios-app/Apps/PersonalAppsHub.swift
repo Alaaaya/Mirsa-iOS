@@ -688,7 +688,8 @@ struct PersonalAppsHub: View {
 
     /// One signed-app icon (PNG from the signed IPA itself, generic fallback otherwise).
     @ViewBuilder private func signedAppIcon(_ item: SignedAppsCatalog.Item, size: CGFloat) -> some View {
-        if let png = item.iconPNG, let image = UIImage(data: png) {
+        // Cached + downsampled: this row used to decode the PNG on every render.
+        if let png = item.iconPNG, let image = MirsaThumbnailCache.image(png, key: "signed-hub|" + item.id, maxPixel: size * 3) {
             Image(uiImage: image).resizable().scaledToFill()
                 .frame(width: size, height: size)
                 .clipShape(RoundedRectangle(cornerRadius: size * 0.24, style: .continuous))

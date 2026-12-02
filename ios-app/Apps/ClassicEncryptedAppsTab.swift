@@ -956,6 +956,9 @@ struct ClassicStoreFoldedRow: View {
                 MirsaAICircleButton(selection: $selection, item: ai, light: false)
             }
         }
+        // One native glass container for the row (restore circle, store bar, AI
+        // circle), like the main dock: shared sampling instead of three separate passes.
+        .modifier(MirsaDockGlassContainer())
         .padding(.horizontal, MirsaTabBarMetrics.sideInset)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityElement(children: .contain)
@@ -975,12 +978,8 @@ struct ClassicStoreFoldedRow: View {
         }
         .padding(5)
         .frame(width: 46, height: 46)
-        .background {
-            Color.clear
-                .modifier(MirsaDockGlass(shape: Circle(), light: false))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        // Glass on the control itself, not an inert Color.clear layer behind it.
+        .modifier(MirsaDockGlass(shape: Circle(), light: false))
         .buttonStyle(.mirsaPress)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("store-classic-dock-restore")

@@ -32,6 +32,8 @@ struct ExpandableGlassDock: View {
     @ObservedObject private var dockState = MirsaDockState.shared
     @AppStorage(StoreStyle.key) private var storeStyle = StoreStyle.fallback.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Shared glass identity space for the bar and the AI circle (one container).
+    @Namespace private var dockGlass
     /// The bar itself holds the five non-AI tabs; Mirsa AI is its own circular
     /// button beside the bar (right side), with the unread badge.
     private var barItems: [LiquidTabItem] { items.filter { $0.tab != .mirsaAI } }
@@ -93,9 +95,10 @@ struct ExpandableGlassDock: View {
                     })
             }
             // Apply glass to the control itself, not an inert background layer.
-            .modifier(MirsaDockGlass(shape: RoundedRectangle(cornerRadius: expanded ? 30 : 33, style: .continuous), light: light))
+            .modifier(MirsaDockGlass(shape: RoundedRectangle(cornerRadius: expanded ? 30 : 33, style: .continuous), light: light,
+                                     glassID: "mirsa-dock-bar", glassNamespace: dockGlass))
             if let ai = aiItem {
-                MirsaAICircleButton(selection: $selection, item: ai, light: light)
+                MirsaAICircleButton(selection: $selection, item: ai, light: light, glassNamespace: dockGlass)
             }
         }
         .modifier(MirsaDockGlassContainer())
@@ -167,6 +170,8 @@ struct MirsaAICircleButton: View {
     @Binding var selection: AppTab
     let item: LiquidTabItem
     var light = false
+    /// The dock's glass namespace, when hosted in its GlassEffectContainer.
+    var glassNamespace: Namespace.ID? = nil
     @ObservedObject private var chatStore = ForgeChatStore.shared
     @ObservedObject private var chatLocal = ForgeChatLocal.shared
     private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
@@ -217,7 +222,8 @@ struct MirsaAICircleButton: View {
         .frame(width: MirsaTabBarMetrics.height, height: MirsaTabBarMetrics.height)
         // No clipShape here: the glass and the selection fill are already
         // circles, and clipping cut off the unread badge at the top edge.
-        .modifier(MirsaDockGlass(shape: Circle(), light: light))
+        .modifier(MirsaDockGlass(shape: Circle(), light: light,
+                                 glassID: glassNamespace == nil ? nil : "mirsa-dock-ai", glassNamespace: glassNamespace))
         .buttonStyle(.mirsaPress)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("main-tab-" + item.tab.rawValue)
@@ -278,10 +284,21 @@ struct MirsaDockGlassContainer: ViewModifier {
 struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let light: Bool
+    /// Optional identity inside the enclosing GlassEffectContainer, so the bar and
+    /// the AI circle morph into / out of each other (e.g. when the Classic store
+    /// folds the dock) instead of popping.
+    var glassID: String? = nil
+    var glassNamespace: Namespace.ID? = nil
     @Environment(\.accessibilityReduceTransparency) private var solid
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular.interactive(), in: shape)
+            if let glassID, let glassNamespace {
+                content
+                    .glassEffect(.regular.interactive(), in: shape)
+                    .glassEffectID(glassID, in: glassNamespace)
+            } else {
+                content.glassEffect(.regular.interactive(), in: shape)
+            }
         } else {
             content.background {
                 shape.fill(.ultraThinMaterial)

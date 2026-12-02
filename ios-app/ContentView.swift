@@ -579,7 +579,6 @@ struct DocumentPickerView: UIViewControllerRepresentable {
 // MARK: - Root Tab View
 
 struct ContentView: View {
-    @ObservedObject private var dockState = MirsaDockState.shared
     var sourcesStore: SourcesStore = .shared
     @EnvironmentObject var vm: AppViewModel
     @AppStorage("aircard.dont_show_support_on_launch") private var dontShowSupportOnLaunch: Bool = false
@@ -739,35 +738,10 @@ struct ContentView: View {
             // bottom padding reads the keyboard-adjusted safe area, so without
             // this it floats up mid-screen and covers the search chips.
             if liquidTheme && !chatComposerFocused && !wallpaperMakerFocused && !keyboardVisibility.isVisible {
-                GeometryReader { dockViewport in
-                    // The overlay receives the safe viewport. Extend ONLY its
-                    // layout to the window edge, then add the shared indicator
-                    // gap once. Content viewports and their hit areas stay intact.
-                    ZStack(alignment: .bottom) {
-                        // This page-sized hit plane is deliberately a sibling
-                        // of the intrinsically sized glass dock, never its parent.
-                        if dockState.isExpanded {
-                            Color.black.opacity(0.001)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    NotificationCenter.default.post(name: .mirsaDockDismiss, object: nil)
-                                }
-                                .accessibilityHidden(true)
-                        }
-                        VStack(spacing: 0) {
-                            Spacer(minLength: 0)
-                            if !dockState.classicStoreFolded {
-                                ExpandableGlassDock(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightSourcesDock)
-                                    .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                            }
-                        }
-                    }
-                    .frame(width: dockViewport.size.width,
-                           height: dockViewport.size.height + dockViewport.safeAreaInsets.bottom,
-                           alignment: .bottom)
-                }
-                .ignoresSafeArea(.keyboard)
+                // Own view: only the dock observes MirsaDockState. The root used to,
+                // so every expansion-height write (measured while the dock card
+                // animates) re-evaluated the whole six-tab host.
+                MirsaDockOverlay(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightSourcesDock)
             }
         }
     }
@@ -1396,3 +1370,44 @@ struct LiquidTabChrome: ViewModifier {
     }
 }
 
+/// The floating dock layer of the tab host (see ContentView.tabHost). Owns the
+/// MirsaDockState observation so dock expansion / height changes re-render only
+/// this layer, not the root view and its retained tab stacks.
+struct MirsaDockOverlay: View {
+    @Binding var selection: AppTab
+    let items: [LiquidTabItem]
+    let light: Bool
+    @ObservedObject private var dockState = MirsaDockState.shared
+
+    var body: some View {
+        GeometryReader { dockViewport in
+            // The overlay receives the safe viewport. Extend ONLY its
+            // layout to the window edge, then add the shared indicator
+            // gap once. Content viewports and their hit areas stay intact.
+            ZStack(alignment: .bottom) {
+                // This page-sized hit plane is deliberately a sibling
+                // of the intrinsically sized glass dock, never its parent.
+                if dockState.isExpanded {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            NotificationCenter.default.post(name: .mirsaDockDismiss, object: nil)
+                        }
+                        .accessibilityHidden(true)
+                }
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    if !dockState.classicStoreFolded {
+                        ExpandableGlassDock(selection: $selection, items: items, light: light)
+                            .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+            }
+            .frame(width: dockViewport.size.width,
+                   height: dockViewport.size.height + dockViewport.safeAreaInsets.bottom,
+                   alignment: .bottom)
+        }
+        .ignoresSafeArea(.keyboard)
+    }
+}

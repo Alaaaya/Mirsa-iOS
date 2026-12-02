@@ -198,6 +198,10 @@ struct ToolsStoreView: View {
     @State private var showAdminSettings = false
     @State private var selected: ToolsStoreItem?
     @State private var loadedOnce = false
+    /// When categories / admin / my-uploads were last fetched by `.task`. The task
+    /// re-runs on every appearance (back from a pushed page, tab switch); within a
+    /// minute it reuses what is already on screen instead of three new requests.
+    @State private var lastMetaRefresh = Date.distantPast
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
     private var wallpaperSourceBusy: Bool {
@@ -298,7 +302,11 @@ struct ToolsStoreView: View {
             actions.vm = vm
             if !loadedOnce { loadedOnce = true; model.reload() }
         }
-        .task { await model.refreshAvailableCategories(); await admin.refresh(); await model.refreshMyUploads() }
+        .task {
+            guard Date().timeIntervalSince(lastMetaRefresh) > 60 else { return }
+            lastMetaRefresh = Date()
+            await model.refreshAvailableCategories(); await admin.refresh(); await model.refreshMyUploads()
+        }
         .onChange(of: model.category) { _, _ in model.reload() }
         .onChange(of: model.query) { _, q in if q.isEmpty { model.reload() } }
         .accessibilityIdentifier("tools-store-root")

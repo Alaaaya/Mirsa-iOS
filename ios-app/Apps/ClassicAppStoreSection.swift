@@ -596,8 +596,10 @@ struct ClassicAppStorePurchasesPage: View {
         }
     }
     private func refreshShownPurchases() {
-        shownItems = visible
-        shownGroups = StorePurchaseGroups.make(visible)
+        // `visible` filters every purchase with localized string matching: run it once.
+        let items = visible
+        if items != shownItems { shownItems = items }
+        shownGroups = StorePurchaseGroups.make(items)
     }
     var body: some View {
         ScrollView {
@@ -822,14 +824,16 @@ struct ClassicAppStorePurchasesPage: View {
                 url.queryItems = [URLQueryItem(name: "id", value: ids), URLQueryItem(name: "country", value: account.country)]
                 var request = URLRequest(url: url.url!); request.timeoutInterval = 20
                 guard let (data, _) = try? await URLSession.shared.data(for: request) else { continue }
-                struct Icon: Decodable { let trackId: Int64; let artworkUrl100: String?; let price: Double? }
-                struct Reply: Decodable { let results: [Icon] }
-                if let reply = try? JSONDecoder().decode(Reply.self, from: data) {
-                    guard isCurrent() else { return }
-                    for item in reply.results {
-                        artwork[item.trackId] = item.artworkUrl100
-                        if let price = item.price { prices[item.trackId] = price }
+                // Decode off the main actor; publish the chunk with one write per map.
+                let items = await StorePurchaseLookup.decode(data)
+                guard isCurrent() else { return }
+                if !items.isEmpty {
+                    var mergedArtwork = artwork, mergedPrices = prices
+                    for item in items {
+                        mergedArtwork[item.trackId] = item.artworkUrl100
+                        if let price = item.price { mergedPrices[item.trackId] = price }
                     }
+                    artwork = mergedArtwork; prices = mergedPrices
                 }
             }
         } catch is CancellationError {}

@@ -388,7 +388,7 @@ struct SignedAppsFolderView: View {
                                         .accessibilityIdentifier("signed-file-select")
                                         .accessibilityValue(selected.contains(item.id) ? "1" : "0")
                                     }
-                                    if let png = item.iconPNG, let image = UIImage(data: png) {
+                                    if let png = item.iconPNG, let image = MirsaThumbnailCache.image(png, key: "signed|" + item.id, maxPixel: 132) {
                                         Image(uiImage: image).resizable().scaledToFill()
                                             .frame(width: 44, height: 44)
                                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

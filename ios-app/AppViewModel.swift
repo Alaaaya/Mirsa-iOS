@@ -168,8 +168,34 @@ final class AppViewModel: ObservableObject {
 
         // Hook Rust log output into our log array.
         AppViewModel.sharedLogSink = { [weak self] line in
-            self?.log.append(line)
+            self?.enqueueLog(line)
         }
+    }
+
+    // MARK: - Batched native log lines
+    // Rust/idevice tracing can emit hundreds of lines a second during pairing and
+    // installs. Appending each one published AppViewModel (observed by the root
+    // view) once per line and re-ran the O(n) privacy merge per line. Lines are
+    // now collected and appended in one batch at most every 0.2s.
+    private var pendingLogLines: [String] = []
+    private var logFlushScheduled = false
+
+    private func enqueueLog(_ line: String) {
+        pendingLogLines.append(line)
+        guard !logFlushScheduled else { return }
+        logFlushScheduled = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            self?.flushPendingLog()
+        }
+    }
+
+    private func flushPendingLog() {
+        logFlushScheduled = false
+        guard !pendingLogLines.isEmpty else { return }
+        let batch = pendingLogLines
+        pendingLogLines.removeAll(keepingCapacity: true)
+        log.append(contentsOf: batch)
     }
 
     // MARK: - Documents directory scanner

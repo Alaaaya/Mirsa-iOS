@@ -82,7 +82,8 @@ struct AppStoreAccountView: View {
     @State private var progressAttempt: UUID?
     @FocusState private var focus: Bool
     @ObservedObject private var library = StoreLibraryModel.shared
-    @ObservedObject private var tints = StoreArtworkTint.shared
+    // StoreArtworkTint is observed only by StoreDetailBackdrop (below): observing it
+    // here re-rendered this whole screen every time an icon colour arrived.
 
     private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { tr(en, ar, ckb: ckb, kmr: kmr) }
 
@@ -1071,16 +1072,7 @@ struct AppStoreAccountView: View {
 
     /// Full-bleed tint from the app's artwork behind the top of its page, fading into the background.
     private func detailBackdrop(_ app: MirsaStoreApp) -> some View {
-        let tint = tints.tint(app.artworkURL, seed: app.bundleID)
-        return LinearGradient(stops: [
-            .init(color: tint.opacity(0.95), location: 0),
-            .init(color: tint.opacity(0.45), location: 0.45),
-            .init(color: tint.opacity(0), location: 1),
-        ], startPoint: .top, endPoint: .bottom)
-        .frame(height: 640)
-        .offset(y: -180)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        StoreDetailBackdrop(artworkURL: app.artworkURL, seed: app.bundleID)
     }
 
     private func versionRow(key: String, id: String?, title: String, subtitle: String) -> some View {
@@ -1690,5 +1682,26 @@ private extension View {
     func fieldStyle() -> some View {
         self.padding(12).background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
             .foregroundStyle(.white)
+    }
+}
+
+/// The artwork-tinted gradient behind an open app page. Its own view so only this
+/// layer observes StoreArtworkTint (colours arrive in bursts while icons load).
+struct StoreDetailBackdrop: View {
+    let artworkURL: String
+    let seed: String
+    @ObservedObject private var tints = StoreArtworkTint.shared
+
+    var body: some View {
+        let tint = tints.tint(artworkURL, seed: seed)
+        LinearGradient(stops: [
+            .init(color: tint.opacity(0.95), location: 0),
+            .init(color: tint.opacity(0.45), location: 0.45),
+            .init(color: tint.opacity(0), location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+        .frame(height: 640)
+        .offset(y: -180)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

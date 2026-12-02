@@ -15,6 +15,11 @@ enum ScreenshotPolicy {
     static let maxPixelSide = 10_000
     static let maxPixels = 50_000_000
     static let requestSeconds: UInt64 = 20
+    /// Fullscreen decode size (longest side, px). Gallery thumbnails ask for less.
+    static let defaultDecodePixel = 1600
+    /// 130x260pt gallery thumbnail at 3x is 780px tall; 800 keeps it crisp at a
+    /// quarter of the 1600px bitmap's memory and decode time.
+    static let thumbnailDecodePixel = 800
 
     /// Resolves relative to the source URL and applies the shared https/public-host policy.
     static func safeURL(_ raw: Any?, base: URL?) -> URL? {
@@ -147,24 +152,43 @@ final class ScreenshotCache: @unchecked Sendable {
     func key(_ url: URL) -> String { SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined() }
     private func file(_ url: URL) -> URL { directory.appendingPathComponent(key(url) + ".img") }
 
-    func image(for url: URL, now: Date = Date()) -> UIImage? {
-        if let m = memory.object(forKey: key(url) as NSString) { return m }
+    /// Memory key per decode size: a 130pt gallery thumbnail and the fullscreen
+    /// page decode the same bytes at different sizes, and must not share a bitmap.
+    private func memoryKey(_ url: URL, maxPixel: Int) -> NSString {
+        (maxPixel == ScreenshotPolicy.defaultDecodePixel ? key(url) : key(url) + "@\(maxPixel)") as NSString
+    }
+
+    /// Memory-only lookup. Cheap and safe to call from a view body (no disk IO).
+    func memoryImage(for url: URL, maxPixel: Int = ScreenshotPolicy.defaultDecodePixel) -> UIImage? {
+        memory.object(forKey: memoryKey(url, maxPixel: maxPixel))
+    }
+
+    /// Memory, then disk (TTL-checked) lookup. Does file IO and an ImageIO decode:
+    /// call it off the main actor (ScreenshotLoader does).
+    func image(for url: URL, now: Date = Date(), maxPixel: Int = ScreenshotPolicy.defaultDecodePixel) -> UIImage? {
+        if let m = memoryImage(for: url, maxPixel: maxPixel) { return m }
         let f = file(url)
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: f.path), let m = attrs[.modificationDate] as? Date else { return nil }
         if now.timeIntervalSince(m) > ttl { try? FileManager.default.removeItem(at: f); return nil }
-        guard let data = try? Data(contentsOf: f), let img = ScreenshotPolicy.decode(data) else { try? FileManager.default.removeItem(at: f); return nil }
-        remember(img, for: url)
+        guard let data = try? Data(contentsOf: f), let img = ScreenshotPolicy.decode(data, maxPixel: maxPixel) else { try? FileManager.default.removeItem(at: f); return nil }
+        remember(img, for: url, maxPixel: maxPixel)
         return img
     }
-    func remember(_ img: UIImage, for url: URL) {
-        memory.setObject(img, forKey: key(url) as NSString, cost: Int(img.size.width * img.scale * img.size.height * img.scale * 4))
+    func remember(_ img: UIImage, for url: URL, maxPixel: Int = ScreenshotPolicy.defaultDecodePixel) {
+        memory.setObject(img, forKey: memoryKey(url, maxPixel: maxPixel), cost: Int(img.size.width * img.scale * img.size.height * img.scale * 4))
     }
-    func store(_ data: Data, image: UIImage, for url: URL) {
-        remember(image, for: url)
+    func store(_ data: Data, image: UIImage, for url: URL, maxPixel: Int = ScreenshotPolicy.defaultDecodePixel) {
+        remember(image, for: url, maxPixel: maxPixel)
         lock.lock(); defer { lock.unlock() }
         try? data.write(to: file(url), options: .atomic)
-        evict()
+        // Enumerating the whole cache directory on every stored screenshot made a
+        // 10-image gallery list the directory 10 times; evict at most once a minute.
+        if Date().timeIntervalSince(lastEviction) > 60 {
+            lastEviction = Date()
+            evict()
+        }
     }
+    private var lastEviction = Date.distantPast
     func evict(now: Date = Date()) {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
@@ -199,15 +223,22 @@ final class ScreenshotLoader: @unchecked Sendable {
     private let limiter = ScreenshotLimiter(limit: 3)
     init(transport: ScreenshotTransport = PinnedScreenshotTransport(), cache: ScreenshotCache = .shared) { self.transport = transport; self.cache = cache }
 
-    func image(_ url: URL) async throws -> UIImage {
-        if let c = cache.image(for: url) { return c }
+    func image(_ url: URL, maxPixel: Int = ScreenshotPolicy.defaultDecodePixel) async throws -> UIImage {
+        // Disk read + decode happen on a background executor, never on the caller's
+        // actor (a SwiftUI .task inherits the main actor).
+        let cache = self.cache
+        if let c = await Task.detached(priority: .userInitiated, operation: { cache.image(for: url, maxPixel: maxPixel) }).value { return c }
         await limiter.acquire()
         do {
             try Task.checkCancellation()
             let data = try await transport.fetch(url, maxBytes: ScreenshotPolicy.maxImageBytes)
             try Task.checkCancellation()
-            guard let img = ScreenshotPolicy.decode(data) else { throw ScreenshotFailure(message: "invalid image") }
-            cache.store(data, image: img, for: url)
+            let decoded = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                guard let img = ScreenshotPolicy.decode(data, maxPixel: maxPixel) else { return nil }
+                cache.store(data, image: img, for: url, maxPixel: maxPixel)
+                return img
+            }.value
+            guard let img = decoded else { throw ScreenshotFailure(message: "invalid image") }
             await limiter.release()
             return img
         } catch { await limiter.release(); throw error }

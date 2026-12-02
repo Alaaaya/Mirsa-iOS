@@ -26,9 +26,17 @@ final class ScreenshotGalleryModel: ObservableObject {
 
 struct ScreenshotImage: View {
     let url: URL
+    /// Decode size (longest side, px). Thumbnails pass a smaller value than fullscreen.
+    var maxPixel: Int = ScreenshotPolicy.defaultDecodePixel
     var onFailure: (() -> Void)? = nil
-    @State private var image: UIImage?
+    @State private var loaded: (url: URL, image: UIImage)?
     @State private var failed = false
+    /// A memory-cache hit draws on the first frame (no spinner flash when a
+    /// screenshot scrolls back on screen or the detail page is reopened).
+    private var image: UIImage? {
+        if let loaded, loaded.url == url { return loaded.image }
+        return ScreenshotLoader.shared.cache.memoryImage(for: url, maxPixel: maxPixel)
+    }
     var body: some View {
         ZStack {
             Color.white.opacity(0.08)
@@ -37,8 +45,14 @@ struct ScreenshotImage: View {
             else { ProgressView() }
         }
         .task(id: url) {
-            failed = false; image = nil
-            do { image = try await ScreenshotLoader.shared.image(url) }
+            if let hit = ScreenshotLoader.shared.cache.memoryImage(for: url, maxPixel: maxPixel) {
+                failed = false; loaded = (url, hit); return
+            }
+            failed = false
+            do {
+                let img = try await ScreenshotLoader.shared.image(url, maxPixel: maxPixel)
+                if !Task.isCancelled { loaded = (url, img) }
+            }
             catch is CancellationError { }
             catch { if !Task.isCancelled { failed = true; onFailure?() } }
         }
@@ -67,7 +81,7 @@ struct AppScreenshotGallery: View {
                         LazyHStack(spacing: 10) {
                             ForEach(Array(model.urls.enumerated()), id: \.element) { i, u in
                                 Button { fullscreen = i } label: {
-                                    ScreenshotImage(url: u) {
+                                    ScreenshotImage(url: u, maxPixel: ScreenshotPolicy.thumbnailDecodePixel) {
                                         failures.insert(u)
                                         if failures.count == model.urls.count { Task { failures = []; await model.sourceFailed() } }
                                     }

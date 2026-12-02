@@ -616,17 +616,28 @@ enum MirsaIconCache {
     private struct Entry {
         let revision: Date
         let image: UIImage
+        var checkedAt: Date
     }
     private static var images: [String: Entry] = [:]
+    /// This runs from tile bodies. It used to stat() the icon file on every render,
+    /// i.e. once per tile per frame while the grid jiggles or a page scrolls. A
+    /// cached icon is now re-validated against the file at most every few seconds.
+    private static let revalidateInterval: TimeInterval = 3
     static func image(id: String, path: String) -> UIImage? {
         let key = id + "|" + path
         let previous = images[key]
+        let now = Date()
+        if let previous, now.timeIntervalSince(previous.checkedAt) < revalidateInterval { return previous.image }
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               let revision = attributes[.modificationDate] as? Date else { return previous?.image }
-        if let previous, previous.revision == revision { return previous.image }
+        if var previous, previous.revision == revision {
+            previous.checkedAt = now
+            images[key] = previous
+            return previous.image
+        }
         guard let image = UIImage(contentsOfFile: path) else { return previous?.image }
         let decoded = image.preparingForDisplay() ?? image
-        images[key] = Entry(revision: revision, image: decoded)
+        images[key] = Entry(revision: revision, image: decoded, checkedAt: now)
         return decoded
     }
 }

@@ -144,7 +144,9 @@ final class AppStoreSectionModel: ObservableObject {
         } catch {
             // A temporary capability/network error is not a logout.
         }
-        loaded = true
+        // Publish only a real change: every store screen observes this model, and a
+        // redundant `loaded = true` on each tab appearance re-rendered all of them.
+        if !loaded { loaded = true }
     }
 
     /// Same call the sign-in screen uses for its own Sign out button.
@@ -948,8 +950,10 @@ struct AppStorePurchasesPage: View {
         }
     }
     private func refreshShownPurchases() {
-        shownItems = visible
-        shownGroups = StorePurchaseGroups.make(visible)
+        // `visible` filters every purchase with localized string matching: run it once.
+        let items = visible
+        if items != shownItems { shownItems = items }
+        shownGroups = StorePurchaseGroups.make(items)
     }
     var body: some View {
         return ScrollView {
@@ -1245,11 +1249,13 @@ struct AppStorePurchasesPage: View {
                 url.queryItems = [URLQueryItem(name: "id", value: ids), URLQueryItem(name: "country", value: account.country)]
                 var request = URLRequest(url: url.url!); request.timeoutInterval = 20
                 guard let (data, _) = try? await URLSession.shared.data(for: request) else { continue }
-                struct Icon: Decodable { let trackId: Int64; let artworkUrl100: String? }
-                struct Reply: Decodable { let results: [Icon] }
-                if let reply = try? JSONDecoder().decode(Reply.self, from: data) {
-                    guard isCurrent() else { return }
-                    for item in reply.results { artwork[item.trackId] = item.artworkUrl100 }
+                // Decode off the main actor; publish the chunk with one state write.
+                let items = await StorePurchaseLookup.decode(data)
+                guard isCurrent() else { return }
+                if !items.isEmpty {
+                    var merged = artwork
+                    for item in items { merged[item.trackId] = item.artworkUrl100 }
+                    artwork = merged
                 }
             }
         } catch is CancellationError {}
@@ -1359,4 +1365,22 @@ struct AppStorePurchasesPage: View {
         }
     }
 
+}
+
+/// Public iTunes lookup reply used by both purchase lists (New and Classic).
+/// Decoded on a background executor: a 100-app chunk is a sizeable JSON body and
+/// decoding it inline in the @MainActor loader stalled scrolling while history loaded.
+enum StorePurchaseLookup {
+    struct Item: Decodable, Sendable {
+        let trackId: Int64
+        let artworkUrl100: String?
+        let price: Double?
+    }
+    private struct Reply: Decodable { let results: [Item] }
+
+    static func decode(_ data: Data) async -> [Item] {
+        await Task.detached(priority: .utility) { () -> [Item] in
+            (try? JSONDecoder().decode(Reply.self, from: data))?.results ?? []
+        }.value
+    }
 }

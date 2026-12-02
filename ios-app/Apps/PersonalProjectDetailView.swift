@@ -252,7 +252,7 @@ struct PersonalProjectDetailView: View {
     /// Project icon with the change menu (Photos / Files / use original).
     private func iconEditor(size: CGFloat, radius: CGFloat, border: Color? = nil, borderWidth: CGFloat = 1) -> some View {
         Group {
-            if let preview = draft.iconPNG.flatMap({ UIImage(data: $0) }) ?? icon { Image(uiImage: preview).resizable().scaledToFill() }
+            if let preview = draft.iconPNG.flatMap({ MirsaThumbnailCache.image($0, key: "project-draft-icon", maxPixel: size * 3) }) ?? icon { Image(uiImage: preview).resizable().scaledToFill() }
             else { Image(systemName: "app.dashed").font(.title).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white.opacity(0.08)) }
         }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
