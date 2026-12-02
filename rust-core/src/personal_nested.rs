@@ -290,10 +290,11 @@ pub(super) fn check_macho_file(path: &Path) -> Result<()> {
         [0xca,0xfe,0xba,0xbe] | [0xbe,0xba,0xfe,0xca] | [0xca,0xfe,0xba,0xbf] | [0xbf,0xba,0xfe,0xca]) {
         // Stream the encryption check: fs::read loaded the whole executable
         // into RAM (hundreds of MB for TikTok) although only the header and
-        // load commands are parsed. read_macho maps big files from disk.
+        // load commands are parsed. read_macho_ro maps big files from disk
+        // (Patch #72, S-3) — no tempfile copy, the check only inspects.
         // The 4-byte magic pre-check above keeps non-Mach-O files (huge
-        // assets) from ever reaching read_macho's executable size limit.
-        crate::ipa_editor::encryption_status(&crate::ipa_editor::read_macho(path).map_err(error)?)?;
+        // assets) from ever reaching read_macho_ro's executable size limit.
+        crate::ipa_editor::encryption_status(&crate::ipa_editor::read_macho_ro(path).map_err(error)?)?;
     }
     Ok(())
 }

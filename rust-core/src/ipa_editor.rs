@@ -721,17 +721,21 @@ struct Mach {
 // Large executables stay disk-backed. The mapping owns an unlinked private
 // snapshot, never the caller's file: writing the patched target cannot truncate
 // or mutate its backing store. Only changed header pages become resident COW.
-enum MachStorage { Owned(Vec<u8>), Mapped(memmap2::MmapMut) }
+// MappedRo is the read-only twin (Patch #72, audit S-3): it maps the caller's
+// file directly, with no snapshot copy, for callers that only inspect the
+// header/signature (encryption check, entitlements). It must never be
+// mutated — DerefMut panics on it by design.
+enum MachStorage { Owned(Vec<u8>), Mapped(memmap2::MmapMut), MappedRo(memmap2::Mmap) }
 pub(crate) struct MachBytes { storage: MachStorage, start: usize, end: usize }
 impl From<Vec<u8>> for MachBytes {
     fn from(v: Vec<u8>) -> Self { let end=v.len(); Self {storage:MachStorage::Owned(v),start:0,end} }
 }
 impl std::ops::Deref for MachBytes {
     type Target=[u8];
-    fn deref(&self)->&[u8] { let all: &[u8]=match &self.storage {MachStorage::Owned(v)=>v, MachStorage::Mapped(m)=>m}; &all[self.start..self.end] }
+    fn deref(&self)->&[u8] { let all: &[u8]=match &self.storage {MachStorage::Owned(v)=>v, MachStorage::Mapped(m)=>m, MachStorage::MappedRo(m)=>m}; &all[self.start..self.end] }
 }
 impl std::ops::DerefMut for MachBytes {
-    fn deref_mut(&mut self)->&mut[u8] { let all: &mut[u8]=match &mut self.storage {MachStorage::Owned(v)=>v, MachStorage::Mapped(m)=>m}; &mut all[self.start..self.end] }
+    fn deref_mut(&mut self)->&mut[u8] { let all: &mut[u8]=match &mut self.storage {MachStorage::Owned(v)=>v, MachStorage::Mapped(m)=>m, MachStorage::MappedRo(_)=>panic!("MachBytes is read-only (MappedRo): use read_macho for a mutable copy")}; &mut all[self.start..self.end] }
 }
 impl AsRef<[u8]> for MachBytes { fn as_ref(&self)->&[u8] { self } }
 /// Disk-backed Mach-O reader shared with the signer: files over 16 MiB are
@@ -760,6 +764,35 @@ pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
     let map=unsafe {memmap2::MmapOptions::new().map_copy(&snapshot)}
         .map_err(|_| "Mach-O editing mapping unavailable")?;
     Ok(MachBytes { storage:MachStorage::Mapped(map),start:0,end:size as usize })
+}
+/// Read-only Mach-O reader (Patch #72, audit S-3): for files over 16 MiB it
+/// mmaps the caller's file directly (read-only), with NO snapshot copy to a
+/// tempfile. The old read_macho copies the whole file to an unlinked tempfile
+/// before mapping, so a hundreds-of-MB executable (TikTok) was copied to disk
+/// 4-5 times before signing even started (encryption check x2 + entitlements
+/// + check_macho_file) = ~1-1.5GB of extra disk writes. Read-only callers only
+/// parse the header and signature, so the copy is pure waste; the original
+/// file is never written through this mapping. Use read_macho when the bytes
+/// will be mutated (injection / signing rewrite).
+pub(crate) fn read_macho_ro(p: &Path) -> Result<MachBytes> {
+    // #51: name the file — a bare "os error 2" hid which binary was missing.
+    let mut input = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
+    let size=input.metadata().map_err(err)?.len();
+    if size > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: Mach-O file is {} (limit {})", human_bytes(size), human_bytes(IPA_EXECUTABLE_LIMIT))); }
+    if size <= 16 * 1024 * 1024 {
+        let mut data=Vec::new();
+        input.take(size+1).read_to_end(&mut data).map_err(err)?;
+        if data.len() as u64 != size {return Err("Mach-O changed while reading".into())}
+        return Ok(data.into());
+    }
+    // SAFETY: the mapping is read-only; the file is never written through it.
+    // If the file were truncated while mapped, touching a page past the new
+    // end would fault — but the signing flow reads the header/signature
+    // immediately and drops the mapping before any rewrite, and no other
+    // writer touches the staged app during the check.
+    let map=unsafe {memmap2::MmapOptions::new().map(&input)}
+        .map_err(|_| "Mach-O read-only mapping unavailable")?;
+    Ok(MachBytes { storage:MachStorage::MappedRo(map),start:0,end:size as usize })
 }
 fn macho(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
     let mut d=d.into();
@@ -1031,7 +1064,9 @@ pub(crate) fn signing_encryption(app: &Path, opts: &crate::personal_sign::Option
         .ok_or("Missing main executable")?;
     if name.is_empty() || name.contains(['/', '\\', ':']) || name == "." || name == ".." {return Err("Unsafe main executable".into())}
     let main = app.join(name);
-    let read = read_macho;
+    // Patch #72 (S-3): the encryption check only inspects the header, so it
+    // reads through the read-only mapping — no tempfile copy per binary.
+    let read = read_macho_ro;
     let mut report = SigningEncryption {main_encrypted: encryption_status(&read(&main)?)?, embedded_encrypted:0};
     let mut files = Vec::new(); walk(app,&mut files)?;
     for file in files {
@@ -1490,7 +1525,8 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
             let report = signing_encryption(Path::new(&r.input), &r.signing_options)?;
             fs::write(&r.output, serde_json::to_vec(&report).map_err(err)?).map_err(err)
         },
-        "validate" => unencrypted(&read_macho(Path::new(&r.input))?),
+        // Patch #72 (S-3): validate only inspects — read-only mapping, no copy.
+        "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
         "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
         "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.compression_level == 0 { 6 } else { r.compression_level }),
