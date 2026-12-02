@@ -82,13 +82,6 @@ fn bind_advertiser(preferred_port: u16, force_ephemeral: bool) -> io::Result<Udp
     let create = || -> io::Result<Socket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))
             .map_err(|e| syscall_error("socket(AF_INET, SOCK_DGRAM, UDP)", e))?;
-        socket
-            .set_reuse_address(true)
-            .map_err(|e| syscall_error("setsockopt(UDP, SO_REUSEADDR=1)", e))?;
-        // iSH may not implement SO_REUSEPORT; the ephemeral fallback does not need it.
-        if let Err(err) = socket.set_reuse_port(true) {
-            eprintln!("setsockopt(UDP, SO_REUSEPORT=1) unavailable ({err}); continuing.");
-        }
         Ok(socket)
     };
     let mut socket = create()?;
@@ -125,14 +118,69 @@ fn bind_advertiser(preferred_port: u16, force_ephemeral: bool) -> io::Result<Udp
     if local.port() != 5353 {
         eprintln!("Ephemeral UDP source matches the captured Zeus announcement path.");
     }
-    udp.set_ttl(64)
-        .map_err(|e| syscall_error("setsockopt(UDP, IP_TTL=64)", e))?;
-    if let Err(err) = udp.set_multicast_ttl_v4(255) {
-        eprintln!(
-            "setsockopt(UDP, IP_MULTICAST_TTL=255) unavailable ({err}); local unicast still uses TTL 255."
-        );
-    }
     Ok(udp)
+}
+
+/// Resolve the iPhone's real Bonjour hostname, just as Zeus does. Advertising
+/// an invented SRV target is observably different from its successful path.
+fn reverse_hostname(ip: Ipv4Addr) -> Option<String> {
+    let [a, b, c, d] = ip.octets();
+    let reverse = format!("{d}.{c}.{b}.{a}.in-addr.arpa.");
+    let mut query = Packet::new_query(0x5a4e);
+    query.questions.push(simple_dns::Question::new(
+        Name::new(&reverse).ok()?,
+        simple_dns::QTYPE::TYPE(simple_dns::TYPE::PTR),
+        simple_dns::QCLASS::CLASS(CLASS::IN),
+        false,
+    ));
+    let bytes = query.build_bytes_vec().ok()?;
+    let socket = UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.set_nonblocking(true).ok()?;
+    for target in [
+        SocketAddrV4::new(ip, 5353),
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5353),
+    ] {
+        let _ = socket.send_to(&bytes, target);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    let mut buffer = [0u8; 4096];
+    while std::time::Instant::now() < deadline {
+        if let Ok((n, _)) = socket.recv_from(&mut buffer) {
+            if let Some(host) = ptr_hostname(&buffer[..n], &reverse) {
+                return Some(host);
+            }
+        }
+        crate::compat::sleep(std::time::Duration::from_millis(10));
+    }
+    None
+}
+
+fn ptr_hostname(bytes: &[u8], reverse: &str) -> Option<String> {
+    let packet = Packet::parse(bytes).ok()?;
+    if !packet.has_flags(PacketFlag::RESPONSE) {
+        return None;
+    }
+    for rr in packet
+        .answers
+        .iter()
+        .chain(packet.additional_records.iter())
+    {
+        if rr.name.to_string().trim_end_matches('.') != reverse.trim_end_matches('.') {
+            continue;
+        }
+        if let RData::PTR(ptr) = &rr.rdata {
+            let host = ptr.0.to_string();
+            // Only Bonjour hostnames may become the SRV target, never arbitrary DNS names.
+            if host
+                .to_ascii_lowercase()
+                .trim_end_matches('.')
+                .ends_with(".local")
+            {
+                return Some(format!("{}.", host.trim_end_matches('.')));
+            }
+        }
+    }
+    None
 }
 
 pub struct Advertisement {
@@ -181,6 +229,7 @@ impl Advertisement {
         let txt = txt.to_vec();
         let mut last_error = String::new();
         let mut last_ip = None;
+        let mut real_hostname: Option<String> = None;
         let mut send_all = move |ttl: u32| {
             // UDP connect only selects a route; it transmits no public traffic.
             let mut ip = Ipv4Addr::LOCALHOST;
@@ -198,25 +247,42 @@ impl Advertisement {
             }
             if ttl != 0 && last_ip != Some(ip) {
                 println!("Pairing address IPv4 {ip} (route refreshed; Wi-Fi not required)");
+                real_hostname = reverse_hostname(ip);
+                println!("Bonjour SRV target {:?}", real_hostname);
                 last_ip = Some(ip);
             }
-            let wire = match packet(&id, &host, ip, port, &txt, ttl) {
+            let wire = match packet(
+                &id,
+                real_hostname.as_deref().unwrap_or(&host),
+                ip,
+                port,
+                &txt,
+                ttl,
+            ) {
                 Ok(p) => p,
                 Err(e) => {
                     eprintln!("encode(DNS-SD, destination port 5353) failed ({e})");
                     return;
                 }
             };
+            let wire = if real_hostname.is_some() {
+                let mut parsed = Packet::parse(&wire).expect("own packet");
+                parsed.answers.retain(|r| !matches!(r.rdata, RData::A(_)));
+                parsed.build_bytes_vec().expect("own packet")
+            } else {
+                wire
+            };
             let mut reversed = Packet::parse(&wire).expect("own encoded DNS packet");
             let ptr = reversed.answers.remove(0);
-            reversed.answers.insert(3, ptr);
+            reversed
+                .answers
+                .insert(if real_hostname.is_some() { 2 } else { 3 }, ptr);
             let other = reversed
                 .build_bytes_vec()
                 .expect("own DNS packet reordering");
             let destinations = [
-                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5353),
                 SocketAddrV4::new(ip, 5353),
-                SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 251), 5353),
+                SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5353),
             ];
             let mut errors = Vec::new();
             for bytes in [&wire, &other] {
@@ -255,7 +321,8 @@ impl Advertisement {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let worker = std::thread::spawn(move || {
-            let mut next = Instant::now() + Duration::from_secs(2);
+            let mut next = Instant::now() + Duration::from_millis(250);
+            let mut next_tunnel = Instant::now() + Duration::from_secs(2);
             let mut buffer = [0u8; 4096];
             while !thread_stop.load(Ordering::Relaxed) {
                 let mut queried = false;
@@ -276,13 +343,16 @@ impl Advertisement {
                     }
                 }
                 if Instant::now() >= next {
-                    crate::discovery::check_tunnel();
+                    if Instant::now() >= next_tunnel {
+                        crate::discovery::check_tunnel();
+                        next_tunnel = Instant::now() + Duration::from_secs(2);
+                    }
                     send_all(600);
-                    next = Instant::now() + Duration::from_secs(2);
+                    next = Instant::now() + Duration::from_millis(250);
                 } else if queried {
                     send_all(600);
                 }
-                crate::compat::sleep(Duration::from_millis(100));
+                crate::compat::sleep(Duration::from_millis(25));
             }
             send_all(0);
         });
@@ -349,6 +419,58 @@ mod tests {
         assert_eq!(
             parsed.build_bytes_vec().unwrap().as_slice(),
             include_bytes!("../tests/fixtures/zeus-announcement-alt.bin")
+        );
+    }
+
+    #[test]
+    fn accepts_only_matching_bonjour_ptr() {
+        let rev = "2.50.168.192.in-addr.arpa.";
+        let mut reply = Packet::new_reply(0x5a4e);
+        reply.answers.push(ResourceRecord::new(
+            Name::new(rev).unwrap(),
+            CLASS::IN,
+            120,
+            RData::PTR(PTR(Name::new("Actual-iPhone.local.").unwrap())),
+        ));
+        let bytes = reply.build_bytes_vec().unwrap();
+        assert_eq!(
+            ptr_hostname(&bytes, rev).as_deref(),
+            Some("Actual-iPhone.local.")
+        );
+        assert_eq!(ptr_hostname(&bytes, "9.9.9.9.in-addr.arpa."), None);
+    }
+    #[test]
+    fn actual_resolved_zeus_runtime_packet() {
+        let txt = [
+            ("name", "Zeus F42F"),
+            ("identifier", "54bebf0d-3efc-33a5-a1e2-b590a06c1f70"),
+            ("authTag", "sC/aQDCY"),
+            ("model", "Mac17,7"),
+            ("flags", "1"),
+            ("ver", "26"),
+            ("minVer", "17"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()));
+        let wire = packet(
+            "54bebf0d-3efc-33a5-a1e2-b590a06c1f70",
+            "Lab-iPhone.local.",
+            Ipv4Addr::new(192, 168, 50, 2),
+            57657,
+            &txt,
+            600,
+        )
+        .unwrap();
+        let mut parsed = Packet::parse(&wire).unwrap();
+        parsed.answers.retain(|rr| !matches!(rr.rdata, RData::A(_)));
+        assert_eq!(
+            parsed.build_bytes_vec().unwrap(),
+            include_bytes!("../tests/fixtures/zeus-resolved-12-33-16-12.bin")
+        );
+        let ptr = parsed.answers.remove(0);
+        parsed.answers.insert(2, ptr);
+        assert_eq!(
+            parsed.build_bytes_vec().unwrap(),
+            include_bytes!("../tests/fixtures/zeus-resolved-33-16-12-12.bin")
         );
     }
 

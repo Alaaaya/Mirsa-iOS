@@ -107,7 +107,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.6 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.7 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -125,9 +125,10 @@ async fn run() -> Result<()> {
     let listener = discovery::listener()?;
     let port = listener.local_addr()?.port();
     let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));
-    let mut record = RpPairingFile::generate("Mirsa");
-    let suffix = format!("{:04}", rand::rng().random_range(0..10_000));
-    let host_info = PairableHostInfo::generate(format!("Mirsa {suffix}"), "Mac17,7");
+    let suffix = format!("{:04X}", rand::rng().random_range(0..=65535u32));
+    let host_name = format!("Mirsa {suffix}");
+    let mut record = RpPairingFile::generate(&host_name);
+    let host_info = PairableHostInfo::generate(&host_name, "Mac17,7");
     let saved_host_info = host_info.clone();
     let hostname = format!("Mirsa-{suffix}.local.");
     let txt = host_info.mdns_txt_records(&record.identifier);
