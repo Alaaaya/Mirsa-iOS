@@ -365,10 +365,10 @@ enum PersonalInjectionProof {
         }
         return result
     }
-    static func record(_ archive: URL, source: URL, options: PersonalProjectOptions, hashes: [String: String], snapshot: Snapshot) throws {
+    static func record(_ archive: URL, source: URL, options: PersonalProjectOptions, hashes: [String: String], snapshot: Snapshot, sourceSHA256: String? = nil) throws {
         var record = Attempt(attemptID: options.attemptID, draftRevision: options.draftRevision,
                              selectedComponentIDs: options.selectedComponentIDs,
-                             sourceSHA256: try RuntimeOriginalIPA.hash(source), componentSHA256: hashes,
+                             sourceSHA256: sourceSHA256 ?? RuntimeOriginalIPA.hash(source), componentSHA256: hashes,
                              outputSHA256: try RuntimeOriginalIPA.hash(archive), installed: snapshot)
         record.translateToArabic = options.translateToArabic
         record.mirsaVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
@@ -483,16 +483,26 @@ enum PersonalInjectionProof {
         }
     }
     /// Compare the actual final ZIP to signed staging bytes, not just filenames/notices.
-    static func verifyPacked(_ archive: URL, app: URL, snapshot: Snapshot) throws {
-        guard !snapshot.dependencies.isEmpty else { return }
+    /// Patch #74 (S-5): returns the unpacked stage (nil when there is nothing
+    /// to verify) instead of deleting it — the caller reuses the same
+    /// extraction for the final runtime proof instead of extracting a second
+    /// time. The caller owns the returned stage and must delete it. On any
+    /// throw the stage is deleted here.
+    static func verifyPacked(_ archive: URL, app: URL, snapshot: Snapshot) throws -> URL? {
+        guard !snapshot.dependencies.isEmpty else { return nil }
         let stage = try MirsaManagedTmp.begin("injection-packed-proof")
-        defer { MirsaManagedTmp.end(stage) }
-        let root = stage.appendingPathComponent("archive")
-        try IPAEditorService.run("extract", input: archive, output: root)
-        let packed = try IPAEditorService.app(in: root)
-        try verify(snapshot, app: packed)
-        for path in Set(snapshot.dependencies.keys).union(snapshot.resources.keys) {
-            guard try RuntimeOriginalIPA.hash(app.appendingPathComponent(path)) == RuntimeOriginalIPA.hash(packed.appendingPathComponent(path)) else { throw failure }
+        do {
+            let root = stage.appendingPathComponent("archive")
+            try IPAEditorService.run("extract", input: archive, output: root)
+            let packed = try IPAEditorService.app(in: root)
+            try verify(snapshot, app: packed)
+            for path in Set(snapshot.dependencies.keys).union(snapshot.resources.keys) {
+                guard try RuntimeOriginalIPA.hash(app.appendingPathComponent(path)) == RuntimeOriginalIPA.hash(packed.appendingPathComponent(path)) else { throw failure }
+            }
+            return stage
+        } catch {
+            MirsaManagedTmp.end(stage)
+            throw error
         }
     }
 }
@@ -552,7 +562,7 @@ enum PersonalCertificateSigner {
     static func prepare(ipa: URL, stage: URL, options: PersonalProjectOptions, applyBundleID: Bool = true,
                         arabicTranslator: ArabicTranslating? = nil,
                         runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
-                        translationProgress: RuntimeTranslationProgressSink? = nil) throws -> (root: URL, app: URL, info: [String: Any]) {
+                        translationProgress: RuntimeTranslationProgressSink? = nil) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
         let fm = FileManager.default
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let sourceComponents = try PersonalInjectionProof.componentHashes(options)
@@ -655,8 +665,10 @@ enum PersonalCertificateSigner {
         // Patch #73 (S-4): the throwaway capture() is gone — sign() (and
         // exportConfigurationOnly()) capture the same state right after
         // prepare(), and nothing changes the tweaks in between.
-        try RuntimeOriginalIPA.verify(ipa, expected: originalSHA)
-        return (root, app, info)
+        // Patch #74 (S-5): the IPA is hashed ONCE per signing (pin() above).
+        // The re-hash here and in sign() is gone — the hash is passed through
+        // prepare -> sign -> record instead of re-reading a ~1GB file.
+        return (root, app, info, originalSHA)
     }
     /// Configuration-only export: same edits, NO signing. Caller must label the result unsigned.
     static func exportConfigurationOnly(ipa: URL, options: PersonalProjectOptions) throws -> URL {
@@ -665,7 +677,7 @@ enum PersonalCertificateSigner {
         defer { MirsaManagedTmp.end(stage) }
         try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         let hashes = try PersonalInjectionProof.componentHashes(options)
-        let (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options)
+        let (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options)
         guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty else {
             throw SideloadError.message(PersonalSigningFileError.localized("Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }
@@ -673,8 +685,12 @@ enum PersonalCertificateSigner {
         let proof = try PersonalInjectionProof.capture(app: app, options: options)
         let output = try pack(root: root, options: options, suffix: "-unsigned")
         do {
-            try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: proof)
-            try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: proof)
+            // Patch #74 (S-5): verifyPacked returns its stage now — this
+            // caller needs nothing from it, so delete it right away.
+            if let packedStage = try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: proof) {
+                MirsaManagedTmp.end(packedStage)
+            }
+            try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: proof, sourceSHA256: originalSHA)
         }
         catch { MirsaManagedTmp.end(output.deletingLastPathComponent()); throw error }
         return output
@@ -757,8 +773,13 @@ enum PersonalCertificateSigner {
         let root: URL
         let app: URL
         let info: [String: Any]
+        // Patch #74 (S-5): the IPA hash is computed once per signing and
+        // passed through — prepare() returns it on the fresh path; on the
+        // cached (consent-retry) path prepare() is skipped, so pin() here.
+        let originalSHA: String
         if let cached {
             (root, app, info) = (cached.root, cached.app, cached.info)
+            originalSHA = try RuntimeOriginalIPA.pin(ipa)
         } else {
             // Live Arabic translation progress during preparation: the sink
             // reports scan/refresh/Gemini counts, mapped to preparing-stage
@@ -772,12 +793,11 @@ enum PersonalCertificateSigner {
                                               completed: UInt64(update.translated), total: UInt64(update.textsFound),
                                               translation: update))
             }
-            (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
+            (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
                                             translationProgress: translationSink)
         }
         logPhase("prepare")
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
-        let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
         let runtimeConfiguration = options.translateToArabic
             ? try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) : nil
@@ -867,7 +887,9 @@ enum PersonalCertificateSigner {
         if options.backgroundNotifications {
             try BackgroundNotifications.verifyInstalled(app: app, methods: options.backgroundMethods)
         }
-        try RuntimeOriginalIPA.verify(ipa, expected: originalSHA)
+        // Patch #74 (S-5): no re-hash of the original IPA here — originalSHA
+        // was computed once (pin() in prepare(), or pin() above on the cached
+        // path) and is passed through to record() below.
         try PersonalInjectionProof.verify(injectionProof, app: app)
         progress(PersonalSigningEvent(stage: .packaging))
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
@@ -875,13 +897,25 @@ enum PersonalCertificateSigner {
         logPhase("pack")
         var handedOff = false
         defer { if !handedOff { MirsaManagedTmp.end(output.deletingLastPathComponent()) } }
-        try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)
+        // Patch #74 (S-5): one extract for the packed proof AND the final
+        // runtime proof — verifyPacked returns its stage instead of deleting
+        // it, and the final proof reuses the same unpacked app.
+        let packedStage = try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)
+        defer { if let packedStage { MirsaManagedTmp.end(packedStage) } }
         if options.translateToArabic || options.backgroundNotifications {
-            let check = try MirsaManagedTmp.begin("runtime-final-packed-proof")
-            defer { MirsaManagedTmp.end(check) }
-            let unpacked = check.appendingPathComponent("archive")
-            try IPAEditorService.run("extract", input: output, output: unpacked)
-            let finalApp = try IPAEditorService.app(in: unpacked)
+            var fallbackStage: URL?
+            defer { if let fallbackStage { MirsaManagedTmp.end(fallbackStage) } }
+            let finalApp: URL
+            if let packedStage {
+                finalApp = try IPAEditorService.app(in: packedStage.appendingPathComponent("archive"))
+            } else {
+                // No tweaks, so verifyPacked skipped its extract — extract
+                // once here for the final proof only.
+                fallbackStage = try MirsaManagedTmp.begin("runtime-final-packed-proof")
+                let unpacked = fallbackStage!.appendingPathComponent("archive")
+                try IPAEditorService.run("extract", input: output, output: unpacked)
+                finalApp = try IPAEditorService.app(in: unpacked)
+            }
             if options.translateToArabic {
                 let actual = try IPAEditorService.info(in: finalApp)["CFBundleIdentifier"] as? String
                 guard actual == runtimeBundleID else { throw RuntimeTranslationError.invalid }
@@ -892,7 +926,7 @@ enum PersonalCertificateSigner {
                 try BackgroundNotifications.verifyInstalled(app: finalApp, methods: options.backgroundMethods)
             }
         }
-        try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof)
+        try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA)
         let signedInfo = try IPAEditorService.info(in: app)
         var r = Result(url: output, bundleIdentifierChanged:
             (signedInfo["CFBundleIdentifier"] as? String) != (info["CFBundleIdentifier"] as? String),
