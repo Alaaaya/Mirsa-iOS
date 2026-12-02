@@ -59,7 +59,9 @@ struct ClassicEncryptedAppsTab: View {
                                         storeAccount.updateAccount(nil); storeViewID = UUID()
                                         showingAppStore = true } },
                                     onOpen: { tab in withAnimation(MirsaMotion.select) { section = tab } },
-                                    onSignedOut: { storeViewID = UUID() })
+                                    onSignedOut: { storeViewID = UUID() },
+                                    // Patch #70 — refresh after switching/deleting an account.
+                                    onAccountSwitched: { storeAccount.updateAccount(nil); storeViewID = UUID(); Task { await storeAccount.refresh() } })
             }
         }
         // The folded row sits in the dock's own band, so the dock clearance

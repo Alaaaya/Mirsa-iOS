@@ -572,6 +572,8 @@ struct StoreAccountSwitcherSheet: View {
     @State private var loading = true
     @State private var switching: String?
     @State private var error: String?
+    // Patch #70 — the account pending deletion (swipe-to-delete confirmation).
+    @State private var deleting: Row?
 
     private struct Row: Identifiable { let id: String; let account: MirsaStoreAccount; let selected: Bool }
     private var rows: [Row] {
@@ -581,58 +583,75 @@ struct StoreAccountSwitcherSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: MirsaSpacing.s) {
-                    if loading && rows.isEmpty {
-                        StoreSkeletonCard(iconSize: 44)
-                        StoreSkeletonCard(iconSize: 44)
-                    }
-                    ForEach(rows) { row in
-                        Button { select(row) } label: {
-                            HStack(spacing: MirsaSpacing.s) {
-                                StoreMonogram(name: row.account.name, email: row.account.email, size: 44)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(row.account.name.isEmpty ? row.account.email : row.account.name)
-                                        .font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(1)
-                                    Text(row.account.email).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
-                                        .lineLimit(1).truncationMode(.middle)
-                                }
-                                Spacer(minLength: MirsaSpacing.xs)
-                                Text(StoreIdentity.flag(row.account.country) + " " + row.account.country.uppercased())
-                                    .font(MirsaFont.caption.weight(.semibold)).foregroundStyle(MirsaPalette.textSecondary)
-                                if switching == row.id { ProgressView().tint(.white) }
-                                else if row.selected {
-                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(StoreLuxe.identity)
-                                        .accessibilityLabel(tr("Active", "الحالي", ckb: "چالاک", kmr: "Çalak"))
-                                }
+            // Patch #70 — a native List, so each account gets a swipe-to-delete
+            // (the "current" fallback row, when the registry is empty, is not
+            // a real account and cannot be deleted).
+            List {
+                if loading && rows.isEmpty {
+                    StoreSkeletonCard(iconSize: 44)
+                    StoreSkeletonCard(iconSize: 44)
+                }
+                ForEach(rows) { row in
+                    Button { select(row) } label: {
+                        HStack(spacing: MirsaSpacing.s) {
+                            StoreMonogram(name: row.account.name, email: row.account.email, size: 44)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.account.name.isEmpty ? row.account.email : row.account.name)
+                                    .font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(1)
+                                Text(row.account.email).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
+                                    .lineLimit(1).truncationMode(.middle)
                             }
-                            .padding(MirsaSpacing.s)
-                            .storeGlass(radius: 20, tint: row.selected ? StoreLuxe.accent : nil, sheen: row.selected, elevation: 0.5)
+                            Spacer(minLength: MirsaSpacing.xs)
+                            Text(StoreIdentity.flag(row.account.country) + " " + row.account.country.uppercased())
+                                .font(MirsaFont.caption.weight(.semibold)).foregroundStyle(MirsaPalette.textSecondary)
+                            if switching == row.id { ProgressView().tint(.white) }
+                            else if row.selected {
+                                Image(systemName: "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(StoreLuxe.identity)
+                                    .accessibilityLabel(tr("Active", "الحالي", ckb: "چالاک", kmr: "Çalak"))
+                            }
                         }
-                        .buttonStyle(.mirsaPress)
-                        .disabled(switching != nil || row.selected)
-                        .accessibilityElement(children: .combine)
-                    }
-                    Button {
-                        dismiss()
-                        // Let this sheet finish closing before the sign-in sheet opens.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onAddAccount() }
-                    } label: {
-                        Label(tr("Add account", "إضافة حساب", ckb: "زیادکردنی ئەکاونت", kmr: "Hesab zêde bike"), systemImage: "plus.circle.fill")
-                            .font(MirsaFont.button).foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(MirsaSpacing.s)
+                        .storeGlass(radius: 20, tint: row.selected ? StoreLuxe.accent : nil, sheen: row.selected, elevation: 0.5)
                     }
                     .buttonStyle(.mirsaPress)
-                    .disabled(!storeAvailable || switching != nil)
-                    .opacity(storeAvailable ? 1 : 0.55)
-                    .padding(.top, MirsaSpacing.xs)
-                    if let error {
-                        Text(error).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
+                    .disabled(switching != nil || row.selected)
+                    .accessibilityElement(children: .combine)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        // Only real registry accounts can be deleted.
+                        if row.id != "current" {
+                            Button(role: .destructive) { deleting = row } label: {
+                                Label(tr("Delete", "حذف", ckb: "سڕینەوە", kmr: "Jê bibe"), systemImage: "trash")
+                            }
+                        }
                     }
                 }
-                .padding(MirsaSpacing.page)
+                Button {
+                    dismiss()
+                    // Let this sheet finish closing before the sign-in sheet opens.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onAddAccount() }
+                } label: {
+                    Label(tr("Add account", "إضافة حساب", ckb: "زیادکردنی ئەکاونت", kmr: "Hesab zêde bike"), systemImage: "plus.circle.fill")
+                        .font(MirsaFont.button).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(.mirsaPress)
+                .disabled(!storeAvailable || switching != nil)
+                .opacity(storeAvailable ? 1 : 0.55)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+                if let error {
+                    Text(error).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
             .background(StoreGalleryBackground())
             .navigationTitle(storeText("Apple Accounts", "حسابات Apple", de: "Apple-Konten", ckb: "ئەکاونتەکانی Apple", kmr: "Hesabên Apple"))
             .navigationBarTitleDisplayMode(.inline)
@@ -647,6 +666,17 @@ struct StoreAccountSwitcherSheet: View {
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
         .task { await load() }
+        .confirmationDialog(tr("Delete this Apple Account?", "حذف حساب Apple هاد؟", ckb: "ئەم ئەکاونتی Apple ـە بسڕیتەوە؟", kmr: "Vî hesabê Apple jê bibî?"),
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { row in
+            Button(tr("Delete", "حذف", ckb: "سڕینەوە", kmr: "Jê bibe"), role: .destructive) { remove(row) }
+            Button(tr("Cancel", "إلغاء", ckb: "هەڵوەشاندنەوە", kmr: "Betal"), role: .cancel) {}
+        } message: { row in
+            Text(row.account.email + "\n" + tr("Its Apple session is deleted from this device. The other accounts stay.",
+                                                "بتنمسح جلسة Apple تبعو من هالجهاز. باقي الحسابات بتضل.",
+                                                ckb: "دانیشتنی Apple لەم ئامێرە دەسڕدرێتەوە. ئەکاونتەکانی تر دەمێنن.",
+                                                kmr: "Danişîna Apple ji vê cîhazê tê jêbirin. Hesabên din dimînin."))
+        }
     }
 
     private func load() async {
@@ -671,6 +701,30 @@ struct StoreAccountSwitcherSheet: View {
                 dismiss()
             } catch {
                 self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Patch #70 — delete one saved account (its session + Keychain data go,
+    /// the others stay). If it was the selected account, the sheet refreshes
+    /// and the client falls back to the first remaining account.
+    private func remove(_ row: Row) {
+        guard switching == nil else { return }
+        switching = row.id; error = nil
+        let wasSelected = row.id == selectedID
+        Task {
+            defer { switching = nil }
+            do {
+                try await MirsaStoreOnDeviceClient.shared.removeAccount(id: row.id)
+                accounts.removeAll { $0.id == row.id }
+                if wasSelected {
+                    selectedID = try? await MirsaStoreOnDeviceClient.shared.selectedAccountID()
+                    onSwitched()
+                }
+                deleting = nil
+            } catch {
+                self.error = error.localizedDescription
+                deleting = nil
             }
         }
     }

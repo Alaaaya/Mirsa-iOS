@@ -26,6 +26,9 @@ enum StoreFeatureText {
     static var noPins: String { t("No pinned versions.", "ما في إصدارات مثبّتة.", "Keine fixierten Versionen.", "هیچ وەشانێکی جێگیرکراو نییە.", "Tu guherto sabît nîne.") }
     static var becameFree: String { t("Now free!", "صار مجاني!", "Jetzt kostenlos!", "ئێستا بێبەرامبەرە!", "Niha belaş e!") }
     static var remove: String { t("Remove", "إزالة", "Entfernen", "لابردن", "Rake") }
+    // Patch #70 — delete one saved Apple Account (swipe-to-delete).
+    static var removeAccount: String { t("Delete this Apple Account?", "حذف حساب Apple هاد؟", "Diesen Apple Account löschen?", "ئەم ئەکاونتی Apple ـە بسڕیتەوە؟", "Vî hesabê Apple jê bibî?") }
+    static var removeAccountNote: String { t("Its Apple session is deleted from this device. The other accounts stay.", "بتنمسح جلسة Apple تبعو من هالجهاز. باقي الحسابات بتضل.", "Seine Apple-Sitzung wird von diesem Gerät gelöscht. Die anderen Konten bleiben.", "دانیشتنی Apple لەم ئامێرە دەسڕدرێتەوە. ئەکاونتەکانی تر دەمێنن.", "Danişîna Apple ji vê cîhazê tê jêbirin. Hesabên din dimînin.") }
     static var unpin: String { t("Unpin", "إلغاء التثبيت", "Lösen", "لابردنی جێگیرکردن", "Sabîtiyê rake") }
     static var notifications: String { t("Notify me when a saved app becomes free", "نبّهني لما تطبيق محفوظ يصير مجاني", "Benachrichtigen, wenn eine gemerkte App gratis wird", "ئاگادارم بکەرەوە کاتێک ئەپێکی پاشەکەوتکراو بێبەرامبەر دەبێت", "Gava sepanek belaş bibe min agahdar bike") }
     static var autoClean: String { t("Delete the IPA after a confirmed successful install", "احذف الـIPA بعد تثبيت ناجح مؤكّد", "IPA nach bestätigter Installation löschen", "IPA بسڕەوە دوای دامەزراندنی سەرکەوتووی دڵنیاکراو", "Piştî sazkirina serkeftî IPA jê bibe") }

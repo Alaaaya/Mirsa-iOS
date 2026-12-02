@@ -190,11 +190,15 @@ struct ClassicAppStoreAccountPage: View {
     let onAddAccount: () -> Void
     let onOpen: (AppStoreSectionTab) -> Void
     let onSignedOut: () -> Void
+    /// Same refresh the gallery page runs after an account switch.
+    var onAccountSwitched: () -> Void = {}
 
     @State private var path: [ClassicAppStoreAccountRoute] = ClassicAppStoreAccountRoute.initialPath
     @State private var confirmSignOut = false
     @State private var signingOut = false
     @State private var error: String?
+    // Patch #70 — the saved-accounts switcher (list all, switch, delete).
+    @State private var showSwitcher = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -218,6 +222,12 @@ struct ClassicAppStoreAccountPage: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
+        // Patch #70 — the saved-accounts switcher (list all, tap to switch,
+        // swipe to delete each account).
+        .sheet(isPresented: $showSwitcher) {
+            StoreAccountSwitcherSheet(current: model.account, storeAvailable: storeAvailable,
+                                      onSwitched: onAccountSwitched, onAddAccount: onAddAccount)
+        }
         .confirmationDialog(tr("Sign out of this Apple Account?", "تطلع من حساب Apple؟", ckb: "لە ئەکاونتی Apple بچیتە دەرەوە؟", kmr: "Ji hesabê Apple derkevî?"),
                             isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button(tr("Sign out", "تسجيل الخروج", ckb: "چوونە دەرەوە", kmr: "Derkeve"), role: .destructive) { signOut() }
@@ -281,11 +291,9 @@ struct ClassicAppStoreAccountPage: View {
     }
 
     private var accountsGroup: some View {
-        ClassicAppStoreGroup(title: tr("Accounts", "الحسابات", ckb: "ئەکاونتەکان", kmr: "Hesab"),
-                      footer: tr("Mirsa keeps one Apple Account signed in at a time. To use another one, sign out, then add it.",
-                                 "مرسى بيخلّي حساب Apple واحد مسجّل بنفس الوقت. لتستخدم حساب تاني، اطلع من الحالي وبعدين ضيفو.",
-                                 ckb: "Mirsa لە یەک کاتدا تەنها یەک ئەکاونتی Apple دەهێڵێتەوە. بۆ بەکارهێنانی یەکێکی تر، بچۆ دەرەوە و پاشان زیادی بکە.",
-                                 kmr: "Mirsa di carekê de tenê hesabekî Apple têketî dihêle. Ji bo yekî din, derkeve û paşê wî zêde bike.")) {
+        // Patch #70 — the old "one Apple Account at a time" footer is gone:
+        // Mirsa keeps every saved account, each in its own Keychain slot.
+        ClassicAppStoreGroup(title: tr("Accounts", "الحسابات", ckb: "ئەکاونتەکان", kmr: "Hesab")) {
             if let a = model.account {
                 HStack(spacing: MirsaSpacing.s) {
                     ClassicAppStoreAvatar(text: a.name.isEmpty ? a.email : a.name, size: 34)
@@ -300,6 +308,18 @@ struct ClassicAppStoreAccountPage: View {
                 }
                 .padding(.horizontal, MirsaSpacing.card).padding(.vertical, 11)
                 .accessibilityElement(children: .combine)
+                ClassicAppStoreRowDivider()
+            }
+            // Patch #70 — saved accounts: switch between them (the sheet lists
+            // them all, with swipe-to-delete on each).
+            if model.account != nil {
+                Button { StoreHaptics.select(); showSwitcher = true } label: {
+                    ClassicAppStoreRow(icon: "person.2", title: tr("Saved accounts", "الحسابات المحفوظة", ckb: "ئەکاونتە پاشەکەوتکراوەکان", kmr: "Hesabên tomarkirî")) {
+                        ClassicAppStoreChevron()
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("store-saved-accounts")
                 ClassicAppStoreRowDivider()
             }
             Button { onAddAccount() } label: {

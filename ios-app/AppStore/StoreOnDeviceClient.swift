@@ -119,6 +119,28 @@ actor MirsaStoreOnDeviceClient {
         value.selected = id
         try saveRegistry(value)
     }
+    /// Patch #70 — delete one saved account: its session and its Keychain
+    /// data go, the other accounts are untouched. If it was the selected
+    /// account, the first remaining one becomes selected (or the empty
+    /// legacy slot when none remain).
+    func removeAccount(id: String) async throws {
+        guard !switching else { throw MirsaStoreError.busy }
+        var value = try loadRegistry()
+        guard value.ids.contains(id) else { throw MirsaStoreError.invalidInput }
+        switching = true
+        defer { switching = false }
+        // signOut stops its downloads, then wipes its session (account + challenge).
+        try await client(id).signOut()
+        clients.removeValue(forKey: id)
+        value.ids.removeAll { $0 == id }
+        if value.selected == id {
+            value.selected = value.ids.first ?? "legacy"
+        }
+        if value.ids.isEmpty {
+            value = Registry(ids: ["legacy"], selected: "legacy")
+        }
+        try saveRegistry(value)
+    }
     @discardableResult
     func beginAddAccount() async throws -> String {
         guard !switching else { throw MirsaStoreError.busy }

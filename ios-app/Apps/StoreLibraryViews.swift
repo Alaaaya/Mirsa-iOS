@@ -9,6 +9,8 @@ struct StoreLibraryToolsView: View {
     @State private var selectedID: String?
     @Environment(\.dismiss) private var dismiss
     @State private var message: String?
+    // Patch #70 — the account pending deletion (swipe-to-delete confirmation).
+    @State private var deletingAccount: MirsaStoreOnDeviceClient.SavedAccount?
     @AppStorage("mirsa.store.autoCleanIPA") private var autoClean = false
     @State private var notify = false
 
@@ -62,6 +64,14 @@ struct StoreLibraryToolsView: View {
                         } label: {
                             HStack { Text(a.account.email); Spacer(); if a.id == selectedID { Image(systemName: "checkmark") } }
                         }
+                        // Patch #70 — swipe-to-delete on each account (the
+                        // selected account can be deleted too; the client
+                        // falls back to the first remaining account).
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { deletingAccount = a } label: {
+                                Label(T.remove, systemImage: "trash")
+                            }
+                        }
                     }
                     Button(T.addAccount) { onAddAccount() }
                 }
@@ -81,6 +91,29 @@ struct StoreLibraryToolsView: View {
             accounts = (try? await MirsaStoreOnDeviceClient.shared.listAccounts()) ?? []
             selectedID = try? await MirsaStoreOnDeviceClient.shared.selectedAccountID()
             await model.checkWishlist()
+        }
+        // Patch #70 — delete one saved account (its session + Keychain data
+        // go, the others stay). If it was the selected account, the client
+        // falls back to the first remaining one.
+        .confirmationDialog(T.removeAccount, isPresented: Binding(get: { deletingAccount != nil }, set: { if !$0 { deletingAccount = nil } }),
+                            titleVisibility: .visible, presenting: deletingAccount) { a in
+            Button(T.remove, role: .destructive) {
+                Task {
+                    do {
+                        let wasSelected = a.id == selectedID
+                        try await MirsaStoreOnDeviceClient.shared.removeAccount(id: a.id)
+                        accounts.removeAll { $0.id == a.id }
+                        if wasSelected {
+                            selectedID = try? await MirsaStoreOnDeviceClient.shared.selectedAccountID()
+                            onAccountSwitched()
+                        }
+                    } catch { message = error.localizedDescription }
+                    deletingAccount = nil
+                }
+            }
+            Button(T.cancel, role: .cancel) {}
+        } message: { a in
+            Text(a.account.email + "\n" + T.removeAccountNote)
         }
     }
 
