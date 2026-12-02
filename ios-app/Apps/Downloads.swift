@@ -88,6 +88,12 @@ struct DownloadsList: View {
     @ObservedObject var store: AppsStore
     @State private var hexItem: DownloadItem?
     @State private var notice: String?
+    // Patch #68 — native swipe actions + selection mode. Delete removes the
+    // IPA folder only (IPA + meta + icon); the installed app is untouched.
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @State private var deleting: DownloadItem?
+    @State private var deletingMany: [DownloadItem]?
 
     var body: some View {
         if lib.items.isEmpty {
@@ -102,10 +108,40 @@ struct DownloadsList: View {
             .frame(maxWidth: .infinity)
             .appsGlass(cornerRadius: 28)
         } else {
-            VStack(spacing: 10) {
-                ForEach(lib.items) { i in row(i) }
-                Text(tr("Total ", "المجموع ") + ByteCountFormatter.string(fromByteCount: lib.totalSize, countStyle: .file))
-                    .font(.caption).foregroundStyle(.white.opacity(0.5))
+            VStack(spacing: 0) {
+                if selecting { selectionBar } else { selectButton }
+                List {
+                    ForEach(lib.items) { i in
+                        row(i)
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            // Patch #68 — native swipe actions: Share (purple)
+                            // on the leading edge, Delete (red) on the trailing
+                            // edge. A full swipe runs Delete (confirmation first).
+                            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                                Button { share(i) } label: {
+                                    Label(tr("Share", "مشاركة"), systemImage: "square.and.arrow.up")
+                                }
+                                .tint(MirsaPalette.accent)
+                            }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                                Button(role: .destructive) { deleting = i } label: {
+                                    Label(tr("Delete", "حذف"), systemImage: "trash")
+                                }
+                            }
+                    }
+                    Text(tr("Total ", "المجموع ") + ByteCountFormatter.string(fromByteCount: lib.totalSize, countStyle: .file))
+                        .font(.caption).foregroundStyle(.white.opacity(0.5))
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.hidden)
+                // Patch #68 — pull the list down to reveal the selection bar.
+                .refreshable { selecting = true }
             }
             .sheet(item: $hexItem) { i in
                 NavigationStack {
@@ -124,12 +160,83 @@ struct DownloadsList: View {
             .alert(tr("Mirsa", "مرسى"), isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button(tr("OK", "تمام")) {}
             } message: { Text(notice ?? "") }
+            .confirmationDialog(tr("Delete this download?", "حذف هالتنزيل؟"),
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { i in
+                Button(tr("Delete", "حذف"), role: .destructive) {
+                    lib.remove(i); selected.remove(i.id); deleting = nil
+                }
+            } message: { i in
+                // The IPA folder only — the installed app stays untouched.
+                Text(i.name + " · " + i.version)
+            }
+            .confirmationDialog(tr("Delete the selected downloads?", "حذف التنزيلات المحددة؟"),
+                                isPresented: Binding(get: { deletingMany != nil }, set: { if !$0 { deletingMany = nil } }),
+                                titleVisibility: .visible, presenting: deletingMany) { items in
+                Button(tr("Delete", "حذف") + " (\(items.count))", role: .destructive) {
+                    for i in items { lib.remove(i) }
+                    selected.removeAll(); selecting = false; deletingMany = nil
+                }
+            } message: { items in
+                Text(items.prefix(3).map(\.name).joined(separator: "، ") + (items.count > 3 ? "، …" : ""))
+            }
         }
     }
+
+    /// Patch #68 — the selection bar (Select all / Delete selected / Cancel).
+    /// Shown while selecting; a "Select" button in the list header enters it.
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Button(tr("Select all", "تحديد الكل")) {
+                selected = Set(lib.items.map(\.id))
+            }
+            .buttonStyle(.mirsaSecondary)
+            Button {
+                deletingMany = lib.items.filter { selected.contains($0.id) }
+            } label: {
+                Text(tr("Delete selected", "حذف المحدد") + " (\(selected.count))")
+            }
+            .buttonStyle(.mirsaSecondary)
+            .disabled(selected.isEmpty)
+            Spacer()
+            Button(tr("Cancel", "إلغاء")) {
+                selecting = false; selected.removeAll()
+            }
+            .buttonStyle(.mirsaSecondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    /// Patch #68 — the "Select" entry point, shown above the list when not
+    /// selecting (the pull-down gesture enters it too).
+    private var selectButton: some View {
+        HStack {
+            Spacer()
+            Button(tr("Select", "تحديد")) { selecting = true }
+                .buttonStyle(.mirsaSecondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+    }
+
+    private func share(_ i: DownloadItem) {
+        // ShareLink needs a view; the swipe action opens the share sheet
+        // through the same URL the context menu shares.
+        shareURL = DownloadsLibrary.ipaURL(i)
+    }
+    @State private var shareURL: URL?
 
     private func row(_ i: DownloadItem) -> some View {
         let installed = store.apps.first { $0.id == i.bundleID }
         return HStack(spacing: 12) {
+            // Patch #68 — selection circle in selection mode.
+            if selecting {
+                Button { toggleSelect(i) } label: {
+                    Image(systemName: selected.contains(i.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(selected.contains(i.id) ? MirsaPalette.accent : .white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+            }
             Group {
                 if let img = MirsaIconCache.image(id: "download|" + i.id, path: DownloadsLibrary.iconURL(i).path) {
                     Image(uiImage: img).resizable()
@@ -160,14 +267,23 @@ struct DownloadsList: View {
         }
         .padding(12)
         .appsGlass(cornerRadius: 20)
+        .contentShape(Rectangle())
+        .onTapGesture { if selecting { toggleSelect(i) } }
         .contextMenu {
             Button { install(i) } label: { Label(tr("Install", "نصّب"), systemImage: "arrow.down.app") }
             Button { importToLibrary(i) } label: { Label(tr("Import to app library", "استيراد لمكتبة التطبيقات"), systemImage: "square.and.arrow.down.on.square") }
             Button { hexItem = i } label: { Label(tr("Hex editor", "محرر Hex"), systemImage: "number") }
             ShareLink(item: DownloadsLibrary.ipaURL(i)) { Label(tr("Share IPA", "شارك الـIPA"), systemImage: "square.and.arrow.up") }
             Divider()
-            Button(role: .destructive) { lib.remove(i) } label: { Label(tr("Delete", "حذف"), systemImage: "trash") }
+            Button(role: .destructive) { deleting = i } label: { Label(tr("Delete", "حذف"), systemImage: "trash") }
         }
+        .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
+            if let url = shareURL { ShareSheet(items: [url]) }
+        }
+    }
+
+    private func toggleSelect(_ i: DownloadItem) {
+        if selected.contains(i.id) { selected.remove(i.id) } else { selected.insert(i.id) }
     }
 
     private func install(_ i: DownloadItem) {

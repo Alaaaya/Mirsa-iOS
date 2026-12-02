@@ -2354,6 +2354,8 @@ enum MirsaTr {
         "Completed": "Abgeschlossen",
         "Could not delete %d item(s)": "%d Element(e) konnten nicht gelöscht werden",
         "Delete selected": "Auswahl löschen",
+        "Delete the selected downloads?": "Ausgewählte Downloads löschen?",
+        "Delete this download?": "Diesen Download löschen?",
         "Download finished": "Download abgeschlossen",
         "Download link": "Link herunterladen",
         "Enter link": "Link eingeben",

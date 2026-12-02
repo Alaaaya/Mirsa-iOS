@@ -416,6 +416,10 @@ struct PersonalAppsHub: View {
     /// Bulk delete: apps selected in grid mode, confirmed in one dialog that
     /// reuses the single-delete path (`library.delete`) per app.
     @State private var deletingMany: [PersonalLibraryApp]?
+    // Patch #68 — list-mode selection: native swipe actions + a selection
+    // bar (Select all / Delete selected / Cancel) with circles on each card.
+    @State private var selecting = false
+    @State private var selected: Set<UUID> = []
     @AppStorage("mirsa.personal.projects.sort") private var sort = "newest"
     @State private var drafts: [UUID: PersonalProjectDraft] = [:]
     /// Newest signed apps, for the mini grid on the signed-apps card.
@@ -446,6 +450,180 @@ struct PersonalAppsHub: View {
         var text = apps.prefix(3).map(\.name).joined(separator: "، ")
         if apps.count > 3 { text += "، …" }
         return text
+    }
+
+    /// Patch #68 — the fixed top section (header, the two cards, busy, empty
+    /// state), shared by grid mode (ScrollView) and list mode (List).
+    @ViewBuilder
+    private var topSection: some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+            MirsaPageHeader(title: personalText("Projects", "المشاريع")) {
+                Menu {
+                    // Patch #64: the add menu is the shared MirsaAddMenu —
+                    // same order and icons as the Apps page (Files, link,
+                    // Browser); it used to be three inline Buttons here.
+                    MirsaAddMenu(onFiles: { importing = true }, onLink: { importingURL = true }, onBrowser: { showBrowser = true })
+                } label: {
+                    MirsaRoundIcon(systemName: "plus")
+                }.disabled(busy || library.loadError != nil)
+                // Patch #66 — circular gear button for the signing
+                // settings (compression, auto-install, filename).
+                Button { showSigningSettings = true } label: {
+                    MirsaRoundIcon(systemName: "gearshape")
+                }.buttonStyle(.mirsaPress)
+                .accessibilityLabel(personalText("Signing settings", "إعدادات التوقيع"))
+                Button { gridMode.toggle() } label: {
+                    MirsaRoundIcon(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
+                }.buttonStyle(.mirsaPress)
+                .accessibilityLabel(personalText("Toggle list and grid", "تبديل القائمة والشبكة"))
+                Menu {
+                    Picker(personalText("Sort projects", "ترتيب المشاريع"), selection: $sort) {
+                        Text(personalText("Newest first", "الأحدث أولاً")).tag("newest")
+                        Text(personalText("Oldest first", "الأقدم أولاً")).tag("oldest")
+                        Text(personalText("Name", "الاسم")).tag("name")
+                    }
+                } label: {
+                    MirsaRoundIcon(systemName: "line.3.horizontal.decrease")
+                }
+            }
+            HStack(spacing: MirsaSpacing.m) {
+                Button { showCertificates = true } label: {
+                    VStack(spacing: MirsaSpacing.s) {
+                        Image(systemName: "signature")
+                            .font(.system(size: 30, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 64, height: 64)
+                            .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
+                            .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+                        Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
+                    }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
+                    .background(MirsaPalette.certificatesGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
+                    .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.certificatesTop)
+                }.buttonStyle(.mirsaPress)
+                .accessibilityIdentifier("projects-certificates-card")
+                Button { showSignedApps = true } label: {
+                    VStack(spacing: MirsaSpacing.s) {
+                        signedAppsStack
+                        Text(signedAppsCardTitle).font(MirsaFont.cardTitle)
+                    }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
+                    .background(MirsaPalette.signedAppsGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
+                    .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.signedAppsTop)
+                }.buttonStyle(.mirsaPress)
+                .accessibilityIdentifier("projects-signed-apps-card")
+            }
+            .mirsaAppear()
+            if busy { ProgressView() }
+            if library.apps.isEmpty {
+                VStack(spacing: MirsaSpacing.s) {
+                    Image(systemName: "square.stack.3d.up").font(.system(size: 40, weight: .regular)).foregroundStyle(MirsaPalette.accentSoft)
+                    Text(personalText("Your personal library starts here", "مكتبتك الخاصة بتبدأ هون")).font(MirsaFont.cardTitle).multilineTextAlignment(.center)
+                    Text(personalText("Import an IPA, then open it to edit and sign. Nothing is installed automatically.",
+                              "استورد IPA وافتحه لتعدّله وتوقّعه. ما بينثبت شي تلقائياً."))
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
+                }.frame(maxWidth: .infinity).padding(MirsaSpacing.xl).appsGlass(cornerRadius: MirsaRadius.l)
+                .mirsaAppear(delay: 0.05)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var errorText: some View {
+        if let error = library.loadError ?? message {
+            Text(error).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Patch #68 — the projects as a native List: swipe left/right for
+    /// Export (purple) and Delete (red, confirmation first); a full swipe
+    /// runs Delete. Pull down to reveal the selection bar; in selection
+    /// mode each card gets a circle, and Cancel leaves the mode. Delete
+    /// removes the IPA + manifest + icon + draft only — never the
+    /// installed app.
+    private var projectsList: some View {
+        VStack(spacing: 0) {
+            if selecting { selectionBar } else { selectButton }
+            List {
+                ForEach(sortedApps) { app in
+                    projectRow(app)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                            Button { sharing = app } label: {
+                                Label(personalText("Export IPA", "تصدير IPA"), systemImage: "square.and.arrow.up")
+                            }
+                            .tint(MirsaPalette.accent)
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { deleting = app } label: {
+                                Label(personalText("Delete", "حذف"), systemImage: "trash")
+                            }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .scrollIndicators(.hidden)
+            .animation(.easeInOut(duration: 0.25), value: sort)
+            // Patch #68 — pull the list down to reveal the selection bar.
+            .refreshable { selecting = true }
+        }
+    }
+
+    /// Patch #68 — one project card, with a selection circle in selection mode.
+    private func projectRow(_ app: PersonalLibraryApp) -> some View {
+        HStack(spacing: 12) {
+            if selecting {
+                Button { toggleSelect(app) } label: {
+                    Image(systemName: selected.contains(app.id) ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22))
+                        .foregroundStyle(selected.contains(app.id) ? MirsaPalette.accent : .white.opacity(0.5))
+                }
+                .buttonStyle(.plain)
+            }
+            projectCard(app)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if selecting { toggleSelect(app) } }
+        .contextMenu { appMenu(app) }
+    }
+
+    private func toggleSelect(_ app: PersonalLibraryApp) {
+        if selected.contains(app.id) { selected.remove(app.id) } else { selected.insert(app.id) }
+    }
+
+    /// Patch #68 — the selection bar (Select all / Delete selected / Cancel).
+    private var selectionBar: some View {
+        HStack(spacing: 10) {
+            Button(personalText("Select all", "تحديد الكل")) {
+                selected = Set(sortedApps.map(\.id))
+            }
+            .buttonStyle(.mirsaSecondary)
+            Button {
+                deletingMany = sortedApps.filter { selected.contains($0.id) }
+            } label: {
+                Text(personalText("Delete selected", "حذف المحدد") + " (\(selected.count))")
+            }
+            .buttonStyle(.mirsaSecondary)
+            .disabled(selected.isEmpty)
+            Spacer()
+            Button(personalText("Cancel", "إلغاء")) {
+                selecting = false; selected.removeAll()
+            }
+            .buttonStyle(.mirsaSecondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    /// Patch #68 — the "Select" entry point, shown above the list when not
+    /// selecting (the pull-down gesture enters it too).
+    private var selectButton: some View {
+        HStack {
+            Spacer()
+            Button(personalText("Select", "تحديد")) { selecting = true }
+                .buttonStyle(.mirsaSecondary)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
     }
     @ViewBuilder
     private func appMenu(_ app: PersonalLibraryApp) -> some View {
@@ -586,75 +764,13 @@ struct PersonalAppsHub: View {
     var body: some View {
         ZStack {
             AuroraBackground()
-            ScrollView {
-                VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                    MirsaPageHeader(title: personalText("Projects", "المشاريع")) {
-                        Menu {
-                            // Patch #64: the add menu is the shared MirsaAddMenu —
-                            // same order and icons as the Apps page (Files, link,
-                            // Browser); it used to be three inline Buttons here.
-                            MirsaAddMenu(onFiles: { importing = true }, onLink: { importingURL = true }, onBrowser: { showBrowser = true })
-                        } label: {
-                            MirsaRoundIcon(systemName: "plus")
-                        }.disabled(busy || library.loadError != nil)
-                        // Patch #66 — circular gear button for the signing
-                        // settings (compression, auto-install, filename).
-                        Button { showSigningSettings = true } label: {
-                            MirsaRoundIcon(systemName: "gearshape")
-                        }.buttonStyle(.mirsaPress)
-                        .accessibilityLabel(personalText("Signing settings", "إعدادات التوقيع"))
-                        Button { gridMode.toggle() } label: {
-                            MirsaRoundIcon(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
-                        }.buttonStyle(.mirsaPress)
-                        .accessibilityLabel(personalText("Toggle list and grid", "تبديل القائمة والشبكة"))
-                        Menu {
-                            Picker(personalText("Sort projects", "ترتيب المشاريع"), selection: $sort) {
-                                Text(personalText("Newest first", "الأحدث أولاً")).tag("newest")
-                                Text(personalText("Oldest first", "الأقدم أولاً")).tag("oldest")
-                                Text(personalText("Name", "الاسم")).tag("name")
-                            }
-                        } label: {
-                            MirsaRoundIcon(systemName: "line.3.horizontal.decrease")
-                        }
-                    }
-                    HStack(spacing: MirsaSpacing.m) {
-                        Button { showCertificates = true } label: {
-                            VStack(spacing: MirsaSpacing.s) {
-                                Image(systemName: "signature")
-                                    .font(.system(size: 30, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 64, height: 64)
-                                    .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
-                                    .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
-                                Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
-                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
-                            .background(MirsaPalette.certificatesGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
-                            .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.certificatesTop)
-                        }.buttonStyle(.mirsaPress)
-                        .accessibilityIdentifier("projects-certificates-card")
-                        Button { showSignedApps = true } label: {
-                            VStack(spacing: MirsaSpacing.s) {
-                                signedAppsStack
-                                Text(signedAppsCardTitle).font(MirsaFont.cardTitle)
-                            }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
-                            .background(MirsaPalette.signedAppsGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
-                            .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.signedAppsTop)
-                        }.buttonStyle(.mirsaPress)
-                        .accessibilityIdentifier("projects-signed-apps-card")
-                    }
-                    .mirsaAppear()
-                    if busy { ProgressView() }
-                    if library.apps.isEmpty {
-                        VStack(spacing: MirsaSpacing.s) {
-                            Image(systemName: "square.stack.3d.up").font(.system(size: 40, weight: .regular)).foregroundStyle(MirsaPalette.accentSoft)
-                            Text(personalText("Your personal library starts here", "مكتبتك الخاصة بتبدأ هون")).font(MirsaFont.cardTitle).multilineTextAlignment(.center)
-                            Text(personalText("Import an IPA, then open it to edit and sign. Nothing is installed automatically.",
-                                      "استورد IPA وافتحه لتعدّله وتوقّعه. ما بينثبت شي تلقائياً."))
-                                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
-                        }.frame(maxWidth: .infinity).padding(MirsaSpacing.xl).appsGlass(cornerRadius: MirsaRadius.l)
-                        .mirsaAppear(delay: 0.05)
-                    }
-                    if gridMode {
+            // Patch #68 — list mode uses a native List (swipe actions), so the
+            // top section stays fixed and the List scrolls on its own. Grid
+            // mode keeps its ScrollView (it has its own selection already).
+            if gridMode {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+                        topSection
                         PersonalAppsHome(apps: sortedApps, allAppIDs: library.apps.map(\.id), library: library,
                                          onOpen: { detail = $0 }, menu: { appMenu($0) }, iconOverlay: { _ in EmptyView() },
                                          onDeleteSelected: { apps in
@@ -662,19 +778,21 @@ struct PersonalAppsHub: View {
                                              if apps.count == 1 { deleting = apps[0] } else { deletingMany = apps }
                                          })
                             .frame(minHeight: 520)
-                    } else {
-                    ForEach(sortedApps) { app in
-                        projectCard(app)
-                        .contextMenu { appMenu(app) }
-                    }
-                    .animation(.easeInOut(duration: 0.25), value: sort)
-                    }
-                    if let error = library.loadError ?? message {
-                        Text(error).font(.footnote).foregroundStyle(.secondary)
-                    }
-                }.padding(.horizontal, MirsaSpacing.page).padding(.top, MirsaSpacing.xs).padding(.bottom, MirsaSpacing.xl)
-            }.scrollIndicators(.hidden)
-            .mirsaStatusBarScrim()
+                        errorText
+                    }.padding(.horizontal, MirsaSpacing.page).padding(.top, MirsaSpacing.xs).padding(.bottom, MirsaSpacing.xl)
+                }.scrollIndicators(.hidden)
+                .mirsaStatusBarScrim()
+            } else {
+                VStack(spacing: 0) {
+                    topSection
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.top, MirsaSpacing.xs)
+                    projectsList
+                    errorText
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.bottom, MirsaSpacing.xl)
+                }
+            }
         }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
@@ -735,6 +853,9 @@ struct PersonalAppsHub: View {
                 for app in apps {
                     do { try library.delete(app) } catch { message = error.localizedDescription; break }
                 }
+                // Patch #68 — a bulk delete from list-mode selection leaves
+                // selection mode (grid mode never sets `selecting`).
+                selecting = false; selected.removeAll()
                 deletingMany = nil
             }
         } message: { apps in

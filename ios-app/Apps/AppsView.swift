@@ -148,33 +148,40 @@ struct AppsTab: View {
                             Spacer()
                             Button(L.t("settings.done")) { segment = .container }
                         }
-                        ScrollView {
-                            DownloadsList(store: store)
-                        }
+                        // Patch #68 — the List scrolls on its own; no
+                        // ScrollView wrapper (nested scrolling).
+                        DownloadsList(store: store)
                         Spacer()
                     }
                     .padding(MirsaSpacing.page)
                     .background(MirsaPalette.sheet.ignoresSafeArea())
                 }
             } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                    header
-                    HeroCard(store: store, onSignIn: { showLogin = true }, onRefresh: refreshAll)
-                        .mirsaAppear()
-                    statusWarnings
-                    segmentControl
-                        .mirsaAppear(delay: 0.05)
-                    grid
-                        .mirsaAppear(delay: 0.1)
+                // Patch #68 — downloads use a native List (swipe actions), so
+                // the top section stays fixed and the List scrolls on its own.
+                // A List inside the ScrollView below would nest scrolling.
+                if segment == .downloads {
+                    VStack(spacing: 0) {
+                        topSection
+                            .padding(.horizontal, MirsaSpacing.page)
+                            .padding(.top, MirsaSpacing.xs)
+                        DownloadsList(store: store)
+                    }
+                } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+                        topSection
+                        grid
+                            .mirsaAppear(delay: 0.1)
+                    }
+                    .padding(.horizontal, MirsaSpacing.page)
+                    .padding(.top, MirsaSpacing.xs)
+                    // Keeps the last row clear of the floating + button.
+                    .padding(.bottom, 96)
                 }
-                .padding(.horizontal, MirsaSpacing.page)
-                .padding(.top, MirsaSpacing.xs)
-                // Keeps the last row clear of the floating + button.
-                .padding(.bottom, 96)
-            }
-            .scrollIndicators(.hidden)
-            .mirsaStatusBarScrim()
+                .scrollIndicators(.hidden)
+                .mirsaStatusBarScrim()
+                }
 
             fab
                 .padding(.trailing, MirsaSpacing.page)
@@ -347,6 +354,19 @@ struct AppsTab: View {
             .buttonStyle(.mirsaPress)
             .appsGlassCapsule()
             .accessibilityLabel(L.t("settings.title"))
+        }
+    }
+
+    /// Patch #68 — the fixed top section (header, hero, warnings, segment
+    /// control), shared by the scrolling grid and the downloads List.
+    private var topSection: some View {
+        VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+            header
+            HeroCard(store: store, onSignIn: { showLogin = true }, onRefresh: refreshAll)
+                .mirsaAppear()
+            statusWarnings
+            segmentControl
+                .mirsaAppear(delay: 0.05)
         }
     }
 
