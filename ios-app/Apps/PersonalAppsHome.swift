@@ -156,7 +156,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     /// closures written with explicit types.
     @ViewBuilder private func folderOverlay(_ fid: String) -> some View {
         let closeOverlay: () -> Void = { withAnimation(.easeOut(duration: 0.2)) { openFolder = nil } }
-        return MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs, order: appIDStrings,
+        MirsaFolderOverlay(store: store, folderID: fid, visible: visibleIDs, order: appIDStrings,
                                   onClose: closeOverlay,
                                   tile: { (id: String) in if let a = app(id) { tile(a) } })
     }

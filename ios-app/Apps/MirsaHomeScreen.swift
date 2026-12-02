@@ -409,6 +409,19 @@ struct MirsaFolderOverlay<Tile: View>: View {
     let onClose: () -> Void
     @ViewBuilder let tile: (String) -> Tile
 
+    /// Explicit initializer (#62): the memberwise initializer did not accept
+    /// `order` (CI: "extra argument 'order' in call"), so the sort order is
+    /// wired here. `order` defaults to nil for the main-home call site,
+    /// which keeps the stored manual order.
+    init(store: MirsaHomeLayoutStore, folderID: String, visible: Set<String>, order: [String]? = nil, onClose: @escaping () -> Void, @ViewBuilder tile: @escaping (String) -> Tile) {
+        self.store = store
+        self.folderID = folderID
+        self.visible = visible
+        self.order = order
+        self.onClose = onClose
+        self.tile = tile
+    }
+
     private var folder: MirsaHomeFolder? { store.layout.folder(folderID) }
     /// Members in the caller's sort order when one is given, otherwise the
     /// stored manual order.

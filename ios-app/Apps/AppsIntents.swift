@@ -37,7 +37,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                 "جدد التطبيقات في \(.applicationName)",
                 "جدد تطبيقات \(.applicationName)",
             ],
-            shortTitle: tr("Renew Apps", "جدد التطبيقات"),
+            shortTitle: "\(tr("Renew Apps", "جدد التطبيقات"))",
             systemImageName: "arrow.clockwise.circle"
         )
         AppShortcut(intent: RefreshAllAppsIntent(),
@@ -46,7 +46,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                         "جدد كل التطبيقات مع \(.applicationName)",
                         "جدد كل التطبيقات في \(.applicationName)",
                     ],
-                    shortTitle: tr("Renew All Apps", "جدد كل التطبيقات"),
+                    shortTitle: "\(tr("Renew All Apps", "جدد كل التطبيقات"))",
                     systemImageName: "arrow.clockwise")
         AppShortcut(intent: RefreshAppIntent(),
                     phrases: [
@@ -54,14 +54,14 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                         "جدد تطبيق مع \(.applicationName)",
                         "جدد تطبيق في \(.applicationName)",
                     ],
-                    shortTitle: tr("Renew App", "جدد تطبيق"),
+                    shortTitle: "\(tr("Renew App", "جدد تطبيق"))",
                     systemImageName: "app.badge.checkmark")
         AppShortcut(intent: OpenAppInMirsaIntent(),
                     phrases: [
                         "Open an app in \(.applicationName)",
                         "افتح تطبيق في \(.applicationName)",
                     ],
-                    shortTitle: tr("Open App in Mirsa", "افتح تطبيق في مرسى"),
+                    shortTitle: "\(tr("Open App in Mirsa", "افتح تطبيق في مرسى"))",
                     systemImageName: "app")
         AppShortcut(
             intent: InstallFromLinkIntent(),
@@ -69,7 +69,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                 "Install IPA with \(.applicationName)",
                 "ثبّت IPA مع \(.applicationName)",
             ],
-            shortTitle: tr("Install from Link", "ثبّت من رابط"),
+            shortTitle: "\(tr("Install from Link", "ثبّت من رابط"))",
             systemImageName: "arrow.down.app"
         )
     }
