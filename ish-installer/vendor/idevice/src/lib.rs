@@ -252,6 +252,9 @@ pub struct Idevice {
     label: String,
     /// Cached device UDID for convenience in higher-level protocols
     udid: Option<String>,
+    // Scoped to one explicit read-only User-app discovery call/connection.
+    #[cfg(feature = "readonly_probe")]
+    readonly_user_discovery: bool,
 }
 
 impl Idevice {
@@ -265,6 +268,8 @@ impl Idevice {
             socket: Some(socket),
             label: label.into(),
             udid: None,
+            #[cfg(feature = "readonly_probe")]
+            readonly_user_discovery: false,
         }
     }
 
@@ -365,7 +370,7 @@ impl Idevice {
     /// Returns `IdeviceError` if serialization or transmission fails
     async fn send_plist(&mut self, message: plist::Value) -> Result<(), IdeviceError> {
         #[cfg(feature = "readonly_probe")]
-        readonly_probe::plist_request(&message)?;
+        readonly_probe::plist_request_scoped(&message, self.readonly_user_discovery)?;
         if let Some(socket) = &mut self.socket {
             debug!("Sending plist: {}", pretty_print_plist(&message));
 
@@ -581,6 +586,7 @@ impl Idevice {
     async fn read_plist(&mut self) -> Result<plist::Dictionary, IdeviceError> {
         let res = self.read_plist_value().await?;
         let res: plist::Dictionary = plist::from_value(&res)?;
+        #[cfg(not(feature = "readonly_probe"))]
         debug!("Received plist: {}", pretty_print_dictionary(&res));
 
         if let Some(e) = res.get("Error") {
@@ -594,6 +600,7 @@ impl Idevice {
                     }
                 }
                 _ => {
+                    #[cfg(not(feature = "readonly_probe"))]
                     tracing::error!("Error is not a string or integer from read_plist: {e:?}");
                     return Err(IdeviceError::UnexpectedResponse(
                         "error value is not a string or integer".to_string(),
@@ -622,7 +629,7 @@ impl Idevice {
             socket.read_exact(&mut buf).await?;
             let len = u32::from_be_bytes(buf);
             #[cfg(feature = "readonly_probe")]
-            readonly_probe::length(u64::from(len))?;
+            readonly_probe::plist_length(u64::from(len), self.readonly_user_discovery)?;
             let mut buf = vec![0; len as usize];
             socket.read_exact(&mut buf).await?;
             let res: plist::Value = plist::from_bytes(&buf)?;

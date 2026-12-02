@@ -50,6 +50,27 @@ async fn lookup(provider: &mut impl RsdProvider, port: u16) -> Result<bool> {
     }
     Ok(result.contains_key(BUNDLE))
 }
+async fn discovery(provider: &mut impl RsdProvider, port: u16) -> Result<Vec<(String, String)>> {
+    let stream = provider.connect_to_service_port(port).await?;
+    let mut client = <InstallationProxyClient as RsdService>::from_stream(stream).await?;
+    Ok(client.find_mirsa_user_apps().await?)
+}
+pub async fn find_mirsa(rsd: &RsdHandshake, provider: &mut impl RsdProvider) -> Result<()> {
+    std::println!("البحث عن معرّفات مرسى بين تطبيقات المستخدم، قراءة فقط");
+    let port = advertised(rsd, INSTALL).ok_or("User lookup service unavailable")?;
+    let matches = read_log::stage("installation-proxy-user-mirsa-discovery", async {
+        Ok(timeout(Duration::from_secs(30), discovery(provider, port)).await??)
+    })
+    .await?;
+    if matches.is_empty() {
+        std::println!("ما لقيت معرّف تطبيق فيه mirsa ضمن تطبيقات المستخدم.");
+    }
+    for (id, name) in matches {
+        std::println!("{}  {}", id, name);
+    }
+    std::println!("عرضت النتائج المطابقة فقط. ما حفظت قائمة التطبيقات وما غيّرت شي.");
+    Ok(())
+}
 pub async fn run(rsd: &RsdHandshake, provider: &mut impl RsdProvider) -> Result<()> {
     std::println!("فحص خدمات التثبيت، قراءة فقط");
     let mut complete = true;
@@ -319,6 +340,132 @@ mod tests {
         let mut client = AfcClient::new(Idevice::new(Box::new(a), ""));
         assert!(client.read().await.is_err());
         task.await.unwrap();
+    }
+    async fn discovery_case(response: plist::Value) -> Result<Vec<(String, String)>> {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            checkin(&mut b).await;
+            let req = receive(&mut b).await;
+            assert!(idevice::readonly_probe::plist_request(&req).is_err());
+            idevice::readonly_probe::plist_request_scoped(&req, true).unwrap();
+            assert_eq!(
+                req,
+                value(
+                    serde_json::json!({"Command":"Lookup","ClientOptions":{"ApplicationType":"User"}})
+                )
+            );
+            reply(&mut b, response).await;
+            let mut last = [0u8; 1];
+            assert_eq!(b.read(&mut last).await.unwrap(), 0);
+        });
+        let mut client = <InstallationProxyClient as RsdService>::from_stream(Box::new(a)).await?;
+        assert!(client.get_apps(Some("User"), None).await.is_err());
+        let result = client.find_mirsa_user_apps().await;
+        // Capability is always revoked after the one request, including errors.
+        assert!(client.get_apps(Some("User"), None).await.is_err());
+        drop(client);
+        server.await.unwrap();
+        Ok(result?)
+    }
+    #[tokio::test]
+    async fn discovery_filters_ids_case_insensitively_not_names_and_sanitizes_matches() {
+        let result = discovery_case(value(serde_json::json!({"LookupResult":{
+            "com.private.unrelated":{"CFBundleDisplayName":"mirsa should not match"},
+            "com.alaa.mirsa.TEAM":{"CFBundleDisplayName":"Mirsa\n\u{001b}\u{202e}","ApplicationType":"User"},
+            "COM.ALAA.MIRSA2":{"CFBundleName":"مرسى"},
+            "com.system.mirsa":{"CFBundleName":"System","ApplicationType":"System"}
+        }}))).await.unwrap();
+        assert_eq!(
+            result,
+            vec![
+                ("COM.ALAA.MIRSA2".into(), "مرسى".into()),
+                ("com.alaa.mirsa.TEAM".into(), "Mirsa".into())
+            ]
+        );
+    }
+    #[tokio::test]
+    async fn discovery_empty_malformed_and_private_unrelated_metadata_handled_without_dump() {
+        assert!(
+            discovery_case(value(serde_json::json!({"LookupResult":{}})))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            discovery_case(value(
+                serde_json::json!({"LookupResult":{"com.private.other":"private ignored metadata"}})
+            ))
+            .await
+            .unwrap()
+            .is_empty()
+        );
+        assert!(
+            discovery_case(value(
+                serde_json::json!({"LookupResult":{"com.alaa.mirsa":"malformed"}})
+            ))
+            .await
+            .is_err()
+        );
+        assert!(
+            discovery_case(value(serde_json::json!({"Error":"SyntheticError"})))
+                .await
+                .is_err()
+        );
+    }
+    #[tokio::test]
+    async fn discovery_caps_matches_and_rejects_terminal_bundle_injection() {
+        let mut apps = serde_json::Map::new();
+        for i in 0..129 {
+            apps.insert(format!("com.mirsa.{}", i), serde_json::json!({}));
+        }
+        assert!(
+            discovery_case(value(serde_json::json!({"LookupResult":apps})))
+                .await
+                .is_err()
+        );
+        assert!(
+            discovery_case(value(
+                serde_json::json!({"LookupResult":{"com.mirsa.\n":{"CFBundleName":"x"}}})
+            ))
+            .await
+            .is_err()
+        );
+    }
+    #[test]
+    fn discovery_policy_stays_narrow_and_per_connection_with_bounded_frames() {
+        for kind in ["Any", "System", "user", ""] {
+            assert!(idevice::readonly_probe::plist_request_scoped(&value(serde_json::json!({"Command":"Lookup","ClientOptions":{"ApplicationType":kind}})),true).is_err());
+        }
+        for command in [
+            "Install",
+            "Upgrade",
+            "Uninstall",
+            "Browse",
+            "Archive",
+            "Restore",
+        ] {
+            assert!(idevice::readonly_probe::plist_request_scoped(&value(serde_json::json!({"Command":command,"ClientOptions":{"ApplicationType":"User"}})),true).is_err());
+        }
+        assert!(idevice::readonly_probe::plist_request_scoped(&value(serde_json::json!({"Command":"Lookup","ClientOptions":{"ApplicationType":"User","BundleIDs":["com.other"]}})),true).is_err());
+        assert!(idevice::readonly_probe::plist_length(1024 * 1024 + 1, false).is_err());
+        assert!(idevice::readonly_probe::plist_length(16 * 1024 * 1024, true).is_ok());
+        assert!(idevice::readonly_probe::plist_length(16 * 1024 * 1024 + 1, true).is_err());
+        assert!(idevice::readonly_probe::plist_length(u64::MAX, true).is_err());
+    }
+    #[tokio::test]
+    async fn discovery_oversize_frame_rejected_before_allocation_and_policy_reset() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            checkin(&mut b).await;
+            let _ = receive(&mut b).await;
+            b.write_u32(16 * 1024 * 1024 + 1).await.unwrap();
+        });
+        let mut client = <InstallationProxyClient as RsdService>::from_stream(Box::new(a))
+            .await
+            .unwrap();
+        assert!(client.find_mirsa_user_apps().await.is_err());
+        assert!(client.get_apps(Some("User"), None).await.is_err());
+        server.await.unwrap();
     }
     #[tokio::test]
     async fn unavailable_services_do_not_connect() {

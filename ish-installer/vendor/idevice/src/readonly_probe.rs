@@ -28,7 +28,14 @@ pub fn afc_request(p: &AfcPacket) -> Result<(), IdeviceError> {
     }
     afc_lengths(p.header.entire_len, p.header.header_payload_len)
 }
+pub fn plist_length(len: u64, discovery: bool) -> Result<(), IdeviceError> {
+    let max = if discovery { 16 * 1024 * 1024 } else { 1024 * 1024 };
+    if len > max { Err(denied()) } else { Ok(()) }
+}
 pub fn plist_request(value: &plist::Value) -> Result<(), IdeviceError> {
+    plist_request_scoped(value, false)
+}
+pub fn plist_request_scoped(value: &plist::Value, discovery: bool) -> Result<(), IdeviceError> {
     let d = value.as_dictionary().ok_or_else(denied)?;
     if d.len() == 3
         && d.get("Request").and_then(|v| v.as_string()) == Some("RSDCheckin")
@@ -44,6 +51,9 @@ pub fn plist_request(value: &plist::Value) -> Result<(), IdeviceError> {
         .get("ClientOptions")
         .and_then(|v| v.as_dictionary())
         .ok_or_else(denied)?;
+    if discovery && c.len() == 1 && c.get("ApplicationType").and_then(|v| v.as_string()) == Some("User") {
+        return Ok(());
+    }
     if c.len() != 2 || c.get("ApplicationType").and_then(|v| v.as_string()) != Some("Any") {
         return Err(denied());
     }

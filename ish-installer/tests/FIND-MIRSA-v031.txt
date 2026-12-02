@@ -1,0 +1,35 @@
+Mirsa read-only User-app discovery 0.3.1
+Base53cbbaf3a8ccc1466802ec12ded289f5a19bf9d5, mirsa/ish-installer.
+Explicit --find-mirsa mode ONLY. Saved pairing/schema and fixed10.7.0.1,
+savedIRK+PairVerify+TLSPSKtunnel+jktcp+RSD+freshUDID guards unchanged.
+Existing schema1 peer-signature verification limitation remains unchanged.
+Connect only exact advertised com.apple.mobile.installation_proxy.shim.remote,
+reject zero ports and remoteXPC, then vendor RSDCheckin as before.
+One Lookup with ClientOptions ApplicationType User, no BundleIDs restriction.
+This explicit user-authorized mode enumerates User-app metadata in RAM only.
+Filter case-insensitively by bundle ID containing mirsa (NOT name matches).
+Return only matching ID/displayname (CFBundleName fallback), sorted, sanitised.
+No unrelated IDs/names/metadata emitted or persisted, no counts dumped.
+Device-reported System/nonUser rows excluded. Invalid matching ID refused.
+Scoped capability on this exact client only during the one Lookup; reset on
+success/error, cancellation drops this dedicated client+connection. No global
+switch. All other modes continue to deny broad User/Any/System Lookup.
+Only this scoped plist response ceiling16MiB (checked before allocation),
+all other plist/AFC limits remain1MiB. Max8192 returned rows,128 matching rows,
+ID255ASCII characters, displayname160characters without control/bidi escapes.
+Connection+checkin+Lookup+filter30seconds; total160seconds; tunnel-close3seconds.
+No service/inventory response plist tracing in readonly_probe builds.
+Existing capped local safe-stage diagnostics remain0600, no IDs/names logged.
+No pairing/device writes/upload/install/upgrade/uninstall or file operations.
+No Apple login/authentication/certificate/profile creation or revocation.
+Tests36PASS native;36PASS i386musl qemu;36PASS arm64musl qemu.
+Both musl release static builds PASS. Runtime both arches/all3readmodes PASS
+missing-record no writes, saved record bytes unchanged, safe0600 cappedlog,
+nonblocking fcntl discovery and no setsockopt syscall.
+Wire tests assert User-only request, unrelated IDs excluded even if name
+contains mirsa, case-insensitive suffixedIDs, display sanitization, metadata
+and device-error failures, count/frame caps, capability revoked on both
+success and errors. Existing filtered Lookup/mutation policy tests still pass.
+Device53cbbaf previous version confirmed AFC info/root and filtered Lookup OK.
+New discovery mode real-device outcome not yet verified.
+No merge/publication or device installation. ntfy untouched.

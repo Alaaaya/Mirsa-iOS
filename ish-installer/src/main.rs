@@ -104,7 +104,9 @@ async fn main() {
         std::sync::atomic::Ordering::Relaxed,
     );
     if let Err(err) = run().await {
-        if std::env::args().any(|a| a == "--read-device" || a == "--check-services") {
+        if std::env::args()
+            .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa")
+        {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             let _ = err; // Service errors can contain device-controlled/private payloads.
             std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية.");
@@ -119,17 +121,21 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.3.0 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.3.1 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     if args
         .iter()
-        .any(|a| a == "--read-device" || a == "--check-services")
+        .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa")
     {
         let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
         return tokio::time::timeout(
             std::time::Duration::from_secs(160),
-            auth_read::run(&dir, args.iter().any(|a| a == "--check-services")),
+            auth_read::run(
+                &dir,
+                args.iter().any(|a| a == "--check-services"),
+                args.iter().any(|a| a == "--find-mirsa"),
+            ),
         )
         .await?;
     }

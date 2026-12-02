@@ -233,7 +233,7 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-pub async fn run(dir: &Path, check_services: bool) -> Result<()> {
+pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<()> {
     let mut saved = load(dir)?;
     read_log::init(dir)?;
     read_log::record("stage=record-load ok");
@@ -345,6 +345,9 @@ pub async fn run(dir: &Path, check_services: bool) -> Result<()> {
             if let Some(value) = rsd.properties.get(key).and_then(plist::Value::as_string) {
                 std::println!("{}  {}", label, clean(value));
             }
+        }
+        if find_mirsa {
+            crate::service_check::find_mirsa(&rsd, &mut adapter).await?;
         }
         if check_services {
             crate::service_check::run(&rsd, &mut adapter).await?;

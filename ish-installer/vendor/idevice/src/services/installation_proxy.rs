@@ -115,6 +115,35 @@ impl InstallationProxyClient {
         }
     }
 
+    /// Explicit read-only discovery. Capability and larger bounded frame are local
+    /// to this client during exactly one User Lookup, not a global policy switch.
+    /// Returns only matching IDs/names, discarding unrelated apps in memory.
+    #[cfg(feature = "readonly_probe")]
+    pub async fn find_mirsa_user_apps(&mut self) -> Result<Vec<(String, String)>, IdeviceError> {
+        self.idevice.readonly_user_discovery = true;
+        let result = self.get_apps(Some("User"), None).await;
+        self.idevice.readonly_user_discovery = false;
+        let apps = result?;
+        if apps.len() > 8192 {
+            return Err(IdeviceError::UnexpectedResponse("User lookup count exceeds diagnostic limit".into()));
+        }
+        let mut matches = Vec::new();
+        for (id, info) in apps {
+            if !id.to_ascii_lowercase().contains("mirsa") { continue; }
+            if id.len() > 255 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)) {
+                return Err(IdeviceError::UnexpectedResponse("Invalid matching bundle identifier".into()));
+            }
+            let data = info.as_dictionary().ok_or_else(|| IdeviceError::UnexpectedResponse("Invalid matching app metadata".into()))?;
+            if data.get("ApplicationType").and_then(|v| v.as_string()).is_some_and(|t| t != "User") { continue; }
+            let name = data.get("CFBundleDisplayName").or_else(|| data.get("CFBundleName")).and_then(|v| v.as_string()).unwrap_or("");
+            let name: String = name.chars().filter(|c| !c.is_control() && !matches!(*c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}')).take(160).collect();
+            matches.push((id, name));
+            if matches.len() > 128 { return Err(IdeviceError::UnexpectedResponse("Matching app count exceeds diagnostic limit".into())); }
+        }
+        matches.sort();
+        Ok(matches)
+    }
+
     /// Installs an application package on the device
     ///
     /// # Arguments
