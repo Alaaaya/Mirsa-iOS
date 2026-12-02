@@ -41,6 +41,15 @@ enum DylibForgeText {
     static var language: String { tr5("Language", "اللغة", de: "Sprache", ckb: "زمان", kmr: "Ziman") }
 
     static var code: String { tr5("Code", "الكود", de: "Code", ckb: "کۆد", kmr: "Kod") }
+    // Patch #71 — paste / clear above the code field, and the post-build
+    // "clear the code?" question.
+    static var paste: String { tr5("Paste", "لصق", de: "Einfügen", ckb: "لەبەرگرتنەوە", kmr: "Bipêve") }
+    static var clear: String { tr5("Clear", "مسح", de: "Leeren", ckb: "سڕینەوە", kmr: "Paqij bike") }
+    static var clearDraftTitle: String { tr5("Clear the name and code?", "تمسح الاسم والكود؟", de: "Name und Code löschen?", ckb: "ناو و کۆدەکە بسڕیتەوە؟", kmr: "Nav û kodê paqij bikî?") }
+    static var clearDraftNote: String { tr5("The saved draft is cleared too.", "المسودة المحفوظة بتنمسح كمان.", de: "Auch der gespeicherte Entwurf wird gelöscht.", ckb: "ڕەشنووسی پاشەکەوتکراویش دەسڕدرێتەوە.", kmr: "Reşnivîsa tomarkirî jî tê jêbirin.") }
+    static var clearCodeTitle: String { tr5("Clear the code?", "تمسح الكود؟", de: "Code löschen?", ckb: "کۆدەکە بسڕیتەوە؟", kmr: "Kodê paqij bikî?") }
+    static var clearCodeNote: String { tr5("The tool is built. Clear the code for the next one? The name stays.", "الأداة انبنت. تمسح الكود مشان اللي بعدو؟ الاسم بيضل.", de: "Das Tool ist gebaut. Code für das nächste löschen? Der Name bleibt.", ckb: "ئامرازەکە دروستکرا. کۆدەکە بسڕیتەوە بۆ ئەوەی دواتر؟ ناوەکە دەمێنێتەوە.", kmr: "Amûr hat çêkirin. Kodê ji bo ya din paqij bikî? Nav dimîne.") }
+    static var keep: String { tr5("Keep it", "خلّيه", de: "Behalten", ckb: "بیهێڵەرەوە", kmr: "Bihêle") }
     static var codePlaceholder: String { tr5("Paste the code here…", "الصق الكود هون…", de: "Code hier einfügen…", ckb: "الصق الكود هون…", kmr: "الصق الكود هون…") }
     static var codeEmpty: String { tr5("Paste the code first.", "الصق الكود أولاً.", de: "Füge zuerst den Code ein.", ckb: "الصق الكود أولاً.", kmr: "الصق الكود أولاً.") }
     static func codeTooBig(_ max: Int) -> String { tr5("The code is larger than \(max) bytes.", "الكود أكبر من \(max) بايت.", de: "Der Code ist größer als \(max) Byte.", ckb: "الكود أكبر من \(max) بايت.", kmr: "الكود أكبر من \(max) بايت.") }
@@ -499,10 +508,15 @@ final class DylibForgeModel: ObservableObject {
     }
 
     @Published var token: String?
-    @Published var name = ""
-    @Published var language = DylibForgeClient.Language.logos
-    @Published var code = ""
+    // Patch #71 — the draft saves continuously (debounced), not only when
+    // leaving the page, so the name and code survive a kill as well.
+    @Published var name = "" { didSet { scheduleDraftSave() } }
+    @Published var language = DylibForgeClient.Language.logos { didSet { scheduleDraftSave() } }
+    @Published var code = "" { didSet { scheduleDraftSave() } }
     @Published var phase: Phase = .idle
+    /// Patch #71 — set when a build finishes successfully, so the view asks
+    /// "Clear the code?" once.
+    @Published var showClearAfterBuild = false
     /// When "اصنع" was tapped (persisted so the card resumes the same
     /// progress after leaving the section) and when the server first
     /// reported "building".
@@ -585,6 +599,36 @@ final class DylibForgeModel: ObservableObject {
         UserDefaults.standard.set(name, forKey: Self.draftNameKey)
         UserDefaults.standard.set(language.rawValue, forKey: Self.draftLanguageKey)
         UserDefaults.standard.set(code, forKey: Self.draftCodeKey)
+    }
+
+    /// Patch #71 — continuous draft saving: every edit schedules a save
+    /// 0.5s out (a pending save is replaced, so typing does not write the
+    /// whole code to UserDefaults on every keystroke).
+    private var draftSaveTask: Task<Void, Never>?
+    private func scheduleDraftSave() {
+        draftSaveTask?.cancel()
+        draftSaveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.saveDraft()
+        }
+    }
+
+    /// Patch #71 — the Clear button: name and code go together (and the
+    /// saved draft is cleared with them).
+    func clearDraft() {
+        name = ""
+        code = ""
+        draftSaveTask?.cancel()
+        saveDraft()
+    }
+
+    /// Patch #71 — the post-build question: only the code goes, the name
+    /// stays for the next build.
+    func clearCode() {
+        code = ""
+        draftSaveTask?.cancel()
+        saveDraft()
     }
 
     private func clearStoredJob() {
@@ -766,6 +810,8 @@ final class DylibForgeModel: ObservableObject {
             phase = .ready(ReadyInfo(jobID: st.jobID, name: name, downloadURL: url,
                                      sha256: sha.lowercased(), size: size,
                                      architectures: st.architectures ?? [], log: st.buildLog))
+            // Patch #71 — the build finished: ask once whether to clear the code.
+            showClearAfterBuild = true
             if let start = startedAt { recordDuration(Date().timeIntervalSince(start)) }
             notice = nil
             clearStoredJob()
@@ -900,6 +946,8 @@ struct DylibForgeView: View {
     @State private var injectFile: ForgeShareItem?
     @State private var shareFile: URL?
     @State private var copiedLog = false
+    // Patch #71 — the Clear button's confirmation (name + code together).
+    @State private var confirmClearDraft = false
 
     var body: some View {
         ScrollView {
@@ -945,6 +993,21 @@ struct DylibForgeView: View {
         }
         .mirsaDockClearance()
         .onDisappear { model.saveDraft() }
+        // Patch #71 — Clear (name + code together) with confirmation.
+        .confirmationDialog(DylibForgeText.clearDraftTitle, isPresented: $confirmClearDraft, titleVisibility: .visible) {
+            Button(DylibForgeText.clear, role: .destructive) { model.clearDraft() }
+            Button(DylibForgeText.keep, role: .cancel) {}
+        } message: {
+            Text(DylibForgeText.clearDraftNote)
+        }
+        // Patch #71 — after a successful build, ask once whether to clear
+        // the code (the name stays for the next build).
+        .alert(DylibForgeText.clearCodeTitle, isPresented: $model.showClearAfterBuild) {
+            Button(DylibForgeText.clear, role: .destructive) { model.clearCode() }
+            Button(DylibForgeText.keep, role: .cancel) {}
+        } message: {
+            Text(DylibForgeText.clearCodeNote)
+        }
         .sheet(item: $injectFile) { item in
             ForgeChatInjectSheet(file: item.url) { keep in
                 // Another owner took the file (the attach sheet snapshots it);
@@ -988,6 +1051,30 @@ struct DylibForgeView: View {
 
             Text(DylibForgeText.code)
                 .font(MirsaFont.cardTitle)
+            // Patch #71 — two small buttons above the code field: Paste from
+            // the clipboard, and Clear (with confirmation, name + code together).
+            HStack(spacing: MirsaSpacing.s) {
+                Button {
+                    if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
+                        if model.code.isEmpty { model.code = pasted }
+                        else { model.code += (model.code.hasSuffix("\n") ? "" : "\n") + pasted }
+                    }
+                } label: {
+                    Label(DylibForgeText.paste, systemImage: "doc.on.clipboard")
+                        .font(MirsaFont.button)
+                }
+                .buttonStyle(.mirsaSecondary)
+                .disabled((UIPasteboard.general.string ?? "").isEmpty)
+                Button {
+                    confirmClearDraft = true
+                } label: {
+                    Label(DylibForgeText.clear, systemImage: "trash")
+                        .font(MirsaFont.button)
+                }
+                .buttonStyle(.mirsaSecondary)
+                .disabled(model.name.isEmpty && model.code.isEmpty)
+                Spacer()
+            }
             TextEditor(text: $model.code)
                 .font(.system(.body, design: .monospaced))
                 .frame(minHeight: 260)
