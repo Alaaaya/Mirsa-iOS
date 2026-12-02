@@ -11,7 +11,9 @@ import WebKit
 /// Patch #65 — one browser tab: its own web view and its own navigation
 /// state. The model owns the tabs; the view reads the selected tab through it.
 @MainActor
-final class MirsaBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+/// Patch #77 (build fix): MirsaBrowserTab is Identifiable now (it already
+/// has `let id = UUID()`), so `ForEach(model.tabs)` in tabsSheet compiles.
+final class MirsaBrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate {
     let id = UUID()
     let webView: WKWebView
     @Published var address = ""

@@ -83,6 +83,36 @@ struct MirsaHomeScreen<Menu: View>: View {
         }
     }
 
+    /// Patch #77 (build fix): one home page, split out of `body` — the
+    /// TabView + grid + empty state + end zone in a single expression made
+    /// the type checker time out (CI 46802755213).
+    @ViewBuilder
+    private func homePage(index: Int, items: [MirsaHomeItem], capacity: Int, count: Int) -> some View {
+        VStack {
+            MirsaHomeItemsGrid(store: layoutStore,
+                               items: Array(items.dropFirst(index * capacity).prefix(capacity)),
+                               editing: editing, jiggle: jiggle, columns: 4,
+                               onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
+                               onPlaced: { unpinIfPinned($0) },
+                               tile: { id in if let app = appByID(id) { tile(app, compact: false) } },
+                               icon: { id in if let app = appByID(id) { appIcon(app) } })
+            if index == count - 1 { MirsaHomeEndZone(store: layoutStore, editing: editing, onPlaced: { unpinIfPinned($0) }) }
+            if gridApps.isEmpty {
+                VStack(spacing: 16) {
+                    Image(systemName: "square.grid.3x3").font(.largeTitle)
+                    Text(apps.isEmpty ? L.t("empty.title") : tr("Your apps are in the dock", "تطبيقاتك بالدوك"))
+                    SwiftUI.Menu {
+                        Button(tr("From Files", "من الملفات"), action: onImport)
+                        Button(tr("From link", "من رابط"), action: onImportLink)
+                    } label: { Text(L.t("empty.import")) }.buttonStyle(.mirsaSecondary)
+                }.padding(.top, 40)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .tag(index)
+    }
+
     var body: some View {
         GeometryReader { geo in
             // Patch #67 — the dock sits above the native tab bar (#60):
@@ -117,29 +147,7 @@ struct MirsaHomeScreen<Menu: View>: View {
                 .padding(.horizontal, 18)
                 TabView(selection: $page) {
                     ForEach(0..<count, id: \.self) { index in
-                        VStack {
-                            MirsaHomeItemsGrid(store: layoutStore,
-                                               items: Array(items.dropFirst(index * capacity).prefix(capacity)),
-                                               editing: editing, jiggle: jiggle, columns: 4,
-                                               onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
-                                               onPlaced: { unpinIfPinned($0) },
-                                               tile: { id in if let app = appByID(id) { tile(app, compact: false) } },
-                                               icon: { id in if let app = appByID(id) { appIcon(app) } })
-                            if index == count - 1 { MirsaHomeEndZone(store: layoutStore, editing: editing, onPlaced: { unpinIfPinned($0) }) }
-                            if gridApps.isEmpty {
-                                VStack(spacing: 16) {
-                                    Image(systemName: "square.grid.3x3").font(.largeTitle)
-                                    Text(apps.isEmpty ? L.t("empty.title") : tr("Your apps are in the dock", "تطبيقاتك بالدوك"))
-                                    SwiftUI.Menu {
-                                        Button(tr("From Files", "من الملفات"), action: onImport)
-                                        Button(tr("From link", "من رابط"), action: onImportLink)
-                                    } label: { Text(L.t("empty.import")) }.buttonStyle(.mirsaSecondary)
-                                }.padding(.top, 40)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .tag(index)
+                        homePage(index: index, items: items, capacity: capacity, count: count)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))

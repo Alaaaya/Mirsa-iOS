@@ -70,7 +70,10 @@ struct MirsaTabBarConfig: Codable, Equatable {
 
     /// The launch page, validated: a hidden bar tab falls back to the first
     /// visible tab; anything unknown falls back to Apps.
-    func launchTab() -> AppTab {
+    /// Patch #77 (build fix): renamed from launchTab() — it collided with the
+    /// stored `launchTab: String` property and the picker binding called the
+    /// wrong one (CI 46802755213).
+    func resolvedLaunchTab() -> AppTab {
         let visible = Set(barTabs().map { $0.tab.rawValue })
         if let tab = AppTab(rawValue: launchTab), tab == .mirsaAI || visible.contains(tab.rawValue) { return tab }
         return barTabs().first?.tab ?? .apps
@@ -113,7 +116,10 @@ struct MirsaTabBarSettingsView: View {
 
     private var launchBinding: Binding<String> {
         Binding(
-            get: { config.launchTab() },
+            // Patch #77 (build fix): `launchTab` is the stored String
+            // property — the method of the same name returns AppTab, and
+            // calling it here was the "String as function" error.
+            get: { config.launchTab },
             set: { config.launchTab = $0 }
         )
     }
@@ -133,13 +139,15 @@ struct MirsaTabBarSettingsView: View {
                 }
                 .pickerStyle(.menu)
             }
-            Section(tr("Tabs", "التبويبات")) {
+            // Patch #77 (build fix): header/footer as explicit labeled
+            // closures — the `Section(title) { } footer: { }` form failed to
+            // resolve (CI 46802755213).
+            Section(header: { Text(tr("Tabs", "التبويبات")) },
+                    footer: { Text(tr("The first tab always stays visible.", "التبويب الأول بيضل ظاهر دايمًا.")) }) {
                 ForEach(orderedTabs) { item in
                     tabRow(item)
                 }
                 .onMove(perform: moveTabs)
-            } footer: {
-                Text(tr("The first tab always stays visible.", "التبويب الأول بيضل ظاهر دايمًا."))
             }
         }
         .environment(\.editMode, .constant(.active))

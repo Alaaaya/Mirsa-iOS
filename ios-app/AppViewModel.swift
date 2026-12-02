@@ -155,7 +155,7 @@ final class AppViewModel: ObservableObject {
 
     init() {
         tabBarConfig = MirsaTabBarConfig.load()
-        selectedTab = tabBarConfig.launchTab()
+        selectedTab = tabBarConfig.resolvedLaunchTab()
         Self.shared = self
         tendiesFlashLog = MirsaWallpaperEvidence.restored()
         MirsaWallpaperEvidence.record("SESSION OPEN; restored evidence only, gallery/respring unverified")

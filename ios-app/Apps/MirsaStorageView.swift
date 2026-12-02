@@ -452,7 +452,11 @@ final class MirsaStorageEngine: ObservableObject {
         guard queue.running else { return false }
         for qi in queue.items where qi.state == .waiting || qi.state == .signing {
             if qi.ipa == item.url || qi.ipa.path.hasPrefix(item.url.path + "/") { return true }
-            if item.category == .tweaks, let id = item.tweakID, qi.options.tweakIDs.contains(id) { return true }
+            // Patch #77 (build fix): PersonalProjectOptions has no tweakIDs —
+            // the selected components are stable "uuid:path" ids, so a tweak
+            // is in use when any of them belongs to this tweak's UUID.
+            if item.category == .tweaks, let id = item.tweakID,
+               qi.options.selectedComponentIDs.contains(where: { $0 == id.uuidString || $0.hasPrefix(id.uuidString + ":") }) { return true }
         }
         return false
     }
@@ -462,8 +466,12 @@ final class MirsaStorageEngine: ObservableObject {
     // MARK: Delete
 
     private func isInsideKnownRoots(_ url: URL) -> Bool {
-        let roots = [signedExportsRoot, airCardRoot, tweakLibraryRoot, personalAppsRoot,
-                     projectsRoot, documents, appSupport, caches, MirsaManagedTmp.root]
+        // Patch #77 (build fix): the roots are `private nonisolated static`
+        // on MirsaStorageEngine (#75) — an instance method must name the type.
+        let roots = [MirsaStorageEngine.signedExportsRoot, MirsaStorageEngine.airCardRoot,
+                     MirsaStorageEngine.tweakLibraryRoot, MirsaStorageEngine.personalAppsRoot,
+                     MirsaStorageEngine.projectsRoot, MirsaStorageEngine.documents,
+                     MirsaStorageEngine.appSupport, MirsaStorageEngine.caches, MirsaManagedTmp.root]
         let path = url.path
         return roots.contains { path == $0.path || path.hasPrefix($0.path + "/") }
     }
