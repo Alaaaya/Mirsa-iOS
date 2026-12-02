@@ -1,9 +1,17 @@
 "use strict";
-/* Same-origin loopback API. Fragment token exists in memory only, never storage. */
+/* Same-origin loopback API. Token exists in memory only, never storage. */
 const Api=(()=>{
  let token="";
  if(typeof location!=="undefined"){
-  token=new URLSearchParams(location.hash.slice(1)).get("token")||"";
+  // Token may arrive as a query (?token=...), a fragment (#token=...), or
+  // an encoded path (/%23token=...) when the navigator percent-encodes '#'.
+  const qs=new URLSearchParams(location.search);
+  token=qs.get("token")||"";
+  if(!token)token=new URLSearchParams(location.hash.slice(1)).get("token")||"";
+  if(!token){
+   const pm=location.pathname.match(/^\/(?:%23|#)token=([A-Za-z0-9_-]+)/);
+   if(pm)token=pm[1];
+  }
   if(typeof history!=="undefined")history.replaceState(null,"",location.pathname);
  }
  async function req(path,body){

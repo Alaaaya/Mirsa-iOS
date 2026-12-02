@@ -219,6 +219,11 @@ def make_server(session, port=0):
             # one). Strict protection lives on /api/ only, like siboot.
             # The fragment (#token=...) never reaches the server.
             path = self.path.split("?", 1)[0].split("#", 1)[0]
+            # The navigator may percent-encode '#' as %23, turning the
+            # fragment into a path (/%23token=...). Treat it as the home
+            # page; the token is read by the page script from the URL.
+            if path.startswith("/%23") or path.startswith("/#"):
+                path = "/"
             routes = {"/api/state": session.state,
                       "/api/capabilities": lambda: {"ok": True, "capabilities": CAPABILITIES},
                       "/api/logs": lambda: {"ok": True, "events": list(session.events)},

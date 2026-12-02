@@ -39,6 +39,18 @@ def wizard(language="ar", directory=None, auto_open=False):
         pid_path.write_text(str(os.getpid()))
     except Exception:
         pid_path = None
+    # Fallback: if install.sh could not record the build (BUILD file missing),
+    # write it here from the env vars install.sh passes (head + payload hash).
+    # The wizard already created the directory for the pidfile above.
+    try:
+        build_path = Path.home() / ".mirsa-installer" / "BUILD"
+        if not build_path.exists():
+            head = os.environ.get("MIRSA_BUILD_HEAD", "")
+            payload = os.environ.get("MIRSA_BUILD_PAYLOAD", "")
+            if head or payload:
+                build_path.write_text("head=%s\npayload=%s\n" % (head, payload))
+    except Exception:
+        pass
     with store.locked():
         remove_orphaned_workspaces(store.path)
         session = Session(store.path)
@@ -58,7 +70,7 @@ def wizard(language="ar", directory=None, auto_open=False):
         server = make_server(session)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        url = "http://127.0.0.1:" + str(server.server_port) + "/#token=" + session.token
+        url = "http://127.0.0.1:" + str(server.server_port) + "/?token=" + session.token
         # Fresh port, verified ours: ask the server for its own state (with
         # this session's token) and confirm it answers (a stale server on
         # the same port would fail the token check).

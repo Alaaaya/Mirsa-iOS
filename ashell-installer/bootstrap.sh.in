@@ -31,9 +31,10 @@ printf '%s\n' 'Mirsa downloading preparation package...'
 curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --retry 1 --max-filesize 20971520 --proto '=https' --proto-redir '=https' '@ARCHIVE_URL@' -o "$work/Mirsa-aShell.zip" || fail 'Mirsa package download failed. Existing state unchanged.'
 python3 "$work/bootstrap.py" "$work/Mirsa-aShell.zip" '@ARCHIVE_SHA256@' || fail 'Mirsa preparation failed. Read the error above; existing identity was not reset.'
 # Record which build this is, so the wizard can show it (head + payload hash).
-mkdir -p "$HOME/.mirsa-installer" 2>/dev/null || true
-printf '%s\n' "head=@HEAD@" "payload=@ARCHIVE_SHA256@" > "$HOME/.mirsa-installer/BUILD" 2>/dev/null || true
+# Use python3 (already required) to create the directory and write the file:
+# plain mkdir may not be on PATH in a-Shell's dash, which left BUILD unwritten.
+python3 -c 'import os,sys; d=os.path.join(os.environ["HOME"],".mirsa-installer"); os.makedirs(d,exist_ok=True); open(os.path.join(d,"BUILD"),"w").write("head=@HEAD@\npayload=@ARCHIVE_SHA256@\n")' 2>/dev/null || true
 # Installed. Open the installer page at once (no mirsa, no Return needed).
 # mirsa stays installed for later runs.
 cleanup
-exec "$HOME/Documents/bin/mirsa" --auto-open
+MIRSA_BUILD_HEAD='@HEAD@' MIRSA_BUILD_PAYLOAD='@ARCHIVE_SHA256@' exec "$HOME/Documents/bin/mirsa" --auto-open
