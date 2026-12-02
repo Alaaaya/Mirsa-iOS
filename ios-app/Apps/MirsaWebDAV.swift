@@ -246,44 +246,44 @@ struct MirsaWebDAVView: View {
     @State private var showAdd = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                if servers.isEmpty {
-                    Section {
-                        Text(MirsaTr.ft("No servers"))
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section {
-                        ForEach(servers) { server in
-                            NavigationLink {
-                                MirsaWebDAVBrowserView(server: server, path: server.baseURL ?? URL(string: "https://localhost")!, onFile: onFile)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(server.name).lineLimit(1)
-                                    Text(server.url).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
+        // Patch #85: a plain page now (pushed from Settings); no nested
+        // NavigationStack, or the back button would disappear.
+        List {
+            if servers.isEmpty {
+                Section {
+                    Text(MirsaTr.ft("No servers"))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    ForEach(servers) { server in
+                        NavigationLink {
+                            MirsaWebDAVBrowserView(server: server, path: server.baseURL ?? URL(string: "https://localhost")!, onFile: onFile)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(server.name).lineLimit(1)
+                                Text(server.url).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
-                        .onDelete(perform: deleteServers)
                     }
-                }
-                Section {
-                    Button { showAdd = true } label: {
-                        Label(MirsaTr.ft("Add server"), systemImage: "plus.circle")
-                    }
+                    .onDelete(perform: deleteServers)
                 }
             }
-            .navigationTitle(MirsaTr.ft("WebDAV"))
-            .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showAdd) {
-                MirsaWebDAVAddServerView { server, password in
-                    var updated = servers
-                    updated.append(server)
-                    servers = updated
-                    MirsaWebDAVServer.saveAll(updated)
-                    server.setPassword(password)
+            Section {
+                Button { showAdd = true } label: {
+                    Label(MirsaTr.ft("Add server"), systemImage: "plus.circle")
                 }
+            }
+        }
+        .navigationTitle(MirsaTr.ft("WebDAV"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showAdd) {
+            MirsaWebDAVAddServerView { server, password in
+                var updated = servers
+                updated.append(server)
+                servers = updated
+                MirsaWebDAVServer.saveAll(updated)
+                server.setPassword(password)
             }
         }
     }

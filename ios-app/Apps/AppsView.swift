@@ -1422,8 +1422,27 @@ struct AppsSettingsSheet: View {
                     NavigationLink { GitHubSourcesView() } label: {
                         Label(tr("GitHub Updates", "تحديثات GitHub"), systemImage: "shippingbox.and.arrow.backward")
                     }
+                }
+
+                // Patch #85: file transfer moved here from the file browser
+                // (its download menu + Wi-Fi button); all four are plain
+                // pages now, and downloads land in the Download Inbox.
+                Section(tr("File transfer", "نقل الملفات")) {
                     NavigationLink { WebUploadView() } label: {
                         Label(tr("Upload from Computer", "رفع من الكمبيوتر"), systemImage: "laptopcomputer.and.arrow.down")
+                    }
+                    NavigationLink {
+                        MirsaFileDownloadLinkView { url in
+                            MirsaFileDownloads.shared.start(url: url, onComplete: MirsaFileDownloads.moveToDownloadInbox)
+                        }
+                    } label: {
+                        Label(MirsaTr.ft("Enter link"), systemImage: "link")
+                    }
+                    NavigationLink { MirsaWebDAVView(onFile: MirsaFileDownloads.moveToDownloadInbox) } label: {
+                        Label(MirsaTr.ft("Remote WebDAV"), systemImage: "server.rack")
+                    }
+                    NavigationLink { MirsaFileDownloadsView() } label: {
+                        Label(MirsaTr.ft("Downloads"), systemImage: "arrow.down.circle")
                     }
                 }
 

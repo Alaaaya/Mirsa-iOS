@@ -26,16 +26,14 @@ struct BundleFileBrowserView: View {
     @State private var dumpTarget: DumpTarget?
     enum CreateKind { case folder, file }
 
-    // MARK: - Patch #63: file manager (multi-select, sort, hidden, downloads)
+    // MARK: - Patch #63: file manager (multi-select, sort, hidden)
+    // Patch #85: downloads / WebDAV / Wi-Fi transfer moved to Settings
+    // ("File transfer"); this page keeps search + the "more" menu only.
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @AppStorage("mirsa.files.sort") private var sortRaw = "name"
     @AppStorage("mirsa.files.showHidden") private var showHidden = false
     @State private var entryDates: [String: Date] = [:]
-    @State private var showLinkSheet = false
-    @State private var showWebDAV = false
-    @State private var showDownloads = false
-    @State private var showWiFi = false
     @State private var confirmDeleteSelected = false
 
     private enum FileSort: String, CaseIterable { case name, size, date, type }
@@ -66,15 +64,11 @@ struct BundleFileBrowserView: View {
         .toolbar {
             ToolbarItemGroup {
                 NavigationLink { BundleSearchView(manager: manager, directory: directory, onChange: onChange) } label: { Image(systemName: "magnifyingglass") }
-                // Patch #63: download (link / WebDAV / downloads page).
-                Menu {
-                    Button { showLinkSheet = true } label: { Label(MirsaTr.ft("Enter link"), systemImage: "link") }
-                    Button { showWebDAV = true } label: { Label(MirsaTr.ft("Remote WebDAV"), systemImage: "server.rack") }
-                    Button { showDownloads = true } label: { Label(MirsaTr.ft("Downloads"), systemImage: "arrow.down.circle") }
-                } label: { Image(systemName: "arrow.down.circle") }
                 // Patch #63: the create/import actions moved here from the
                 // old "+" menu, next to multi-select, sort and hidden files,
                 // so there is one "more" menu and no duplicated items.
+                // Patch #85: the download menu (link / WebDAV / downloads)
+                // and the Wi-Fi button moved to Settings ("File transfer").
                 Menu {
                     Button { selecting = true; selected = [] } label: { Label(MirsaTr.ft("Select"), systemImage: "checkmark.circle") }
                     Button { createName = ""; creating = .folder } label: { Label(MirsaTr.ft("New folder"), systemImage: "folder.badge.plus") }
@@ -91,8 +85,6 @@ struct BundleFileBrowserView: View {
                     }
                     Toggle(MirsaTr.ft("Show hidden"), isOn: $showHidden)
                 } label: { Image(systemName: "ellipsis.circle") }
-                // Patch #63: Wi-Fi transfer from a computer (existing server).
-                Button { showWiFi = true } label: { Image(systemName: "wifi") }
             }
             if selecting {
                 ToolbarItemGroup(placement: .bottomBar) {
@@ -144,21 +136,6 @@ struct BundleFileBrowserView: View {
         }
         .sheet(item: $dumpTarget) { t in
             NavigationStack { ClassDumpView(url: t.url, title: t.title) }
-        }
-        // Patch #63: download (link), WebDAV, downloads page, Wi-Fi transfer.
-        .sheet(isPresented: $showLinkSheet) {
-            MirsaFileDownloadLinkSheet { url in
-                MirsaFileDownloads.shared.start(url: url, onComplete: stageDownloadedFile)
-            }
-        }
-        .sheet(isPresented: $showWebDAV) {
-            MirsaWebDAVView(onFile: stageDownloadedFile)
-        }
-        .sheet(isPresented: $showDownloads) {
-            MirsaFileDownloadsView()
-        }
-        .sheet(isPresented: $showWiFi) {
-            NavigationStack { WebUploadView() }
         }
         .alert(MirsaTr.ft("Delete selected"), isPresented: $confirmDeleteSelected) {
             Button(MirsaTr.ft("Delete"), role: .destructive) { deleteSelected() }
@@ -380,27 +357,6 @@ struct BundleFileBrowserView: View {
         selected = []
         onChange()
         reload()
-    }
-
-    /// Stages a downloaded file (link or WebDAV) into this folder. On failure
-    /// the file falls back to Download Inbox so it is not lost. The caller
-    /// (the download manager) owns the temp file until this runs.
-    private func stageDownloadedFile(_ file: URL) {
-        let name = file.lastPathComponent
-        do {
-            try manager.stageImport(from: file, intoDirectory: directory)
-            onChange()
-            try? FileManager.default.removeItem(at: file)
-        } catch {
-            let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("Download Inbox", isDirectory: true)
-            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
-            let dest = inbox.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: dest.path) {
-                try? FileManager.default.removeItem(at: dest)
-            }
-            try? FileManager.default.moveItem(at: file, to: dest)
-        }
     }
 
     // MARK: - file tools (patch #45)

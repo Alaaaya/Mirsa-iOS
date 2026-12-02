@@ -50,6 +50,20 @@ final class MirsaFileDownloads: NSObject, ObservableObject, URLSessionDownloadDe
         task.resume()
     }
 
+    /// Moves a completed download into Documents/Download Inbox (the shared
+    /// inbox the Files app shows under Mirsa). Used by the Settings file-
+    /// transfer pages, which have no bundle folder to stage into. The caller
+    /// (the download manager) owns the temp file until this runs.
+    static func moveToDownloadInbox(_ file: URL) {
+        let fm = FileManager.default
+        let inbox = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Download Inbox", isDirectory: true)
+        try? fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let dest = inbox.appendingPathComponent(file.lastPathComponent)
+        if fm.fileExists(atPath: dest.path) { try? fm.removeItem(at: dest) }
+        try? fm.moveItem(at: file, to: dest)
+    }
+
     func pause(_ id: UUID) {
         guard downloads.first(where: { $0.id == id })?.state == .downloading else { return }
         session.getAllTasks { tasks in
@@ -184,29 +198,29 @@ struct MirsaFileDownloadsView: View {
     @ObservedObject var store = MirsaFileDownloads.shared
 
     var body: some View {
-        NavigationStack {
-            List {
-                if store.downloads.isEmpty {
-                    Section {
-                        Text(MirsaTr.ft("No downloads"))
-                            .foregroundStyle(.secondary)
+        // Patch #85: a plain page now (pushed from Settings); no nested
+        // NavigationStack, or the back button would disappear.
+        List {
+            if store.downloads.isEmpty {
+                Section {
+                    Text(MirsaTr.ft("No downloads"))
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section {
+                    ForEach(store.downloads) { dl in
+                        downloadRow(dl)
                     }
-                } else {
+                }
+                if store.downloads.contains(where: { $0.state == .completed || $0.state == .failed }) {
                     Section {
-                        ForEach(store.downloads) { dl in
-                            downloadRow(dl)
-                        }
-                    }
-                    if store.downloads.contains(where: { $0.state == .completed || $0.state == .failed }) {
-                        Section {
-                            Button(MirsaTr.ft("Clear finished"), role: .destructive) { store.clearFinished() }
-                        }
+                        Button(MirsaTr.ft("Clear finished"), role: .destructive) { store.clearFinished() }
                     }
                 }
             }
-            .navigationTitle(MirsaTr.ft("Downloads"))
-            .navigationBarTitleDisplayMode(.inline)
         }
+        .navigationTitle(MirsaTr.ft("Downloads"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
@@ -256,41 +270,38 @@ struct MirsaFileDownloadsView: View {
     }
 }
 
-// MARK: - Enter-link sheet
+// MARK: - Enter-link page
 
-struct MirsaFileDownloadLinkSheet: View {
+/// Patch #85: the enter-link form as a plain page (pushed from Settings,
+/// "File transfer"). Was a sheet from the file browser.
+struct MirsaFileDownloadLinkView: View {
     var onDownload: (URL) -> Void
     @State private var link = ""
     @State private var invalid = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
+            Section {
+                TextField(MirsaTr.ft("URL"), text: $link)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+            } footer: {
+                Text(MirsaTr.ft("The file is downloaded to the Download Inbox."))
+            }
+            if invalid {
                 Section {
-                    TextField(MirsaTr.ft("URL"), text: $link)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                } footer: {
-                    Text(MirsaTr.ft("The file is downloaded into this folder."))
-                }
-                if invalid {
-                    Section {
-                        Text(MirsaTr.ft("Invalid link")).foregroundStyle(.red).font(.footnote)
-                    }
+                    Text(MirsaTr.ft("Invalid link")).foregroundStyle(.red).font(.footnote)
                 }
             }
-            .navigationTitle(MirsaTr.ft("Download link"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(MirsaTr.ft("Download")) { submit() }
-                        .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(MirsaTr.ft("Cancel")) { dismiss() }
-                }
+        }
+        .navigationTitle(MirsaTr.ft("Download link"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(MirsaTr.ft("Download")) { submit() }
+                    .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
     }

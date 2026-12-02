@@ -112,7 +112,7 @@ extension MirsaTr {
         "Sort by size": ("ترتيب بالحجم", "Sort by size", "Sort by size"),
         "Sort by type": ("ترتيب بالنوع", "Sort by type", "Sort by type"),
         "Tap a byte": ("اضغط على بايت", "لەسەر بایتێک دابگرە", "Li bayteke bitikîne"),
-        "The file is downloaded into this folder.": ("الملف بينزل بهالمجلد.", "The file is downloaded into this folder.", "The file is downloaded into this folder."),
+        "The file is downloaded to the Download Inbox.": ("الملف بينزل على Download Inbox.", "The file is downloaded to the Download Inbox.", "The file is downloaded to the Download Inbox."),
         "This binary is FairPlay-encrypted, its classes cannot be read.": ("هالملف مشفّر بـFairPlay، ما بينقرأو كلاساتو.", "This binary is FairPlay-encrypted, its classes cannot be read.", "This binary is FairPlay-encrypted, its classes cannot be read."),
         "This XML is not well-formed.": ("هذا XML غير صحيح البنية.", "ئەم XML ـە ڕێکخراو نییە.", "Ev XML rast nehatiye çêkirin."),
         "This is not valid JSON; the app may fail to read it.": ("هذا JSON غير صالح، وقد يفشل التطبيق في قراءته.", "ئەمە JSONی دروست نییە؛ لەوانەیە ئەپەکە نەتوانێت بیخوێنێتەوە.", "Ev JSON ne derbasdar e; dibe ku sepan nikaribe bixwîne."),

@@ -2373,11 +2373,13 @@ enum MirsaTr {
         "Sort by name": "Nach Name sortieren",
         "Sort by size": "Nach Größe sortieren",
         "Sort by type": "Nach Typ sortieren",
-        "The file is downloaded into this folder.": "Die Datei wird in diesen Ordner heruntergeladen.",
         "URL": "URL",
         "Username": "Benutzername",
         "WebDAV": "WebDAV",
         "Wi-Fi transfer": "WLAN-Übertragung",
+        // Patch #85
+        "File transfer": "Dateiübertragung",
+        "The file is downloaded to the Download Inbox.": "Die Datei wird in den Download-Eingang geladen.",
     ]
 
     /// German for a string some helper already resolved to English (the four-language `tr`).
