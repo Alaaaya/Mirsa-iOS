@@ -360,13 +360,17 @@ class DeviceActionTests(unittest.TestCase):
         from mirsa_ashell.api import Session, _device_action
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(tmp)
+            # No pairing file yet: auto mode and manual mode both refuse.
             with self.assertRaises(BoundaryError):
-                _device_action(session, {"host": "127.0.0.1"})
-            with self.assertRaises(BoundaryError):
-                _device_action(session, {"host": "127.0.0.1", "pairing_port": 70000})
-            # No pairing file yet.
+                _device_action(session, {})
             with self.assertRaises(BoundaryError):
                 _device_action(session, {"host": "127.0.0.1", "pairing_port": 1234})
+            # A port outside 1..65535 is refused even with a pairing file.
+            generate_pairing_file("test-host").save(str(Path(tmp) / "pairing.plist"))
+            with self.assertRaises(BoundaryError):
+                _device_action(session, {"host": "127.0.0.1", "pairing_port": 70000})
+            with self.assertRaises(BoundaryError):
+                _device_action(session, {"host": "127.0.0.1", "pairing_port": "1234"})
 
     def test_fetch_udid_with_fake_device(self):
         from mirsa_ashell.api import Session, _device_action
@@ -377,9 +381,10 @@ class DeviceActionTests(unittest.TestCase):
             pairing.save(str(root / "pairing.plist"))
 
             class FakeDeviceSession:
-                def __init__(self, host, pairing_port, pairing_file):
+                def __init__(self, host, pairing_port, pairing_file, timeout=10.0):
                     self.host = host
                     self.pairing_port = pairing_port
+                    self.timeout = timeout
 
                 def pair(self, pin_callback):
                     return 12345
@@ -387,13 +392,102 @@ class DeviceActionTests(unittest.TestCase):
                 def open_services(self):
                     return UDID
 
+                def device_value(self, key, domain=None):
+                    return {"DeviceName": "iPhone", "ProductType": "iPhone16,2",
+                            "ProductVersion": "27.0.1"}.get(key)
+
                 def close(self):
                     pass
 
             with patch("mirsa_ashell.device.DeviceSession", FakeDeviceSession):
                 out = _device_action(session, {"host": "127.0.0.1", "pairing_port": 1234})
-            self.assertEqual(out, {"ok": True, "udid": UDID})
+            self.assertEqual(out["udid"], UDID)
+            self.assertEqual(out["discovered"], "manual")
+            self.assertEqual(out["device"]["model"], "iPhone 15 Pro Max")
+            self.assertEqual(out["device"]["ios_version"], "27.0.1")
             self.assertEqual(session.device_udid, UDID)
+            # The working address is remembered for the install step.
+            self.assertEqual(session.device_host, "127.0.0.1")
+            self.assertEqual(session.device_port, 1234)
+            saved = json.loads((root / "device.json").read_text())
+            self.assertEqual(saved["pairing_port"], 1234)
+            self.assertEqual(saved["udid"], UDID)
+
+    def test_auto_device_uses_saved_port_first(self):
+        from mirsa_ashell.api import Session, _device_action
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session(str(root))
+            generate_pairing_file("test-host").save(str(root / "pairing.plist"))
+            (root / "device.json").write_text(json.dumps(
+                {"host": "127.0.0.1", "pairing_port": 52345, "udid": UDID}))
+
+            tried = []
+
+            class FakeDeviceSession:
+                def __init__(self, host, pairing_port, pairing_file, timeout=10.0):
+                    tried.append(pairing_port)
+
+                def pair(self, pin_callback):
+                    return 12345
+
+                def open_services(self):
+                    return UDID
+
+                def device_value(self, key, domain=None):
+                    return None
+
+                def close(self):
+                    pass
+
+            with patch("mirsa_ashell.device.discover_pairing_ports", return_value=[52345]), \
+                 patch("mirsa_ashell.device.DeviceSession", FakeDeviceSession):
+                out = _device_action(session, {})
+            self.assertEqual(tried, [52345])
+            self.assertEqual(out["discovered"], "saved")
+            self.assertEqual(session.device_port, 52345)
+
+    def test_auto_device_falls_back_to_mdns(self):
+        from mirsa_ashell.api import Session, _device_action
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session(str(root))
+            generate_pairing_file("test-host").save(str(root / "pairing.plist"))
+
+            class FakeDeviceSession:
+                def __init__(self, host, pairing_port, pairing_file, timeout=10.0):
+                    self.pairing_port = pairing_port
+
+                def pair(self, pin_callback):
+                    if self.pairing_port == 51000:
+                        raise BoundaryError("Cannot reach device")
+                    return 12345
+
+                def open_services(self):
+                    return UDID
+
+                def device_value(self, key, domain=None):
+                    return None
+
+                def close(self):
+                    pass
+
+            with patch("mirsa_ashell.device.discover_pairing_ports", return_value=[51000, 52346]), \
+                 patch("mirsa_ashell.device.DeviceSession", FakeDeviceSession):
+                out = _device_action(session, {})
+            self.assertEqual(out["pairing_port"], 52346)
+            self.assertEqual(out["discovered"], "mdns")
+            self.assertEqual(session.device_port, 52346)
+
+    def test_auto_device_no_candidates_is_unreachable(self):
+        from mirsa_ashell.api import Session, _device_action
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session(str(root))
+            generate_pairing_file("test-host").save(str(root / "pairing.plist"))
+            with patch("mirsa_ashell.device.discover_pairing_ports", return_value=[]):
+                with self.assertRaises(BoundaryError):
+                    _device_action(session, {})
 
 
 if __name__ == "__main__":

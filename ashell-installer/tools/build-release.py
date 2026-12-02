@@ -12,10 +12,22 @@ import zipfile
 SRP_SHA = "35aa8af053285a35683eb37182dcb2e46dbd85c7075d28e139f200d6bf16ea43"
 SIX_SHA = "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
 
-def build(root, output, archive_url):
+def build(root, output, archive_url, bootstrap_url=None):
     u=urlsplit(archive_url)
     if u.scheme!="https" or not u.hostname or u.username or u.password or u.fragment or u.query or any(c in archive_url for c in '\n\r"'):
         raise ValueError("Expected a plain future HTTPS ZIP URL")
+    # The bootstrap and the ZIP can land in different commits (the ZIP is
+    # pushed by hand, the bootstrap by the snapshot tool): the bootstrap
+    # URL may point at the head where the correct bootstrap.py lives,
+    # while the ZIP URL points at the head where the ZIP lives. When no
+    # separate bootstrap URL is given, it is derived from the archive
+    # URL as before.
+    if bootstrap_url is None:
+        bootstrap_url = archive_url.rsplit("/",1)[0]+"/bootstrap.py"
+    else:
+        b=urlsplit(bootstrap_url)
+        if b.scheme!="https" or not b.hostname or b.username or b.password or b.fragment or b.query or any(c in bootstrap_url for c in '\n\r"'):
+            raise ValueError("Expected a plain future HTTPS bootstrap URL")
     output.mkdir(parents=True,exist_ok=True)
     meta=json.load(urllib.request.urlopen("https://pypi.org/pypi/srp/1.0.22/json",timeout=30))
     entry=next(x for x in meta["urls"] if x["filename"]=="srp-1.0.22-py3-none-any.whl")
@@ -56,11 +68,12 @@ def build(root, output, archive_url):
     bootstrap_digest=hashlib.sha256(bootstrap).hexdigest()
     template=(root/"bootstrap.sh.in").read_text()
     head=urlsplit(archive_url).path.split("/")[3]
-    (output/"install.sh").write_text(template.replace("@ARCHIVE_URL@",archive_url).replace("@ARCHIVE_SHA256@",digest).replace("@BOOTSTRAP_URL@",archive_url.rsplit("/",1)[0]+"/bootstrap.py").replace("@BOOTSTRAP_SHA256@",bootstrap_digest).replace("@HEAD@",head))
+    (output/"install.sh").write_text(template.replace("@ARCHIVE_URL@",archive_url).replace("@ARCHIVE_SHA256@",digest).replace("@BOOTSTRAP_URL@",bootstrap_url).replace("@BOOTSTRAP_SHA256@",bootstrap_digest).replace("@HEAD@",head))
     print(json.dumps({"archive":str(archive),"sha256":digest,"published":False}))
     return archive,digest
 
 if __name__=="__main__":
     p=argparse.ArgumentParser();p.add_argument("--archive-url",required=True,help="Future URL, not contacted or published")
+    p.add_argument("--bootstrap-url",default=None,help="Future bootstrap.py URL (defaults to the archive URL's directory); use when the correct bootstrap.py lives at another head")
     p.add_argument("--output",type=Path,default=Path("dist"));a=p.parse_args()
-    build(Path(__file__).resolve().parent.parent,a.output,a.archive_url)
+    build(Path(__file__).resolve().parent.parent,a.output,a.archive_url,a.bootstrap_url)

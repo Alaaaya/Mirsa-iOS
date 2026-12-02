@@ -5,6 +5,31 @@ Backend owns `mirsa_ashell/api.py`. Static frontend lives in `web/`. Only Mirsa
 is enabled. No device stage may be simulated. This is a preparation build, NOT a
 working phone installer.
 
+## One-button install (v0.2.0, calm-luxe wizard)
+
+The main screen has only Apple ID, password, one consent and Install.
+After that the wizard runs itself in order (download, Apple login, 2FA
+modal if needed, certificate, sign, install, Setup) with a real progress
+bar from `state.stages` + `state.progress_pct` (six stages: download,
+apple, provision, sign, install, setup).
+
+- Pairing is automatic: `POST /api/device` with `{}` discovers the
+  pairing port (last working port from `device.json`, then the ports
+  mDNS advertises for `_remotepairing._tcp`); the pairing file is found
+  in the private dir or `~/.mirsa-installer/`. The working address is
+  remembered in the session, so Install needs no host/port. The
+  advanced panel may still override host, port, bundle, anisette
+  server and device name.
+- UDID + device model + real iOS version fill themselves from the
+  device (lockdown); the bundle id is fixed `com.alaa.mirsa`.
+- The Apple password is held in RAM only, for this wizard session,
+  from login until the install run ends (or abort); the Sign step uses
+  it without asking twice. The single main-screen consent is the
+  handoff approval for both Sign and Install.
+- The page never renders a null value: every dynamic value goes
+  through a fallback, and `install_result`/`sign_result` bundle ids
+  default to `com.alaa.mirsa`.
+
 ## Session and HTTP
 
 Bind **127.0.0.1 only**, OS-selected random port. Session expires after 30 minutes.

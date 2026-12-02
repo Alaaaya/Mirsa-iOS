@@ -23,12 +23,15 @@ The pairing port is not fixed — the device advertises it over mDNS
 (_remotepairing._tcp); the wizard asks for it (or the device IP, and
 the user confirms the port). Defaults are only a starting point.
 """
+import json
 import socket
+from pathlib import Path
 
 from .afc import AfcClient
 from .errors import BoundaryError
 from .install import INSTALL_SERVICE, InstallationProxyClient
 from .lockdown import LOCKDOWN_SERVICE, LockdownClient
+from .mdns import discover_pairing_ports as _mdns_ports
 from .pairing import RemotePairingClient, RpPairingFile, RpPairingSocket
 from .pliststream import PlistStream
 from .rsd import RsdHandshake
@@ -36,6 +39,99 @@ from .rsd import RsdHandshake
 AFC_SERVICE = "com.apple.afc"
 DEFAULT_PAIRING_PORT = 0  # No fixed port; the wizard must supply it.
 DEFAULT_TIMEOUT = 30.0
+
+# Where the last working device address is remembered, so the wizard
+# can reconnect without asking. The primary file lives next to the
+# pairing file in the wizard's private dir; the fallback is the
+# session dir (~/.mirsa-installer), where the wizard's own pairing
+# instructions used to tell the user to save the pairing file.
+DEVICE_JSON_NAME = "device.json"
+
+
+def _device_json_paths(private_dir):
+    paths = []
+    if private_dir is not None:
+        paths.append(Path(private_dir) / DEVICE_JSON_NAME)
+    paths.append(Path.home() / ".mirsa-installer" / DEVICE_JSON_NAME)
+    seen = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def load_saved_device(private_dir):
+    """The last working {host, pairing_port, udid}, or None.
+
+    Reads the first device.json that parses; a stale or corrupt file is
+    ignored (the caller then discovers the port another way).
+    """
+    for path in _device_json_paths(private_dir):
+        try:
+            value = json.loads(path.read_text())
+        except Exception:
+            continue
+        if not isinstance(value, dict):
+            continue
+        host = value.get("host")
+        port = value.get("pairing_port")
+        if (isinstance(host, str) and host
+                and type(port) is int and 0 < port < 65536):
+            return {"host": host, "pairing_port": port,
+                    "udid": value.get("udid") if isinstance(value.get("udid"), str) else None}
+    return None
+
+
+def save_device(private_dir, host, pairing_port, udid=None):
+    """Remember a working device address for the next run (best-effort)."""
+    try:
+        path = _device_json_paths(private_dir)[0]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = {"host": host, "pairing_port": pairing_port}
+        if udid:
+            value["udid"] = udid
+        path.write_text(json.dumps(value))
+    except Exception:
+        pass
+
+
+def find_pairing_file(private_dir):
+    """The pairing file, wherever the user saved it.
+
+    Primary: the wizard's private dir (next to the downloaded IPA).
+    Fallback: ~/.mirsa-installer/ — the path the wizard's own pairing
+    instructions used to print. Returns a Path, or None.
+    """
+    candidates = []
+    if private_dir is not None:
+        candidates.append(Path(private_dir) / "pairing.plist")
+    candidates.append(Path.home() / ".mirsa-installer" / "pairing.plist")
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except Exception:
+            continue
+    return None
+
+
+def discover_pairing_ports(saved=None, mdns_timeout=5.0):
+    """Candidate pairing ports, best first: the saved port, then mDNS.
+
+    `saved` is the port from device.json (or None). mDNS supplies the
+    ports the device advertises right now; a device that is not
+    advertising (tunnel down) yields none. Never raises.
+    """
+    candidates = []
+    if type(saved) is int and 0 < saved < 65536:
+        candidates.append(saved)
+    try:
+        for port in _mdns_ports(timeout=mdns_timeout):
+            if port not in candidates:
+                candidates.append(port)
+    except Exception:
+        pass
+    return candidates
 
 
 def connect_tcp(host, port, timeout=DEFAULT_TIMEOUT):
@@ -58,11 +154,13 @@ class DeviceSession:
     `install()`. `close()` releases every socket.
     """
 
-    def __init__(self, host, pairing_port, pairing_file, label="Mirsa"):
+    def __init__(self, host, pairing_port, pairing_file, label="Mirsa",
+                 timeout=DEFAULT_TIMEOUT):
         self.host = host
         self.pairing_port = pairing_port
         self.pairing_file = pairing_file
         self.label = label
+        self.timeout = timeout
         self._sockets = []
         self.pairing = None
         self.tunnel_port = None
@@ -89,7 +187,7 @@ class DeviceSession:
         """Pair (verify the saved record, or fresh SRP pair) and open a tunnel."""
         if not isinstance(self.pairing_file, RpPairingFile):
             raise BoundaryError("A pairing file is required")
-        sock = self._track(connect_tcp(self.host, self.pairing_port))
+        sock = self._track(connect_tcp(self.host, self.pairing_port, timeout=self.timeout))
         provider = RpPairingSocket(sock)
         self.pairing = RemotePairingClient(provider, self.label)
         self.pairing.connect(self.pairing_file, pin_callback)
@@ -101,10 +199,10 @@ class DeviceSession:
         """RSD handshake on the tunnel, then lockdown (checkin + values)."""
         if self.tunnel_port is None:
             raise BoundaryError("Pair first — no tunnel is open")
-        tunnel = self._track(connect_tcp(self.host, self.tunnel_port))
+        tunnel = self._track(connect_tcp(self.host, self.tunnel_port, timeout=self.timeout))
         self.rsd = RsdHandshake(tunnel)
         lockdown_port = self.rsd.port(LOCKDOWN_SERVICE)
-        lockdown_sock = self._track(connect_tcp(self.host, lockdown_port))
+        lockdown_sock = self._track(connect_tcp(self.host, lockdown_port, timeout=self.timeout))
         self.lockdown = LockdownClient(PlistStream(lockdown_sock), self.label)
         self.lockdown.rsd_checkin()
         self.udid = self.lockdown.get_value("UniqueDeviceID")
@@ -119,7 +217,7 @@ class DeviceSession:
         if self.lockdown is None:
             raise BoundaryError("Open services first")
         port, _ssl = self.lockdown.start_service(service_name)
-        sock = self._track(connect_tcp(self.host, port))
+        sock = self._track(connect_tcp(self.host, port, timeout=self.timeout))
         return factory(PlistStream(sock)) if factory else sock
 
     # -- AFC + install -----------------------------------------------------
@@ -127,7 +225,7 @@ class DeviceSession:
         """Upload a local file into the AFC jail. Returns bytes written."""
         if self._afc is None:
             port, _ssl = self.lockdown.start_service(AFC_SERVICE)
-            self._afc = AfcClient(self._track(connect_tcp(self.host, port)))
+            self._afc = AfcClient(self._track(connect_tcp(self.host, port, timeout=self.timeout)))
         return self._afc.upload(local_path, device_path, progress)
 
     def install(self, package_path, options=None, progress=None):
@@ -135,7 +233,7 @@ class DeviceSession:
         if self._install is None:
             port, _ssl = self.lockdown.start_service(INSTALL_SERVICE)
             self._install = InstallationProxyClient(
-                PlistStream(self._track(connect_tcp(self.host, port)))
+                PlistStream(self._track(connect_tcp(self.host, port, timeout=self.timeout)))
             )
         return self._install.install(package_path, options, progress)
 

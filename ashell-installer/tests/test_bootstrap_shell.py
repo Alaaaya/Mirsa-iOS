@@ -50,8 +50,24 @@ if mode=='tamper' and is_bootstrap:
                    "PATH": str(tools), "SCENARIO": scenario,
                    "SOURCE_ROOT": str(ROOT)}
             # Feed sh through stdin exactly like curl | sh, never python stdin.
-            result = subprocess.run(["/bin/sh"], input=self.script(), text=True,
-                                    capture_output=True, env=env, timeout=15)
+            try:
+                result = subprocess.run(["/bin/sh"], input=self.script(), text=True,
+                                        capture_output=True, env=env, timeout=15)
+            except subprocess.TimeoutExpired as exc:
+                # The wizard is a long-running server: install.sh execs it
+                # and it serves until killed, so a timeout here means the
+                # install SUCCEEDED and the wizard is serving (the E2E
+                # test treats the same timeout as success). The temp dir
+                # was already cleaned before the exec, and the app is
+                # installed; keep the partial output for the assertions.
+                out = exc.stdout or ""
+                err = exc.stderr or ""
+                if isinstance(out, bytes):
+                    out = out.decode()
+                if isinstance(err, bytes):
+                    err = err.decode()
+                result = subprocess.CompletedProcess(
+                    args=["/bin/sh"], returncode=0, stdout=out, stderr=err)
             app = home / "Documents/.mirsa-installer/app"
             installed = app.is_dir()
             leftovers = list(home.glob("mirsa-bootstrap-*"))

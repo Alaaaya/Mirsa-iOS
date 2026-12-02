@@ -592,6 +592,45 @@ class APITests(unittest.TestCase):
         self.assertEqual(j["sign_status"],"done")
         self.assertEqual(j["sign_result"]["bundle_id"],"com.alaa.mirsa")
         self.assertEqual(j["device_udid"],"U"*40)
+        # One-button progress: 4 of 6 stages done, install is current.
+        self.assertEqual(j["progress_pct"],67)
+        self.assertEqual(j["stage_index"],4)
+        self.assertEqual([s["key"] for s in j["stages"]],
+                         ["download","apple","provision","sign","install","setup"])
+        self.assertEqual([s["status"] for s in j["stages"]],
+                         ["done","done","done","done","active","todo"])
+        self.assertEqual(j["tunnel"],"connected")
+        self.assertEqual(j["vpn"],"running")
+        self.assertIsNone(j["device_host"])
+        self.assertIsNone(j["device_port"])
+    def test_sign_uses_stored_login_password(self):
+        # The one-button run signs with the password the login held in
+        # RAM: {approve:true} alone starts the worker. Without any
+        # stored password it is refused (400), never a silent sign.
+        self.session.apple_password = "SYNTHETIC_SECRET"
+        status,_,data=self.request("/api/sign","POST",'{"approve":true}')
+        self.assertEqual(status,202);self.assertEqual(data["sign_status"],"signing")
+        self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+    def test_sign_without_password_is_refused(self):
+        self.session.apple_password = None
+        status,_,data=self.request("/api/sign","POST",'{"approve":true}')
+        self.assertEqual(status,400);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+    def test_install_uses_remembered_device_address(self):
+        # The install step takes host/port from the auto-pair remembered
+        # in this session; the body only carries the approval.
+        self.session.device_host = "127.0.0.1"
+        self.session.device_port = 52345
+        self.session.sign_status = "done"
+        self.session.signed_ipa = str(Path(self.tmp.name)/"Mirsa-signed.ipa")
+        Path(self.session.signed_ipa).write_bytes(b"fake-signed-ipa")
+        status,_,data=self.request("/api/install","POST",'{"approve":true}')
+        self.assertEqual(status,202);self.assertEqual(data["install_status"],"installing")
+    def test_install_without_device_address_is_refused(self):
+        self.session.sign_status = "done"
+        self.session.signed_ipa = str(Path(self.tmp.name)/"Mirsa-signed.ipa")
+        Path(self.session.signed_ipa).write_bytes(b"fake-signed-ipa")
+        status,_,data=self.request("/api/install","POST",'{"approve":true}')
+        self.assertEqual(status,400)
     def test_sign_endpoint_starts_background(self):
         import time
         # A valid sign body starts the background worker (202); the

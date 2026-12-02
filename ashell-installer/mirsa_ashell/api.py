@@ -164,6 +164,38 @@ def resolve_web_dir(web_directory=None):
     return (Path(__file__).parent / "web").resolve()
 
 
+# ProductType (lockdown) -> marketing name. Unknown types fall back to
+# the device name lockdown reports, then to the raw ProductType.
+PRODUCT_MODELS = {
+    "iPhone13,1": "iPhone 12 mini", "iPhone13,2": "iPhone 12",
+    "iPhone13,3": "iPhone 12 Pro", "iPhone13,4": "iPhone 12 Pro Max",
+    "iPhone14,2": "iPhone 13 Pro", "iPhone14,3": "iPhone 13 Pro Max",
+    "iPhone14,4": "iPhone 13 mini", "iPhone14,5": "iPhone 13",
+    "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus",
+    "iPhone15,2": "iPhone 14 Pro", "iPhone15,3": "iPhone 14 Pro Max",
+    "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus",
+    "iPhone16,1": "iPhone 15 Pro", "iPhone16,2": "iPhone 15 Pro Max",
+    "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max",
+    "iPhone17,3": "iPhone 16", "iPhone17,4": "iPhone 16 Plus",
+    "iPhone17,5": "iPhone 16e",
+}
+
+
+def _device_info(udid, values):
+    """Device identity for the wizard status card, from lockdown values.
+
+    `values` maps lockdown GetValue keys (DeviceName, ProductType,
+    ProductVersion) to their values; missing keys fall back gracefully
+    so the card never blocks on one unreadable value.
+    """
+    product_type = values.get("ProductType") or ""
+    name = values.get("DeviceName") or ""
+    model = PRODUCT_MODELS.get(product_type) or name or product_type or "iPhone"
+    return {"udid": udid, "name": name, "model": model,
+            "product_type": product_type,
+            "ios_version": values.get("ProductVersion") or ""}
+
+
 class Session:
     def __init__(self, private_directory, web_directory=None):
         restored = _load_persisted_session()
@@ -213,6 +245,14 @@ class Session:
         # and the device UDID fetched from the paired device.
         self.provision_udid = None
         self.device_udid = None
+        # One-button install: the working device address, remembered
+        # from the auto-pair (saved port / mDNS) or the advanced panel,
+        # so the Install step needs no host/port from the page.
+        self.device_host = None
+        self.device_port = None
+        # Device identity (Part 7): lockdown values fetched with the
+        # UDID, for the wizard status card (model + real iOS version).
+        self.device_info = None
         # Install (Part 5): runs in a background thread; the page polls
         # /api/state for install_status. It installs the signed IPA
         # produced by the Sign step (the handoff is already embedded).
@@ -232,6 +272,30 @@ class Session:
             raise BoundaryError("Diagnostic event not allowlisted")
         self.events.append({"code": code, "time": int(time.monotonic() - self.started)})
 
+    def _display_stages(self):
+        """The six wizard stages for the progress card, in run order.
+
+        Each stage is done, the first unfinished one is active, the
+        rest are todo. Setup rides with the install (the handoff is
+        embedded in the signed IPA), so it completes when the install
+        does. Returns (stages, current_index, percent_done).
+        """
+        done = {
+            "download": self.downloaded is not None,
+            "apple": self.apple_state is not None and self.apple_state.kind == "logged_in",
+            "provision": self.provision_result is not None,
+            "sign": self.sign_status == "done",
+            "install": self.install_status == "done",
+            "setup": self.install_status == "done",
+        }
+        keys = ("download", "apple", "provision", "sign", "install", "setup")
+        stages = [{"key": key, "status": "done" if done[key] else "todo"} for key in keys]
+        current = next((i for i, s in enumerate(stages) if s["status"] == "todo"), len(keys))
+        if current < len(keys):
+            stages[current]["status"] = "active"
+        done_count = sum(1 for s in stages if s["status"] == "done")
+        return stages, current, round(done_count * 100 / len(keys))
+
     def state(self):
         steps = {k: "todo" for k in ("pairing", "device", "apple", "download", "sign", "install")}
         if (self.directory / "pairing.plist").is_file():
@@ -246,11 +310,20 @@ class Session:
             steps["sign"] = "done"
         if self.install_status == "done":
             steps["install"] = "done"
+        stages, stage_index, progress_pct = self._display_stages()
+        tunnel = "connected" if self.device_udid else "disconnected"
+        # The RPPairing tunnel only runs through LocalDevVPN on the
+        # device: a live tunnel means the VPN is up. There is no API
+        # to query the iOS VPN switch directly from a-Shell.
+        vpn = "running" if tunnel == "connected" else "stopped"
         return {"ok": True, "version": __version__, "build": read_build_info(),
                 "lang": "ar", "stage": "blocked",
                 "message": MESSAGE, "message_ar": MESSAGE_AR,
                 "capabilities": CAPABILITIES, "steps": steps, "blockers": BLOCKERS,
                 "device_verified": False, "device_udid": self.device_udid,
+                "device_info": self.device_info, "tunnel": tunnel, "vpn": vpn,
+                "device_host": self.device_host, "device_port": self.device_port,
+                "stages": stages, "stage_index": stage_index, "progress_pct": progress_pct,
                 "apple": _apple_state_json(self.apple_state) if self.apple_state is not None else {"kind": "idle"},
                 "provision": _provision_summary(self.provision_result) if self.provision_result is not None else None,
                 "provision_certs": self.provision_certs,
@@ -298,14 +371,15 @@ class Session:
         Install step uploads it. The password is cleared when the run
         ends, success or failure.
         """
+        from .device import find_pairing_file
         from .installer import sign_mirsa_ipa
         from .pairing import RpPairingFile
         try:
-            pairing_path = self.directory / "pairing.plist"
-            if not pairing_path.is_file():
+            pairing_path = find_pairing_file(self.directory)
+            if pairing_path is None:
                 raise BoundaryError(
                     "No pairing file. Pair first: mirsa pair --pairing-file %s"
-                    % pairing_path)
+                    % (self.directory / "pairing.plist"))
             pairing_file = RpPairingFile.load(pairing_path)
             if self.apple_account is None or self.provision_result is None:
                 raise BoundaryError("Apple login and provisioning are required first")
@@ -320,7 +394,7 @@ class Session:
                 udid=self.provision_udid,
                 secret_bundle_approved=True)
             self.signed_ipa = signed["signed_ipa"]
-            self.sign_result = {"bundle_id": signed["bundle_id"],
+            self.sign_result = {"bundle_id": signed["bundle_id"] or "com.alaa.mirsa",
                                 "warnings": signed["warnings"]}
             self.sign_status = "done"
             self.sign_error = None
@@ -338,16 +412,16 @@ class Session:
         IPA produced by the Sign step and installs it, then deletes the
         signed IPA (it embeds the handoff secrets).
         """
-        from .device import DeviceSession
+        from .device import DeviceSession, find_pairing_file
         from .installer import install_signed_ipa
         from .pairing import RpPairingFile
         device_session = None
         try:
-            pairing_path = self.directory / "pairing.plist"
-            if not pairing_path.is_file():
+            pairing_path = find_pairing_file(self.directory)
+            if pairing_path is None:
                 raise BoundaryError(
                     "No pairing file. Pair first: mirsa pair --pairing-port <port> --pairing-file %s"
-                    % pairing_path)
+                    % (self.directory / "pairing.plist"))
             pairing_file = RpPairingFile.load(pairing_path)
             if self.signed_ipa is None or not Path(self.signed_ipa).is_file():
                 raise BoundaryError("Sign the Mirsa IPA first")
@@ -357,15 +431,21 @@ class Session:
             device_session.open_services()
             result = install_signed_ipa(device_session, self.signed_ipa)
             result = dict(result)
-            result["bundle_id"] = self.sign_result["bundle_id"] if self.sign_result else None
-            self.install_result = {"bundle_id": result.get("bundle_id"),
-                                   "status": result.get("Status")}
+            # Never report a null bundle id (the page used to render it
+            # as the literal word "null" under the Install button).
+            bundle_id = (self.sign_result or {}).get("bundle_id") or "com.alaa.mirsa"
+            result["bundle_id"] = bundle_id
+            self.install_result = {"bundle_id": result.get("bundle_id") or "com.alaa.mirsa",
+                                   "status": result.get("Status") or ""}
             self.install_status = "done"
             self.install_error = None
         except Exception as exc:
             self.install_status = "failed"
             self.install_error = type(exc).__name__
         finally:
+            # The run is over (success or failure): the Apple password
+            # leaves RAM now. A fresh run logs in again.
+            self.apple_password = None
             if self.signed_ipa is not None:
                 Path(self.signed_ipa).unlink(missing_ok=True)
                 self.signed_ipa = None
@@ -375,14 +455,19 @@ class Session:
 
 def _sign_action(session, body):
     """Start the Sign step: sign the downloaded Mirsa IPA with the handoff
-    embedded. Body: {"password": "...", "approve": true}. The password is
-    for this sign run only (the handoff); approve is the explicit
-    secret-in-IPA consent.
+    embedded. Body: {"approve": true} — the password comes from the
+    login held in this session (the one-button run never asks for it
+    twice); a password in the body still wins, for the headless path.
+    approve is the explicit secret-in-IPA consent.
     """
     if not isinstance(body, dict):
         raise BoundaryError("Sign body must be a JSON object")
     password = body.get("password", "")
-    if not isinstance(password, str) or not password:
+    if not isinstance(password, str):
+        raise BoundaryError("Apple password required for signing")
+    if not password:
+        password = session.apple_password or ""
+    if not password:
         raise BoundaryError("Apple password required for signing")
     if body.get("approve") is not True:
         raise BoundaryError("Handoff approval required")
@@ -397,54 +482,109 @@ def _sign_action(session, body):
     return {"ok": True, "sign_status": "signing"}
 
 
-def _device_action(session, body):
-    """Fetch the UDID from the paired device (Part 1). Body: {"host",
-    "pairing_port"}. Pairs with the saved pairing file (no interactive
-    PIN: a fresh pairing must be done first via `mirsa pair`).
+def _fetch_device(session, host, pairing_port, pairing_file, timeout=10.0):
+    """Pair + open services + read identity from one device address.
+
+    Returns (udid, info). Raises BoundaryError on any failure; the
+    caller tries the next candidate. The session is closed either way.
     """
     from .device import DeviceSession
-    from .pairing import RpPairingFile
-    if not isinstance(body, dict):
-        raise BoundaryError("Device body must be a JSON object")
-    host = body.get("host", "127.0.0.1")
-    if not isinstance(host, str) or not host:
-        raise BoundaryError("Device host required")
-    pairing_port = body.get("pairing_port")
-    if type(pairing_port) is not int or not 0 < pairing_port <= 65535:
-        raise BoundaryError("Device pairing port required")
-    pairing_path = session.directory / "pairing.plist"
-    if not pairing_path.is_file():
-        raise BoundaryError("No pairing file. Pair first: mirsa pair --pairing-file %s"
-                            % pairing_path)
-    pairing_file = RpPairingFile.load(pairing_path)
-    device_session = DeviceSession(host, pairing_port, pairing_file)
+    device_session = DeviceSession(host, pairing_port, pairing_file, timeout=timeout)
     try:
         device_session.pair(lambda: (_ for _ in ()).throw(
             BoundaryError("Pairing needs a PIN; pair first via mirsa pair")))
         udid = device_session.open_services()
+        # Real device identity for the status card (model + iOS
+        # version). Each value is best-effort: one unreadable key must
+        # not fail the UDID fetch.
+        values = {}
+        for key in ("DeviceName", "ProductType", "ProductVersion"):
+            try:
+                values[key] = device_session.device_value(key)
+            except Exception:
+                values[key] = None
+        return udid, _device_info(udid, values)
     finally:
         device_session.close()
-    session.device_udid = udid
-    return {"ok": True, "udid": udid}
+
+
+def _device_action(session, body):
+    """Fetch the UDID from the paired device (Part 1), automatically.
+
+    Body {} (or no host/port): the wizard's one-button path — the port
+    is discovered, never typed. Candidates in order: the pairing port
+    the advanced panel saved, the last working port (device.json), then
+    the ports mDNS advertises right now. Body {"host", "pairing_port"}:
+    the advanced-panel override (manual, as before). The pairing file
+    is found wherever the user saved it (private dir, or the session
+    dir the wizard's own instructions used to print). The working
+    address is remembered for this session and for the next run.
+    """
+    from .device import (discover_pairing_ports, find_pairing_file,
+                         load_saved_device, save_device)
+    if not isinstance(body, dict):
+        raise BoundaryError("Device body must be a JSON object")
+    pairing_path = find_pairing_file(session.directory)
+    if pairing_path is None:
+        raise BoundaryError("No pairing file. Pair first: mirsa pair --pairing-file %s"
+                            % (session.directory / "pairing.plist"))
+    from .pairing import RpPairingFile
+    pairing_file = RpPairingFile.load(pairing_path)
+    host = body.get("host", "127.0.0.1")
+    if not isinstance(host, str) or not host:
+        raise BoundaryError("Device host required")
+    pairing_port = body.get("pairing_port")
+    manual = type(pairing_port) is int and 0 < pairing_port <= 65535
+    if pairing_port is not None and not manual:
+        raise BoundaryError("Device pairing port required")
+    saved = load_saved_device(session.directory)
+    if manual:
+        candidates = [pairing_port]
+        discovered = "manual"
+    else:
+        candidates = discover_pairing_ports(
+            saved["pairing_port"] if saved and saved["host"] == host else None)
+        discovered = "saved" if candidates and saved and candidates[0] == saved["pairing_port"] else "mdns"
+    last_error = None
+    for index, port in enumerate(candidates):
+        try:
+            udid, info = _fetch_device(session, host, port, pairing_file)
+        except Exception as exc:
+            last_error = exc
+            continue
+        session.device_udid = udid
+        session.device_info = info
+        session.device_host = host
+        session.device_port = port
+        save_device(session.directory, host, port, udid)
+        return {"ok": True, "udid": udid, "device": info,
+                "host": host, "pairing_port": port,
+                "discovered": discovered if index == 0 else "mdns"}
+    if last_error is not None and isinstance(last_error, BoundaryError):
+        raise last_error
+    raise BoundaryError("Device not reachable. Check LocalDevVPN and that the device is paired")
 
 
 def _install_action(session, body):
     """Validate an install request and start the background worker.
 
-    Body: {"approve": true, "host": "127.0.0.1", "pairing_port": 12345}.
-    Installs the signed IPA produced by the Sign step (the handoff is
-    already embedded in it); approve is the explicit secret-in-IPA
-    consent, repeated here because the install uploads those secrets
-    to the device.
+    Body: {"approve": true} — host/pairing_port come from the
+    auto-pair remembered in this session (the one-button run never
+    types them); the advanced panel may still override them in the
+    body. Installs the signed IPA produced by the Sign step (the
+    handoff is already embedded in it); approve is the explicit
+    secret-in-IPA consent, collected once on the main screen.
     """
     if not isinstance(body, dict):
         raise BoundaryError("Install body must be a JSON object")
     if body.get("approve") is not True:
         raise BoundaryError("Handoff approval required")
-    host = body.get("host", "127.0.0.1")
+    host = body.get("host") or session.device_host or "127.0.0.1"
     if not isinstance(host, str) or not host:
         raise BoundaryError("Device host required")
     pairing_port = body.get("pairing_port")
+    if pairing_port is None:
+        pairing_port = session.device_port
     if type(pairing_port) is not int or not 0 < pairing_port <= 65535:
         raise BoundaryError("Device pairing port required")
     if session.sign_status != "done" or session.signed_ipa is None:
@@ -595,9 +735,11 @@ def _apple_action(session, body):
     session.apple_state = state
     if state.kind == "logged_in":
         first, last = account.get_name()
-        # Keep the account (and its app token, for Part 3) but drop the
-        # password now that the login completed.
-        session.apple_password = None
+        # Keep the account (and its app token, for Part 3) AND the
+        # password: the one-button run signs with it next, and the page
+        # must not ask for it again. It lives in RAM only, for this
+        # wizard session, and is cleared when the install run ends (see
+        # _run_install) or on abort.
         return {"ok": True, "apple": _apple_state_json(state),
                 "name": {"first": first, "last": last}}
     return {"ok": True, "apple": _apple_state_json(state)}

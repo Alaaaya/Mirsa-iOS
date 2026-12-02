@@ -487,6 +487,93 @@ def test_rsd_handshake_parses_services():
 
 
 # ---------------------------------------------------------------- runner
+# ---------------------------------------------------------------- mDNS discovery
+def _mdns_response(port):
+    """A minimal mDNS response: one SRV record for _remotepairing._tcp."""
+    import struct as _st
+    name = b"\x0e_remotepairing\x04_tcp\x05local\x00"  # "_remotepairing" is 14 chars
+    header = _st.pack(">HHHHHH", 0, 0x8400, 0, 1, 0, 0)
+    target = b"\x0cAlaas-iPhone\x05local\x00"
+    rdata = _st.pack(">HHH", 0, 0, port) + target
+    answer = name + _st.pack(">HHIH", 33, 1, 120, len(rdata)) + rdata
+    return header + answer
+
+
+def test_mdns_query_is_wellformed_ptr():
+    from mirsa_ashell import mdns
+    q = mdns.build_query()
+    assert q[:2] == b"\x00\x00"  # mDNS transaction id is 0
+    assert q[4:6] == b"\x00\x01"  # one question
+    assert b"_remotepairing" in q and b"_tcp" in q
+    # The question is a PTR (12) / IN (1) for the service name.
+    assert q[-4:] == struct.pack(">HH", 12, 1)
+
+
+def test_mdns_parse_srv_port():
+    from mirsa_ashell import mdns
+    assert mdns.parse_response(_mdns_response(52345)) == [52345]
+    assert mdns.parse_response(_mdns_response(1)) == [1]
+    assert mdns.parse_response(b"") == []
+    assert mdns.parse_response(b"\x00\x01\x02") == []
+    assert mdns.parse_response(_mdns_response(0)) == []  # port 0 is not usable
+
+
+def test_mdns_discover_never_raises_and_zero_timeout_sends_nothing():
+    from mirsa_ashell import mdns
+    assert mdns.discover_pairing_ports(timeout=0) == []
+    assert mdns.discover_pairing_ports(timeout=-1) == []
+
+
+def test_device_json_roundtrip_and_fallback():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        private = Path(tmp) / "private"
+        private.mkdir()
+        paths = [private / "device.json"]
+        with patch("mirsa_ashell.device._device_json_paths", return_value=paths):
+            device.save_device(str(private), "127.0.0.1", 52345, "U" * 40)
+            saved = device.load_saved_device(str(private))
+            assert saved == {"host": "127.0.0.1", "pairing_port": 52345, "udid": "U" * 40}
+            # Corrupt file is ignored, not fatal.
+            (private / "device.json").write_text("{not json")
+            assert device.load_saved_device(str(private)) is None
+            # A port outside 1..65535 is ignored too.
+            (private / "device.json").write_text('{"host": "127.0.0.1", "pairing_port": 70000}')
+            assert device.load_saved_device(str(private)) is None
+
+
+def test_find_pairing_file_prefers_private_dir():
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as tmp:
+        private = Path(tmp) / "private"
+        private.mkdir()
+        (private / "pairing.plist").write_bytes(b"primary")
+        with patch("pathlib.Path.home", return_value=Path(tmp) / "home"):
+            assert device.find_pairing_file(str(private)) == private / "pairing.plist"
+            # Without a private-dir file, the session-dir fallback is used.
+            (private / "pairing.plist").unlink()
+            fallback = Path(tmp) / "home" / ".mirsa-installer"
+            fallback.mkdir(parents=True)
+            (fallback / "pairing.plist").write_bytes(b"fallback")
+            assert device.find_pairing_file(str(private)) == fallback / "pairing.plist"
+
+
+def test_discover_pairing_ports_saved_first_then_mdns():
+    from unittest.mock import patch
+    from mirsa_ashell import mdns
+    with patch("mirsa_ashell.device._mdns_ports", return_value=[52345, 52346]):
+        assert device.discover_pairing_ports(saved=51000) == [51000, 52345, 52346]
+        assert device.discover_pairing_ports(saved=None) == [52345, 52346]
+        assert device.discover_pairing_ports(saved=52345) == [52345, 52346]
+    with patch("mirsa_ashell.device._mdns_ports", side_effect=OSError("no multicast")):
+        assert device.discover_pairing_ports(saved=51000) == [51000]
+        assert device.discover_pairing_ports(saved=None) == []
+
+
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 
 if __name__ == "__main__":

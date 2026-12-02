@@ -173,12 +173,16 @@ def _open_session(args):
 
 
 def pair_command(args):
-    from .device import DeviceSession  # noqa: F401  (kept for clarity)
+    from .device import DeviceSession, save_device  # noqa: F401  (kept for clarity)
     session, pairing_file = _open_session(args)
     try:
         port = session.pair()
         print("Paired. Tunnel port: %d" % port)
         print("UDID: %s" % session.open_services())
+        # Remember the working address so the wizard's one-button run
+        # reconnects without asking for the port again.
+        save_device(Path.home() / "Documents" / ".mirsa-installer",
+                    args.host, args.pairing_port, session.udid)
         if args.pairing_file:
             pairing_file.save(args.pairing_file)
             print("Pairing file saved: %s" % args.pairing_file)
@@ -438,6 +442,8 @@ def install_command(args):
             progress=lambda *a: print("Install progress:", a),
             secret_bundle_approved=True)
         print("Installed Mirsa %s as %s." % (release.version, result.get("bundle_id")))
+        from .device import save_device
+        save_device(private_dir, args.host, args.pairing_port, session.udid)
         if args.pairing_file:
             pairing_file.save(args.pairing_file)
         return 0
