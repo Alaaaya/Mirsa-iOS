@@ -6,6 +6,18 @@ umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 command -v curl >/dev/null 2>&1 || fail 'Mirsa needs curl. No files changed.'
 command -v python3 >/dev/null 2>&1 || fail 'Mirsa needs python3. No files changed.'
+# Stop any old mirsa wizard still holding the loopback port, and drop the
+# old copy, so this run owns its port and its code (a stale server answers
+# with the old page otherwise).
+if [ -f "$HOME/.mirsa-installer/wizard.pid" ]; then
+  oldpid=$(cat "$HOME/.mirsa-installer/wizard.pid" 2>/dev/null || true)
+  if [ -n "$oldpid" ]; then kill "$oldpid" 2>/dev/null || true; fi
+  rm -f "$HOME/.mirsa-installer/wizard.pid"
+fi
+if command -v pkill >/dev/null 2>&1; then
+  pkill -f 'Documents/bin/mirsa' 2>/dev/null || true
+fi
+rm -rf "$HOME/Documents/.mirsa-installer/app" "$HOME/Documents/.mirsa-installer/.previous-app"
 work=$(python3 -c 'import tempfile; print(tempfile.mkdtemp(prefix="mirsa-bootstrap-"))') || fail 'Mirsa could not create a private temporary directory.'
 [ -n "$work" ] && [ -d "$work" ] || fail 'Mirsa temporary directory unavailable.'
 cleanup() { rm -rf "$work"; }
@@ -18,3 +30,10 @@ python3 -c 'import hashlib,sys; p=sys.argv[1]; b=open(p,"rb").read(262145); sys.
 printf '%s\n' 'Mirsa downloading preparation package...'
 curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --retry 1 --max-filesize 20971520 --proto '=https' --proto-redir '=https' '@ARCHIVE_URL@' -o "$work/Mirsa-aShell.zip" || fail 'Mirsa package download failed. Existing state unchanged.'
 python3 "$work/bootstrap.py" "$work/Mirsa-aShell.zip" '@ARCHIVE_SHA256@' || fail 'Mirsa preparation failed. Read the error above; existing identity was not reset.'
+# Record which build this is, so the wizard can show it (head + payload hash).
+mkdir -p "$HOME/.mirsa-installer" 2>/dev/null || true
+printf '%s\n' "head=@HEAD@" "payload=@ARCHIVE_SHA256@" > "$HOME/.mirsa-installer/BUILD" 2>/dev/null || true
+# Installed. Open the installer page at once (no mirsa, no Return needed).
+# mirsa stays installed for later runs.
+cleanup
+exec "$HOME/Documents/bin/mirsa" --auto-open

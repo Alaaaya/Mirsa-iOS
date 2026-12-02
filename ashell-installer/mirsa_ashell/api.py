@@ -39,6 +39,25 @@ def _html_escape(text):
             .replace(">", "&gt;").replace('"', "&quot;"))
 
 
+def read_build_info():
+    """Build identity install.sh recorded (head + payload hash), if any.
+
+    install.sh writes $HOME/.mirsa-installer/BUILD after a successful
+    install (head=<payload commit>, payload=<payload sha256>), so the
+    running wizard can show exactly which build it is.
+    """
+    info = {}
+    try:
+        build_path = Path.home() / ".mirsa-installer" / "BUILD"
+        for line in build_path.read_text().splitlines():
+            if "=" in line:
+                k, v = line.split("=", 1)
+                info[k.strip()] = v.strip()
+    except Exception:
+        pass
+    return info
+
+
 def read_web_asset(name, searched=None):
     """Read a wizard web asset, siboot-style: from the loaded package first.
 
@@ -119,7 +138,8 @@ class Session:
         steps = {k: "todo" for k in ("pairing", "device", "apple", "download", "sign", "install")}
         if self.downloaded:
             steps["download"] = "done"
-        return {"ok": True, "version": __version__, "lang": "ar", "stage": "blocked",
+        return {"ok": True, "version": __version__, "build": read_build_info(),
+                "lang": "ar", "stage": "blocked",
                 "message": MESSAGE, "message_ar": MESSAGE_AR,
                 "capabilities": CAPABILITIES, "steps": steps, "blockers": BLOCKERS,
                 "device_verified": False, "download": self.download_info}

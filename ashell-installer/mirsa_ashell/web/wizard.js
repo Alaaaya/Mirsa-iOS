@@ -32,6 +32,10 @@ function el(tag,attrs,...children){const e=document.createElement(tag);
  for(const c of children.flat())if(c!=null)e.append(c.nodeType?c:document.createTextNode(String(c)));
  return e;
 }
+function buildLine(s){const b=s&&s.build||{};let out="";
+ if(b.head)out+=" · head "+String(b.head).slice(0,7);
+ if(b.payload)out+=" · payload "+String(b.payload).slice(0,7);
+ return out;}
 function render(){
  document.documentElement.lang=lang;view.dir=lang==="ar"?"rtl":"ltr";
  $("#lang").textContent=lang==="ar"?"EN":"ع";$("#back").hidden=true;
@@ -42,7 +46,7 @@ function render(){
  const caps=state.capabilities.steps||{};
  const list=el("div",{class:"steps","aria-label":t("prep")},names.map((k,n)=>
   el("p",{},T[lang].steps[n]+" · "+(caps[k]?t("ready"):t("unavail")))));
- view.append(el("div",{class:"card"},el("small",{},t("version")+" "+state.version),
+ view.append(el("div",{class:"card"},el("small",{},t("version")+" "+state.version+buildLine(state)),
   el("h1",{},t("title")),el("p",{class:"msg er",role:"status"},t("prep")),el("p",{},t("subtitle")),list,
   el("button",{class:"btn",disabled:busy||!caps.download,on:{onclick:download}},busy?t("downloading"):t("download")),
   el("small",{},t("stable")),note?el("p",{class:"msg "+(note.ok?"ok":"er"),role:"status"},note.text):null));

@@ -55,7 +55,8 @@ def build(root, output, archive_url):
     (output/"bootstrap.py").write_bytes(bootstrap)
     bootstrap_digest=hashlib.sha256(bootstrap).hexdigest()
     template=(root/"bootstrap.sh.in").read_text()
-    (output/"install.sh").write_text(template.replace("@ARCHIVE_URL@",archive_url).replace("@ARCHIVE_SHA256@",digest).replace("@BOOTSTRAP_URL@",archive_url.rsplit("/",1)[0]+"/bootstrap.py").replace("@BOOTSTRAP_SHA256@",bootstrap_digest))
+    head=urlsplit(archive_url).path.split("/")[3]
+    (output/"install.sh").write_text(template.replace("@ARCHIVE_URL@",archive_url).replace("@ARCHIVE_SHA256@",digest).replace("@BOOTSTRAP_URL@",archive_url.rsplit("/",1)[0]+"/bootstrap.py").replace("@BOOTSTRAP_SHA256@",bootstrap_digest).replace("@HEAD@",head))
     print(json.dumps({"archive":str(archive),"sha256":digest,"published":False}))
     return archive,digest
 

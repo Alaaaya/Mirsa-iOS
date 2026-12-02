@@ -1,6 +1,7 @@
 import argparse
 import ctypes
 import json
+import os
 import shlex
 import sys
 import threading
@@ -29,10 +30,25 @@ def open_navigator(url):
 def wizard(language="ar", directory=None, auto_open=False):
     ar = language == "ar"
     store = StateStore(directory)
+    # Own pid, so a later install can stop this wizard before starting a new
+    # one (a stale server would answer with the old page otherwise).
+    from pathlib import Path
+    pid_path = Path.home() / ".mirsa-installer" / "wizard.pid"
+    try:
+        pid_path.parent.mkdir(parents=True, exist_ok=True)
+        pid_path.write_text(str(os.getpid()))
+    except Exception:
+        pid_path = None
     with store.locked():
         remove_orphaned_workspaces(store.path)
         session = Session(store.path)
-        from .api import read_web_asset
+        from .api import read_build_info, read_web_asset
+        build = read_build_info()
+        build_label = ""
+        if build.get("head"):
+            build_label = " — head " + build["head"][:7]
+        if build.get("payload"):
+            build_label += " — payload " + build["payload"][:7]
         _data, _source = read_web_asset("index.html")
         if _data is None:
             searched = []
@@ -43,7 +59,19 @@ def wizard(language="ar", directory=None, auto_open=False):
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
         url = "http://127.0.0.1:" + str(server.server_port) + "/#token=" + session.token
-        print("Mirsa " + __version__)
+        # Fresh port, verified ours: ask the server for its own state (with
+        # this session's token) and confirm it answers (a stale server on
+        # the same port would fail the token check).
+        try:
+            import urllib.request
+            req = urllib.request.Request(
+                "http://127.0.0.1:" + str(server.server_port) + "/api/state",
+                headers={"Authorization": "Bearer " + session.token})
+            check = urllib.request.urlopen(req, timeout=5)
+            _ok = check.status == 200
+        except Exception:
+            _ok = False
+        print("Mirsa " + __version__ + build_label + " — port " + str(server.server_port) + (" — verified" if _ok else " — NOT VERIFIED"))
         print("نسخة تحضير فقط، مو مثبّت جاهز." if ar else "Preparation build only, NOT a working installer.")
         # Setup steps (Developer Mode, LocalDevVPN, Local Network, keep
         # a-Shell open) live in the wizard page checklist, not the terminal.
@@ -88,6 +116,11 @@ def wizard(language="ar", directory=None, auto_open=False):
             if session.downloaded:
                 session.downloaded.unlink(missing_ok=True)
             remove_orphaned_workspaces(store.path)
+            if pid_path is not None:
+                try:
+                    pid_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
 
 def _pin_from_stdin():
