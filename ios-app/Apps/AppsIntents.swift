@@ -5,7 +5,7 @@ import UserNotifications
 /// joining home Wi-Fi) so sideloaded real apps never hit their 7-day expiry.
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
-    static var title: LocalizedStringResource { "\(tr("Renew Mirsa Apps", "جدد تطبيقات مرسى"))" }
+    static var title: LocalizedStringResource { "Renew Mirsa Apps" }
     static var description = IntentDescription("Re-signs and reinstalls every app Mirsa installed as a real app, and re-signs Container apps when the certificate changed.")
     static var openAppWhenRun: Bool = false
 
@@ -37,7 +37,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                 "جدد التطبيقات في \(.applicationName)",
                 "جدد تطبيقات \(.applicationName)",
             ],
-            shortTitle: "\(tr("Renew Apps", "جدد التطبيقات"))",
+            shortTitle: "Renew Apps",
             systemImageName: "arrow.clockwise.circle"
         )
         AppShortcut(intent: RefreshAllAppsIntent(),
@@ -46,7 +46,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                         "جدد كل التطبيقات مع \(.applicationName)",
                         "جدد كل التطبيقات في \(.applicationName)",
                     ],
-                    shortTitle: "\(tr("Renew All Apps", "جدد كل التطبيقات"))",
+                    shortTitle: "Renew All Apps",
                     systemImageName: "arrow.clockwise")
         AppShortcut(intent: RefreshAppIntent(),
                     phrases: [
@@ -54,14 +54,14 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                         "جدد تطبيق مع \(.applicationName)",
                         "جدد تطبيق في \(.applicationName)",
                     ],
-                    shortTitle: "\(tr("Renew App", "جدد تطبيق"))",
+                    shortTitle: "Renew App",
                     systemImageName: "app.badge.checkmark")
         AppShortcut(intent: OpenAppInMirsaIntent(),
                     phrases: [
                         "Open an app in \(.applicationName)",
                         "افتح تطبيق في \(.applicationName)",
                     ],
-                    shortTitle: "\(tr("Open App in Mirsa", "افتح تطبيق في مرسى"))",
+                    shortTitle: "Open App in Mirsa",
                     systemImageName: "app")
         AppShortcut(
             intent: InstallFromLinkIntent(),
@@ -69,7 +69,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                 "Install IPA with \(.applicationName)",
                 "ثبّت IPA مع \(.applicationName)",
             ],
-            shortTitle: "\(tr("Install from Link", "ثبّت من رابط"))",
+            shortTitle: "Install from Link",
             systemImageName: "arrow.down.app"
         )
     }
@@ -113,7 +113,7 @@ struct MirsaInstalledAppQuery: EntityQuery {
 
 /// Renew one installed app the user picks in Shortcuts.
 struct RefreshAppIntent: AppIntent {
-    static var title: LocalizedStringResource { "\(tr("Renew App", "جدد تطبيق"))" }
+    static var title: LocalizedStringResource { "Renew App" }
     static var description = IntentDescription("Renew one installed app. Connect LocalDevVPN first.")
     static var openAppWhenRun = false
 
@@ -143,7 +143,7 @@ struct RefreshAppIntent: AppIntent {
 }
 
 struct RefreshAllAppsIntent: AppIntent {
-    static var title: LocalizedStringResource { "\(tr("Renew All Apps", "جدد كل التطبيقات"))" }
+    static var title: LocalizedStringResource { "Renew All Apps" }
     static var description = IntentDescription("Renew all installed apps. Connect LocalDevVPN first.")
     static var openAppWhenRun = false
 
@@ -191,7 +191,7 @@ struct RefreshAllAppsIntent: AppIntent {
 }
 
 struct OpenAppInMirsaIntent: AppIntent {
-    static var title: LocalizedStringResource { "\(tr("Open App in Mirsa", "افتح تطبيق في مرسى"))" }
+    static var title: LocalizedStringResource { "Open App in Mirsa" }
     static var openAppWhenRun = true
     @Parameter(title: "App ID") var appID: String
 
