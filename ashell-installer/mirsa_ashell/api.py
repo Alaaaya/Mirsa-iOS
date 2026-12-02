@@ -3,6 +3,7 @@ import hmac
 import json
 import mimetypes
 import secrets
+import sys
 import threading
 import time
 from collections import deque
@@ -29,12 +30,38 @@ MESSAGE = "Device layer ready (pairing, tunnel, AFC, install) — not device-tes
 MESSAGE_AR = "طبقة الجهاز جاهزة (اقتران، نفق، رفع، تثبيت) — بس مو مجرّبة على جهاز حقيقي بعد. تسجيل دخول آبل والتوقيع مو منفّذين بعد."
 
 
+def resolve_web_dir(web_directory=None):
+    """Locate the wizard web/ dir that actually contains index.html.
+
+    The __file__-derived path can be wrong on iOS when the home path
+    passes through a symlink (e.g. /var -> /private/var) that resolves
+    differently for the module file and the extracted app dir, so try
+    every plausible location and keep the first one that really holds
+    index.html. Falls back to the __file__-derived dir (resolved) so a
+    missing page stays a clean 404 and doctor() can report it.
+    """
+    candidates = []
+    if web_directory:
+        candidates.append(Path(web_directory))
+    candidates.append(Path(__file__).parent.parent / "web")
+    if sys.path and sys.path[0]:
+        candidates.append(Path(sys.path[0]) / "web")
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except Exception:
+            continue
+        if resolved.is_dir() and (resolved / "index.html").is_file():
+            return resolved
+    return (Path(__file__).parent.parent / "web").resolve()
+
+
 class Session:
     def __init__(self, private_directory, web_directory=None):
         self.token = secrets.token_urlsafe(32)
         self.started = time.monotonic()
         self.directory = Path(private_directory)
-        self.web = Path(web_directory or Path(__file__).parent.parent / "web").resolve()
+        self.web = resolve_web_dir(web_directory)
         self.events = deque(maxlen=100)
         self.downloaded = None
         self.download_info = None
@@ -127,8 +154,9 @@ def make_server(session, port=0):
             # Serve a fixed asset allowlist only. No Documents/state downloads.
             asset = {"/": "index.html", "/index.html": "index.html", "/wizard.css": "wizard.css",
                      "/api.js": "api.js", "/wizard.js": "wizard.js"}.get(self.path)
-            p = session.web / asset if asset else None
-            if not p or not p.is_file() or p.is_symlink() or p.resolve().parent != session.web:
+            root = session.web.resolve()
+            p = (root / asset).resolve() if asset else None
+            if not p or not p.is_file() or p.is_symlink() or p.parent != root:
                 self.error(404, "not_found")
                 return
             self.respond(200, p.read_bytes(), mimetypes.guess_type(asset)[0] or "application/octet-stream")

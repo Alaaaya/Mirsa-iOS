@@ -3,6 +3,7 @@ import importlib
 import importlib.metadata
 import platform
 import sys
+from pathlib import Path
 from .errors import BoundaryError
 
 BLOCKERS = [
@@ -25,6 +26,31 @@ def device_modules_available():
         return False
 
 
+def web_status():
+    """Report the wizard web/ dir (same candidates as api.resolve_web_dir).
+
+    Kept inline here (no api import) so runtime stays importable on its
+    own. Returns the resolved dir and which of the four assets exist.
+    """
+    candidates = [Path(__file__).parent.parent / "web"]
+    if sys.path and sys.path[0]:
+        candidates.append(Path(sys.path[0]) / "web")
+    found = None
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except Exception:
+            continue
+        if resolved.is_dir() and (resolved / "index.html").is_file():
+            found = resolved
+            break
+    web = found or (Path(__file__).parent.parent / "web").resolve()
+    assets = {}
+    for name in ("index.html", "wizard.css", "api.js", "wizard.js"):
+        assets[name] = (web / name).is_file()
+    return {"dir": str(web), "index": assets["index.html"], "assets": assets}
+
+
 def doctor():
     modules = {}
     for name in ("ssl", "ctypes", "cryptography", "cryptography.hazmat.primitives.ciphers",
@@ -42,7 +68,7 @@ def doctor():
     return {"python": platform.python_version(), "system": sys.platform,
             "machine": platform.machine(), "modules": modules,
             "installation_supported": False, "device_tested": False,
-            "device_layer": device_ok, "blockers": BLOCKERS}
+            "device_layer": device_ok, "web": web_status(), "blockers": BLOCKERS}
 
 
 def require_installer():
