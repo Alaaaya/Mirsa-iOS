@@ -100,6 +100,9 @@ struct AppsTab: View {
     @State private var shortcutError: String?
     @State private var showHidden = false
     @State private var pendingHideID: String?
+    // Patch #64: the FAB add menu gained Browser — same full-screen browser
+    // as the Projects page, closed when an IPA comes in through it.
+    @State private var showBrowser = false
     @ObservedObject private var progressState = MirsaOperationProgress.shared
     @ObservedObject private var hiddenStore = HiddenAppsStore.shared
     @ObservedObject private var downloads = DownloadsLibrary.shared
@@ -202,6 +205,10 @@ struct AppsTab: View {
                 Task { await store.importIPA(from: url) }
             }
         }
+        // Patch #64: Browser from the FAB menu — same presentation as the
+        // Projects page (full-screen, closes on an incoming IPA).
+        .fullScreenCover(isPresented: $showBrowser) { MirsaBrowserView(initialURL: nil) { showBrowser = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaIncomingIPA)) { _ in showBrowser = false }
         .sheet(item: Binding(get: { showURLImport || showPicker || store.explicitIncomingInstall ? nil : store.pending }, set: {
             if $0 == nil && !showURLImport && !showPicker && !store.explicitIncomingInstall { store.cancelPending() }
         })) { p in
@@ -473,12 +480,12 @@ struct AppsTab: View {
 
     private var fab: some View {
         Menu {
-            Button { showPicker = true } label: { Label(tr("From Files", "من الملفات"), systemImage: "folder") }
-            Button { showURLImport = true } label: { Label(tr("From link", "من رابط"), systemImage: "link") }
-            // #60: the dock's expandable card is gone on iOS 26 (native bar),
-            // so Hidden apps moves here — the FAB menu is the Apps page's
-            // action menu (From Files / From link already live here).
-            Button { showHidden = true } label: { Label(tr5("Hidden apps", "التطبيقات المخفية", de: "Versteckte Apps", ckb: "ئەپە شاراوەکان", kmr: "Sepanên veşartî"), systemImage: "eye.slash") }
+            // Patch #64: the add menu is the shared MirsaAddMenu (same order
+            // and icons as the Projects page); Hidden apps stays appended
+            // after the import trio (#60).
+            MirsaAddMenu(onFiles: { showPicker = true }, onLink: { showURLImport = true }, onBrowser: { showBrowser = true }) {
+                Button { showHidden = true } label: { Label(tr5("Hidden apps", "التطبيقات المخفية", de: "Versteckte Apps", ckb: "ئەپە شاراوەکان", kmr: "Sepanên veşartî"), systemImage: "eye.slash") }
+            }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .bold))

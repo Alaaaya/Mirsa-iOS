@@ -587,9 +587,10 @@ struct PersonalAppsHub: View {
                 VStack(alignment: .leading, spacing: MirsaSpacing.l) {
                     MirsaPageHeader(title: personalText("Projects", "المشاريع")) {
                         Menu {
-                            Button { importing = true } label: { Label(personalText("From Files", "من الملفات"), systemImage: "folder") }
-                            Button { importingURL = true } label: { Label(personalText("From link", "من رابط"), systemImage: "link") }
-                            Button { showBrowser = true } label: { Label(personalText("Browser", "المتصفح"), systemImage: "safari") }
+                            // Patch #64: the add menu is the shared MirsaAddMenu —
+                            // same order and icons as the Apps page (Files, link,
+                            // Browser); it used to be three inline Buttons here.
+                            MirsaAddMenu(onFiles: { importing = true }, onLink: { importingURL = true }, onBrowser: { showBrowser = true })
                         } label: {
                             MirsaRoundIcon(systemName: "plus")
                         }.disabled(busy || library.loadError != nil)
