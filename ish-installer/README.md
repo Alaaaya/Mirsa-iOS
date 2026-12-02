@@ -133,3 +133,29 @@ Avoiding the bind error is NOT proof of Settings discovery. The physical device
 must verify that next. Tests deliberately hold an exclusive UDP port and verify
 fallback plus actual datagram transmission. The probe still has no pairing
 success claim before real SRP acceptance.
+
+Version 0.1.3, ViSH and quiet pairing screen
+
+bin/mirsa-pair-probe-i386 remains for iSH. bin/mirsa-pair-probe-aarch64 is
+the static ARM64 musl build for ViSH's ARM64 Linux environment. It is not an
+iOS Mach-O executable. Both use the same pairing protocol and storage format.
+ARM64 delay uses the native Linux-supported Rust sleep implementation; the
+iSH i386 build retains its supported legacy poll syscall workaround.
+
+Default output clears the terminal and draws six block digits, centered using
+TIOCGWINSZ with 80x24 fallback. Large terminals scale up to 3x3; narrow terminals
+fall back to plain six digits. Exactly one Arabic caption is below the code.
+Technical output, including socket errors and ports, requires --debug.
+The screen is rendered again after completion with success/stop caption.
+Debug mode preserves logs rather than clearing them and repeats a plain code
+box last. Clipboard caption says copied ONLY if /dev/clipboard write succeeded.
+If ViSH does not expose that bridge, it truthfully tells the user to type the
+code instead. No claim of host clipboard integration in a full Linux guest.
+
+10 tests pass natively and on ARM64 under qemu-aarch64; both architectures
+independently deliver genuine IPv4 and IPv6 loopback DNS packets and time out
+cleanly in integration tests. Default stdout/stderr contain no technical logs.
+The i386 release also runs in stock upstream iSH emulator with no missing
+syscalls and a clean timeout. Physical ViSH is untested. A full VM may have
+guest-only loopback/NAT; native iOS Settings discovery requires usable host
+network integration and is NOT established by an ARM64 build or qemu test.

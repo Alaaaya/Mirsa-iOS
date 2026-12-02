@@ -1,3 +1,12 @@
+// Technical output is opt-in, including asynchronous advertisement workers.
+static DEBUG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+macro_rules! println {
+    ($($arg:tt)*) => { if crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) { std::println!($($arg)*); } };
+}
+macro_rules! eprintln {
+    ($($arg:tt)*) => { if crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) { std::eprintln!($($arg)*); } };
+}
+mod screen;
 use idevice::remote_pairing::{
     PAIRABLE_HOST_SERVICE_TYPE, PairableHost, PairableHostInfo, PeerDevice, RpPairingFile,
     RpPairingSocket,
@@ -86,6 +95,10 @@ fn save_record(
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    DEBUG.store(
+        std::env::args().any(|a| a == "--debug"),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     if let Err(err) = run().await {
         eprintln!("تعذّر إكمال اختبار مرسى. {err}");
         std::process::exit(1);
@@ -95,7 +108,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        println!("Mirsa iSH pairing probe 0.1.2");
+        std::println!("Mirsa pairing probe 0.1.3 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -129,7 +142,7 @@ async fn run() -> Result<()> {
     println!("مرسى، اختبار الاقتران فقط");
     println!("رمز الاقتران");
     println!("\n    {pin}\n");
-    ios_ux::copy_pin(&pin);
+    let copied = ios_ux::copy_pin(&pin);
     println!("شغّل LocalDevVPN واسمح لـ iSH بالوصول للشبكة المحلية.");
     println!("الاقتران لا يشترط Wi-Fi. افتح الإعدادات، الخصوصية والأمان، نمط المطور.");
     println!("اختر Pair with Mirsa وأدخل الرمز الظاهر أعلاه.");
@@ -146,13 +159,19 @@ async fn run() -> Result<()> {
         });
     }
     let _advertisement = Advertisement::start(&record.identifier, &hostname, port, &txt)?;
+    let caption = if copied {
+        "منسوخ، الصقه بالإعدادات"
+    } else {
+        "احفظ الكود، واكتبه بالإعدادات"
+    };
+    screen::show(&pin, caption);
     ios_ux::try_open_settings();
     let result: Result<()> = tokio::select! {
         r = async {
             let (stream, _) = listener.accept().await
                 .map_err(|e|std::io::Error::new(e.kind(),format!("accept(TCP pairing, port {port}) failed ({e})")))?;
             let socket = RpPairingSocket::new_device(stream);
-            let mut host = PairableHost::new(socket, host_info).with_setup_pin(pin)?;
+            let mut host = PairableHost::new(socket, host_info).with_setup_pin(pin.clone())?;
             let peer = host.accept(&mut record, |_| async {}).await?;
             save_record(&dir, &record, &saved_host_info, &peer)?;
             println!("تم اقتران مرسى بنجاح.");
@@ -166,6 +185,14 @@ async fn run() -> Result<()> {
             Err("تم إيقاف الاختبار.".into())
         }
     };
+    screen::show(
+        &pin,
+        if result.is_ok() {
+            "تم الاقتران بنجاح"
+        } else {
+            "توقف الاختبار، أعده مع --debug للتفاصيل"
+        },
+    );
     result
 }
 

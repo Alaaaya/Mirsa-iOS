@@ -1,5 +1,6 @@
 // iSH does not implement clock_nanosleep(267), which Rust sleep uses.
 // Use the supported legacy poll(168) syscall directly, not libc ppoll wrappers.
+#[cfg(target_arch = "x86")]
 pub fn sleep(duration: std::time::Duration) {
     let deadline = std::time::Instant::now() + duration;
     loop {
@@ -28,4 +29,10 @@ mod tests {
         super::sleep(std::time::Duration::from_millis(20));
         assert!(start.elapsed() >= std::time::Duration::from_millis(15));
     }
+}
+
+// ViSH runs an ARM64 Linux guest, not iSH syscall translation.
+#[cfg(not(target_arch = "x86"))]
+pub fn sleep(duration: std::time::Duration) {
+    std::thread::sleep(duration);
 }

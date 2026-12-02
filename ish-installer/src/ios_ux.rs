@@ -13,14 +13,16 @@ fn write_clipboard(path: &Path, pin: &str) -> std::io::Result<()> {
         .and_then(|mut file| file.write_all(pin.as_bytes()))
 }
 
-pub fn copy_pin(pin: &str) {
+pub fn copy_pin(pin: &str) -> bool {
     // Truncate is essential: iSH otherwise reads the old clipboard on open.
     // Never create a file at this path when not running under iSH.
     let result = write_clipboard(Path::new("/dev/clipboard"), pin);
+    let copied = result.is_ok();
     match result {
         Ok(()) => println!("تم نسخ الرمز للحافظة. الصقه في الإعدادات."),
         Err(_) => println!("تعذّر النسخ للحافظة. احفظ الرمز قبل مغادرة iSH."),
     }
+    copied
 }
 pub fn try_open_settings() {
     if !Path::new("/dev/clipboard").exists() {
