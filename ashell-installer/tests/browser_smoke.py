@@ -26,23 +26,26 @@ with tempfile.TemporaryDirectory() as d:
             page.goto(url+"/#token="+session.token)
             page.get_by_role("heading",name="ميرسا من جهازك").wait_for()
             assert page.url==url+"/", "Session fragment was not removed"
-            assert page.locator("input").count()==0, "Dead password/pairing inputs exposed"
-            assert page.evaluate("localStorage.length + sessionStorage.length")==0
+            assert page.locator('input[type="email"]').count()==1, "Apple login email input missing"
+            assert page.locator('input[type="password"]').count()>=1, "Apple login password input missing"
+            assert page.evaluate("localStorage.length + sessionStorage.length")==2, "Session token not stored for reconnect"
             assert page.evaluate("document.documentElement.scrollWidth<=innerWidth"), "Mobile horizontal overflow"
             assert page.locator("#back").is_hidden()
             with patch("mirsa_ashell.api.public_json",return_value=catalog()),patch("mirsa_ashell.api.select",return_value=release),patch("mirsa_ashell.api.download",return_value=fake):
                 page.get_by_role("button",name="نزّل Mirsa وتحقق من بصمته").click()
                 page.get_by_text("تم التحقق من التنزيل وهوية Mirsa. التطبيق لسه مو موقّع أو مثبّت.",exact=True).wait_for()
+            page.get_by_role("button",name="وقّع مرسى").wait_for()
+            page.get_by_role("button",name="ثبّت مرسى على الجهاز").wait_for()
             page.locator("#lang").click()
             page.get_by_role("heading",name="Mirsa, from your device",exact=True).wait_for()
-            page.get_by_text("Preparation build, not a working installer",exact=True).wait_for()
-            assert page.locator("input").count()==0
+            page.get_by_text("The complete Mirsa installer",exact=False).wait_for()
+            assert page.locator("input").count()>0
             assert page.evaluate("document.documentElement.lang")=="en"
             assert page.locator("#view").get_attribute("dir")=="ltr"
             assert all(r.startswith(url+"/") for r in requests), "Unexpected external browser request"
             assert not errors, errors
             assert session.download_info["bundle"]=="com.alaa.mirsa"
-            print(json.dumps({"chromium":browser.version,"mobile_width":390,"token_removed":True,"storage_empty":True,"dead_secret_inputs":False,"real_backend_synthetic_download":True,"ar_en":True,"page_errors":errors}))
+            print(json.dumps({"chromium":browser.version,"mobile_width":390,"token_removed":True,"token_stored":True,"live_login_inputs":True,"real_backend_synthetic_download":True,"ar_en":True,"page_errors":errors}))
             context.close();browser.close()
     finally:
         server.shutdown();server.server_close();worker.join()

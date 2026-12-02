@@ -1,6 +1,6 @@
 #!/bin/sh
 # No Python stdin or heredocs. Safe to invoke as curl | sh in a-Shell.
-printf '%s\n' 'Mirsa bootstrap starting (preparation build, not a complete installer).'
+printf '%s\n' 'Mirsa bootstrap starting.'
 set -eu
 umask 077
 fail() { printf '%s\n' "$1" >&2; exit 1; }
@@ -27,9 +27,9 @@ trap 'exit 143' TERM HUP
 printf '%s\n' 'Mirsa downloading verified bootstrap...'
 curl --fail --location --silent --show-error --connect-timeout 15 --max-time 90 --retry 1 --proto '=https' --proto-redir '=https' '@BOOTSTRAP_URL@' -o "$work/bootstrap.py" || fail 'Mirsa bootstrap download failed. Check Wi-Fi and retry.'
 python3 -c 'import hashlib,sys; p=sys.argv[1]; b=open(p,"rb").read(262145); sys.exit(0 if len(b)<=262144 and hashlib.sha256(b).hexdigest()==sys.argv[2] else "Mirsa bootstrap SHA256 mismatch. Nothing executed.")' "$work/bootstrap.py" '@BOOTSTRAP_SHA256@' || fail 'Mirsa bootstrap verification failed.'
-printf '%s\n' 'Mirsa downloading preparation package...'
+printf '%s\n' 'Mirsa downloading installer package...'
 curl --fail --location --silent --show-error --connect-timeout 15 --max-time 120 --retry 1 --max-filesize 20971520 --proto '=https' --proto-redir '=https' '@ARCHIVE_URL@' -o "$work/Mirsa-aShell.zip" || fail 'Mirsa package download failed. Existing state unchanged.'
-python3 "$work/bootstrap.py" "$work/Mirsa-aShell.zip" '@ARCHIVE_SHA256@' || fail 'Mirsa preparation failed. Read the error above; existing identity was not reset.'
+python3 "$work/bootstrap.py" "$work/Mirsa-aShell.zip" '@ARCHIVE_SHA256@' || fail 'Mirsa install failed. Read the error above; existing identity was not reset.'
 # Record which build this is, so the wizard can show it (head + payload hash).
 # Use python3 (already required) to create the directory and write the file:
 # plain mkdir may not be on PATH in a-Shell's dash, which left BUILD unwritten.

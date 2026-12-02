@@ -1,4 +1,4 @@
-"""Original loopback-only preparation API. No Apple auth or fake install."""
+"""Loopback-only installer API for Mirsa: Apple ID login (SRP + anisette v3 + 2FA), free-team provisioning, pure-Python signing and Setup install, driven from the wizard page."""
 import hmac
 import json
 import mimetypes
@@ -64,14 +64,15 @@ CAPABILITIES = {"apps": [{"id": "mirsa", "name": "Mirsa", "available": True}],
     "channels": {"stable": True, "nightly": False},
     "steps": {"pairing": True, "device": True, "apple": True, "download": True,
               "sign": True, "install": True, "refresh": False},
-    "pip": False, "automatic_handoff": False}
+    "pip": False, "automatic_handoff": True}
 # pairing/device/install modules are implemented and unit-tested (Part 1),
 # apple (Part 2: SRP + anisette v3 + 2FA), provision (Part 3), sign
 # (Part 4: pure-Python signer) and install (Part 5: Setup handoff) are
 # implemented and unit-tested, but NOT yet verified on a real device with
-# a real Apple ID. The wizard pairing/device POST endpoints are not wired
-# yet (pair via `mirsa pair`); refresh/handoff stay unimplemented.
-UNIMPLEMENTED = {"pairing", "device", "refresh", "handoff"}
+# a real Apple ID. The wizard drives them all (Part 6); pairing itself
+# still happens via `mirsa pair` (interactive PIN); refresh stays
+# unimplemented.
+UNIMPLEMENTED = {"pairing", "refresh", "handoff"}
 MESSAGE = "Device layer ready (pairing, tunnel, AFC, install) — not device-tested. Apple login, provisioning, signing and Setup install are implemented — not device-tested."
 MESSAGE_AR = "طبقة الجهاز جاهزة (اقتران، نفق، رفع، تثبيت) — بس مو مجرّبة على جهاز حقيقي بعد. تسجيل دخول آبل والتجهيز والتوقيع وتثبيت Setup منفّذين — بس مو مجرّبين على جهاز حقيقي بعد."
 
@@ -197,10 +198,24 @@ class Session:
         # in RAM only, for this wizard session, until Part 4/5 use it.
         self.provision_result = None
         self.provision_certs = None
+        # Sign (Part 6): runs in a background thread; the page polls
+        # /api/state for sign_status. The password arrives in the sign
+        # POST body (loopback-only, token-protected) because the login
+        # password was dropped when the login completed. The signed IPA
+        # (handoff embedded) lives under the private directory until the
+        # Install step uploads it, then it is deleted.
+        self.sign_status = "idle"
+        self.sign_error = None
+        self.sign_result = None
+        self.signed_ipa = None
+        self._sign_thread = None
+        # Provisioning (Part 3): the UDID the profiles were built for,
+        # and the device UDID fetched from the paired device.
+        self.provision_udid = None
+        self.device_udid = None
         # Install (Part 5): runs in a background thread; the page polls
-        # /api/state for install_status. The password arrives in the
-        # install POST body (loopback-only, token-protected) because the
-        # login password was dropped when the login completed.
+        # /api/state for install_status. It installs the signed IPA
+        # produced by the Sign step (the handoff is already embedded).
         self.install_status = "idle"
         self.install_error = None
         self.install_result = None
@@ -219,19 +234,36 @@ class Session:
 
     def state(self):
         steps = {k: "todo" for k in ("pairing", "device", "apple", "download", "sign", "install")}
+        if (self.directory / "pairing.plist").is_file():
+            steps["pairing"] = "done"
+        if self.device_udid:
+            steps["device"] = "done"
+        if self.apple_state is not None and self.apple_state.kind == "logged_in":
+            steps["apple"] = "done"
         if self.downloaded:
             steps["download"] = "done"
+        if self.sign_status == "done":
+            steps["sign"] = "done"
         if self.install_status == "done":
             steps["install"] = "done"
         return {"ok": True, "version": __version__, "build": read_build_info(),
                 "lang": "ar", "stage": "blocked",
                 "message": MESSAGE, "message_ar": MESSAGE_AR,
                 "capabilities": CAPABILITIES, "steps": steps, "blockers": BLOCKERS,
-                "device_verified": False, "download": self.download_info,
+                "device_verified": False, "device_udid": self.device_udid,
+                "apple": _apple_state_json(self.apple_state) if self.apple_state is not None else {"kind": "idle"},
+                "provision": _provision_summary(self.provision_result) if self.provision_result is not None else None,
+                "provision_certs": self.provision_certs,
+                "provision_udid": self.provision_udid,
+                "download": self.download_info,
                 "download_status": self.download_status,
                 "download_error": self.download_error,
+                "sign_status": self.sign_status,
+                "sign_error": self.sign_error,
+                "sign_result": self.sign_result,
                 "install_status": self.install_status,
-                "install_error": self.install_error}
+                "install_error": self.install_error,
+                "install_result": self.install_result}
 
     def _run_download(self):
         """Background download worker: select, fetch, verify. Runs off the
@@ -258,16 +290,56 @@ class Session:
             self.record("download_refused")
 
 
-    def _run_install(self, password, host, pairing_port):
-        """Background install worker (Part 5). Runs off the HTTP thread.
+    def _run_sign(self, password):
+        """Background sign worker (Part 6). Runs off the HTTP thread.
+
+        Signs the downloaded Mirsa IPA with the handoff embedded and
+        keeps the signed IPA under the private directory until the
+        Install step uploads it. The password is cleared when the run
+        ends, success or failure.
+        """
+        from .installer import sign_mirsa_ipa
+        from .pairing import RpPairingFile
+        try:
+            pairing_path = self.directory / "pairing.plist"
+            if not pairing_path.is_file():
+                raise BoundaryError(
+                    "No pairing file. Pair first: mirsa pair --pairing-file %s"
+                    % pairing_path)
+            pairing_file = RpPairingFile.load(pairing_path)
+            if self.apple_account is None or self.provision_result is None:
+                raise BoundaryError("Apple login and provisioning are required first")
+            if self.downloaded is None:
+                raise BoundaryError("Download the Mirsa IPA first")
+            if self.provision_udid is None:
+                raise BoundaryError("Provisioning UDID is missing")
+            signed = sign_mirsa_ipa(
+                self.apple_account, password, self.provision_result,
+                self.downloaded, self.directory,
+                pairing_plist=pairing_file.to_bytes(),
+                udid=self.provision_udid,
+                secret_bundle_approved=True)
+            self.signed_ipa = signed["signed_ipa"]
+            self.sign_result = {"bundle_id": signed["bundle_id"],
+                                "warnings": signed["warnings"]}
+            self.sign_status = "done"
+            self.sign_error = None
+        except Exception as exc:
+            self.sign_status = "failed"
+            self.sign_error = type(exc).__name__
+        finally:
+            password = None
+
+    def _run_install(self, host, pairing_port):
+        """Background install worker (Part 6). Runs off the HTTP thread.
 
         Pairs with the saved pairing file (no interactive PIN: a fresh
-        pairing must be done first via `mirsa pair`), signs the downloaded
-        Mirsa IPA with the handoff embedded, uploads and installs it.
-        The password is cleared when the run ends, success or failure.
+        pairing must be done first via `mirsa pair`), uploads the signed
+        IPA produced by the Sign step and installs it, then deletes the
+        signed IPA (it embeds the handoff secrets).
         """
         from .device import DeviceSession
-        from .installer import install_mirsa
+        from .installer import install_signed_ipa
         from .pairing import RpPairingFile
         device_session = None
         try:
@@ -277,18 +349,15 @@ class Session:
                     "No pairing file. Pair first: mirsa pair --pairing-port <port> --pairing-file %s"
                     % pairing_path)
             pairing_file = RpPairingFile.load(pairing_path)
+            if self.signed_ipa is None or not Path(self.signed_ipa).is_file():
+                raise BoundaryError("Sign the Mirsa IPA first")
             device_session = DeviceSession(host, pairing_port, pairing_file)
             device_session.pair(lambda: (_ for _ in ()).throw(
                 BoundaryError("Pairing needs a PIN; pair first via mirsa pair")))
             device_session.open_services()
-            if self.apple_account is None or self.provision_result is None:
-                raise BoundaryError("Apple login and provisioning are required first")
-            if self.downloaded is None:
-                raise BoundaryError("Download the Mirsa IPA first")
-            result = install_mirsa(
-                device_session, self.apple_account, password,
-                self.provision_result, self.downloaded, self.directory,
-                secret_bundle_approved=True)
+            result = install_signed_ipa(device_session, self.signed_ipa)
+            result = dict(result)
+            result["bundle_id"] = self.sign_result["bundle_id"] if self.sign_result else None
             self.install_result = {"bundle_id": result.get("bundle_id"),
                                    "status": result.get("Status")}
             self.install_status = "done"
@@ -297,23 +366,79 @@ class Session:
             self.install_status = "failed"
             self.install_error = type(exc).__name__
         finally:
-            password = None
+            if self.signed_ipa is not None:
+                Path(self.signed_ipa).unlink(missing_ok=True)
+                self.signed_ipa = None
             if device_session is not None:
                 device_session.close()
+
+
+def _sign_action(session, body):
+    """Start the Sign step: sign the downloaded Mirsa IPA with the handoff
+    embedded. Body: {"password": "...", "approve": true}. The password is
+    for this sign run only (the handoff); approve is the explicit
+    secret-in-IPA consent.
+    """
+    if not isinstance(body, dict):
+        raise BoundaryError("Sign body must be a JSON object")
+    password = body.get("password", "")
+    if not isinstance(password, str) or not password:
+        raise BoundaryError("Apple password required for signing")
+    if body.get("approve") is not True:
+        raise BoundaryError("Handoff approval required")
+    if session.sign_status == "signing":
+        return {"ok": True, "sign_status": "signing"}
+    session.sign_status = "signing"
+    session.sign_error = None
+    session.sign_result = None
+    thread = threading.Thread(target=session._run_sign, args=(password,), daemon=True)
+    session._sign_thread = thread
+    thread.start()
+    return {"ok": True, "sign_status": "signing"}
+
+
+def _device_action(session, body):
+    """Fetch the UDID from the paired device (Part 1). Body: {"host",
+    "pairing_port"}. Pairs with the saved pairing file (no interactive
+    PIN: a fresh pairing must be done first via `mirsa pair`).
+    """
+    from .device import DeviceSession
+    from .pairing import RpPairingFile
+    if not isinstance(body, dict):
+        raise BoundaryError("Device body must be a JSON object")
+    host = body.get("host", "127.0.0.1")
+    if not isinstance(host, str) or not host:
+        raise BoundaryError("Device host required")
+    pairing_port = body.get("pairing_port")
+    if type(pairing_port) is not int or not 0 < pairing_port <= 65535:
+        raise BoundaryError("Device pairing port required")
+    pairing_path = session.directory / "pairing.plist"
+    if not pairing_path.is_file():
+        raise BoundaryError("No pairing file. Pair first: mirsa pair --pairing-file %s"
+                            % pairing_path)
+    pairing_file = RpPairingFile.load(pairing_path)
+    device_session = DeviceSession(host, pairing_port, pairing_file)
+    try:
+        device_session.pair(lambda: (_ for _ in ()).throw(
+            BoundaryError("Pairing needs a PIN; pair first via mirsa pair")))
+        udid = device_session.open_services()
+    finally:
+        device_session.close()
+    session.device_udid = udid
+    return {"ok": True, "udid": udid}
 
 
 def _install_action(session, body):
     """Validate an install request and start the background worker.
 
-    Body: {"password": "...", "approve": true, "host": "127.0.0.1",
-    "pairing_port": 12345}. The password is for this install run only
-    (the handoff); approve is the explicit secret-in-IPA consent.
+    Body: {"approve": true, "host": "127.0.0.1", "pairing_port": 12345}.
+    Installs the signed IPA produced by the Sign step (the handoff is
+    already embedded in it); approve is the explicit secret-in-IPA
+    consent, repeated here because the install uploads those secrets
+    to the device.
     """
     if not isinstance(body, dict):
         raise BoundaryError("Install body must be a JSON object")
-    password = body.get("password", "")
-    if not isinstance(password, str) or not password:
-        raise BoundaryError("Apple password required for install")
     if body.get("approve") is not True:
         raise BoundaryError("Handoff approval required")
     host = body.get("host", "127.0.0.1")
@@ -322,16 +447,29 @@ def _install_action(session, body):
     pairing_port = body.get("pairing_port")
     if type(pairing_port) is not int or not 0 < pairing_port <= 65535:
         raise BoundaryError("Device pairing port required")
+    if session.sign_status != "done" or session.signed_ipa is None:
+        raise BoundaryError("Sign the Mirsa IPA first")
     if session.install_status == "installing":
         return {"ok": True, "install_status": "installing"}
     session.install_status = "installing"
     session.install_error = None
     session.install_result = None
     thread = threading.Thread(target=session._run_install,
-                              args=(password, host, pairing_port), daemon=True)
+                              args=(host, pairing_port), daemon=True)
     session._install_thread = thread
     thread.start()
     return {"ok": True, "install_status": "installing"}
+
+
+def _provision_summary(result):
+    """The provisioning result for the wizard frontend: team, certificate
+    and profiles. Never includes the private key."""
+    return {"team": {"teamId": result.team.team_id, "name": result.team.name},
+            "certificateId": result.certificate.certificate_id,
+            "serialNumber": result.certificate.serial_number,
+            "appGroup": result.app_group,
+            "profiles": [{"identifier": identifier, "uuid": p.uuid, "name": p.name}
+                         for identifier, p in result.profiles.items()]}
 
 
 def _apple_state_json(state):
@@ -528,13 +666,8 @@ def _provision_action(session, body):
             expected_app_groups=[result.app_group])
     session.provision_result = result
     session.provision_certs = None
-    return {"ok": True, "provision": {
-        "team": {"teamId": result.team.team_id, "name": result.team.name},
-        "certificateId": result.certificate.certificate_id,
-        "serialNumber": result.certificate.serial_number,
-        "appGroup": result.app_group,
-        "profiles": [{"identifier": identifier, "uuid": p.uuid, "name": p.name}
-                     for identifier, p in result.profiles.items()]}}
+    session.provision_udid = udid
+    return {"ok": True, "provision": _provision_summary(result)}
 
 
 def make_server(session, port=0):
@@ -758,6 +891,50 @@ def make_server(session, port=0):
                     self.error(400, "install_rejected")
                 except Exception:
                     self.error(502, "install_failed", "Install failed", "فشل التثبيت")
+                return
+            if action == "sign":
+                # Sign the downloaded IPA with the handoff embedded
+                # (Part 6). Body is JSON (<=16 KiB); the password is for
+                # this sign run only (the handoff). Runs in a background
+                # thread; the page polls /api/state.
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                    self.error(400, "invalid_body_length")
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.error(415, "json_required")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 <= length <= 16384:
+                        self.error(413, "body_too_large")
+                        return
+                    body = json.loads(self.rfile.read(length))
+                    self.respond(202, _sign_action(session, body))
+                except BoundaryError:
+                    self.error(400, "sign_rejected")
+                except Exception:
+                    self.error(502, "sign_failed", "Signing failed", "فشل التوقيع")
+                return
+            if action == "device":
+                # Fetch the UDID from the paired device (Part 1). Body is
+                # JSON (<=16 KiB); pairs with the saved pairing file.
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                    self.error(400, "invalid_body_length")
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.error(415, "json_required")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 <= length <= 16384:
+                        self.error(413, "body_too_large")
+                        return
+                    body = json.loads(self.rfile.read(length))
+                    self.respond(200, _device_action(session, body))
+                except BoundaryError:
+                    self.error(400, "device_rejected")
+                except Exception:
+                    self.error(502, "device_failed", "Device lookup failed", "فشل الاتصال بالجهاز")
                 return
             if action != "download":
                 self.error(404, "not_found")

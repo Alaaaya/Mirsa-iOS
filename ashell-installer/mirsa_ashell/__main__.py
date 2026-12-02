@@ -94,7 +94,7 @@ def wizard(language="ar", directory=None, auto_open=False):
             # so the page reconnects instead of showing "session ended".
             print("رجّعت الجلسة السابقة (نفس التوكن ونفس البورت). الصفحة بتعيد الاتصال لحالها." if ar else
                   "Restored the previous session (same token, same port). The page reconnects by itself.")
-        print("نسخة تحضير فقط، مو مثبّت جاهز." if ar else "Preparation build only, NOT a working installer.")
+        print("كمّل من الصفحة: دخول Apple ID، بعدين التجهيز والتوقيع والتثبيت." if ar else "Continue on the page: Apple ID login, then provisioning, signing and install.")
         # Setup steps (Developer Mode, LocalDevVPN, Local Network, keep
         # a-Shell open) live in the wizard page checklist, not the terminal.
         if auto_open:
@@ -137,6 +137,10 @@ def wizard(language="ar", directory=None, auto_open=False):
             worker.join(timeout=3)
             if session.downloaded:
                 session.downloaded.unlink(missing_ok=True)
+            if getattr(session, "signed_ipa", None):
+                # The signed IPA embeds the handoff secrets; never leave
+                # it on disk after the wizard exits.
+                Path(session.signed_ipa).unlink(missing_ok=True)
             remove_orphaned_workspaces(store.path)
             if pid_path is not None:
                 try:
@@ -445,7 +449,7 @@ def install_command(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="mirsa", description="Original a-Shell preparation build, not a complete installer")
+    parser = argparse.ArgumentParser(prog="mirsa", description="a-Shell installer for Mirsa (Apple ID login, provisioning, signing, install)")
     parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device", "apple-login", "provision"), default="wizard")
     parser.add_argument("--lang", choices=("ar", "en"), default="ar")
     parser.add_argument("--auto-open", action="store_true", help="Open the wizard page immediately, without waiting for Return")

@@ -560,11 +560,51 @@ class APITests(unittest.TestCase):
         c.request(method,path,body=body,headers=h);r=c.getresponse();data=r.read();out=(r.status,dict(r.getheaders()),json.loads(data) if "application/json" in r.getheader("Content-Type","") else data);c.close();return out
     def test_state_is_honestly_blocked(self):
         code,headers,j=self.request();self.assertEqual(code,200);self.assertFalse(j["device_verified"]);self.assertEqual(j["stage"],"blocked")
-        # Parts 1-5 are implemented and unit-tested (not device-verified);
+        # Parts 1-6 are implemented and unit-tested (not device-verified);
         # only refresh is still missing, so the full flow stays blocked.
         for k in ("pairing","device","install","apple","sign"):self.assertTrue(j["capabilities"]["steps"][k])
         for k in ("refresh",):self.assertFalse(j["capabilities"]["steps"][k])
         self.assertNotIn(self.session.token,json.dumps(j));self.assertEqual(headers["Cache-Control"],"no-store")
+    def test_state_reports_wizard_steps(self):
+        from types import SimpleNamespace
+        from mirsa_ashell.grandslam import LoginState
+        from mirsa_ashell.pairing import generate_pairing_file
+        # Pairing file present, device fetched, Apple logged in, download
+        # done, sign done: every step reports done.
+        generate_pairing_file("test-host").save(str(Path(self.tmp.name)/"pairing.plist"))
+        self.session.device_udid = "U"*40
+        self.session.apple_state = LoginState("logged_in")
+        self.session.downloaded = Path(self.tmp.name)/"Mirsa.ipa"
+        self.session.sign_status = "done"
+        self.session.sign_result = {"bundle_id": "com.alaa.mirsa", "warnings": []}
+        self.session.provision_result = SimpleNamespace(
+            team=SimpleNamespace(team_id="T1", name="Test Team"),
+            certificate=SimpleNamespace(certificate_id="C1", serial_number="S1"),
+            app_group="group.test",
+            profiles={"com.alaa.mirsa": SimpleNamespace(uuid="U1", name="p1")})
+        code,_,j=self.request()
+        self.assertEqual(code,200)
+        for k in ("pairing","device","apple","download","sign"):
+            self.assertEqual(j["steps"][k],"done")
+        self.assertEqual(j["steps"]["install"],"todo")
+        self.assertEqual(j["apple"]["kind"],"logged_in")
+        self.assertEqual(j["provision"]["team"]["teamId"],"T1")
+        self.assertEqual(j["sign_status"],"done")
+        self.assertEqual(j["sign_result"]["bundle_id"],"com.alaa.mirsa")
+        self.assertEqual(j["device_udid"],"U"*40)
+    def test_sign_endpoint_starts_background(self):
+        import time
+        # A valid sign body starts the background worker (202); the
+        # worker fails offline without prerequisites, never reflecting
+        # the password.
+        status,_,data=self.request("/api/sign","POST",'{"password":"SYNTHETIC_SECRET","approve":true}')
+        self.assertEqual(status,202);self.assertEqual(data["sign_status"],"signing")
+        self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+        for _ in range(50):
+            if self.session.sign_status in ("done","failed"):break
+            time.sleep(0.1)
+        self.assertEqual(self.session.sign_status,"failed")
+        self.assertIsNotNone(self.session.sign_error)
     def test_auth_required_even_get(self):
         self.assertEqual(self.request(headers={"Authorization":"Bearer WRONG"})[0],401)
     def test_non_ascii_auth_is_refused_without_crash(self):
@@ -584,11 +624,13 @@ class APITests(unittest.TestCase):
             with self.subTest(stage=stage):
                 status,_,data=self.request("/api/"+stage,"POST",'{"password":"SYNTHETIC_SECRET"}')
                 self.assertEqual(status,501);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
-        # Sign has no endpoint yet (the signer runs inside install): 404,
-        # body never parsed. Install is live: a bad body is 400 with a
-        # fixed message, never reflecting the secret.
+        # Sign and device are live endpoints now (Part 6): a bad body is
+        # 400 with a fixed message, never reflecting the secret. Install
+        # is live too: a bad body is 400 with a fixed message.
         status,_,data=self.request("/api/sign","POST",'{"password":"SYNTHETIC_SECRET"}')
-        self.assertEqual(status,404);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+        self.assertEqual(status,400);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+        status,_,data=self.request("/api/device","POST",'{"password":"SYNTHETIC_SECRET"}')
+        self.assertEqual(status,400);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
         status,_,data=self.request("/api/install","POST",'{"password":"SYNTHETIC_SECRET"}')
         self.assertEqual(status,400);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
         self.assertNotIn("SYNTHETIC_SECRET",json.dumps(list(self.session.events)))

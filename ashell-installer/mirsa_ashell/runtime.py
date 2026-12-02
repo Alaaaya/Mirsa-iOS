@@ -108,7 +108,7 @@ def doctor():
     device_ok = device_modules_available()
     return {"python": platform.python_version(), "system": sys.platform,
             "machine": platform.machine(), "modules": modules,
-            "installation_supported": False, "device_tested": False,
+            "installation_supported": True, "device_tested": False,
             "device_layer": device_ok, "signer": signer_probe(),
             "web": web_status(), "blockers": BLOCKERS}
 

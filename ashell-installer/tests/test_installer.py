@@ -214,39 +214,45 @@ class InstallActionTests(unittest.TestCase):
         from mirsa_ashell.api import Session, _install_action
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(tmp)
+            # No signed IPA yet: install is refused even with a valid body.
             with self.assertRaises(BoundaryError):
                 _install_action(session, {"approve": True, "host": "127.0.0.1",
                                           "pairing_port": 1234})
+            session.sign_status = "done"
+            session.signed_ipa = Path(tmp) / "Mirsa-signed.ipa"
+            session.signed_ipa.write_bytes(b"SIGNED-TEST-IPA")
             with self.assertRaises(BoundaryError):
-                _install_action(session, {"password": "pw", "host": "127.0.0.1",
+                _install_action(session, {"host": "127.0.0.1",
                                           "pairing_port": 1234})
             with self.assertRaises(BoundaryError):
-                _install_action(session, {"password": "pw", "approve": True,
+                _install_action(session, {"approve": True,
                                           "host": "127.0.0.1"})
             with self.assertRaises(BoundaryError):
-                _install_action(session, {"password": "pw", "approve": True,
-                                          "host": "127.0.0.1",
+                _install_action(session, {"approve": True, "host": "127.0.0.1",
                                           "pairing_port": 70000})
 
     def test_starts_background_install(self):
         from mirsa_ashell.api import Session, _install_action
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(tmp)
+            session.sign_status = "done"
+            session.signed_ipa = Path(tmp) / "Mirsa-signed.ipa"
+            session.signed_ipa.write_bytes(b"SIGNED-TEST-IPA")
             with patch.object(Session, "_run_install") as run:
-                out = _install_action(session, {"password": "pw", "approve": True,
+                out = _install_action(session, {"approve": True,
                                                 "host": "127.0.0.1",
                                                 "pairing_port": 1234})
             self.assertEqual(out, {"ok": True, "install_status": "installing"})
             self.assertEqual(session.install_status, "installing")
-            run.assert_called_once()
+            run.assert_called_once_with("127.0.0.1", 1234)
             # A second call while installing is a no-op 202.
-            out = _install_action(session, {"password": "pw", "approve": True,
-                                            "host": "127.0.0.1",
+            out = _install_action(session, {"approve": True, "host": "127.0.0.1",
                                             "pairing_port": 1234})
             self.assertEqual(out, {"ok": True, "install_status": "installing"})
 
-    def test_run_install_end_to_end_with_fakes(self):
-        """Session._run_install: pairing file -> pair -> install -> done."""
+    def test_run_sign_then_install_end_to_end_with_fakes(self):
+        """Session._run_sign then _run_install: pairing file -> sign ->
+        pair -> install -> done; the signed IPA is deleted afterwards."""
         from mirsa_ashell.api import Session
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -260,6 +266,7 @@ class InstallActionTests(unittest.TestCase):
             main_bundle = "com.alaa.mirsa.%s" % TEAM
             session.apple_account = FakeAccount()
             session.provision_result = _make_provision_result(key, cert, main_bundle)
+            session.provision_udid = UDID
             app = _make_app_bundle(root / "src", "com.alaa.mirsa")
             ipa_path = root / "Mirsa.ipa"
             _make_ipa(app, ipa_path)
@@ -292,12 +299,101 @@ class InstallActionTests(unittest.TestCase):
             with patch("mirsa_ashell.mobileprovision._chain_builds_to_pinned",
                        return_value=True), \
                  patch("mirsa_ashell.device.DeviceSession", FakeDeviceSessionClass):
-                session._run_install("secret-password", "127.0.0.1", 12345)
+                session._run_sign("secret-password")
+            self.assertEqual(session.sign_status, "done")
+            self.assertIsNone(session.sign_error)
+            self.assertEqual(session.sign_result["bundle_id"], main_bundle)
+            signed_ipa = private_dir / "Mirsa-signed.ipa"
+            self.assertTrue(signed_ipa.is_file())
+            # The signed IPA embeds the handoff.
+            with zipfile.ZipFile(signed_ipa) as z:
+                self.assertIn("Payload/Mirsa.app/" + HANDOFF_NAME, z.namelist())
+            with patch("mirsa_ashell.mobileprovision._chain_builds_to_pinned",
+                       return_value=True), \
+                 patch("mirsa_ashell.device.DeviceSession", FakeDeviceSessionClass):
+                session._run_install("127.0.0.1", 12345)
             self.assertEqual(session.install_status, "done")
             self.assertIsNone(session.install_error)
             self.assertEqual(session.install_result["bundle_id"], main_bundle)
             self.assertEqual(len(fake_device.install_calls), 1)
+            # The signed IPA is deleted after the install; only the
+            # pairing file (needed for the next run) remains.
+            self.assertFalse(signed_ipa.exists())
             self.assertEqual(list(private_dir.glob("handoff-transient-*")), [])
+            self.assertEqual([p.name for p in private_dir.iterdir()], ["pairing.plist"])
+
+
+class SignActionTests(unittest.TestCase):
+    def test_validation(self):
+        from mirsa_ashell.api import Session, _sign_action
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(tmp)
+            with self.assertRaises(BoundaryError):
+                _sign_action(session, {"approve": True})
+            with self.assertRaises(BoundaryError):
+                _sign_action(session, {"password": "pw"})
+
+    def test_starts_background_sign(self):
+        from mirsa_ashell.api import Session, _sign_action
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(tmp)
+            with patch.object(Session, "_run_sign") as run:
+                out = _sign_action(session, {"password": "pw", "approve": True})
+            self.assertEqual(out, {"ok": True, "sign_status": "signing"})
+            self.assertEqual(session.sign_status, "signing")
+            run.assert_called_once_with("pw")
+            # A second call while signing is a no-op 202.
+            out = _sign_action(session, {"password": "pw", "approve": True})
+            self.assertEqual(out, {"ok": True, "sign_status": "signing"})
+
+    def test_run_sign_requires_prerequisites(self):
+        from mirsa_ashell.api import Session
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(tmp)
+            session._run_sign("pw")
+            self.assertEqual(session.sign_status, "failed")
+            self.assertIsNotNone(session.sign_error)
+
+
+class DeviceActionTests(unittest.TestCase):
+    def test_validation(self):
+        from mirsa_ashell.api import Session, _device_action
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(tmp)
+            with self.assertRaises(BoundaryError):
+                _device_action(session, {"host": "127.0.0.1"})
+            with self.assertRaises(BoundaryError):
+                _device_action(session, {"host": "127.0.0.1", "pairing_port": 70000})
+            # No pairing file yet.
+            with self.assertRaises(BoundaryError):
+                _device_action(session, {"host": "127.0.0.1", "pairing_port": 1234})
+
+    def test_fetch_udid_with_fake_device(self):
+        from mirsa_ashell.api import Session, _device_action
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            session = Session(str(root))
+            pairing = generate_pairing_file("test-host")
+            pairing.save(str(root / "pairing.plist"))
+
+            class FakeDeviceSession:
+                def __init__(self, host, pairing_port, pairing_file):
+                    self.host = host
+                    self.pairing_port = pairing_port
+
+                def pair(self, pin_callback):
+                    return 12345
+
+                def open_services(self):
+                    return UDID
+
+                def close(self):
+                    pass
+
+            with patch("mirsa_ashell.device.DeviceSession", FakeDeviceSession):
+                out = _device_action(session, {"host": "127.0.0.1", "pairing_port": 1234})
+            self.assertEqual(out, {"ok": True, "udid": UDID})
+            self.assertEqual(session.device_udid, UDID)
 
 
 if __name__ == "__main__":
