@@ -236,7 +236,11 @@ impl Advertisement {
         let mut real_hostname: Option<String> = None;
         let refresh = Arc::new(AtomicBool::new(false));
         let thread_refresh = Arc::clone(&refresh);
+        let mut last_send = Instant::now();
         let mut send_all = move |ttl: u32| {
+            crate::diagnostics::gap("advertisement", last_send.elapsed());
+            last_send = Instant::now();
+            crate::diagnostics::round();
             let force_refresh = thread_refresh.swap(false, Ordering::Relaxed);
             // UDP connect only selects a route; it transmits no public traffic.
             let mut ip = Ipv4Addr::LOCALHOST;
@@ -298,12 +302,16 @@ impl Advertisement {
                     if local_only && dst.ip().is_multicast() {
                         continue;
                     }
-                    if let Err(e) = udp.send_to(bytes, dst) {
+                    let result = udp.send_to(bytes, dst);
+                    crate::diagnostics::sent(false, result.is_ok());
+                    if let Err(e) = result {
                         errors.push(format!("sendto(UDP, {dst}) failed ({e})"));
                     }
                 }
                 if let Some(s) = &udp6 {
-                    if let Err(e) = s.send_to(bytes, (Ipv6Addr::LOCALHOST, 5353)) {
+                    let result = s.send_to(bytes, (Ipv6Addr::LOCALHOST, 5353));
+                    crate::diagnostics::sent(true, result.is_ok());
+                    if let Err(e) = result {
                         errors.push(format!("sendto(UDP IPv6, [::1]:5353) failed ({e})"));
                     }
                 }

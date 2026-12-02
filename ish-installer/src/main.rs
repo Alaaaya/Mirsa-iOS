@@ -6,6 +6,7 @@ macro_rules! println {
 macro_rules! eprintln {
     ($($arg:tt)*) => { if crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) { std::eprintln!($($arg)*); } };
 }
+mod diagnostics;
 mod screen;
 mod terminal;
 use idevice::remote_pairing::{
@@ -108,7 +109,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.8 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.9 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -146,15 +147,11 @@ async fn run() -> Result<()> {
     println!("الاختبار ينتظر عشر دقائق كحد أقصى. ارجع إلى iSH لرؤية النتيجة.");
     println!("TCP port {port}");
     io::stdout().flush()?;
-    if Path::new("/dev/location").exists() {
-        println!("اسمح بالموقع فقط لإبقاء iSH يعمل وأنت بالإعدادات. لا نحفظه أو نرسله.");
-        io::stdout().flush()?;
-        let mut location = fs::File::open("/dev/location")?;
-        std::thread::spawn(move || {
-            let mut discard = [0u8; 256];
-            while matches!(location.read(&mut discard), Ok(n) if n > 0) {}
-        });
-    }
+    diagnostics::start();
+    eprintln!(
+        "اختبار اختياري بعد مراقبة الوضع كما هو: طفي Wi-Fi وشغله مرة واحدة، تأكد LocalDevVPN متصل، ارجع واضغط Enter ثم افتح نمط المطور. هاد اختبار تحديث الاكتشاف، مو دليل إن الاقتران يحتاج Wi-Fi."
+    );
+
     let advertisement = Advertisement::start(&record.identifier, &hostname, port, &txt)?;
     let caption = if copied {
         "منسوخ، الصقه بالإعدادات"
