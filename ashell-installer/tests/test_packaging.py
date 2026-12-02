@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import sys
 import zipfile
 
 ROOT=Path(__file__).resolve().parent.parent
@@ -13,11 +14,14 @@ class BootstrapTests(unittest.TestCase):
     def setUp(self):
         path=ROOT/'dist/install.sh'
         if not path.is_file():self.skipTest('Run tools/build-release.py first for packaging tests')
-        self.script=path.read_text().split("<<'PYBOOT'\n",1)[1].rsplit('\nPYBOOT',1)[0]
+        self.script=(ROOT/"bootstrap.py").read_text()
         self.archive=(ROOT/'dist/Mirsa-aShell.zip').read_bytes()
     def execute(self,home,blob=None):
-        with patch('pathlib.Path.home',return_value=home),patch('urllib.request.urlopen',return_value=io.BytesIO(self.archive if blob is None else blob)),patch('builtins.print'):
-            exec(compile(self.script,'<bootstrap-fixture>','exec'),{})
+        import hashlib
+        with tempfile.NamedTemporaryFile() as archive:
+            archive.write(self.archive if blob is None else blob);archive.flush()
+            with patch('pathlib.Path.home',return_value=home),patch('sys.argv',["bootstrap.py",archive.name,hashlib.sha256(self.archive).hexdigest()]),patch('builtins.print'):
+                exec(compile(self.script,'<bootstrap-fixture>','exec'),{})
     def test_verified_private_install(self):
         with tempfile.TemporaryDirectory() as d:
             home=Path(d);self.execute(home)
