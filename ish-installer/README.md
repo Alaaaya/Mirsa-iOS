@@ -168,3 +168,24 @@ like 7 0 9 3 6 4, in a compact three-row ASCII box. No pixel/block font,
 vertical scaling or enlarged Unicode numerals remain. Narrow terminals omit
 the box, and very narrow ones use the contiguous six digits. Screen clear,
 terminal-size centering, one Arabic caption and --debug behavior are preserved.
+
+Version 0.1.5, captured Zeus wire compatibility
+
+Captured real pairing-advertiser traffic inside an isolated network namespace
+under qemu-i386 -strace and tcpdump -i any. Only fake Apple sign-in was
+retained in a private analysis copy; fake pairing/device shortcuts were
+disabled. No real credentials and no external network access were used.
+
+Two saved 571-byte DNS fixtures prove exact byte equality against the
+captured Zeus first and alternate announcements, using the captured sample
+identity/port/authTag. Mirsa runtime substitutes its own fresh identity,
+authTag, TCP listener port and Mirsa name. This is packet compatibility,
+not proof that iOS Settings has discovered or paired with this version.
+
+Differences fixed from v0.1.4: uncompressed DNS names, DNS TTL 600 instead
+of 15, ephemeral UDP source by default, IP unicast TTL 64, alternate order
+SRV/TXT/A/PTR/enumeration (not SRV/TXT/A/enumeration/PTR), display name
+Mirsa plus a fresh four-digit suffix and matching Mirsa-NNNN.local hostname.
+Both packets contain five answers and zero questions/authority/additional
+records. TXT insertion order remains name, identifier, authTag, model,
+flags, ver, minVer. Model Mac17,7; flags 1; ver 26; minVer 17.

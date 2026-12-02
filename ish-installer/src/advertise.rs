@@ -71,7 +71,7 @@ fn packet(
         ttl,
         RData::PTR(PTR(Name::new(PAIRABLE_HOST_SERVICE_TYPE)?)),
     ));
-    Ok(p.build_bytes_vec_compressed()?)
+    Ok(p.build_bytes_vec()?)
 }
 
 fn syscall_error(call: &str, err: io::Error) -> io::Error {
@@ -123,12 +123,10 @@ fn bind_advertiser(preferred_port: u16, force_ephemeral: bool) -> io::Result<Udp
         .map_err(|e| syscall_error("getsockname(UDP advertiser)", e))?;
     println!("UDP announcement source {local}, destination port 5353");
     if local.port() != 5353 {
-        eprintln!(
-            "Ephemeral-source mDNS is experimental. iOS may ignore responses not sent from UDP 5353."
-        );
+        eprintln!("Ephemeral UDP source matches the captured Zeus announcement path.");
     }
-    udp.set_ttl(255)
-        .map_err(|e| syscall_error("setsockopt(UDP, IP_TTL=255)", e))?;
+    udp.set_ttl(64)
+        .map_err(|e| syscall_error("setsockopt(UDP, IP_TTL=64)", e))?;
     if let Err(err) = udp.set_multicast_ttl_v4(255) {
         eprintln!(
             "setsockopt(UDP, IP_MULTICAST_TTL=255) unavailable ({err}); local unicast still uses TTL 255."
@@ -155,7 +153,8 @@ impl Advertisement {
         // Loopback IPv4 and IPv6 are independent local delivery paths. Never wait
         // for Wi-Fi and never hardcode an assumed LocalDevVPN peer address.
         let force_ephemeral = std::env::var("MIRSA_PROBE_FORCE_EPHEMERAL").as_deref() == Ok("1");
-        let udp = bind_advertiser(5353, force_ephemeral)?;
+        let udp = bind_advertiser(5353, true)?;
+        let _ = force_ephemeral; // Captured Zeus uses ephemeral source ports.
         let local_only = std::env::var("MIRSA_PROBE_LOCAL_ONLY").as_deref() == Ok("1");
         let udp6 = match UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)) {
             Ok(s) => {
@@ -202,9 +201,10 @@ impl Advertisement {
                 }
             };
             let mut reversed = Packet::parse(&wire).expect("own encoded DNS packet");
-            reversed.answers.rotate_left(1);
+            let ptr = reversed.answers.remove(0);
+            reversed.answers.insert(3, ptr);
             let other = reversed
-                .build_bytes_vec_compressed()
+                .build_bytes_vec()
                 .expect("own DNS packet reordering");
             let destinations = [
                 SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5353),
@@ -240,7 +240,7 @@ impl Advertisement {
                 last_error = current;
             }
         };
-        send_all(15);
+        send_all(600);
         println!(
             "إعلان مرسى عبر loopback يعمل تجريبياً. لا تنتظر Wi-Fi. ظهور Pair with Mirsa يحتاج فحص الآيفون."
         );
@@ -255,7 +255,7 @@ impl Advertisement {
                     crate::compat::sleep(Duration::from_millis(100));
                 }
                 if !thread_stop.load(Ordering::Relaxed) {
-                    send_all(15);
+                    send_all(600);
                 }
             }
             send_all(0);
@@ -290,6 +290,40 @@ mod tests {
     fn forced_ephemeral_is_valid() {
         let advertiser = bind_advertiser(5353, true).unwrap();
         assert_ne!(advertiser.local_addr().unwrap().port(), 0);
+    }
+
+    #[test]
+    fn exact_captured_zeus_wire_format() {
+        let txt = [
+            ("name", "Zeus 4531"),
+            ("identifier", "f13bfb63-2377-394d-8287-fadf655055ed"),
+            ("authTag", "7AkvrSpQ"),
+            ("model", "Mac17,7"),
+            ("flags", "1"),
+            ("ver", "26"),
+            ("minVer", "17"),
+        ]
+        .map(|(k, v)| (k.into(), v.into()));
+        let wire = packet(
+            "f13bfb63-2377-394d-8287-fadf655055ed",
+            "Zeus-4531.local.",
+            Ipv4Addr::LOCALHOST,
+            61295,
+            &txt,
+            600,
+        )
+        .unwrap();
+        assert_eq!(
+            wire.as_slice(),
+            include_bytes!("../tests/fixtures/zeus-announcement.bin")
+        );
+        let mut parsed = Packet::parse(&wire).unwrap();
+        let ptr = parsed.answers.remove(0);
+        parsed.answers.insert(3, ptr);
+        assert_eq!(
+            parsed.build_bytes_vec().unwrap().as_slice(),
+            include_bytes!("../tests/fixtures/zeus-announcement-alt.bin")
+        );
     }
 
     #[test]
