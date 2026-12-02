@@ -742,7 +742,7 @@ struct ContentView: View {
                         VStack(spacing: 0) {
                             Spacer(minLength: 0)
                             if !dockState.classicStoreFolded {
-                                ExpandableGlassDock(selection: $vm.selectedTab, items: LiquidTabItem.mainTabs, light: lightSourcesDock)
+                                ExpandableGlassDock(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightSourcesDock)
                                     .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
                                     .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
@@ -784,7 +784,7 @@ struct ContentView: View {
     @ViewBuilder
     private func nativeTabView(safeBottom: CGFloat) -> some View {
         let host = TabView(selection: nativeTabSelection) {
-            ForEach(LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI }) { item in
+            ForEach(vm.tabBarConfig.barTabs()) { item in
                 Tab(item.title, systemImage: item.icon, value: item.tab) {
                     nativeTab(item.tab, safeBottom: safeBottom) {
                         nativeTabContent(for: item.tab)

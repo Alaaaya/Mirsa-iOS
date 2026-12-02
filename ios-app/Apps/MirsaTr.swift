@@ -2322,6 +2322,15 @@ enum MirsaTr {
         "App data": "App-Daten",
         "App icons": "App-Symbole",
         "files": "Dateien",
+        // Patch #61 — Navigation bar.
+        "Navigation bar": "Navigationsleiste",
+        "Changes apply the next time you open Mirsa.": "Änderungen gelten beim nächsten Öffnen von Mirsa.",
+        "Launch page": "Startseite",
+        "Tabs": "Tabs",
+        "The first tab always stays visible.": "Der erste Tab bleibt immer sichtbar.",
+        "Choose an icon": "Symbol wählen",
+        "Default": "Standard",
+        "Cancel": "Abbrechen",
     ]
 
     /// German for a string some helper already resolved to English (the four-language `tr`).

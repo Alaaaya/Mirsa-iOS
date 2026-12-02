@@ -1324,6 +1324,13 @@ struct AppsSettingsSheet: View {
                 .onAppear {
                     if storage.scannedAt == nil { storage.scan() }
                 }
+                Section {
+                    NavigationLink {
+                        MirsaTabBarSettingsView()
+                    } label: {
+                        Label(tr("Navigation bar", "شريط التنقل"), systemImage: "menubar.rectangle")
+                    }
+                }
                 Section(tr("Theme", "الثيم")) {
                     Picker(tr("Theme", "الثيم"), selection: $theme) {
                         ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }

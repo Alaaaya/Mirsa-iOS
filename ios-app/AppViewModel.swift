@@ -45,6 +45,8 @@ final class AppViewModel: ObservableObject {
     }
 
     // MARK: - Tab
+    /// #61: tab-bar config read once at launch; Settings edits apply on the next launch.
+    let tabBarConfig: MirsaTabBarConfig
     @Published var selectedTab: AppTab = .apps
 
     // MARK: - Wallet Cards tab
@@ -152,6 +154,8 @@ final class AppViewModel: ObservableObject {
     ]
 
     init() {
+        tabBarConfig = MirsaTabBarConfig.load()
+        selectedTab = tabBarConfig.launchTab()
         Self.shared = self
         tendiesFlashLog = MirsaWallpaperEvidence.restored()
         MirsaWallpaperEvidence.record("SESSION OPEN; restored evidence only, gallery/respring unverified")
