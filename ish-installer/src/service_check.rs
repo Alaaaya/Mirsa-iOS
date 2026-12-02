@@ -53,7 +53,10 @@ async fn lookup(provider: &mut impl RsdProvider, port: u16) -> Result<bool> {
 async fn discovery(provider: &mut impl RsdProvider, port: u16) -> Result<Vec<(String, String)>> {
     let stream = provider.connect_to_service_port(port).await?;
     let mut client = <InstallationProxyClient as RsdService>::from_stream(stream).await?;
-    Ok(client.find_mirsa_user_apps().await?)
+    #[cfg(feature="readonly")]
+    { Ok(client.find_mirsa_user_apps().await?) }
+    #[cfg(not(feature="readonly"))]
+    { let _ = client; Err("discovery disabled in install-only binary".into()) }
 }
 pub async fn find_mirsa(rsd: &RsdHandshake, provider: &mut impl RsdProvider) -> Result<()> {
     std::println!("البحث عن معرّفات مرسى بين تطبيقات المستخدم، قراءة فقط");
@@ -119,7 +122,7 @@ pub async fn run(rsd: &RsdHandshake, provider: &mut impl RsdProvider) -> Result<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature="readonly"))]
 mod tests {
     use super::*;
     use idevice::{

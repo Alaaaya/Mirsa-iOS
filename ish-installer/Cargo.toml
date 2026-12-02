@@ -4,8 +4,12 @@ version = "0.3.1"
 edition = "2024"
 license = "MIT"
 
+[features]
+default = ["readonly"]
+readonly = ["idevice/readonly_probe"]
+
 [dependencies]
-idevice = { path = "vendor/idevice", default-features = false, features = ["remote_pairing", "tcp", "rustcrypto", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy", "readonly_probe"] }
+idevice = { path = "vendor/idevice", default-features = false, features = ["remote_pairing", "tcp", "rustcrypto", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "signal", "sync"] }
 simple-dns = "0.13"
 socket2 = { version = "0.6", features = ["all"] }

@@ -346,13 +346,22 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
                 std::println!("{}  {}", label, clean(value));
             }
         }
+        if let Some(index) = std::env::args().position(|a| a == "--test-info") {
+            let output = std::env::args().nth(index + 1).ok_or("missing private output path")?;
+            crate::test_install::write_info(actual, &output)?;
+        }
+        if let Some(index) = std::env::args().position(|a| a == "--install-test") {
+            let ipa = std::env::args().nth(index + 1).ok_or("missing test IPA path")?;
+            let bundle = std::env::args().nth(index + 2).ok_or("missing test bundle")?;
+            crate::test_install::install(&rsd, &mut adapter, &ipa, &bundle).await?;
+        }
         if find_mirsa {
             crate::service_check::find_mirsa(&rsd, &mut adapter).await?;
         }
         if check_services {
             crate::service_check::run(&rsd, &mut adapter).await?;
         }
-        std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");
+        if !std::env::args().any(|a| a == "--install-test") {std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");}
         Ok(())
     }
     .await;

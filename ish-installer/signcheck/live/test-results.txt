@@ -1,0 +1,15 @@
+test_auth_error_no_retry (test_run.Tests.test_auth_error_no_retry) ... ok
+test_bundle_boundary (test_run.Tests.test_bundle_boundary) ... ok
+test_compiled_payload (test_run.Tests.test_compiled_payload) ... ok
+test_lock_no_retry (test_run.Tests.test_lock_no_retry) ... ok
+test_mandatory_2fa_continuation (test_run.Tests.test_mandatory_2fa_continuation) ... ok
+test_private_storage_never_overwrites (test_run.Tests.test_private_storage_never_overwrites) ... ok
+test_second_auth_error_no_retry (test_run.Tests.test_second_auth_error_no_retry) ... ok
+test_sms_never_silently_retries (test_run.Tests.test_sms_never_silently_retries) ... ok
+test_success_one (test_run.Tests.test_success_one) ... ok
+test_wrong_code_no_retry (test_run.Tests.test_wrong_code_no_retry) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 0.006s
+
+OK

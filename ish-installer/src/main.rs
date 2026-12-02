@@ -20,6 +20,7 @@ mod discovery;
 mod ios_ux;
 mod read_log;
 mod service_check;
+mod test_install;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
@@ -105,7 +106,7 @@ async fn main() {
     );
     if let Err(err) = run().await {
         if std::env::args()
-            .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa")
+            .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa" || a == "--test-info" || a == "--install-test")
         {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             let _ = err; // Service errors can contain device-controlled/private payloads.
@@ -126,7 +127,7 @@ async fn run() -> Result<()> {
     }
     if args
         .iter()
-        .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa")
+        .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa" || a == "--test-info" || a == "--install-test")
     {
         let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
         return tokio::time::timeout(
