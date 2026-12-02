@@ -1,4 +1,5 @@
 use crate::error::{CodeSignError, Result};
+use crate::file_bytes::read_file_bytes;
 use crate::signature::{
     CmsSigner, CodeDirectoryParams, ExecutableSegment, SuperblobSizePlan, der_entitlements_blob,
     empty_requirements_blob, encode_embedded_signature, entitlement_exec_flags, entitlements_blob,
@@ -9,6 +10,7 @@ use plist::Dictionary;
 use rayon::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, OnceLock};
 
 const MH_MAGIC: u32 = 0xfeed_face;
 const MH_MAGIC_64: u32 = 0xfeed_facf;
@@ -31,6 +33,59 @@ const S_ZEROFILL: u32 = 0x1;
 const S_THREAD_LOCAL_ZEROFILL: u32 = 0x11;
 
 pub const DEFAULT_CMS_BLOB_RESERVATION: usize = 16 * 1024;
+
+/// A Mach-O above this size holds a full owned copy while its signature is
+/// built, so only [`MAX_CONCURRENT_LARGE_SIGNS`] such signings may run at
+/// once. With the default rayon pool (6 threads) TikTok's main executable
+/// plus its big frameworks otherwise peak near ~2.5 GiB of anonymous memory
+/// and jetsam. (#58, audit s-2)
+const LARGE_SIGN_THRESHOLD: u64 = 32 * 1024 * 1024;
+const MAX_CONCURRENT_LARGE_SIGNS: usize = 2;
+
+fn needs_large_signing_permit(size: u64) -> bool {
+    size > LARGE_SIGN_THRESHOLD
+}
+
+struct LargeSigningGate {
+    available: Mutex<usize>,
+    changed: Condvar,
+}
+
+fn large_signing_gate() -> &'static LargeSigningGate {
+    static GATE: OnceLock<LargeSigningGate> = OnceLock::new();
+    GATE.get_or_init(|| LargeSigningGate {
+        available: Mutex::new(MAX_CONCURRENT_LARGE_SIGNS),
+        changed: Condvar::new(),
+    })
+}
+
+/// One large-signing permit; released on drop. A signing call never nests
+/// another (the parent's executable signs only after its children are
+/// done), and holders never wait on a second permit, so this cannot
+/// deadlock.
+struct LargeSigningPermit<'a> {
+    gate: &'a LargeSigningGate,
+}
+
+impl<'a> LargeSigningPermit<'a> {
+    fn acquire() -> Self {
+        let gate = large_signing_gate();
+        let mut available = gate.available.lock().unwrap_or_else(|e| e.into_inner());
+        while *available == 0 {
+            available = gate.changed.wait(available).unwrap_or_else(|e| e.into_inner());
+        }
+        *available -= 1;
+        LargeSigningPermit { gate }
+    }
+}
+
+impl Drop for LargeSigningPermit<'_> {
+    fn drop(&mut self) {
+        let mut available = self.gate.available.lock().unwrap_or_else(|e| e.into_inner());
+        *available += 1;
+        self.gate.changed.notify_one();
+    }
+}
 
 #[derive(Clone)]
 pub struct MachOSigningConfig<'a> {
@@ -70,8 +125,18 @@ impl<'a> MachOSigningConfig<'a> {
 }
 
 pub fn sign_macho_file(path: &Path, config: &MachOSigningConfig<'_>) -> Result<()> {
-    let original = fs::read(path).map_err(|source| CodeSignError::io(path, source))?;
-    let signed = sign_macho_owned(path, original, config)?;
+    // Large files hold a full owned copy while the signature is built, so
+    // only two may sign at once (audit s-2). The permit covers the whole
+    // call, including the fat-arch fan-out below.
+    let size = fs::metadata(path)
+        .map_err(|source| CodeSignError::io(path, source))?
+        .len();
+    let _permit = needs_large_signing_permit(size).then(LargeSigningPermit::acquire);
+    // Memory-map the input instead of fs::read: mapped pages are
+    // file-backed and reclaimable under pressure, while the Vec copy below
+    // is the only anonymous memory this call holds.
+    let mapped = read_file_bytes(path)?;
+    let signed = sign_macho_owned(path, mapped.as_slice().to_vec(), config)?;
     fs::write(path, signed).map_err(|source| CodeSignError::io(path, source))?;
     Ok(())
 }
@@ -1230,5 +1295,64 @@ mod tests {
         LittleEndian::write_u64(&mut data[section + 40..section + 48], section_size);
         LittleEndian::write_u32(&mut data[section + 48..section + 52], section_offset);
         LittleEndian::write_u32(&mut data[section + 68..section + 72], 0);
+    }
+
+    #[test]
+    fn large_signing_gate_caps_concurrent_holders_at_two() {
+        // Six threads race for large-signing permits. The gate must never let
+        // more than two hold one at once, and it must still let all six
+        // through (permits are released and reused). (#58, audit s-2)
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        let current = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let start = Arc::new(std::sync::Barrier::new(6));
+        let begun = std::time::Instant::now();
+        let mut handles = Vec::new();
+        for _ in 0..6 {
+            let current = Arc::clone(&current);
+            let peak = Arc::clone(&peak);
+            let start = Arc::clone(&start);
+            handles.push(std::thread::spawn(move || {
+                start.wait();
+                let _permit = LargeSigningPermit::acquire();
+                let held = current.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(held, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                current.fetch_sub(1, Ordering::SeqCst);
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert!(peak.load(Ordering::SeqCst) <= MAX_CONCURRENT_LARGE_SIGNS);
+        // Three sequential rounds of 50 ms: if the gate let all six through
+        // at once, the whole test would take ~50 ms.
+        assert!(begun.elapsed() >= std::time::Duration::from_millis(100));
+    }
+
+    #[test]
+    fn large_signing_threshold_boundary() {
+        assert!(!needs_large_signing_permit(0));
+        assert!(!needs_large_signing_permit(LARGE_SIGN_THRESHOLD));
+        assert!(needs_large_signing_permit(LARGE_SIGN_THRESHOLD + 1));
+    }
+
+    #[test]
+    fn sign_macho_file_large_non_macho_takes_the_mmap_path() {
+        // A >32 MiB file exercises the large-file permit + mmap read path;
+        // it must fail as a Mach-O parse error, never an I/O error. (#58)
+        let dir = std::env::temp_dir().join(format!("mirsa-large-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big");
+        fs::File::create(&path).unwrap().set_len(LARGE_SIGN_THRESHOLD + 1024).unwrap();
+        let ent = Dictionary::new();
+        let config = MachOSigningConfig::new("com.test.big", "TEAM", &ent, None);
+        let err = sign_macho_file(&path, &config).unwrap_err();
+        assert!(
+            !matches!(err, CodeSignError::Io { .. }),
+            "large file read failed as I/O: {err}"
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
