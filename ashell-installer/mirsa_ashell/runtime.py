@@ -13,6 +13,7 @@ BLOCKERS = [
     "Apple ID login (SRP + anisette v3 + 2FA) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID.",
     "Free-team certificate, device, App IDs, App Group and provisioning profiles are implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID.",
     "Pure-Python IPA signer (Part 4) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID and a real install.",
+    "Setup install (Part 5: handoff + sign + install) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID and a real install.",
 ]
 
 
@@ -113,9 +114,9 @@ def doctor():
 
 
 def require_installer():
-    # The device layer is implemented (Part 1) but Apple auth + signing
-    # are still missing, so a full install cannot run yet. Installing a
-    # module, opening a socket or receiving an HTTP 200 is NOT completion.
+    # Only `refresh` still routes here: `install` is implemented (Part 5).
+    # Installing a module, opening a socket or receiving an HTTP 200 is
+    # NOT completion.
     if not device_modules_available():
         raise BoundaryError("Device layer is not importable. " + " ".join(BLOCKERS))
-    raise BoundaryError("No install/refresh attempted. Apple account and signing are still missing. " + " ".join(BLOCKERS))
+    raise BoundaryError("Refresh is not implemented yet. " + " ".join(BLOCKERS))

@@ -560,11 +560,10 @@ class APITests(unittest.TestCase):
         c.request(method,path,body=body,headers=h);r=c.getresponse();data=r.read();out=(r.status,dict(r.getheaders()),json.loads(data) if "application/json" in r.getheader("Content-Type","") else data);c.close();return out
     def test_state_is_honestly_blocked(self):
         code,headers,j=self.request();self.assertEqual(code,200);self.assertFalse(j["device_verified"]);self.assertEqual(j["stage"],"blocked")
-        # Part 1 device layer is implemented (not device-tested); Apple auth
-        # (Part 2) is implemented and unit-tested (not device-verified);
-        # signing is still missing, so the full flow stays blocked.
-        for k in ("pairing","device","install","apple"):self.assertTrue(j["capabilities"]["steps"][k])
-        for k in ("sign","refresh"):self.assertFalse(j["capabilities"]["steps"][k])
+        # Parts 1-5 are implemented and unit-tested (not device-verified);
+        # only refresh is still missing, so the full flow stays blocked.
+        for k in ("pairing","device","install","apple","sign"):self.assertTrue(j["capabilities"]["steps"][k])
+        for k in ("refresh",):self.assertFalse(j["capabilities"]["steps"][k])
         self.assertNotIn(self.session.token,json.dumps(j));self.assertEqual(headers["Cache-Control"],"no-store")
     def test_auth_required_even_get(self):
         self.assertEqual(self.request(headers={"Authorization":"Bearer WRONG"})[0],401)
@@ -580,10 +579,18 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.request("/api/download","POST","{}", {"Origin":"null"})[0],400)
         self.assertEqual(self.request("/api/download","POST","{}", {"Origin":"https://evil.test"})[0],403)
     def test_dead_stages_do_not_parse_credentials(self):
-        for stage in ("pairing","sign","install","refresh","handoff"):
+        # Still-dead stages return 501 without touching the body.
+        for stage in ("pairing","refresh","handoff"):
             with self.subTest(stage=stage):
                 status,_,data=self.request("/api/"+stage,"POST",'{"password":"SYNTHETIC_SECRET"}')
                 self.assertEqual(status,501);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+        # Sign has no endpoint yet (the signer runs inside install): 404,
+        # body never parsed. Install is live: a bad body is 400 with a
+        # fixed message, never reflecting the secret.
+        status,_,data=self.request("/api/sign","POST",'{"password":"SYNTHETIC_SECRET"}')
+        self.assertEqual(status,404);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
+        status,_,data=self.request("/api/install","POST",'{"password":"SYNTHETIC_SECRET"}')
+        self.assertEqual(status,400);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
         self.assertNotIn("SYNTHETIC_SECRET",json.dumps(list(self.session.events)))
     def test_unknown_route(self):self.assertEqual(self.request("/api/missing")[0],404)
     def test_path_traversal_refused(self):

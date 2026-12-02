@@ -301,35 +301,17 @@ def apple_login_command(args):
     return 0
 
 
-def provision_command(args):
-    """Headless provisioning (device test path for Part 3).
+def _run_provision(args, account, provider, udid):
+    """Part 3 run (shared by `provision` and `install`).
 
-    Logs in (Part 2), then runs the full Part 3 flow: team, certificate
-    (reuse-first, else CSR), device registration, App IDs, App Group,
-    and per-bundle profiles. The private key stays in RAM for this run;
-    it is printed only as a SHA-256 fingerprint, never as bytes. The
-    profiles are verified (Part 3 must-checks) before being reported.
-    On 7460 (max certs) the existing certs are listed and the user
-    picks serials to revoke (never auto-revoke).
+    Returns the ProvisionResult. The private key stays in RAM; it is
+    printed only as a SHA-256 fingerprint, never as bytes. Profiles are
+    verified (Part 3 must-checks) before being reported.
     """
-    import getpass
     from .devsession import DeveloperSession
     from .mobileprovision import parse_mobileprovision, verify_mobileprovision
     from . import provisioning as prov
-    ar = args.lang == "ar"
-    udid = args.udid
-    if not udid or len(udid) != 40 or not all(c in "0123456789abcdefABCDEF" for c in udid):
-        raise BoundaryError("A 40-hex UDID is required (--udid)")
-    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
-    if not password:
-        raise BoundaryError("Apple password required")
-    account, provider = _build_account(args)
-    try:
-        state = account.login(password, two_factor_callback=_two_factor_prompt)
-    finally:
-        password = None
-    first, last = account.get_name()
-    print("Logged in as %s %s." % (first, last) if not ar else "تم تسجيل الدخول باسم %s %s." % (first, last))
+    import hashlib
     token = account.get_app_token()
     dev = DeveloperSession(lambda: provider.get_anisette_data(),
                            token.token, account.adsid)
@@ -348,7 +330,6 @@ def provision_command(args):
         extension_suffixes=suffixes, app_name=args.app_name or "Mirsa",
         extensions_behavior=args.extensions_behavior or "reuse_main",
         on_max_certs=on_max)
-    import hashlib
     key_fp = hashlib.sha256(result.private_key_der).hexdigest()[:16]
     print("Team: %s (%s)" % (result.team.name, result.team.team_id))
     print("Certificate: %s (serial %s)" % (result.certificate.certificate_id,
@@ -363,8 +344,104 @@ def provision_command(args):
             expected_app_groups=[result.app_group])
         print("Profile verified: %s (UUID %s, expires %s)" % (
             identifier, parsed.uuid, parsed.expiration_date))
+    return result
+
+
+def provision_command(args):
+    """Headless provisioning (device test path for Part 3).
+
+    Logs in (Part 2), then runs the full Part 3 flow: team, certificate
+    (reuse-first, else CSR), device registration, App IDs, App Group,
+    and per-bundle profiles. The private key stays in RAM for this run;
+    it is printed only as a SHA-256 fingerprint, never as bytes. The
+    profiles are verified (Part 3 must-checks) before being reported.
+    On 7460 (max certs) the existing certs are listed and the user
+    picks serials to revoke (never auto-revoke).
+    """
+    import getpass
+    ar = args.lang == "ar"
+    udid = args.udid
+    if not udid or len(udid) != 40 or not all(c in "0123456789abcdefABCDEF" for c in udid):
+        raise BoundaryError("A 40-hex UDID is required (--udid)")
+    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
+    if not password:
+        raise BoundaryError("Apple password required")
+    account, provider = _build_account(args)
+    try:
+        state = account.login(password, two_factor_callback=_two_factor_prompt)
+    finally:
+        password = None
+    first, last = account.get_name()
+    print("Logged in as %s %s." % (first, last) if not ar else "تم تسجيل الدخول باسم %s %s." % (first, last))
+    _run_provision(args, account, provider, udid)
     account.drop()
     return 0
+
+
+def install_command(args):
+    """Full headless install (Part 5 device test path).
+
+    Pair -> open services (UDID from the device) -> Apple ID login ->
+    provision -> download the Mirsa IPA -> explicit handoff approval ->
+    sign with the handoff embedded -> upload + install. The Apple
+    password lives in RAM until the install completes, then is cleared.
+    The handoff files and the signed IPA are deleted on success AND on
+    failure (transient_workspace).
+    """
+    import getpass
+    from pathlib import Path
+    from .installer import install_mirsa
+    from .net import FEED_URL, public_json
+    from .source import download, select
+    ar = args.lang == "ar"
+    if not args.pairing_port:
+        raise BoundaryError("Pairing port is required (--pairing-port)")
+    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
+    if not password:
+        raise BoundaryError("Apple password required")
+    session, pairing_file = _open_session(args)
+    account = None
+    try:
+        session.pair(_pin_from_stdin)
+        udid = session.open_services()
+        print("Device: %s" % udid)
+        account, provider = _build_account(args)
+        state = account.login(password, two_factor_callback=_two_factor_prompt)
+        first, last = account.get_name()
+        print("Logged in as %s %s." % (first, last) if not ar else "تم تسجيل الدخول باسم %s %s." % (first, last))
+        result_provision = _run_provision(args, account, provider, udid)
+        private_dir = Path(args.state_dir or (Path.home() / ".mirsa-installer"))
+        private_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            private_dir.chmod(0o700)
+        except OSError:
+            pass
+        release = select(public_json(FEED_URL))
+        ipa_path = download(release, private_dir)
+        print("Downloaded Mirsa %s, verified SHA-256." % release.version)
+        # Explicit approval for the secret-in-IPA handoff (never assumed).
+        print("The installer will embed your Apple ID password + private key "
+              "inside the signed Mirsa IPA so Mirsa can import them on first "
+              "launch, then delete the files. Type I AGREE / اكتب موافق to continue: "
+              if not ar else
+              "المثبّت رح يحط كلمة سر آبل والمفتاح الخاص جوا ملف مرسى الموقّع مشان "
+              "مرسى يستوردن بأول تشغيل، وبعدين بيمسح الملفات. اكتب موافق للمتابعة: ")
+        answer = input().strip()
+        if answer not in ("I AGREE", "موافق"):
+            raise BoundaryError("Handoff approval required")
+        result = install_mirsa(
+            session, account, password, result_provision, ipa_path, private_dir,
+            progress=lambda *a: print("Install progress:", a),
+            secret_bundle_approved=True)
+        print("Installed Mirsa %s as %s." % (release.version, result.get("bundle_id")))
+        if args.pairing_file:
+            pairing_file.save(args.pairing_file)
+        return 0
+    finally:
+        password = None
+        if account is not None:
+            account.drop()
+        session.close()
 
 
 def main(argv=None):
@@ -392,8 +469,10 @@ def main(argv=None):
             print(__version__)
         elif args.command == "doctor":
             print(json.dumps(doctor(), ensure_ascii=False, indent=2))
-        elif args.command in {"refresh", "install"}:
-            require_installer()  # Fails before state/login/network/prompt.
+        elif args.command == "refresh":
+            require_installer()  # Refresh (re-sign an installed app) is not implemented yet.
+        elif args.command == "install":
+            return install_command(args)
         elif args.command == "pair":
             if not args.pairing_port:
                 raise BoundaryError("Pairing port is required (--pairing-port)")

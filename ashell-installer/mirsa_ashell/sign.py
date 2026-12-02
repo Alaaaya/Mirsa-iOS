@@ -488,48 +488,28 @@ class SigningIdentity:
         self.chain_der = tuple(chain_der)
 
 
-def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
-             progress=None):
-    """Sign an IPA with a free Apple ID identity.
+def sign_app_dir(app_root, identity, profiles, team_id, udid):
+    """Sign an already-extracted app dir in place.
 
-    profiles: dict[mapped_bundle_id, profile_bytes] — one per non-framework
-    bundle, including the LiveActivity appex. The app's bundle IDs are
-    rewritten to their team-suffixed forms (<bundle>.<teamId>) before
-    signing, matching the App IDs Part 3 registered.
-    Returns the signed IPA path inside work_dir.
+    Inventory -> team-suffixed id_map -> refuse encrypted -> rewrite
+    bundle IDs -> constrain entitlements per profile -> deepest-first
+    bundle signing. Returns (new_main_id, warnings). The app dir is
+    mutated (Info.plists rewritten, profiles embedded, signatures added).
     """
-    ipa_path = Path(ipa_path)
-    work_dir = Path(work_dir)
+    app_root = Path(app_root)
     validate_key_certificate(identity.key_der, identity.cert_der)
     cert = x509.load_der_x509_certificate(identity.cert_der)
     now = datetime.now(timezone.utc)
-    # cryptography 3.4.8 (a-Shell) has no not_valid_after_utc (added in 42.0);
-    # not_valid_after is a naive UTC datetime there.
     not_after = getattr(cert, "not_valid_after_utc", None)
     if not_after is None:
         not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
     if not_after <= now:
         raise BoundaryError("Signing certificate has expired")
 
-    extract_dir = work_dir / "extracted"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    # The main bundle id comes from the IPA itself; source.download() has
-    # already verified it against the catalog via inspect_ipa().
-    import zipfile as _zipfile
-    with _zipfile.ZipFile(ipa_path) as z:
-        main_info_name = next(
-            n for n in z.namelist()
-            if len(n.split("/")) == 3 and n.startswith("Payload/")
-            and n.endswith(".app/Info.plist"))
-        main_info = plistlib.loads(z.read(main_info_name))
-    old_main_id = main_info.get("CFBundleIdentifier")
+    info = plistlib.loads((app_root / "Info.plist").read_bytes())
+    old_main_id = info.get("CFBundleIdentifier")
     if not isinstance(old_main_id, str):
         raise BoundaryError("Main app has no bundle identifier")
-    archive.extract_ipa(ipa_path, extract_dir, expected_bundle=old_main_id)
-    app_root = next(extract_dir.glob("Payload/*.app"))
-    info = plistlib.loads((app_root / "Info.plist").read_bytes())
-    if info.get("CFBundleIdentifier") != old_main_id:
-        raise BoundaryError("Extracted app identity differs from IPA")
     new_main_id = "%s.%s" % (old_main_id, team_id)
 
     nodes = inventory(app_root)
@@ -548,12 +528,11 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
 
     # Profiles + entitlements per node.
     parsed_profiles = {}
-    entitlements_by_bundle = {}
     pairs = []
     for node in nodes:
-        mapped_id = mapping[node.id]
         if node.framework:
             continue
+        mapped_id = mapping[node.id]
         profile_bytes = profiles.get(mapped_id)
         if profile_bytes is None:
             raise BoundaryError(
@@ -569,6 +548,7 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         pairs.append((requested, allowed))
     groups_plan = app_group_plan(pairs)
     warnings = []
+    entitlements_by_bundle = {}
     for node in nodes:
         if node.framework:
             continue
@@ -603,7 +583,43 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             for mapped_id in parsed_profiles},
         cms_blob_reservation=codesign.DEFAULT_CMS_BLOB_RESERVATION)
     sign_bundle(app_root, settings, is_root=True)
+    return new_main_id, warnings
 
+
+def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
+             progress=None):
+    """Sign an IPA with a free Apple ID identity.
+
+    profiles: dict[mapped_bundle_id, profile_bytes] — one per non-framework
+    bundle, including the LiveActivity appex. The app's bundle IDs are
+    rewritten to their team-suffixed forms (<bundle>.<teamId>) before
+    signing, matching the App IDs Part 3 registered.
+    Returns (signed_ipa_path, report).
+    """
+    ipa_path = Path(ipa_path)
+    work_dir = Path(work_dir)
+    extract_dir = work_dir / "extracted"
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    # The main bundle id comes from the IPA itself; source.download() has
+    # already verified it against the catalog via inspect_ipa().
+    import zipfile as _zipfile
+    with _zipfile.ZipFile(ipa_path) as z:
+        main_info_name = next(
+            n for n in z.namelist()
+            if len(n.split("/")) == 3 and n.startswith("Payload/")
+            and n.endswith(".app/Info.plist"))
+        main_info = plistlib.loads(z.read(main_info_name))
+    old_main_id = main_info.get("CFBundleIdentifier")
+    if not isinstance(old_main_id, str):
+        raise BoundaryError("Main app has no bundle identifier")
+    archive.extract_ipa(ipa_path, extract_dir, expected_bundle=old_main_id)
+    app_root = next(extract_dir.glob("Payload/*.app"))
+    info = plistlib.loads((app_root / "Info.plist").read_bytes())
+    if info.get("CFBundleIdentifier") != old_main_id:
+        raise BoundaryError("Extracted app identity differs from IPA")
+
+    new_main_id, warnings = sign_app_dir(app_root, identity, profiles,
+                                         team_id, udid)
     signed_ipa = work_dir / "Mirsa-private.ipa"
     archive.repack_ipa(extract_dir, signed_ipa)
     report = verify_signed_ipa(signed_ipa, new_main_id, identity, profiles)
