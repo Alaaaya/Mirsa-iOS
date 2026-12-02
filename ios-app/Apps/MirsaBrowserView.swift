@@ -1,35 +1,30 @@
+import Combine
 import SwiftUI
 import WebKit
 
 /// Safari-style in-app browser. Entry contract for the integrator:
 ///   .fullScreenCover(isPresented: $show) { MirsaBrowserView(initialURL: nil) { show = false } }
 /// IPA responses are cancelled in the web view and routed to MirsaBrowserRouter (pinned transport).
-/// Single-tab browser: the tab strip shows the one current tab; "+" and the tab's X open a fresh
-/// empty tab, "Done" closes the browser. History is in-session only, never persisted.
+/// Multi-tab browser: each tab owns its own web view; "+" opens a fresh empty tab
+/// (start page), the tab count opens the tab grid, target=_blank opens a new tab.
+/// "Done" closes the browser. History is in-session only, never persisted.
+/// Patch #65 — one browser tab: its own web view and its own navigation
+/// state. The model owns the tabs; the view reads the selected tab through it.
 @MainActor
-final class MirsaBrowserModel: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
-    /// One entry of the in-session history (never persisted).
-    struct HistoryEntry: Identifiable, Equatable {
-        let id = UUID()
-        let title: String
-        let url: String
-        let date: Date
-    }
-
+final class MirsaBrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+    let id = UUID()
+    let webView: WKWebView
+    @Published var address = ""
+    @Published var title = ""
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var loading = false
     @Published var progress: Double = 0
-    @Published var address = ""
-    @Published var title = ""
-    @Published var notice: String?
-    @Published private(set) var history: [HistoryEntry] = []
-    let router: MirsaBrowserRouter
-    let webView: WKWebView
     private var observers: [NSKeyValueObservation] = []
+    weak var owner: MirsaBrowserModel?
 
-    init(router: MirsaBrowserRouter? = nil) {
-        self.router = router ?? MirsaBrowserRouter()
+    init(owner: MirsaBrowserModel?) {
+        self.owner = owner
         let config = WKWebViewConfiguration()
         // Isolated, non-persistent store: nothing from this browser is shared with other contexts.
         config.websiteDataStore = .nonPersistent()
@@ -53,28 +48,19 @@ final class MirsaBrowserModel: NSObject, ObservableObject, WKNavigationDelegate,
     }
 
     func go(_ text: String) {
-        guard let url = MirsaBrowserPolicy.address(from: text) else { notice = tr("Enter a web address.", "اكتب عنوان موقع."); return }
-        notice = nil
+        guard let url = MirsaBrowserPolicy.address(from: text) else {
+            owner?.notice = tr("Enter a web address.", "اكتب عنوان موقع.")
+            return
+        }
+        owner?.notice = nil
         webView.load(URLRequest(url: url))
     }
-
-    /// Fresh empty tab: back to about:blank. The address clears via the url observer.
-    func newTab() {
-        notice = nil
-        webView.load(URLRequest(url: URL(string: "about:blank")!))
-    }
-
-    func clearHistory() { history.removeAll() }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         title = webView.title ?? title
         guard let url = webView.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         let pageTitle = (webView.title?.isEmpty == false) ? webView.title! : (url.host ?? url.absoluteString)
-        let entry = HistoryEntry(title: pageTitle, url: url.absoluteString, date: Date())
-        if history.first?.url != entry.url {
-            history.insert(entry, at: 0)
-            if history.count > 50 { history.removeLast(history.count - 50) }
-        }
+        owner?.recordHistory(title: pageTitle, url: url.absoluteString)
     }
 
     // MARK: navigation policy
@@ -83,8 +69,8 @@ final class MirsaBrowserModel: NSObject, ObservableObject, WKNavigationDelegate,
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
         switch MirsaBrowserPolicy.decide(navigation: url) {
         case .allow: decisionHandler(.allow)
-        case .refuse(let why): notice = why; decisionHandler(.cancel)
-        case .download(let u): router.route(u); decisionHandler(.cancel)
+        case .refuse(let why): owner?.notice = why; decisionHandler(.cancel)
+        case .download(let u): owner?.router.route(u); decisionHandler(.cancel)
         }
     }
 
@@ -96,27 +82,151 @@ final class MirsaBrowserModel: NSObject, ObservableObject, WKNavigationDelegate,
             contentDisposition: http.value(forHTTPHeaderField: "Content-Disposition"), canShow: navigationResponse.canShowMIMEType)
         switch verdict {
         case .allow: decisionHandler(.allow)
-        case .refuse(let why): notice = why; decisionHandler(.cancel)
+        case .refuse(let why): owner?.notice = why; decisionHandler(.cancel)
         case .download(let u):
             // Always cancel: never hand the response to WKDownload (it would carry web cookies).
             let size = http.expectedContentLength > 0 ? http.expectedContentLength : nil
-            router.route(u, expectedBytes: size)
+            owner?.router.route(u, expectedBytes: size)
             decisionHandler(.cancel)
         }
     }
 
+    /// target=_blank (and window.open): a real new tab, never a navigation
+    /// of the current one.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.targetFrame == nil, let url = navigationAction.request.url,
-           MirsaBrowserPolicy.decide(navigation: url) == .allow { webView.load(navigationAction.request) }
+           MirsaBrowserPolicy.decide(navigation: url) == .allow {
+            owner?.newTab(url: url)
+        }
         return nil
     }
 }
 
+/// Patch #65 — multi-tab browser model. The tabs own their web views; this
+/// model owns the tab list, the selection, the shared history and the
+/// download router. The view reads the selected tab's state through the
+/// computed properties below, and the model forwards the selected tab's
+/// changes so the view re-renders when the page navigates.
+@MainActor
+final class MirsaBrowserModel: NSObject, ObservableObject {
+    /// One entry of the in-session history (never persisted).
+    struct HistoryEntry: Identifiable, Equatable {
+        let id = UUID()
+        let title: String
+        let url: String
+        let date: Date
+    }
+
+    @Published var tabs: [MirsaBrowserTab] = []
+    @Published var selectedTabID = UUID()
+    @Published var notice: String?
+    @Published private(set) var history: [HistoryEntry] = []
+    let router: MirsaBrowserRouter
+    private var tabForwarding: AnyCancellable?
+
+    /// The selected tab (the list always has at least one).
+    var selectedTab: MirsaBrowserTab { tabs.first { $0.id == selectedTabID } ?? tabs[0] }
+    // State of the selected tab, for the view (forwarded via objectWillChange).
+    var webView: WKWebView { selectedTab.webView }
+    var address: String { selectedTab.address }
+    var title: String { selectedTab.title }
+    var canGoBack: Bool { selectedTab.canGoBack }
+    var canGoForward: Bool { selectedTab.canGoForward }
+    var loading: Bool { selectedTab.loading }
+    var progress: Double { selectedTab.progress }
+
+    init(router: MirsaBrowserRouter? = nil) {
+        self.router = router ?? MirsaBrowserRouter()
+        super.init()
+        let first = MirsaBrowserTab(owner: self)
+        tabs = [first]
+        selectedTabID = first.id
+        forwardSelectedTab()
+    }
+
+    /// The view observes this model, not the tabs: forward the selected
+    /// tab's changes so the address bar, title and progress stay live.
+    private func forwardSelectedTab() {
+        tabForwarding = selectedTab.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+    }
+
+    func selectTab(_ tab: MirsaBrowserTab) {
+        guard tabs.contains(where: { $0.id == tab.id }) else { return }
+        selectedTabID = tab.id
+        forwardSelectedTab()
+        objectWillChange.send()
+    }
+
+    /// Appends a tab at the end and makes it active. Loads the URL when given
+    /// (target=_blank); otherwise it stays empty (about:blank) with the start page.
+    func newTab(url: URL? = nil) {
+        let tab = MirsaBrowserTab(owner: self)
+        tabs.append(tab)
+        selectedTabID = tab.id
+        forwardSelectedTab()
+        if let url { tab.webView.load(URLRequest(url: url)) }
+        objectWillChange.send()
+    }
+
+    /// Closes a tab. Closing the selected one selects a neighbour first.
+    /// The last tab is never removed — it is blanked instead, so the
+    /// browser always has exactly one tab to show.
+    func closeTab(_ tab: MirsaBrowserTab) {
+        guard let idx = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        if tabs.count == 1 {
+            tab.webView.load(URLRequest(url: URL(string: "about:blank")!))
+            return
+        }
+        if tab.id == selectedTabID {
+            selectedTabID = (idx > 0 ? tabs[idx - 1] : tabs[1]).id
+        }
+        tabs.remove(at: idx)
+        forwardSelectedTab()
+        objectWillChange.send()
+    }
+
+    func go(_ text: String) { selectedTab.go(text) }
+
+    func clearHistory() { history.removeAll() }
+
+    func recordHistory(title: String, url: String) {
+        let entry = HistoryEntry(title: title, url: url, date: Date())
+        if history.first?.url != entry.url {
+            history.insert(entry, at: 0)
+            if history.count > 50 { history.removeLast(history.count - 50) }
+        }
+    }
+}
+
+/// Patch #65 — the web view lives in a container so switching tabs swaps
+/// the visible web view; a bare UIViewRepresentable cannot replace its UIView.
+/// A tab keeps its page (and back/forward list) while it is off-screen.
 private struct BrowserWebView: UIViewRepresentable {
     let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        pin(webView, in: container)
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        guard uiView.subviews.first !== webView else { return }
+        uiView.subviews.forEach { $0.removeFromSuperview() }
+        pin(webView, in: uiView)
+    }
+
+    private func pin(_ webView: WKWebView, in container: UIView) {
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+        ])
+    }
 }
 
 struct MirsaBrowserView: View {
@@ -174,11 +284,14 @@ private struct BrowserBody: View {
         if !host.isEmpty { return host }
         return tr("Browser", "المتصفح")
     }
-    private var tabTitle: String {
-        if !model.title.isEmpty { return model.title }
+    /// Title of one tab (used by the tab strip and the tab grid).
+    private static func tabTitle(for tab: MirsaBrowserTab) -> String {
+        if !tab.title.isEmpty { return tab.title }
+        let host = displayHost(of: tab.address)
         if !host.isEmpty { return host }
         return tr("New Tab", "تبويب جديد")
     }
+    private var tabTitle: String { Self.tabTitle(for: model.selectedTab) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -197,6 +310,12 @@ private struct BrowserBody: View {
             }
             ZStack(alignment: .topTrailing) {
                 BrowserWebView(webView: model.webView)
+                // Patch #65: an empty tab shows the start page (suggested
+                // sites) over the blank web view; it goes away once the tab
+                // navigates somewhere.
+                if model.address.isEmpty {
+                    startPage
+                }
                 if chromeHidden {
                     Button { withAnimation { chromeHidden = false } } label: {
                         Image(systemName: "arrow.down.right.and.arrow.up.left")
@@ -285,7 +404,9 @@ private struct BrowserBody: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tr("Edit address", "تعديل العنوان"))
-                Button { model.newTab() } label: {
+                // Patch #65: X closes this tab (a neighbour becomes active;
+                // the last tab is blanked, never removed).
+                Button { model.closeTab(model.selectedTab) } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
                         .foregroundColor(.white.opacity(0.7))
                         .frame(width: 24, height: 24)
@@ -295,6 +416,8 @@ private struct BrowserBody: View {
             }
             .padding(.horizontal, 8).frame(height: 38)
             .background(pillBG, in: RoundedRectangle(cornerRadius: 12))
+            // Patch #65: "+" now really opens a new empty tab (start page)
+            // and makes it active; it used to just blank the current tab.
             icon("plus", label: tr("New tab", "تبويب جديد")) { model.newTab(); focused.wrappedValue = true }
         }
         .padding(.horizontal, 12).padding(.bottom, 8)
@@ -358,7 +481,8 @@ private struct BrowserBody: View {
             }
             Spacer()
             Button { showTabs = true } label: {
-                Text("1")
+                // Patch #65: the real tab count, not a hardcoded 1.
+                Text("\(model.tabs.count)")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.blue)
                     .frame(width: 26, height: 26)
@@ -415,43 +539,57 @@ private struct BrowserBody: View {
         }
     }
 
+    /// Patch #65 — the real tab grid: every tab is a row (tap to open it,
+    /// the active one gets a checkmark), swipe to close, and "New tab"
+    /// appends a tab at the end, opens it and closes the sheet. The old
+    /// version showed one card and its "New tab" blanked the current tab.
     private var tabsSheet: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                HStack(spacing: 10) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                        .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
-                        .foregroundColor(.white)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(tabTitle).lineLimit(1)
-                        Text(model.address.isEmpty ? tr("Empty tab", "تبويب فاضي") : model.address)
-                            .font(.caption).foregroundColor(.secondary).lineLimit(1)
+            VStack(spacing: 0) {
+                List {
+                    ForEach(model.tabs) { tab in
+                        Button {
+                            model.selectTab(tab)
+                            showTabs = false
+                            focused.wrappedValue = tab.address.isEmpty
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .frame(width: 32, height: 32)
+                                    .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
+                                    .foregroundColor(.white)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Self.tabTitle(for: tab)).lineLimit(1)
+                                    Text(tab.address.isEmpty ? tr("Empty tab", "تبويب فاضي") : tab.address)
+                                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                if tab.id == model.selectedTabID {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.blue)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
                     }
-                    Spacer()
-                    Button { showTabs = false; model.newTab() } label: {
-                        Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
-                            .foregroundColor(.secondary)
-                            .frame(width: 28, height: 28)
+                    .onDelete { indexSet in
+                        for idx in indexSet { model.closeTab(model.tabs[idx]) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(tr("Close tab", "إغلاق التبويب"))
                 }
-                .padding(12)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .listStyle(.plain)
                 Button {
-                    showTabs = false
                     model.newTab()
+                    showTabs = false
                     focused.wrappedValue = true
                 } label: {
                     Label(tr("New tab", "تبويب جديد"), systemImage: "plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                Spacer()
+                .padding()
             }
-            .padding()
             .navigationTitle(tr("Tabs", "التبويبات"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -460,6 +598,63 @@ private struct BrowserBody: View {
                 }
             }
         }
+    }
+
+    // MARK: start page
+
+    /// Patch #65 — start page for an empty tab: suggested sites. The
+    /// link/search field is the address bar above (focused when the tab
+    /// opens); tapping a site navigates and dismisses the keyboard.
+    private struct SuggestedSite: Identifiable {
+        let id = UUID()
+        let name: String
+        let url: String
+        let color: Color
+    }
+
+    private static let suggestedSites: [SuggestedSite] = [
+        .init(name: "Google", url: "https://www.google.com", color: Color(red: 0.26, green: 0.52, blue: 0.96)),
+        .init(name: "DuckDuckGo", url: "https://duckduckgo.com", color: Color(red: 0.85, green: 0.25, blue: 0.20)),
+        .init(name: "Bing", url: "https://www.bing.com", color: Color(red: 0.0, green: 0.48, blue: 0.83)),
+        .init(name: "fast.com", url: "https://fast.com", color: Color(red: 0.85, green: 0.10, blue: 0.20)),
+        .init(name: "GitHub", url: "https://github.com", color: Color(red: 0.15, green: 0.15, blue: 0.18)),
+        .init(name: "Wikipedia", url: "https://www.wikipedia.org", color: Color(red: 0.20, green: 0.20, blue: 0.20)),
+    ]
+
+    private var startPage: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text(tr("Suggested sites", "مواقع مقترحة"))
+                    .font(.headline)
+                    .foregroundColor(.white)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 12) {
+                    ForEach(Self.suggestedSites) { site in
+                        Button {
+                            focused.wrappedValue = false
+                            model.go(site.url)
+                        } label: {
+                            VStack(spacing: 8) {
+                                Text(String(site.name.prefix(1)))
+                                    .font(.system(size: 22, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .frame(width: 48, height: 48)
+                                    .background(site.color, in: Circle())
+                                Text(site.name)
+                                    .font(.subheadline)
+                                    .foregroundColor(.white)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(Color.black)
     }
 
     private var downloads: some View {

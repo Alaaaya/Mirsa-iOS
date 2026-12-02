@@ -1872,6 +1872,8 @@ enum MirsaTr {
         "Store configuration": "Store-Konfiguration",
         "Storefront": "Store-Land",
         "Storefront: ": "Store-Land: ",
+        // Patch #65 — Browser start page.
+        "Suggested sites": "Vorgeschlagene Seiten",
         "Strict profile match": "Strenge Profilübereinstimmung",
         "SwiftUI/WebView internals may be unavailable. No other-app container access. Live tweak log streaming is unavailable; imported logs are only the inspector's actual local events.": "SwiftUI/WebView-Interna sind eventuell nicht verfügbar. Kein Zugriff auf Container anderer Apps. Live-Streaming des Tweak-Logs ist nicht verfügbar; importierte Logs enthalten nur die tatsächlichen lokalen Ereignisse des Inspectors.",
         "Takes a few minutes, but it is more accurate.": "Dauert ein paar Minuten, ist aber genauer.",
