@@ -31,6 +31,21 @@ logs, telemetry, clipboard, public URL or third-party request. No real account
 secrets were used. Read `HANDOFF.md` for exact names, email hashing, PKCS#8,
 anisette plist, lifecycle and residual plaintext-in-installed-bundle risk.
 
+**Part 1 — device layer (implemented, unit-tested, NOT device-verified).**
+Original pure-Python modules implement the full device path: XPC object
+codec + 24-byte message wrapper, a minimal HTTP/2 transport, the RemoteXPC
+handshake (root/reply channels, device handshake), RPPairing (TLV8, OPACK,
+pairing-file plist, pair-verify with X25519 + HKDF-SHA512 + ChaCha20Poly1305
++ Ed25519, fresh SRP-6a/SHA-512/3072-bit pair with PIN, encrypted RPCs,
+createListener tunnel), RSD handshake (service list), lockdown
+(GetValue / StartService / RSDCheckin), AFC upload (FileOpen / Write /
+FileClose) and installation_proxy (Install, waits for `Complete`).
+Grounded in the public `idevice` 0.1.63 crate — read to learn the wire
+formats, written from scratch here; no code copied. 21 offline tests in
+`tests/test_device.py` pass (OPACK pinned byte-for-byte to the reference
+vector). CLI: `mirsa pair` and `mirsa install-device` (device IP + pairing
+port + pairing file + .ipa). Nothing here is verified on a real iPhone yet.
+
 The Arabic/English wizard opens via a-Shell's public `internalbrowser` command
 using in-process `ios_system`. It removes its fragment session token immediately,
 uses Bearer auth on all API calls, never uses browser storage, and exposes no
@@ -44,11 +59,14 @@ Picture in Picture is **unavailable**, not a fake keepalive.
 
 No compatible end-to-end adapter exists yet for per-device anisette v3
 provisioning/resync, trusted-device/SMS 2FA, Apple developer-token derivation,
-free-team certificates, UDID/App ID/profile provisioning, authenticated RPPairing,
-RemoteXPC tunnel, AFC upload and installation_proxy `Complete` receipt. These
-are missing implementation, NOT proof that iOS pairing is impossible. Alaa has
-already confirmed original siboot pairing on iOS 27.0.1; this branch has not
-reproduced it and does not inherit its code or success.
+and free-team certificates, UDID/App ID/profile provisioning. The device
+layer (authenticated RPPairing, RemoteXPC tunnel, AFC upload,
+installation_proxy `Complete` receipt) is now implemented and unit-tested
+(Part 1), but NOT verified on a real device — that verification is still
+outstanding. These are missing implementation, NOT proof that iOS pairing
+is impossible. Alaa has already confirmed original siboot pairing on
+iOS 27.0.1; this branch has not reproduced it and does not inherit its
+code or success.
 
 No audited signer adapter is enabled. Investigated `ipasign 1.0` MIT, pure Python
 wheel, but it requires native `cryptography>=50.0.1`. a-Shell source explicitly

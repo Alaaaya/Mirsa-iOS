@@ -326,7 +326,10 @@ class APITests(unittest.TestCase):
         c.request(method,path,body=body,headers=h);r=c.getresponse();data=r.read();out=(r.status,dict(r.getheaders()),json.loads(data) if "application/json" in r.getheader("Content-Type","") else data);c.close();return out
     def test_state_is_honestly_blocked(self):
         code,headers,j=self.request();self.assertEqual(code,200);self.assertFalse(j["device_verified"]);self.assertEqual(j["stage"],"blocked")
-        for k in ("pairing","apple","sign","install","refresh"):self.assertFalse(j["capabilities"]["steps"][k])
+        # Part 1 device layer is implemented (not device-tested); Apple auth
+        # and signing are still missing, so the full flow stays blocked.
+        for k in ("pairing","device","install"):self.assertTrue(j["capabilities"]["steps"][k])
+        for k in ("apple","sign","refresh"):self.assertFalse(j["capabilities"]["steps"][k])
         self.assertNotIn(self.session.token,json.dumps(j));self.assertEqual(headers["Cache-Control"],"no-store")
     def test_auth_required_even_get(self):
         self.assertEqual(self.request(headers={"Authorization":"Bearer WRONG"})[0],401)

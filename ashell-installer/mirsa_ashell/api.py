@@ -18,12 +18,15 @@ from .runtime import BLOCKERS
 
 CAPABILITIES = {"apps": [{"id": "mirsa", "name": "Mirsa", "available": True}],
     "channels": {"stable": True, "nightly": False},
-    "steps": {"pairing": False, "device": False, "apple": False, "download": True,
-              "sign": False, "install": False, "refresh": False},
+    "steps": {"pairing": True, "device": True, "apple": False, "download": True,
+              "sign": False, "install": True, "refresh": False},
     "pip": False, "automatic_handoff": False}
+# pairing/device/install modules are implemented and unit-tested (Part 1),
+# but the wizard POST endpoints are not wired yet and nothing is
+# device-verified. apple/sign/refresh/handoff stay unimplemented.
 UNIMPLEMENTED = {"pairing", "device", "apple", "sign", "install", "refresh", "handoff"}
-MESSAGE = "Preparation build. Pairing, Apple account, signing and installation adapters are not implemented."
-MESSAGE_AR = "نسخة تحضير فقط. ربط الجهاز وتسجيل دخول آبل والتوقيع والتثبيت مو منفّذين بعد."
+MESSAGE = "Device layer ready (pairing, tunnel, AFC, install) — not device-tested. Apple account and signing are not implemented."
+MESSAGE_AR = "طبقة الجهاز جاهزة (اقتران، نفق، رفع، تثبيت) — بس مو مجرّبة على جهاز حقيقي بعد. تسجيل دخول آبل والتوقيع مو منفّذين بعد."
 
 
 class Session:

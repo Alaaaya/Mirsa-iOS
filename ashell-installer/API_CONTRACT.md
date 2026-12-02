@@ -26,12 +26,15 @@ logged. Diagnostics are fixed, allowlisted event codes only.
 
 `GET /api/state` returns `{ok:true, version, lang:"ar", stage:"blocked", message,
 capabilities:{apps:[{id:"mirsa",name:"Mirsa",available:true}],
-channels:{stable:true,nightly:false}, steps:{pairing:false,device:false,apple:false,
-download:true,sign:false,install:false,refresh:false},pip:false,
+channels:{stable:true,nightly:false}, steps:{pairing:true,device:true,apple:false,
+download:true,sign:false,install:true,refresh:false},pip:false,
 automatic_handoff:false},steps:{pairing:"todo",device:"todo",apple:"todo",
 download:"todo",sign:"todo",install:"todo"},blockers:[...],device_verified:false}`.
 `available` means a catalog selection only, never installed/signed readiness.
 `download:true` means a real SHA256-pinned public catalog download is implemented.
+`pairing/device/install:true` means the Part 1 device modules are implemented
+and unit-tested — NOT device-verified; the wizard POST endpoints for them are
+not wired yet, and the full flow stays blocked until Apple auth + signing land.
 
 `GET /api/progress` returns `{ok:true,step:null,progress:null,message}`.
 `GET /api/logs` returns `{ok:true,events:[{code,time}]}`. No arbitrary log strings.

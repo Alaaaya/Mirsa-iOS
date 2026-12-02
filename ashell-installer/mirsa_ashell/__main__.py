@@ -74,11 +74,76 @@ def wizard(language="ar", directory=None):
             remove_orphaned_workspaces(store.path)
 
 
+def _pin_from_stdin():
+    try:
+        pin = input("PIN (6 digits shown on the iPhone): ").strip()
+    except EOFError:
+        raise BoundaryError("No PIN entered")
+    if len(pin) != 6 or not pin.isdigit():
+        raise BoundaryError("PIN must be 6 digits")
+    return pin
+
+
+def _open_session(args):
+    """Build a DeviceSession from CLI args (pairing file loaded or created)."""
+    from .device import DeviceSession
+    from .pairing import RpPairingFile, generate_pairing_file
+
+    if args.pairing_file:
+        pairing_file = RpPairingFile.load(args.pairing_file)
+    else:
+        pairing_file = generate_pairing_file(args.label)
+    session = DeviceSession(args.host, args.pairing_port, pairing_file, args.label)
+    return session, pairing_file
+
+
+def pair_command(args):
+    from .device import DeviceSession  # noqa: F401  (kept for clarity)
+    session, pairing_file = _open_session(args)
+    try:
+        port = session.pair()
+        print("Paired. Tunnel port: %d" % port)
+        print("UDID: %s" % session.open_services())
+        if args.pairing_file:
+            pairing_file.save(args.pairing_file)
+            print("Pairing file saved: %s" % args.pairing_file)
+        else:
+            print("Pairing file (save it for next time):")
+            print(pairing_file.to_bytes().decode("utf-8"))
+    finally:
+        session.close()
+    return 0
+
+
+def install_device_command(args):
+    session, pairing_file = _open_session(args)
+    try:
+        session.pair(_pin_from_stdin)
+        session.open_services()
+        print("Device: %s" % session.udid)
+        result = session.install_ipa(
+            args.ipa,
+            upload_progress=lambda done, total: print("Upload %d/%d" % (done, total)),
+            install_progress=lambda pct: print("Install %d%%" % pct),
+        )
+        print("Installed: %s" % result.get("Status"))
+        if args.pairing_file:
+            pairing_file.save(args.pairing_file)
+    finally:
+        session.close()
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="mirsa", description="Original a-Shell preparation build, not a complete installer")
-    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers"), default="wizard")
+    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device"), default="wizard")
     parser.add_argument("--lang", choices=("ar", "en"), default="ar")
     parser.add_argument("--state-dir", help=argparse.SUPPRESS)
+    parser.add_argument("--host", default="127.0.0.1", help="Device IP on the LocalDevVPN")
+    parser.add_argument("--pairing-port", type=int, default=0, help="Device pairing port (from mDNS _remotepairing._tcp)")
+    parser.add_argument("--pairing-file", help="Path to the RpPairingFile plist (created when pairing fresh)")
+    parser.add_argument("--ipa", help="Local .ipa to upload and install (install-device)")
+    parser.add_argument("--label", default="Mirsa", help="Host label shown to the device")
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
@@ -87,6 +152,16 @@ def main(argv=None):
             print(json.dumps(doctor(), ensure_ascii=False, indent=2))
         elif args.command in {"refresh", "install"}:
             require_installer()  # Fails before state/login/network/prompt.
+        elif args.command == "pair":
+            if not args.pairing_port:
+                raise BoundaryError("Pairing port is required (--pairing-port)")
+            return pair_command(args)
+        elif args.command == "install-device":
+            if not args.pairing_port:
+                raise BoundaryError("Pairing port is required (--pairing-port)")
+            if not args.ipa:
+                raise BoundaryError("An .ipa path is required (--ipa)")
+            return install_device_command(args)
         elif args.command == "servers":
             from .anisette import servers, DISCLOSURE
             print(DISCLOSURE[args.lang])
