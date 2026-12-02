@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import os
 import plistlib
+import sys
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from .errors import BoundaryError
@@ -61,6 +62,9 @@ def password_key(password, salt, iterations, protocol):
 def _srp():
     # Pinned MIT srp 1.0.22. Force its pure Python backend, not ctypes/libcrypto.
     # Global mode flags are configured once; this source CLI is single threaded.
+    if "srp" not in sys.modules:
+        # Parent initializer must not probe its optional ctypes/libcrypto backend.
+        sys.modules.setdefault("srp._ctsrp", None)
     from srp import _pysrp as s
     s.rfc5054_enable()
     s.no_username_in_x()

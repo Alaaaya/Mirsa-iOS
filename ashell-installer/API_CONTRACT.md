@@ -65,4 +65,6 @@ Exact existing legacy format documented in `HANDOFF.md`, implemented as a pure,
 in-memory serializer and tested with synthetic credentials. No new URL scheme or
 import path. No real secrets are written into IPA, shared URLs, HTTP responses,
 clipboard or logs. The existing mechanism embeds plaintext credentials in the
-IPA; use needs a specific risk decision and a real signed/install path first.
+IPA. Alaa explicitly approved this exact transient password handoff, with cleanup
+on success/failure/cancel and no password in persistent installer state. A real
+signed/install adapter is still required before the approved path can run.

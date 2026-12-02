@@ -10,9 +10,13 @@ ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.gi
 
 
 def require_https(url, hosts):
-    u = urlsplit(url)
-    if (u.scheme != "https" or u.hostname not in hosts or u.username or u.password
-            or u.port not in (None, 443) or u.fragment):
+    try:
+        u = urlsplit(url)
+        port = u.port
+    except (TypeError, ValueError):
+        raise BoundaryError("Malformed HTTPS endpoint") from None
+    if (u.scheme != "https" or u.hostname not in hosts or u.username is not None or u.password is not None
+            or port not in (None, 443) or u.fragment or any(c in url for c in "\r\n\t")):
         raise BoundaryError("Untrusted HTTPS endpoint")
     return url
 

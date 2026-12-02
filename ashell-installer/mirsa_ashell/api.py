@@ -98,7 +98,7 @@ def make_server(session, port=0):
                 return False
             if self.path.startswith("/api/"):
                 auth = self.headers.get("Authorization", "")
-                if len(self.headers.get_all("Authorization", [])) != 1 or not hmac.compare_digest(auth, "Bearer " + session.token):
+                if len(self.headers.get_all("Authorization", [])) != 1 or not hmac.compare_digest(auth.encode("utf-8"), ("Bearer " + session.token).encode("ascii")):
                     self.error(401, "unauthorized")
                     return False
             return True
@@ -162,7 +162,7 @@ def make_server(session, port=0):
                 release = select(public_json(FEED_URL))
                 path = download(release, session.directory)
                 try:
-                    inspect_ipa(path, release.bundle)
+                    inspect_ipa(path, release.bundle, download_only=True)
                 except BaseException:
                     path.unlink(missing_ok=True)
                     raise

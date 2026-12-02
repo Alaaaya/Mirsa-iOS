@@ -6,12 +6,12 @@ from pathlib import PurePosixPath
 from .errors import BoundaryError
 
 
-def inspect_ipa(path, expected_bundle):
+def inspect_ipa(path, expected_bundle, *, download_only=False):
     with zipfile.ZipFile(path) as z:
         entries = z.infolist()
         if len(entries) > 30000:
             raise BoundaryError("Too many ZIP entries")
-        names, folded, expanded, infos = set(), set(), 0, []
+        names, folded, expanded, infos, nested = set(), set(), 0, [], []
         for e in entries:
             n = e.filename
             p = PurePosixPath(n)
@@ -33,7 +33,12 @@ def inspect_ipa(path, expected_bundle):
             if e.file_size > 1024**2 and e.file_size > max(e.compress_size, 1) * 300:
                 raise BoundaryError("Suspicious ZIP compression ratio")
             if n.endswith(".appex/Info.plist") or n.count(".app/") > 1:
-                raise BoundaryError("Nested apps/extensions need per-bundle profiles; unsupported")
+                if not download_only:
+                    raise BoundaryError("Nested apps/extensions need per-bundle profiles; unsupported")
+                if n.endswith("/Info.plist") and (n.endswith(".app/Info.plist") or n.endswith(".appex/Info.plist")):
+                    if e.file_size > 1024**2:
+                        raise BoundaryError("Nested Info.plist too large")
+                    nested.append(n)
             if len(p.parts) == 3 and p.parts[0] == "Payload" and p.parts[1].endswith(".app") and p.name == "Info.plist":
                 infos.append(n)
         # A file cannot also be the parent of another entry.
@@ -55,4 +60,13 @@ def inspect_ipa(path, expected_bundle):
         main = infos[0].rsplit("/", 1)[0] + "/" + executable
         if main not in file_names:
             raise BoundaryError("App executable missing")
-        return {"bundle": expected_bundle, "executable": main, "entries": len(entries), "unpacked_bytes": expanded}
+        nested_bundles = []
+        for n in nested:
+            item = plistlib.loads(z.read(n))
+            bundle = item.get("CFBundleIdentifier") if isinstance(item, dict) else None
+            if not isinstance(bundle, str) or not bundle:
+                raise BoundaryError("Invalid nested bundle identity")
+            nested_bundles.append({"path": n, "bundle": bundle})
+        return {"bundle": expected_bundle, "executable": main, "entries": len(entries),
+                "unpacked_bytes": expanded, "nested_bundles": nested_bundles,
+                "signing_validated": False}
