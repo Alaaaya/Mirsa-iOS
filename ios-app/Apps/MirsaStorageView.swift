@@ -170,27 +170,27 @@ final class MirsaStorageEngine: ObservableObject {
 
     // MARK: Roots (all verified against the codebase)
 
-    private static var appSupport: URL {
+    // Patch #75: the scan runs on a background thread, so the roots must be
+    // reachable from nonisolated code. They are plain URLs (the sandbox path
+    // never changes while the app runs), so they are computed once.
+    private nonisolated static let appSupport: URL =
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    }
-    private static var documents: URL {
+    private nonisolated static let documents: URL =
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    }
-    private static var caches: URL {
+    private nonisolated static let caches: URL =
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-    }
 
-    private static var signedExportsRoot: URL { appSupport.appendingPathComponent("MirsaSignedExports", isDirectory: true) }
-    private static var airCardRoot: URL { appSupport.appendingPathComponent("AirCardApps", isDirectory: true) }
-    private static var tweakLibraryRoot: URL { appSupport.appendingPathComponent("MirsaTweakLibrary", isDirectory: true) }
-    private static var personalAppsRoot: URL { appSupport.appendingPathComponent("MirsaPersonalApps", isDirectory: true) }
-    private static var projectsRoot: URL { documents.appendingPathComponent("Projects", isDirectory: true) }
+    private nonisolated static let signedExportsRoot: URL = appSupport.appendingPathComponent("MirsaSignedExports", isDirectory: true)
+    private nonisolated static let airCardRoot: URL = appSupport.appendingPathComponent("AirCardApps", isDirectory: true)
+    private nonisolated static let tweakLibraryRoot: URL = appSupport.appendingPathComponent("MirsaTweakLibrary", isDirectory: true)
+    private nonisolated static let personalAppsRoot: URL = appSupport.appendingPathComponent("MirsaPersonalApps", isDirectory: true)
+    private nonisolated static let projectsRoot: URL = documents.appendingPathComponent("Projects", isDirectory: true)
 
     /// Files counted under Translations, never under Signed/Projects.
-    private static let translationFileNames: Set<String> = ["MirsaTranslations.json"]
+    private nonisolated static let translationFileNames: Set<String> = ["MirsaTranslations.json"]
 
     /// Index files that must never be listed or deleted.
-    private static let protectedNames: Set<String> = ["library.json", "apps.json", "index.json"]
+    private nonisolated static let protectedNames: Set<String> = ["library.json", "apps.json", "index.json"]
 
     // MARK: Scan (background, progressive per category)
 
@@ -281,7 +281,7 @@ final class MirsaStorageEngine: ObservableObject {
         let container = airCardRoot.appendingPathComponent("Container", isDirectory: true)
         for bundle in childDirs(of: container.appendingPathComponent("Applications", isDirectory: true)) {
             let id = UUID(uuidString: bundle.deletingPathExtension().lastPathComponent)
-            let app = id.flatMap { library.first { $0.id == $0 } }
+            let app = id.flatMap { uuid in library.first { $0.id == uuid } }
             out.append(MirsaStorageItem(url: bundle,
                                         name: (app?.name ?? bundle.lastPathComponent) + " • " + labels.installedApp,
                                         detail: app?.bundleID,
@@ -290,7 +290,7 @@ final class MirsaStorageEngine: ObservableObject {
         }
         for data in childDirs(of: container.appendingPathComponent("Data", isDirectory: true)) {
             let id = UUID(uuidString: data.lastPathComponent)
-            let app = id.flatMap { library.first { $0.id == $0 } }
+            let app = id.flatMap { uuid in library.first { $0.id == uuid } }
             out.append(MirsaStorageItem(url: data,
                                         name: (app?.name ?? data.lastPathComponent) + " • " + labels.appData,
                                         detail: app?.bundleID,
@@ -324,7 +324,7 @@ final class MirsaStorageEngine: ObservableObject {
         let dir = airCardRoot.appendingPathComponent("Originals", isDirectory: true)
         return childFiles(of: dir).map { file in
             let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent)
-            let app = id.flatMap { library.first { $0.id == $0 } }
+            let app = id.flatMap { uuid in library.first { $0.id == uuid } }
             return MirsaStorageItem(url: file, name: app?.name ?? file.lastPathComponent,
                                     detail: app?.bundleID, size: fileSize(file),
                                     category: .originals, libraryAppID: nil, tweakID: nil)
@@ -335,7 +335,7 @@ final class MirsaStorageEngine: ObservableObject {
         let known = tweakItems
         return childDirs(of: tweakLibraryRoot).map { folder in
             let id = UUID(uuidString: folder.lastPathComponent)
-            let tweak = id.flatMap { known.first { $0.id == $0 } }
+            let tweak = id.flatMap { uuid in known.first { $0.id == uuid } }
             return MirsaStorageItem(url: folder, name: tweak?.name ?? folder.lastPathComponent,
                                     detail: tweak.map { "\($0.roots.count) " + labels.files },
                                     size: treeSize(folder), category: .tweaks,
