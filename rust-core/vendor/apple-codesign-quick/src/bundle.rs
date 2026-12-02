@@ -5,7 +5,7 @@ use crate::signature::CmsSigner;
 use plist::{Dictionary, Value};
 use rayon::prelude::*;
 use sha1::Digest as _;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,11 @@ pub struct BundleSigningSettings<'a> {
     pub omit_embedded_mobileprovision: bool,
     pub embedded_mobileprovision: Option<&'a [u8]>,
     pub embedded_mobileprovisions_by_bundle_id: BTreeMap<String, &'a [u8]>,
+    /// Sealed maps of sub-bundles the caller already signed in this
+    /// operation (deepest-first). When a sub-bundle is present here, its
+    /// sealed maps are merged instead of signing it again. Anything
+    /// absent still signs recursively, exactly as before. (#57, audit s-1)
+    pub pre_signed_sub_bundles: Option<&'a HashMap<PathBuf, CodeResourcesMaps>>,
     pub cms_blob_reservation: usize,
 }
 
@@ -39,6 +44,7 @@ impl<'a> BundleSigningSettings<'a> {
             omit_embedded_mobileprovision: false,
             embedded_mobileprovision: None,
             embedded_mobileprovisions_by_bundle_id: BTreeMap::new(),
+            pre_signed_sub_bundles: None,
             cms_blob_reservation: DEFAULT_CMS_BLOB_RESERVATION,
         }
     }
@@ -314,9 +320,19 @@ fn omit_from_files2(relative_path: &str) -> bool {
 }
 
 pub fn sign_bundle(path: impl Into<PathBuf>, settings: &BundleSigningSettings<'_>) -> Result<()> {
+    sign_bundle_maps(path, settings).map(|_| ())
+}
+
+/// Like `sign_bundle`, but returns the sealed `CodeResources` maps, so a
+/// caller signing a whole tree deepest-first can hand the maps of
+/// already-signed sub-bundles back to the signer instead of having them
+/// signed again. (#57, audit s-1)
+pub fn sign_bundle_maps(
+    path: impl Into<PathBuf>,
+    settings: &BundleSigningSettings<'_>,
+) -> Result<CodeResourcesMaps> {
     let mut bundle = Bundle::open(path)?;
-    bundle.sign(settings)?;
-    Ok(())
+    bundle.sign(settings)
 }
 
 fn sign_sub_bundles(
@@ -327,6 +343,25 @@ fn sign_sub_bundles(
     sub_bundles
         .into_par_iter()
         .map(|path| {
+            // Already sealed by the caller's deepest-first pass, with the
+            // same settings: merge the sealed maps instead of signing the
+            // same bytes again. These are the exact maps the recursive
+            // call would have returned, so the parent's envelope is
+            // byte-identical to the fully-recursive signing.
+            if let Some(maps) = settings
+                .pre_signed_sub_bundles
+                .and_then(|cached| cached.get(&path))
+            {
+                let mut bundle = Bundle::open(&path)?;
+                let relative_root = relative_path_string(root_path, &path)?;
+                let executable = bundle.executable_name()?.to_string();
+                return Ok(SubBundleResult {
+                    path,
+                    relative_root,
+                    executable,
+                    resources: maps.clone(),
+                });
+            }
             let mut bundle = Bundle::open(&path)?;
             let result = bundle.sign_inner(settings, false)?;
             let relative_root = relative_path_string(root_path, &path)?;
@@ -708,8 +743,8 @@ mod tests {
         let mut settings=BundleSigningSettings::new("TEAM",Dictionary::new(),None);
         settings.omit_embedded_mobileprovision=true;
         settings.embedded_mobileprovision=Some(b"selected");
-        // Match personal_sign's explicit deepest-first inventory, including
-        // Watch and AppClips (not discovered recursively by this library).
+        // Match personal_sign's explicit deepest-first inventory: it signs
+        // every inventoried bundle, including Watch and AppClips.
         for bundle in [&watch,&clip,&framework,&app] {
             fs::write(bundle.join("embedded.mobileprovision"),b"old").unwrap();
         }
@@ -727,6 +762,127 @@ mod tests {
             let bytes=fs::read(app.join(relative)).unwrap();
             assert_eq!(sealed["hash2"].as_data().unwrap(),sha2::Sha256::digest(&bytes).as_slice());
         }
+    }
+
+    #[test]
+    fn pre_signed_cache_matches_recursive_signing_byte_for_byte() {
+        // Nested tree, signed twice from identical trees: once the old way
+        // (every node via sign_bundle, so the recursion re-signs each
+        // descendant 2-4x), once the new way (every node via
+        // sign_bundle_maps with the sealed maps handed back). Ad-hoc
+        // signing (cms_signer None) is deterministic, so the sealed
+        // envelopes must be byte-identical. (#57, audit s-1)
+        fn build_tree(f: &Fixture) -> Vec<PathBuf> {
+            let app = f.bundle("App.app", "test.app");
+            let outer = f.bundle("App.app/Frameworks/Outer.framework", "test.outer");
+            let inner = f.bundle(
+                "App.app/Frameworks/Outer.framework/Frameworks/Inner.framework",
+                "test.inner",
+            );
+            let widget = f.bundle("App.app/PlugIns/Widget.appex", "test.widget");
+            let watch = f.bundle("App.app/Watch/Watch.app", "test.watch");
+            let clip = f.bundle("App.app/AppClips/Clip.app", "test.clip");
+            let mut nodes = vec![app, outer, inner, widget, watch, clip];
+            nodes.sort_by_key(|n| std::cmp::Reverse(n.components().count()));
+            nodes
+        }
+        fn tree_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+            let mut out = Vec::new();
+            let mut stack = vec![root.to_path_buf()];
+            while let Some(dir) = stack.pop() {
+                for entry in fs::read_dir(&dir).unwrap() {
+                    let p = entry.unwrap().path();
+                    if p.is_dir() {
+                        stack.push(p);
+                    } else {
+                        out.push((
+                            p.strip_prefix(root).unwrap().to_path_buf(),
+                            fs::read(&p).unwrap(),
+                        ));
+                    }
+                }
+            }
+            out.sort();
+            out
+        }
+        let fa = Fixture::new();
+        let fb = Fixture::new();
+        let nodes_a = build_tree(&fa);
+        let nodes_b = build_tree(&fb);
+        for node in &nodes_a {
+            let settings = BundleSigningSettings::new("TEAM", Dictionary::new(), None);
+            sign_bundle(node, &settings).unwrap();
+        }
+        let mut sealed: HashMap<PathBuf, CodeResourcesMaps> = HashMap::new();
+        for node in &nodes_b {
+            let mut settings = BundleSigningSettings::new("TEAM", Dictionary::new(), None);
+            settings.pre_signed_sub_bundles = Some(&sealed);
+            let maps = sign_bundle_maps(node, &settings).unwrap();
+            sealed.insert(node.clone(), maps);
+        }
+        let a = tree_files(&fa.0.join("App.app"));
+        let b = tree_files(&fb.0.join("App.app"));
+        assert_eq!(a.len(), b.len(), "sealed trees have different file counts");
+        for ((pa, ba), (pb, bb)) in a.iter().zip(b.iter()) {
+            assert_eq!(pa, pb, "tree layout differs");
+            assert_eq!(ba, bb, "sealed bytes differ for {}", pa.display());
+        }
+    }
+
+    #[test]
+    fn pre_signed_cache_does_not_rewrite_sealed_child() {
+        // Signing a parent must not touch a child that is already sealed
+        // and handed over via the cache: neither its executable nor its
+        // CodeResources may be rewritten. This proves the cache actually
+        // stops the re-sign (byte-equality alone cannot, ad-hoc signing
+        // being deterministic). (#57, audit s-1)
+        let f = Fixture::new();
+        let app = f.bundle("App.app", "test.app");
+        let child = f.bundle("App.app/Frameworks/Helper.framework", "test.helper");
+        let mut sealed: HashMap<PathBuf, CodeResourcesMaps> = HashMap::new();
+        let settings = BundleSigningSettings::new("TEAM", Dictionary::new(), None);
+        let maps = sign_bundle_maps(&child, &settings).unwrap();
+        sealed.insert(child.clone(), maps);
+        let exe_mtime = fs::metadata(child.join("Main")).unwrap().modified().unwrap();
+        let res_mtime = fs::metadata(child.join("_CodeSignature/CodeResources"))
+            .unwrap()
+            .modified()
+            .unwrap();
+        let exe_before = fs::read(child.join("Main")).unwrap();
+        let res_before = fs::read(child.join("_CodeSignature/CodeResources")).unwrap();
+        let mut settings = BundleSigningSettings::new("TEAM", Dictionary::new(), None);
+        settings.pre_signed_sub_bundles = Some(&sealed);
+        sign_bundle_maps(&app, &settings).unwrap();
+        assert_eq!(
+            fs::metadata(child.join("Main")).unwrap().modified().unwrap(),
+            exe_mtime,
+            "child executable was rewritten by the parent's signing"
+        );
+        assert_eq!(
+            fs::metadata(child.join("_CodeSignature/CodeResources"))
+                .unwrap()
+                .modified()
+                .unwrap(),
+            res_mtime,
+            "child CodeResources was rewritten by the parent's signing"
+        );
+        assert_eq!(fs::read(child.join("Main")).unwrap(), exe_before);
+        assert_eq!(
+            fs::read(child.join("_CodeSignature/CodeResources")).unwrap(),
+            res_before
+        );
+        // ... and the parent still seals the child's envelope from the cache.
+        let resources = Value::from_file(app.join("_CodeSignature/CodeResources")).unwrap();
+        let files2 = resources.as_dictionary().unwrap()["files2"]
+            .as_dictionary()
+            .unwrap();
+        let sealed_entry = files2["Frameworks/Helper.framework/_CodeSignature/CodeResources"]
+            .as_dictionary()
+            .unwrap();
+        assert_eq!(
+            sealed_entry["hash2"].as_data().unwrap(),
+            sha2::Sha256::digest(&res_before).as_slice()
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! Profile-constrained personal signing. No network or Apple-ID mutation.
-use apple_codesign_quick::{ProvisioningProfile, BundleSigningSettings, RustCryptoCmsSigner};
+use apple_codesign_quick::{ProvisioningProfile, BundleSigningSettings, CodeResourcesMaps, RustCryptoCmsSigner};
 use base64::Engine;
 use x509_cert::der::Decode;
-use std::{path::{Path, PathBuf}, collections::BTreeMap, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::{Path, PathBuf}, collections::{BTreeMap, HashMap}, time::{SystemTime, UNIX_EPOCH}};
 #[path = "personal_nested.rs"]
 mod nested;
 #[path = "incoming_ipa.rs"]
@@ -349,11 +349,15 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
     }
     nested::apply_removals(app, opts)?;
     for node in &mut nodes { nested::rewrite(node, &mapping)?; }
-    // Explicit deepest-first pass includes Watch/AppClips, which the vendored
-    // library also discovers. Parent envelopes then hash their final bytes.
-    // Descendants may be signed again recursively with identical entitlement/profile maps.
+    // Explicit deepest-first pass: the inventory walks the whole tree, so it
+    // also finds bundles the vendored signer never discovers (it only looks
+    // in Frameworks/PlugIns/Watch/AppClips). Each bundle signs exactly once:
+    // the sealed maps of already-signed descendants are handed to the signer,
+    // which merges them instead of signing the descendants again (audit s-1).
+    // Anything the inventory missed still signs recursively as a fallback.
     nodes.sort_by_key(|n| std::cmp::Reverse(n.path.components().count()));
     crate::signing_progress::report(0, nodes.len())?;
+    let mut sealed: HashMap<PathBuf, CodeResourcesMaps> = HashMap::new();
     for (completed, node) in nodes.iter().enumerate() {
         let id = mapping.get(&node.id).unwrap_or(&node.id);
         let empty = plist::Dictionary::new();
@@ -365,7 +369,8 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         }
         // Framework/dylib code receives neither app entitlements nor profile.
         if !node.framework { settings.embedded_mobileprovision = assignments.get(id).map(|i| profiles[*i].data.as_slice()); }
-        apple_codesign_quick::sign_bundle(&node.path, &settings).map_err(|e| {
+        settings.pre_signed_sub_bundles = Some(&sealed);
+        let maps = apple_codesign_quick::sign_bundle_maps(&node.path, &settings).map_err(|e| {
             use apple_codesign_quick::error::CodeSignError;
             let path = match &e {
                 CodeSignError::MachO {path, ..} | CodeSignError::Io {path, ..}
@@ -374,6 +379,7 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
             };
             nested::file_error(app, path, &e)
         })?;
+        sealed.insert(node.path.clone(), maps);
         crate::signing_progress::report(completed + 1, nodes.len())?;
     }
     status.device_authorization = if target_udid.is_empty() {
