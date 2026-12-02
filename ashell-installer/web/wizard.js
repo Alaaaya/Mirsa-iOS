@@ -5,7 +5,7 @@ const T={ar:{back:"رجوع",steps:["ملف الاقتران","ربط الجها
  devT:"ربط الجهاز",devD:"رح نتأكد إن الجهاز معروف عبر النفق.",check:"تحقق",
  appT:"حساب Apple",appD:"بيانات الدخول بتروح مباشرة من هالمثبّت المحلي لـ Apple، وما بتنحفظ.",id:"Apple ID",pw:"كلمة السر",c2:"رمز التحقق",
  dlT:"اختر التطبيق",dlD:"اختر التطبيق والقناة.",dl:"نزّل",signT:"التوقيع",signD:"توقيع التطبيق بحسابك.",sign:"وقّع",
- inT:"التثبيت",inD:"تثبيت التطبيق على جهازك.",inst:"ثبّت",done:"تمّ",unavail:"غير متوفر بعد",stable:"مستقر",nightly:"نايتلي",custom:"ملف .ipa مخصص",url:"رابط .ipa (https)",
+ inT:"التثبيت",inD:"تثبيت التطبيق على جهازك.",inst:"ثبّت",done:"تمّ",unavail:"غير متوفر بعد",stable:"مستقر",nightly:"نايتلي",
  err:"صار خطأ",handoff:"للتجديد التلقائي من ميرسا لازم تستورد ملف الاقتران وشهادة P12 مع مفتاحها وملف profile يدويًا داخل ميرسا (غير تلقائي بعد)."},
 en:{back:"Back",steps:["Pairing","Device","Apple ID","Download","Sign","Install"],
  blocked:"Can't reach the local installer. Make sure it is running in a-Shell and reload.",
@@ -13,7 +13,7 @@ en:{back:"Back",steps:["Pairing","Device","Apple ID","Download","Sign","Install"
  devT:"Link device",devD:"We'll confirm the device is recognised over the tunnel.",check:"Check",
  appT:"Apple ID",appD:"Credentials go straight from this local installer to Apple and are never stored.",id:"Apple ID",pw:"Password",c2:"Verification code",
  dlT:"Choose app",dlD:"Pick the app and channel.",dl:"Download",signT:"Sign",signD:"Sign the app with your account.",sign:"Sign",
- inT:"Install",inD:"Install the app on your device.",inst:"Install",done:"Done",unavail:"Not available yet",stable:"Stable",nightly:"Nightly",custom:"Custom .ipa",url:".ipa URL (https)",
+ inT:"Install",inD:"Install the app on your device.",inst:"Install",done:"Done",unavail:"Not available yet",stable:"Stable",nightly:"Nightly",
  err:"Something went wrong",handoff:"For self-refresh, import the pairing file and P12 (with private key) plus profile into Mirsa manually. Automatic handoff is not available yet."}};
 let lang="ar",st=null,i=0,sel={app:"mirsa",channel:"stable"},note=null,need2fa=false,busy=false;
 const $=s=>document.querySelector(s),view=$("#view"),N=["pairing","device","apple","download","sign","install"];
