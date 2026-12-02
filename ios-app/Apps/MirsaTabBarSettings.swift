@@ -131,16 +131,18 @@ struct MirsaTabBarSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
-            // Patch #79 (build fix): header as an explicit labeled closure —
-            // the `Section(title)` form failed to resolve (CI 46838673240),
-            // same as the Tabs section below (#77).
-            Section(header: { Text(tr("Launch page", "صفحة الإطلاق")) }) {
+            // Patch #81 (build fix): content first, header as a trailing
+            // labeled closure — `Section(header:) { }` failed to resolve
+            // (CI 46887196708), same two errors as #79.
+            Section {
                 Picker(tr("Launch page", "صفحة الإطلاق"), selection: launchBinding) {
                     ForEach(config.launchOptions()) { item in
                         Label(item.title, systemImage: item.icon).tag(item.tab.rawValue)
                     }
                 }
                 .pickerStyle(.menu)
+            } header: {
+                Text(tr("Launch page", "صفحة الإطلاق"))
             }
             // Patch #77 (build fix): header/footer as explicit labeled
             // closures — the `Section(title) { } footer: { }` form failed to
