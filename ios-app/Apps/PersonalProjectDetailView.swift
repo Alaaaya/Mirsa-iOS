@@ -1127,7 +1127,17 @@ struct PersonalProjectDetailView: View {
         output = result.url
         library.markSigned(app)
         draft.appliedTweakIDs = state.selectedTweakIDs
+        // Patch #66 — "Install after signing": the OTA install handoff
+        // already happened inside the signing operation, so there is no
+        // confirmation to wait for: skip the result alert and the share
+        // sheet and just say the install was handed off to iOS.
+        // "Delete after install" removes the signed IPA once it has been
+        // handed off (the retained archive and the pack output).
+        let autoInstall = MirsaSigningSettings.installAfterSigning
         if result.installed { message = personalText("Signed and installed.", "تم التوقيع والتثبيت.") }
+        else if autoInstall {
+            message = personalText("Signed. Installation was handed off to iOS.", "تم التوقيع. التثبيت تحوّل لنظام iOS.")
+        }
         else {
             message = personalText("Signed locally but install failed: ", "تم التوقيع بس التثبيت فشل: ") + (result.installError ?? "")
                 + "\n" + personalText("The signed IPA was kept for sharing.", "الـ IPA الموقّع انحفظ للمشاركة.")
@@ -1135,11 +1145,23 @@ struct PersonalProjectDetailView: View {
         if result.bundleIdentifierChanged, state.linkedPlan == nil { message = (message ?? "") + "\nتم تغيير المعرّف ليطابق البروفايل" }
         if !result.verification.isVerified { message = (message ?? "") + "\n" + result.verification.warningText }
         if let notice = ArabicLocalizationPipeline.lastNotice { message = (message ?? "") + "\n" + notice }
-        sharing = !result.installed
-        // A linked-device copy that installed shows its linking steps
-        // instead of the generic result alert (the message stays inline
-        // in the bottom bar). On install failure the share sheet opens
-        // and the alert stays, as before.
-        if let linked = state.linkedPlan, result.installed { linkedStepsPlan = linked } else { resultAlert = message }
+        if autoInstall {
+            sharing = false
+            if MirsaSigningSettings.deleteAfterInstall {
+                if let archive = state.signedArchive { try? FileManager.default.removeItem(at: archive) }
+                MirsaManagedTmp.end(result.url.deletingLastPathComponent())
+                output = nil
+            }
+            // A linked-device copy still shows its linking steps instead
+            // of the generic result alert.
+            if let linked = state.linkedPlan { linkedStepsPlan = linked } else { resultAlert = nil }
+        } else {
+            sharing = !result.installed
+            // A linked-device copy that installed shows its linking steps
+            // instead of the generic result alert (the message stays inline
+            // in the bottom bar). On install failure the share sheet opens
+            // and the alert stays, as before.
+            if let linked = state.linkedPlan, result.installed { linkedStepsPlan = linked } else { resultAlert = message }
+        }
     }
 }

@@ -11,9 +11,16 @@ enum IPAEditorService {
 
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
-                    injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil) throws {
+                    injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
+                    compressionLevel: Int64? = nil) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
+        // Patch #66 — every pack uses the signing compression level
+        // (fast 1 / standard 6 / maximum 9); the Rust side defaults an
+        // absent level to 6. An explicit level overrides the setting.
+        if operation == "pack" {
+            request["compression_level"] = compressionLevel ?? MirsaSigningSettings.compressionLevel.rustLevel
+        }
         if let cancellation { request["cancellation_path"] = cancellation.path }
         if let executable { request["executable"] = executable }
         request["libraries"] = libraries.map(\.path)

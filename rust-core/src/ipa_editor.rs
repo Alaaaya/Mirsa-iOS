@@ -350,7 +350,11 @@ fn resident_mb() -> Option<u64> {
     None
 }
 
-fn pack(root: &Path, output: &Path) -> Result<()> {
+/// Patch #66 — `level` is the deflate level (1 = fast, 6 = standard,
+/// 9 = maximum); large already-compressed media is always Stored.
+/// The [mirsa-time] line reports the pack duration for the signing log.
+fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
+    let pack_started = std::time::Instant::now();
     let mut files = Vec::new();
     walk(root, &mut files)?;
     files.sort();
@@ -401,6 +405,7 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
                 } else {
                     zip::CompressionMethod::Deflated
                 })
+                .compression_level(if is_stored_media(&p, m.len()) { None } else { Some(level) })
                 .unix_permissions(mode & 0o777);
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
@@ -418,6 +423,7 @@ fn pack(root: &Path, output: &Path) -> Result<()> {
         Ok(())
     })();
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
+    eprintln!("[mirsa-time] pack {:.1}s level={}", pack_started.elapsed().as_secs_f32(), level);
     if result.is_err() {
         let _ = fs::remove_file(output);
     }
@@ -1455,6 +1461,10 @@ struct Request {
     input: String,
     #[serde(default)]
     output: String,
+    /// Patch #66 — deflate level for the pack operation (1 = fast,
+    /// 6 = standard, 9 = maximum). 0/absent means the standard level.
+    #[serde(default)]
+    compression_level: i64,
     #[serde(default)]
     executable: String,
     #[serde(default)]
@@ -1483,7 +1493,7 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "validate" => unencrypted(&read_macho(Path::new(&r.input))?),
         "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
-        "pack" => pack(Path::new(&r.input), Path::new(&r.output)),
+        "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.compression_level == 0 { 6 } else { r.compression_level }),
         "deb" => extract_deb(Path::new(&r.input), Path::new(&r.output)),
         "tweak_import" => tweak_import::prepare(Path::new(&r.input), Path::new(&r.output), Path::new(&r.cancellation_path)),
         "deb_tweak" => extract_deb_bounded(Path::new(&r.input), Path::new(&r.output), 128 * 1024 * 1024, 128 * 1024 * 1024, 20_000),
@@ -1906,7 +1916,7 @@ mod integration_tests {
         extract_zip(&original, &x).unwrap();
         fs::write(x.join("Payload/Test.app/Info.plist"), b"edited").unwrap();
         let output = t.join("edited.ipa");
-        pack(&x, &output).unwrap();
+        pack(&x, &output, 6).unwrap();
         let y = t.join("y");
         extract_zip(&output, &y).unwrap();
         assert_eq!(
@@ -1940,7 +1950,7 @@ mod integration_tests {
         fs::write(app.join("notes.txt"), b"hello world, hello world, hello world").unwrap();
         fs::write(app.join("small.png"), vec![0u8; 1024]).unwrap();
         let out = t.join("out.ipa");
-        pack(&root, &out).unwrap();
+        pack(&root, &out, 6).unwrap();
         let mut zip = ZipArchive::new(File::open(&out).unwrap()).unwrap();
         let mp4 = zip.by_name("Payload/Test.app/clip.mp4").unwrap();
         assert_eq!(mp4.compression(), zip::CompressionMethod::Stored);
@@ -2227,7 +2237,7 @@ mod archive_inspection_tests {
         let root = t.join("signed-stage");
         extract_zip(&source, &root).unwrap();
         let output = t.join("Rave-signed.ipa");
-        pack(&root, &output).unwrap();
+        pack(&root, &output, 6).unwrap();
         let mut archive = ZipArchive::new(File::open(&output).unwrap()).unwrap();
         let mut entry = archive.by_name("Payload/Test.app/padding.dat").unwrap();
         assert!(entry.size() > entry.compressed_size() * 1000,

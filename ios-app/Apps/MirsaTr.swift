@@ -1047,6 +1047,24 @@ enum MirsaTr {
 
     /// German for `tr(en, ar)` strings, keyed by the English text. Missing ones fall back to English.
     static let deByEnglish: [String: String] = [
+        "After signing": "Nach dem Signieren",
+        "Balanced size and speed": "Ausgewogen zwischen Größe und Geschwindigkeit",
+        "Best compression, slowest pack": "Beste Kompression, langsamstes Packen",
+        "Compression level": "Kompressionsstufe",
+        "Delete automatically after install": "Nach der Installation automatisch löschen",
+        "Fast": "Schnell",
+        "Fast is the default: it packs the IPA quickest. Maximum squeezes the smallest file but is the slowest.": "Schnell ist die Standardeinstellung: Die IPA wird am schnellsten gepackt. Maximal erzeugt die kleinste Datei, ist aber am langsamsten.",
+        "Goes straight to installing, without the confirmation prompt.": "Geht direkt zur Installation, ohne Bestätigungsdialog.",
+        "Install after signing": "Nach dem Signieren installieren",
+        "Maximum": "Maximal",
+        "Output filename": "Dateiname der Ausgabe",
+        "Preview:": "Vorschau:",
+        "Removes the signed IPA once it has been handed off to iOS.": "Entfernt die signierte IPA, sobald sie an iOS übergeben wurde.",
+        "Reset to default": "Auf Standard zurücksetzen",
+        "Signed. Installation was handed off to iOS.": "Signiert. Die Installation wurde an iOS übergeben.",
+        "Signing settings": "Signiereinstellungen",
+        "Smallest size, fastest pack": "Kleinste Größe, schnellstes Packen",
+        "Standard": "Standard",
         "The file is larger than 4 GB.": "Die Datei ist größer als 4 GB.",
         "The file is empty or larger than 4 GB.": "Die Datei ist leer oder größer als 4 GB.",
         "Not enough free storage to import this IPA.": "Nicht genug freier Speicher, um diese IPA zu importieren.",
@@ -1104,6 +1122,7 @@ enum MirsaTr {
         "Update Mirsa": "Mirsa aktualisieren",
         "Updating": "Wird aktualisiert",
         "Upload from Computer": "Vom Computer hochladen",
+        "Variables: [name] [displayName] [bundleId] [version] [timestamp] {yyyyMMdd} {HHmm}": "Variablen: [name] [displayName] [bundleId] [version] [timestamp] {yyyyMMdd} {HHmm}",
         "Version ": "Version ",
         "Wallpaper": "Hintergrundbild",
         "cannot be cancelled": "kann nicht abgebrochen werden",
@@ -1111,7 +1130,6 @@ enum MirsaTr {
         "Sources": "Quellen",
         "Certificate": "Zertifikat",
         "Mirsa AI": "Mirsa AI",
-        // German coverage added in the Hark review (2.9.2).
         " items": " Elemente",
         "1 month": "1 Monat",
         "12 months": "12 Monate",
@@ -1872,7 +1890,6 @@ enum MirsaTr {
         "Store configuration": "Store-Konfiguration",
         "Storefront": "Store-Land",
         "Storefront: ": "Store-Land: ",
-        // Patch #65 — Browser start page.
         "Suggested sites": "Vorgeschlagene Seiten",
         "Strict profile match": "Strenge Profilübereinstimmung",
         "SwiftUI/WebView internals may be unavailable. No other-app container access. Live tweak log streaming is unavailable; imported logs are only the inspector's actual local events.": "SwiftUI/WebView-Interna sind eventuell nicht verfügbar. Kein Zugriff auf Container anderer Apps. Live-Streaming des Tweak-Logs ist nicht verfügbar; importierte Logs enthalten nur die tatsächlichen lokalen Ereignisse des Inspectors.",
@@ -2291,7 +2308,6 @@ enum MirsaTr {
         "Zoom & Framing": "Zoom & Ausschnitt",
         "iOS 27.2 beta 3 or newer detected: Apple patched the AirTraffic exploit on this version. Operations will likely fail.": "iOS 27.2 Beta 3 oder neuer erkannt: Apple hat den AirTraffic-Exploit in dieser Version gepatcht. Vorgänge schlagen wahrscheinlich fehl.",
         "• In iLoader: Settings › Export Pairing File › save to Files.\n• In Jitterbug: Export your <UDID>.mobiledevicepairing.\n• On PC/Mac: Run jitterbugpair or export from SideServer / AltServer, then AirDrop to your iPhone.": "• In iLoader: Einstellungen › Pairing-Datei exportieren › in Dateien sichern.\n• In Jitterbug: Exportiere deine <UDID>.mobiledevicepairing.\n• Auf PC/Mac: Führe jitterbugpair aus oder exportiere aus SideServer / AltServer und sende die Datei per AirDrop an dein iPhone.",
-        // Patch #59 — Storage page.
         "Safe": "Sicher",
         "Important": "Wichtig",
         "Dangerous": "Gefährlich",
@@ -2324,7 +2340,6 @@ enum MirsaTr {
         "App data": "App-Daten",
         "App icons": "App-Symbole",
         "files": "Dateien",
-        // Patch #61 — Navigation bar.
         "Navigation bar": "Navigationsleiste",
         "Changes apply the next time you open Mirsa.": "Änderungen gelten beim nächsten Öffnen von Mirsa.",
         "Launch page": "Startseite",
@@ -2333,7 +2348,6 @@ enum MirsaTr {
         "Choose an icon": "Symbol wählen",
         "Default": "Standard",
         "Cancel": "Abbrechen",
-        // Patch #63 — File manager.
         "%d selected": "%d ausgewählt",
         "Add server": "Server hinzufügen",
         "Clear finished": "Fertige löschen",

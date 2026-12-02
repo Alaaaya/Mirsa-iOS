@@ -146,7 +146,12 @@ enum BundleZipWriter {
     }
 #endif
 
-    static func write(tree: URL, rootName: String, to dest: URL) throws {
+    /// Patch #66 — compression level (default: the signing setting).
+    /// Fast stores everything (no deflate at all); standard deflates
+    /// non-media and stores large already-compressed media; maximum
+    /// deflates everything, including large media.
+    static func write(tree: URL, rootName: String, to dest: URL,
+                      level: MirsaCompressionLevel = MirsaSigningSettings.compressionLevel) throws {
         let fm = FileManager.default
         guard fm.createFile(atPath: dest.path, contents: nil) else { throw BundleFileError.conflict("cannot create archive") }
         let out = try FileHandle(forWritingTo: dest); defer { try? out.close() }
@@ -197,11 +202,16 @@ enum BundleZipWriter {
                     let size = UInt64(fileSize)
                     rawSize = size
                     let ext = u.pathExtension.lowercased()
-                    if size >= BundleZipWriter.storeThreshold && BundleZipWriter.storedExtensions.contains(ext) {
-                        // Already-compressed media: store, no deflate attempt.
-                        crc = try BundleZipWriter.crcOfFile(u)
-                        payloadSize = size
-                    } else if size > 64 {
+                    // Patch #66 — whether this file is deflated depends on
+                    // the compression level, not just its extension/size.
+                    let isStoredMedia = size >= BundleZipWriter.storeThreshold && BundleZipWriter.storedExtensions.contains(ext)
+                    let shouldDeflate: Bool
+                    switch level {
+                    case .fast: shouldDeflate = false
+                    case .standard: shouldDeflate = !isStoredMedia && size > 64
+                    case .maximum: shouldDeflate = size > 64
+                    }
+                    if shouldDeflate {
                         #if canImport(Compression)
                         let temp = dest.deletingLastPathComponent()
                             .appendingPathComponent(".mirsa-zip-\(UUID().uuidString).tmp")
@@ -223,6 +233,8 @@ enum BundleZipWriter {
                         payloadSize = size
                         #endif
                     } else {
+                        // Fast level, already-compressed media (standard),
+                        // or a file too small to bother deflating: store.
                         crc = try BundleZipWriter.crcOfFile(u)
                         payloadSize = size
                     }

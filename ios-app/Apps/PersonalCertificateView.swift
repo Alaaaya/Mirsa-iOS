@@ -670,7 +670,27 @@ enum PersonalCertificateSigner {
     }
     private static func pack(root: URL, options: PersonalProjectOptions, suffix: String = "") throws -> URL {
         let fm = FileManager.default
-        var filename = options.outputFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Patch #66 — the output name comes from the global filename
+        // template ([name] [displayName] [bundleId] [version] [timestamp]
+        // {yyyyMMdd} {HHmm}); the per-project name is the fallback when
+        // the template is empty. Values prefer the draft's options and
+        // fall back to the app's own Info.plist.
+        var filename: String
+        do {
+            let app = try IPAEditorService.app(in: root)
+            let info = try IPAEditorService.info(in: app)
+            let name = (options.displayName?.isEmpty == false ? options.displayName! : nil)
+                ?? (info["CFBundleDisplayName"] as? String)
+                ?? (info["CFBundleName"] as? String) ?? ""
+            let bundleID = (options.bundleID?.isEmpty == false ? options.bundleID : nil)
+                ?? (info["CFBundleIdentifier"] as? String) ?? ""
+            let version = (options.version?.isEmpty == false ? options.version : nil)
+                ?? (info["CFBundleShortVersionString"] as? String) ?? ""
+            filename = MirsaSigningSettings.expandFilename(template: MirsaSigningSettings.filenameTemplate,
+                                                          name: name, displayName: name, bundleID: bundleID, version: version)
+        } catch {
+            filename = options.outputFilename.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         for known in [".ipa", ".tipa"] where filename.lowercased().hasSuffix(known) { filename = String(filename.dropLast(known.count)) }
         guard !filename.isEmpty, filename.count <= 120, !filename.contains("/"), !filename.contains("\\"),
               !filename.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
@@ -699,6 +719,13 @@ enum PersonalCertificateSigner {
     static func sign(ipa: URL, material: PersonalIdentityVault.Material, pairingPath: String, options: PersonalProjectOptions = .init(), cachedUDID: String? = nil, install: Bool = false,
                      control: PersonalSigningControl = PersonalSigningControl(), allowEncryptedSigning: Bool = false,
                      progress: @escaping (PersonalSigningEvent) -> Void = { _ in }) throws -> Result {
+        // Patch #66 — per-phase timing for the signing log ([mirsa-time]).
+        let signStarted = Date()
+        var phaseStarted = signStarted
+        func logPhase(_ name: String) {
+            print("[mirsa-time] \(name) \(String(format: "%.1f", Date().timeIntervalSince(phaseStarted)))s (total \(String(format: "%.1f", Date().timeIntervalSince(signStarted)))s)")
+            phaseStarted = Date()
+        }
         try control.checkpoint()
         progress(PersonalSigningEvent(stage: .preparing))
         let fm = FileManager.default
@@ -737,6 +764,7 @@ enum PersonalCertificateSigner {
             (root, app, info) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
                                             translationProgress: translationSink)
         }
+        logPhase("prepare")
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
@@ -817,6 +845,7 @@ enum PersonalCertificateSigner {
         guard result?["ok"] as? Bool == true else {
             throw SideloadError.message(PersonalSigningFileError.localized(result?["error"] as? String ?? "Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }
+        logPhase("sign")
         // Export contains the signed app and, unless omitted, its public profile,
         // never P12, password or private key.
         try control.checkpoint()
@@ -832,6 +861,7 @@ enum PersonalCertificateSigner {
         progress(PersonalSigningEvent(stage: .packaging))
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
         let output = try pack(root: root, options: options)
+        logPhase("pack")
         var handedOff = false
         defer { if !handedOff { MirsaManagedTmp.end(output.deletingLastPathComponent()) } }
         try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)

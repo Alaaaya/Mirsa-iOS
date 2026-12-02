@@ -408,6 +408,9 @@ struct PersonalAppsHub: View {
     @State private var detail: PersonalLibraryApp?
     @State private var showCertificates = false
     @State private var showSignedApps = false
+    // Patch #66 — signing settings sheet (compression, auto-install,
+    // filename template), opened from the gear button in the header.
+    @State private var showSigningSettings = false
     @State private var sharing: PersonalLibraryApp?
     @State private var deleting: PersonalLibraryApp?
     /// Bulk delete: apps selected in grid mode, confirmed in one dialog that
@@ -594,6 +597,12 @@ struct PersonalAppsHub: View {
                         } label: {
                             MirsaRoundIcon(systemName: "plus")
                         }.disabled(busy || library.loadError != nil)
+                        // Patch #66 — circular gear button for the signing
+                        // settings (compression, auto-install, filename).
+                        Button { showSigningSettings = true } label: {
+                            MirsaRoundIcon(systemName: "gearshape")
+                        }.buttonStyle(.mirsaPress)
+                        .accessibilityLabel(personalText("Signing settings", "إعدادات التوقيع"))
                         Button { gridMode.toggle() } label: {
                             MirsaRoundIcon(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
                         }.buttonStyle(.mirsaPress)
@@ -700,6 +709,8 @@ struct PersonalAppsHub: View {
         .sheet(isPresented: $showCertificates) {
             PersonalCertificateManagerView()
         }
+        // Patch #66 — signing settings sheet.
+        .sheet(isPresented: $showSigningSettings) { MirsaSigningSettingsView() }
         .sheet(item: $detail, onDismiss: reloadDrafts) { app in
             PersonalProjectDetailView(app: app)
         }
