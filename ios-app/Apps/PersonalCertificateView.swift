@@ -558,11 +558,34 @@ enum PersonalCertificateSigner {
         var installed = false
         var installError: String? = nil
     }
+    /// Patch #76 (S-6) — free-space guard before signing. A signing needs the
+    /// extracted tree (roughly 5x the IPA for a heavily compressed app like
+    /// TikTok), the packed output, a verify extraction and a 2GB margin;
+    /// without the check the failure came mid-operation as a cryptic ENOSPC.
+    /// The estimate is deliberately conservative — better to refuse up front
+    /// than to fail halfway through a multi-minute signing.
+    static func ensureSigningRoom(for ipa: URL, at dir: URL = FileManager.default.temporaryDirectory) throws {
+        let size = (try? ipa.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
+        guard size > 0 else { return }
+        let extractedEstimate = size * 5
+        let required = extractedEstimate * 3 + size + 2 * 1024 * 1024 * 1024
+        let free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage ?? Int64.max
+        if free < required {
+            throw SideloadError.message(personalText(
+                "Not enough free storage to sign this IPA (need about \(required / 1024 / 1024) MB, have \(max(free, 0) / 1024 / 1024) MB free).",
+                "ما في مساحة كافية لتوقيع هالـ IPA (لازم تقريبًا \(required / 1024 / 1024) ميغا، والفاضي \(max(free, 0) / 1024 / 1024) ميغا)."))
+        }
+    }
     /// Extract and apply every non-signing edit. Shared by signed and configuration-only export.
     static func prepare(ipa: URL, stage: URL, options: PersonalProjectOptions, applyBundleID: Bool = true,
                         arabicTranslator: ArabicTranslating? = nil,
                         runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
                         translationProgress: RuntimeTranslationProgressSink? = nil) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
+        // Patch #76 (S-6): refuse up front when the disk cannot hold the
+        // signing (extract + inject + pack + verify), instead of failing
+        // mid-operation with a cryptic ENOSPC.
+        try ensureSigningRoom(for: ipa, at: stage)
         let fm = FileManager.default
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
         let sourceComponents = try PersonalInjectionProof.componentHashes(options)
@@ -638,7 +661,11 @@ enum PersonalCertificateSigner {
             }
         }
         if !options.injections.isEmpty {
-            try IPAEditorService.run("inject_plan", input: app, newFirst: options.newTweaksFirst, injections: options.injections, order: options.injectionOrder, useLoader: options.useLoader)
+            // Patch #76 (S-6): in-place injection on the extracted stage — no
+            // plan copy, no backup. The stage is a disposable copy of the IPA
+            // (thrown away on failure), so the transactional copy is pure waste
+            // here (4-6GB per signing with tweaks).
+            try IPAEditorService.run("inject_plan_in_place", input: app, newFirst: options.newTweaksFirst, injections: options.injections, order: options.injectionOrder, useLoader: options.useLoader)
         } else if !options.libraries.isEmpty {
             try IPAEditorService.run(options.useLoader ? "inject_loader" : "inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: options.libraries, newFirst: options.newTweaksFirst)
         }

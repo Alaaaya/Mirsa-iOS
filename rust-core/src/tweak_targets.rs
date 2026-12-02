@@ -136,6 +136,26 @@ pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bo
   let _=fs::remove_dir_all(&backup);Ok(())
  })();if result.is_err(){let _=fs::remove_dir_all(&temp);}result
 }
+/// In-place injection (Patch #76, audit S-6): no plan copy, no backup, no
+/// rename. The caller must own a DISPOSABLE app tree — a failed injection may
+/// leave it partially modified, and the caller throws it away (the signing
+/// flow's extracted stage is exactly that: a copy of the IPA, so the true
+/// original being protected is the IPA itself, which is never touched).
+/// This saves one full 4-6GB app copy per signing with tweaks. The library
+/// snapshot is kept (small files, and it keeps validation/edits off the
+/// caller's original tweak paths). Use inject_plan for anything else.
+pub(super) fn inject_plan_in_place(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
+ if items.is_empty()||items.len()>64||order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
+ use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
+ if fs::symlink_metadata(app).map_err(|e| io_err(app, "stat", e))?.file_type().is_symlink(){return Err("App root cannot be a symlink".into())}
+ let app=fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;let parent=app.parent().ok_or("Invalid app path")?;
+ let suffix=format!("{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed));
+ checked_ipa_tree(&app)?;
+ // Snapshot selected libraries so validation and edits never revisit caller paths.
+ let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(|e| io_err(&imports, "create dir", e))?;
+ let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&app,&snapshots,order,loader,first)})();
+ let _=fs::remove_dir_all(&imports);work
+}
 /// Bounded tree walk shared by package-code trees and app trees. `file_limit`
 /// / `total_limit` pick the budget: package code (dylib/deb sources, package
 /// roots) uses the tight FILE_LIMIT/TOTAL_LIMIT, while an extracted app tree

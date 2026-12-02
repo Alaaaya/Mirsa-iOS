@@ -1583,6 +1583,10 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "targets" => tweak_targets::list_targets(Path::new(&r.input),Path::new(&r.output)),
         "package_roots" => tweak_targets::package_roots(Path::new(&r.input),Path::new(&r.output)),
         "inject_plan" => tweak_targets::inject_plan(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first),
+        // Patch #76 (S-6): in-place injection for the signing flow's disposable
+        // extracted stage — no plan copy, no backup. The stage is thrown away
+        // on failure, and the IPA (the true original) is never touched.
+        "inject_plan_in_place" => tweak_targets::inject_plan_in_place(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first),
         "inject_loader" => load_control::inject_loader(Path::new(&r.input), &r.executable, &r.libraries, r.new_first),
         "inject" => inject(Path::new(&r.input), &r.executable, &r.libraries, r.new_first),
         _ => Err("Unknown editor operation".into()),
@@ -2300,6 +2304,33 @@ mod fat_injection_tests {
             assert_eq!(u32at(&read_macho(&patched).unwrap(),0).unwrap(),0xfeedfacf);
             fs::remove_dir_all(root).unwrap();
         }
+    }
+    #[test]
+    fn inject_plan_in_place_injects_without_plan_or_backup_copies() {
+        // Patch #76 (S-6): same injection as the transactional plan, but no
+        // .mirsa-plan-* copy and no .mirsa-backup-* rename — the app is
+        // injected in place, for the signing flow's disposable stage.
+        let original=include_bytes!("../tests/fixtures/fat/OracleBuilder.dylib");
+        let root=integration_tests::temporary();
+        let app=root.join("Fat.app");fs::create_dir(&app).unwrap();
+        let mut main=include_bytes!("../../loader/MirsaLoader.dylib").to_vec();
+        put32(&mut main,12,2);
+        let mut e=main.clone();put32(&mut e,8,2);
+        fs::write(app.join("Main"),fat_macho::tests::fat(&[e,main],true,true)).unwrap();
+        let info=plist::Value::Dictionary([(String::from("CFBundleExecutable"),plist::Value::String("Main".into()))].into_iter().collect());
+        info.to_file_xml(app.join("Info.plist")).unwrap();
+        let source=root.join("Oracle.dylib");fs::write(&source,original).unwrap();
+        let items:Vec<tweak_targets::Injection>=serde_json::from_value(serde_json::json!([{"id":"oracle","library":source,"target":"Main"}])).unwrap();
+        tweak_targets::inject_plan_in_place(&app,&items,&[],false,false).unwrap();
+        assert!(app.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate").is_file());
+        assert!(dependencies(&app.join("Frameworks/Oracle.dylib")).unwrap().iter().any(|s|s==hook_engine::DEPENDENCY));
+        assert_eq!(fs::read(&source).unwrap(),original);
+        // No plan copy and no backup sibling left behind.
+        for entry in fs::read_dir(&root).unwrap() {
+            let name=entry.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.starts_with(".mirsa-plan-") && !name.starts_with(".mirsa-backup-"), "leftover sibling: {name}");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
     fn dependencies_fixture(d:&[u8])->Vec<String> {
         macho(d.to_vec(),true).unwrap().commands.into_iter().filter(|c|c.kind!=0xd).filter_map(|c|c.name).collect()
