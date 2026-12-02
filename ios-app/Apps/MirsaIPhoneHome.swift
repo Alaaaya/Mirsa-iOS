@@ -32,6 +32,8 @@ enum MirsaIPhoneText {
     static var folder: String { tr("Folder", "مجلد", ckb: "بوخچە", kmr: "Peldank") }
     static var rename: String { tr("Rename", "تغيير الاسم", ckb: "ناو بگۆڕە", kmr: "Nav biguherîne") }
     static var empty: String { tr("Tap + to install your first app", "اكبس + لتثبّت أول تطبيق", ckb: "+ دابگرە بۆ دامەزراندنی یەکەم ئەپ", kmr: "Ji bo sepana yekem + bitikîne") }
+    /// Patch #67 — empty-dock hint, shown once above the dock.
+    static var dockHint: String { tr("Hold an app to pin it here", "اضغط مطوّل عالتطبيق لتثبّته هون", ckb: "ئەپێک بگرە بۆ جێگیرکردنی لێرە", kmr: "Sepanekê bigire da ku li vir pin bikî") }
 }
 
 /// The two built-in tiles that behave like apps on this screen.
@@ -72,8 +74,11 @@ struct MirsaIPhoneHome<Menu: View>: View {
     @State private var jiggle = false
     @State private var searching = false
     @State private var query = ""
-    @State private var showDots = false
-    @State private var dotsTask: Task<Void, Never>?
+    // Patch #67 — the empty-dock hint: one small bubble above the dock
+    // (never inside it, never over the tab bar), shown once while the
+    // dock is empty and gone a few seconds later.
+    @State private var showDockHint = false
+    @State private var dockHintTask: Task<Void, Never>?
     @State private var photo: PhotosPickerItem?
     @State private var pickingPhoto = false
     @State private var wallpaper: UIImage?
@@ -111,11 +116,14 @@ struct MirsaIPhoneHome<Menu: View>: View {
         let n = f?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return n.isEmpty ? MirsaIPhoneText.folder : n
     }
-    /// First launch: Settings in the dock, like the stock iPhone dock holds a system app. Folders never go in the dock.
+    /// Patch #67 — Settings is never in the dock: its blue gear showed cut
+    /// off in the middle of the tab bar. It lives in the grid as a tile
+    /// (see gridIDs, which includes the system tiles) and in the long-press
+    /// menu. Folders never go in the dock.
     private var dockIDs: [String] {
         let nested = Set(folders.flatMap(\.appIDs))
-        let ids = dockRaw.isEmpty ? [MirsaIPhoneSystem.settings] : Self.decode(dockRaw)
-        return Array(ids.filter { known.contains($0) && !nested.contains($0) }.prefix(4))
+        let ids = dockRaw.isEmpty ? [] : Self.decode(dockRaw)
+        return Array(ids.filter { $0 != MirsaIPhoneSystem.settings && known.contains($0) && !nested.contains($0) }.prefix(4))
     }
     /// Grid order: app ids and `folder:` tokens. A folder whose apps are all hidden is not shown.
     private var gridIDs: [String] {
@@ -328,8 +336,9 @@ struct MirsaIPhoneHome<Menu: View>: View {
             .overlay { if searching { searchOverlay.transition(.opacity) } }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in if let item { Task { await saveWallpaper(item) } } }
-            .onAppear(perform: loadWallpaper)
-            .onDisappear { dotsTask?.cancel(); dragOutTask?.cancel() }
+            .onAppear { loadWallpaper(); flashDockHint() }
+            .onChange(of: dockRaw) { _, _ in flashDockHint() }
+            .onDisappear { dragOutTask?.cancel(); dockHintTask?.cancel(); dockHintTask = nil }
             .modifier(deleteAlert)
             .foregroundStyle(.white)
             .environment(\.layoutDirection, .leftToRight)
@@ -343,7 +352,9 @@ struct MirsaIPhoneHome<Menu: View>: View {
     private func homeContent(size: CGSize) -> some View {
         let iconSide: CGFloat = min(64, (size.width - 2 * 26 - 3 * 24) / 4)
         let rowHeight = iconSide + 34
-        let gridHeight = max(rowHeight, size.height - 44 - 12 - 48 - 108)
+        // Patch #67 — the dock sits above the native tab bar (#60), so the
+        // grid loses the tab-bar clearance as well as the dock itself.
+        let gridHeight = max(rowHeight, size.height - 44 - 12 - 48 - (iconSide + 32 + MirsaSpacing.tabBarClearance))
         let rows = max(1, Int(gridHeight / (rowHeight + 12)))
         let capacity = rows * 4
         let ids = gridIDs
@@ -354,7 +365,19 @@ struct MirsaIPhoneHome<Menu: View>: View {
                 topBar.frame(height: 44)
                 homePages(ids: ids, pages: pages, capacity: capacity, side: iconSide, cell: cell)
                 pageIndicator(pages: pages).frame(height: 48)
-                dock(side: iconSide).padding(.horizontal, 10).padding(.bottom, 6)
+                // Patch #67 — the empty-dock hint lives here, above the dock:
+                // one bubble, shown once, gone after a few seconds.
+                if showDockHint {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hand.tap").font(.caption)
+                        Text(MirsaIPhoneText.dockHint).font(.caption2)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+                // Patch #67 — above the native tab bar (#60), not behind it.
+                dock(side: iconSide).padding(.horizontal, 10).padding(.bottom, MirsaSpacing.tabBarClearance)
             }
             if openFolderID != nil { folderOverlay(side: iconSide).transition(.opacity.combined(with: .scale(scale: 0.92))) }
         }
@@ -367,7 +390,6 @@ struct MirsaIPhoneHome<Menu: View>: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .onChange(of: page) { _, _ in flashDots() }
         .onChange(of: pages) { _, n in page = min(page, n - 1) }
     }
 
@@ -443,18 +465,32 @@ struct MirsaIPhoneHome<Menu: View>: View {
     }
 
     /// iOS shows the «Search» pill, and page dots while you swipe between pages.
+    /// Patch #67 — the dots stay visible above the dock whenever there is
+    /// more than one page (not only while swiping); the search button sits
+    /// next to them so search stays one tap away.
     @ViewBuilder private func pageIndicator(pages: Int) -> some View {
-        if pages > 1 && (showDots || editing) {
-            HStack(spacing: 9) {
-                ForEach(0..<pages, id: \.self) { i in
-                    Circle().fill(.white.opacity(i == page ? 1 : 0.4)).frame(width: 7, height: 7)
-                        .onTapGesture { withAnimation { page = i } }
+        if pages > 1 {
+            HStack(spacing: 12) {
+                HStack(spacing: 9) {
+                    ForEach(0..<pages, id: \.self) { i in
+                        Circle().fill(.white.opacity(i == page ? 1 : 0.4)).frame(width: 7, height: 7)
+                            .onTapGesture { withAnimation { page = i } }
+                    }
                 }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(MirsaTr.f("page", page + 1))
+                Button { query = ""; withAnimation(.easeOut(duration: 0.2)) { searching = true }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { searchFocused = true } } label: {
+                    Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold))
+                        .frame(width: 32, height: 32)
+                        .background(.ultraThinMaterial.opacity(0.8), in: Circle())
+                        .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .disabled(editing)
+                .accessibilityIdentifier("iphone-home-search")
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(MirsaTr.f("page", page + 1))
         } else {
             Button { query = ""; withAnimation(.easeOut(duration: 0.2)) { searching = true }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { searchFocused = true } } label: {
                 HStack(spacing: 5) {
@@ -470,12 +506,15 @@ struct MirsaIPhoneHome<Menu: View>: View {
             .accessibilityIdentifier("iphone-home-search")
         }
     }
-    private func flashDots() {
-        dotsTask?.cancel()
-        withAnimation(.easeOut(duration: 0.15)) { showDots = true }
-        dotsTask = Task {
-            try? await Task.sleep(nanoseconds: 1_400_000_000)
-            if !Task.isCancelled { await MainActor.run { withAnimation(.easeOut(duration: 0.3)) { showDots = false } } }
+    /// Patch #67 — show the empty-dock hint once above the dock, then hide
+    /// it after a few seconds. It only ever appears while the dock is empty.
+    private func flashDockHint() {
+        dockHintTask?.cancel()
+        guard dockIDs.isEmpty else { showDockHint = false; return }
+        withAnimation(.easeOut(duration: 0.25)) { showDockHint = true }
+        dockHintTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !Task.isCancelled { await MainActor.run { withAnimation(.easeOut(duration: 0.3)) { showDockHint = false } } }
         }
     }
 
@@ -516,18 +555,24 @@ struct MirsaIPhoneHome<Menu: View>: View {
     }
 
     private func iconView(_ id: String, side: CGFloat) -> some View {
+        // Patch #67 — the red update badge is NOT drawn here: it was inside
+        // this clipped icon, so its top was cut off. It is an overlay on the
+        // tile instead (see updateBadge, applied by tileFace and search).
         iconImage(id, side: side)
             .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous))
             .overlay { if app(id) != nil { MirsaHomeOperationBadge(appID: id, cornerRadius: side * 0.225) } }
-            .overlay(alignment: .topTrailing) {
-                if !editing, updateIDs.contains(id) {
-                    Text("1").font(.system(size: 15, weight: .regular)).monospacedDigit()
-                        .padding(.horizontal, 7).frame(minWidth: 24, minHeight: 24)
-                        .background(Color(red: 1, green: 0.23, blue: 0.19), in: Capsule())
-                        .offset(x: 8, y: -8)
-                }
-            }
+    }
+
+    /// Patch #67 — the red update badge, drawn as an overlay OVER the icon
+    /// (not inside its clip), so the top is never cut off.
+    @ViewBuilder private func updateBadge(_ id: String) -> some View {
+        if !editing, updateIDs.contains(id) {
+            Text("1").font(.system(size: 15, weight: .regular)).monospacedDigit()
+                .padding(.horizontal, 7).frame(minWidth: 24, minHeight: 24)
+                .background(Color(red: 1, green: 0.23, blue: 0.19), in: Capsule())
+                .offset(x: 8, y: -8)
+        }
     }
 
     /// iOS «−» badge, top-left, in edit mode only; real apps only (not Settings / Downloads, not folders).
@@ -586,6 +631,9 @@ struct MirsaIPhoneHome<Menu: View>: View {
             icon(id, side: side)
                 .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                 .overlay(alignment: .topLeading) { deleteBadge(id) }
+                // Patch #67 — the red update badge as an overlay over the
+                // icon (not inside its clip), so its top is never cut off.
+                .overlay(alignment: .topTrailing) { updateBadge(id) }
             if showLabel {
                 Text(label(id)).font(.system(size: 12, weight: .regular)).lineLimit(1).truncationMode(.tail)
                     .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
@@ -599,6 +647,8 @@ struct MirsaIPhoneHome<Menu: View>: View {
     }
 
     @ViewBuilder private func appMenuItems(_ id: String) -> some View {
+        // Patch #67 — Settings lives here (and as a grid tile), not in the dock.
+        Button(action: onSettings) { Label(MirsaIPhoneText.settings, systemImage: "gearshape") }
         Button(action: startEditing) { Label(MirsaIPhoneText.editHome, systemImage: "apps.iphone") }
         if isFolder(id) {
             Button { startEditing(); openFolder(id) } label: { Label(MirsaIPhoneText.rename, systemImage: "pencil") }
@@ -801,17 +851,29 @@ struct MirsaIPhoneHome<Menu: View>: View {
                             Button { searchFocused = false; searching = false; open(id) } label: {
                                 VStack(spacing: 5) {
                                     iconView(id, side: 58)
+                                        // Patch #67 — the red update badge as
+                                        // an overlay over the icon, not inside
+                                        // its clip, so its top is never cut off.
+                                        .overlay(alignment: .topTrailing) { updateBadge(id) }
                                     Text(label(id)).font(.system(size: 12)).lineLimit(1).frame(width: 76)
                                 }
                             }.buttonStyle(.plain)
                         }
-                    }.padding(.horizontal, 22)
+                    }
+                    // Patch #67 — room for the red badge on the first row.
+                    .padding(.top, 12)
+                    .padding(.horizontal, 22)
                 }
             }
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // Patch #67 — fully opaque: the material alone let the grid behind
+        // show through as a faded duplicate of the icons (and the old
+        // «Search» pill under it). The solid colour sits behind the
+        // material, so nothing from the home screen leaks through.
         .background(.ultraThinMaterial.opacity(0.97))
+        .background(Color(red: 0.05, green: 0.06, blue: 0.10))
         .environment(\.colorScheme, .dark)
     }
 }

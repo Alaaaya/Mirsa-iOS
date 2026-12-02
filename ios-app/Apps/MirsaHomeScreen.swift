@@ -19,6 +19,11 @@ struct MirsaHomeScreen<Menu: View>: View {
     @State private var editing = false
     @State private var jiggle = false
     @State private var edgeTimer: Task<Void, Never>?
+    // Patch #67 — the empty-dock hint: one small bubble above the dock
+    // (never inside it, never over the tab bar), shown once while the
+    // dock is empty and gone a few seconds later.
+    @State private var showDockHint = false
+    @State private var dockHintTask: Task<Void, Never>?
 
     private func savePinned(_ ids: [String]) {
         if let d = try? JSONEncoder().encode(ids), let v = String(data: d, encoding: .utf8) {
@@ -41,6 +46,17 @@ struct MirsaHomeScreen<Menu: View>: View {
         edgeTimer = Task {
             try? await Task.sleep(nanoseconds: 600_000_000)
             if !Task.isCancelled { await MainActor.run { withAnimation { page = max(0, min(count - 1, page + delta)) } } }
+        }
+    }
+    /// Patch #67 — show the empty-dock hint once above the dock, then hide
+    /// it after a few seconds. It only ever appears while the dock is empty.
+    private func flashDockHint() {
+        dockHintTask?.cancel()
+        guard dockApps.isEmpty else { showDockHint = false; return }
+        withAnimation(.easeOut(duration: 0.25)) { showDockHint = true }
+        dockHintTask = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            if !Task.isCancelled { await MainActor.run { withAnimation(.easeOut(duration: 0.3)) { showDockHint = false } } }
         }
     }
 
@@ -69,8 +85,14 @@ struct MirsaHomeScreen<Menu: View>: View {
 
     var body: some View {
         GeometryReader { geo in
-            let rows = max(1, Int(max(100, geo.size.height - 180) / 118))
-            let capacity = rows * 3
+            // Patch #67 — the dock sits above the native tab bar (#60):
+            // its bottom edge is tabBarClearance above the screen bottom,
+            // so the dock, the page dots and the hint never hide behind it.
+            // The grid capacity shrinks by the same amount.
+            // Patch #67 — 4 columns, like the iOS Home Screen, so the icons
+            // fill the grid instead of leaving the page empty.
+            let rows = max(1, Int(max(100, geo.size.height - (168 + MirsaSpacing.tabBarClearance)) / 118))
+            let capacity = rows * 4
             let items = gridItems
             let count = max(1, (items.count + capacity - 1) / capacity)
             VStack(spacing: 12) {
@@ -98,7 +120,7 @@ struct MirsaHomeScreen<Menu: View>: View {
                         VStack {
                             MirsaHomeItemsGrid(store: layoutStore,
                                                items: Array(items.dropFirst(index * capacity).prefix(capacity)),
-                                               editing: editing, jiggle: jiggle,
+                                               editing: editing, jiggle: jiggle, columns: 4,
                                                onOpenFolder: { id in withAnimation(.easeOut(duration: 0.2)) { openFolder = id } },
                                                onPlaced: { unpinIfPinned($0) },
                                                tile: { id in if let app = appByID(id) { tile(app, compact: false) } },
@@ -142,14 +164,21 @@ struct MirsaHomeScreen<Menu: View>: View {
                         .accessibilityAddTraits(index == page ? .isSelected : [])
                     }
                 }
+                // Patch #67 — the empty-dock hint lives here, above the dock:
+                // one bubble, shown once, gone after a few seconds.
+                if showDockHint {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hand.tap").font(.caption)
+                        Text(tr("Hold an app to pin it here", "اضغط مطوّل عالتطبيق لتثبّته هون")).font(.caption2)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
                 HStack(spacing: 12) {
                     ForEach(dockApps) { app in tile(app, compact: true) }
                     if dockApps.isEmpty {
-                        VStack(spacing: 4) {
-                            Image(systemName: "hand.tap").font(.title3)
-                            Text(tr("Hold an app to pin it here", "اضغط مطوّل عالتطبيق لتثبّته هون"))
-                                .font(.caption2).multilineTextAlignment(.center)
-                        }.frame(maxWidth: .infinity)
+                        Spacer()
                     }
                     Button(action: onDownloads) {
                         Image(systemName: "arrow.down.circle").font(.title2).frame(width: 44, height: 58)
@@ -159,7 +188,8 @@ struct MirsaHomeScreen<Menu: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 88)
                 .appsGlass(cornerRadius: 30)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                // Patch #67 — above the native tab bar (#60), not behind it.
+                .padding(.bottom, MirsaSpacing.tabBarClearance)
                 .dropDestination(for: String.self) { items, _ in
                     guard editing, let id = items.first.flatMap(MirsaHomeLayout.parseApp) else { return false }
                     pinByDrop(id); return true
@@ -182,11 +212,11 @@ struct MirsaHomeScreen<Menu: View>: View {
                     .ignoresSafeArea()
             }
         }
-        .onAppear(perform: reconcileLayout)
+        .onAppear { reconcileLayout(); flashDockHint() }
         .onChange(of: apps.map(\.id)) { _, _ in reconcileLayout() }
         .onChange(of: allAppIDs) { _, _ in reconcileLayout() }
-        .onChange(of: dockIDs) { _, _ in reconcileLayout() }
-        .onDisappear { edgeTimer?.cancel(); edgeTimer = nil }
+        .onChange(of: dockIDs) { _, _ in reconcileLayout(); flashDockHint() }
+        .onDisappear { edgeTimer?.cancel(); edgeTimer = nil; dockHintTask?.cancel(); dockHintTask = nil }
         .foregroundStyle(.white)
         .environment(\.layoutDirection, .leftToRight)
     }
@@ -271,11 +301,14 @@ private struct DockDrag: ViewModifier {
 // MARK: - Shared grid + folders (used by main and personal homes)
 
 /// Grid page content. `tile` renders a full app cell, `icon` only its icon (for folder previews).
+/// Patch #67 — `columns` is 4 on the main home (like the iOS Home Screen,
+/// so the icons fill the grid) and 3 on the projects grid (unchanged).
 struct MirsaHomeItemsGrid<Tile: View, Icon: View>: View {
     @ObservedObject var store: MirsaHomeLayoutStore
     let items: [MirsaHomeItem]
     let editing: Bool
     let jiggle: Bool
+    let columns: Int = 3
     let onOpenFolder: (String) -> Void
     /// Called after an app was dropped into the grid (main home unpins docked apps here).
     var onPlaced: (String) -> Void = { _ in }
@@ -283,7 +316,7 @@ struct MirsaHomeItemsGrid<Tile: View, Icon: View>: View {
     @ViewBuilder let icon: (String) -> Icon
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(items) { item in
                 MirsaHomeCell(editing: editing, itemID: item.id,
                               onReorder: { dragged in reorder(dragged, before: item.id) },
