@@ -186,6 +186,7 @@ fn ptr_hostname(bytes: &[u8], reverse: &str) -> Option<String> {
 pub struct Advertisement {
     stop: Arc<AtomicBool>,
     worker: Option<std::thread::JoinHandle<()>>,
+    refresh: Arc<AtomicBool>,
 }
 impl Drop for Advertisement {
     fn drop(&mut self) {
@@ -196,6 +197,9 @@ impl Drop for Advertisement {
     }
 }
 impl Advertisement {
+    pub fn refresh(&self) {
+        self.refresh.store(true, Ordering::Relaxed);
+    }
     pub fn start(id: &str, host: &str, port: u16, txt: &[(String, String)]) -> Result<Self> {
         // Pairing advertisement must work on cellular too. Multicast is optional.
         // Loopback IPv4 and IPv6 are independent local delivery paths. Never wait
@@ -230,7 +234,10 @@ impl Advertisement {
         let mut last_error = String::new();
         let mut last_ip = None;
         let mut real_hostname: Option<String> = None;
+        let refresh = Arc::new(AtomicBool::new(false));
+        let thread_refresh = Arc::clone(&refresh);
         let mut send_all = move |ttl: u32| {
+            let force_refresh = thread_refresh.swap(false, Ordering::Relaxed);
             // UDP connect only selects a route; it transmits no public traffic.
             let mut ip = Ipv4Addr::LOCALHOST;
             for destination in [("224.0.0.251", 5353), ("1.1.1.1", 53)] {
@@ -245,7 +252,7 @@ impl Advertisement {
                     }
                 }
             }
-            if ttl != 0 && last_ip != Some(ip) {
+            if ttl != 0 && (last_ip != Some(ip) || force_refresh) {
                 println!("Pairing address IPv4 {ip} (route refreshed; Wi-Fi not required)");
                 real_hostname = reverse_hostname(ip);
                 println!("Bonjour SRV target {:?}", real_hostname);
@@ -313,7 +320,6 @@ impl Advertisement {
                 last_error = current;
             }
         };
-        crate::discovery::check_tunnel();
         send_all(600);
         println!(
             "إعلان مرسى عبر loopback يعمل تجريبياً. لا تنتظر Wi-Fi. ظهور Pair with Mirsa يحتاج فحص الآيفون."
@@ -322,7 +328,6 @@ impl Advertisement {
         let thread_stop = Arc::clone(&stop);
         let worker = std::thread::spawn(move || {
             let mut next = Instant::now() + Duration::from_millis(250);
-            let mut next_tunnel = Instant::now() + Duration::from_secs(2);
             let mut buffer = [0u8; 4096];
             while !thread_stop.load(Ordering::Relaxed) {
                 let mut queried = false;
@@ -343,10 +348,6 @@ impl Advertisement {
                     }
                 }
                 if Instant::now() >= next {
-                    if Instant::now() >= next_tunnel {
-                        crate::discovery::check_tunnel();
-                        next_tunnel = Instant::now() + Duration::from_secs(2);
-                    }
                     send_all(600);
                     next = Instant::now() + Duration::from_millis(250);
                 } else if queried {
@@ -359,6 +360,7 @@ impl Advertisement {
         Ok(Self {
             stop,
             worker: Some(worker),
+            refresh,
         })
     }
 }

@@ -7,6 +7,7 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { if crate::DEBUG.load(std::sync::atomic::Ordering::Relaxed) { std::eprintln!($($arg)*); } };
 }
 mod screen;
+mod terminal;
 use idevice::remote_pairing::{
     PAIRABLE_HOST_SERVICE_TYPE, PairableHost, PairableHostInfo, PeerDevice, RpPairingFile,
     RpPairingSocket,
@@ -107,7 +108,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.7 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.8 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -121,6 +122,7 @@ async fn run() -> Result<()> {
     if dir.join("pairing.plist").exists() {
         return Err("يوجد ملف اقتران محفوظ. الاختبار لن يستبدله.".into());
     }
+    let _terminal = terminal::Terminal::enter()?;
     discovery::browse();
     let listener = discovery::listener()?;
     let port = listener.local_addr()?.port();
@@ -153,15 +155,65 @@ async fn run() -> Result<()> {
             while matches!(location.read(&mut discard), Ok(n) if n > 0) {}
         });
     }
-    let _advertisement = Advertisement::start(&record.identifier, &hostname, port, &txt)?;
+    let advertisement = Advertisement::start(&record.identifier, &hostname, port, &txt)?;
     let caption = if copied {
         "منسوخ، الصقه بالإعدادات"
     } else {
         "احفظ الكود، واكتبه بالإعدادات"
     };
+    let caption = &format!("{caption}\nاكبس Enter لإعادة الإرسال، q للخروج");
     screen::show(&pin, caption);
     ios_ux::try_open_settings();
+    let (enter_tx, mut enter_rx) = tokio::sync::mpsc::channel::<bool>(8);
+    let (quit_tx, mut quit_rx) = tokio::sync::mpsc::channel::<()>(1);
+    std::thread::spawn(move || {
+        let mut input = std::io::stdin().lock();
+        let mut byte = [0u8; 1];
+        while matches!(input.read(&mut byte), Ok(1)) {
+            match byte[0] {
+                3 | b'q' | b'Q' => {
+                    let _ = quit_tx.try_send(());
+                    break;
+                }
+                b'\r' | b'\n' => {
+                    let _ = enter_tx.try_send(true);
+                }
+                _ => {}
+            }
+        }
+    });
+    let monitor = async {
+        let mut status = discovery::TunnelStatus::default();
+        loop {
+            // A dedicated blocking job keeps the pairing listener responsive.
+            let reachable = tokio::task::spawn_blocking(discovery::check_tunnel)
+                .await
+                .unwrap_or(false);
+            match status.observe(reachable) {
+                Some(false) => screen::show(
+                    &pin,
+                    "تعذّر الوصول للاتصال\nافتح LocalDevVPN وفعّل الاتصال\nاكبس Enter لإعادة الإرسال، q للخروج",
+                ),
+                Some(true) => {
+                    advertisement.refresh();
+                    discovery::browse();
+                    screen::show(&pin, caption);
+                }
+                None => {}
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {},
+                Some(_) = enter_rx.recv() => {
+                    advertisement.refresh();
+                    discovery::browse();
+                    screen::show(&pin, caption);
+                }
+            }
+        }
+    };
     let result: Result<()> = tokio::select! {
+        _ = monitor => unreachable!(),
+        Some(()) = quit_rx.recv() => Err("تم إيقاف الاختبار.".into()),
         r = async {
             let (stream, _) = listener.accept().await
                 .map_err(|e|std::io::Error::new(e.kind(),format!("accept(TCP pairing, port {port}) failed ({e})")))?;

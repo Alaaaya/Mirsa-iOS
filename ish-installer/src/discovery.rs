@@ -25,11 +25,17 @@ pub fn browse_packet() -> Vec<u8> {
     packet
 }
 
-pub fn check_tunnel() {
+pub fn check_tunnel() -> bool {
     let target: SocketAddr = "10.7.0.1:62078".parse().expect("literal address");
     match TcpStream::connect_timeout(&target, Duration::from_millis(100)) {
-        Ok(_) => eprintln!("LocalDevVPN lockdownd socket answers"),
-        Err(error) => eprintln!("LocalDevVPN socket: {error}"),
+        Ok(_) => {
+            eprintln!("LocalDevVPN lockdownd socket answers");
+            true
+        }
+        Err(error) => {
+            eprintln!("LocalDevVPN socket: {error}");
+            false
+        }
     }
 }
 
@@ -74,5 +80,52 @@ mod tests {
             peer.local_addr().unwrap().port(),
             accepted.peer_addr().unwrap().port()
         );
+    }
+}
+
+// Three consecutive failed probes are advisory, not proof that VPN is off.
+#[derive(Default)]
+pub struct TunnelStatus {
+    failures: u8,
+    warned: bool,
+}
+impl TunnelStatus {
+    pub fn observe(&mut self, reachable: bool) -> Option<bool> {
+        if reachable {
+            self.failures = 0;
+            if self.warned {
+                self.warned = false;
+                return Some(true);
+            }
+        } else {
+            self.failures = self.failures.saturating_add(1);
+            if self.failures >= 3 && !self.warned {
+                self.warned = true;
+                return Some(false);
+            }
+        }
+        None
+    }
+}
+#[cfg(test)]
+mod tunnel_tests {
+    use super::TunnelStatus;
+    #[test]
+    fn debounce_recover_and_rearm() {
+        let mut state = TunnelStatus::default();
+        assert_eq!(state.observe(false), None);
+        assert_eq!(state.observe(false), None);
+        assert_eq!(state.observe(true), None);
+        for _ in 0..2 {
+            assert_eq!(state.observe(false), None);
+        }
+        assert_eq!(state.observe(false), Some(false));
+        assert_eq!(state.observe(false), None);
+        assert_eq!(state.observe(true), Some(true));
+        assert_eq!(state.observe(true), None);
+        for _ in 0..2 {
+            assert_eq!(state.observe(false), None);
+        }
+        assert_eq!(state.observe(false), Some(false));
     }
 }

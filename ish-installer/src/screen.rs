@@ -28,7 +28,7 @@ fn frame(pin: &str, caption: &str, cols: usize, rows: usize) -> String {
         vec![pin.to_owned()]
     };
     lines.push(String::new());
-    lines.push(caption.to_owned());
+    lines.extend(caption.lines().map(str::to_owned));
     let top = rows.saturating_sub(lines.len()) / 2;
     let mut out = String::from("\x1b[2J\x1b[H");
     // Absolute cursor placement avoids wrapping or scrolling the centered panel.
