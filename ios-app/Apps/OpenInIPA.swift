@@ -6,7 +6,9 @@ enum OpenInIPA {
     static let maximumBytes = 4 * 1024 * 1024 * 1024
 
     static func snapshot(_ source: URL) throws -> URL {
-        guard source.isFileURL, source.pathExtension.lowercased() == "ipa" else {
+        // Patch #69 — .tipa is an IPA under another name; the snapshot keeps
+        // the source extension so the downstream flow sees the real name.
+        guard source.isFileURL, ["ipa", "tipa"].contains(source.pathExtension.lowercased()) else {
             throw CocoaError(.fileReadUnsupportedScheme)
         }
         let scoped = source.startAccessingSecurityScopedResource()
@@ -18,7 +20,8 @@ enum OpenInIPA {
         let directory = fm.temporaryDirectory.appendingPathComponent("mirsa-open-in-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false,
                                attributes: [.protectionKey: FileProtectionType.complete])
-        let target = directory.appendingPathComponent("Import.ipa")
+        // Patch #69 — keep the source extension (.ipa or .tipa) on the snapshot.
+        let target = directory.appendingPathComponent("Import." + source.pathExtension.lowercased())
         do {
             var coordinationError: NSError?
             var readError: Error?

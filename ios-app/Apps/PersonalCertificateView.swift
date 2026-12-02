@@ -906,6 +906,18 @@ enum PersonalCertificateSigner {
     }
 }
 
+/// Patch #69 — a certificate file (P12 / mobileprovision) shared to Mirsa.
+/// ContentView's onOpenURL snapshots the file here; PersonalCertificateView
+/// consumes it when the import form appears. The notification opens the
+/// certificate sheet (PersonalAppsHub) and the add form (manager view).
+enum MirsaIncomingCertificate {
+    @MainActor static var pending: URL?
+}
+
+extension Notification.Name {
+    static let mirsaIncomingCertificate = Notification.Name("mirsaIncomingCertificate")
+}
+
 struct PersonalCertificateView: View {
     var onSaved: (() -> Void)? = nil
     @State private var p12: Data?
@@ -998,6 +1010,13 @@ struct PersonalCertificateView: View {
         }
         .task {
             reloadSaved()
+            // Patch #69 — a P12 / mobileprovision shared to Mirsa lands here
+            // pre-filled, so the user only adds the missing half + password.
+            if let url = MirsaIncomingCertificate.pending {
+                MirsaIncomingCertificate.pending = nil
+                let kind: ImportKind = url.pathExtension.lowercased() == "mobileprovision" ? .profile : .p12
+                receive(url, kind: kind)
+            }
             withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
         }
         .onDisappear { password = ""; p12 = nil; profile = nil; p12Name = ""; profileName = "" }

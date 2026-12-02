@@ -183,6 +183,31 @@
 				<string>com.alaa.mirsa.import-deb</string>
 			</array>
 		</dict>
+		<!-- Patch #69 — provisioning profiles and P12 certificates. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Provisioning Profile</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.apple.mobileprovision</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>PKCS#12 Certificate</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.alaa.mirsa.import-p12</string>
+			</array>
+		</dict>
 		<dict>
 			<key>CFBundleTypeName</key>
 			<string>ZIP archive</string>
@@ -213,6 +238,8 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>ipa</string>
+					<!-- Patch #69 — .tipa is an IPA under another name. -->
+					<string>tipa</string>
 				</array>
 			</dict>
 		</dict>
@@ -284,6 +311,42 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>deb</string>
+				</array>
+			</dict>
+		</dict>
+		<!-- Patch #69 — provisioning profiles and P12 certificates, so Mirsa
+		     appears in the share sheet for them. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.apple.mobileprovision</string>
+			<key>UTTypeDescription</key>
+			<string>Provisioning Profile</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>mobileprovision</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.alaa.mirsa.import-p12</string>
+			<key>UTTypeDescription</key>
+			<string>PKCS#12 Certificate</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>p12</string>
 				</array>
 			</dict>
 		</dict>

@@ -798,6 +798,9 @@ struct PersonalAppsHub: View {
         .environment(\.layoutDirection, .leftToRight)
         .task { reloadDrafts(); loadSignedPreview() }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { _ in reloadDrafts(); loadSignedPreview() }
+        // Patch #69 — a P12 / mobileprovision shared to Mirsa opens the
+        // certificate manager; the file lands pre-filled in the add form.
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaIncomingCertificate)) { _ in showCertificates = true }
         .onChange(of: showSignedApps) { open in if !open { loadSignedPreview() } }
         .onChange(of: library.apps) { _ in
             reloadDrafts()

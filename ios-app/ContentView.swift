@@ -600,6 +600,26 @@ struct ContentView: View {
         presentedURL = next.url
         incoming = next
     }
+    /// Patch #69 — copy a shared P12 / mobileprovision into a private temp
+    /// file before the provider relinquishes access. The import form reads
+    /// at most 1 MiB (P12) / 256 KiB (profile), so a small file is enough.
+    /// Static so a detached task can call it off the main actor.
+    private static func snapshotCertificate(_ source: URL) throws -> URL {
+        guard source.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true, let size = values.fileSize, size > 0, size <= 1024 * 1024 else {
+            throw CocoaError(.fileReadTooLarge)
+        }
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mirsa-open-in-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
+                                                attributes: [.protectionKey: FileProtectionType.complete])
+        let target = dir.appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: target)
+        return target
+    }
     /// Transfer ownership before dismissal. The snapshot survives nested sheets,
     /// and work starts only once the confirmation sheet has actually dismissed.
     private func consumeIncoming(_ source: URL, operation: @escaping @MainActor () async throws -> Void) {
@@ -930,8 +950,29 @@ struct ContentView: View {
             if OpenInTweak.accepts(url) { OpenInProjectCoordinator.shared.receive([url]); return }
             // New mirsa-container links and legacy mirsa links share the launch route.
             if HomeShortcut.handle(url) { vm.selectedTab = .apps; return }
+            // Patch #69 — a P12 / mobileprovision shared to Mirsa goes to the
+            // certificate manager: snapshot it, hand it to the import form
+            // (pre-filled), and open the Certificate tab.
+            if url.isFileURL, ["mobileprovision", "p12"].contains(url.pathExtension.lowercased()) {
+                vm.selectedTab = .personalHub
+                let scope = url.startAccessingSecurityScopedResource()
+                Task {
+                    defer { if scope { url.stopAccessingSecurityScopedResource() } }
+                    do {
+                        let snapshot = try await Task.detached(priority: .userInitiated) {
+                            try ContentView.snapshotCertificate(url)
+                        }.value
+                        MirsaIncomingCertificate.pending = snapshot
+                        NotificationCenter.default.post(name: .mirsaIncomingCertificate, object: nil)
+                    } catch {
+                        vm.errorMessage = error.localizedDescription
+                    }
+                }
+                return
+            }
             // Document handoff uses a private snapshot before the provider relinquishes access.
-            guard url.isFileURL, url.pathExtension.lowercased() == "ipa" else { return }
+            // Patch #69 — .tipa is an IPA under another name.
+            guard url.isFileURL, ["ipa", "tipa"].contains(url.pathExtension.lowercased()) else { return }
             vm.selectedTab = .apps
             guard incomingSources.insert(url.standardizedFileURL).inserted else { return }
             let scope = url.startAccessingSecurityScopedResource()

@@ -73,6 +73,9 @@ struct PersonalCertificateManagerView: View {
             Text(item.name + "\n" + personalText("Its P12 and profile are removed from this device. Apps already signed are not affected.", "الـP12 والبروفايل بينحذفوا من الجهاز. التطبيقات الموقّعة قبل ما بتتأثر."))
         }
         .task { reload() }
+        // Patch #69 — a P12 / mobileprovision shared to Mirsa opens the add
+        // form, where PersonalCertificateView pre-fills it.
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaIncomingCertificate)) { _ in adding = true }
     }
     private func reload() {
         Task {
