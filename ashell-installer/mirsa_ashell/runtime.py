@@ -7,13 +7,12 @@ from pathlib import Path
 from .errors import BoundaryError
 
 BLOCKERS = [
-    "Anisette v3 per-device provisioning/resync and consent UI are not implemented.",
-    "Trusted-device/SMS 2FA and Apple developer token derivation are not implemented.",
     "Free-team certificate, UDID, bundle ID and per-bundle profile provisioning are not implemented.",
     "No audited native-compatible Python IPA signer adapter is implemented. ipasign 1.0 needs cryptography>=50.0.1 and per-extension profile/entitlement verification.",
     "Current public Mirsa 2.9.6 includes com.alaa.mirsa.liveactivity, which needs its own valid provisioning profile and signing path.",
     "a-Shell bundled cryptography version and native compatibility require real-device verification.",
     "Device layer (RPPairing, RemoteXPC tunnel, AFC upload, installation_proxy) is implemented and unit-tested, but NOT yet verified on a real device.",
+    "Apple ID login (SRP + anisette v3 + 2FA) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID.",
 ]
 
 

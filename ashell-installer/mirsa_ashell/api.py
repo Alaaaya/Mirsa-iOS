@@ -62,13 +62,15 @@ def _save_persisted_session(token, port, created):
 
 CAPABILITIES = {"apps": [{"id": "mirsa", "name": "Mirsa", "available": True}],
     "channels": {"stable": True, "nightly": False},
-    "steps": {"pairing": True, "device": True, "apple": False, "download": True,
+    "steps": {"pairing": True, "device": True, "apple": True, "download": True,
               "sign": False, "install": True, "refresh": False},
     "pip": False, "automatic_handoff": False}
 # pairing/device/install modules are implemented and unit-tested (Part 1),
 # but the wizard POST endpoints are not wired yet and nothing is
-# device-verified. apple/sign/refresh/handoff stay unimplemented.
-UNIMPLEMENTED = {"pairing", "device", "apple", "sign", "install", "refresh", "handoff"}
+# device-verified. apple (Part 2: SRP + anisette v3 + 2FA) is implemented
+# and unit-tested, but NOT yet verified on a real device with a real
+# Apple ID. sign/refresh/handoff stay unimplemented.
+UNIMPLEMENTED = {"pairing", "device", "sign", "install", "refresh", "handoff"}
 MESSAGE = "Device layer ready (pairing, tunnel, AFC, install) — not device-tested. Apple account and signing are not implemented."
 MESSAGE_AR = "طبقة الجهاز جاهزة (اقتران، نفق، رفع، تثبيت) — بس مو مجرّبة على جهاز حقيقي بعد. تسجيل دخول آبل والتوقيع مو منفّذين بعد."
 
@@ -184,6 +186,12 @@ class Session:
         self.download_status = "idle"
         self.download_error = None
         self._download_thread = None
+        # Apple ID login (Part 2): the account and its current state live
+        # in RAM only, for this wizard session. The password is held only
+        # until the login completes (2FA re-login) or aborts, then dropped.
+        self.apple_account = None
+        self.apple_state = None
+        self.apple_password = None
         self.record("session_started")
 
     def save(self, port=None):
@@ -231,6 +239,137 @@ class Session:
             self.download_status = "failed"
             self.download_error = type(exc).__name__
             self.record("download_refused")
+
+
+def _apple_state_json(state):
+    """The login state for the wizard frontend. Never includes the
+    password, SPD, tokens or full phone numbers."""
+    out = {"kind": state.kind, "message": state.message}
+    if state.numbers:
+        out["numbers"] = [{"id": n.get("id"),
+                           "numberWithDialCode": n.get("numberWithDialCode"),
+                           "lastTwoDigits": n.get("lastTwoDigits")}
+                          for n in state.numbers]
+    if state.selected_number_id:
+        out["selected_number_id"] = state.selected_number_id
+    return out
+
+
+def _apple_action(session, body):
+    """Drive the Apple login state machine one POST at a time.
+
+    Actions: start {email, password, server, consent}, code {code},
+    devices, sms {id}, resend, abort, status. Returns a dict for the
+    response. Raises BoundaryError on a bad request or a rejected login.
+    The account (and password, in RAM only) is dropped on completion
+    or abort.
+    """
+    from .anisette import (consent_record, DirectoryKV,
+                          RemoteV3AnisetteProvider, NeedsProvisioning,
+                          IncorrectlyProvisioned)
+    from .grandslam import GrandSlam, AppleAccount
+    if not isinstance(body, dict):
+        raise BoundaryError("Apple action must be a JSON object")
+    action = body.get("action")
+    if action == "status":
+        if session.apple_state is None:
+            return {"ok": True, "apple": {"kind": "idle"}}
+        return {"ok": True, "apple": _apple_state_json(session.apple_state)}
+    if action == "abort":
+        if session.apple_account is not None:
+            session.apple_account.drop()
+        session.apple_account = None
+        session.apple_state = None
+        session.apple_password = None
+        return {"ok": True, "apple": {"kind": "idle"}}
+    if action == "start":
+        email = body.get("email", "")
+        password = body.get("password", "")
+        server = body.get("server", "")
+        consent = body.get("consent", "")
+        if not isinstance(email, str) or not email or len(email) > 256:
+            raise BoundaryError("Invalid Apple ID")
+        if not isinstance(password, str) or not password:
+            raise BoundaryError("Apple password required")
+        if not isinstance(server, str) or not server:
+            raise BoundaryError("Anisette server required")
+        consent_record(server, consent, language="ar" if consent == "موافق" else "en")
+        provider = RemoteV3AnisetteProvider(server, DirectoryKV(session.directory))
+        info = provider.get_client_info()
+        gs = GrandSlam(client_info=info["client_info"], user_agent=info["user_agent"])
+        for _ in range(3):
+            try:
+                provider.get_anisette_data()
+                break
+            except NeedsProvisioning:
+                provider.provision(gs)
+            except IncorrectlyProvisioned:
+                provider.provision(gs, force_reset=True)
+        else:
+            raise BoundaryError("Anisette provisioning did not complete")
+        account = AppleAccount(email, provider, grandslam=gs)
+        session.apple_account = account
+        session.apple_password = password
+        state = account.login_inner(password)
+        if state.kind == "needs_sms_2fa":
+            state.numbers = account.get_trusted_numbers()
+        if state.kind == "logged_in":
+            first, last = account.get_name()
+            session.apple_state = state
+            return {"ok": True, "apple": _apple_state_json(state),
+                    "name": {"first": first, "last": last}}
+        session.apple_state = state
+        return {"ok": True, "apple": _apple_state_json(state)}
+    # Continuation actions need a live account.
+    account = session.apple_account
+    state = session.apple_state
+    if account is None or state is None:
+        raise BoundaryError("No Apple login in progress")
+    password = session.apple_password or ""
+    if action == "devices":
+        if state.kind != "needs_device_2fa":
+            raise BoundaryError("Trusted-device 2FA is not the current step")
+        state = account.send_trusted_device_2fa()
+    elif action == "sms":
+        if state.kind != "needs_sms_2fa":
+            raise BoundaryError("SMS 2FA is not the current step")
+        number_id = body.get("id")
+        if type(number_id) is not int:
+            raise BoundaryError("Invalid SMS number id")
+        state = account.send_sms_2fa(number_id)
+    elif action == "code":
+        code = body.get("code", "")
+        if not isinstance(code, str):
+            raise BoundaryError("Invalid verification code")
+        if state.kind == "needs_device_2fa_verification":
+            state = account.verify_trusted_device_2fa(code)
+        elif state.kind == "needs_sms_2fa_verification":
+            state = account.verify_sms_2fa(code, state.selected_number_id)
+        else:
+            raise BoundaryError("No verification code is expected now")
+    elif action == "resend":
+        if state.kind == "needs_device_2fa_verification":
+            state = account.send_trusted_device_2fa()
+        elif state.kind == "needs_sms_2fa_verification":
+            state = account.send_sms_2fa(state.selected_number_id)
+        else:
+            raise BoundaryError("Nothing to resend now")
+    else:
+        raise BoundaryError("Unknown Apple action")
+    # After a code verifies, Apple wants a full re-login (same password).
+    if state.kind == "needs_login":
+        state = account.login_inner(password)
+        if state.kind == "needs_sms_2fa":
+            state.numbers = account.get_trusted_numbers()
+    session.apple_state = state
+    if state.kind == "logged_in":
+        first, last = account.get_name()
+        # Keep the account (and its app token, for Part 3) but drop the
+        # password now that the login completed.
+        session.apple_password = None
+        return {"ok": True, "apple": _apple_state_json(state),
+                "name": {"first": first, "last": last}}
+    return {"ok": True, "apple": _apple_state_json(state)}
 
 
 def make_server(session, port=0):
@@ -311,12 +450,20 @@ def make_server(session, port=0):
             # Origin, no query/fragment rejection (the navigator may add
             # one). Strict protection lives on /api/ only, like siboot.
             # The fragment (#token=...) never reaches the server.
-            path = self.path.split("?", 1)[0].split("#", 1)[0]
+            raw_path = self.path
+            query = raw_path.split("?", 1)[1] if "?" in raw_path else ""
+            path = raw_path.split("?", 1)[0].split("#", 1)[0]
             # The navigator may percent-encode '#' as %23, turning the
             # fragment into a path (/%23token=...). Treat it as the home
             # page; the token is read by the page script from the URL.
             if path.startswith("/%23") or path.startswith("/#"):
                 path = "/"
+            # A token in an /api/ query string is never accepted: the
+            # token travels in the Authorization header only, so a query
+            # token is a smuggling attempt (and would leak into logs).
+            if path.startswith("/api/") and "token=" in query:
+                self._refuse(400, "invalid_request", "token_in_query")
+                return
             routes = {"/api/state": session.state,
                       "/api/capabilities": lambda: {"ok": True, "capabilities": CAPABILITIES},
                       "/api/logs": lambda: {"ok": True, "events": list(session.events)},
@@ -371,6 +518,28 @@ def make_server(session, port=0):
                 session.record("stage_unavailable")
                 # Body not parsed/consumed, connection closes. Never ask for secrets.
                 self.error(501, "not_implemented", MESSAGE, MESSAGE_AR)
+                return
+            if action == "apple":
+                # Apple ID login (Part 2). Body is JSON (<=16 KiB); the
+                # password lives in RAM only, for this wizard session.
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                    self.error(400, "invalid_body_length")
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.error(415, "json_required")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 <= length <= 16384:
+                        self.error(413, "body_too_large")
+                        return
+                    body = json.loads(self.rfile.read(length))
+                    self.respond(200, _apple_action(session, body))
+                except BoundaryError:
+                    # Fixed diagnostic only; never reflect server text.
+                    self.error(400, "apple_rejected")
+                except Exception:
+                    self.error(502, "apple_failed", "Apple login failed", "فشل تسجيل دخول آبل")
                 return
             if action != "download":
                 self.error(404, "not_found")

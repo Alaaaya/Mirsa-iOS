@@ -205,9 +205,96 @@ def install_device_command(args):
     return 0
 
 
+def apple_login_command(args):
+    """Headless Apple ID login (device test path for Part 2).
+
+    Reads the password from the terminal (never from argv), discovers a
+    consented anisette server, provisions anisette if needed, runs the
+    SRP login + 2FA state machine (2FA code read from stdin), and
+    derives the xcode app token. Nothing is written to disk except the
+    anisette state plist (device attestation, no account data). The
+    password, SPD and tokens live in RAM only, for this run.
+    """
+    import getpass
+    from .anisette import (servers, consent_record, DISCLOSURE,
+                          RemoteV3AnisetteProvider, NeedsProvisioning,
+                          IncorrectlyProvisioned)
+    from .grandslam import GrandSlam, AppleAccount
+    from .security import StateStore
+    ar = args.lang == "ar"
+    email = args.email
+    if not email:
+        raise BoundaryError("An Apple ID email is required (--email)")
+    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
+    if not password:
+        raise BoundaryError("Apple password required")
+    store = StateStore(args.state_dir)
+    server_url = args.server
+    if not server_url:
+        print(DISCLOSURE[args.lang])
+        found = servers()
+        if not found:
+            raise BoundaryError("No anisette server discovered")
+        for i, s in enumerate(found):
+            print("%d. %s (%s)" % (i + 1, s.get("name", ""), s["url"]))
+        try:
+            choice = int(input("Server number: " if not ar else "رقم السيرفر: ").strip())
+            server_url = found[choice - 1]["url"]
+        except (ValueError, IndexError):
+            raise BoundaryError("Invalid server choice") from None
+    # Explicit consent, typed by the user (never assumed).
+    print(DISCLOSURE[args.lang])
+    answer = input("Type I AGREE / اكتب موافق: ").strip()
+    consent_record(server_url, answer, language=args.lang)
+    provider = RemoteV3AnisetteProvider(server_url, store)
+    info = provider.get_client_info()
+    gs = GrandSlam(client_info=info["client_info"], user_agent=info["user_agent"])
+    # Provision anisette if needed (up to 3 attempts, like isideload).
+    for attempt in range(3):
+        try:
+            provider.get_anisette_data()
+            break
+        except NeedsProvisioning:
+            provider.provision(gs)
+        except IncorrectlyProvisioned:
+            provider.provision(gs, force_reset=True)
+    else:
+        raise BoundaryError("Anisette provisioning did not complete")
+    account = AppleAccount(email, provider, grandslam=gs)
+    def callback(state):
+        print("Apple needs: %s" % state.kind)
+        if state.kind == "needs_device_2fa":
+            reply = input("Send the code to a trusted device? (devices/abort): ").strip().lower()
+            return "devices" if reply == "devices" else "abort"
+        if state.kind in ("needs_device_2fa_verification", "needs_sms_2fa_verification"):
+            code = input("6-digit code (or resend/abort): ").strip()
+            if code.lower() == "resend":
+                return "resend"
+            if code.lower() == "abort":
+                return "abort"
+            return "code:" + code
+        if state.kind == "needs_sms_2fa":
+            for n in state.numbers:
+                print("  %s: %s (last two %s)" % (n.get("id"), n.get("numberWithDialCode"), n.get("lastTwoDigits")))
+            choice = input("SMS number id (or abort): ").strip()
+            return "sms:" + choice if choice.isdigit() else "abort"
+        return "abort"
+    try:
+        state = account.login(password, two_factor_callback=callback)
+    finally:
+        password = None
+    first, last = account.get_name()
+    print("Logged in as %s %s." % (first, last) if not ar else "تم تسجيل الدخول باسم %s %s." % (first, last))
+    token = account.get_app_token()
+    print("App token derived (xcode.auth), duration %ds." % token.duration if not ar else
+          "تم اشتقاق توكن التطبيق (xcode.auth)، المدة %d ثانية." % token.duration)
+    account.drop()
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="mirsa", description="Original a-Shell preparation build, not a complete installer")
-    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device"), default="wizard")
+    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device", "apple-login"), default="wizard")
     parser.add_argument("--lang", choices=("ar", "en"), default="ar")
     parser.add_argument("--auto-open", action="store_true", help="Open the wizard page immediately, without waiting for Return")
     parser.add_argument("--state-dir", help=argparse.SUPPRESS)
@@ -216,6 +303,8 @@ def main(argv=None):
     parser.add_argument("--pairing-file", help="Path to the RpPairingFile plist (created when pairing fresh)")
     parser.add_argument("--ipa", help="Local .ipa to upload and install (install-device)")
     parser.add_argument("--label", default="Mirsa", help="Host label shown to the device")
+    parser.add_argument("--email", help="Apple ID email (apple-login)")
+    parser.add_argument("--server", help="Anisette server URL (apple-login; lists servers if omitted)")
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
@@ -238,6 +327,8 @@ def main(argv=None):
             from .anisette import servers, DISCLOSURE
             print(DISCLOSURE[args.lang])
             print(json.dumps(servers(), ensure_ascii=False, indent=2))
+        elif args.command == "apple-login":
+            return apple_login_command(args)
         else:
             wizard(args.lang, args.state_dir, auto_open=args.auto_open)
         return 0

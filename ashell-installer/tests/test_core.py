@@ -241,6 +241,240 @@ class AuthTests(unittest.TestCase):
             with self.subTest(enc=enc),self.assertRaises(BoundaryError):auth.decrypt_payload(b"x"*32,enc)
 
 
+class FakeAnisette:
+    """Fixed anisette headers + resync recording, no network."""
+    def __init__(self):
+        from mirsa_ashell.anisette import AnisetteData, AnisetteState
+        self.state = AnisetteState()
+        self.resync_calls = []
+        self._data = AnisetteData({"X-Mme-Device-Id": "TEST-DEVICE-ID",
+            "X-Apple-I-MD": "TEST-MD", "X-Apple-I-MD-M": "TEST-MD-M"},
+            rinfo="TEST-RINFO")
+    def get_anisette_data(self):
+        return self._data
+    def get_client_info(self):
+        return {"client_info": "TEST-CLIENT-INFO", "user_agent": "TEST-AGENT"}
+    def resync(self, sim):
+        self.resync_calls.append(sim)
+        return self._data
+
+
+class FakeGrandSlam(__import__("mirsa_ashell.grandslam", fromlist=["GrandSlam"]).GrandSlam):
+    """Synthetic GrandSlam server: SRP verifier + GCM app token + 2FA."""
+    def __init__(self, email, password, status="", hsc=None, fail_first_init=False):
+        super().__init__(client_info="TEST-CLIENT-INFO", user_agent="TEST-AGENT")
+        self.email = email; self.password = password; self.status = status
+        self.hsc = hsc; self.fail_first_init = fail_first_init
+        self.init_count = 0; self.init_a2k = []; self.sk = b"S" * 32
+        # After a 2FA code verifies, a re-login comes back logged in.
+        self.verified = False
+        self._bag = {"gsService": "https://gsa.apple.com/test-only/gsService",
+            "midStartProvisioning": "https://gsa.apple.com/test-only/midStart",
+            "midFinishProvisioning": "https://gsa.apple.com/test-only/midFinish",
+            "trustedDeviceSecondaryAuth": "https://gsa.apple.com/test-only/trustedDevice",
+            "validateCode": "https://gsa.apple.com/test-only/validateCode"}
+    def fetch_url_bag(self):
+        return dict(self._bag)
+    def get_url(self, key):
+        if key not in self._bag:
+            raise BoundaryError("Apple service URL missing")
+        return self._bag[key]
+    def raw_get(self, url, headers):
+        if url.endswith("/trustedDevice"):
+            return b"{}"
+        if "gsa.apple.com/auth" in url:
+            return json.dumps({"trustedPhoneNumbers": [{"id": 1,
+                "numberWithDialCode": "+49 170 12", "lastTwoDigits": "12",
+                "pushMode": "sms"}]}).encode()
+        raise BoundaryError("FakeGrandSlam: unexpected GET")
+    def raw_post_json(self, url, body, headers):
+        if url.endswith("/verify/phone"):
+            return b"{}"
+        if url.endswith("/verify/phone/securitycode"):
+            try:
+                code = json.loads(body).get("securityCode", {}).get("code", "")
+            except Exception:
+                code = ""
+            if code == "123456":
+                self.verified = True
+                return json.dumps({}).encode()
+            return json.dumps({"serviceErrors": [{"code": -21669}]}).encode()
+        raise BoundaryError("FakeGrandSlam: unexpected POST")
+    def _spd(self, key):
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        from cryptography.hazmat.primitives.padding import PKCS7
+        payload = {"adsid": "SYNTHETIC", "GsIdmsToken": "SYNTHETIC-TOKEN",
+            "sk": self.sk, "c": "TEST-C", "fn": "Test", "ln": "User"}
+        pad = PKCS7(128).padder()
+        p = pad.update(plistlib.dumps(payload)) + pad.finalize()
+        enc = Cipher(algorithms.AES(hmac.digest(key, b"extra data key:", "sha256")),
+            modes.CBC(hmac.digest(key, b"extra data iv:", "sha256")[:16])).encryptor()
+        return enc.update(p) + enc.finalize()
+    def plist_request(self, url, body, extra_headers=None, retries=3):
+        from srp import _pysrp as s
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        r = body.get("Request", {}) if isinstance(body, dict) else {}
+        if url.endswith("/validateCode"):
+            code = (extra_headers or {}).get("security-code", "")
+            ec = 0 if code == "123456" else -21669
+            if ec == 0:
+                self.verified = True
+            return {"Response": {"Status": {"ec": ec}}}
+        if url.endswith("/trustedDevice"):
+            return {"Response": {"Status": {"ec": 0}}}
+        if url.endswith("/midStart"):
+            return {"Response": {"Status": {"ec": 0}, "spim": "TEST-SPIM"}}
+        if url.endswith("/midFinish"):
+            return {"Response": {"Status": {"ec": 0}, "ptm": "TEST-PTM", "tk": "TEST-TK"}}
+        if r.get("o") == "init":
+            self.init_count += 1
+            self.init_a2k.append(r.get("A2k"))
+            if self.fail_first_init and self.init_count == 1:
+                return {"Response": {"Status": {"ec": 1, "hsc": 434,
+                    "X-Apple-I-MD-DATA": "TEST-SIM-BASE64"}}}
+            salt = b"SYNTHETIC-SALT"
+            derived = auth.password_key(self.password, salt, 1000, "s2k")
+            N, g = s.get_ng(s.NG_2048, None, None)
+            x = s.gen_x(hashlib.sha256, salt, self.email, derived)
+            verifier = s.Verifier(self.email, salt, s.long_to_bytes(pow(g, x, N)),
+                r["A2k"], hash_alg=s.SHA256, ng_type=s.NG_2048, bytes_b=b"b" * 256)
+            self.verifier = verifier
+            salt, B = verifier.get_challenge()
+            return {"Response": {"Status": {"ec": 0}, "s": salt, "B": B,
+                "i": 1000, "sp": "s2k", "c": "TEST-CHALLENGE"}}
+        if r.get("o") == "complete":
+            m2 = self.verifier.verify_session(r["M1"])
+            assert m2 is not None
+            key = self.verifier.get_session_key()
+            status = {"ec": 0, "au": "" if self.verified else self.status}
+            if self.hsc is not None and not self.verified:
+                status["hsc"] = self.hsc
+            return {"Response": {"Status": status, "M2": m2, "spd": self._spd(key)}}
+        if r.get("o") == "apptokens":
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            inner = plistlib.dumps({"status-code": 200, "t": {"com.apple.gs.xcode.auth":
+                {"token": "FAKE-APP-TOKEN", "duration": 3600, "expiry": 9999999999}}})
+            iv = b"I" * 16
+            et = b"XYZ" + iv + AESGCM(self.sk).encrypt(iv, inner, b"XYZ")
+            return {"Response": {"Status": {"ec": 0}, "et": et}}
+        raise BoundaryError("FakeGrandSlam: unexpected request")
+
+
+class GrandSlamTests(unittest.TestCase):
+    def _account(self, **kw):
+        from mirsa_ashell.grandslam import AppleAccount
+        gs = FakeGrandSlam("Example@Test.invalid", "TEST-PASSWORD", **kw)
+        return AppleAccount("Example@Test.invalid", FakeAnisette(), grandslam=gs), gs
+
+    def test_login_happy_path_and_app_token(self):
+        from mirsa_ashell.grandslam import decrypt_gcm
+        account, gs = self._account()
+        state = account.login_inner("TEST-PASSWORD")
+        self.assertEqual(state.kind, "logged_in")
+        self.assertEqual(account.get_name(), ("Test", "User"))
+        token = account.get_app_token()
+        self.assertEqual(token.token, "FAKE-APP-TOKEN")
+        self.assertEqual(token.duration, 3600)
+
+    def test_bag_missing_key(self):
+        account, gs = self._account()
+        with self.assertRaises(BoundaryError):
+            gs.get_url("noSuchKey")
+
+    def test_hsc_434_resync_retries_same_a2k(self):
+        account, gs = self._account(fail_first_init=True)
+        state = account.login_inner("TEST-PASSWORD")
+        self.assertEqual(state.kind, "logged_in")
+        self.assertEqual(gs.init_count, 2)
+        self.assertEqual(len(gs.init_a2k), 2)
+        self.assertEqual(gs.init_a2k[0], gs.init_a2k[1])
+        self.assertEqual(account.anisette.resync_calls, ["TEST-SIM-BASE64"])
+
+    def test_hsc_409_goes_straight_to_verify(self):
+        account, gs = self._account(status="trustedDeviceSecondaryAuth", hsc=409)
+        state = account.login_inner("TEST-PASSWORD")
+        self.assertEqual(state.kind, "needs_device_2fa_verification")
+
+    def test_device_2fa_full_loop(self):
+        account, gs = self._account(status="trustedDeviceSecondaryAuth")
+        replies = iter(["devices", "code:123456"])
+        state = account.login("TEST-PASSWORD", two_factor_callback=lambda s: next(replies))
+        self.assertEqual(state.kind, "logged_in")
+        # Two SRP rounds: the first (2FA required) and the re-login after verify.
+        self.assertEqual(gs.init_count, 2)
+
+    def test_device_2fa_wrong_code_retries(self):
+        account, gs = self._account(status="trustedDeviceSecondaryAuth")
+        replies = iter(["devices", "code:000000", "code:123456"])
+        state = account.login("TEST-PASSWORD", two_factor_callback=lambda s: next(replies))
+        self.assertEqual(state.kind, "logged_in")
+
+    def test_device_2fa_abort(self):
+        account, gs = self._account(status="trustedDeviceSecondaryAuth")
+        with self.assertRaises(BoundaryError):
+            account.login("TEST-PASSWORD", two_factor_callback=lambda s: "abort")
+
+    def test_gcm_vector(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from mirsa_ashell.grandslam import decrypt_gcm
+        sk = b"K" * 32
+        iv = b"V" * 16
+        plain = plistlib.dumps({"status-code": 200})
+        et = b"XYZ" + iv + AESGCM(sk).encrypt(iv, plain, b"XYZ")
+        self.assertEqual(decrypt_gcm(et, sk), plain)
+        with self.assertRaises(BoundaryError):
+            decrypt_gcm(b"BAD" + et[3:], sk)
+        with self.assertRaises(BoundaryError):
+            decrypt_gcm(et, b"short")
+
+    def test_sms_flow(self):
+        account, gs = self._account(status="secondaryAuth")
+        replies = iter(["sms:1", "code:123456"])
+        state = account.login("TEST-PASSWORD", two_factor_callback=lambda s: next(replies))
+        self.assertEqual(state.kind, "logged_in")
+
+
+class AnisetteV3Tests(unittest.TestCase):
+    def test_state_roundtrip_and_rejection(self):
+        from mirsa_ashell.anisette import AnisetteState
+        s = AnisetteState()
+        s2 = AnisetteState.from_plist_bytes(s.to_plist_bytes())
+        self.assertEqual(s2.keychain_identifier, s.keychain_identifier)
+        self.assertEqual(len(s.get_md_lu()), 32)
+        self.assertTrue(s.get_device_id())
+        with self.assertRaises(BoundaryError):
+            AnisetteState(keychain_identifier=b"short")
+        with self.assertRaises(BoundaryError):
+            AnisetteState.from_plist_bytes(plistlib.dumps({"keychain_identifier": b"short"}))
+
+    def test_cpd_pruned_to_exact_keys(self):
+        from mirsa_ashell.anisette import AnisetteData
+        from mirsa_ashell.grandslam import build_cpd
+        data = AnisetteData({"X-Mme-Device-Id": "D", "X-Apple-I-MD": "M",
+            "X-Apple-I-MD-M": "MM", "X-Apple-I-MD-RINFO": "R"})
+        cpd = build_cpd(data)
+        self.assertNotIn("X-Apple-I-MD-RINFO", cpd)
+        self.assertNotIn("X-Apple-I-MD-LU", cpd)
+        self.assertEqual(cpd["X-Mme-Device-Id"], "D")
+        self.assertEqual(cpd["X-Apple-I-MD"], "M")
+
+
+class WebSocketTests(unittest.TestCase):
+    def test_frame_roundtrip(self):
+        from mirsa_ashell.websocket import encode_frame, decode_frame
+        for payload in (b"hello", b"x" * 200, b"y" * 70000):
+            for mask in (True, False):
+                frame = encode_frame(payload, mask=mask)
+                op, fin, out, n = decode_frame(frame)
+                self.assertEqual((op, fin, out, n), (1, True, payload, len(frame)))
+        f1 = encode_frame(b"hel", fin=False, opcode=0x1)
+        f2 = encode_frame(b"lo", fin=True, opcode=0x0)
+        self.assertEqual(decode_frame(f1)[2], b"hel")
+        self.assertEqual(decode_frame(f2)[0], 0)
+        with self.assertRaises(BoundaryError):
+            decode_frame(b"\x81")
+
+
 class HandoffTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -327,9 +561,10 @@ class APITests(unittest.TestCase):
     def test_state_is_honestly_blocked(self):
         code,headers,j=self.request();self.assertEqual(code,200);self.assertFalse(j["device_verified"]);self.assertEqual(j["stage"],"blocked")
         # Part 1 device layer is implemented (not device-tested); Apple auth
-        # and signing are still missing, so the full flow stays blocked.
-        for k in ("pairing","device","install"):self.assertTrue(j["capabilities"]["steps"][k])
-        for k in ("apple","sign","refresh"):self.assertFalse(j["capabilities"]["steps"][k])
+        # (Part 2) is implemented and unit-tested (not device-verified);
+        # signing is still missing, so the full flow stays blocked.
+        for k in ("pairing","device","install","apple"):self.assertTrue(j["capabilities"]["steps"][k])
+        for k in ("sign","refresh"):self.assertFalse(j["capabilities"]["steps"][k])
         self.assertNotIn(self.session.token,json.dumps(j));self.assertEqual(headers["Cache-Control"],"no-store")
     def test_auth_required_even_get(self):
         self.assertEqual(self.request(headers={"Authorization":"Bearer WRONG"})[0],401)
@@ -337,9 +572,15 @@ class APITests(unittest.TestCase):
         self.assertEqual(self.request(headers={"Authorization":"Bearer é"})[0],401)
     def test_bad_origin_refused(self):self.assertEqual(self.request(headers={"Origin":"https://evil.test"})[0],403)
     def test_bad_host_refused(self):self.assertEqual(self.request(headers={"Host":"evil.test"})[0],403)
-    def test_post_origin_required(self):self.assertEqual(self.request("/api/download","POST","{}",{"Origin":"null"})[0],403)
+    def test_post_origin_required(self):
+        # WKWebView sends Origin: null (or none); that is accepted and
+        # protection relies on the token + loopback Host. A null Origin
+        # with a bad body therefore fails on the body (400), not on the
+        # Origin, while a foreign Origin is still refused (403).
+        self.assertEqual(self.request("/api/download","POST","{}", {"Origin":"null"})[0],400)
+        self.assertEqual(self.request("/api/download","POST","{}", {"Origin":"https://evil.test"})[0],403)
     def test_dead_stages_do_not_parse_credentials(self):
-        for stage in ("apple","pairing","sign","install","refresh","handoff"):
+        for stage in ("pairing","sign","install","refresh","handoff"):
             with self.subTest(stage=stage):
                 status,_,data=self.request("/api/"+stage,"POST",'{"password":"SYNTHETIC_SECRET"}')
                 self.assertEqual(status,501);self.assertNotIn("SYNTHETIC_SECRET",json.dumps(data))
@@ -356,12 +597,48 @@ class APITests(unittest.TestCase):
     def test_post_maximum(self):self.assertEqual(self.request("/api/download","POST","x"*16385)[0],413)
     def test_media_type(self):self.assertEqual(self.request("/api/download","POST","{}",{"Content-Type":"text/plain"})[0],415)
     def test_expired_session(self):
-        self.session.started-=1801;self.assertEqual(self.request()[0],401)
+        self.session.created-=86401;self.assertEqual(self.request()[0],401)
+    def test_apple_endpoint_status_and_abort(self):
+        status,_,data=self.request("/api/apple","POST",'{"action":"status"}')
+        self.assertEqual(status,200);self.assertEqual(data["apple"]["kind"],"idle")
+        status,_,data=self.request("/api/apple","POST",'{"action":"abort"}')
+        self.assertEqual(status,200);self.assertEqual(data["apple"]["kind"],"idle")
+    def test_apple_endpoint_rejects_bad_start(self):
+        status,_,data=self.request("/api/apple","POST",'{"action":"start","email":"a@b"}')
+        self.assertEqual(status,400);self.assertEqual(data["error"]["code"],"apple_rejected")
+        status,_,data=self.request("/api/apple","POST",'{"action":"code","code":"123456"}')
+        self.assertEqual(status,400);self.assertEqual(data["error"]["code"],"apple_rejected")
+    def test_apple_endpoint_full_login_offline(self):
+        from mirsa_ashell.grandslam import LoginState
+        class FakeProvider:
+            def __init__(self, url, storage): pass
+            def get_client_info(self): return {"client_info": "TEST", "user_agent": "TEST"}
+            def get_anisette_data(self): return None
+        class FakeAccount:
+            def __init__(self, email, provider, grandslam=None): self.email=email
+            def login_inner(self, password): return LoginState("logged_in")
+            def get_name(self): return ("Test", "User")
+            def drop(self): pass
+        with patch("mirsa_ashell.anisette.RemoteV3AnisetteProvider", FakeProvider), \
+             patch("mirsa_ashell.grandslam.AppleAccount", FakeAccount):
+            status,_,data=self.request("/api/apple","POST",
+                '{"action":"start","email":"a@b","password":"TEST","server":"https://example.invalid","consent":"I AGREE"}')
+        self.assertEqual(status,200);self.assertEqual(data["apple"]["kind"],"logged_in")
+        self.assertEqual(data["name"]["first"],"Test")
+        self.assertNotIn("TEST",json.dumps(data))
     def test_catalog_download_route_integration(self):
         p=Path(self.tmp.name)/"synthetic.ipa";make_ipa(p);release=source.select(catalog(size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest()))
         with patch("mirsa_ashell.api.public_json",return_value=catalog()),patch("mirsa_ashell.api.select",return_value=release),patch("mirsa_ashell.api.download",return_value=p):
             status,_,data=self.request("/api/download","POST",'{"app":"mirsa","channel":"stable"}')
-        self.assertEqual(status,200);self.assertTrue(data["verified_download"]);self.assertFalse(self.session.state()["device_verified"])
+            # Async: 202 at once, the background thread finishes the work.
+            self.assertEqual(status,202);self.assertEqual(data["download_status"],"downloading")
+            import time as _time
+            for _ in range(50):
+                _time.sleep(0.1)
+                if self.session.download_status=="done":
+                    break
+            self.assertEqual(self.session.download_status,"done")
+        self.assertFalse(self.session.state()["device_verified"])
         self.assertEqual(self.session.state()["steps"]["download"],"done")
 
 
