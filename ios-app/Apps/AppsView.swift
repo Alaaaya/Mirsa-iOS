@@ -475,6 +475,10 @@ struct AppsTab: View {
         Menu {
             Button { showPicker = true } label: { Label(tr("From Files", "من الملفات"), systemImage: "folder") }
             Button { showURLImport = true } label: { Label(tr("From link", "من رابط"), systemImage: "link") }
+            // #60: the dock's expandable card is gone on iOS 26 (native bar),
+            // so Hidden apps moves here — the FAB menu is the Apps page's
+            // action menu (From Files / From link already live here).
+            Button { showHidden = true } label: { Label(tr5("Hidden apps", "التطبيقات المخفية", de: "Versteckte Apps", ckb: "ئەپە شاراوەکان", kmr: "Sepanên veşartî"), systemImage: "eye.slash") }
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .bold))

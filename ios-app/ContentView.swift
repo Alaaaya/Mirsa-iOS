@@ -678,7 +678,15 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
+    // MARK: - Native tab bar (#60)
+
+    /// Last non-AI tab, so the native TabView always has a matching selection
+    /// while Mirsa AI (a floating button, not a tab) shows its own page above it.
+    @State private var lastNonAITab: AppTab = .apps
+
+    /// The pre-#60 host: custom six-tab ZStack plus the hand-drawn glass dock.
+    /// Kept verbatim as the fallback for iOS 18–25.
+    private var legacyTabHost: some View {
         // Custom six-tab host: the native TabView folds a sixth tab under "More", so every tab
         // is kept alive here (lazily, first visit) and only the selected one is shown.
         ZStack {
@@ -703,17 +711,10 @@ struct ContentView: View {
                     .accessibilityIdentifier("personal-hub-root")
             }
         }
-        // One backdrop for the whole window, under the status bar, every tab and the
-        // floating dock, so nothing between the pages and the screen edge shows black.
-        .modifier(MirsaWindowBackdropHost())
-        .background { windowBackdrop.ignoresSafeArea() }
         // The dock animates its selection pill, not the retained NavigationStacks.
         // Inheriting its spring shrinks/fades the old stack over the new UIKit bar.
         // Suppress only selection-change animation inside the content host.
         .animation(nil, value: vm.selectedTab)
-        .onAppear { loadedTabs.insert(vm.selectedTab) }
-        .onChange(of: vm.selectedTab) { _, t in loadedTabs.insert(t) }
-        .environment(\.layoutDirection, .leftToRight)
         .overlay(alignment: .bottom) {
             // The main dock stays visible on every tab — except the Classic App
             // Store tab, where it folds away and the store bar takes the middle
@@ -754,6 +755,156 @@ struct ContentView: View {
                 .ignoresSafeArea(.keyboard)
             }
         }
+    }
+
+    /// iOS 26 native TabView (#60): the system's Liquid Glass bar with the
+    /// rubber-bubble minimize behaviour, Mirsa purple tint, and the AI button
+    /// floating above it. Five tabs only — a sixth would fold under "More".
+    private var nativeTabHost: some View {
+        GeometryReader { geo in
+            let safeBottom = geo.safeAreaInsets.bottom
+            nativeTabView(safeBottom: safeBottom)
+                .overlay(alignment: .bottom) {
+                    if vm.selectedTab == .mirsaAI {
+                        aiPage
+                            .padding(.bottom, aiPageBottomPadding(safeBottom: safeBottom))
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if showFloatingAI, let ai = aiTabItem {
+                        MirsaAICircleButton(selection: $vm.selectedTab, item: ai, light: lightSourcesDock)
+                            .padding(.trailing, MirsaTabBarMetrics.sideInset)
+                            .padding(.bottom, aiButtonBottomPadding(safeBottom: safeBottom))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private func nativeTabView(safeBottom: CGFloat) -> some View {
+        let host = TabView(selection: nativeTabSelection) {
+            ForEach(LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI }) { item in
+                Tab(item.title, systemImage: item.icon, value: item.tab) {
+                    nativeTab(item.tab, safeBottom: safeBottom) {
+                        nativeTabContent(for: item.tab)
+                    }
+                }
+            }
+        }
+        .tint(MirsaPalette.accent)
+        .toolbar((dockState.classicStoreFolded || chatComposerFocused) ? .hidden : .visible, for: .tabBar)
+        if #available(iOS 26.0, *) {
+            host.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            host
+        }
+    }
+
+    /// Native twin of sixTab: lazy first visit, kept alive after, and the
+    /// same bottom-safe-area + active-tab environment the pages expect.
+    /// (The TabView itself shows/hides tabs, so no frame/opacity juggling.)
+    @ViewBuilder
+    private func nativeTab<C: View>(_ tab: AppTab, safeBottom: CGFloat, @ViewBuilder _ content: @escaping () -> C) -> some View {
+        if loadedTabs.contains(tab) || vm.selectedTab == tab {
+            content()
+                .environment(\.mirsaDockBottomSafeArea, safeBottom)
+                .environment(\.mirsaTabActive, vm.selectedTab == tab)
+        }
+    }
+
+    /// The page for one native tab. Same pages and chrome as the legacy host,
+    /// but the chrome's native-bar variant: the system bar needs no hiding
+    /// and no clearance of its own — only the floating AI button does.
+    @ViewBuilder
+    private func nativeTabContent(for tab: AppTab) -> some View {
+        switch tab {
+        case .apps:
+            AppsTab().modifier(LiquidTabChrome(liquid: liquidTheme, nativeBar: true, floatingAI: showFloatingAI))
+        case .sources:
+            SourcesTab(store: sourcesStore).modifier(LiquidTabChrome(liquid: liquidTheme, nativeBar: true, floatingAI: showFloatingAI))
+        case .pairing:
+            ToolsTab().modifier(LiquidTabChrome(liquid: liquidTheme, chatEditing: chatComposerFocused || wallpaperMakerFocused, nestedNavigation: true, nativeBar: true, floatingAI: showFloatingAI))
+        case .encrypted:
+            StoreStyleTab().modifier(LiquidTabChrome(liquid: liquidTheme, nativeBar: true, floatingAI: showFloatingAI))
+        case .personalHub:
+            PersonalAppsHub()
+                .modifier(LiquidTabChrome(liquid: liquidTheme, nativeBar: true, floatingAI: showFloatingAI))
+                .accessibilityIdentifier("personal-hub-root")
+        case .mirsaAI, .walletCards, .passcodeThemes, .wallpapers:
+            // Not top-level tabs in the native bar (AI is the floating button;
+            // the other three live inside Tools / the hub).
+            Color.clear
+        }
+    }
+
+    /// The Mirsa AI page, shown above the native tab bar (AI is a floating
+    /// button, not a TabView tab). Built lazily like the other tabs.
+    @ViewBuilder
+    private var aiPage: some View {
+        if loadedTabs.contains(.mirsaAI) || vm.selectedTab == .mirsaAI {
+            ForgeChatRoot(embedded: true)
+                .environment(\.layoutDirection, .leftToRight)
+                .modifier(LiquidTabChrome(liquid: liquidTheme, chatEditing: chatComposerFocused, nestedNavigation: true, nativeBar: true, floatingAI: showFloatingAI))
+        }
+    }
+
+    /// The native bar holds five tabs; Mirsa AI is not one of them, so while
+    /// its page is up the bar keeps highlighting the last real tab.
+    private var nativeTabSelection: Binding<AppTab> {
+        Binding(
+            get: { vm.selectedTab == .mirsaAI ? lastNonAITab : vm.selectedTab },
+            set: { vm.selectedTab = $0 }
+        )
+    }
+
+    /// The floating AI button mirrors the old dock's visibility: hidden while
+    /// the keyboard/composer/wallpaper maker is up, and while the Classic
+    /// store's folded row (which has its own AI circle) is showing.
+    private var showFloatingAI: Bool {
+        !chatComposerFocused && !wallpaperMakerFocused && !keyboardVisibility.isVisible && !dockState.classicStoreFolded
+    }
+
+    private var aiTabItem: LiquidTabItem? { LiquidTabItem.mainTabs.first { $0.tab == .mirsaAI } }
+
+    /// Bottom room the AI page overlay must leave so it never covers the
+    /// native tab bar (0 while the composer hides the bar).
+    private func aiPageBottomPadding(safeBottom: CGFloat) -> CGFloat {
+        (dockState.classicStoreFolded || chatComposerFocused)
+            ? 0
+            : MirsaTabBarMetrics.windowBottomGap(safeBottom) + MirsaTabBarMetrics.height
+    }
+
+    /// Bottom room for the floating AI button: just above the native bar,
+    /// or above the New store's capsule when that tab is active.
+    private func aiButtonBottomPadding(safeBottom: CGFloat) -> CGFloat {
+        guard vm.selectedTab == .encrypted && newStoreStyle else {
+            return MirsaTabBarMetrics.windowBottomGap(safeBottom) + MirsaTabBarMetrics.height
+        }
+        return MirsaTabBarMetrics.scrollClearance(safeBottom) + StoreGallery.capsuleHeight + StoreGallery.capsuleTopGap
+    }
+
+    var body: some View {
+        Group {
+            if #available(iOS 26.0, *) {
+                nativeTabHost
+            } else {
+                legacyTabHost
+            }
+        }
+        // One backdrop for the whole window, under the status bar, every tab and the
+        // floating dock, so nothing between the pages and the screen edge shows black.
+        .modifier(MirsaWindowBackdropHost())
+        .background { windowBackdrop.ignoresSafeArea() }
+        .onAppear {
+            loadedTabs.insert(vm.selectedTab)
+            if vm.selectedTab != .mirsaAI { lastNonAITab = vm.selectedTab }
+        }
+        .onChange(of: vm.selectedTab) { _, t in
+            loadedTabs.insert(t)
+            if t != .mirsaAI { lastNonAITab = t }
+        }
+        .environment(\.layoutDirection, .leftToRight)
         .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
         .overlay(alignment: .topLeading) {
             #if DEBUG
@@ -1325,9 +1476,23 @@ struct LiquidTabChrome: ViewModifier {
     /// The tab reserves its own bottom space (New App Store style: its capsule above the main dock):
     /// hide the system tab bar and add no extra clearance; the tab's own inset covers the dock too.
     var ownsBottomBar: Bool = false
+    /// #60: the tab lives in the native iOS 26 TabView. The system bar is the
+    /// bar now (never hidden here — the host drives its visibility), the
+    /// system already insets scroll content for it, and only the floating AI
+    /// button above the bar needs extra clearance.
+    var nativeBar = false
+    var floatingAI = false
+    /// Extra bottom clearance for the floating AI button above the native bar:
+    /// the button's own height plus its gap above the bar.
+    private var aiClearance: CGFloat { floatingAI && !chatEditing ? MirsaTabBarMetrics.height + 8 : 0 }
     @ViewBuilder
     func body(content: Content) -> some View {
-        if ownsBottomBar {
+        if nativeBar {
+            content
+                .ignoresSafeArea(.container, edges: .bottom)
+                .contentMargins(.bottom, aiClearance, for: .scrollContent)
+                .environment(\.mirsaDockClearance, aiClearance)
+        } else if ownsBottomBar {
             content.toolbar(.hidden, for: .tabBar)
                 .ignoresSafeArea(.container, edges: .bottom)
         } else if liquid {
