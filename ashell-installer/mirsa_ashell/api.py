@@ -1,0 +1,183 @@
+"""Original loopback-only preparation API. No Apple auth or fake install."""
+import hmac
+import json
+import mimetypes
+import secrets
+import threading
+import time
+from collections import deque
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit, unquote
+from . import __version__
+from .errors import BoundaryError
+from .net import FEED_URL, public_json
+from .source import select, download
+from .archive import inspect_ipa
+from .runtime import BLOCKERS
+
+CAPABILITIES = {"apps": [{"id": "mirsa", "name": "Mirsa", "available": True}],
+    "channels": {"stable": True, "nightly": False},
+    "steps": {"pairing": False, "device": False, "apple": False, "download": True,
+              "sign": False, "install": False, "refresh": False},
+    "pip": False, "automatic_handoff": False}
+UNIMPLEMENTED = {"pairing", "device", "apple", "sign", "install", "refresh", "handoff"}
+MESSAGE = "Preparation build. Pairing, Apple account, signing and installation adapters are not implemented."
+MESSAGE_AR = "نسخة تحضير فقط. ربط الجهاز وتسجيل دخول آبل والتوقيع والتثبيت مو منفّذين بعد."
+
+
+class Session:
+    def __init__(self, private_directory, web_directory=None):
+        self.token = secrets.token_urlsafe(32)
+        self.started = time.monotonic()
+        self.directory = Path(private_directory)
+        self.web = Path(web_directory or Path(__file__).parent.parent / "web").resolve()
+        self.events = deque(maxlen=100)
+        self.downloaded = None
+        self.download_info = None
+        self.record("session_started")
+
+    def record(self, code):
+        if code not in {"session_started", "download_verified", "download_refused", "stage_unavailable"}:
+            raise BoundaryError("Diagnostic event not allowlisted")
+        self.events.append({"code": code, "time": int(time.monotonic() - self.started)})
+
+    def state(self):
+        steps = {k: "todo" for k in ("pairing", "device", "apple", "download", "sign", "install")}
+        if self.downloaded:
+            steps["download"] = "done"
+        return {"ok": True, "version": __version__, "lang": "ar", "stage": "blocked",
+                "message": MESSAGE, "message_ar": MESSAGE_AR,
+                "capabilities": CAPABILITIES, "steps": steps, "blockers": BLOCKERS,
+                "device_verified": False, "download": self.download_info}
+
+
+def make_server(session, port=0):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+        server_version = "MirsaLocal"
+        sys_version = ""
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(15)
+
+        def log_message(self, *_args):
+            pass  # Never log path, auth, token, pairing code, IP or request body.
+
+        def send_security_headers(self):
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+        def respond(self, status, value, content_type="application/json; charset=utf-8"):
+            blob = json.dumps(value, ensure_ascii=False).encode() if isinstance(value, dict) else value
+            self.send_response(status)
+            self.send_security_headers()
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(blob)))
+            self.end_headers()
+            self.wfile.write(blob)
+
+        def error(self, status, code, message="Request refused", message_ar="الطلب مرفوض"):
+            self.respond(status, {"ok": False, "error": {"code": code, "message": message, "message_ar": message_ar}})
+
+        def authorize(self, post=False):
+            host = "127.0.0.1:" + str(self.server.server_port)
+            origin = "http://" + host
+            if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") != host:
+                self.error(403, "host_rejected")
+                return False
+            if self.headers.get("Origin") not in (None, origin) or (post and self.headers.get("Origin") != origin):
+                self.error(403, "origin_rejected")
+                return False
+            if time.monotonic() - session.started > 1800:
+                self.error(401, "session_expired")
+                return False
+            if self.path.startswith("/api/"):
+                auth = self.headers.get("Authorization", "")
+                if len(self.headers.get_all("Authorization", [])) != 1 or not hmac.compare_digest(auth, "Bearer " + session.token):
+                    self.error(401, "unauthorized")
+                    return False
+            return True
+
+        def do_GET(self):
+            if not self.authorize():
+                return
+            # Never accept query tokens. Browser fragments do not reach the server.
+            if "?" in self.path or "#" in self.path:
+                self.error(400, "unexpected_query")
+                return
+            routes = {"/api/state": session.state,
+                      "/api/capabilities": lambda: {"ok": True, "capabilities": CAPABILITIES},
+                      "/api/logs": lambda: {"ok": True, "events": list(session.events)},
+                      "/api/progress": lambda: {"ok": True, "step": None, "progress": None, "message": MESSAGE, "message_ar": MESSAGE_AR},
+                      "/api/pairing-code": lambda: {"ok": True, "available": False, "code": None}}
+            if self.path in routes:
+                self.respond(200, routes[self.path]())
+                return
+            if self.path.startswith("/api/"):
+                self.error(404, "not_found")
+                return
+            # Serve a fixed asset allowlist only. No Documents/state downloads.
+            asset = {"/": "index.html", "/index.html": "index.html", "/wizard.css": "wizard.css",
+                     "/api.js": "api.js", "/wizard.js": "wizard.js"}.get(self.path)
+            p = session.web / asset if asset else None
+            if not p or not p.is_file() or p.is_symlink() or p.resolve().parent != session.web:
+                self.error(404, "not_found")
+                return
+            self.respond(200, p.read_bytes(), mimetypes.guess_type(asset)[0] or "application/octet-stream")
+
+        def do_POST(self):
+            if not self.path.startswith("/api/"):
+                self.error(404, "not_found")
+                return
+            if not self.authorize(post=True):
+                return
+            action = self.path.removeprefix("/api/")
+            if action in UNIMPLEMENTED:
+                session.record("stage_unavailable")
+                # Body not parsed/consumed, connection closes. Never ask for secrets.
+                self.error(501, "not_implemented", MESSAGE, MESSAGE_AR)
+                return
+            if action != "download":
+                self.error(404, "not_found")
+                return
+            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                self.error(400, "invalid_body_length")
+                return
+            if self.headers.get_content_type() != "application/json":
+                self.error(415, "json_required")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "-1"))
+                if not 0 <= length <= 16384:
+                    self.error(413, "body_too_large")
+                    return
+                body = json.loads(self.rfile.read(length))
+                if body != {"app": "mirsa", "channel": "stable"}:
+                    raise BoundaryError("Only stable Mirsa is supported")
+                release = select(public_json(FEED_URL))
+                path = download(release, session.directory)
+                try:
+                    inspect_ipa(path, release.bundle)
+                except BaseException:
+                    path.unlink(missing_ok=True)
+                    raise
+                if session.downloaded:
+                    session.downloaded.unlink(missing_ok=True)
+                session.downloaded = path
+                session.download_info = {"bundle": release.bundle, "version": release.version, "sha256": release.sha256}
+                session.record("download_verified")
+                self.respond(200, {"ok": True, "verified_download": True, **session.download_info})
+            except (ValueError, TypeError, KeyError, BoundaryError):
+                session.record("download_refused")
+                self.error(400, "download_refused", "Catalog, digest, identity or archive rejected", "المصدر أو بصمة الملف أو هوية التطبيق مو مطابقة")
+            except Exception:
+                session.record("download_refused")
+                self.error(502, "download_failed", "Public download failed", "فشل تنزيل الملف العام")
+
+    server = HTTPServer(("127.0.0.1", port), Handler)
+    return server
