@@ -13,7 +13,7 @@ When /dev/location exists, opening it requests the iSH location/background
 facility. Coordinates are only read into a discarded buffer, never logged,
 stored or transmitted. This keeps iSH eligible for background execution while
 Settings is foreground; it is not a guarantee against iOS suspension. Allow
-location if comfortable, toggle Wi-Fi off/on, then open Settings, Privacy &
+location if comfortable, then open Settings, Privacy &
 Security, Developer Mode, Pair with Mirsa. Return to iSH to see success or error.
 There is a ten-minute timeout; MIRSA_PROBE_SECONDS can shorten it for testing.
 A pairing error exits with nonzero status. Existing pairing files are never
@@ -45,42 +45,53 @@ Stock upstream iSH fs/sock.h does not translate IP_ADD_MEMBERSHIP,
 IP_MULTICAST_IF or IP_MULTICAST_TTL. The initial mdns-sd implementation therefore
 could not be used unchanged. This probe uses simple-dns to encode actual
 PTR/SRV/TXT/A records for _remotepairing-pairable-host._tcp.local. and socket2
-with supported SO_REUSEADDR/IP_TTL. It sends unsolicited announcements every
-two seconds to multicast, loopback and the selected local IPv4 address, all
-from UDP port 5353. No multicast join/interface selection is required.
-TXT name is Mirsa; the DNS instance is the protocol identifier.
-TTL is 15 seconds, with a goodbye on normal shutdown. On platforms supporting
-IP_MULTICAST_TTL it is set to 255. On stock iSH that option may fail, leaving
-multicast TTL at the platform default; unicast still uses supported IP_TTL=255.
-The send-only/unicast fallback is EXPERIMENTAL on physical iOS and its native
-mDNSResponder may ignore it. It is not proof that Pair with Mirsa appears.
-The first routed IPv4 address may be the VPN address. No LAN scan is performed.
+with supported SO_REUSEADDR/IP_TTL. Version 0.1.2 includes service enumeration,
+puts all five records in the answer section and sends both PTR-first and
+PTR-last orderings. IPv4 local/loopback and IPv6 ::1 announcements are independent
+of multicast. The IPv6 socket binds [::]:0; IPv4 prefers 5353, then falls back to
+an ephemeral port when occupied. Sources and failing calls/ports are printed.
+No mandatory Wi-Fi check exists in this pairing-only probe. A multicast
+HostUnreachable error does not stop local announcements or the pairing listener.
+Addresses are refreshed every two seconds, without any external packet sent
+by the UDP route-selection calls. No guessed 10.7.0.x address is hardcoded.
+MIRSA_PROBE_LOCAL_ONLY=1 disables optional multicast for local-path tests.
+
+Static examination of the publicly distributed Zeus installer (never executed,
+no code copied) identifies independent IPv4 127.0.0.1:5353 and IPv6 ::1:5353
+destinations, an optional [::]:0 socket, optional routed-address destinations,
+and both answer orderings. This does NOT establish that a 10.7.0.x address is
+the advertisement destination. The implementation here is independently written
+using maintained DNS encoding and MIT-licensed SRP, not translated disassembly.
+Native hostname reverse-lookup behavior exists in Zeus but is not replicated.
+
+TTL is 15 seconds, with a goodbye on normal shutdown. Stock iSH may reject
+IP_MULTICAST_TTL; local unicast still uses supported IP_TTL=255. All local-path
+behavior remains experimental on physical iOS. Sending a datagram is NOT proof
+that iOS accepted it or that Pair with Mirsa appears.
 
 Verified locally
 
-cargo test passes 5 tests. Correct SRP PIN reaches the decrypted M5 peer
-identity parser. Wrong PIN fails SRP before that parser. The upstream initiating
-test client omits remotepairing_udid, so the correct-PIN test intentionally
-stops there; it is NOT a full pairing test.
-The storage test roundtrips the upstream record, validates metadata and 0600
-permissions, and verifies non-overwrite. The DNS test parses actual encoded
-records. Clipboard test verifies truncation, leading zeroes and no file creation.
-
-The release executable runs under qemu-i386, prints PIN before advertising and
-exits 1 on timeout without claiming success. tcpdump sees genuine mDNS packets.
-A separate avahi-browse for the exact service type detects and resolves the
-instance, host, port and TXT name=Mirsa, then receives service removal.
-avahi-browse -a without querying the exact type did not discover it; this
-minimal probe intentionally has no _services._dns-sd enumeration responder.
+Eight tests pass, including correct/wrong SRP PIN behavior (correct reaches
+decrypted M5 parsing, but the upstream test client omits remotepairing_udid,
+so this is NOT full pairing), private atomic non-overwrite storage, clipboard,
+DNS encoding, occupied UDP port fallback/transmission and compatible delay.
+The release executable also runs in the actual upstream iSH Linux emulator,
+not just qemu. Version 0.1.1 reproducibly aborted after unsupported syscall 267
+(clock_nanosleep) returned ENOSYS and Rust thread sleep panicked. Version 0.1.2
+uses supported poll syscall 168 directly, runs repeated announcements, and
+exits cleanly with status 1 on the configured no-pairing timeout. It makes no
+unsupported clock_nanosleep syscall. This identifies and fixes the reproduced
+abort; the exact physical-device signal still needs rechecking.
 
 Unverified
 
-Physical iSH execution and iOS multicast/privacy behavior, Settings visibility,
-physical clipboard paste, opening Settings private URLs, a full real-device
-SRP pairing, importing the trust record into native Mirsa, and reuse for a
-tunnel are all unverified. qemu-i386 is not a substitute for the iSH emulator.
-There is no promise that iOS allows permanent credentials, unattended
-background refresh, or automatic certificate recovery. Those are later phases.
+Physical v0.1.2 behavior, Settings visibility on cellular, full real-device SRP
+pairing, native hostname resolution quirks and importing/reusing trust in Mirsa
+remain unverified. Alaa reports Zeus both appears and pairs on cellular and
+requires Wi-Fi only at IPA installation. This probe never installs an IPA and
+therefore never requests Wi-Fi. A future installer must check/wait for Wi-Fi
+only at the install phase, with Arabic guidance.
+
 
 Storage contract, version 1
 

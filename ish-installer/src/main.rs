@@ -3,6 +3,7 @@ use idevice::remote_pairing::{
     RpPairingSocket,
 };
 mod advertise;
+mod compat;
 mod ios_ux;
 use advertise::Advertisement;
 use rand::RngExt;
@@ -94,7 +95,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        println!("Mirsa iSH pairing probe 0.1.1");
+        println!("Mirsa iSH pairing probe 0.1.2");
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -130,7 +131,7 @@ async fn run() -> Result<()> {
     println!("\n    {pin}\n");
     ios_ux::copy_pin(&pin);
     println!("شغّل LocalDevVPN واسمح لـ iSH بالوصول للشبكة المحلية.");
-    println!("أطفئ Wi-Fi وشغّله، ثم افتح الإعدادات، الخصوصية والأمان، نمط المطور.");
+    println!("الاقتران لا يشترط Wi-Fi. افتح الإعدادات، الخصوصية والأمان، نمط المطور.");
     println!("اختر Pair with Mirsa وأدخل الرمز الظاهر أعلاه.");
     println!("الاختبار ينتظر عشر دقائق كحد أقصى. ارجع إلى iSH لرؤية النتيجة.");
     println!("TCP port {port}");

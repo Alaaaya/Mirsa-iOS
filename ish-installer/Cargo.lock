@@ -888,9 +888,10 @@ dependencies = [
 
 [[package]]
 name = "mirsa-pair-probe"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "idevice",
+ "libc",
  "plist",
  "rand 0.10.4",
  "serde_json",

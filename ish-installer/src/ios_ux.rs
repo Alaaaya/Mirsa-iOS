@@ -39,7 +39,7 @@ pub fn try_open_settings() {
     // A zero exit status only means the opener accepted the request, not that
     // iOS navigated to the requested pane. These private schemes are unverified.
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(3));
+        crate::compat::sleep(std::time::Duration::from_secs(3));
         for url in [
             "App-prefs:root=Privacy&path=DEVELOPER_MODE",
             "prefs:root=Privacy&path=DEVELOPER_MODE",
