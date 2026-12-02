@@ -98,39 +98,19 @@ final class CertificateParity29UITests: XCTestCase {
 
     func testEnglishRealEditorSettingsAndIconMenu() { verify("en") }
     func testArabicRealEditorSettingsAndIconMenu() { verify("ar") }
-    /// #60: the bar is the native tab bar on iOS 26 (a real UITabBar) and the
-    /// hand-drawn dock ("mirsa-tab-dock") on older iOS.
-    private func dockBar(_ app: XCUIApplication) -> XCUIElement {
-        if #available(iOS 26.0, *) { return app.tabBars.firstMatch }
-        return app.otherElements["mirsa-tab-dock"]
-    }
-
-    /// The tab button for a tab name: on iOS 26 the five bar tabs are found
-    /// by index (AI is the separate floating button, kept by identifier).
-    private func tabButton(_ app: XCUIApplication, _ tab: String) -> XCUIElement {
-        if #available(iOS 26.0, *) {
-            if tab == "Mirsa AI" { return app.buttons["main-tab-Mirsa AI"] }
-            let order = ["Apps", "Sources", "Pairing", "Encrypted", "Personal Apps Hub"]
-            if let i = order.firstIndex(of: tab) {
-                return app.tabBars.firstMatch.buttons.element(boundBy: i)
-            }
-        }
-        return app.buttons["main-tab-" + tab]
-    }
-
     private func launchDock(_ requestedLanguage: String) -> XCUIApplication {
         let lang = MirsaUILanguages.language(requestedLanguage)
         let app = XCUIApplication()
         app.launchArguments = ["-MirsaUITestHarness", "-MirsaStylePage", "dock-clearance-29",
                                "-mirsa.appLanguage", lang, "-AppleLanguages", "(\(lang))", "-AppleLocale", lang]
         app.launch()
-        XCTAssertTrue(dockBar(app).waitForExistence(timeout: 20))
+        XCTAssertTrue(app.otherElements["mirsa-tab-dock"].waitForExistence(timeout: 20))
         return app
     }
 
     private func verifySourcesDock(_ lang: String) {
         let app = launchDock(lang)
-        let dock = dockBar(app)
+        let dock = app.otherElements["mirsa-tab-dock"]
         let source = app.staticTexts["Dock Source Last"]
         let sourceRow = app.cells.containing(.staticText, identifier: "Dock Source Last").firstMatch
         for _ in 0..<35 {
@@ -177,15 +157,9 @@ final class CertificateParity29UITests: XCTestCase {
 
     func testAllSixRealTabsScrollUnderDock() {
         let app = launchDock("en")
-        let dock = dockBar(app)
+        let dock = app.otherElements["mirsa-tab-dock"]
         for tab in ["Apps", "Sources", "Mirsa AI", "Pairing", "Encrypted", "Personal Apps Hub"] {
-            let button = tabButton(app, tab)
-            // #60: on iOS 26 the bar minimizes on scroll down, so the previous
-            // iteration's swipe may have left only the pill — tap it to expand.
-            if #available(iOS 26.0, *), !button.exists {
-                app.tabBars.firstMatch.tap()
-                XCTAssertTrue(button.waitForExistence(timeout: 5), "tab bar must expand for \(tab)")
-            }
+            let button = app.buttons["main-tab-" + tab]
             XCTAssertTrue(button.exists && button.isHittable)
             button.tap()
             let containers = app.descendants(matching: .any).matching(NSPredicate(

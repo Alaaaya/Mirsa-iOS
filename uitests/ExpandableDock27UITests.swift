@@ -44,11 +44,7 @@ final class ExpandableDock27UITests: XCTestCase {
         XCTAssertEqual(ai.frame.maxY, dock.frame.maxY, accuracy: 1, "AI circle must sit on the bar's bottom line")
     }
 
-    func testTapActiveTabGrowsCardFromBarWithoutFabCollision() throws {
-        // #60: the expandable card only exists with the hand-drawn dock
-        // (iOS 18–25). On iOS 26 the native tab bar replaces it — see
-        // NativeTabBar60UITests in this file.
-        if #available(iOS 26.0, *) { throw XCTSkip("Expandable dock is the iOS 18–25 fallback; iOS 26 uses the native tab bar") }
+    func testTapActiveTabGrowsCardFromBarWithoutFabCollision() {
         let app = launch()
         let dock = app.otherElements["mirsa-tab-dock"]
         XCTAssertTrue(dock.waitForExistence(timeout: 20))
@@ -115,53 +111,5 @@ final class ExpandableDock27UITests: XCTestCase {
         XCTAssertTrue(app.buttons["main-tab-Mirsa AI"].isSelected)
         XCTAssertFalse(card.exists)
         assertMirsaAISeparateCircle(app, dock: dock)
-    }
-}
-
-/// #60: iOS 26 native tab bar — five tabs in the system's Liquid Glass bar,
-/// Mirsa AI as a separate floating circle above it (not in the bar), and the
-/// bar minimizing on scroll down. The expandable card does not exist here.
-final class NativeTabBar60UITests: XCTestCase {
-    override func setUpWithError() throws { continueAfterFailure = false }
-    private func launch() -> XCUIApplication {
-        let app = XCUIApplication()
-        app.launchArguments = ["-MirsaUITestHarness", "-MirsaStylePage", "dock-apps-30",
-                               "-mirsa.appLanguage", "ar", "-AppleLanguages", "(ar)", "-AppleLocale", "ar"]
-        app.launch()
-        return app
-    }
-
-    func testNativeTabBarFiveTabsMinimizeAndSeparateAI() throws {
-        // The native bar only exists on iOS 26; older simulators run the
-        // legacy dock (covered by ExpandableDock27UITests).
-        guard #available(iOS 26.0, *) else { throw XCTSkip("Native tab bar needs iOS 26") }
-        let app = launch()
-        let bar = app.tabBars.firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 20), "native tab bar must exist")
-        XCTAssertEqual(bar.buttons.count, 5, "five tabs in the bar; AI is a separate button")
-        // The bar minimizes when the page scrolls down, and comes back on scroll up.
-        let expandedHeight = bar.frame.height
-        app.swipeUp()
-        app.swipeUp()
-        XCTAssertLessThan(bar.frame.height, expandedHeight,
-                          "bar must minimize on scroll down (expanded \(expandedHeight), now \(bar.frame.height))")
-        app.swipeDown()
-        app.swipeDown()
-        XCTAssertGreaterThanOrEqual(bar.frame.height, expandedHeight - 1, "bar must expand again on scroll up")
-        // Tapping a tab navigates (Sources is index 1).
-        let sources = bar.buttons.element(boundBy: 1)
-        XCTAssertTrue(sources.isHittable)
-        sources.tap()
-        XCTAssertTrue(sources.isSelected, "Sources tab must become selected")
-        // Mirsa AI is a separate circular button above the bar (not in it),
-        // trailing-aligned, and it opens the AI tab.
-        let ai = app.buttons["main-tab-Mirsa AI"]
-        XCTAssertTrue(ai.exists, "Mirsa AI circle must exist")
-        XCTAssertTrue(ai.isHittable, "Mirsa AI circle must stay hittable")
-        XCTAssertEqual(ai.frame.width, ai.frame.height, accuracy: 1, "AI button must be circular")
-        XCTAssertLessThanOrEqual(ai.frame.maxY, bar.frame.minY + 1, "AI circle must sit above the bar, not in it")
-        XCTAssertGreaterThan(ai.frame.maxX, app.frame.width * 0.7, "AI circle must sit at the trailing end")
-        ai.tap()
-        XCTAssertTrue(app.buttons["chat-new"].waitForExistence(timeout: 5), "AI button must open the AI tab")
     }
 }
