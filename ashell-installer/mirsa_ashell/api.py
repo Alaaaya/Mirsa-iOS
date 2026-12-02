@@ -192,6 +192,10 @@ class Session:
         self.apple_account = None
         self.apple_state = None
         self.apple_password = None
+        # Provisioning (Part 3): the result (cert + key + profiles) lives
+        # in RAM only, for this wizard session, until Part 4/5 use it.
+        self.provision_result = None
+        self.provision_certs = None
         self.record("session_started")
 
     def save(self, port=None):
@@ -372,6 +376,78 @@ def _apple_action(session, body):
     return {"ok": True, "apple": _apple_state_json(state)}
 
 
+def _provision_action(session, body):
+    """Run Part 3 provisioning from the wizard Session's logged-in
+    AppleAccount. Returns a summary dict. Raises BoundaryError.
+
+    Body: {udid (40 hex), device_name, bundle, extensions_behavior,
+    extension_suffixes, revoke: [serials]}. The UDID comes from the
+    device (Part 1) or is entered by the user. On 7460 (max certs) the
+    first call fails with the cert list in session.provision_certs; the
+    user re-POSTs with revoke=[serials] (never auto-revoke).
+    """
+    from .devsession import DeveloperSession
+    from .mobileprovision import parse_mobileprovision, verify_mobileprovision
+    from . import provisioning as prov
+    if not isinstance(body, dict):
+        raise BoundaryError("Provision action must be a JSON object")
+    account = session.apple_account
+    if account is None or session.apple_state is None or session.apple_state.kind != "logged_in":
+        raise BoundaryError("Apple ID is not logged in")
+    udid = body.get("udid", "")
+    if not isinstance(udid, str) or len(udid) != 40 or not all(
+            c in "0123456789abcdefABCDEF" for c in udid):
+        raise BoundaryError("A 40-hex UDID is required")
+    bundle = body.get("bundle", "com.alaa.mirsa")
+    if not isinstance(bundle, str) or not bundle or len(bundle) > 256:
+        raise BoundaryError("Invalid bundle id")
+    behavior = body.get("extensions_behavior", "reuse_main")
+    if behavior not in ("reuse_main", "register_all"):
+        raise BoundaryError("Unknown extensions behavior")
+    suffixes = body.get("extension_suffixes") or []
+    if not isinstance(suffixes, list) or not all(isinstance(s, str) for s in suffixes):
+        raise BoundaryError("Invalid extension suffixes")
+    suffixes = [s if s.startswith(".") else "." + s for s in suffixes]
+    revoke = body.get("revoke") or []
+    if not isinstance(revoke, list) or not all(isinstance(s, str) for s in revoke):
+        raise BoundaryError("Invalid revoke list")
+    token = account.get_app_token()
+    dev = DeveloperSession(lambda: account.anisette.get_anisette_data(),
+                           token.token, account.adsid)
+
+    def on_max(certs):
+        if revoke:
+            return revoke
+        # First call: remember the certs so the frontend can ask the
+        # user; fail so the user re-POSTs with revoke=[serials].
+        session.provision_certs = [
+            {"certificateId": c.certificate_id, "machineName": c.machine_name,
+             "serialNumber": c.serial_number} for c in certs]
+        return []
+
+    result = prov.provision_all(dev, device_udid=udid,
+        device_name=body.get("device_name") or "iPhone",
+        main_bundle=bundle, extension_suffixes=suffixes,
+        app_name=body.get("app_name") or "Mirsa",
+        extensions_behavior=behavior, on_max_certs=on_max)
+    # Verify every downloaded profile before accepting it.
+    for identifier, profile in result.profiles.items():
+        parsed = parse_mobileprovision(profile.encoded_profile)
+        verify_mobileprovision(parsed, team_id=result.team.team_id,
+            bundle_id=identifier, udid=udid,
+            our_cert_der=result.certificate.cert_der,
+            expected_app_groups=[result.app_group])
+    session.provision_result = result
+    session.provision_certs = None
+    return {"ok": True, "provision": {
+        "team": {"teamId": result.team.team_id, "name": result.team.name},
+        "certificateId": result.certificate.certificate_id,
+        "serialNumber": result.certificate.serial_number,
+        "appGroup": result.app_group,
+        "profiles": [{"identifier": identifier, "uuid": p.uuid, "name": p.name}
+                     for identifier, p in result.profiles.items()]}}
+
+
 def make_server(session, port=0):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.0"
@@ -540,6 +616,37 @@ def make_server(session, port=0):
                     self.error(400, "apple_rejected")
                 except Exception:
                     self.error(502, "apple_failed", "Apple login failed", "فشل تسجيل دخول آبل")
+                return
+            if action == "provision":
+                # Free-team provisioning (Part 3). Body is JSON (<=16 KiB).
+                # Needs a logged-in AppleAccount in this Session.
+                if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1:
+                    self.error(400, "invalid_body_length")
+                    return
+                if self.headers.get_content_type() != "application/json":
+                    self.error(415, "json_required")
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "-1"))
+                    if not 0 <= length <= 16384:
+                        self.error(413, "body_too_large")
+                        return
+                    body = json.loads(self.rfile.read(length))
+                    self.respond(200, _provision_action(session, body))
+                except BoundaryError:
+                    # 7460 (max certs): the cert list is in
+                    # session.provision_certs so the frontend can ask the
+                    # user which serials to revoke.
+                    if session.provision_certs:
+                        self.respond(409, {"ok": False, "error": {
+                            "code": "max_certs",
+                            "message": "Certificate limit reached",
+                            "message_ar": "وصلت للحد الأقصى للشهادات",
+                            "certificates": session.provision_certs}})
+                    else:
+                        self.error(400, "provision_rejected")
+                except Exception:
+                    self.error(502, "provision_failed", "Provisioning failed", "فشل التجهيز")
                 return
             if action != "download":
                 self.error(404, "not_found")

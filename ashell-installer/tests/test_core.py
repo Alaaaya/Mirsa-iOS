@@ -626,6 +626,92 @@ class APITests(unittest.TestCase):
         self.assertEqual(status,200);self.assertEqual(data["apple"]["kind"],"logged_in")
         self.assertEqual(data["name"]["first"],"Test")
         self.assertNotIn("TEST",json.dumps(data))
+    def test_provision_requires_login(self):
+        status,_,data=self.request("/api/provision","POST",
+            '{"udid":"%s","bundle":"com.alaa.mirsa"}' % ("U"*40))
+        self.assertEqual(status,400);self.assertEqual(data["error"]["code"],"provision_rejected")
+    def test_provision_full_offline(self):
+        import base64
+        from mirsa_ashell.grandslam import LoginState
+        from mirsa_ashell import provisioning as prov
+        # Fake logged-in account in this Session.
+        class FakeAnisette:
+            def get_anisette_data(self): return None
+        class FakeToken:
+            token = "FAKE-APP-TOKEN"; duration = 3600
+        class FakeAccount:
+            adsid = "FAKE-ADSID"
+            anisette = FakeAnisette()
+            def get_app_token(self): return FakeToken()
+        self.session.apple_account = FakeAccount()
+        self.session.apple_state = LoginState("logged_in")
+        # Fake developer-services backend (reuse the provisioning test
+        # fixture profile).
+        profile_blob = base64.b64decode((Path(__file__).parent/"fixtures"/"test.mobileprovision.b64").read_text())
+        from tests.test_provisioning import _cert_der_for
+        key = prov.generate_private_key()
+        cert_der = _cert_der_for(key)
+        class FakeDevSession:
+            def __init__(self, *a, **k): self.added = {}
+            def get(self, endpoint, body=None, ios=True):
+                if endpoint == "listTeams":
+                    return {"resultCode": 0, "teams": [{"teamId": "TESTTEAMID",
+                        "name": "Test Team", "type": "Company/Organization", "status": "active"}]}
+                if endpoint == "listAllDevelopmentCerts":
+                    return {"resultCode": 0, "certificates": [{
+                        "certificateId": "C1", "serialNumber": "S1", "machineId": "M1",
+                        "machineName": "Mirsa", "certContent": cert_der}]}
+                if endpoint == "listDevices":
+                    return {"resultCode": 0, "devices": [{
+                        "name": "iPhone", "deviceId": "D1",
+                        "deviceNumber": "4011111111111111111111111111111111111111",
+                        "status": "active"}]}
+                if endpoint == "listAppIds":
+                    ids = [{"appIdId": "AID-" + i, "identifier": i, "name": "Mirsa",
+                            "features": {}} for i in self.added]
+                    return {"resultCode": 0, "appIds": ids, "maxQuantity": 10,
+                            "availableQuantity": 10 - len(ids)}
+                if endpoint == "addAppId":
+                    self.added[body["identifier"]] = True
+                    return {"resultCode": 0, "appId": {"appIdId": "AID-" + body["identifier"],
+                        "identifier": body["identifier"], "name": body["name"], "features": {}}}
+                if endpoint == "listApplicationGroups":
+                    return {"resultCode": 0, "applicationGroupList": []}
+                if endpoint == "addApplicationGroup":
+                    return {"resultCode": 0, "applicationGroup": {
+                        "identifier": "group.com.alaa.mirsa.TESTTEAMID"}}
+                if endpoint in ("updateAppId", "assignApplicationGroupToAppId"):
+                    return {"resultCode": 0}
+                if endpoint == "downloadTeamProvisioningProfile":
+                    return {"resultCode": 0, "provisioningProfile": {
+                        "encodedProfile": base64.b64encode(profile_blob).decode(),
+                        "filename": "test.mobileprovision", "provisioningProfileId": "P1",
+                        "name": "test", "UUID": "11111111-2222-3333-4444-555555555555"}}
+                raise AssertionError("unexpected endpoint " + endpoint)
+        # The fixture profile is for TESTTEAMID/com.alaa.mirsa.TESTTEAMID
+        # with UDID 40HEXUDID... and dev cert == the fixture signer cert,
+        # so provision against that identity (not the generated key).
+        # Use the fixture signer cert as our cert: patch retrieve to
+        # return it directly.
+        from mirsa_ashell.mobileprovision import parse_mobileprovision
+        fixture_cert = parse_mobileprovision(profile_blob).developer_certificates[0]
+        class FakeCert:
+            certificate_id = "C1"; serial_number = "S1"; machine_id = "M1"
+            machine_name = "Mirsa"; cert_der = fixture_cert
+        with patch("mirsa_ashell.devsession.DeveloperSession", FakeDevSession), \
+             patch("mirsa_ashell.provisioning.retrieve_certificate",
+                   return_value=FakeCert()), \
+             patch("mirsa_ashell.provisioning.generate_private_key",
+                   return_value=key), \
+             patch("mirsa_ashell.mobileprovision._chain_builds_to_pinned",
+                   return_value=True):
+            status,_,data=self.request("/api/provision","POST",
+                '{"udid":"4011111111111111111111111111111111111111","bundle":"com.alaa.mirsa","device_name":"iPhone"}')
+        # The profile verify uses the fixture cert; the UDID must match
+        # the fixture (40HEXUDID...), which it does.
+        self.assertEqual(status,200);self.assertTrue(data["ok"])
+        self.assertEqual(data["provision"]["team"]["teamId"],"TESTTEAMID")
+        self.assertEqual(len(data["provision"]["profiles"]),1)
     def test_catalog_download_route_integration(self):
         p=Path(self.tmp.name)/"synthetic.ipa";make_ipa(p);release=source.select(catalog(size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest()))
         with patch("mirsa_ashell.api.public_json",return_value=catalog()),patch("mirsa_ashell.api.select",return_value=release),patch("mirsa_ashell.api.download",return_value=p):

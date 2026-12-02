@@ -205,17 +205,9 @@ def install_device_command(args):
     return 0
 
 
-def apple_login_command(args):
-    """Headless Apple ID login (device test path for Part 2).
-
-    Reads the password from the terminal (never from argv), discovers a
-    consented anisette server, provisions anisette if needed, runs the
-    SRP login + 2FA state machine (2FA code read from stdin), and
-    derives the xcode app token. Nothing is written to disk except the
-    anisette state plist (device attestation, no account data). The
-    password, SPD and tokens live in RAM only, for this run.
-    """
-    import getpass
+def _build_account(args):
+    """Server pick + explicit consent + anisette provider + GrandSlam +
+    AppleAccount. Returns (account, provider). The caller runs login()."""
     from .anisette import (servers, consent_record, DISCLOSURE,
                           RemoteV3AnisetteProvider, NeedsProvisioning,
                           IncorrectlyProvisioned)
@@ -225,9 +217,6 @@ def apple_login_command(args):
     email = args.email
     if not email:
         raise BoundaryError("An Apple ID email is required (--email)")
-    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
-    if not password:
-        raise BoundaryError("Apple password required")
     store = StateStore(args.state_dir)
     server_url = args.server
     if not server_url:
@@ -260,27 +249,47 @@ def apple_login_command(args):
             provider.provision(gs, force_reset=True)
     else:
         raise BoundaryError("Anisette provisioning did not complete")
-    account = AppleAccount(email, provider, grandslam=gs)
-    def callback(state):
-        print("Apple needs: %s" % state.kind)
-        if state.kind == "needs_device_2fa":
-            reply = input("Send the code to a trusted device? (devices/abort): ").strip().lower()
-            return "devices" if reply == "devices" else "abort"
-        if state.kind in ("needs_device_2fa_verification", "needs_sms_2fa_verification"):
-            code = input("6-digit code (or resend/abort): ").strip()
-            if code.lower() == "resend":
-                return "resend"
-            if code.lower() == "abort":
-                return "abort"
-            return "code:" + code
-        if state.kind == "needs_sms_2fa":
-            for n in state.numbers:
-                print("  %s: %s (last two %s)" % (n.get("id"), n.get("numberWithDialCode"), n.get("lastTwoDigits")))
-            choice = input("SMS number id (or abort): ").strip()
-            return "sms:" + choice if choice.isdigit() else "abort"
-        return "abort"
+    return AppleAccount(email, provider, grandslam=gs), provider
+
+
+def _two_factor_prompt(state):
+    print("Apple needs: %s" % state.kind)
+    if state.kind == "needs_device_2fa":
+        reply = input("Send the code to a trusted device? (devices/abort): ").strip().lower()
+        return "devices" if reply == "devices" else "abort"
+    if state.kind in ("needs_device_2fa_verification", "needs_sms_2fa_verification"):
+        code = input("6-digit code (or resend/abort): ").strip()
+        if code.lower() == "resend":
+            return "resend"
+        if code.lower() == "abort":
+            return "abort"
+        return "code:" + code
+    if state.kind == "needs_sms_2fa":
+        for n in state.numbers:
+            print("  %s: %s (last two %s)" % (n.get("id"), n.get("numberWithDialCode"), n.get("lastTwoDigits")))
+        choice = input("SMS number id (or abort): ").strip()
+        return "sms:" + choice if choice.isdigit() else "abort"
+    return "abort"
+
+
+def apple_login_command(args):
+    """Headless Apple ID login (device test path for Part 2).
+
+    Reads the password from the terminal (never from argv), discovers a
+    consented anisette server, provisions anisette if needed, runs the
+    SRP login + 2FA state machine (2FA code read from stdin), and
+    derives the xcode app token. Nothing is written to disk except the
+    anisette state plist (device attestation, no account data). The
+    password, SPD and tokens live in RAM only, for this run.
+    """
+    import getpass
+    ar = args.lang == "ar"
+    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
+    if not password:
+        raise BoundaryError("Apple password required")
+    account, provider = _build_account(args)
     try:
-        state = account.login(password, two_factor_callback=callback)
+        state = account.login(password, two_factor_callback=_two_factor_prompt)
     finally:
         password = None
     first, last = account.get_name()
@@ -292,9 +301,75 @@ def apple_login_command(args):
     return 0
 
 
+def provision_command(args):
+    """Headless provisioning (device test path for Part 3).
+
+    Logs in (Part 2), then runs the full Part 3 flow: team, certificate
+    (reuse-first, else CSR), device registration, App IDs, App Group,
+    and per-bundle profiles. The private key stays in RAM for this run;
+    it is printed only as a SHA-256 fingerprint, never as bytes. The
+    profiles are verified (Part 3 must-checks) before being reported.
+    On 7460 (max certs) the existing certs are listed and the user
+    picks serials to revoke (never auto-revoke).
+    """
+    import getpass
+    from .devsession import DeveloperSession
+    from .mobileprovision import parse_mobileprovision, verify_mobileprovision
+    from . import provisioning as prov
+    ar = args.lang == "ar"
+    udid = args.udid
+    if not udid or len(udid) != 40 or not all(c in "0123456789abcdefABCDEF" for c in udid):
+        raise BoundaryError("A 40-hex UDID is required (--udid)")
+    password = getpass.getpass("Apple password: " if not ar else "كلمة سر آبل: ")
+    if not password:
+        raise BoundaryError("Apple password required")
+    account, provider = _build_account(args)
+    try:
+        state = account.login(password, two_factor_callback=_two_factor_prompt)
+    finally:
+        password = None
+    first, last = account.get_name()
+    print("Logged in as %s %s." % (first, last) if not ar else "تم تسجيل الدخول باسم %s %s." % (first, last))
+    token = account.get_app_token()
+    dev = DeveloperSession(lambda: provider.get_anisette_data(),
+                           token.token, account.adsid)
+    # Extension suffixes come from the IPA (Part 4), but for the CLI the
+    # user passes them explicitly (e.g. --extension .liveactivity).
+    suffixes = [s if s.startswith(".") else "." + s for s in (args.extension or [])]
+    def on_max(certs):
+        print("Certificate limit reached (7460). Existing certificates:")
+        for c in certs:
+            print("  %s — %s (serial %s)" % (c.machine_name, c.certificate_id, c.serial_number))
+        reply = input("Serials to revoke, comma-separated (or empty to stop): ").strip()
+        return [s.strip() for s in reply.split(",") if s.strip()]
+    result = prov.provision_all(dev, device_udid=udid,
+        device_name=args.device_name or "iPhone",
+        main_bundle=args.bundle or "com.alaa.mirsa",
+        extension_suffixes=suffixes, app_name=args.app_name or "Mirsa",
+        extensions_behavior=args.extensions_behavior or "reuse_main",
+        on_max_certs=on_max)
+    import hashlib
+    key_fp = hashlib.sha256(result.private_key_der).hexdigest()[:16]
+    print("Team: %s (%s)" % (result.team.name, result.team.team_id))
+    print("Certificate: %s (serial %s)" % (result.certificate.certificate_id,
+                                           result.certificate.serial_number))
+    print("Private key fingerprint (SHA-256, first 16 hex): %s" % key_fp)
+    print("App Group: %s" % result.app_group)
+    for identifier, profile in result.profiles.items():
+        parsed = parse_mobileprovision(profile.encoded_profile)
+        verify_mobileprovision(parsed, team_id=result.team.team_id,
+            bundle_id=identifier, udid=udid,
+            our_cert_der=result.certificate.cert_der,
+            expected_app_groups=[result.app_group])
+        print("Profile verified: %s (UUID %s, expires %s)" % (
+            identifier, parsed.uuid, parsed.expiration_date))
+    account.drop()
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="mirsa", description="Original a-Shell preparation build, not a complete installer")
-    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device", "apple-login"), default="wizard")
+    parser.add_argument("command", nargs="?", choices=("wizard", "doctor", "refresh", "install", "version", "servers", "pair", "install-device", "apple-login", "provision"), default="wizard")
     parser.add_argument("--lang", choices=("ar", "en"), default="ar")
     parser.add_argument("--auto-open", action="store_true", help="Open the wizard page immediately, without waiting for Return")
     parser.add_argument("--state-dir", help=argparse.SUPPRESS)
@@ -303,8 +378,14 @@ def main(argv=None):
     parser.add_argument("--pairing-file", help="Path to the RpPairingFile plist (created when pairing fresh)")
     parser.add_argument("--ipa", help="Local .ipa to upload and install (install-device)")
     parser.add_argument("--label", default="Mirsa", help="Host label shown to the device")
-    parser.add_argument("--email", help="Apple ID email (apple-login)")
-    parser.add_argument("--server", help="Anisette server URL (apple-login; lists servers if omitted)")
+    parser.add_argument("--email", help="Apple ID email (apple-login, provision)")
+    parser.add_argument("--server", help="Anisette server URL (apple-login, provision; lists servers if omitted)")
+    parser.add_argument("--udid", help="Device UDID, 40 hex (provision)")
+    parser.add_argument("--device-name", help="Device display name (provision)")
+    parser.add_argument("--bundle", help="Main bundle id, e.g. com.alaa.mirsa (provision)")
+    parser.add_argument("--app-name", help="App display name (provision)")
+    parser.add_argument("--extension", action="append", help="Extension suffix, e.g. .liveactivity (provision; repeatable)")
+    parser.add_argument("--extensions-behavior", choices=("reuse_main", "register_all"), default="reuse_main", help="reuse_main (default) or register_all (provision)")
     args = parser.parse_args(argv)
     try:
         if args.command == "version":
@@ -329,6 +410,8 @@ def main(argv=None):
             print(json.dumps(servers(), ensure_ascii=False, indent=2))
         elif args.command == "apple-login":
             return apple_login_command(args)
+        elif args.command == "provision":
+            return provision_command(args)
         else:
             wizard(args.lang, args.state_dir, auto_open=args.auto_open)
         return 0

@@ -7,6 +7,7 @@ from .errors import BoundaryError
 FEED_URL = "https://mirsa-app.github.io/apps.json"
 SERVERS_URL = "https://servers.sidestore.io/servers.json"
 ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+DEV_HOSTS = frozenset({"developerservices2.apple.com"})
 
 
 def require_https(url, hosts):
