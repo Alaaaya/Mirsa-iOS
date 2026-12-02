@@ -679,6 +679,8 @@ impl AfcClient {
     /// # Arguments
     /// * `packet` - The packet to send
     pub async fn send(&mut self, packet: AfcPacket) -> Result<(), IdeviceError> {
+        #[cfg(feature = "readonly_probe")]
+        crate::readonly_probe::afc_request(&packet)?;
         let packet = packet.serialize();
         self.idevice.send_raw(&packet).await?;
         Ok(())

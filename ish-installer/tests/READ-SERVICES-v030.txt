@@ -1,0 +1,37 @@
+Mirsa read-only service probe 0.3.0
+Base e87d75fc430144cc38e9f70c5421a3b3344977cd, mirsa/ish-installer.
+--check-services extends --read-device; neither mode pairs or writes records.
+Discovery saved altIRK/authTag, fixed 10.7.0.1, saved-key PairVerify,
+native TLS-PSK tunnel, jktcp, RSD and fresh saved-UDID comparison unchanged.
+IMPORTANT existing schema1 lacks peer signing public key. PairVerify peer
+signature is NOT fully verified. This does not add general-network mutual
+identity authentication. Same-phone endpoint+IRK+fresh UDID restriction stays.
+Only after identity match, inspect these two exact advertisements:
+com.apple.afc.shim.remote
+com.apple.mobile.installation_proxy.shim.remote
+Zero ports/remote-XPC variants refused. Both clients run RSDCheckin.
+AFC GetDevInfo raw key-values validated as u64, then ReadDir root only.
+Raw API avoids vendor typed usize storage overflow on 32-bit iSH.
+Lookup Any with BundleIDs=[com.alaa.mirsa], never Browse or inventory dump.
+Unexpected response bundles refused, no names/response payload printed/logged.
+Each service connection+checkin+read group bounded15s, total160s, close3s.
+Missing/unreadable service is explicitly incomplete, not install-ready.
+Feature-gated vendor readonly_probe permits only RSDCheckin, exact filtered
+Lookup, AFC GetDevInfo and root ReadDir. It blocks mutation commands and
+broad queries, caps plist/raw frames1MiB before allocation and checks AFC
+length ordering before subtraction/casts (including i386).
+No upload/install/upgrade/uninstall/mkdir/remove/file-write/StartSession,
+no AppleID authentication/certificate/profile creation, no record mutation.
+Local diagnostics only existing private directory, O_NOFOLLOW owned
+single-link regular file0600, overwritten/capped64KiB, fixed stage metadata.
+Service errors suppressed, no PIN/key/UDID/appinventory/payload dump.
+Tests:31 native PASS;31 i686-musl via qemu PASS;31 aarch64-musl via qemu PASS.
+Native release and both static musl release builds PASS.
+Wire tests verify checkin+GetDevInfo+rootReadDir and filtered Lookup only;
+malicious sizes/underflow, zero-port/XPC advertisements, inventory ignored
+filter and mutation policy all tested. Existing record tests unchanged.
+Emulated runtime both modes/both architectures: missing record creates no
+files; synthetic record bytes unchanged; log0600 and no synthetic secrets;
+discovery remains nonblocking fcntl, no setsockopt syscall.
+Physical --check-services against real iPhone still requires user execution.
+No merge/publication/device writes performed. Optional ntfy feature deferred.

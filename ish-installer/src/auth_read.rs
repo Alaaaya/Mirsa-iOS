@@ -233,7 +233,7 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
-pub async fn run(dir: &Path) -> Result<()> {
+pub async fn run(dir: &Path, check_services: bool) -> Result<()> {
     let mut saved = load(dir)?;
     read_log::init(dir)?;
     read_log::record("stage=record-load ok");
@@ -346,12 +346,15 @@ pub async fn run(dir: &Path) -> Result<()> {
                 std::println!("{}  {}", label, clean(value));
             }
         }
+        if check_services {
+            crate::service_check::run(&rsd, &mut adapter).await?;
+        }
         std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");
         Ok(())
     }
     .await;
     read_log::record("stage=tunnel-close begin");
-    let _ = adapter.close().await;
+    let _ = timeout(Duration::from_secs(3), adapter.close()).await;
     read_log::record("stage=tunnel-close done");
     drop(pairing);
     result

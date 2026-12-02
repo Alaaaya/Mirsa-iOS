@@ -31,7 +31,7 @@ pub fn init(dir: &Path) -> io::Result<()> {
     file.set_len(0)?;
     LOG.set(Mutex::new(file))
         .map_err(|_| io::Error::other("diagnostics already initialized"))?;
-    record("read-device version=0.2.1 local-only no-record-write");
+    record("read-device version=0.3.0 local-only no-record-write");
     Ok(())
 }
 pub fn record(message: &str) {

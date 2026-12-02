@@ -1,0 +1,34 @@
+[
+  {
+    "arch": "i386",
+    "mode": "--read-device",
+    "missing_no_files": true,
+    "pairing_bytes_unchanged": true,
+    "private_safe_log": true,
+    "no_setsockopt": true
+  },
+  {
+    "arch": "i386",
+    "mode": "--check-services",
+    "missing_no_files": true,
+    "pairing_bytes_unchanged": true,
+    "private_safe_log": true,
+    "no_setsockopt": true
+  },
+  {
+    "arch": "aarch64",
+    "mode": "--read-device",
+    "missing_no_files": true,
+    "pairing_bytes_unchanged": true,
+    "private_safe_log": true,
+    "no_setsockopt": true
+  },
+  {
+    "arch": "aarch64",
+    "mode": "--check-services",
+    "missing_no_files": true,
+    "pairing_bytes_unchanged": true,
+    "private_safe_log": true,
+    "no_setsockopt": true
+  }
+]

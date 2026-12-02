@@ -74,6 +74,8 @@ impl AfcPacket {
     pub async fn read(reader: &mut Idevice) -> Result<Self, IdeviceError> {
         let header = AfcPacketHeader::read(reader).await?;
         debug!("afc header: {header:?}");
+        #[cfg(feature = "readonly_probe")]
+        crate::readonly_probe::afc_lengths(header.entire_len, header.header_payload_len)?;
         let header_payload = reader
             .read_raw((header.header_payload_len - AfcPacketHeader::LEN) as usize)
             .await?;

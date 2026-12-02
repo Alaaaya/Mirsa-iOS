@@ -117,6 +117,8 @@ tun-rs = { version = "2.0.8", features = ["async_tokio"] }
 bytes = "1.10.1"
 
 [features]
+# This diagnostic binary only, never enable for an installer.
+readonly_probe = []
 default = ["aws-lc"]
 aws-lc = ["rustls", "rustls/aws-lc-rs", "tokio-rustls/aws-lc-rs"]
 ring = ["rustls", "rustls/ring", "tokio-rustls/ring"]

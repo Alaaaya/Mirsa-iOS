@@ -73,6 +73,9 @@ use crate::services::lockdown::LockdownClient;
 /// thread safety and debugging requirements.
 ///
 /// Tokio's TcpStream and UnixStream implement this trait.
+#[cfg(feature = "readonly_probe")]
+pub mod readonly_probe;
+
 pub trait ReadWrite: AsyncRead + AsyncWrite + Unpin + Send + Sync + std::fmt::Debug {}
 
 // Blanket implementation for any compatible type
@@ -361,6 +364,8 @@ impl Idevice {
     /// # Errors
     /// Returns `IdeviceError` if serialization or transmission fails
     async fn send_plist(&mut self, message: plist::Value) -> Result<(), IdeviceError> {
+        #[cfg(feature = "readonly_probe")]
+        readonly_probe::plist_request(&message)?;
         if let Some(socket) = &mut self.socket {
             debug!("Sending plist: {}", pretty_print_plist(&message));
 
@@ -535,6 +540,8 @@ impl Idevice {
     /// # Errors
     /// Returns `IdeviceError` if reading fails or connection is closed prematurely
     pub async fn read_raw(&mut self, len: usize) -> Result<Vec<u8>, IdeviceError> {
+        #[cfg(feature = "readonly_probe")]
+        readonly_probe::length(len as u64)?;
         if let Some(socket) = &mut self.socket {
             let mut buf = vec![0; len];
             socket.read_exact(&mut buf).await?;
@@ -614,6 +621,8 @@ impl Idevice {
             let mut buf = [0u8; 4];
             socket.read_exact(&mut buf).await?;
             let len = u32::from_be_bytes(buf);
+            #[cfg(feature = "readonly_probe")]
+            readonly_probe::length(u64::from(len))?;
             let mut buf = vec![0; len as usize];
             socket.read_exact(&mut buf).await?;
             let res: plist::Value = plist::from_bytes(&buf)?;
