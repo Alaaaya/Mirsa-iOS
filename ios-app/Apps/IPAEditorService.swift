@@ -191,6 +191,18 @@ enum IPAEditorService {
         return list
     }
 
+    /// Patch #73 (S-4) — every Mach-O's loads in the app, in ONE FFI call:
+    /// {relative_path: [loads]}. capture()/verify() used to call dependencies(of:)
+    /// once per binary (hundreds of FFI calls for TikTok). One call replaces them.
+    static func dependenciesAll(in app: URL) throws -> [String: [String]] {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("deps-all-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: out) }
+        try run("dependencies_all", input: app, output: out)
+        guard let size = try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 * 1024,
+              let map = try JSONSerialization.jsonObject(with: Data(contentsOf: out)) as? [String: [String]] else { return [:] }
+        return map
+    }
+
     static func existingLibraries(in app: URL) throws -> [ExistingProjectLibrary] {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("libraries-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }

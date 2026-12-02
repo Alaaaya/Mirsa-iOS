@@ -1285,7 +1285,9 @@ fn framework_executable(framework: &Path) -> Result<String> {
 
 /// Lists dylib load commands of a thin or FAT (first slice) 64-bit Mach-O. Read-only, bounded.
 fn dependencies(path: &Path) -> Result<Vec<String>> {
-    let all = read_macho(path)?;
+    // Patch #73 (S-4): dependencies() only inspects the load commands, so it
+    // reads through the read-only mapping (#72) — no tempfile copy per binary.
+    let all = read_macho_ro(path)?;
     let d = fat_macho::arm64(&all)?;
     if d.len() < 32 || u32at(d, 0)? != 0xfeedfacf { return Err("Only 64-bit little-endian Mach-O is supported".into()); }
     let count = u32at(d, 16)? as usize;
@@ -1310,6 +1312,31 @@ fn dependencies(path: &Path) -> Result<Vec<String>> {
     }
     if at != end { return Err("Invalid command count".into()); }
     if out.len() > 4096 { out.truncate(4096); }
+    Ok(out)
+}
+/// Batch dependency listing (Patch #73, audit S-4): one walk + one read-only
+/// Mach-O read per binary, all loads in a single JSON map
+/// {relative_path: [loads]}. PersonalInjectionProof.capture() used to call the
+/// "dependencies" operation once per Mach-O (hundreds of FFI calls for TikTok,
+/// each a thread spawn in editor_worker + a JSON round-trip + a read_macho).
+/// One call replaces them all; verify() uses the same batch. A malformed
+/// Mach-O fails the whole call, exactly like the per-file call did.
+fn dependencies_all(app: &Path) -> Result<BTreeMap<String, Vec<String>>> {
+    use std::io::Read;
+    let mut files = Vec::new();
+    walk(app, &mut files)?;
+    let mut out = BTreeMap::new();
+    for file in files {
+        if !file.is_file() { continue; }
+        // Same 4-byte magic pre-check as check_macho_file / signing_encryption:
+        // only Mach-O files reach dependencies().
+        let mut magic = [0u8; 4];
+        if File::open(&file).map_err(err)?.read_exact(&mut magic).is_err() { continue; }
+        if matches!(u32::from_be_bytes(magic), 0xfeedface|0xcefaedfe|0xfeedfacf|0xcffaedfe|0xcafebabe|0xcafebabf|0xbebafeca|0xbfbafeca) {
+            let relative = file.strip_prefix(app).map_err(err)?.to_string_lossy().into_owned();
+            out.insert(relative, dependencies(&file)?);
+        }
+    }
     Ok(out)
 }
 fn inject(app: &Path, executable: &str, libraries: &[String], first: bool) -> Result<()> {
@@ -1544,6 +1571,14 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
             if out.parent().is_none() { return Err("Invalid output".into()); }
             fs::write(out, json).map_err(err)
         }
+        // Patch #73 (S-4): one FFI call for every Mach-O's loads in the app.
+        "dependencies_all" => {
+            let map = dependencies_all(Path::new(&r.input))?;
+            let json = serde_json::to_vec(&map).map_err(err)?;
+            let out = Path::new(&r.output);
+            if out.parent().is_none() { return Err("Invalid output".into()); }
+            fs::write(out, json).map_err(err)
+        }
         "injection_capabilities" => injection_methods::capabilities_for(Path::new(&r.input),&r.injections,Path::new(&r.output)),
         "targets" => tweak_targets::list_targets(Path::new(&r.input),Path::new(&r.output)),
         "package_roots" => tweak_targets::package_roots(Path::new(&r.input),Path::new(&r.output)),
@@ -1666,6 +1701,37 @@ mod tests {
         assert!(dependencies(&p).is_err());
         fs::write(&p, b"garbage-garbage-garbage-garbage-garbage").unwrap();
         assert!(dependencies(&p).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn dependencies_all_lists_every_macho_once() {
+        // Patch #73 (S-4): one walk, one read per Mach-O, one JSON map.
+        let c1 = dylib_command(0xc, "@rpath/Foo.framework/Foo", None).unwrap();
+        let mut d = vec![0u8; 4096];
+        d[0..4].copy_from_slice(&0xfeedfacfu32.to_le_bytes());
+        d[4..8].copy_from_slice(&0x0100000cu32.to_le_bytes());
+        d[12..16].copy_from_slice(&2u32.to_le_bytes());
+        d[16..20].copy_from_slice(&1u32.to_le_bytes());
+        d[20..24].copy_from_slice(&(c1.len() as u32).to_le_bytes());
+        d[32..32 + c1.len()].copy_from_slice(&c1);
+        let dir = std::env::temp_dir().join(format!("mirsa-deps-all-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Frameworks/Foo.framework")).unwrap();
+        fs::write(dir.join("Main"), &d).unwrap();
+        fs::write(dir.join("Frameworks/Foo.framework/Foo"), &d).unwrap();
+        fs::write(dir.join("Info.plist"), b"not a mach-o").unwrap();
+        let map = dependencies_all(&dir).unwrap();
+        assert_eq!(map.len(), 2);
+        assert_eq!(map["Main"], vec!["@rpath/Foo.framework/Foo"]);
+        assert_eq!(map["Frameworks/Foo.framework/Foo"], vec!["@rpath/Foo.framework/Foo"]);
+        // A malformed Mach-O fails the whole call, like the per-file call did.
+        fs::write(dir.join("Main"), b"garbage-garbage-garbage-garbage-garbage").unwrap();
+        // 4-byte magic no longer matches, so the file is skipped, not failed.
+        assert_eq!(dependencies_all(&dir).unwrap().len(), 1);
+        let mut bad = d.clone();
+        bad[20..24].copy_from_slice(&0xffffffu32.to_le_bytes());
+        fs::write(dir.join("Frameworks/Foo.framework/Foo"), &bad).unwrap();
+        assert!(dependencies_all(&dir).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     fn ffi_json(request: serde_json::Value) -> serde_json::Value {

@@ -416,6 +416,10 @@ enum PersonalInjectionProof {
         }
         var deps: [String: [String]] = [:], resources: [String: String] = [:]
         var linked = Set<String>()
+        // Patch #73 (S-4): one FFI call for every Mach-O's loads, instead of
+        // one call per binary (hundreds for TikTok). The map is keyed by the
+        // same relative path capture() computes below.
+        let allLoads = try IPAEditorService.dependenciesAll(in: app)
         for file in all {
             let path = relative(file, app)
             if file.lastPathComponent == "MirsaLoadOrder.txt" {
@@ -442,7 +446,9 @@ enum PersonalInjectionProof {
                 }
                 continue
             }
-            let loads = try IPAEditorService.dependencies(of: file)
+            // A Mach-O missing from the batch is malformed — the per-file
+            // call used to throw for it, so the batch must fail the same way.
+            guard let loads = allLoads[path] else { throw failure }
             let relevant = loads.contains { dep in
                 dep.hasSuffix("/MirsaLoader.dylib") || requestedNames.contains { name in dep.hasSuffix("/" + name) || dep.contains("/" + name + "/") }
             }
@@ -466,8 +472,11 @@ enum PersonalInjectionProof {
         return Snapshot(dependencies: deps, resources: resources)
     }
     static func verify(_ snapshot: Snapshot, app: URL) throws {
+        // Patch #73 (S-4): one FFI call for every Mach-O's loads, instead of
+        // one call per recorded dependency path.
+        let allLoads = try IPAEditorService.dependenciesAll(in: app)
         for (path, expected) in snapshot.dependencies {
-            guard try IPAEditorService.dependencies(of: app.appendingPathComponent(path)) == expected else { throw failure }
+            guard allLoads[path] == expected else { throw failure }
         }
         for (path, sha) in snapshot.resources {
             guard try RuntimeOriginalIPA.hash(app.appendingPathComponent(path)) == sha else { throw failure }
@@ -643,7 +652,9 @@ enum PersonalCertificateSigner {
                 originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress, scan: scan)
         }
         guard try PersonalInjectionProof.componentHashes(options) == sourceComponents else { throw PersonalInjectionProof.failure }
-        _ = try PersonalInjectionProof.capture(app: app, options: options)
+        // Patch #73 (S-4): the throwaway capture() is gone — sign() (and
+        // exportConfigurationOnly()) capture the same state right after
+        // prepare(), and nothing changes the tweaks in between.
         try RuntimeOriginalIPA.verify(ipa, expected: originalSHA)
         return (root, app, info)
     }
