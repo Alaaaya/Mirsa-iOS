@@ -94,7 +94,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        println!("Mirsa iSH pairing probe 0.1.0");
+        println!("Mirsa iSH pairing probe 0.1.1");
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -108,7 +108,14 @@ async fn run() -> Result<()> {
     if dir.join("pairing.plist").exists() {
         return Err("يوجد ملف اقتران محفوظ. الاختبار لن يستبدله.".into());
     }
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .await
+        .map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("bind(TCP pairing, 0.0.0.0:0) failed ({e})"),
+            )
+        })?;
     let port = listener.local_addr()?.port();
     let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));
     let mut record = RpPairingFile::generate("Mirsa");
@@ -141,7 +148,8 @@ async fn run() -> Result<()> {
     ios_ux::try_open_settings();
     let result: Result<()> = tokio::select! {
         r = async {
-            let (stream, _) = listener.accept().await?;
+            let (stream, _) = listener.accept().await
+                .map_err(|e|std::io::Error::new(e.kind(),format!("accept(TCP pairing, port {port}) failed ({e})")))?;
             let socket = RpPairingSocket::new_device(stream);
             let mut host = PairableHost::new(socket, host_info).with_setup_pin(pin)?;
             let peer = host.accept(&mut record, |_| async {}).await?;

@@ -105,3 +105,20 @@ directory directly or embedding secrets into a public URL. That import and
 a real pair-verify/tunnel test are intentionally deferred. Future background
 refresh, certificate recovery and failed-step resumption must preserve this
 identity but require their own validated iOS implementation.
+
+
+Version 0.1.1 device fix
+
+Physical iOS 27/iSH confirmed download/SHA, printed code, clipboard copy and TCP
+listener creation. The subsequent address-in-use failure is consistent with
+the old UDP 5353 bind, now explicitly labeled. UDP binding now sets SO_REUSEADDR,
+tries SO_REUSEPORT nonfatally, and tries source port 5353. If occupied or denied,
+a fresh socket binds an ephemeral source port. Destination remains UDP 5353.
+Syscall, protocol and port are printed on network errors; startup prints actual
+source port. Set MIRSA_PROBE_FORCE_EPHEMERAL=1 to bypass source 5353 intentionally.
+
+Ephemeral-source responses may be rejected by a conforming native mDNS client.
+Avoiding the bind error is NOT proof of Settings discovery. The physical device
+must verify that next. Tests deliberately hold an exclusive UDP port and verify
+fallback plus actual datagram transmission. The probe still has no pairing
+success claim before real SRP acceptance.
