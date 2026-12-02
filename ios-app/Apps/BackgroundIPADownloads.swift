@@ -160,6 +160,13 @@ final class MirsaDownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
+        if identifier == MirsaFileDownloads.identifier {
+            // Patch #63: file-manager downloads (link / WebDAV are handed to
+            // the caller; this only wakes the session after a relaunch).
+            MirsaFileDownloads.shared.backgroundCompletion = completionHandler
+            MirsaFileDownloads.shared.reconnect()
+            return
+        }
         guard identifier == BackgroundIPADownloads.identifier else { completionHandler(); return }
         BackgroundIPADownloads.shared.backgroundCompletion = completionHandler
         BackgroundIPADownloads.shared.reconnect()

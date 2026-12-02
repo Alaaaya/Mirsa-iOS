@@ -26,6 +26,21 @@ struct BundleFileBrowserView: View {
     @State private var dumpTarget: DumpTarget?
     enum CreateKind { case folder, file }
 
+    // MARK: - Patch #63: file manager (multi-select, sort, hidden, downloads)
+    @State private var selecting = false
+    @State private var selected: Set<String> = []
+    @AppStorage("mirsa.files.sort") private var sortRaw = "name"
+    @AppStorage("mirsa.files.showHidden") private var showHidden = false
+    @State private var entryDates: [String: Date] = [:]
+    @State private var showLinkSheet = false
+    @State private var showWebDAV = false
+    @State private var showDownloads = false
+    @State private var showWiFi = false
+    @State private var confirmDeleteSelected = false
+
+    private enum FileSort: String, CaseIterable { case name, size, date, type }
+    private var sortOrder: FileSort { FileSort(rawValue: sortRaw) ?? .name }
+
     var body: some View {
         List {
             if !manager.overlay.isEmpty {
@@ -51,14 +66,50 @@ struct BundleFileBrowserView: View {
         .toolbar {
             ToolbarItemGroup {
                 NavigationLink { BundleSearchView(manager: manager, directory: directory, onChange: onChange) } label: { Image(systemName: "magnifyingglass") }
+                // Patch #63: download (link / WebDAV / downloads page).
                 Menu {
+                    Button { showLinkSheet = true } label: { Label(MirsaTr.ft("Enter link"), systemImage: "link") }
+                    Button { showWebDAV = true } label: { Label(MirsaTr.ft("Remote WebDAV"), systemImage: "server.rack") }
+                    Button { showDownloads = true } label: { Label(MirsaTr.ft("Downloads"), systemImage: "arrow.down.circle") }
+                } label: { Image(systemName: "arrow.down.circle") }
+                // Patch #63: the create/import actions moved here from the
+                // old "+" menu, next to multi-select, sort and hidden files,
+                // so there is one "more" menu and no duplicated items.
+                Menu {
+                    Button { selecting = true; selected = [] } label: { Label(MirsaTr.ft("Select"), systemImage: "checkmark.circle") }
                     Button { createName = ""; creating = .folder } label: { Label(MirsaTr.ft("New folder"), systemImage: "folder.badge.plus") }
                     Button { createName = ""; creating = .file } label: { Label(MirsaTr.ft("New file"), systemImage: "doc.badge.plus") }
                     Button { importing = true } label: { Label(MirsaTr.ft("Import file"), systemImage: "square.and.arrow.down") }
                     if hasClipboard, let p = BundleFileManager.Clipboard.path {
                         Button { paste(p) } label: { Label(MirsaTr.ft("Paste here"), systemImage: "doc.on.clipboard") }
                     }
-                } label: { Image(systemName: "plus.circle") }
+                    Menu(MirsaTr.ft("Sort")) {
+                        sortButton(.name, MirsaTr.ft("Sort by name"))
+                        sortButton(.size, MirsaTr.ft("Sort by size"))
+                        sortButton(.date, MirsaTr.ft("Sort by date"))
+                        sortButton(.type, MirsaTr.ft("Sort by type"))
+                    }
+                    Toggle(MirsaTr.ft("Show hidden"), isOn: $showHidden)
+                } label: { Image(systemName: "ellipsis.circle") }
+                // Patch #63: Wi-Fi transfer from a computer (existing server).
+                Button { showWiFi = true } label: { Image(systemName: "wifi") }
+            }
+            if selecting {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button(MirsaTr.ft("Select all")) { selected = Set(entries.map(\.path)) }
+                    Spacer()
+                    Text(MirsaTr.ft("%d selected", selected.count))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    if !selected.isEmpty {
+                        ShareLink(items: selectedURLs) {
+                            Label(MirsaTr.ft("Share"), systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button(MirsaTr.ft("Delete"), role: .destructive) { confirmDeleteSelected = true }
+                        .disabled(selected.isEmpty)
+                    Button(MirsaTr.ft("Cancel")) { selecting = false; selected = [] }
+                }
             }
         }
         .alert(creating == .folder ? MirsaTr.ft("New folder") : MirsaTr.ft("New file"), isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
@@ -94,11 +145,49 @@ struct BundleFileBrowserView: View {
         .sheet(item: $dumpTarget) { t in
             NavigationStack { ClassDumpView(url: t.url, title: t.title) }
         }
+        // Patch #63: download (link), WebDAV, downloads page, Wi-Fi transfer.
+        .sheet(isPresented: $showLinkSheet) {
+            MirsaFileDownloadLinkSheet { url in
+                MirsaFileDownloads.shared.start(url: url, onComplete: stageDownloadedFile)
+            }
+        }
+        .sheet(isPresented: $showWebDAV) {
+            MirsaWebDAVView(onFile: stageDownloadedFile)
+        }
+        .sheet(isPresented: $showDownloads) {
+            MirsaFileDownloadsView()
+        }
+        .sheet(isPresented: $showWiFi) {
+            NavigationStack { WebUploadView() }
+        }
+        .alert(MirsaTr.ft("Delete selected"), isPresented: $confirmDeleteSelected) {
+            Button(MirsaTr.ft("Delete"), role: .destructive) { deleteSelected() }
+            Button(MirsaTr.ft("Cancel"), role: .cancel) {}
+        } message: {
+            Text(MirsaTr.ft("%d selected", selected.count))
+        }
+        .onChange(of: showHidden) { _ in reload() }
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaFileDownloadCompleted)) { _ in
+            notice = MirsaTr.ft("Download finished")
+            reload()
+        }
     }
 
     @ViewBuilder private func row(_ e: BundleEntry) -> some View {
-        let reason = manager.protectedReason(e.path)
-        Group {
+        if selecting {
+            // Patch #63: in selection mode a tap toggles the row instead of
+            // navigating; no context menu or swipe actions.
+            Button { toggleSelection(e) } label: {
+                HStack {
+                    Image(systemName: selected.contains(e.path) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected.contains(e.path) ? MirsaPalette.accent : .secondary)
+                    rowLabel(e)
+                }
+            }
+            .buttonStyle(.plain)
+        } else {
+            let reason = manager.protectedReason(e.path)
+            Group {
             switch e.kind {
             case .directory:
                 NavigationLink { BundleFileBrowserView(manager: manager, directory: e.path, onChange: onChange) } label: {
@@ -155,6 +244,7 @@ struct BundleFileBrowserView: View {
                 Button(MirsaTr.lit("Rename")) { newName = e.name; renaming = e }.tint(.blue)
             } else { Button(MirsaTr.lit("Protected")) { error = reason }.tint(.gray) }
         }
+        }
     }
 
     /// Name on top, size (files) or item count (folders) underneath in
@@ -196,12 +286,121 @@ struct BundleFileBrowserView: View {
         reload()
     }
     private func reload() {
-        do { entries = try manager.list(directory) } catch { self.error = String(describing: error) }
+        do {
+            var list = try manager.list(directory)
+            if !showHidden { list = list.filter { !$0.name.hasPrefix(".") } }
+            var dates: [String: Date] = [:]
+            for e in list {
+                if let url = try? manager.fileURL(of: e.path),
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                   let date = attrs[.modificationDate] as? Date {
+                    dates[e.path] = date
+                }
+            }
+            entryDates = dates
+            entries = sorted(list)
+        } catch { self.error = String(describing: error) }
         var counts: [String: Int] = [:]
         for e in entries where e.kind == .directory {
             if let kids = try? manager.list(e.path) { counts[e.path] = kids.count }
         }
         folderCounts = counts
+    }
+
+    /// Patch #63: sort (name / largest first / newest first / type, folders
+    /// first). The name tie-break keeps the order stable.
+    private func sorted(_ list: [BundleEntry]) -> [BundleEntry] {
+        let byName: (BundleEntry, BundleEntry) -> Bool = {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+        switch sortOrder {
+        case .name:
+            return list.sorted(by: byName)
+        case .size:
+            return list.sorted { $0.size == $1.size ? byName($0, $1) : $0.size > $1.size }
+        case .date:
+            return list.sorted {
+                let d0 = entryDates[$0.path] ?? .distantPast
+                let d1 = entryDates[$1.path] ?? .distantPast
+                return d0 == d1 ? byName($0, $1) : d0 > d1
+            }
+        case .type:
+            return list.sorted {
+                let k0 = kindOrder($0.kind), k1 = kindOrder($1.kind)
+                return k0 == k1 ? byName($0, $1) : k0 < k1
+            }
+        }
+    }
+
+    private func kindOrder(_ kind: BundleFileKind) -> Int {
+        switch kind {
+        case .directory: return 0
+        case .plist: return 1
+        case .text: return 2
+        case .binary: return 3
+        }
+    }
+
+    // MARK: - Patch #63 helpers
+
+    private func sortButton(_ order: FileSort, _ label: String) -> some View {
+        Button {
+            sortRaw = order.rawValue
+            reload()
+        } label: {
+            HStack {
+                Text(label)
+                if sortOrder == order { Image(systemName: "checkmark") }
+            }
+        }
+    }
+
+    private func toggleSelection(_ e: BundleEntry) {
+        if selected.contains(e.path) { selected.remove(e.path) }
+        else { selected.insert(e.path) }
+    }
+
+    /// URLs of the selected entries (files only — folders cannot be shared).
+    private var selectedURLs: [URL] {
+        entries.filter { selected.contains($0.path) && $0.kind != .directory }
+            .compactMap { try? manager.fileURL(of: $0.path) }
+    }
+
+    /// Deletes the selected entries (protected ones are skipped and reported).
+    private func deleteSelected() {
+        var failures: [String] = []
+        for path in selected {
+            do { try manager.stageDelete(path) }
+            catch { failures.append(path) }
+        }
+        if !failures.isEmpty {
+            error = MirsaTr.ft("Could not delete %d item(s)", failures.count)
+        }
+        selecting = false
+        selected = []
+        onChange()
+        reload()
+    }
+
+    /// Stages a downloaded file (link or WebDAV) into this folder. On failure
+    /// the file falls back to Download Inbox so it is not lost. The caller
+    /// (the download manager) owns the temp file until this runs.
+    private func stageDownloadedFile(_ file: URL) {
+        let name = file.lastPathComponent
+        do {
+            try manager.stageImport(from: file, intoDirectory: directory)
+            onChange()
+            try? FileManager.default.removeItem(at: file)
+        } catch {
+            let inbox = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Download Inbox", isDirectory: true)
+            try? FileManager.default.createDirectory(at: inbox, withIntermediateDirectories: true)
+            let dest = inbox.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try? FileManager.default.removeItem(at: dest)
+            }
+            try? FileManager.default.moveItem(at: file, to: dest)
+        }
     }
 
     // MARK: - file tools (patch #45)
