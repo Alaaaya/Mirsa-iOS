@@ -109,7 +109,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.9 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.10 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -158,7 +158,9 @@ async fn run() -> Result<()> {
     } else {
         "احفظ الكود، واكتبه بالإعدادات"
     };
-    let caption = &format!("{caption}\nاكبس Enter لإعادة الإرسال، q للخروج");
+    let caption = &format!(
+        "{caption}\nإذا ما ظهر الزر، طفي Wi-Fi وانتقل للبيانات\nارجع لهون واكبس Enter، بعدها شغّل Wi-Fi\nتأكد LocalDevVPN متصل وافتح نمط المطور\nاكبس Enter لإعادة الإرسال، q للخروج"
+    );
     screen::show(&pin, caption);
     ios_ux::try_open_settings();
     let (enter_tx, mut enter_rx) = tokio::sync::mpsc::channel::<bool>(8);
