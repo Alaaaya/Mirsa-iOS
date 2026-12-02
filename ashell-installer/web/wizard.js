@@ -6,7 +6,7 @@ const T={ar:{back:"رجوع",steps:["ملف الاقتران","ربط الجها
  appT:"حساب Apple",appD:"بيانات الدخول بتروح مباشرة من هالمثبّت المحلي لـ Apple، وما بتنحفظ.",id:"Apple ID",pw:"كلمة السر",c2:"رمز التحقق",
  dlT:"اختر التطبيق",dlD:"اختر التطبيق والقناة.",dl:"نزّل",signT:"التوقيع",signD:"توقيع التطبيق بحسابك.",sign:"وقّع",
  inT:"التثبيت",inD:"تثبيت التطبيق على جهازك.",inst:"ثبّت",done:"تمّ",unavail:"غير متوفر بعد",stable:"مستقر",nightly:"نايتلي",custom:"ملف .ipa مخصص",url:"رابط .ipa (https)",
- err:"صار خطأ"},
+ err:"صار خطأ",handoff:"للتجديد التلقائي من ميرسا لازم تستورد ملف الاقتران وشهادة P12 مع مفتاحها وملف profile يدويًا داخل ميرسا (غير تلقائي بعد)."},
 en:{back:"Back",steps:["Pairing","Device","Apple ID","Download","Sign","Install"],
  blocked:"Can't reach the local installer. Make sure it is running in a-Shell and reload.",
  pairT:"Pairing file",pairD:"Enable Developer Mode, start LocalDevVPN, and enter the 6-digit pairing code.",code:"Pairing code",next:"Next",
@@ -14,7 +14,7 @@ en:{back:"Back",steps:["Pairing","Device","Apple ID","Download","Sign","Install"
  appT:"Apple ID",appD:"Credentials go straight from this local installer to Apple and are never stored.",id:"Apple ID",pw:"Password",c2:"Verification code",
  dlT:"Choose app",dlD:"Pick the app and channel.",dl:"Download",signT:"Sign",signD:"Sign the app with your account.",sign:"Sign",
  inT:"Install",inD:"Install the app on your device.",inst:"Install",done:"Done",unavail:"Not available yet",stable:"Stable",nightly:"Nightly",custom:"Custom .ipa",url:".ipa URL (https)",
- err:"Something went wrong"}};
+ err:"Something went wrong",handoff:"For self-refresh, import the pairing file and P12 (with private key) plus profile into Mirsa manually. Automatic handoff is not available yet."}};
 let lang="ar",st=null,i=0,sel={app:"mirsa",channel:"stable"},note=null,need2fa=false,busy=false;
 const $=s=>document.querySelector(s),view=$("#view"),N=["pairing","device","apple","download","sign","install"];
 const t=k=>T[lang][k];
@@ -37,16 +37,14 @@ function render(){document.documentElement.lang=lang;$("#back").hidden=i===0;$("
  else if(i===2)card=[el("h1",{},t("appT")),el("p",{},t("appD")),field(t("id"),"email","aid","username"),field(t("pw"),"password","apw","current-password"),
   need2fa?field(t("c2"),"text","a2","one-time-code"):null,
   el("button",{class:"btn",disabled:busy,on:{click:()=>{const b={apple_id:$("#aid").value.trim(),password:$("#apw").value};if(need2fa)b.code=$("#a2").value.trim();$("#apw").value="";run("apple",b,()=>{need2fa=false})}}},t("next"))];
- else if(i===3){const apps=(cap.apps||[]).length?cap.apps:[{id:"mirsa",name:"Mirsa",available:true}];
+ else if(i===3){const apps=[{id:"mirsa",name:"Mirsa",available:true}];
   card=[el("h1",{},t("dlT")),el("p",{},t("dlD")),
   ...apps.map(a=>el("button",{class:"opt","aria-pressed":sel.app===a.id,disabled:!a.available,on:{click:()=>{sel.app=a.id;render()}}},a.name,a.available?null:el("small",{},t("unavail")))),
   el("button",{class:"opt","aria-pressed":sel.channel==="stable",on:{click:()=>{sel.channel="stable";render()}}},t("stable")),
   el("button",{class:"opt","aria-pressed":sel.channel==="nightly",disabled:!chan.nightly,on:{click:()=>{sel.channel="nightly";render()}}},t("nightly"),chan.nightly?null:el("small",{},t("unavail"))),
-  el("button",{class:"opt","aria-pressed":sel.app==="custom",disabled:!cap.custom_ipa,on:{click:()=>{sel.app="custom";render()}}},t("custom"),cap.custom_ipa?null:el("small",{},t("unavail"))),
-  sel.app==="custom"?field(t("url"),"url","cu"):null,
-  el("button",{class:"btn",disabled:busy,on:{click:()=>{const b={app:sel.app,channel:sel.channel};if(sel.app==="custom")b.url=$("#cu").value.trim();run("download",b)}}},t("dl"))]}
+  el("button",{class:"btn",disabled:busy,on:{click:()=>{const b={app:"mirsa",channel:sel.channel};run("download",b)}}},t("dl"))]}
  else if(i===4)card=[el("h1",{},t("signT")),el("p",{},t("signD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("sign")}},t("sign"))];
- else card=[el("h1",{},t("inT")),el("p",{},t("inD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("install",{},()=>{note={k:"ok",t:t("done")}})}},t("inst"))];
+ else card=[el("h1",{},t("inT")),el("p",{},t("inD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("install",{},()=>{note={k:"ok",t:t("done")+" — "+t("handoff")}})}},t("inst"))];
  view.append(el("div",{class:"card"},card,msg()));
  if(busy){const b=el("div",{class:"bar"},el("b"));view.append(b)}}
 $("#back").onclick=()=>{if(i>0){i--;note=null;render()}};
