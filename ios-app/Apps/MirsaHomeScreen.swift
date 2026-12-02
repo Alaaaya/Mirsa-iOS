@@ -323,6 +323,22 @@ struct MirsaHomeItemsGrid<Tile: View, Icon: View>: View {
     @ViewBuilder let tile: (String) -> Tile
     @ViewBuilder let icon: (String) -> Icon
 
+    /// Patch #79 (build fix): explicit initializer — the memberwise init did
+    /// not accept the `columns:` argument (CI 46838673240).
+    init(store: MirsaHomeLayoutStore, items: [MirsaHomeItem], editing: Bool, jiggle: Bool, columns: Int = 3,
+         onOpenFolder: @escaping (String) -> Void, onPlaced: @escaping (String) -> Void = { _ in },
+         @ViewBuilder tile: @escaping (String) -> Tile, @ViewBuilder icon: @escaping (String) -> Icon) {
+        self.store = store
+        self.items = items
+        self.editing = editing
+        self.jiggle = jiggle
+        self.columns = columns
+        self.onOpenFolder = onOpenFolder
+        self.onPlaced = onPlaced
+        self.tile = tile
+        self.icon = icon
+    }
+
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(items) { item in

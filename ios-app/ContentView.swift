@@ -1497,7 +1497,10 @@ struct VPNStatusRow: View {
 /// and keep content clear of it.
 extension LiquidTabItem {
     /// The app's main tabs, shared by the floating dock and the App Store bar's Mirsa menu.
-    @MainActor static var mainTabs: [LiquidTabItem] {
+    /// Patch #79 (build fix): nonisolated — the body only does plain string
+    /// lookups (L.t / tr / static titles), so the @MainActor isolation broke
+    /// every nonisolated caller (CI 46838673240).
+    nonisolated static var mainTabs: [LiquidTabItem] {
         [
             LiquidTabItem(tab: .apps, title: L.t("tab"), icon: "square.grid.2x2"),
             LiquidTabItem(tab: .sources, title: tr("Sources", "السورسات"), icon: "shippingbox"),

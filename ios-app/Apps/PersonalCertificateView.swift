@@ -368,7 +368,7 @@ enum PersonalInjectionProof {
     static func record(_ archive: URL, source: URL, options: PersonalProjectOptions, hashes: [String: String], snapshot: Snapshot, sourceSHA256: String? = nil) throws {
         var record = Attempt(attemptID: options.attemptID, draftRevision: options.draftRevision,
                              selectedComponentIDs: options.selectedComponentIDs,
-                             sourceSHA256: sourceSHA256 ?? RuntimeOriginalIPA.hash(source), componentSHA256: hashes,
+                             sourceSHA256: sourceSHA256 ?? (try RuntimeOriginalIPA.hash(source)), componentSHA256: hashes,
                              outputSHA256: try RuntimeOriginalIPA.hash(archive), installed: snapshot)
         record.translateToArabic = options.translateToArabic
         record.mirsaVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
