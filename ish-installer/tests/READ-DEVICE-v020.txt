@@ -1,0 +1,38 @@
+Read-only same-iPhone connectivity probe 0.2.0
+Command mode: --read-device
+
+23 Rust unit/protocol tests pass.
+Both i686 and aarch64 musl release builds pass; static, stripped ELF.
+Both binaries run under qemu; absent record is a clean nonzero failure,
+with no HOME files/directories created.
+Schema-1 private record loading tested byte-for-byte unchanged.
+Symlink and world-readable records refused, not repaired.
+Mismatched IRK metadata / unsupported schema refused.
+mDNS split TXT and SRV records tested; wrong authTag does not match.
+
+Normal output is Arabic without packet logs, PINs, credentials or full UDID.
+No pairing consent, SRP, installation, Apple login, lockdown StartSession,
+device-setting change or record replacement is called by this mode.
+Temporary TCP tunnel listener and RSD handshake are session-only network activity.
+Only the saved same-device LocalDevVPN endpoint 10.7.0.1 is dialed.
+mDNS answers accepted only from loopback / 10.7.0.1, and the saved peer
+altIRK must validate the advertised authTag before dialing a port.
+
+Flow: private record -> mDNS/authTag -> initial handshake -> PairVerify
+using saved signing identity -> temporary TCP TLS-PSK tunnel -> user-mode
+IPv6 TCP -> RSD device properties -> compare fresh device ID -> close.
+Library connect() is intentionally not used: it can fall back to pairing.
+
+Security limitation:
+The existing schema-1 responder did not persist the peer Ed25519 signing key.
+The vendored verifier authenticates the saved host key to the phone, but does
+not independently validate the peer M2 Ed25519 signature. This is NOT a
+general-network mutually authenticated client. It is restricted to a local
+same-iPhone VPN endpoint, saved-altIRK discovery and final ID consistency.
+No new trust-on-first-use key is silently saved. A future schema upgrade
+needs an explicitly approved re-pair to retain the peer signing public key.
+
+On-device discovery / PairVerify / TLS tunnel / fresh RSD info remain
+UNTESTED in this build. Unit/build success is not device success.
+Only cached peer name/model and fresh whitelisted RSD version/product
+properties are displayed after a matching fresh UDID is obtained.

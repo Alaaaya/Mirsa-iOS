@@ -14,6 +14,7 @@ use idevice::remote_pairing::{
     RpPairingSocket,
 };
 mod advertise;
+mod auth_read;
 mod compat;
 mod discovery;
 mod ios_ux;
@@ -101,7 +102,12 @@ async fn main() {
         std::sync::atomic::Ordering::Relaxed,
     );
     if let Err(err) = run().await {
-        eprintln!("تعذّر إكمال اختبار مرسى. {err}");
+        if std::env::args().any(|a| a == "--read-device") {
+            std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
+            std::eprintln!("{err}");
+        } else {
+            eprintln!("تعذّر إكمال اختبار مرسى. {err}");
+        }
         std::process::exit(1);
     }
 }
@@ -109,8 +115,13 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.11 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.2.0 ({})", std::env::consts::ARCH);
         return Ok(());
+    }
+    if args.iter().any(|a| a == "--read-device") {
+        let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
+        return tokio::time::timeout(std::time::Duration::from_secs(110), auth_read::run(&dir))
+            .await?;
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
         .unwrap_or_else(|_| "600".into())

@@ -1,11 +1,11 @@
 [package]
 name = "mirsa-pair-probe"
-version = "0.1.11"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
-idevice = { path = "vendor/idevice", default-features = false, features = ["remote_pairing", "tcp", "rustcrypto"] }
+idevice = { path = "vendor/idevice", default-features = false, features = ["remote_pairing", "tcp", "rustcrypto", "rsd", "tunnel_tcp_stack"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "signal", "sync"] }
 simple-dns = "0.13"
 socket2 = { version = "0.6", features = ["all"] }
@@ -22,4 +22,5 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+base64 = "0.22"
 serde_json = "1"
