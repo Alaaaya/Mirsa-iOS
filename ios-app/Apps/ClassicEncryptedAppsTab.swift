@@ -94,7 +94,6 @@ struct ClassicEncryptedAppsTab: View {
             #endif
             await storeAccount.refresh()
         }
-        .onChange(of: section) { _, _ in Task { await storeAccount.refresh() } }
         .onReceive(NotificationCenter.default.publisher(for: MirsaStoreIdentityLoader.readyNotification)) { _ in
             Task { storeLoginAvailable = true; await storeAccount.refresh() }
         }

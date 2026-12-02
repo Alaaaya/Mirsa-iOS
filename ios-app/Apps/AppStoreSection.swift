@@ -105,15 +105,23 @@ final class AppStoreSectionModel: ObservableObject {
     func updateAccount(_ value: MirsaStoreAccount?) {
         let changed = account != value
         sessionRevision += 1
-        account = value
-        loaded = true
+        if changed { account = value }
+        if !loaded { loaded = true }
         if changed {
             let previousHistory = historyTask
             previousHistory?.cancel(); historyTask = nil; historyGeneration = UUID()
             refreshingPurchases = false; historyDate = nil; cachedPurchases = []
-            if let value, let data = try? Data(contentsOf: purchaseCacheURL(value)),
-               let items = try? JSONDecoder().decode([MirsaStorePurchase].self, from: data) {
-                cachedPurchases = items
+            if let value {
+                let url = purchaseCacheURL(value), generation = historyGeneration
+                Task {
+                    let items = await Task.detached(priority: .utility) {
+                        guard let data = try? Data(contentsOf: url) else { return [MirsaStorePurchase]() }
+                        return (try? JSONDecoder().decode([MirsaStorePurchase].self, from: data)) ?? []
+                    }.value
+                    guard self.account == value, self.historyGeneration == generation,
+                          self.historyDate == nil else { return }
+                    self.cachedPurchases = items
+                }
             }
             if value != nil { Task {
                 _ = try? await previousHistory?.value

@@ -63,6 +63,8 @@ struct ClassicAppStoreAccountView: View {
     @State private var searched = false
     @State private var discoveryGenre: Int?
     @State private var chartApps: [StoreChartApp] = []
+    @State private var chartCache: [String: [StoreChartApp]] = [:]
+    @State private var chartDetailCache: [String: MirsaStoreApp] = [:]
     @State private var chartLoadedKey = ""
     @State private var chartLoading = false
     @State private var chartFailed = false
@@ -160,6 +162,7 @@ struct ClassicAppStoreAccountView: View {
             // Account switched: drop in-flight work and every account-specific result immediately.
             operationGeneration = UUID(); preflightTask?.cancel(); preflightTask = nil; work?.cancel(); work = nil; busy = nil; transfer = nil; progressAttempt = nil
             results = []; accountAvailable = []; metadata = [:]; pendingOS = nil
+            chartDetailCache = [:]
             recovery = nil; ownership = [:]; versionListAttempted = []; versions = [:]; chosen = [:]
             if value == nil { selected = nil }
         }
@@ -632,11 +635,19 @@ struct ClassicAppStoreAccountView: View {
 
     @MainActor private func loadChart() async {
         let key = discoveryKey, country = effectiveCountry.lowercased(), genre = discoveryGenre
+        // The discovery subtree disappears on detail navigation. Its .task
+        // runs again on Back, which used to clear the chart and refetch it.
+        if let cached = chartCache[key] {
+            chartApps = cached; chartLoadedKey = key; chartLoading = false; chartFailed = false
+            return
+        }
         chartApps = []; chartFailed = false; chartLoading = true; chartLoadedKey = key
         do {
             let apps = try await StoreDiscovery.load(country: country, genre: genre)
             try Task.checkCancellation()
             guard key == discoveryKey else { return }
+            if chartCache.count >= 24 { chartCache.removeAll() }
+            chartCache[key] = apps
             chartApps = apps; chartLoading = false
         } catch {
             guard !Task.isCancelled, key == discoveryKey else { return }
@@ -648,9 +659,18 @@ struct ClassicAppStoreAccountView: View {
         guard busy == nil else { return }
         run(t("Loading app…", "عم نحمّل التطبيق…", "بارکردنی ئەپ…", "Sepan tê barkirin…")) {
             let country = effectiveCountry
-            let found = try await client.search(term: String(chart.id), country: country, limit: 1)
-            guard let app = found.first(where: { $0.id == chart.id }) else {
-                throw StoreDiscovery.Failure.invalidFeed
+            let key = country.lowercased() + "|" + String(chart.id)
+            let app: MirsaStoreApp
+            if let cached = chartDetailCache[key] {
+                app = cached
+            } else {
+                let found = try await client.search(term: String(chart.id), country: country, limit: 1)
+                guard let match = found.first(where: { $0.id == chart.id }) else {
+                    throw StoreDiscovery.Failure.invalidFeed
+                }
+                app = match
+                if chartDetailCache.count >= 100 { chartDetailCache.removeAll() }
+                chartDetailCache[key] = match
             }
             var available: Set<Int64> = []
             if otherStore, let accountCountry = account?.country {

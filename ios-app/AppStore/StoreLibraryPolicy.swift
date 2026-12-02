@@ -110,8 +110,40 @@ enum StoreCatalog {
             ratingCount: item.userRatingCount.flatMap { $0 >= 0 ? $0 : nil },
             sizeBytes: item.fileSizeBytes.flatMap(Int64.init).flatMap { $0 >= 0 ? $0 : nil })
     }
+    /// Presentation only. Never use this cache to authorize a licence or price.
+    static func display(appID: Int64, country: String) async throws -> StoreCatalogItem {
+        try await StoreCatalogDisplayCache.shared.item(appID: appID, country: country)
+    }
+
     static func fetch(appID: Int64? = nil, bundleID: String? = nil, country: String) async throws -> StoreCatalogItem {
         try await StoreCatalogTransport.shared.fetch(appID: appID, bundleID: bundleID, country: country)
+    }
+}
+
+/// Isolated from SwiftUI's main actor. Coalesces detail re-entry without
+/// changing the fresh fetch used by wishlist/commerce preflight.
+private actor StoreCatalogDisplayCache {
+    static let shared = StoreCatalogDisplayCache()
+    private struct Entry { let item: StoreCatalogItem; let date: Date }
+    private var entries: [String: Entry] = [:]
+    private var inflight: [String: Task<StoreCatalogItem, Error>] = [:]
+
+    func item(appID: Int64, country: String) async throws -> StoreCatalogItem {
+        let cc = try MirsaStorePolicy.country(country).lowercased()
+        let key = cc + "|" + String(appID)
+        if let hit = entries[key], Date().timeIntervalSince(hit.date) < 300 { return hit.item }
+        if let running = inflight[key] { return try await running.value }
+        let task = Task { try await StoreCatalog.fetch(appID: appID, country: cc) }
+        inflight[key] = task
+        defer { inflight[key] = nil }
+        let result = try await task.value
+        if entries.count >= 100 {
+            if let oldest = entries.min(by: { $0.value.date < $1.value.date })?.key {
+                entries.removeValue(forKey: oldest)
+            }
+        }
+        entries[key] = Entry(item: result, date: Date())
+        return result
     }
 }
 

@@ -185,7 +185,7 @@ struct StoreCatalogDetailCard: View {
                 }.font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
                 if !item.screenshots.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack { ForEach(item.screenshots, id: \.self) { u in
+                        LazyHStack { ForEach(item.screenshots, id: \.self) { u in
                             // Cached + downsampled (180pt ≈ 540px): AsyncImage
                             // re-downloads and decodes the full-size shot on every appearance.
                             MirsaRemoteImage(url: u, maxPixel: 540, contentMode: .fit) { Color.gray.opacity(0.2) }
@@ -216,9 +216,15 @@ struct StoreCatalogDetailCard: View {
             }
             if let message { Text(message).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning) }
         }
-        .task(id: app.id) {
-            item = nil; failed = false
-            do { item = try await StoreCatalog.fetch(appID: app.id, bundleID: nil, country: country) } catch { failed = true }
+        .task(id: country.lowercased() + "|" + String(app.id)) {
+            failed = false
+            do {
+                let result = try await StoreCatalog.display(appID: app.id, country: country)
+                try Task.checkCancellation()
+                item = result
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
         }
     }
 }

@@ -787,7 +787,7 @@ struct StoreGalleryCatalogSection: View {
             }
             if let item, !item.screenshots.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
+                    LazyHStack(spacing: 12) {
                         ForEach(item.screenshots, id: \.self) { url in
                             // Cached + downsampled (320pt ≈ 960px): AsyncImage
                             // re-downloads and decodes the full-size shot on every appearance.
@@ -837,9 +837,15 @@ struct StoreGalleryCatalogSection: View {
                 }
             }
         }
-        .task(id: app.id) {
-            item = nil; failed = false
-            do { item = try await StoreCatalog.fetch(appID: app.id, bundleID: nil, country: country) } catch { failed = true }
+        .task(id: country.lowercased() + "|" + String(app.id)) {
+            failed = false
+            do {
+                let result = try await StoreCatalog.display(appID: app.id, country: country)
+                try Task.checkCancellation()
+                item = result
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
         }
     }
 
