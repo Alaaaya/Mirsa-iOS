@@ -1233,6 +1233,7 @@ struct AppsSettingsSheet: View {
     @State private var adminNote: String?
     @State private var showCertificates = false
     @State private var showDailyShortcut = false
+    @ObservedObject private var storage = MirsaStorageEngine.shared
     private func claim() async {
         do { _ = try await ForgeClient.json(["action": "admin-claim", "code": adminCode]); NotificationCenter.default.post(name: .mirsaDiagnosticIdentityChanged, object: nil); adminCode = ""; adminNote = tr("Admin access enabled on this device.", "تفعّلت صلاحية المشرف.", ckb: "چالاک کرا.", kmr: "Çalak bû.") }
         catch { adminNote = tr("Invalid or expired code.", "الكود غلط أو منتهي.", ckb: "کۆدەکە هەڵەیە یان بەسەرچووە.", kmr: "Kod çewt an qediyaye.") }
@@ -1305,6 +1306,20 @@ struct AppsSettingsSheet: View {
                     }
                 }
                 MirsaTempCleanRow()
+                Section(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar")) {
+                    NavigationLink {
+                        MirsaStorageView()
+                    } label: {
+                        HStack {
+                            Label(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar"), systemImage: "internaldrive")
+                            Spacer()
+                            Text(storage.totalText).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                }
+                .onAppear {
+                    if storage.scannedAt == nil { storage.scan() }
+                }
                 Section(tr("Theme", "الثيم")) {
                     Picker(tr("Theme", "الثيم"), selection: $theme) {
                         ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
