@@ -27,28 +27,34 @@ def device_modules_available():
 
 
 def web_status():
-    """Report the wizard web/ dir (same candidates as api.resolve_web_dir).
+    """Report the wizard web assets (siboot-style: package resource first).
 
-    Kept inline here (no api import) so runtime stays importable on its
-    own. Returns the resolved dir and which of the four assets exist.
+    Tries pkgutil.get_data("mirsa_ashell", "web/<name>") for each asset,
+    then the filesystem web/ dir next to the package. Returns which
+    source served each asset, so a missing page is diagnosable on device.
     """
-    candidates = [Path(__file__).parent.parent / "web"]
-    if sys.path and sys.path[0]:
-        candidates.append(Path(sys.path[0]) / "web")
-    found = None
-    for candidate in candidates:
-        try:
-            resolved = candidate.resolve()
-        except Exception:
-            continue
-        if resolved.is_dir() and (resolved / "index.html").is_file():
-            found = resolved
-            break
-    web = found or (Path(__file__).parent.parent / "web").resolve()
+    try:
+        from .api import read_web_asset
+    except Exception:
+        read_web_asset = None
     assets = {}
+    sources = {}
     for name in ("index.html", "wizard.css", "api.js", "wizard.js"):
-        assets[name] = (web / name).is_file()
-    return {"dir": str(web), "index": assets["index.html"], "assets": assets}
+        data, source = (None, None)
+        if read_web_asset is not None:
+            try:
+                data, source = read_web_asset(name)
+            except Exception:
+                data, source = None, None
+        assets[name] = data is not None
+        sources[name] = source
+    web = None
+    try:
+        from .api import resolve_web_dir
+        web = str(resolve_web_dir())
+    except Exception:
+        web = None
+    return {"dir": web, "index": assets["index.html"], "assets": assets, "sources": sources}
 
 
 def doctor():

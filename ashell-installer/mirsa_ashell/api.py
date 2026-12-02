@@ -2,6 +2,7 @@
 import hmac
 import json
 import mimetypes
+import pkgutil
 import secrets
 import sys
 import threading
@@ -30,22 +31,64 @@ MESSAGE = "Device layer ready (pairing, tunnel, AFC, install) — not device-tes
 MESSAGE_AR = "طبقة الجهاز جاهزة (اقتران، نفق، رفع، تثبيت) — بس مو مجرّبة على جهاز حقيقي بعد. تسجيل دخول آبل والتوقيع مو منفّذين بعد."
 
 
-def resolve_web_dir(web_directory=None):
-    """Locate the wizard web/ dir that actually contains index.html.
+WEB_ASSETS = ("index.html", "wizard.css", "api.js", "wizard.js")
 
-    The __file__-derived path can be wrong on iOS when the home path
-    passes through a symlink (e.g. /var -> /private/var) that resolves
-    differently for the module file and the extracted app dir, so try
-    every plausible location and keep the first one that really holds
-    index.html. Falls back to the __file__-derived dir (resolved) so a
-    missing page stays a clean 404 and doctor() can report it.
+
+def _html_escape(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def read_web_asset(name, searched=None):
+    """Read a wizard web asset, siboot-style: from the loaded package first.
+
+    Primary: pkgutil.get_data("mirsa_ashell", "web/" + name). This reads
+    the file through the package's own loader, so it works whether the
+    package lives in an extracted directory or inside the payload zip,
+    and no filesystem path has to be guessed (the iOS home can pass
+    through symlinks that resolve differently per lookup). Fallback: the
+    filesystem web/ dir next to the package. `searched` (a list) is
+    filled with every location tried, for the diagnostic error page.
+    Returns (bytes, source-description) or (None, None).
+    """
+    if searched is not None:
+        searched.append("package mirsa_ashell, resource web/" + name)
+    try:
+        data = pkgutil.get_data("mirsa_ashell", "web/" + name)
+    except Exception:
+        data = None
+    if data is not None:
+        return data, "package mirsa_ashell, resource web/" + name
+    for candidate in (Path(__file__).parent / "web",
+                      Path(sys.path[0]) / "mirsa_ashell" / "web" if sys.path and sys.path[0] else None,
+                      Path(__file__).parent.parent / "web"):
+        if candidate is None:
+            continue
+        if searched is not None:
+            searched.append(str(candidate / name))
+        try:
+            p = candidate / name
+            if p.is_file() and not p.is_symlink():
+                return p.read_bytes(), str(p)
+        except Exception:
+            continue
+    return None, None
+
+
+def resolve_web_dir(web_directory=None):
+    """Filesystem web/ dir, for doctor() and the fallback path.
+
+    Prefers the web/ dir inside the loaded mirsa_ashell package; falls
+    back to the old sibling web/ dir. Returns the first that holds
+    index.html, else the package one (resolved).
     """
     candidates = []
     if web_directory:
         candidates.append(Path(web_directory))
-    candidates.append(Path(__file__).parent.parent / "web")
+    candidates.append(Path(__file__).parent / "web")
     if sys.path and sys.path[0]:
-        candidates.append(Path(sys.path[0]) / "web")
+        candidates.append(Path(sys.path[0]) / "mirsa_ashell" / "web")
+    candidates.append(Path(__file__).parent.parent / "web")
     for candidate in candidates:
         try:
             resolved = candidate.resolve()
@@ -53,7 +96,7 @@ def resolve_web_dir(web_directory=None):
             continue
         if resolved.is_dir() and (resolved / "index.html").is_file():
             return resolved
-    return (Path(__file__).parent.parent / "web").resolve()
+    return (Path(__file__).parent / "web").resolve()
 
 
 class Session:
@@ -152,14 +195,30 @@ def make_server(session, port=0):
                 self.error(404, "not_found")
                 return
             # Serve a fixed asset allowlist only. No Documents/state downloads.
+            # The file is read from the loaded package (siboot-style), so no
+            # filesystem path has to be guessed on the device.
             asset = {"/": "index.html", "/index.html": "index.html", "/wizard.css": "wizard.css",
                      "/api.js": "api.js", "/wizard.js": "wizard.js"}.get(self.path)
-            root = session.web.resolve()
-            p = (root / asset).resolve() if asset else None
-            if not p or not p.is_file() or p.is_symlink() or p.parent != root:
+            if not asset:
                 self.error(404, "not_found")
                 return
-            self.respond(200, p.read_bytes(), mimetypes.guess_type(asset)[0] or "application/octet-stream")
+            searched = []
+            data, source = read_web_asset(asset, searched)
+            if data is None:
+                # Show the failure as a readable page (with the searched
+                # locations), not a truncated JSON line in the navigator.
+                lines = "".join("<li>%s</li>" % _html_escape(s) for s in searched)
+                page = ("<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
+                        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                        "<title>Mirsa — page missing</title></head><body style=\"font:17px -apple-system,system-ui,sans-serif;margin:0;padding:32px 20px\">"
+                        "<h1>صفحة الواجهة مو موجودة</h1>"
+                        "<p>Wizard page not found. Run <b>mirsa doctor</b> in a-Shell and reinstall the package.</p>"
+                        "<p>دوّرت هون:</p><ul>" + lines + "</ul>"
+                        "<p>Package: mirsa_ashell, resource: web/" + _html_escape(asset) + "</p>"
+                        "</body></html>")
+                self.respond(404, page.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            self.respond(200, data, mimetypes.guess_type(asset)[0] or "application/octet-stream")
 
         def do_POST(self):
             if not self.path.startswith("/api/"):

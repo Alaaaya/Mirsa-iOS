@@ -22,7 +22,7 @@ def build(root, output, archive_url):
     wheel=urllib.request.urlopen(entry["url"],timeout=30).read(1024**2)
     if hashlib.sha256(wheel).hexdigest()!=SRP_SHA: raise ValueError("SRP upstream wheel changed")
     members={}
-    for directory in ("mirsa_ashell","web"):
+    for directory in ("mirsa_ashell",):
         for p in (root/directory).rglob("*"):
             if p.is_file() and not p.is_symlink() and "__pycache__" not in p.parts and p.suffix!=".pyc":
                 members[p.relative_to(root).as_posix()]=p.read_bytes()

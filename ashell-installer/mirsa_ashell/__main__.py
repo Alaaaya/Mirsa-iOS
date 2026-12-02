@@ -32,9 +32,13 @@ def wizard(language="ar", directory=None, auto_open=False):
     with store.locked():
         remove_orphaned_workspaces(store.path)
         session = Session(store.path)
-        if not (session.web / "index.html").is_file():
-            print("صفحة الواجهة مو موجودة (%s). أعد تثبيت الحزمة." % session.web if ar else
-                  "Wizard page missing (%s). Reinstall the package." % session.web)
+        from .api import read_web_asset
+        _data, _source = read_web_asset("index.html")
+        if _data is None:
+            searched = []
+            read_web_asset("index.html", searched)
+            print("صفحة الواجهة مو موجودة. دوّرت هون: %s. أعد تثبيت الحزمة." % "; ".join(searched) if ar else
+                  "Wizard page missing. Searched: %s. Reinstall the package." % "; ".join(searched))
         server = make_server(session)
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
