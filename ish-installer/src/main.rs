@@ -109,7 +109,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.10 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.11 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -123,14 +123,21 @@ async fn run() -> Result<()> {
     if dir.join("pairing.plist").exists() {
         return Err("يوجد ملف اقتران محفوظ. الاختبار لن يستبدله.".into());
     }
+    diagnostics::init_file(&dir)?;
+    idevice::remote_pairing::set_pairing_observer(diagnostics::record);
+    diagnostics::record("probe started; waiting for incoming TCP");
     let _terminal = terminal::Terminal::enter()?;
     discovery::browse();
     let listener = discovery::listener()?;
     let port = listener.local_addr()?.port();
+    diagnostics::record(&format!(
+        "listener bound={} SRV advertised_port={port}",
+        listener.local_addr()?
+    ));
     let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));
     let suffix = format!("{:04X}", rand::rng().random_range(0..=65535u32));
     let host_name = format!("Mirsa {suffix}");
-    let mut record = RpPairingFile::generate(&host_name);
+    let record = RpPairingFile::generate(&host_name);
     let host_info = PairableHostInfo::generate(&host_name, "Mac17,7");
     let saved_host_info = host_info.clone();
     let hostname = format!("Mirsa-{suffix}.local.");
@@ -214,12 +221,25 @@ async fn run() -> Result<()> {
         _ = monitor => unreachable!(),
         Some(()) = quit_rx.recv() => Err("تم إيقاف الاختبار.".into()),
         r = async {
-            let (stream, _) = listener.accept().await
-                .map_err(|e|std::io::Error::new(e.kind(),format!("accept(TCP pairing, port {port}) failed ({e})")))?;
-            let socket = RpPairingSocket::new_device(stream);
-            let mut host = PairableHost::new(socket, host_info).with_setup_pin(pin.clone())?;
-            let peer = host.accept(&mut record, |_| async {}).await?;
-            save_record(&dir, &record, &saved_host_info, &peer)?;
+            loop {
+                let (stream, peer_addr) = listener.accept().await?;
+                diagnostics::record(&format!("TCP accepted peer={} local={:?}; handshake starting", peer_addr, stream.local_addr()));
+                let socket = RpPairingSocket::new_device(stream);
+                let mut host = PairableHost::new(socket, host_info.clone()).with_setup_pin(pin.clone())?;
+                let mut attempt_record = record.clone();
+                let attempt = tokio::time::timeout(Duration::from_secs(120),
+                    host.accept(&mut attempt_record, |_| async {})).await;
+                match attempt {
+                    Ok(Ok(peer)) => {
+                        diagnostics::record("SRP M6 sent; saving trust record");
+                        save_record(&dir, &attempt_record, &saved_host_info, &peer)?;
+                        diagnostics::record("trust record saved; pairing successful");
+                        break;
+                    }
+                    Ok(Err(e)) => diagnostics::record(&format!("TCP pairing closed category={:?}; last stage above; listening for retry", std::mem::discriminant(&e))),
+                    Err(_) => diagnostics::record("TCP pairing timed out after 120s; closing; listening for retry"),
+                }
+            }
             println!("تم اقتران مرسى بنجاح.");
             println!("تم الحفظ في ~/.mirsa/pairing.plist");
             Ok(())
@@ -231,6 +251,11 @@ async fn run() -> Result<()> {
             Err("تم إيقاف الاختبار.".into())
         }
     };
+    diagnostics::record(if result.is_ok() {
+        "probe result success"
+    } else {
+        "probe result error (see last recorded stage)"
+    });
     screen::show(
         &pin,
         if result.is_ok() {

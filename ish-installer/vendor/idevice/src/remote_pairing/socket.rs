@@ -66,6 +66,28 @@ impl<R: ReadWrite> RpPairingSocket<R> {
         }
     }
 
+
+    async fn read_counted(&mut self, buf: &mut [u8], stage: &str) -> Result<(), IdeviceError> {
+        let mut received = 0;
+        while received < buf.len() {
+            match self.inner.read(&mut buf[received..]).await {
+                Ok(0) => {
+                    super::observe_pairing(&format!("RX EOF stage={stage} bytes={received}/{}", buf.len()));
+                    return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+                }
+                Ok(n) => {
+                    received += n;
+                    super::observe_pairing(&format!("RX read stage={stage} bytes={n} total={received}/{}", buf.len()));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    super::observe_pairing(&format!("RX error stage={stage} kind={:?} bytes={received}/{}", e.kind(), buf.len()));
+                    return Err(e.into());
+                }
+            }
+        }
+        Ok(())
+    }
     async fn send_rppairing(&mut self, value: impl Serialize) -> Result<(), IdeviceError> {
         let value = serde_json::to_string(&value)?;
         let x = value.as_bytes();
@@ -74,7 +96,11 @@ impl<R: ReadWrite> RpPairingSocket<R> {
         frame.extend_from_slice(RPPAIRING_MAGIC);
         frame.extend_from_slice(&(x.len() as u16).to_be_bytes());
         frame.extend_from_slice(x);
-        self.inner.write_all(&frame).await?;
+        super::observe_pairing(&format!("TX frame bytes={}", frame.len()));
+        self.inner.write_all(&frame).await.map_err(|e| {
+            super::observe_pairing(&format!("TX error kind={:?}", e.kind()));
+            e
+        })?;
         self.inner.flush().await?;
         Ok(())
     }
@@ -120,14 +146,17 @@ impl<R: ReadWrite> RpPairingSocketProvider for RpPairingSocket<R> {
     ) -> Pin<Box<dyn Future<Output = Result<plist::Value, IdeviceError>> + Send + 'a>> {
         Box::pin(async move {
             let mut magic = vec![0u8; RPPAIRING_MAGIC.len()];
-            self.inner.read_exact(&mut magic).await?;
+            super::observe_pairing("RX awaiting frame magic");
+            self.read_counted(&mut magic, "magic").await?;
+            super::observe_pairing(if magic == RPPAIRING_MAGIC { "RX frame magic matches" } else { "RX frame magic MISMATCH" });
 
             let mut packet_len_bytes = [0u8; 2];
-            self.inner.read_exact(&mut packet_len_bytes).await?;
+            self.read_counted(&mut packet_len_bytes, "length").await?;
             let packet_len = u16::from_be_bytes(packet_len_bytes);
+            super::observe_pairing(&format!("RX declared frame bytes={packet_len}"));
 
             let mut value = vec![0u8; packet_len as usize];
-            self.inner.read_exact(&mut value).await?;
+            self.read_counted(&mut value, "payload").await?;
 
             debug!("recv_rppairing: {packet_len} json bytes");
             trace!(
@@ -135,7 +164,9 @@ impl<R: ReadWrite> RpPairingSocketProvider for RpPairingSocket<R> {
                 String::from_utf8_lossy(&value)
             );
 
+            super::observe_pairing("RX complete payload; parsing JSON (payload not logged)");
             let value: serde_json::Value = serde_json::from_slice(&value)?;
+            super::observe_pairing("RX JSON parsed");
 
             // Try plain first, then return the whole message dict for encrypted
             if let Some(v) = value

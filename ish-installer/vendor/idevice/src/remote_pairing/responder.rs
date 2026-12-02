@@ -191,9 +191,11 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
     /// Receive the device's handshake request and reply with our device info.
     async fn handshake(&mut self) -> Result<(), IdeviceError> {
         debug!("Waiting for device handshake request");
+        super::observe_pairing("Waiting for device handshake request");
         let request = self.inner.recv_plain().await?;
         debug!("Handshake request: {request:#?}");
 
+        super::observe_pairing(&format!("RX envelope request={} response={} event={}", request.get_by("request").is_some(), request.get_by("response").is_some(), request.get_by("event").is_some()));
         let handshake = request
             .get_by("request")
             .and_then(|x| x.get_by("_0"))
@@ -209,6 +211,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
             .and_then(|x| x.as_boolean())
             .unwrap_or(false)
         {
+            super::observe_pairing("handshake attemptPairVerify=true; unsupported new setup path");
             return Err(IdeviceError::UnexpectedResponse(
                 "device requested pair-verify; only device-initiated pair-setup is supported"
                     .into(),
@@ -266,6 +269,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
         Fut: std::future::Future<Output = ()>,
     {
         debug!("Waiting for pair-setup M1");
+        super::observe_pairing("Waiting for pair-setup M1");
         let m1 = self.recv_pairing_tlv().await?;
         expect_state(&m1, 1)?;
 
@@ -309,10 +313,12 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
         ];
         m2.extend(chunk_tlv(Tt::PublicKey, &b_pub));
         debug!("Sending pair-setup M2 (salt + B)");
+        super::observe_pairing("Sending pair-setup M2 (salt + B)");
         self.send_pairing_tlv(&m2).await?;
 
         // m3
         debug!("Waiting for pair-setup M3");
+        super::observe_pairing("Waiting for pair-setup M3");
         let m3 = self.recv_pairing_tlv().await?;
         ensure_no_error(&m3)?;
         expect_state(&m3, 3)?;
@@ -353,6 +359,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
 
         // m4
         debug!("Sending pair-setup M4 (server proof)");
+        super::observe_pairing("Sending pair-setup M4 (server proof)");
         self.send_pairing_tlv(&[
             tlv::TLV8Entry {
                 tlv_type: Tt::State,
@@ -376,6 +383,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
 
         // m5
         debug!("Waiting for pair-setup M5 (device identity)");
+        super::observe_pairing("Waiting for pair-setup M5 (device identity)");
         let m5 = self.recv_pairing_tlv().await?;
         ensure_no_error(&m5)?;
         expect_state(&m5, 5)?;
@@ -400,6 +408,7 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
 
         // m6
         debug!("Sending pair-setup M6 (our identity)");
+        super::observe_pairing("Sending pair-setup M6 (our identity)");
         let m6_plain = self.build_accessory_identity_tlv(pairing_file, &session_key);
         let m6_cipher = setup_cipher
             .encrypt(
@@ -481,7 +490,9 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
 
     /// Send a plain (`message.plain`) envelope, bumping our sequence counter.
     async fn send_plain(&mut self, value: plist::Value) -> Result<(), IdeviceError> {
+        super::observe_pairing(&format!("TX frame sequence={} start", self.sequence_number));
         self.inner.send_plain(value, self.sequence_number).await?;
+        super::observe_pairing("TX frame complete");
         self.sequence_number += 1;
         Ok(())
     }
@@ -523,7 +534,14 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
             IdeviceError::UnexpectedResponse("failed to deserialize pairing data bytes".into()),
         )?;
 
-        Ok(tlv::deserialize_tlv8(&bytes)?)
+        let entries = tlv::deserialize_tlv8(&bytes)?;
+        for entry in &entries {
+            let state = if entry.tlv_type == Tt::State || entry.tlv_type == Tt::ErrorResponse {
+                entry.data.first().copied()
+            } else { None };
+            super::observe_pairing(&format!("RX TLV type={:?} bytes={} state_or_error={:?}", entry.tlv_type, entry.data.len(), state));
+        }
+        Ok(entries)
     }
 }
 

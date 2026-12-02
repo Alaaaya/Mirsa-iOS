@@ -928,3 +928,10 @@ impl<R: RpPairingSocketProvider> std::fmt::Debug for RemotePairingClient<R> {
             .finish()
     }
 }
+
+// Optional payload-free transport observer for embedders.
+static PAIRING_OBSERVER: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+pub fn set_pairing_observer(observer: fn(&str)) { let _ = PAIRING_OBSERVER.set(observer); }
+pub(crate) fn observe_pairing(event: &str) {
+    if let Some(observer) = PAIRING_OBSERVER.get() { observer(event); }
+}

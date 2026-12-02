@@ -155,3 +155,45 @@ mod tests {
         assert!(stalled(Duration::from_secs(30)));
     }
 }
+
+// One private bounded file, no raw frames, codes, identity values or keys.
+static LOG: std::sync::OnceLock<std::sync::Mutex<std::fs::File>> = std::sync::OnceLock::new();
+pub fn init_file(dir: &std::path::Path) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(io::Error::other("refusing symlink diagnostics directory"));
+    }
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join("pairing-debug.log"))?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("diagnostics path is not a regular file"));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    let _ = LOG.set(std::sync::Mutex::new(file));
+    Ok(())
+}
+pub fn record(event: &str) {
+    use std::io::{Seek, Write};
+    if let Some(log) = LOG.get() {
+        if let Ok(mut file) = log.lock() {
+            if file.metadata().is_ok_and(|m| m.len() > 256 * 1024) {
+                let _ = file.set_len(0);
+                let _ = file.rewind();
+            }
+            let epoch = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis();
+            let _ = writeln!(file, "{} {}", epoch, event);
+            let _ = file.flush();
+        }
+    }
+    eprintln!("[pairing] {}", event);
+}
