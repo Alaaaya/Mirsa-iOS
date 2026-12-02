@@ -1,0 +1,60 @@
+name: iSH offline standalone signcheck
+on:
+  push:
+    branches: [mirsa/ish-installer]
+    paths:
+      - ish-installer/signcheck/**
+      - .github/workflows/ish-signcheck-offline.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ish-signcheck-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  offline-signcheck:
+    runs-on: macos-15
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ish-installer/signcheck
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: ish-installer/signcheck
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CI cryptography dependency, never Apple login
+        run: python3 -m pip install -r requirements-ci.txt
+      - name: Compile own unsigned arm64 test executable with iPhoneOS SDK
+        run: bash build-minimal.sh out-unsigned
+      - name: Network-denied preparation and boundary tests
+        run: |
+          set -euo pipefail
+          python3 lab.py plan
+          python3 -m unittest discover -s tests -p 'test_*.py' -v 2>&1 | tee tests-result.txt
+      - name: Synthetic offline signing and packaged self-verification
+        run: |
+          set -euo pipefail
+          python3 lab.py synthetic --app out-unsigned/Payload/MirsaSigncheck.app --out out-synthetic
+          python3 - <<'PY'
+          import hashlib, json, pathlib, zipfile
+          root = pathlib.Path('out-unsigned')
+          output = pathlib.Path('MirsaSigncheck-UNSIGNED-NOT-INSTALLABLE.zip')
+          with zipfile.ZipFile(output, 'x', zipfile.ZIP_DEFLATED) as z:
+              for p in sorted(root.rglob('*')):
+                  if p.is_file():
+                      z.write(p, p.relative_to(root))
+          print(json.dumps({'unsigned_zip': output.name, 'sha256': hashlib.sha256(output.read_bytes()).hexdigest(), 'device_valid': False}))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MirsaSigncheck-OFFLINE-NOT-INSTALLABLE
+          retention-days: 3
+          path: |
+            ish-installer/signcheck/MirsaSigncheck-UNSIGNED-NOT-INSTALLABLE.zip
+            ish-installer/signcheck/out-synthetic/*.zip
+            ish-installer/signcheck/out-synthetic/synthetic-result.json
+            ish-installer/signcheck/tests-result.txt

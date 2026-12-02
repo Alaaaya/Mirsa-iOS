@@ -1,0 +1,7 @@
+{
+  "upstream_commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
+  "test_source": "ashell-installer/tests/test_sign.py",
+  "test_source_sha256": "e9a998ef948cb93030268b4053d1bb8867b8732e6892490ec6d47486fe94418b",
+  "adhoc_signed_sha256": "829b678206566429428718430a72161835187e0790d4d7e2eee2ccf80418d467",
+  "description": "Keyless deterministic original signer output, plus original Rust DER vector. No device-valid claim."
+}

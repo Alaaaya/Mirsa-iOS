@@ -1,0 +1,2 @@
+# CI only. a-Shell/iSH credentials and live Apple services are not involved.
+cryptography==46.0.3
