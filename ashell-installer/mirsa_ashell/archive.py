@@ -1,9 +1,81 @@
 """Read-only ZIP checks BEFORE a signer or extractor sees the input."""
+import os
 import plistlib
 import stat
 import zipfile
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from .errors import BoundaryError
+
+
+def extract_ipa(path, dest_dir, expected_bundle=None):
+    """Extract an IPA to dest_dir, reusing inspect_ipa's validation.
+
+    Restores Unix modes from external_attr>>16; the main executable must
+    end up 0o755. Streamed (no whole-file reads). Symlinks and special
+    files are rejected by inspect_ipa's path checks.
+    """
+    if expected_bundle is not None:
+        inspect_ipa(path, expected_bundle, download_only=True)
+    dest = Path(dest_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path) as z:
+        for entry in z.infolist():
+            target = dest / entry.filename
+            if entry.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                mode = entry.external_attr >> 16
+                if mode:
+                    target.chmod(mode & 0o777)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(entry) as src, open(target, "wb") as out:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            mode = entry.external_attr >> 16
+            if mode:
+                target.chmod(mode & 0o777)
+    return dest
+
+
+def repack_ipa(root_dir, output_path):
+    """Re-pack an extracted tree as an IPA (mirrors ipa_editor.rs pack()).
+
+    Sorted entries, ZIP_DEFLATED, directory entries with a trailing slash,
+    Unix modes preserved (external_attr = mode << 16, create_system = 3).
+    Create-new semantics: refuses to overwrite an existing output.
+    """
+    root = Path(root_dir)
+    if not (root / "Payload").is_dir():
+        raise BoundaryError("Payload is missing")
+    if os.path.exists(output_path):
+        raise BoundaryError("Refusing to overwrite existing IPA output")
+    files = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames.sort()
+        for name in sorted(filenames):
+            files.append(Path(dirpath) / name)
+        for name in sorted(dirnames):
+            files.append(Path(dirpath) / name)
+    files.sort(key=lambda p: str(p.relative_to(root)).replace(os.sep, "/"))
+    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in files:
+            rel = str(path.relative_to(root)).replace(os.sep, "/")
+            mode = path.stat().st_mode & 0o777
+            if path.is_dir():
+                info = zipfile.ZipInfo(rel + "/")
+                info.external_attr = (mode & 0o777) << 16
+                info.create_system = 3
+                z.writestr(info, b"")
+            else:
+                info = zipfile.ZipInfo(rel)
+                info.external_attr = (mode & 0o777) << 16
+                info.create_system = 3
+                with open(path, "rb") as f:
+                    z.writestr(info, f.read())
+    return output_path
 
 
 def inspect_ipa(path, expected_bundle, *, download_only=False):

@@ -7,13 +7,48 @@ from pathlib import Path
 from .errors import BoundaryError
 
 BLOCKERS = [
-    "No audited native-compatible Python IPA signer adapter is implemented. ipasign 1.0 needs cryptography>=50.0.1 and per-extension profile/entitlement verification.",
     "Current public Mirsa 2.9.6 includes com.alaa.mirsa.liveactivity, which needs its own valid provisioning profile and signing path.",
     "a-Shell bundled cryptography version and native compatibility require real-device verification.",
     "Device layer (RPPairing, RemoteXPC tunnel, AFC upload, installation_proxy) is implemented and unit-tested, but NOT yet verified on a real device.",
     "Apple ID login (SRP + anisette v3 + 2FA) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID.",
     "Free-team certificate, device, App IDs, App Group and provisioning profiles are implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID.",
+    "Pure-Python IPA signer (Part 4) is implemented and unit-tested, but NOT yet verified on a real device with a real Apple ID and a real install.",
 ]
+
+
+def signer_modules_available():
+    """True when the Part 4 signer imports cleanly (der/cms/codesign/
+    coderesources/sign + archive extract/repack)."""
+    try:
+        from . import (archive, cms, coderesources, codesign, der, sign)  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def signer_probe():
+    """Probe the Part 4 signer prerequisites on this Python.
+
+    zlib/mmap are assumed by a-Shell's CPython but must be confirmed on
+    the real device; cryptography must be >=3.2 (PKCS7 builder exists)
+    but the signer only uses APIs present since 1.2-3.4, so 3.4.8 works.
+    """
+    result = {}
+    for name in ("zlib", "mmap"):
+        try:
+            importlib.import_module(name)
+            result[name] = {"importable": True}
+        except Exception as exc:
+            result[name] = {"importable": False, "error_type": type(exc).__name__}
+    try:
+        import cryptography
+        result["cryptography"] = {"importable": True,
+                                  "version": cryptography.__version__}
+    except Exception as exc:
+        result["cryptography"] = {"importable": False,
+                                  "error_type": type(exc).__name__}
+    result["signer_modules"] = {"importable": signer_modules_available()}
+    return result
 
 
 def device_modules_available():
@@ -73,7 +108,8 @@ def doctor():
     return {"python": platform.python_version(), "system": sys.platform,
             "machine": platform.machine(), "modules": modules,
             "installation_supported": False, "device_tested": False,
-            "device_layer": device_ok, "web": web_status(), "blockers": BLOCKERS}
+            "device_layer": device_ok, "signer": signer_probe(),
+            "web": web_status(), "blockers": BLOCKERS}
 
 
 def require_installer():
