@@ -266,6 +266,7 @@ struct LiquidTabItem: Identifiable {
 
 struct LiquidTabBar: View {
     @Binding var selection: AppTab
+    @Namespace private var selectionGlass
     let items: [LiquidTabItem]
     var light = false
     /// Embedded in the expandable dock: one row, no own glass or insets (the dock supplies ONE surface).
@@ -305,11 +306,15 @@ struct LiquidTabBar: View {
                     .font(.system(size: 19, weight: selected ? .semibold : .regular))
                     .frame(height: 23)
                     .background {
+                        if #available(iOS 26.0, *) {
+                            // Native Liquid Glass, no synthetic colored blur.
+                        } else {
                         Ellipse()
                             .fill(glow(for: item.tab).opacity(selected ? 0.8 : 0.18))
                             .frame(width: selected ? 29 : 21, height: 15)
                             .blur(radius: selected ? 10 : 9)
                             .offset(y: 3)
+                        }
                     }
                     .overlay(alignment: .topTrailing) {
                         if item.tab == .mirsaAI {
@@ -326,7 +331,11 @@ struct LiquidTabBar: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if selected {
-                    if item.tab == .mirsaAI && !embedded {
+                    if #available(iOS 26.0, *) {
+                        Color.clear
+                            .glassEffect(.regular.interactive(), in: Capsule())
+                            .glassEffectID("dock-selection", in: selectionGlass)
+                    } else if item.tab == .mirsaAI && !embedded {
                         Circle()
                             .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
                             .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
@@ -366,7 +375,11 @@ struct LiquidTabBar: View {
     }
 
     var body: some View {
-        if embedded { embeddedBody } else { standaloneBody }
+        if embedded {
+            embeddedBody
+        } else {
+            standaloneBody.modifier(MirsaDockGlassContainer())
+        }
     }
 
     private var standaloneBody: some View {

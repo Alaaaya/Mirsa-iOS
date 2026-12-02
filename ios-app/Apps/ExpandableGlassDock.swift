@@ -92,17 +92,13 @@ struct ExpandableGlassDock: View {
                         else if value.translation.height > 28 { setExpanded(false) }
                     })
             }
-            // The ONE material, behind all foreground content.
-            .background {
-                Color.clear
-                    .modifier(MirsaDockGlass(shape: RoundedRectangle(cornerRadius: expanded ? 30 : 33, style: .continuous), light: light))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
+            // Apply glass to the control itself, not an inert background layer.
+            .modifier(MirsaDockGlass(shape: RoundedRectangle(cornerRadius: expanded ? 30 : 33, style: .continuous), light: light))
             if let ai = aiItem {
                 MirsaAICircleButton(selection: $selection, item: ai, light: light)
             }
         }
+        .modifier(MirsaDockGlassContainer())
         .padding(.horizontal, MirsaTabBarMetrics.sideInset)
         .padding(.bottom, MirsaTabBarMetrics.bottomGap)
         .fixedSize(horizontal: false, vertical: true)
@@ -185,11 +181,15 @@ struct MirsaAICircleButton: View {
                     .font(.system(size: 19, weight: selected ? .semibold : .regular))
                     .frame(height: 23)
                     .background {
-                        Ellipse()
-                            .fill(Color(red: 0.42, green: 0.80, blue: 1).opacity(selected ? 0.8 : 0.18))
-                            .frame(width: selected ? 29 : 21, height: 15)
-                            .blur(radius: selected ? 10 : 9)
-                            .offset(y: 3)
+                        if #available(iOS 26.0, *) {
+                            // Native glass reflects the content behind the icon.
+                        } else {
+                            Ellipse()
+                                .fill(Color(red: 0.42, green: 0.80, blue: 1).opacity(selected ? 0.8 : 0.18))
+                                .frame(width: selected ? 29 : 21, height: 15)
+                                .blur(radius: selected ? 10 : 9)
+                                .offset(y: 3)
+                        }
                     }
                     .overlay(alignment: .topTrailing) {
                         ForgeChatUnreadDot(count: chatUnread).offset(x: 9, y: -5)
@@ -203,7 +203,9 @@ struct MirsaAICircleButton: View {
             .foregroundStyle(light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if selected {
+                if #available(iOS 26.0, *) {
+                    // The native circular surface below supplies the selection.
+                } else if selected {
                     Circle()
                         .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
                         .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
@@ -215,12 +217,7 @@ struct MirsaAICircleButton: View {
         .frame(width: MirsaTabBarMetrics.height, height: MirsaTabBarMetrics.height)
         // No clipShape here: the glass and the selection fill are already
         // circles, and clipping cut off the unread badge at the top edge.
-        .background {
-            Color.clear
-                .modifier(MirsaDockGlass(shape: Circle(), light: light))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
+        .modifier(MirsaDockGlass(shape: Circle(), light: light))
         .buttonStyle(.mirsaPress)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("main-tab-" + item.tab.rawValue)
@@ -265,14 +262,25 @@ struct DockAction: Identifiable {
     }
 }
 
-/// All dock surfaces share the system's actual Liquid Glass on iOS 26.
-/// Reduce Transparency intentionally bypasses it, including the main bar.
+/// Share one native sampling region for the dock and its separate AI circle.
+struct MirsaDockGlassContainer: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 0) { content }
+        } else {
+            content
+        }
+    }
+}
+
+/// iOS 26 handles accessibility transparency in the native material itself.
+/// The previous material treatment exists only on older systems.
 struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
     let shape: S
     let light: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !solid {
+        if #available(iOS 26.0, *) {
             content.glassEffect(.regular.interactive(), in: shape)
         } else {
             content.background {
