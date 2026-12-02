@@ -1,7 +1,7 @@
 "use strict";
 /* Adapter for the local Mirsa a-Shell handler (same origin, loopback).
  Contract (proposed, backend must confirm):
- GET  /api/state -> {csrf, lang?, capabilities:{apps:[{id,name,available}],channels:{stable:bool,nightly:bool},custom_ipa:bool},
+ GET  /api/state -> {csrf, lang?, capabilities:{apps:[{id,name,available}],channels:{stable:bool,nightly:bool}},
         steps:{pairing,device,apple,download,sign,install}: "todo"|"active"|"done"|"error", message?}
  POST /api/<step> JSON body, header X-CSRF-Token. Steps: pairing{code}, device{}, apple{apple_id,password,code?},
         download{app,channel,url?}, sign{}, install{}
