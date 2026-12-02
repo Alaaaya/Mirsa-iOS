@@ -14,7 +14,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 fn packet(
@@ -169,6 +169,13 @@ impl Advertisement {
                 None
             }
         };
+        let receivers: Vec<UdpSocket> = std::iter::once(&udp)
+            .chain(udp6.iter())
+            .filter_map(|socket| socket.try_clone().ok())
+            .inspect(|socket| {
+                let _ = socket.set_nonblocking(true);
+            })
+            .collect();
         let id = id.to_owned();
         let host = host.to_owned();
         let txt = txt.to_vec();
@@ -240,6 +247,7 @@ impl Advertisement {
                 last_error = current;
             }
         };
+        crate::discovery::check_tunnel();
         send_all(600);
         println!(
             "إعلان مرسى عبر loopback يعمل تجريبياً. لا تنتظر Wi-Fi. ظهور Pair with Mirsa يحتاج فحص الآيفون."
@@ -247,16 +255,34 @@ impl Advertisement {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let worker = std::thread::spawn(move || {
+            let mut next = Instant::now() + Duration::from_secs(2);
+            let mut buffer = [0u8; 4096];
             while !thread_stop.load(Ordering::Relaxed) {
-                for _ in 0..20 {
-                    if thread_stop.load(Ordering::Relaxed) {
-                        break;
+                let mut queried = false;
+                for socket in &receivers {
+                    // Bound work prevents local DNS traffic from starving shutdown.
+                    for _ in 0..8 {
+                        match socket.recv_from(&mut buffer) {
+                            Ok((len, _)) => {
+                                queried |= Packet::parse(&buffer[..len]).is_ok_and(|packet| {
+                                    packet.questions.iter().any(|q| {
+                                        q.qname.to_string().trim_end_matches('.')
+                                            == PAIRABLE_HOST_SERVICE_TYPE.trim_end_matches('.')
+                                    })
+                                });
+                            }
+                            Err(_) => break,
+                        }
                     }
-                    crate::compat::sleep(Duration::from_millis(100));
                 }
-                if !thread_stop.load(Ordering::Relaxed) {
+                if Instant::now() >= next {
+                    crate::discovery::check_tunnel();
+                    send_all(600);
+                    next = Instant::now() + Duration::from_secs(2);
+                } else if queried {
                     send_all(600);
                 }
+                crate::compat::sleep(Duration::from_millis(100));
             }
             send_all(0);
         });

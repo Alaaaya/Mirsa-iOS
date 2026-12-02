@@ -13,6 +13,7 @@ use idevice::remote_pairing::{
 };
 mod advertise;
 mod compat;
+mod discovery;
 mod ios_ux;
 use advertise::Advertisement;
 use rand::RngExt;
@@ -20,12 +21,10 @@ use std::{
     error::Error,
     fs::{self, OpenOptions},
     io::{self, Read, Write},
-    net::Ipv4Addr,
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     time::Duration,
 };
-use tokio::net::TcpListener;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -108,7 +107,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.1.5 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.1.6 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
@@ -122,14 +121,8 @@ async fn run() -> Result<()> {
     if dir.join("pairing.plist").exists() {
         return Err("يوجد ملف اقتران محفوظ. الاختبار لن يستبدله.".into());
     }
-    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .await
-        .map_err(|e| {
-            std::io::Error::new(
-                e.kind(),
-                format!("bind(TCP pairing, 0.0.0.0:0) failed ({e})"),
-            )
-        })?;
+    discovery::browse();
+    let listener = discovery::listener()?;
     let port = listener.local_addr()?.port();
     let pin = format!("{:06}", rand::rng().random_range(0..1_000_000));
     let mut record = RpPairingFile::generate("Mirsa");
@@ -200,6 +193,7 @@ async fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
     async fn srp_attempt(client_pin: &str) -> (String, String) {
         use idevice::remote_pairing::{RemotePairingClient, RpPairingSocketProvider};
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
