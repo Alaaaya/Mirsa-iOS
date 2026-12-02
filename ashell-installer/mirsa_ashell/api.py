@@ -177,50 +177,72 @@ def make_server(session, port=0):
         def error(self, status, code, message="Request refused", message_ar="الطلب مرفوض"):
             self.respond(status, {"ok": False, "error": {"code": code, "message": message, "message_ar": message_ar}})
 
+        def _loopback_hosts(self):
+            # siboot-style: the loopback, by either name. a-Shell's navigator
+            # may open the page as localhost instead of 127.0.0.1 (or the
+            # reverse), and a strict single-name check refuses it.
+            port = str(self.server.server_port)
+            return ("127.0.0.1:" + port, "localhost:" + port)
+
+        def _refuse(self, status, code, reason):
+            # Every refused request, printed to the terminal with the reason,
+            # Host and path, so a refusal on the device is diagnosable at a
+            # glance. Never prints auth headers, tokens or bodies.
+            host = self.headers.get("Host", "")
+            print("[refused] %s host=%s path=%s" % (reason, host, self.path))
+            self.error(status, code)
+
         def authorize(self, post=False):
-            host = "127.0.0.1:" + str(self.server.server_port)
-            origin = "http://" + host
-            if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") != host:
-                self.error(403, "host_rejected")
+            # Full protection, /api/ only. Static assets use the loopback
+            # check alone (see do_GET).
+            hosts = self._loopback_hosts()
+            origin_ok = ("http://" + h for h in hosts)
+            if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") not in hosts:
+                self._refuse(403, "host_rejected", "host_rejected")
                 return False
-            if self.headers.get("Origin") not in (None, origin) or (post and self.headers.get("Origin") != origin):
-                self.error(403, "origin_rejected")
+            if self.headers.get("Origin") not in (None, *origin_ok) or (post and self.headers.get("Origin") not in origin_ok):
+                self._refuse(403, "origin_rejected", "origin_rejected")
                 return False
             if time.monotonic() - session.started > 1800:
-                self.error(401, "session_expired")
+                self._refuse(401, "session_expired", "session_expired")
                 return False
             if self.path.startswith("/api/"):
                 auth = self.headers.get("Authorization", "")
                 if len(self.headers.get_all("Authorization", [])) != 1 or not hmac.compare_digest(auth.encode("utf-8"), ("Bearer " + session.token).encode("ascii")):
-                    self.error(401, "unauthorized")
+                    self._refuse(401, "unauthorized", "unauthorized")
                     return False
             return True
 
         def do_GET(self):
-            if not self.authorize():
-                return
-            # Never accept query tokens. Browser fragments do not reach the server.
-            if "?" in self.path or "#" in self.path:
-                self.error(400, "unexpected_query")
-                return
+            # Static page and assets: loopback Host only, no token, no
+            # Origin, no query/fragment rejection (the navigator may add
+            # one). Strict protection lives on /api/ only, like siboot.
+            # The fragment (#token=...) never reaches the server.
+            path = self.path.split("?", 1)[0].split("#", 1)[0]
             routes = {"/api/state": session.state,
                       "/api/capabilities": lambda: {"ok": True, "capabilities": CAPABILITIES},
                       "/api/logs": lambda: {"ok": True, "events": list(session.events)},
                       "/api/progress": lambda: {"ok": True, "step": None, "progress": None, "message": MESSAGE, "message_ar": MESSAGE_AR},
                       "/api/pairing-code": lambda: {"ok": True, "available": False, "code": None}}
-            if self.path in routes:
-                self.respond(200, routes[self.path]())
+            if path.startswith("/api/"):
+                if not self.authorize():
+                    return
+                if path in routes:
+                    self.respond(200, routes[path]())
+                    return
+                self._refuse(404, "not_found", "api_not_found")
                 return
-            if self.path.startswith("/api/"):
-                self.error(404, "not_found")
+            # Static assets: loopback only.
+            if len(self.headers.get_all("Host", [])) != 1 or self.headers.get("Host") not in self._loopback_hosts():
+                self._refuse(403, "host_rejected", "host_rejected")
                 return
             # Serve a fixed asset allowlist only. No Documents/state downloads.
             # The file is read from the loaded package (siboot-style), so no
             # filesystem path has to be guessed on the device.
             asset = {"/": "index.html", "/index.html": "index.html", "/wizard.css": "wizard.css",
-                     "/api.js": "api.js", "/wizard.js": "wizard.js"}.get(self.path)
+                     "/api.js": "api.js", "/wizard.js": "wizard.js"}.get(path)
             if not asset:
-                self.error(404, "not_found")
+                self._refuse(404, "not_found", "asset_not_found")
                 return
             searched = []
             data, source = read_web_asset(asset, searched)
@@ -242,7 +264,7 @@ def make_server(session, port=0):
 
         def do_POST(self):
             if not self.path.startswith("/api/"):
-                self.error(404, "not_found")
+                self._refuse(404, "not_found", "api_not_found")
                 return
             if not self.authorize(post=True):
                 return
