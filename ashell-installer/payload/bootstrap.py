@@ -10,7 +10,7 @@ with open(archive_path, "rb") as response:
     blob = response.read(20*1024*1024+1)
 if len(blob) > 20*1024*1024 or hashlib.sha256(blob).hexdigest() != DIGEST:
     raise SystemExit("Mirsa archive SHA256 mismatch")
-print("Mirsa extracting private preparation files...", flush=True)
+print("Mirsa extracting installer files...", flush=True)
 root = pathlib.Path.home().resolve() / "Documents" / ".mirsa-installer"
 for p in [*reversed(root.parents), root]:
     if p.is_symlink(): raise SystemExit("Unsafe installer path")
@@ -65,8 +65,8 @@ try:
         if old.exists(): old.rename(app)
         raise
     if old.exists(): shutil.rmtree(old)
-    print("Mirsa preparation build installed. Next time, just type mirsa")
-    print("اكتب mirsa. هالنسخة للتحضير، مو مثبّت كامل.")
+    print("Mirsa installer installed. Next time, just type mirsa")
+    print("اكتب mirsa. هاد مثبّت مرسى الكامل.")
 finally:
     if staging.exists(): shutil.rmtree(staging)
     os.close(lockfd)
