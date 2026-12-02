@@ -1,6 +1,6 @@
 // A bounded, read-only device-info probe. The only remote destination is the
 // same iPhone's LocalDevVPN address. Never pair, install, start sessions or save.
-use crate::Result;
+use crate::{Result, read_log};
 use idevice::remote_pairing::{PeerDevice, RemotePairingClient, RpPairingFile, RpPairingSocket};
 use simple_dns::{Packet, rdata::RData};
 use std::{
@@ -134,9 +134,39 @@ fn matching_port(services: &BTreeMap<String, Service>, irk: &[u8]) -> Option<u16
     })
 }
 
+fn browse_socket() -> Result<UdpSocket> {
+    read_log::record("stage=mdns-bind begin");
+    let socket = read_log::checked("mdns-bind", UdpSocket::bind("0.0.0.0:0"))?;
+    // The previous i386 binary calls setsockopt(SOL_SOCKET, SO_RCVTIMEO=20).
+    // iSH can reject socket timeout options with EINVAL; the device stage was
+    // not logged, so this is a compatibility fix, not a proven device cause.
+    // Do not set any socket timeout/IPv6/multicast options. Zeus uses fcntl
+    // O_NONBLOCK too. Bound receive polling in userspace with legacy poll sleep.
+    use std::os::fd::AsRawFd;
+    let fd = socket.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    read_log::checked(
+        "mdns-fcntl-get",
+        if flags < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        },
+    )?;
+    let result = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+    read_log::checked(
+        "mdns-fcntl-nonblocking",
+        if result < 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(())
+        },
+    )?;
+    Ok(socket)
+}
+
 fn discover(irk: Vec<u8>) -> Result<u16> {
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
-    socket.set_read_timeout(Some(Duration::from_millis(150)))?;
+    let socket = browse_socket()?;
     let mut query = crate::discovery::browse_packet();
     // Request a unicast response to this ephemeral socket, no multicast
     // entitlement, permanent listener or user-entered service port required.
@@ -146,17 +176,28 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
     let mut next_send = Instant::now();
     let mut services = BTreeMap::new();
     let mut buf = [0u8; 65536];
+    let mut responses = 0u32;
+    read_log::record("stage=mdns-recv polling nonblocking");
     while started.elapsed() < Duration::from_secs(15) {
         if Instant::now() >= next_send {
-            for target in ["127.0.0.1:5353", "10.7.0.1:5353", "[::1]:5353"] {
-                let _ = socket.send_to(&query, target);
+            for (label, target) in [
+                ("mdns-send-loopback", "127.0.0.1:5353"),
+                ("mdns-send-vpn", "10.7.0.1:5353"),
+            ] {
+                // One unavailable destination must not prevent the other from working.
+                let _ = read_log::checked(label, socket.send_to(&query, target));
             }
             next_send = Instant::now() + Duration::from_secs(1);
         }
         match socket.recv_from(&mut buf) {
             Ok((n, from)) if from.ip().is_loopback() || from.ip().to_string() == DEVICE => {
+                responses = responses.saturating_add(1);
+                if responses <= 8 {
+                    read_log::record(&format!("stage=mdns-recv packet bytes={n}"));
+                }
                 collect(&buf[..n], &mut services);
                 if let Some(port) = matching_port(&services, &irk) {
+                    read_log::record("stage=mdns-match ok (saved-altIRK)");
                     return Ok(port);
                 }
             }
@@ -167,10 +208,20 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
                     std::io::ErrorKind::TimedOut
                         | std::io::ErrorKind::WouldBlock
                         | std::io::ErrorKind::Interrupted
-                ) => {}
-            Err(e) => return Err(e.into()),
+                ) =>
+            {
+                crate::compat::sleep(Duration::from_millis(20))
+            }
+            Err(e) => {
+                let _ = read_log::checked::<()>("mdns-recv", Err(std::io::Error::from(e.kind())));
+                read_log::record(&format!("stage=mdns-recv error os={:?}", e.raw_os_error()));
+                return Err(e.into());
+            }
         }
     }
+    read_log::record(&format!(
+        "stage=mdns-discovery timeout responses={responses}"
+    ));
     Err("ما وصل إعلان موثوق للجهاز. خلّي LocalDevVPN شغّال وWi-Fi مفعّل، وجرّب نفس الأمر. ملف الاقتران بقي مثل ما هو.".into())
 }
 
@@ -184,42 +235,67 @@ fn clean(value: &str) -> String {
 
 pub async fn run(dir: &Path) -> Result<()> {
     let mut saved = load(dir)?;
+    read_log::init(dir)?;
+    read_log::record("stage=record-load ok");
     std::println!("مرسى، اختبار اتصال فقط\nملف الاقتران موجود. عم أبحث عن نفس الآيفون…");
     crate::diagnostics::start();
     let irk = saved.peer_irk.clone();
-    let port = tokio::task::spawn_blocking(move || discover(irk).map_err(|e| e.to_string()))
-        .await?
-        .map_err(std::io::Error::other)?;
-    let stream = timeout(
-        Duration::from_secs(8),
-        tokio::net::TcpStream::connect((DEVICE, port)),
-    )
-    .await??;
+    let port = read_log::stage("mdns-discovery", async {
+        Ok(
+            tokio::task::spawn_blocking(move || discover(irk).map_err(|e| e.to_string()))
+                .await?
+                .map_err(std::io::Error::other)?,
+        )
+    })
+    .await?;
+    let stream = read_log::stage("pairing-tcp-connect", async {
+        Ok(timeout(
+            Duration::from_secs(8),
+            tokio::net::TcpStream::connect((DEVICE, port)),
+        )
+        .await??)
+    })
+    .await?;
     let mut pairing =
         RemotePairingClient::new(RpPairingSocket::new(stream), saved.pairing.identifier());
     // The initial handshake requests verification only. Never call connect(),
     // which falls back to fresh pairing and a new consent dialog.
-    timeout(Duration::from_secs(12), pairing.attempt_pair_verify()).await??;
-    timeout(
-        Duration::from_secs(12),
-        pairing.validate_pairing(&mut saved.pairing),
-    )
-    .await??;
+    read_log::stage("pairing-initial-handshake", async {
+        Ok(timeout(Duration::from_secs(12), pairing.attempt_pair_verify()).await??)
+    })
+    .await?;
+    read_log::stage("pair-verify-saved-key", async {
+        Ok(timeout(
+            Duration::from_secs(12),
+            pairing.validate_pairing(&mut saved.pairing),
+        )
+        .await??)
+    })
+    .await?;
     std::println!("الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…");
-    let tunnel_port = timeout(Duration::from_secs(10), pairing.create_tcp_listener()).await??;
-    let tunnel_socket = timeout(
-        Duration::from_secs(8),
-        tokio::net::TcpStream::connect((DEVICE, tunnel_port)),
-    )
-    .await??;
-    let tunnel = timeout(
-        Duration::from_secs(12),
-        idevice::remote_pairing::connect_tls_psk_tunnel_native(
-            tunnel_socket,
-            pairing.encryption_key(),
-        ),
-    )
-    .await??;
+    let tunnel_port = read_log::stage("tunnel-listener-request", async {
+        Ok(timeout(Duration::from_secs(10), pairing.create_tcp_listener()).await??)
+    })
+    .await?;
+    let tunnel_socket = read_log::stage("tunnel-tcp-connect", async {
+        Ok(timeout(
+            Duration::from_secs(8),
+            tokio::net::TcpStream::connect((DEVICE, tunnel_port)),
+        )
+        .await??)
+    })
+    .await?;
+    let tunnel = read_log::stage("tls-psk-and-tunnel-info", async {
+        Ok(timeout(
+            Duration::from_secs(12),
+            idevice::remote_pairing::connect_tls_psk_tunnel_native(
+                tunnel_socket,
+                pairing.encryption_key(),
+            ),
+        )
+        .await??)
+    })
+    .await?;
     let parameters = tunnel.info.clone();
     if parameters.server_rsd_port == 0 || parameters.mtu <= 60 {
         return Err("إعدادات قناة الجهاز ناقصة.".into());
@@ -232,16 +308,22 @@ pub async fn run(dir: &Path) -> Result<()> {
     stack.set_mss(usize::from(parameters.mtu) - 60);
     let mut adapter = stack.to_async_handle();
     let result: Result<()> = async {
-        let stream = timeout(
-            Duration::from_secs(12),
-            adapter.connect(parameters.server_rsd_port),
-        )
-        .await??;
-        let rsd = timeout(
-            Duration::from_secs(12),
-            idevice::services::rsd::RsdHandshake::new(Box::new(stream)),
-        )
-        .await??;
+        let stream = read_log::stage("rsd-tcp-connect", async {
+            Ok(timeout(
+                Duration::from_secs(12),
+                adapter.connect(parameters.server_rsd_port),
+            )
+            .await??)
+        })
+        .await?;
+        let rsd = read_log::stage("rsd-device-properties", async {
+            Ok(timeout(
+                Duration::from_secs(12),
+                idevice::services::rsd::RsdHandshake::new(Box::new(stream)),
+            )
+            .await??)
+        })
+        .await?;
         let actual = rsd
             .properties
             .get("UniqueDeviceID")
@@ -251,6 +333,7 @@ pub async fn run(dir: &Path) -> Result<()> {
         if actual != saved.peer_udid && actual != saved.peer_account {
             return Err("هوية الجهاز مختلفة عن ملف الاقتران، أوقفت الاختبار.".into());
         }
+        read_log::record("stage=identity-compare ok");
         std::println!("نجح الاتصال بالآيفون نفسه عبر القناة المشفّرة.");
         std::println!("الجهاز  {}", clean(&saved.peer_name));
         std::println!("الموديل  {}", clean(&saved.peer_model));
@@ -267,7 +350,9 @@ pub async fn run(dir: &Path) -> Result<()> {
         Ok(())
     }
     .await;
+    read_log::record("stage=tunnel-close begin");
     let _ = adapter.close().await;
+    read_log::record("stage=tunnel-close done");
     drop(pairing);
     result
 }
@@ -316,6 +401,18 @@ mod tests {
         assert_eq!(matching_port(&map, &[43; 16]), None);
         collect(&[0; 4], &mut map);
         assert_eq!(matching_port(&map, &irk), Some(55555));
+    }
+
+    #[test]
+    fn browse_socket_is_nonblocking_without_timeout_options() {
+        use std::os::fd::AsRawFd;
+        let socket = browse_socket().unwrap();
+        let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+        assert_ne!(flags & libc::O_NONBLOCK, 0);
+        let started = Instant::now();
+        let err = socket.recv_from(&mut [0u8; 16]).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < Duration::from_millis(200));
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod auth_read;
 mod compat;
 mod discovery;
 mod ios_ux;
+mod read_log;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
@@ -105,6 +106,7 @@ async fn main() {
         if std::env::args().any(|a| a == "--read-device") {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             std::eprintln!("{err}");
+            std::eprintln!("تفاصيل الاختبار بملف ~/.mirsa/read-device-debug.log");
         } else {
             eprintln!("تعذّر إكمال اختبار مرسى. {err}");
         }
@@ -115,7 +117,7 @@ async fn main() {
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.2.0 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.2.1 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     if args.iter().any(|a| a == "--read-device") {

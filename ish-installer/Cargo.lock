@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "mirsa-pair-probe"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64 0.22.1",
  "idevice",

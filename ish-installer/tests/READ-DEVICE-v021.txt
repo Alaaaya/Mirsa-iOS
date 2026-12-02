@@ -1,0 +1,37 @@
+Read-device 0.2.1 compatibility and stage diagnostics
+
+Device report: 0.2.0 reached saved-record/search banner, then EINVAL(22).
+The exact failing device operation was not logged; do not claim proven cause.
+The old static i386 binary's qemu trace shows setsockopt(9,1,20,...,8):
+SOL_SOCKET/SO_RCVTIMEO. It does NOT show SO_RCVTIMEO_NEW=66.
+The isolated Zeus trace uses fcntl64(F_SETFL,...O_NONBLOCK).
+This is syscall evidence, not a successful real-device post-pair Zeus capture.
+
+Change: remove set_read_timeout entirely. IPv4 ephemeral UDP, fcntl F_GETFL/
+F_SETFL O_NONBLOCK, recvfrom with legacy poll-based 20ms user-space retry.
+No multicast join, timeout setsockopt or IPv6 send on an IPv4 socket.
+Keep same fixed same-device 10.7.0.1 TCP transport and authTag checks.
+
+Diagnostics: ~/.mirsa/read-device-debug.log, existing private directory only,
+owned regular single-link file, O_NOFOLLOW, mode600, capped64KiB, overwritten.
+Never record PIN, private key, altIRK, identifier, UDID or packet payload.
+Stages include bind, fcntl, sends, receive, discovery, TCP connect, initial
+pairing handshake, saved-key verify, listener request, tunnel TCP, TLS+info,
+RSD TCP, RSD properties, identity comparison and tunnel close.
+IO failures record stage/kind/raw errno; non-IO bodies are suppressed.
+
+Verification:
+24 unit/protocol tests PASS including nonblocking UDP without socket timeouts.
+Both i386 and aarch64 static musl release builds PASS.
+qemu i386 new-binary trace has fcntl O_NONBLOCK + poll and no setsockopt.
+Synthetic-record bytes unchanged in old/new runtime and fault tests.
+Diagnostic output and mode600 checked.
+Fault injection: seccomp forces host setsockopt to EINVAL22.
+Old0.2.0 reproduces device-style search banner -> Invalid argument22/exit1.
+New0.2.1 progresses through successful sends/nonblocking receive without that
+failure under the same filter (bounded test stopped while awaiting discovery).
+This proves removal of that compatibility hazard, NOT the phone's root cause.
+
+Physical discovery, PairVerify and RSD remain pending device retest.
+All v020 cryptographic limitations remain unchanged. No install, re-pair,
+Apple login, lockdown session or pairing-record rewrite is added.
