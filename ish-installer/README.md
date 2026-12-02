@@ -159,3 +159,12 @@ The i386 release also runs in stock upstream iSH emulator with no missing
 syscalls and a clean timeout. Physical ViSH is untested. A full VM may have
 guest-only loopback/NAT; native iOS Settings discovery requires usable host
 network integration and is NOT established by an ARM64 build or qemu test.
+
+Version 0.1.4, readable plain code
+
+Device feedback showed block glyphs stretched into unreadable bars in iSH.
+The default centered screen now ALWAYS uses ordinary ASCII digits, spaced
+like 7 0 9 3 6 4, in a compact three-row ASCII box. No pixel/block font,
+vertical scaling or enlarged Unicode numerals remain. Narrow terminals omit
+the box, and very narrow ones use the contiguous six digits. Screen clear,
+terminal-size centering, one Arabic caption and --debug behavior are preserved.
