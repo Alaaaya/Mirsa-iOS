@@ -1,53 +1,60 @@
 "use strict";
-const T={ar:{back:"رجوع",steps:["ملف الاقتران","ربط الجهاز","حساب Apple","التنزيل","التوقيع","التثبيت"],
- blocked:"ما قدرت اتصل بالمثبّت المحلي. تأكد إنه شغّال في a-Shell وافتح الصفحة من جديد.",
- pairT:"ملف الاقتران",pairD:"فعّل وضع المطور، شغّل LocalDevVPN، وادخل رمز الاقتران من ٦ أرقام.",code:"رمز الاقتران",next:"التالي",
- devT:"ربط الجهاز",devD:"رح نتأكد إن الجهاز معروف عبر النفق.",check:"تحقق",
- appT:"حساب Apple",appD:"بيانات الدخول بتروح مباشرة من هالمثبّت المحلي لـ Apple، وما بتنحفظ.",id:"Apple ID",pw:"كلمة السر",c2:"رمز التحقق",
- dlT:"اختر التطبيق",dlD:"اختر التطبيق والقناة.",dl:"نزّل",signT:"التوقيع",signD:"توقيع التطبيق بحسابك.",sign:"وقّع",
- inT:"التثبيت",inD:"تثبيت التطبيق على جهازك.",inst:"ثبّت",done:"تمّ",unavail:"غير متوفر بعد",stable:"مستقر",nightly:"نايتلي",
- err:"صار خطأ",handoff:"للتجديد التلقائي من ميرسا لازم تستورد ملف الاقتران وشهادة P12 مع مفتاحها وملف profile يدويًا داخل ميرسا (غير تلقائي بعد)."},
-en:{back:"Back",steps:["Pairing","Device","Apple ID","Download","Sign","Install"],
- blocked:"Can't reach the local installer. Make sure it is running in a-Shell and reload.",
- pairT:"Pairing file",pairD:"Enable Developer Mode, start LocalDevVPN, and enter the 6-digit pairing code.",code:"Pairing code",next:"Next",
- devT:"Link device",devD:"We'll confirm the device is recognised over the tunnel.",check:"Check",
- appT:"Apple ID",appD:"Credentials go straight from this local installer to Apple and are never stored.",id:"Apple ID",pw:"Password",c2:"Verification code",
- dlT:"Choose app",dlD:"Pick the app and channel.",dl:"Download",signT:"Sign",signD:"Sign the app with your account.",sign:"Sign",
- inT:"Install",inD:"Install the app on your device.",inst:"Install",done:"Done",unavail:"Not available yet",stable:"Stable",nightly:"Nightly",
- err:"Something went wrong",handoff:"For self-refresh, import the pairing file and P12 (with private key) plus profile into Mirsa manually. Automatic handoff is not available yet."}};
-let lang="ar",st=null,i=0,sel={app:"mirsa",channel:"stable"},note=null,need2fa=false,busy=false;
-const $=s=>document.querySelector(s),view=$("#view"),N=["pairing","device","apple","download","sign","install"];
+const T={ar:{title:"ميرسا من جهازك",prep:"نسخة تحضير، مو مثبّت جاهز",version:"الإصدار",
+ subtitle:"الربط وتسجيل الدخول والتوقيع والتثبيت مو منفّذين بهالنسخة. ما رح نطلب كلمة سر أو رمز اقتران قبل ما يصير المسار جاهز.",
+ blocked:"المثبّت المحلي مو متصل أو الجلسة انتهت. سكّر الصفحة وافتحها من أمر mirsa داخل a-Shell.",
+ steps:["الاقتران","الجهاز","حساب Apple","التنزيل","التوقيع","التثبيت"],
+ unavail:"غير جاهز",ready:"متوفر",download:"نزّل Mirsa وتحقق من بصمته",downloading:"جارٍ التنزيل والتحقق…",
+ checked:"تم التحقق من التنزيل وهوية Mirsa. التطبيق لسه مو موقّع أو مثبّت.",
+ stable:"الإصدار المستقر فقط",next:"بالمرة الجاية اكتب mirsa داخل a-Shell.",
+ checklist:"قبل تجربة المسار الكامل",checks:["فعّل وضع المطور","وصّل LocalDevVPN وأنت على Wi-Fi","اسمح بالوصول للشبكة المحلية","خلّي a-Shell مفتوح"],
+ handoff:"تنسيق النقل الموجود في Setup مدعوم بالمصدر، بس النقل التلقائي الحقيقي والتجديد من Mirsa مو جاهزين هون. النقل القديم بيضمّن بيانات الدخول بالنسخة الخاصة المؤقتة، مو بملف عام.",
+ pip:"Picture in Picture مو مدعوم بهالنسخة. الصفحة ما بتضمن تشغيل a-Shell بالخلفية.",err:"فشل الطلب المحلي",retry:"إعادة الاتصال"},
+ en:{title:"Mirsa, from your device",prep:"Preparation build, not a working installer",version:"Version",
+ subtitle:"Pairing, Apple sign-in, signing and installation are not implemented in this build. No password or pairing code is requested before the real path is ready.",
+ blocked:"Local installer unavailable or session expired. Close this page and reopen with mirsa in a-Shell.",
+ steps:["Pairing","Device","Apple ID","Download","Sign","Install"],unavail:"Not ready",ready:"Available",
+ download:"Download Mirsa and verify its digest",downloading:"Downloading and checking…",
+ checked:"Download and Mirsa identity verified. The app is not signed or installed yet.",
+ stable:"Stable release only",next:"Next time, just type mirsa in a-Shell.",
+ checklist:"Before testing the complete path",checks:["Enable Developer Mode","Connect LocalDevVPN on Wi-Fi","Allow Local Network access","Keep a-Shell open"],
+ handoff:"The existing Setup transfer format is supported in source, but actual automatic handoff and Mirsa self-refresh are not ready here. The legacy flow embeds account credentials only in a private temporary build, never a public artifact.",
+ pip:"Picture in Picture is unavailable in this build. This page does not keep a-Shell running in the background.",err:"Local request failed",retry:"Reconnect"}};
+let lang="ar",state=null,busy=false,note=null;
+const names=["pairing","device","apple","download","sign","install"];
+const $=s=>document.querySelector(s),view=$("#view");
 const t=k=>T[lang][k];
-function el(tag,a,...c){const e=document.createElement(tag);for(const k in a||{})k==="on"?Object.assign(e,a.on):e.setAttribute(k,a[k]);
- for(const x of c.flat())if(x!=null)e.append(x.nodeType?x:document.createTextNode(x));return e}
-function msg(){return note?el("div",{class:"msg "+note.k,role:"alert"},note.t):null}
-function field(l,type,id,ac){return el("div",{},el("label",{for:id},l),el("input",{id,type,autocomplete:ac||"off",autocapitalize:"off",spellcheck:"false",dir:"auto"}))}
-async function run(name,body,after){if(busy)return;busy=true;note=null;render();
- try{const r=await Api.step(name,body);if(r.need_2fa){need2fa=true}else{if(after)after(r);i=Math.min(i+1,5)}}
- catch(e){note={k:"er",t:e.code==="unreachable"?t("blocked"):(e.message||t("err"))}}
- busy=false;render()}
-function render(){document.documentElement.lang=lang;$("#back").hidden=i===0;$("#back").setAttribute("aria-label",t("back"));
- $("#prog").replaceChildren(...N.map((_,k)=>el("i",{class:k<=i?"on":""})));
- view.dir=lang==="ar"?"rtl":"ltr";view.replaceChildren();
- if(!st){view.append(el("div",{class:"card"},el("p",{},t("blocked"))));return}
- const s=T[lang],cap=st.capabilities||{},chan=cap.channels||{};let card;
- if(i===0)card=[el("h1",{},t("pairT")),el("p",{},t("pairD")),field(t("code"),"text","code","one-time-code"),
-  el("button",{class:"btn",disabled:busy,on:{click:()=>{const v=$("#code").value.trim();if(/^\d{6}$/.test(v))run("pairing",{code:v});else{note={k:"er",t:t("pairD")};render()}}}},t("next"))];
- else if(i===1)card=[el("h1",{},t("devT")),el("p",{},t("devD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("device")}},t("check"))];
- else if(i===2)card=[el("h1",{},t("appT")),el("p",{},t("appD")),field(t("id"),"email","aid","username"),field(t("pw"),"password","apw","current-password"),
-  need2fa?field(t("c2"),"text","a2","one-time-code"):null,
-  el("button",{class:"btn",disabled:busy,on:{click:()=>{const b={apple_id:$("#aid").value.trim(),password:$("#apw").value};if(need2fa)b.code=$("#a2").value.trim();$("#apw").value="";run("apple",b,()=>{need2fa=false})}}},t("next"))];
- else if(i===3){const apps=[{id:"mirsa",name:"Mirsa",available:true}];
-  card=[el("h1",{},t("dlT")),el("p",{},t("dlD")),
-  ...apps.map(a=>el("button",{class:"opt","aria-pressed":sel.app===a.id,disabled:!a.available,on:{click:()=>{sel.app=a.id;render()}}},a.name,a.available?null:el("small",{},t("unavail")))),
-  el("button",{class:"opt","aria-pressed":sel.channel==="stable",on:{click:()=>{sel.channel="stable";render()}}},t("stable")),
-  el("button",{class:"opt","aria-pressed":sel.channel==="nightly",disabled:!chan.nightly,on:{click:()=>{sel.channel="nightly";render()}}},t("nightly"),chan.nightly?null:el("small",{},t("unavail"))),
-  el("button",{class:"btn",disabled:busy,on:{click:()=>{const b={app:"mirsa",channel:sel.channel};run("download",b)}}},t("dl"))]}
- else if(i===4)card=[el("h1",{},t("signT")),el("p",{},t("signD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("sign")}},t("sign"))];
- else card=[el("h1",{},t("inT")),el("p",{},t("inD")),el("button",{class:"btn",disabled:busy,on:{click:()=>run("install",{},()=>{note={k:"ok",t:t("done")+" — "+t("handoff")}})}},t("inst"))];
- view.append(el("div",{class:"card"},card,msg()));
- if(busy){const b=el("div",{class:"bar"},el("b"));view.append(b)}}
-$("#back").onclick=()=>{if(i>0){i--;note=null;render()}};
-$("#lang").onclick=()=>{lang=lang==="ar"?"en":"ar";$("#lang").textContent=lang==="ar"?"EN":"ع";render()};
-Api.state().then(s=>{st=s;render()}).catch(()=>{st=null;render()});
-render();
+function el(tag,attrs,...children){const e=document.createElement(tag);
+ for(const [k,v] of Object.entries(attrs||{})){
+  if(k==="on")Object.assign(e,v);
+  else if(typeof v==="boolean"){if(v)e.setAttribute(k,"")}
+  else if(v!=null)e.setAttribute(k,v);
+ }
+ for(const c of children.flat())if(c!=null)e.append(c.nodeType?c:document.createTextNode(String(c)));
+ return e;
+}
+function render(){
+ document.documentElement.lang=lang;view.dir=lang==="ar"?"rtl":"ltr";
+ $("#lang").textContent=lang==="ar"?"EN":"ع";$("#back").hidden=true;
+ $("#prog").replaceChildren(...names.map(k=>el("i",{class:state&&state.steps[k]==="done"?"on":""})));
+ view.replaceChildren();
+ if(!state){view.append(el("div",{class:"card",role:"alert"},el("h1",{},t("title")),el("p",{},t("blocked")),
+  el("button",{class:"btn",on:{onclick:load}},t("retry"))));return;}
+ const caps=state.capabilities.steps||{};
+ const list=el("div",{class:"steps","aria-label":t("prep")},names.map((k,n)=>
+  el("p",{},T[lang].steps[n]+" · "+(caps[k]?t("ready"):t("unavail")))));
+ view.append(el("div",{class:"card"},el("small",{},t("version")+" "+state.version),
+  el("h1",{},t("title")),el("p",{class:"msg er",role:"status"},t("prep")),el("p",{},t("subtitle")),list,
+  el("button",{class:"btn",disabled:busy||!caps.download,on:{onclick:download}},busy?t("downloading"):t("download")),
+  el("small",{},t("stable")),note?el("p",{class:"msg "+(note.ok?"ok":"er"),role:"status"},note.text):null));
+ view.append(el("div",{class:"card"},el("h2",{},t("checklist")),T[lang].checks.map(c=>el("p",{},c)),
+  el("p",{},t("next")),el("p",{},t("handoff")),el("small",{},t("pip"))));
+}
+async function load(){try{state=await Api.state()}catch(_){state=null}render()}
+async function download(){if(busy||!state||!state.capabilities.steps.download)return;
+ busy=true;note=null;render();
+ try{await Api.step("download",{app:"mirsa",channel:"stable"});state=await Api.state();note={ok:true,text:t("checked")}}
+ catch(e){note={ok:false,text:(lang==="ar"?e.message_ar:e.message)||t("err")}}
+ busy=false;render();
+}
+$("#lang").onclick=()=>{lang=lang==="ar"?"en":"ar";note=null;render()};
+load();
