@@ -1,6 +1,5 @@
-// A bounded, read-only device-info probe. The only remote destination is the
-// same iPhone's pinned VPN address. Target-owned loopbacks are TCP-only probes.
-// Never widen legacy peer trust, pair, install, start sessions or save.
+// Bounded read-only probe over fixed local routes. A route is usable only
+// after saved-peer signature verification. Never pair, install or save here.
 use crate::{Result, read_log};
 use idevice::remote_pairing::{PeerDevice, RemotePairingClient, RpPairingFile, RpPairingSocket};
 use simple_dns::{Packet, rdata::RData};
@@ -222,6 +221,13 @@ fn matching_endpoints(
         if !endpoints.contains(&vpn) {
             endpoints.push(vpn);
         }
+        // Both fixed loopbacks may route differently on iSH. These are only
+        // candidates: saved Ed25519 peer verification remains mandatory before
+        // accepting any route. mDNS alone never authenticates a local service.
+        for ip in ["127.0.0.1".parse::<IpAddr>().unwrap(), "::1".parse().unwrap()] {
+            let addr = SocketAddr::new(ip, *port);
+            if !endpoints.contains(&addr) { endpoints.push(addr); }
+        }
         if let Some(addresses) = cache.addresses.get(&(*source, target.clone())) {
             for (ip, until) in addresses {
                 if *until > now && source.is_loopback() && ip.is_loopback() {
@@ -266,6 +272,60 @@ async fn connect_candidates(
     }
     Err(last.unwrap_or_else(|| "no authenticated discovery endpoint".into()))
 }
+// TCP connect is not endpoint selection. A local reset or wrong peer must not
+// prevent trying the next fixed candidate, with the SAME mandatory pin.
+async fn connect_verified_candidates(
+    endpoints: &[SocketAddr], saved: &RpPairingFile,
+) -> Result<(RemotePairingClient<RpPairingSocket<tokio::net::TcpStream>>, SocketAddr)> {
+    let mut last: Option<Box<dyn std::error::Error>> = None;
+    for endpoint in endpoints.iter().take(8) {
+        require_pinned_peer(*endpoint, saved)?;
+        let connected = connect_candidates(&[*endpoint]).await;
+        let (stream, endpoint) = match connected {
+            Ok(pair) => pair,
+            Err(e) => { last=Some(e); continue; }
+        };
+        let mut client = RemotePairingClient::new(RpPairingSocket::new(stream), saved.identifier());
+        // Each failed candidate loses its socket, ephemeral keys and counters.
+        // Never call connect(), which historically attempted fresh pair-setup.
+        let result: Result<()> = async {
+            read_log::stage("pairing-initial-handshake", async {
+                Ok(timeout(Duration::from_secs(5), client.attempt_pair_verify()).await??)
+            }).await?;
+            let mut isolated = saved.clone();
+            read_log::stage("pair-verify-saved-key", async {
+                Ok(timeout(Duration::from_secs(8), client.validate_pairing(&mut isolated)).await??)
+            }).await?;
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => {
+                read_log::record(&format!("stage=pairing-endpoint authenticated endpoint={endpoint}"));
+                return Ok((client, endpoint));
+            }
+            Err(e) => {
+                read_log::record(&format!("stage=pairing-endpoint rejected endpoint={endpoint} next-fixed-candidate"));
+                last=Some(e);
+            }
+        }
+    }
+    read_log::record("stage=pairing-endpoints exhausted no-authenticated-route; no-pairing-or-record-write");
+    Err(last.unwrap_or_else(|| "no authenticated fixed route".into()))
+}
+
+async fn vpn_health() {
+    // A TCP port check is advisory, not proof the VPN itself is on/off.
+    for port in [62078, 58783] {
+        let endpoint = SocketAddr::new(DEVICE.parse().unwrap(), port);
+        let _ = read_log::stage(&format!("vpn-tcp-health-{port}"), async {
+            let stream = timeout(Duration::from_millis(750), tokio::net::TcpStream::connect(endpoint)).await??;
+            drop(stream);
+            Ok(())
+        }).await;
+    }
+    read_log::record("stage=vpn-tcp-health advisory-only no-service-payload-sent");
+}
+
 fn require_pinned_peer(endpoint: SocketAddr, pairing: &RpPairingFile) -> Result<()> {
     let ip = endpoint.ip();
     if ![DEVICE.parse::<IpAddr>()?, "127.0.0.1".parse()?, "::1".parse()?].contains(&ip)
@@ -424,6 +484,7 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
     read_log::record("stage=record-load ok");
     std::println!("مرسى، اختبار اتصال فقط\nملف الاقتران موجود. عم أبحث عن نفس الآيفون…");
     crate::diagnostics::start();
+    vpn_health().await;
     let irk = saved.peer_irk.clone();
     let own_id = saved.pairing.identifier().to_string();
     let endpoints = read_log::stage("mdns-discovery", async {
@@ -434,26 +495,7 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
         )
     })
     .await?;
-    let (stream, endpoint) = connect_candidates(&endpoints).await?;
-    // Legacy records lack peer signature verification. A loopback listener
-    // responding to TCP is NOT proof that it is the saved iPhone.
-    require_pinned_peer(endpoint, &saved.pairing)?;
-    let mut pairing =
-        RemotePairingClient::new(RpPairingSocket::new(stream), saved.pairing.identifier());
-    // The initial handshake requests verification only. Never call connect(),
-    // which falls back to fresh pairing and a new consent dialog.
-    read_log::stage("pairing-initial-handshake", async {
-        Ok(timeout(Duration::from_secs(12), pairing.attempt_pair_verify()).await??)
-    })
-    .await?;
-    read_log::stage("pair-verify-saved-key", async {
-        Ok(timeout(
-            Duration::from_secs(12),
-            pairing.validate_pairing(&mut saved.pairing),
-        )
-        .await??)
-    })
-    .await?;
+    let (mut pairing, endpoint) = connect_verified_candidates(&endpoints, &saved.pairing).await?;
     std::println!("الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…");
     let tunnel_port = read_log::stage("tunnel-listener-request", async {
         Ok(timeout(Duration::from_secs(10), pairing.create_tcp_listener()).await??)
@@ -637,10 +679,10 @@ mod tests {
         add(&mut c, "127.0.0.1", vec![txt("saved-peer", false, 60)], now);
         assert!(endpoints(&c, now).is_empty());
         add(&mut c, "127.0.0.1", vec![txt("saved-peer", true, 60)], now);
-        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54321".parse().unwrap()]);
+        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54321".parse().unwrap(), "127.0.0.1:54321".parse().unwrap(), "[::1]:54321".parse().unwrap()]);
     }
     #[test]
-    fn srv_target_owned_addresses_only_and_vpn_first() {
+    fn fixed_local_candidates_only_and_vpn_first() {
         let now = Instant::now();
         let mut c = Discovery::default();
         add(
@@ -660,6 +702,7 @@ mod tests {
             endpoints(&c, now),
             vec![
                 "10.7.0.1:54321".parse().unwrap(),
+                "127.0.0.1:54321".parse().unwrap(),
                 "[::1]:54321".parse().unwrap()
             ]
         );
@@ -682,7 +725,7 @@ mod tests {
             vec![txt("saved-peer", true, 60), srv(54323, "newer.local.", 60)],
             now,
         );
-        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54323".parse().unwrap()]);
+        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54323".parse().unwrap(), "127.0.0.1:54323".parse().unwrap(), "[::1]:54323".parse().unwrap()]);
     }
     #[test]
     fn expired_records_and_goodbyes_never_select_stale_ports() {
@@ -934,4 +977,39 @@ mod safety_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+}
+
+#[cfg(test)]
+mod verified_route_tests {
+    use super::*;
+    use tokio::{net::TcpListener, io::AsyncReadExt};
+
+    #[tokio::test]
+    async fn tcp_success_then_reset_does_not_hide_next_fixed_candidate() {
+        let first=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second=TcpListener::bind("[::1]:0").await.unwrap();
+        let a=first.local_addr().unwrap();let b=second.local_addr().unwrap();
+        let mut record=RpPairingFile::generate("fixture");let peer=RpPairingFile::generate("phone");
+        record.peer_public_key=Some(peer.e_public_key);record.peer_identifier=Some("phone".into());
+        let before=record.to_bytes();
+        let server=|listener:TcpListener|async move {
+            let (mut stream,_)=timeout(Duration::from_secs(2),listener.accept()).await.unwrap().unwrap();
+            let mut bytes=[0u8;1024];
+            let n=timeout(Duration::from_secs(2),stream.read(&mut bytes)).await.unwrap().unwrap();
+            assert!(n>0); // handshake only, never a saved key or device install
+            drop(stream);
+            n
+        };
+        let candidates=[a,b];
+        let (result, n1, n2)=tokio::join!(connect_verified_candidates(&candidates, &record),server(first),server(second));
+        assert!(result.is_err());assert!(n1>0&&n2>0);
+        assert_eq!(before,record.to_bytes());
+    }
+    #[tokio::test]
+    async fn missing_pin_never_connects_or_sends_even_initial_handshake() {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let record=RpPairingFile::generate("legacy");
+        assert!(connect_verified_candidates(&[listener.local_addr().unwrap()],&record).await.is_err());
+        assert!(timeout(Duration::from_millis(50),listener.accept()).await.is_err());
+    }
 }
