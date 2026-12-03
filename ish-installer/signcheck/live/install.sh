@@ -9,8 +9,8 @@ mkdir -p "$HOME/.mirsa"
 chmod 700 "$HOME/.mirsa"
 work="$(mktemp -d "$HOME/.mirsa/signcheck-program.XXXXXX")"
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/ec83b5694c3b14fe0a606eb633cb8d60319465bb/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' '3fa84c86ab403e0bed766b06dbbc92e0e408231ad64f83d2ce3e6139e699d755' "$work/payload.tgz" | sha256sum -c -
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/eb17e5f6977a65abb44e1789e386c1d1ed555a2f/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' '0ff39c1437c2ab077c249cc15e008c7e1f829c4e0a8e0a9e57325980bc658825' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
 python3 "$work/run.py" </dev/tty
