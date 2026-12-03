@@ -152,10 +152,9 @@ class LookupTests(unittest.TestCase):
             with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',return_value='') as prompt, patch.object(run,'credential_form',return_value=('synthetic@example.invalid',SECRET)) as form,patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
                 with self.assertRaises(RuntimeError):run.main()
                 self.assertEqual(prompt.call_count,1);form.assert_called_once()
-                for idx in (0,):
-                    text=prompt.call_args_list[idx].args[0]
-                    self.assertIn('Enter',text);self.assertIn('Ctrl+C',text)
-                self.assertIn('الخدمة الخارجية',prompt.call_args_list[0].args[0])
+                # Instructions are now printed on shaped, separate lines; input
+                # receives no mixed Arabic/Latin inline prompt.
+                self.assertEqual(prompt.call_args.args,())
 
                 self.assertEqual(login.call_count,1);account.return_value.drop.assert_called_once()
             marker=Path(d)/'.mirsa/signcheck/apple-login-attempted'

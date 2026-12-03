@@ -23,7 +23,7 @@ class Tests(unittest.TestCase):
 
     def test_embedded_executable_and_all_tui_packages_are_pinned(self):
         pins=json.loads((run.ROOT/'vendor-pins.json').read_text());files={x['path']:x['sha256'] for x in pins['files']}
-        for f in ('mirsa-test-install-i386','mirsa_tui.py','vendor/prompt_toolkit/__init__.py','vendor/wcwidth/__init__.py'):
+        for f in ('mirsa-test-install-i386','mirsa_tui.py','mirsa_progress.py','vendor/prompt_toolkit/__init__.py','vendor/wcwidth/__init__.py'):
             self.assertEqual(files[f],hashlib.sha256((run.ROOT/f).read_bytes()).hexdigest())
         self.assertEqual(pins['terminal_libraries'],{'prompt_toolkit':'3.0.52','wcwidth':'0.2.13','mouse_reporting':False})
 

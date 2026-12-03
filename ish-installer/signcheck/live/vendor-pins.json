@@ -156,7 +156,7 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "96649073ff3f0cef8a7c8c1a78903777f627ca5f8362ac8c3a8e31da797591b1",
+      "sha256": "9f3f76616859933b417984cd27b0043b8d2a2478d105d8f4a7a1122ca0a27032",
       "same_snapshot": false,
       "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
@@ -1087,6 +1087,11 @@
       "path": "mirsa_tui.py",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
       "sha256": "4c2b698eb03ae79629c66dda81df7c4e78321bbbc9debdf8437d95bb3460c91e"
+    },
+    {
+      "path": "mirsa_progress.py",
+      "upstream": "Mirsa Wi-Fi schema2 standalone test",
+      "sha256": "1aa32fe695d45b7270950c219cbdb288ac67e43804ec1bfbcfabb7fbcc656a7a"
     }
   ],
   "dependencies": {

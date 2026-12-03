@@ -81,24 +81,37 @@ class Buttons(unittest.TestCase):
 
 class PushAcceptance(unittest.TestCase):
     def account(self):return test_sms.Tests().account()
-    def test_http_200_error_bodies_never_report_accepted_or_leak(self):
-        for blob in [b'<html><body><alert><message>SECRET</message></alert></body></html>',b'<ui><error>SECRET</error></ui>',plistlib.dumps({'ec':-22406,'em':'SECRET'}),json.dumps({'serviceErrors':[{'code':'-22406','message':'SECRET'}]}).encode(),b'<broken',b'<!DOCTYPE x [<!ENTITY a "SECRET">]><ui>&a;</ui>']:
-            with patch.object(net,'request',return_value=blob) as wire,self.assertRaises(BoundaryError) as raised:self.account().send_trusted_device_2fa()
-            wire.assert_called_once();self.assertNotIn('SECRET',net.error_summary(raised.exception))
+    def test_http_2xx_opaque_bodies_reach_code_state_without_parsing_xmlui(self):
+        bodies=[b'',b'html',b'<broken',plistlib.dumps({}),plistlib.dumps({'result':'ok'}),
+                b'<html><body><alert><message>SECRET</message></alert></body></html>',
+                b'<ui><error>SECRET</error></ui>',b'<ui><pinView/><alert title="code input"/></ui>',
+                b'<ui><alert id="instruction" title="code input"/></ui>',
+                b'<!DOCTYPE x [<!ENTITY a "SECRET">]><ui>&a;</ui>']
+        for status in range(200,300):
+            for body in bodies:
+                blob=net.ResponseBytes(body);blob.http_status=status
+                with self.subTest(status=status,body=body),patch.object(net,'request',return_value=blob) as wire:
+                    state=self.account().send_trusted_device_2fa()
+                    self.assertEqual(state.kind,'needs_device_2fa_verification')
+                    self.assertNotIn('SECRET',repr(state))
+                wire.assert_called_once()
 
-    def test_pinview_and_identified_ui_alert_not_misclassified(self):
-        for blob in [b'<ui><pinView/><alert title="code input"/></ui>',b'<ui><alert id="instruction" title="code input"/></ui>']:
-            with patch.object(net,'request',return_value=blob) as wire:
-                self.assertEqual(self.account().send_trusted_device_2fa().kind,'needs_device_2fa_verification')
-            wire.assert_called_once()
+    def test_structured_numeric_account_errors_remain_fatal_and_redacted(self):
+        for status in (200,201,204,299):
+            for body in [plistlib.dumps({'ec':-22406,'em':'SECRET'}),
+                         plistlib.dumps({'Response':{'Status':{'ec':-22406,'em':'SECRET'}}}),
+                         json.dumps({'serviceErrors':[{'code':'-22406','message':'SECRET'}]}).encode()]:
+                blob=net.ResponseBytes(body);blob.http_status=status
+                with patch.object(net,'request',return_value=blob) as wire,self.assertRaises(BoundaryError) as raised:
+                    self.account().send_trusted_device_2fa()
+                wire.assert_called_once();self.assertNotIn('SECRET',net.error_summary(raised.exception))
+                self.assertIn('ec=-22406',net.error_summary(raised.exception))
 
-    def test_only_http_200_accepted_and_request_once(self):
-        for status in [200,201,204,206,302]:
-            blob=net.ResponseBytes(b'<html><body/></html>');blob.http_status=status
-            with patch.object(net,'request',return_value=blob) as wire:
-                if status==200:self.assertEqual(self.account().send_trusted_device_2fa().kind,'needs_device_2fa_verification')
-                else:
-                    with self.assertRaises(BoundaryError):self.account().send_trusted_device_2fa()
+    def test_non_2xx_mock_success_never_reports_accepted(self):
+        for status in (199,300,302,401,403,429,500):
+            blob=net.ResponseBytes(b'');blob.http_status=status
+            with patch.object(net,'request',return_value=blob) as wire,self.assertRaises(BoundaryError):
+                self.account().send_trusted_device_2fa()
             wire.assert_called_once()
 
 if __name__=='__main__':unittest.main()

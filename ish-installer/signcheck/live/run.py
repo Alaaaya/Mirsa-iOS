@@ -3,11 +3,12 @@ import sys
 if sys.version_info < (3, 9):
     raise SystemExit("هالنسخة بدها Python 3.9 أو أحدث. وقفنا قبل أي اتصال أو تسجيل دخول.")
 
-import getpass, hashlib, json, os, plistlib, re, subprocess, tempfile
+import getpass, hashlib, json, os, plistlib, re, ssl, subprocess, tempfile
+from urllib.error import HTTPError, URLError
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "vendor"))
-from mirsa_ashell.errors import BoundaryError
+from mirsa_ashell.errors import BoundaryError, AppleStatusError
 from mirsa_ashell import provisioning as p, sign
 from mirsa_ashell.grandslam import AppleAccount, GrandSlam
 from mirsa_ashell.anisette import RemoteV3AnisetteProvider, DirectoryKV, servers
@@ -26,6 +27,7 @@ class NoResyncProvider(RemoteV3AnisetteProvider):
         raise BoundaryError("Apple requested anisette resync; stopped without another login")
 
 from mirsa_tui import Prompt, secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
+from mirsa_progress import progress
 
 def password_prompt(label):
     if not sys.stdin.isatty():
@@ -50,7 +52,7 @@ def sms_code_once(account):
     state = account.send_sms_2fa(selected["id"])
     if state.kind != "needs_sms_2fa_verification" or state.selected_number_id != selected["id"]:
         raise BoundaryError("Unexpected SMS challenge; stopped")
-    print("تم طلب SMS مرة واحدة، وصول الرسالة مو مضمون. ما رح نعيد الإرسال.", flush=True)
+    progress("تم طلب الرسالة مرة واحدة. وصولها مو مضمون وما رح نعيد الإرسال.")
     code = password_prompt(Prompt("تم طلب SMS، استنى الرسالة…"))
     if not re.fullmatch(r"[0-9]{6}", code):
         raise BoundaryError("Invalid verification code; stopped")
@@ -65,7 +67,7 @@ def login_once(account, password):
         return
     if state.kind not in {"needs_device_2fa", "needs_device_2fa_verification", "needs_sms_2fa"}:
         raise BoundaryError("Unsupported required verification; stopped without retries")
-    print("خليك داخل iSH وخلي الشاشة شغّالة. وصول الإشعار أو SMS مو مضمون.", flush=True)
+    progress("خليك داخل الطرفية وخلي الشاشة شغّالة. وصول الإشعار أو الرسالة مو مضمون.")
     sms_only = state.kind == "needs_sms_2fa"
     options = (("ابعتلي SMS", "2"), ("عندي رمز", "1")) if sms_only else (
         ("ابعتلي إشعار", ""), ("ابعتلي SMS", "2"), ("عندي رمز", "1"))
@@ -79,11 +81,32 @@ def login_once(account, password):
         elif not choice:
             # A 409 challenge does not guarantee a delivered notification.
             # Enter explicitly requests one push even in this state.
-            state = account.send_trusted_device_2fa()
-            if state.kind != "needs_device_2fa_verification":
-                raise BoundaryError("Unsupported verification response; stopped")
-            print("تم الطلب، استنى الإشعار… وصول الإشعار مو مضمون، وما رح نعيد الطلب.", flush=True)
-            code = password_prompt(Prompt("تم الطلب، استنى الإشعار…", sms_fallback=True))
+            accepted = False
+            try:
+                state = account.send_trusted_device_2fa()
+                if state.kind != "needs_device_2fa_verification":
+                    raise BoundaryError("Unsupported verification response; stopped")
+                accepted = True
+            except (HTTPError, URLError, TimeoutError, ConnectionError, BoundaryError) as exc:
+                # Delivery/transport failure does not invalidate the current SRP
+                # challenge. Keep code input and explicit SMS in this session.
+                # Never hide explicit account rejection, invalid session, trust
+                # failures, TLS verification failures or programming errors.
+                if isinstance(exc, AppleStatusError):
+                    raise
+                if isinstance(exc, HTTPError):
+                    if exc.code in (401, 403) or getattr(exc, "apple_ec", 0):
+                        raise
+                elif isinstance(exc, URLError):
+                    if isinstance(exc.reason, ssl.SSLError):
+                        raise
+                elif isinstance(exc, BoundaryError):
+                    if getattr(exc, "safe_reason", None) != "twofactor-request-status":
+                        raise
+            label = ("تم الطلب، استنى الإشعار…" if accepted else
+                     "طلب الإشعار ما تأكد. أدخل رمزك أو اختار SMS.")
+            progress(label + " ما رح نعيد طلب الإشعار تلقائياً.")
+            code = password_prompt(Prompt(label, sms_fallback=True))
             if code == "2":
                 state = sms_code_once(account)
                 code = None
@@ -153,11 +176,46 @@ def verify_payload():
         if len(exe) < 32 or exe[:8] != bytes.fromhex("cffaedfe0c000001"):
             raise BoundaryError("Not an arm64 test executable")
 
+def device_command(args):
+    # Native subprocess output used to bypass the plain Arabic renderer. Buffer
+    # only this fixed local helper's output; its protocol and arguments stay the
+    # same. Never relay arbitrary native errors or raw server responses.
+    try:
+        result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+    except subprocess.CalledProcessError:
+        raise  # outer fixed diagnostic, not the raw helper error
+    # Native success text has a fixed grammar. Drop unknown output rather than
+    # accidentally displaying a future upstream payload/traceback/credential.
+    native = getattr(result, "stdout", "")
+    if isinstance(native, str):
+        for line in native.splitlines():
+            if line in _DEVICE_PROGRESS:
+                progress(line)
+            else:
+                for label in ("الجهاز", "الموديل", "إصدار النظام", "إصدار البناء", "نوع الجهاز"):
+                    prefix = label + "  "
+                    if line.startswith(prefix):
+                        progress(label)
+                        progress(line[len(prefix):][:120])
+                        break
+
+_DEVICE_PROGRESS = frozenset((
+    "مرسى، اختبار اتصال فقط",
+    "ملف الاقتران موجود. عم أبحث عن نفس الآيفون…",
+    "الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…",
+    "نجح الاتصال بالآيفون نفسه عبر القناة المشفّرة.",
+    "قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.",
+    "عم ثبّت التطبيق التجريبي فقط…",
+    "تم تأكيد تثبيت Mirsa Signcheck Test. مرسى ما تغيّر.",
+))
+
+
 def main():
     os.umask(0o077)
     pins = json.loads((ROOT / "vendor-pins.json").read_text())
     for entry in pins["files"]:
-        if not entry["path"].startswith("vendor/") and entry["path"] not in ("mirsa-test-install-i386", "mirsa_tui.py"): continue
+        if not entry["path"].startswith("vendor/") and entry["path"] not in ("mirsa-test-install-i386", "mirsa_tui.py", "mirsa_progress.py"): continue
         if Path(entry["path"]).is_absolute() or ".." in Path(entry["path"]).parts:
             raise BoundaryError("Invalid pinned payload path")
         path = ROOT / entry["path"]
@@ -177,9 +235,9 @@ def main():
     with store.locked(), tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
         tmp = Path(tmp)
         device_info = tmp / "device.plist"
-        print("وصّل Wi-Fi وشغّل LocalDevVPN وخليك داخل iSH. عم أفحص الاقتران الآمن قبل تسجيل الدخول…", flush=True)
+        progress("وصّل الشبكة اللاسلكية وشغّل النفق المحلي. خليك داخل الطرفية.\nعم أفحص الاقتران الآمن قبل تسجيل الدخول.")
         with diagnostic_stage("device-connection"):
-            subprocess.run([str(binary), "--test-info", str(device_info)], check=True)
+            device_command([str(binary), "--test-info", str(device_info)])
         device = plistlib.loads(device_info.read_bytes())
         udid = device["udid"]
         if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
@@ -190,9 +248,12 @@ def main():
         with diagnostic_stage("anisette-catalog"):
             choices = servers()
         server = select_anisette_server(choices)
-        print("خدمة إثبات خارجية " + server, flush=True)
-        print("بتشوف عنوان الإنترنت وبيانات إثبات الجهاز فقط، مو كلمة السر أو التوكن أو رمز التحقق.", flush=True)
-        if input("اضغط Enter للموافقة على الخدمة الخارجية والمتابعة، أو Ctrl+C للإلغاء ").strip():
+        progress("خدمة إثبات خارجية")
+        progress(server)
+        progress("بتشوف عنوان الإنترنت وبيانات إثبات الجهاز فقط، مو كلمة السر أو التوكن أو رمز التحقق.")
+        progress("اضغط زر الإدخال للموافقة على الخدمة الخارجية والمتابعة. للإلغاء اضغط الاختصار.")
+        progress("Enter\nCtrl+C")
+        if input().strip():
             raise BoundaryError("No external-service consent")
         provider = NoResyncProvider(server, DirectoryKV(private / "anisette" / hashlib.sha256(server.encode("utf-8")).hexdigest()))
         with diagnostic_stage("anisette-client-info"):
@@ -214,7 +275,7 @@ def main():
         private_write(marker, b"One approved local sign-in attempt consumed. Do not retry without new approval.\n")
         account = AppleAccount(email, provider, gs)
         try:
-            print("عم سجّل الدخول مرة واحدة…", flush=True)
+            progress('عم سجّل الدخول مرة واحدة…')
             with diagnostic_stage("apple-account-auth"):
                 login_once(account, password)
             with diagnostic_stage("apple-account-token"):
@@ -236,7 +297,7 @@ def main():
                 else:
                     key = p.generate_private_key()
                     private_write(key_file, p.private_key_to_der(key))
-                print("عم جهّز شهادة وملف توقيع للتطبيق التجريبي فقط، بدون إلغاء أي شهادة…", flush=True)
+                progress('عم جهّز شهادة وملف توقيع للتطبيق التجريبي فقط، بدون إلغاء أي شهادة…')
                 cert = certificate_once(session, team, key)
                 p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 app_ids = p.register_app_ids(session, team, {bundle: "Mirsa Signcheck Test"})
@@ -256,10 +317,10 @@ def main():
                     raise BoundaryError("Refuse replacing existing session")
                 private_write(session_file, plistlib.dumps({"email": email, "spd": account.spd,
                     "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
-            print("نجح فحص التوقيع. عم ثبّت التطبيق المستقل…", flush=True)
+            progress('نجح فحص التوقيع. عم ثبّت التطبيق المستقل…')
             with diagnostic_stage("device-install"):
-                subprocess.run([str(binary), "--install-test", str(signed), bundle], check=True)
-            print("خلص التثبيت. التطبيق فحص توقيع فقط، بيسكّر فور فتحه. بيانات حسابك مو داخله.", flush=True)
+                device_command([str(binary), "--install-test", str(signed), bundle])
+            progress('خلص التثبيت. التطبيق فحص توقيع فقط، بيسكّر فور فتحه. بيانات حسابك مو داخله.')
         finally:
             password = None
             account.drop()
@@ -269,6 +330,7 @@ if __name__ == "__main__":
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
-        print("توقفت العملية بدون إعادة تسجيل دخول. لم يتم إلغاء أي شهادة أو حذف أي تطبيق.", file=sys.stderr)
-        print("مرحلة الخطأ " + error_summary(exc), file=sys.stderr)
+        progress("توقفت العملية بدون إعادة تسجيل دخول. لم يتم إلغاء أي شهادة أو حذف أي تطبيق.", file=sys.stderr)
+        progress("مرحلة الخطأ", file=sys.stderr)
+        progress(error_summary(exc), file=sys.stderr)
         sys.exit(1)

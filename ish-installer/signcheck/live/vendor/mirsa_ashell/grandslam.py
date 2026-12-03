@@ -403,29 +403,18 @@ class AppleAccount:
         url = self.grandslam.get_url("trustedDeviceSecondaryAuth")
         blob = self.grandslam.raw_get(url, headers)
         try:
-            # HTTP acceptance is not notification delivery. SideSign also rejects
-            # XMLUI alerts even when the transport returned HTTP 200.
-            if getattr(blob, "http_status", 200) != 200:
+            # This endpoint returns opaque presentation bodies, not a validateCode
+            # result. Every 2xx is transport acceptance, never delivery proof.
+            # XMLUI alerts/pin views/empty bodies are not account error schemas.
+            if not 200 <= getattr(blob, "http_status", 200) < 300:
                 raise protocol_error("twofactor-request-status")
             if not isinstance(blob, bytes) or len(blob) > 65536:
                 raise protocol_error("twofactor-request-size")
+            # Preserve explicit structured Apple account/session errors. Do not
+            # parse arbitrary XMLUI or require a plist ec on a push response.
             error = apple_error_from_body(blob)
             if error is not None:
                 raise error
-            if b"<!ENTITY" in blob.upper() or b"<!DOCTYPE" in blob.upper() and b"PLIST" not in blob.upper():
-                raise protocol_error("twofactor-request-xml")
-            if blob.lstrip().startswith(b"<") and b"<plist" not in blob:
-                from xml.etree import ElementTree
-                try:
-                    root = ElementTree.fromstring(blob)
-                except ElementTree.ParseError:
-                    raise protocol_error("twofactor-request-xml") from None
-                nodes = list(root.iter())
-                has_pin_view = any(node.tag.rsplit("}", 1)[-1] == "pinView" for node in nodes)
-                for node in nodes:
-                    tag = node.tag.rsplit("}", 1)[-1].lower()
-                    if tag in ("error", "errorresponse") or (tag == "alert" and not has_pin_view and "id" not in node.attrib):
-                        raise protocol_error("twofactor-request-alert")
         except Exception as exc:
             raise annotate_http_error(exc, getattr(blob, "http_status", None), url)
         return LoginState("needs_device_2fa_verification")
