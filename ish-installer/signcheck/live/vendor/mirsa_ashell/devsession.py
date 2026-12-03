@@ -10,6 +10,7 @@ import json
 import plistlib
 import re
 import uuid
+import zlib
 
 from .errors import BoundaryError, apple_numeric_code, protocol_error
 from .net import DEV_HOSTS, require_https, diagnostic_substage, annotate_http_error
@@ -29,21 +30,60 @@ class DeveloperError(BoundaryError):
         self.developer_code = self.code
 
 
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+
+
+def _response_payload(blob):
+    """Decode at most one gzip member, with bounded input AND output.
+
+    urllib does not transparently decode Content-Encoding. A future transport
+    may already have done so; use the wire magic, never blindly decompress
+    twice just because a gzip header remains. No speculative encoding retry.
+    """
+    if not isinstance(blob, bytes) or not blob or len(blob) > MAX_RESPONSE_BYTES:
+        raise protocol_error("developer-invalid-response")
+    encoding = getattr(blob, "content_encoding", "")
+    if not isinstance(encoding, str) or len(encoding) > 128:
+        raise protocol_error("developer-invalid-response")
+    encoding = encoding.strip().lower()
+    if encoding not in {"", "identity", "gzip", "x-gzip"}:
+        # Unknown and stacked/duplicate encodings are not guessed or ignored.
+        raise protocol_error("developer-invalid-response")
+    if not blob.startswith(b"\x1f\x8b"):
+        return blob
+    try:
+        decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        value = decoder.decompress(blob, MAX_RESPONSE_BYTES + 1)
+        # No unbounded flush. EOF includes gzip trailer CRC and length checks.
+        # Reject truncated, concatenated, nested, trailing and oversized input.
+        if (len(value) > MAX_RESPONSE_BYTES or not decoder.eof
+                or decoder.unconsumed_tail or decoder.unused_data
+                or value.startswith(b"\x1f\x8b")):
+            raise protocol_error("developer-invalid-response")
+    except zlib.error:
+        raise protocol_error("developer-invalid-response") from None
+    if not value:
+        raise protocol_error("developer-invalid-response")
+    return value
+
+
 def decode_response(blob):
-    """Bounded plist/XML/JSON dictionary decoder, with no content in errors."""
-    if not isinstance(blob, bytes) or not blob or len(blob) > 4 * 1024 * 1024:
-        raise protocol_error("developer-invalid-response")
-    stripped = blob.lstrip()
-    if re.search(br"<!\s*ENTITY\b", blob, re.I):
-        raise protocol_error("developer-invalid-response")
-    if stripped.startswith(b"<"):
-        value = plistlib.loads(stripped, fmt=plistlib.FMT_XML)
-    elif blob.startswith(b"bplist00"):
+    """Bounded byte-first plist/XML/JSON dictionary parser. Never log payloads."""
+    blob = _response_payload(blob)
+    # Binary plist is bytes, not UTF-8, and may contain arbitrary byte strings.
+    # Do not scan binary string/data values for XML tokens.
+    if blob.startswith(b"bplist00"):
         value = plistlib.loads(blob, fmt=plistlib.FMT_BINARY)
     else:
-        def invalid_constant(_):
+        stripped = blob.lstrip()
+        if re.search(br"<!\s*ENTITY\b", blob, re.I):
             raise protocol_error("developer-invalid-response")
-        value = json.loads(blob, parse_constant=invalid_constant)
+        if stripped.startswith(b"<"):
+            value = plistlib.loads(stripped, fmt=plistlib.FMT_XML)
+        else:
+            def invalid_constant(_):
+                raise protocol_error("developer-invalid-response")
+            value = json.loads(blob, parse_constant=invalid_constant)
     if not isinstance(value, dict):
         raise protocol_error("developer-invalid-response")
     return value

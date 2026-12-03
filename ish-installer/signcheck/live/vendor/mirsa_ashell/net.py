@@ -270,6 +270,15 @@ def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, met
         with op.open(req, timeout=30) as r:
             blob = ResponseBytes(r.read(maximum + 1))
             blob.http_status = getattr(r, "status", None)
+            # Preserve only encoding metadata. Decoding is developer-only;
+            # working SRP/2FA/app-token/public response bytes stay unchanged.
+            response_headers = getattr(r, "headers", None)
+            if response_headers is None:
+                blob.content_encoding = ""
+            elif hasattr(response_headers, "get_all"):
+                blob.content_encoding = ",".join(response_headers.get_all("Content-Encoding", []))
+            else:
+                blob.content_encoding = response_headers.get("Content-Encoding", "")
     except Exception as exc:
         exc._mirsa_stage = _STAGE.get()
         exc._mirsa_endpoint = safe_endpoint(url)

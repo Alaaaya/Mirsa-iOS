@@ -38,7 +38,7 @@ print('FULL-PROVISIONING-MAIN-PTY-OK',flush=True)
 class ProvisioningMainPTY(unittest.TestCase):
     def test_disclosure_credentials_2fa_and_full_provisioning_restore_terminal(self):
         root=Path(__file__).resolve().parent;v=VECTORS[0]
-        for mode in ('headerless-dict','json'):
+        for mode in ('headerless-dict','json','gzip-xml','gzip-binary'):
             master,slave=pty.openpty();proc=None;raw=b''
             try:
                 fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,80,0,0))

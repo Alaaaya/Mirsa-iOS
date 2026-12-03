@@ -300,3 +300,42 @@ No Apple authentication/provisioning/account call, real device or install
 call, marker reset, new grant, merge or release occurred. wifi08 stays consumed.
 The artifact is download-only and physically untested. A later single account
 attempt needs new explicit approval; no run command or grant is supplied.
+
+Developer response wire decoding, wifi09 follow-up
+
+The phone stopped on HTTP 200 at developer-list-teams / developer-response-parse
+with UnicodeDecodeError. No body or Content-Encoding was captured. Gzip is a
+reproduced candidate, NOT an established explanation for the physical failure.
+No conclusion is drawn about a cached account or unseen 2FA prompts.
+
+Fresh current public SideStore/SideSign (752d1ef) and SideStore/AltSign
+(35b68f1) were fetched again. Both hand URLSession response Data directly to
+plist decoders before JSON; neither requires an intermediate UTF-8 string.
+Our urllib transport preserves the original bytes and now also preserves only
+Content-Encoding metadata. Working authentication/token response bytes are
+unchanged. Decompression is restricted to the developer response decoder.
+
+One gzip member is decoded with standard-library zlib and a 4MiB output cap,
+in addition to the existing 4MiB wire cap. Completion, CRC/trailer, no trailing
+bytes, no nested member and no concatenation are required. No unbounded flush
+or recursive decompression. Missing encoding metadata is supported through
+wire magic; a stale gzip header with already-decoded bytes does not trigger
+a second decompression. Unknown, stacked, duplicated and malformed encodings
+fail locally without guessing or retrying. Binary plist is parsed as original
+bytes before XML/entity checks; XML/headerless dictionaries and JSON remain
+supported. Headers and response contents are never logged.
+
+Synthetic frozen gzip fixtures were independently generated with system gzip.
+Tests cover compressed XML/binary/JSON/headerless dictionaries, raw binary,
+already decoded bodies, missing/stale/duplicate headers, exact output limit,
+bombs, truncation, CRC/size mismatch, malformed bodies, nested/concatenated and
+trailing streams. A full-main regression reproduces the old gzip-to-JSON
+UnicodeDecodeError with HTTP 200 and the same operation/substage; the fixed
+path completes all mocked provisioning steps through profile validation.
+Real SRP/2FA/token code, one-use marker consumption and RAM cleanup run in that
+regression. Additional terminal cases exercise compressed XML/binary responses.
+All fifteen frozen auth/isolation AST fingerprints remain unchanged. There are
+no new dependencies, endpoint changes or auth/device calls. Native helper and
+unsigned IPA are unchanged. wifi09 remains consumed. This build is download
+only, with no run command, grant/reset/retry, merge or published release. It is
+not physically tested; a later account attempt requires explicit approval.

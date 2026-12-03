@@ -8,6 +8,8 @@ local-signing boundary are mocked. No developer/provisioning helper is replaced.
 import base64
 import contextlib
 import copy
+import gzip
+from email.message import Message
 from datetime import datetime, timedelta
 import io
 import json
@@ -36,6 +38,7 @@ TEAM='A1B2C3D4E5'; BUNDLE='com.alaa.mirsa.signcheck.'+TEAM
 class StopAfterProvisioning(Exception):pass
 
 def encode(value,shape):
+    if shape.startswith('gzip-'):return gzip.compress(encode(value,shape[5:]),mtime=0)
     if shape=='json':
         def convert(o):
             if isinstance(o,bytes):return base64.b64encode(o).decode()
@@ -47,7 +50,7 @@ def encode(value,shape):
     return b
 
 class ProvisionFlow(unittest.TestCase):
-    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False):
+    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False,content_encoding=None):
         v=VECTORS[0];requests=[];prompts=[];out=io.StringIO();ui=io.StringIO();accounts=[]
         proofs=[0];certs=[];apps=[];keys=[];devices=[];validated=[];info_calls=[];issued=[0]
         home=None;case=self
@@ -56,10 +59,15 @@ class ProvisionFlow(unittest.TestCase):
             def __init__(self,*a):pass
             def get_client_info(self):return {'client_info':'synthetic-client','user_agent':'synthetic-agent'}
         class Reply:
-            def __init__(self,b,status=200):self.b=b;self.status=status
+            def __init__(self,b,status=200,encoding=None):
+                self.b=b;self.status=status;self.headers=Message()
+                if encoding is not None:self.headers['Content-Encoding']=encoding
             def read(self,n):return self.b[:n]
             def __enter__(self):return self
             def __exit__(self,*a):pass
+        def portal_reply(blob):
+            encoding = content_encoding if content_encoding is not None else ('gzip' if shape.startswith('gzip-') else None)
+            return Reply(blob,encoding=encoding)
         def certificate(csr):
             subject=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'Offline fixture')])
             # The CSR/key comes from real main, certificate independently issued
@@ -104,7 +112,7 @@ class ProvisionFlow(unittest.TestCase):
                 if failure and endpoint==failure[0]:
                     response=failure[1]
                     if isinstance(response,BaseException):raise response
-                    return Reply(response if isinstance(response,bytes) else encode(response,shape))
+                    return portal_reply(response if isinstance(response,bytes) else encode(response,shape))
                 value=copy.deepcopy(PORTAL[endpoint])
                 if endpoint=='listTeams' and teams is not None:value['teams']=teams
                 if endpoint!='listTeams':case.assertEqual(body['teamId'],TEAM)
@@ -124,8 +132,8 @@ class ProvisionFlow(unittest.TestCase):
                     case.assertEqual(body['identifier'],BUNDLE);apps.append(value['appId'])
                 if endpoint=='downloadTeamProvisioningProfile':
                     case.assertEqual(body['appIdId'],'SYNTHETIC-APP-ID')
-                    if shape!='json':value['provisioningProfile']['encodedProfile']=b'SYNTHETIC-PROFILE'
-                return Reply(encode(value,shape))
+                    if shape.removeprefix('gzip-')!='json':value['provisioningProfile']['encodedProfile']=b'SYNTHETIC-PROFILE'
+                return portal_reply(encode(value,shape))
         def prompt(p):
             prompts.append(p)
             return '' if p.kind=='choice' else FullFlow().code_prompt(p,ui)
