@@ -6,13 +6,14 @@ A caller supplies fresh, consented anisette CPD and an Apple-only transport.
 """
 import hashlib
 import hmac
+import json
 import os
 import plistlib
 import sys
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from .errors import BoundaryError
-from .net import request, require_https
+from .net import request, require_https, diagnostic_substage
 
 GSA_LOOKUP = "https://gsa.apple.com/grandslam/GsService2/lookup"
 APPLE_HOSTS = {"gsa.apple.com"}
@@ -72,21 +73,45 @@ def _srp():
 
 
 def decrypt_payload(key, encrypted):
+    """Decode only bounded verified-session data; never log decrypted contents.
+
+    Apple may omit the XML declaration (even the outer plist element). Explicit
+    XML format bypasses plistlib's header sniffing, as in the public GSA reference.
+    Binary plist (including UID) and SideSign's JSON dictionary format also work.
+    """
     from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from cryptography.hazmat.primitives.padding import PKCS7
-    if not isinstance(encrypted, bytes) or not encrypted or len(encrypted) % 16 or len(encrypted) > 1024**2:
-        raise BoundaryError("Invalid encrypted GrandSlam payload")
-    aes_key = hmac.digest(key, b"extra data key:", "sha256")
-    iv = hmac.digest(key, b"extra data iv:", "sha256")[:16]
-    d = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).decryptor()
-    padded = d.update(encrypted) + d.finalize()
-    unpad = PKCS7(128).unpadder()
-    try:
-        value = plistlib.loads(unpad.update(padded) + unpad.finalize())
-    except (ValueError, plistlib.InvalidFileException) as exc:
-        raise BoundaryError("Invalid verified GrandSlam payload") from exc
-    if not isinstance(value, dict):
-        raise BoundaryError("Invalid GrandSlam payload type")
+    from .errors import protocol_error
+    with diagnostic_substage("spd-input"):
+        if not isinstance(key, bytes) or len(key) != 32:
+            raise protocol_error("spd-invalid-key")
+        if not isinstance(encrypted, bytes) or not encrypted or len(encrypted) % 16 or len(encrypted) > 1024**2:
+            raise protocol_error("spd-invalid-ciphertext")
+    with diagnostic_substage("spd-key-derive"):
+        aes_key = hmac.digest(key, b"extra data key:", "sha256")
+        iv = hmac.digest(key, b"extra data iv:", "sha256")[:16]
+    with diagnostic_substage("spd-aes-cbc"):
+        d = Cipher(algorithms.AES(aes_key), modes.CBC(iv)).decryptor()
+        padded = d.update(encrypted) + d.finalize()
+    with diagnostic_substage("spd-padding"):
+        unpad = PKCS7(128).unpadder()
+        plaintext = unpad.update(padded) + unpad.finalize()
+    with diagnostic_substage("spd-parse"):
+        # Ciphertext limit bounds plaintext too. No data-dependent logging or
+        # fallback to upstream strings. JSON non-finite numbers are not valid JSON.
+        def reject_constant(_):
+            raise ValueError("Invalid JSON constant")
+        try:
+            if plaintext.lstrip().startswith((b"{", b"[")):
+                value = json.loads(plaintext, parse_constant=reject_constant)
+            else:
+                fmt = plistlib.FMT_BINARY if plaintext.startswith(b"bplist00") else plistlib.FMT_XML
+                value = plistlib.loads(plaintext, fmt=fmt)
+        except Exception as exc:
+            raise BoundaryError("Invalid verified GrandSlam payload") from exc
+    with diagnostic_substage("spd-type"):
+        if not isinstance(value, dict):
+            raise protocol_error("spd-invalid-payload-type")
     return value
 
 

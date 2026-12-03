@@ -18,9 +18,9 @@
       "path": "vendor/mirsa_ashell/auth.py",
       "upstream": "ashell-installer/mirsa_ashell/auth.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "863d636a5c12f2c6fdeb3191c3c5355bac78046358d0f25787b963abb90ae2e6",
+      "sha256": "1477d5a79c96e6d4ce69245b74e4d20a36d71c7273a62fc07c36e9198955c700",
       "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics"
+      "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
     },
     {
       "path": "vendor/mirsa_ashell/grandslam.py",
@@ -56,9 +56,9 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "2a688d16464851142f0bafdeb15b6c5d7433a8f59e3aa041c2d4e3fa2fa17d2c",
+      "sha256": "9ff6aac769df7ecace9624dd6964d14d6c3362ee3b4253464a79e46833d67ece",
       "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics"
+      "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",

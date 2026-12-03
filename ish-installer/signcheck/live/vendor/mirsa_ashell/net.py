@@ -59,7 +59,8 @@ def diagnostic_stage(name):
 
 SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
-    "srp-server-proof", "spd-decrypt", "auth-status", "twofactor-request",
+    "srp-server-proof", "spd-decrypt", "spd-input", "spd-key-derive", "spd-aes-cbc",
+    "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-request",
     "twofactor-verify", "apptokens"})
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
 
@@ -139,9 +140,20 @@ def error_summary(exc):
         result += " local=missing-dependency module=" + missing.name
     protocol = next((e for e in reversed(chain) if getattr(e, "safe_reason", None) in
                      {"malformed-status", "missing-init-fields", "unsupported-protocol",
-                      "invalid-server-proof", "malformed-response"}), None)
+                      "invalid-server-proof", "malformed-response", "spd-invalid-key",
+                      "spd-invalid-ciphertext", "spd-invalid-payload-type"}), None)
     if protocol is not None:
         result += " local=" + protocol.safe_reason
+    if substage and substage.startswith("spd-"):
+        # Fixed built-in/library class names only, never exception messages or
+        # arbitrary class/module names from upstream or response data.
+        local_class = next((type(e).__name__ for e in reversed(chain)
+                            if type(e).__name__ in {"InvalidFileException", "ExpatError",
+                                "JSONDecodeError", "UnicodeDecodeError", "ValueError",
+                                "TypeError", "OverflowError", "UnsupportedAlgorithm",
+                                "RecursionError", "ModuleNotFoundError"}), None)
+        if local_class:
+            result += " local_class=" + local_class
     if status is not None:
         result += " HTTP=" + str(status)
     transport = next((e for e in reversed(chain) if isinstance(e, (ssl.SSLError,
