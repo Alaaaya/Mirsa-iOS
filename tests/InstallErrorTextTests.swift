@@ -61,9 +61,9 @@ final class InstallErrorTextTests: XCTestCase {
     func testPathRedactionPreservesUsefulCause() {
         let raw = "Signing failed: permission denied /home/kit/private/Test.app and /private/var/mobile/tmp/output"
         let safe = InstallErrorText.sanitize(raw, arabic: false)
-        XCTAssertTrue(safe.contains("Signing failed: permission denied"))
+        XCTAssertEqual(safe, "Signing failed: permission denied …/private/Test.app and …/tmp/output")
         XCTAssertFalse(safe.contains("/home/"))
-        XCTAssertFalse(safe.contains("/private/"))
+        XCTAssertFalse(safe.contains("/private/var/"))
         XCTAssertEqual(InstallErrorText.sanitize(safe, arabic: false), safe)
     }
     func testPathSanitizationIsStableForRepeatedAccountErrorsInAllLanguages() {
@@ -83,7 +83,7 @@ final class InstallErrorTextTests: XCTestCase {
                     repeated = InstallErrorText.sanitize(repeated, arabic: language == "ar", languageCode: language)
                 }
                 XCTAssertEqual(repeated, safe, "Sanitizer must not grow redacted paths: \(raw)")
-                XCTAssertFalse(safe.contains("/private/"))
+                XCTAssertFalse(safe.contains("/private/var/"))
                 XCTAssertFalse(safe.contains("/home/"))
             }
         }
