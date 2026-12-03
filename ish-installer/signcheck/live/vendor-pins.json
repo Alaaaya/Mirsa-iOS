@@ -120,6 +120,11 @@
       "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
     },
     {
+      "path": "vendor/mirsa_ashell/certificate_choice.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "9a9ba5b4aff5361c418cc18ebeb32306d854c99d7da3bdc40966a6b1b119a9da"
+    },
+    {
       "path": "vendor/mirsa_ashell/cms.py",
       "upstream": "bundled offline terminal dependency",
       "sha256": "e99ea02c696310ae46b7f66736bc8dabb3dbfeb3f38108a85febc6bdec0e2ed7"
@@ -142,7 +147,7 @@
     {
       "path": "vendor/mirsa_ashell/devsession.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "4b3535b24e3a26584c3dd1081310135164532e6ede1f8afc5e37cdb8b16a20f2"
+      "sha256": "f3d77d4273c7adf032b9db4ce1f286ec2f3e05a85272885e4f34603bd86ee8d2"
     },
     {
       "path": "vendor/mirsa_ashell/errors.py",
@@ -169,14 +174,14 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "40162d2952c6d74119a1f3d8b1b9fa4a92e8b42d9f3c6ec00e63fb5038525985",
+      "sha256": "f072fa3ec98e6eb8f6906e9f57f7d887c0ccc801403b133b0c273358d0de45ba",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
     {
       "path": "vendor/mirsa_ashell/provisioning.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "8f385dc6866418284e60635394e1dde956048f557d84a6b320e129c2009df978"
+      "sha256": "e1b47ec2768ba25e59d2bfd8744a1dabf7e6b3f1aae194f9def459e091934a85"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",

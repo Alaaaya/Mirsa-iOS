@@ -339,3 +339,69 @@ no new dependencies, endpoint changes or auth/device calls. Native helper and
 unsigned IPA are unchanged. wifi09 remains consumed. This build is download
 only, with no run command, grant/reset/retry, merge or published release. It is
 not physically tested; a later account attempt requires explicit approval.
+
+Certificate limit recovery, wifi10 follow-up
+
+The device passed listTeams and stopped at submitDevelopmentCSR with result
+7460. wifi10 is consumed. This update is BUILD ONLY and download-only. It has
+not authenticated, listed a real account, provisioned a device, revoked a real
+certificate, reset a marker or created a new approval.
+
+The live main now uses certificate_choice.retrieve. The original pinned
+certificate_once remains unchanged but is not called by main. All 15 frozen
+auth/isolation pins, successful SRP/2FA/app-token bytes and cryptography remain
+unchanged. English terminal output and test-app isolation remain unchanged.
+
+First reuse a currently valid certificate only if its DER public key matches
+the current private RSA-2048 key or a securely held local key. Fixed relevant
+directories under ~/.mirsa are signcheck, keys, signing and identities.
+The scan is nonrecursive, at most 64 directory entries and 32KiB per key.
+Only matching key filenames in those directories are read, never session or
+token files. Directories and keys must be private and owned by the process
+user. Symlinks, nonregular files, oversized keys and unsafe permissions are
+rejected. PEM and DER keys are supported; encrypted or unsupported keys are
+not guessed. No key, certificate body, path, token or upstream error text is
+printed or uploaded by this flow.
+
+If initial CSR submission returns 7460, refresh the certificate list and
+recheck keys. Otherwise show name, machineName, full serial and expiry when
+actually available. Missing values explicitly say unavailable. Names can
+come from the actual certificate subject when no API name is present.
+ASCII-only bounded metadata prevents terminal escape, newline or bidi
+injection. Duplicate names remain distinguished by full serial. Missing,
+invalid or canonically duplicate serials cannot be selected for revocation.
+
+Cancel is focused initially. Selection of one exact list entry is not consent:
+a separate final confirmation repeats its metadata and warns that revoking a
+Mirsa or SideStore certificate may stop those apps and other signed apps.
+No is focused by default. Only explicit Yes sends exactly one revoke, using
+the selected original server serial, then exactly one CSR resubmission.
+Errors, a second quota result, cancellation or refusal stop without loops,
+additional revocations or another authentication. Certificate unavailability
+does not cause another CSR. A confirmed revocation cannot be undone on a
+later signing error; the stop message no longer falsely claims none occurred.
+
+Fresh public references were read, not inferred from a status code.
+SideStore/SideSign 752d1ef602aa792a432ffa1e71646dc1ecf7363c and
+SideStore/AltSign 35b68f1aafaa038fd012b11d5acb71e6394c9c25 currently use
+modern certificates GET/DELETE services. Their modern identifier semantics
+are NOT mixed with our already working QH65B2 legacy certificate listing.
+The matching legacy contract was independently verified in Riley Testut's
+AltSign 4281904f7a8db8ae5e9dd87f1969ee784abdf840:
+POST ios/listAllDevelopmentCerts.action returns certificates;
+POST ios/revokeDevelopmentCert.action takes teamId and serialNumber.
+Both calls use the existing developer session, headers and bounded decoder.
+https://github.com/rileytestut/AltSign/blob/4281904f7a8db8ae5e9dd87f1969ee784abdf840/AltSign/Apple%20API/ALTAppleAPI.m
+https://github.com/SideStore/AltSign/blob/35b68f1aafaa038fd012b11d5acb71e6394c9c25/Sources/ALTAppleAPI%2BOperations.swift
+https://github.com/SideStore/SideSign/blob/752d1ef602aa792a432ffa1e71646dc1ecf7363c/Sources/DeveloperPortal/Certificates.swift
+
+Offline tests exercise real main, credential and working 2FA/token paths with
+a synthetic portal, including quota, metadata gaps, duplicate names, exact
+selection and separate confirmation, default No, decline, cancellation,
+one revoke plus one resubmit, revoke rejection and a second quota rejection.
+Real terminal cases cover default cancellation, declined final confirmation,
+explicit confirmation and Ctrl+C, resize and terminal restoration. No live
+account/device calls occur. Matching/expired/mismatched keys, bounded local
+search and adversarial metadata are tested. Native helper and unsigned IPA
+remain byte-identical. No merge, public release or real-phone verification.
+Any later single Apple attempt requires fresh explicit approval.

@@ -165,6 +165,7 @@ class DeveloperSession:
             "listTeams": "developer-list-teams",
             "listAllDevelopmentCerts": "developer-list-certificates",
             "submitDevelopmentCSR": "developer-submit-csr",
+            "revokeDevelopmentCert": "developer-revoke-certificate",
             "listDevices": "developer-list-devices",
             "addDevice": "developer-add-device",
             "listAppIds": "developer-list-appids",

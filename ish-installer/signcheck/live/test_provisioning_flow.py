@@ -50,10 +50,10 @@ def encode(value,shape):
     return b
 
 class ProvisionFlow(unittest.TestCase):
-    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False,content_encoding=None):
+    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False,content_encoding=None, certificate_case=None, certificate_choices=()):
         v=VECTORS[0];requests=[];prompts=[];out=io.StringIO();ui=io.StringIO();accounts=[]
         proofs=[0];certs=[];apps=[];keys=[];devices=[];validated=[];info_calls=[];issued=[0]
-        home=None;case=self
+        home=None;case=self; quota=[False]; choice_answers=iter(certificate_choices)
         class ProviderStub(Provider):
             state=SimpleNamespace(is_provisioned=lambda:True)
             def __init__(self,*a):pass
@@ -95,7 +95,7 @@ class ProvisionFlow(unittest.TestCase):
                 if url==VALIDATE:return Reply(plistlib.dumps({'ec':0}))
                 case.assertEqual(urlsplit(url).hostname,'developerservices2.apple.com')
                 endpoint=urlsplit(url).path.rsplit('/',1)[1][:-7]
-                case.assertIn(endpoint,PORTAL)
+                case.assertTrue(endpoint in PORTAL or endpoint=='revokeDevelopmentCert')
                 case.assertEqual(req.get_method(),'POST')
                 body=plistlib.loads(req.data)
                 case.assertEqual(body['clientId'],'XABBG36SBA')
@@ -113,12 +113,28 @@ class ProvisionFlow(unittest.TestCase):
                     response=failure[1]
                     if isinstance(response,BaseException):raise response
                     return portal_reply(response if isinstance(response,bytes) else encode(response,shape))
-                value=copy.deepcopy(PORTAL[endpoint])
+                value=copy.deepcopy(PORTAL.get(endpoint,{'resultCode':0}))
                 if endpoint=='listTeams' and teams is not None:value['teams']=teams
                 if endpoint!='listTeams':case.assertEqual(body['teamId'],TEAM)
                 if endpoint=='listAllDevelopmentCerts':value['certificates']=copy.deepcopy(certs)
+                if endpoint=='revokeDevelopmentCert':
+                    case.assertEqual(body['serialNumber'],'BB')
+                    if certificate_case=='revoke-error':
+                        return portal_reply(encode({'resultCode':7252},shape))
+                    certs[:]=[c for c in certs if c.get('serialNumber')!='BB']
                 if endpoint=='submitDevelopmentCSR':
-                    issued[0]+=1;case.assertEqual(issued[0],1)
+                    issued[0]+=1
+                    if certificate_case and not quota[0]:
+                        quota[0]=True
+                        certs.extend([
+                            {'serialNumber':'AA','name':'Duplicate','machineName':'Mirsa'},
+                            {'serialNumber':'BB','name':'Duplicate','machineName':'SideStore'},
+                            {'name':'Missing metadata'},
+                        ])
+                        return portal_reply(encode({'resultCode':7460},shape))
+                    if certificate_case=='second-limit':
+                        return portal_reply(encode({'resultCode':7460},shape))
+                    case.assertEqual(issued[0],2 if certificate_case else 1)
                     case.assertEqual(body['machineName'],'Mirsa')
                     csr=x509.load_pem_x509_csr(body['csrContent'].encode())
                     case.assertTrue(csr.is_signature_valid)
@@ -134,6 +150,11 @@ class ProvisionFlow(unittest.TestCase):
                     case.assertEqual(body['appIdId'],'SYNTHETIC-APP-ID')
                     if shape.removeprefix('gzip-')!='json':value['provisioningProfile']['encodedProfile']=b'SYNTHETIC-PROFILE'
                 return portal_reply(encode(value,shape))
+        def choose(p):
+            prompts.append(p)
+            value=next(choice_answers,'')
+            if value=='cancel':raise KeyboardInterrupt()
+            return value
         def prompt(p):
             prompts.append(p)
             return '' if p.kind=='choice' else FullFlow().code_prompt(p,ui)
@@ -161,7 +182,7 @@ class ProvisionFlow(unittest.TestCase):
                 (run.Path,'home',lambda:home),(run.sys.stdin,'isatty',lambda:True),
                 (run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),
                 (run,'NoResyncProvider',ProviderStub),(run,'device_command',child),
-                (run,'password_prompt',prompt),(run,'AppleAccount',account),
+                (run,'password_prompt',prompt),(run,'choice_prompt',choose),(run,'AppleAccount',account),
                 (net,'tls_context',lambda _:None),(net,'build_opener',lambda *a:Opener()),
                 (grandslam.os,'urandom',lambda n:bytes.fromhex(v['a']) if n==256 else b'x'*n),
                 (run.sign,'validate_profile',validate)]
@@ -210,7 +231,12 @@ class ProvisionFlow(unittest.TestCase):
             ('downloadTeamProvisioningProfile','download-profile')):
             with self.subTest(endpoint=endpoint):
                 error,requests,_,validated=self.flow(failure=(endpoint,PORTAL['errors'][0]))
-                summary=net.error_summary(error);self.assertIsInstance(error,DeveloperError)
+                summary=net.error_summary(error)
+                if endpoint=='submitDevelopmentCSR':
+                    self.assertIsInstance(error,BoundaryError)
+                    self.assertFalse(any('revoke' in r.full_url for r in requests))
+                    continue
+                self.assertIsInstance(error,DeveloperError)
                 self.assertIn('stage=developer-provisioning substage=developer-response-status',summary)
                 self.assertIn('developer_code=7460',summary);self.assertIn('local_class=DeveloperError',summary)
                 self.assertIn('operation=developer-'+operation,summary);self.assertIn('HTTP=200',summary)

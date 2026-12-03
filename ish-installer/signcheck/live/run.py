@@ -357,9 +357,10 @@ def main():
                     else:
                         key = p.generate_private_key()
                         private_write(key_file, p.private_key_to_der(key))
-                progress('Preparing the test app signing profile. No certificates will be revoked.')
+                progress('Preparing the test app signing profile. Revocation requires your separate confirmation.')
                 with diagnostic_substage("developer-certificate"):
-                    cert = certificate_once(session, team, key)
+                    from mirsa_ashell.certificate_choice import retrieve
+                    cert, key = retrieve(session, team, key, Path.home(), choice_prompt)
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 with diagnostic_substage("developer-appids"):
@@ -394,7 +395,7 @@ if __name__ == "__main__":
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
-        progress("Stopped without another sign-in. No certificates revoked or apps deleted.", file=sys.stderr)
+        progress("Stopped without another sign-in. No apps deleted. Any confirmed revocation is not undone.", file=sys.stderr)
         progress("Error details", file=sys.stderr)
         progress(error_summary(exc), file=sys.stderr)
         sys.exit(1)

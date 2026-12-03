@@ -92,6 +92,7 @@ class DevelopmentCertificate:
     machine_name: str
     cert_der: bytes
     expiration_date: object = None
+    name: str = ""
 
 
 @dataclass
@@ -180,7 +181,7 @@ def list_development_certs(session, team):
             machine_id=c.get("machineId", ""),
             machine_name=c.get("machineName", ""),
             cert_der=content,
-            expiration_date=c.get("expirationDate")))
+            expiration_date=c.get("expirationDate"), name=c.get("name", "")))
     return certs
 
 
