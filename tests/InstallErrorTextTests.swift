@@ -66,6 +66,28 @@ final class InstallErrorTextTests: XCTestCase {
         XCTAssertFalse(safe.contains("/private/"))
         XCTAssertEqual(InstallErrorText.sanitize(safe, arabic: false), safe)
     }
+    func testPathSanitizationIsStableForRepeatedAccountErrorsInAllLanguages() {
+        let cases = [
+            "Session expired: /private/var/mobile/Containers/Data/account/session.json",
+            "Signing failed: permission denied /home/kit/private/Test.app and /private/var/mobile/tmp/output",
+            "Already redacted …/account/session.json",
+            "Session expired: /session.json",
+            "No session at /private/var/mobile/جلسة/session.json",
+            "Request https://example.com/account/session.json failed"
+        ]
+        for language in ["ar", "en", "de", "kmr", "ckb"] {
+            for raw in cases {
+                let safe = InstallErrorText.sanitize(raw, arabic: language == "ar", languageCode: language)
+                var repeated = safe
+                for _ in 0..<100 {
+                    repeated = InstallErrorText.sanitize(repeated, arabic: language == "ar", languageCode: language)
+                }
+                XCTAssertEqual(repeated, safe, "Sanitizer must not grow redacted paths: \(raw)")
+                XCTAssertFalse(safe.contains("/private/"))
+                XCTAssertFalse(safe.contains("/home/"))
+            }
+        }
+    }
     func testOtherInstallCausesRemainUseful() {
         let raw = "Install failed: provisioning profile expired (0xe8008015)"
         XCTAssertEqual(InstallErrorText.sanitize(raw, arabic: false), raw)

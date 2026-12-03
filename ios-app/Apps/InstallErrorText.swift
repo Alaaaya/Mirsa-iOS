@@ -65,7 +65,7 @@ enum InstallErrorText {
     /// so the failing file stays named without leaking sandbox paths.
     /// e.g. "/private/var/.../mirsa-install-1-2/source.partial" -> "…/mirsa-install-1-2/source.partial". (#53, audit b-6)
     private static func relativeTails(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9:])/(?:[^\s\x22'<>\[\]()]+)"#) else { return text }
+        guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9:/…])/(?:[^\s\x22'<>\[\]()]+)"#) else { return text }
         let ns = text as NSString
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         var out = ""

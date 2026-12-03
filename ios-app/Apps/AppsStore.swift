@@ -80,12 +80,19 @@ final class AppsStore: ObservableObject {
     @Published var errorOffersReimport = false
     @Published var errorOffersSettings = false
     @Published var errorOffersLocalDevVPN = false
-    @Published var error: String? = nil {
-        didSet {
-            if error == nil { errorOffersLocalDevVPN = false; errorOffersSettings = false; errorOffersReimport = false }
-            if let error {
-                let safe = InstallErrorText.sanitize(error, arabic: L.isArabic, languageCode: L.lang.rawValue)
-                if safe != error { self.error = safe }
+    // Sanitize at the write boundary, never by assigning an observed property
+    // from its own didSet. @Published re-enters that observer on normalization.
+    @Published private var sanitizedError: String? = nil
+    var error: String? {
+        get { sanitizedError }
+        set {
+            if newValue == nil {
+                errorOffersLocalDevVPN = false
+                errorOffersSettings = false
+                errorOffersReimport = false
+            }
+            sanitizedError = newValue.map {
+                InstallErrorText.sanitize($0, arabic: L.isArabic, languageCode: L.lang.rawValue)
             }
         }
     }
