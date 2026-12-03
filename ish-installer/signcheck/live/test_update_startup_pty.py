@@ -6,7 +6,7 @@ import contextlib,plistlib,runpy,socket,subprocess,sys,tempfile
 from pathlib import Path
 from unittest.mock import patch
 from mirsa_ashell import anisette,grandslam
-from test_install_integrity import metadata
+from test_install_integrity import metadata,TEST_TEAM
 mode=sys.argv[1];root=Path.cwd();calls=[]
 def audit(event,args):
  if event in ('socket.connect','socket.connect_ex','socket.getaddrinfo','socket.sendto','urllib.Request'):
@@ -21,10 +21,10 @@ def helper(args,**kw):
  if mode=='lookup-failure':raise subprocess.CalledProcessError(1,args,stderr='MIRSA_INSTALL_V1 substage=install-preflight class=OperationError protocol=none\nPRIVATE-DEVICE')
  value=metadata()
  if mode=='missing-entitlements':del value['apps']['com.alaa.mirsa']['Entitlements']
- if mode=='late-vpn-empty':value['apps']={}
+ if mode=='late-vpn-empty':value['apps']={};value['catalog_complete']=False
  if mode=='team-missing':del value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']
  if mode=='team-list':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']=['PRIVATE-TOKEN']
- if mode=='team-different':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']='A1B2C3D4E5'
+ if mode=='team-different':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']='B2C3D4E5F6'
  if mode=='team-meta-different':value['apps']['com.alaa.mirsa']['TeamIdentifier']='Z9Y8X7W6V5'
  if mode=='team-meta-bool':value['apps']['com.alaa.mirsa']['TeamIdentifier']=True
  if mode=='team-malicious':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']='\u202ePRIVATE-\\x1b<script>'
@@ -43,10 +43,10 @@ print('STARTUP-CLI-PTY-OK',flush=True)
 class StartupPTY(unittest.TestCase):
  def test_cli_fixed_labels_without_credentials_and_terminal_restored(self):
     root=Path(__file__).resolve().parent
-    for mode,expected in [('missing-entitlements',b'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot metadata=no-installed-app'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'team_entitlement=missing team_metadata=string:value=U4Q689E4A3'),
+    for mode,expected in [('missing-entitlements',b'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'team_entitlement=missing team_metadata=string:value=A1B2C3D4E5'),
         ('team-list',b'team_entitlement=list'),
-        ('team-different',b'team_source=Entitlements.com.apple.developer.team-identifier team_expected=U4Q689E4A3 team_entitlement=string:value=A1B2C3D4E5'),
-        ('team-meta-different',b'team_source=TeamIdentifier team_expected=U4Q689E4A3 team_entitlement=string:value=U4Q689E4A3 team_metadata=string:value=Z9Y8X7W6V5'),
+        ('team-different',b'metadata=unsupported-app-id-prefix'),
+        ('team-meta-different',b'team_source=TeamIdentifier team_entitlement=string:value=A1B2C3D4E5 team_metadata=string:value=Z9Y8X7W6V5'),
         ('team-meta-bool',b'team_metadata=bool'),
         ('team-malicious',b'team_entitlement=string:redacted:length=')]:
         master,slave=pty.openpty();proc=None;raw=b''

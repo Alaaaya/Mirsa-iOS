@@ -18,7 +18,7 @@ from mirsa_ashell.security import StateStore
 from mirsa_ashell.net import diagnostic_stage, diagnostic_substage, error_summary
 UPDATE_MODE=False
 BASE = "com.alaa.mirsa.signcheck"
-PROTECTED = {"com.alaa.mirsa", "com.alaa.mirsa.S72V3W2Y49", "app.mirsa.katvoice", "com.alaa.mirsa.setup"}
+PROTECTED = {"com.alaa.mirsa", "app.mirsa.katvoice", "com.alaa.mirsa.setup"}
 
 class NoRetryGrandSlam(GrandSlam):
     def plist_request(self, url, body, extra_headers=None, retries=0):
@@ -321,7 +321,7 @@ def main():
                 device = plistlib.loads(device_info.read_bytes())
             if UPDATE_MODE:
                 update_plan=update.plan(device)  # Fail closed before catalog, attestation or account submission.
-                progress('Installed identity and data groups are unambiguous. No uninstall will be used.')
+                progress('Installed identity and data groups are unambiguous. No uninstall will be used.' if update_plan['mode']=='update' else 'No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.')
             with diagnostic_substage('device-identifier'):
                 udid = device['udid']
                 if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
@@ -393,19 +393,30 @@ def main():
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 with diagnostic_substage("developer-appids"):
-                    identifiers={b:'Mirsa' for b in update_plan['components']} if UPDATE_MODE else {bundle:'Mirsa Signcheck Test'}
+                    identifiers={update.profile_bundle(update_plan,b):'Mirsa' for b in update_plan['components']} if UPDATE_MODE else {bundle:'Mirsa Signcheck Test'}
                     app_ids = p.register_app_ids(session, team, identifiers)
                 with diagnostic_substage("developer-profile"):
                     if UPDATE_MODE:
-                        # Each extension gets its own exact profile. Never reuse the main profile.
-                        profiles={b:p.download_team_provisioning_profile(session,team,app_ids[b]).encoded_profile for b in identifiers}
+                        if update_plan['mode']=='fresh':
+                            group='group.'+bundle
+                            group_obj=p.ensure_app_group(session,team,'Mirsa',group)
+                            update.require(type(group_obj) is dict and group_obj.get('identifier')==group,'invalid-app-groups')
+                            group_id=group_obj.get('applicationGroup')
+                            update.require(type(group_id) is str and re.fullmatch(r'[A-Za-z0-9]{1,128}',group_id) is not None,'invalid-app-groups')
+                            for app_id in app_ids.values():
+                                p.enable_app_group_feature(session,team,app_id)
+                                p.assign_app_group(session,team,app_id,group_id)
+                        # Provision each distinct validated profile identity once. Setup
+                        # ReuseMain shares the exact encoded main profile with its extension.
+                        selected_profiles={b:p.download_team_provisioning_profile(session,team,app_ids[b]).encoded_profile for b in identifiers}
+                        profiles={b:selected_profiles[update.profile_bundle(update_plan,b)] for b in update_plan['components']}
                     else:
                         profile=p.download_team_provisioning_profile(session,team,app_ids[bundle])
                         profiles={bundle:profile.encoded_profile}
             with diagnostic_stage("local-signing"):
                 identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
                 for b,encoded in profiles.items():
-                    sign.validate_profile(encoded,cert.cert_der,udid,team.team_id,b)
+                    sign.validate_profile(encoded,cert.cert_der,udid,team.team_id,update.profile_bundle(update_plan,b) if UPDATE_MODE else b)
                 if UPDATE_MODE:
                     signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan)
                 else:
@@ -415,6 +426,8 @@ def main():
                 sign.verify_signed_ipa(signed, bundle, identity, profiles, update_plan=update_plan)
                 if UPDATE_MODE:
                     # Bind native upload to the exact independently verified artifact and installed metadata.
+                    device['selected_team']=team.team_id
+                    device['target_bundle']=bundle
                     device['artifact_sha256']=hashlib.sha256(Path(signed).read_bytes()).hexdigest()
                     device['certificate_der']=cert.cert_der
                     verified_update=tmp/"verified-update.plist"

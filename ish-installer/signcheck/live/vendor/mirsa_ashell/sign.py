@@ -364,6 +364,15 @@ def validate_profile(profile_bytes, cert_der, udid, team_id, bundle_id,
                      expected_groups=None):
     """Expiry, UDID, certificate-in-profile and team checks (Part 3 rules)."""
     parsed = parse_mobileprovision(profile_bytes)
+    # A legacy AppIdentifierPrefix is not a TeamIdentifier mismatch.
+    # Fail clearly rather than attempting an unproved data/keychain migration.
+    appid=parsed.entitlements.get("application-identifier")
+    suffix="."+bundle_id
+    if type(appid) is str and appid.endswith(suffix):
+        prefix=appid[:-len(suffix)]
+        if prefix!=team_id and parsed.team_identifier==team_id and parsed.entitlements.get("com.apple.developer.team-identifier")==team_id:
+            from . import update
+            update.require(not update.valid_team(prefix),'unsupported-app-id-prefix')
     verify_mobileprovision(parsed, team_id=team_id, udid=udid,
                            bundle_id=bundle_id,
                            expected_app_groups=expected_groups or (),
@@ -547,7 +556,8 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         new_main_id = "%s.%s" % (old_main_id, team_id)
 
     nodes = inventory(app_root)
-    mapping = id_map(nodes, old_main_id, new_main_id)
+    mapping = (update.mapping(update_plan, [n.id for n in nodes])
+               if update_plan is not None else id_map(nodes, old_main_id, new_main_id))
 
     # Refuse encrypted binaries before touching anything.
     for node in nodes:
@@ -572,8 +582,13 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         if profile_bytes is None:
             raise BoundaryError(
                 "No profile for bundle %s; run Part 3 provisioning first" % mapped_id)
+        profile_id = mapped_id
+        if update_plan is not None:
+            profile_id = update.profile_bundle(update_plan, mapped_id)
+            if profile_id != mapped_id:
+                update.require(profile_bytes == profiles.get(profile_id))
         parsed = validate_profile(profile_bytes, identity.cert_der, udid,
-                                  team_id, mapped_id)
+                                  team_id, profile_id)
         parsed_profiles[mapped_id] = parsed
         requested = codesign.read_entitlements(node.executable().read_bytes())
         allowed = parsed.plist.get("Entitlements", {})
@@ -581,7 +596,8 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             allowed = {}
         if update_plan is not None:
             requested=update.requested(update_plan,mapped_id,allowed)
-        prepare_app_groups(requested, allowed)
+        if update_plan is None:
+            prepare_app_groups(requested, allowed)
         pairs.append((requested, allowed))
     groups_plan = app_group_plan(pairs)
     warnings = []
@@ -594,12 +610,16 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         allowed = parsed.plist.get("Entitlements", {})
         if update_plan is not None:
             requested=update.requested(update_plan,mapped_id,allowed)
-        prepare_app_groups(requested, allowed)
-        entitlements, dropped = constrain_with_groups(
-            requested, allowed, team_id, mapped_id, team_id, mapping,
-            groups_plan)
         if update_plan is not None:
-            update.require(not dropped and entitlements==requested)
+            # requested() validates every exact installed entitlement against the
+            # selected profile. Setup ReuseMain deliberately retains the main
+            # application identifier and keychains on its extension.
+            entitlements, dropped = dict(requested), []
+        else:
+            prepare_app_groups(requested, allowed)
+            entitlements, dropped = constrain_with_groups(
+                requested, allowed, team_id, mapped_id, team_id, mapping,
+                groups_plan)
         if dropped:
             warnings.append({"bundle": mapped_id, "dropped_entitlements": dropped})
         entitlements_by_bundle[mapped_id] = entitlements
@@ -855,7 +875,17 @@ def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan
                     raise BoundaryError("No profile for %s at verify time" % node.id)
                 if (node.path / "embedded.mobileprovision").read_bytes() != profile_bytes:
                     raise BoundaryError("Embedded provisioning profile does not match selected profile")
-                parsed = parse_mobileprovision(profile_bytes)
+                profile_id = node.id
+                if update_plan is not None:
+                    from . import update
+                    profile_id = update.profile_bundle(update_plan, node.id)
+                    if profile_id != node.id:
+                        update.require(profile_bytes == profiles.get(profile_id))
+                    parsed = validate_profile(
+                        profile_bytes, identity.cert_der, update_plan['udid'],
+                        team_id, profile_id)
+                else:
+                    parsed = parse_mobileprovision(profile_bytes)
                 if parsed.team_identifier != team_id:
                     raise BoundaryError("Profile team mismatch")
                 source_ent = parsed.entitlements
@@ -866,7 +896,11 @@ def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan
                         raise BoundaryError("Final update entitlements differ from installed identity")
                     from .update import requested
                     requested(update_plan,node.id,parsed.entitlements)
-                if actual_ent.get("application-identifier") != team_id+"."+node.id or source_ent.get("application-identifier") != team_id+"."+node.id:
+                expected_appid = team_id+"."+node.id
+                if update_plan is not None:
+                    expected_appid = expected_component['entitlements'].get("application-identifier")
+                    update.require(expected_appid == team_id+"."+profile_id)
+                if actual_ent.get("application-identifier") != expected_appid or source_ent.get("application-identifier") != expected_appid:
                     raise BoundaryError("Entitlement application identifier mismatch")
                 if source_ent.get("com.apple.developer.team-identifier") != team_id or actual_ent.get("com.apple.developer.team-identifier") != team_id:
                     raise BoundaryError("Entitlement team mismatch")

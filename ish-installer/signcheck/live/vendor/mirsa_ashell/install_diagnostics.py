@@ -7,7 +7,7 @@ SUBSTAGES = frozenset(('install-connection','install-total','install-validate','
     'install-confirm','afc-cleanup','install-helper'))
 CLASSES = frozenset(('OperationError','TimeoutError','UnexpectedEOF','TransportError',
     'MalformedResponse','ResponseLimit','DeviceInstallError','LocalValidationError','ConnectionError',
-    'MissingService','UnsupportedService','IsolationError','IncompleteInstall','HelperExit'))
+    'MissingService','UnsupportedService','IsolationError','IncompleteInstall','HelperExit','UnsupportedAppIdentifierPrefix'))
 PROTOCOL = frozenset(('none','redacted','ApplicationVerificationFailed','PackageInspectionFailed',
     'PackageExtractionFailed','ApplicationAlreadyInstalled','DeviceOSVersionTooLow','DeviceFamilyNotSupported',
     'InstallProhibited','MissingBundleIdentifier','BundleVerificationFailed','InternalError'))

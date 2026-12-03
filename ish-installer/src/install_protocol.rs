@@ -82,7 +82,7 @@ pub async fn install<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S,path:&str)->R
  #[tokio::test] async fn malformed_afc_lengths_fail_before_allocating(){for(entire,header)in [(39,39),(48,49),(u64::MAX,40)]{let(a,b)=tokio::io::duplex(64);let mut s=Idevice::new(Box::new(b),"synthetic");let mut c=Idevice::new(Box::new(a),"synthetic");s.send_raw(&AfcPacketHeader{magic:MAGIC,entire_len:entire,header_payload_len:header,packet_num:0,operation:AfcOpcode::Status}.serialize()).await.unwrap();assert!(AfcPacket::read(&mut c).await.is_err());}}
 }
 pub async fn lookup<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S,ids:&[String])->Result<plist::Dictionary,InstallFailure> {
- let mut opts=plist::Dictionary::new();opts.insert("ApplicationType".into(),"Any".into());opts.insert("BundleIDs".into(),plist::Value::Array(ids.iter().cloned().map(plist::Value::String).collect()));
+ let mut opts=plist::Dictionary::new();opts.insert("ApplicationType".into(),"User".into());opts.insert("BundleIDs".into(),plist::Value::Array(ids.iter().cloned().map(plist::Value::String).collect()));
  let mut d=plist::Dictionary::new();d.insert("Command".into(),"Lookup".into());d.insert("ClientOptions".into(),opts.into());
  let mut b=vec![];plist::to_writer_xml(&mut b,&d).map_err(|_|failure("install-preflight","MalformedResponse"))?;
  step("install-preflight",async {s.write_u32(b.len() as u32).await?;s.write_all(&b).await?;s.flush().await}).await?;
@@ -98,4 +98,40 @@ pub async fn lookup<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S,ids:&[String])
   let mut bad=std::process::Command::new("sh");bad.arg("-c").arg("exit 7");assert_eq!(local_validation(bad,1).await.unwrap_err().class,"LocalValidationError");
   let mut slow=std::process::Command::new("sleep");slow.arg("2");assert_eq!(local_validation(slow,0).await.unwrap_err().class,"TimeoutError");
  }
+}
+// An unfiltered Lookup is a single bounded response, not a paginated Browse.
+pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallFailure>{
+ let bad=||failure("install-preflight","MalformedResponse");
+ if d.contains_key("Error")||d.contains_key("ErrorDescription"){return Err(failure("install-preflight","OperationError"));}
+ if d.get("Status").is_some_and(|s|s.as_string()!=Some("Complete")) || ["CurrentList","CurrentIndex","CurrentAmount","Total"].iter().any(|k|d.contains_key(*k)){return Err(bad());}
+ let all=d.get("LookupResult").and_then(plist::Value::as_dictionary).ok_or_else(bad)?;
+ if all.len()>8192{return Err(failure("install-preflight","ResponseLimit"));}
+ let mut chosen=plist::Dictionary::new();
+ // Validate every entry before discarding unrelated metadata. Never interpret a
+ // malformed/partial catalog as evidence of absence.
+ for (id,v) in all{
+  if id.is_empty() || id.len()>255 || !id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)){return Err(bad());}
+  let m=v.as_dictionary().ok_or_else(bad)?;
+  if m.get("CFBundleIdentifier").and_then(plist::Value::as_string)!=Some(id){return Err(bad());}
+  if crate::mirsa_update::candidate(id){chosen.insert(id.clone(),v.clone());}
+  else if id.starts_with(&format!("{}.",crate::mirsa_update::BASE)) && !crate::mirsa_update::known_namespace_exclusion(id){
+   return Err(failure("install-preflight","IsolationError"));
+  }
+ }
+ if !chosen.is_empty(){crate::mirsa_update::validate(&chosen).map_err(|e|failure("install-preflight",if e.downcast_ref::<InstallFailure>().is_some_and(|f|f.class=="UnsupportedAppIdentifierPrefix"){"UnsupportedAppIdentifierPrefix"}else{"IsolationError"}))?;}
+ Ok(chosen)
+}
+pub async fn lookup_catalog<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S)->Result<plist::Dictionary,InstallFailure>{
+ let mut opts=plist::Dictionary::new();opts.insert("ApplicationType".into(),"User".into());
+ let mut d=plist::Dictionary::new();d.insert("Command".into(),"Lookup".into());d.insert("ClientOptions".into(),opts.into());
+ let mut b=vec![];plist::to_writer_xml(&mut b,&d).map_err(|_|failure("install-preflight","MalformedResponse"))?;
+ let read=async{
+  s.write_u32(b.len()as u32).await.map_err(io_failure)?;s.write_all(&b).await.map_err(io_failure)?;s.flush().await.map_err(io_failure)?;
+  let n=s.read_u32().await.map_err(io_failure)? as usize;
+  if n==0 || n>16*1024*1024{return Err(failure("install-preflight","ResponseLimit"));}
+  let mut b=vec![0;n];s.read_exact(&mut b).await.map_err(io_failure)?;
+  let d:plist::Dictionary=plist::from_bytes(&b).map_err(|_|failure("install-preflight","MalformedResponse"))?;
+  catalog_response(&d)
+ };
+ tokio::time::timeout(Duration::from_secs(45),read).await.map_err(|_|failure("install-preflight","TimeoutError"))?
 }

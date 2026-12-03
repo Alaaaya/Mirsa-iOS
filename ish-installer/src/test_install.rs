@@ -34,7 +34,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
 "#, ipa, bundle,if expected.is_some(){"update"}else{"standalone"}]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|_|failure("install-validate","LocalValidationError"))?;
     if !checked.success() {return Err(failure("install-validate","LocalValidationError").into());}
     if let Some(expected)=expected {
-        crate::mirsa_update::validate(expected)?;
+        let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
+        if crate::mirsa_update::select_target(&state,expected)?!=bundle{return Err(failure("install-preflight","IsolationError").into());}
         let snapshot=verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?;
         let verifier=std::env::current_exe()?.parent().ok_or("missing helper parent")?.join("verify_update_artifact.py");
         let mut command=std::process::Command::new("python3");command.arg("-I").arg(verifier).arg(ipa).arg(snapshot);
@@ -50,7 +51,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     let apps=step("install-preflight",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?;
     if let Some(expected)=expected {
         let all=crate::mirsa_update::lookup(rsd,provider).await?;
-        if &all!=expected || crate::mirsa_update::validate(&all)?!=bundle {return Err(failure("install-preflight","IsolationError").into());}
+        let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
+        if &all!=expected || crate::mirsa_update::select_target(&state,&all)?!=bundle {return Err(failure("install-preflight","IsolationError").into());}
     } else if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err(failure("install-preflight","IsolationError").into());}
     let stream=step("afc-connect",provider.connect_to_service_port(port("com.apple.afc.shim.remote")?)).await?;
     let mut afc=step("afc-checkin",<AfcClient as RsdService>::from_stream(stream)).await?;

@@ -11,6 +11,8 @@ def verify(ipa,snapshot):
     update.require(not ipa.is_symlink() and ipa.is_file() and 1024<=ipa.stat().st_size<=64*1024*1024)
     update.require(not snapshot.is_symlink() and snapshot.is_file() and snapshot.stat().st_size<=65536)
     state=plistlib.loads(snapshot.read_bytes());plan=update.plan(state)
+    update.selected_team(plan,state.get('selected_team'))
+    update.require(state.get('target_bundle')==plan['bundle'],'bundle-mismatch')
     digest=hashlib.sha256()
     with ipa.open('rb')as f:
         for b in iter(lambda:f.read(65536),b''):digest.update(b)
@@ -24,7 +26,7 @@ def verify(ipa,snapshot):
             update.require(x.file_size<=65536)
             bundle=plistlib.loads(z.read(x))['CFBundleIdentifier'];update.require(bundle in plan['components'] and bundle not in profiles)
             raw=z.getinfo(x.filename.rsplit('/',1)[0]+'/embedded.mobileprovision');update.require(raw.file_size<=4*1024*1024)
-            profile=z.read(raw);sign.validate_profile(profile,cert,plan['udid'],update.TEAM,bundle)
+            profile=z.read(raw);sign.validate_profile(profile,cert,plan['udid'],plan['team'],update.profile_bundle(plan,bundle))
             update.requested(plan,bundle,sign.parse_mobileprovision(profile).entitlements);profiles[bundle]=profile
     update.require(set(profiles)==set(plan['components']))
     return sign.verify_signed_ipa(ipa,plan['bundle'],SimpleNamespace(cert_der=cert),profiles,update_plan=plan)

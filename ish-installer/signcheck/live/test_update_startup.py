@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import run
 from mirsa_ashell import update,net,install_diagnostics as diag
 from mirsa_ashell.errors import BoundaryError
-from test_install_integrity import metadata
+from test_install_integrity import metadata,TEST_TEAM
 
 class ReachedPublicCatalog(Exception):pass
 
@@ -35,8 +35,20 @@ class StartupMetadata(unittest.TestCase):
         if old_marker:self.assertEqual(marker.read_bytes(),b'keep old consumed marker')
     return error,calls,vpn
 
+ def test_legacy_app_id_prefix_stops_before_catalog_credentials_or_account(self):
+    from test_install_integrity import reuse_metadata
+    value=reuse_metadata();main=value['apps'][update.SOURCE]
+    for part in (main,next(iter(main['PlugIns'].values()))):
+        ent=part['Entitlements'];ent['application-identifier']='Z9Y8X7W6V5.'+update.SOURCE
+        ent['keychain-access-groups']=['Z9Y8X7W6V5.'+update.SOURCE]
+    error,calls,_=self.flow(value)
+    self.assertIsInstance(error,BoundaryError)
+    self.assertIn('metadata=unsupported-app-id-prefix',net.error_summary(error))
+    self.assertNotIn('team-mismatch',net.error_summary(error))
+    self.assertEqual(calls,['--mirsa-update-info'])
+
  def test_exact_missing_entitlements_shape_previously_only_startup_now_fixed_reason(self):
-    snapshot={'udid':'0'*40,'apps':{'com.alaa.mirsa':{'CFBundleIdentifier':'com.alaa.mirsa','TeamIdentifier':update.TEAM}}}
+    snapshot={'udid':'0'*40,'apps':{'com.alaa.mirsa':{'CFBundleIdentifier':'com.alaa.mirsa','TeamIdentifier':TEST_TEAM}},'catalog_complete':True}
     error,calls,_=self.flow(snapshot)
     self.assertEqual(calls,['--mirsa-update-info'])
     self.assertEqual(net.error_summary(error),'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError')
@@ -51,7 +63,7 @@ class StartupMetadata(unittest.TestCase):
 
  def test_missing_empty_ambiguous_catalog_and_wrong_team_remain_failclosed(self):
     valid=metadata();bundle=update.SOURCE
-    cases=[({},'missing-app-catalog'),({'apps':{}},'no-installed-app'),({'apps':{bundle:{},bundle+'.S72V3W2Y49':{}}},'ambiguous-installed-app')]
+    cases=[({'catalog_complete':True},'missing-app-catalog'),({'catalog_complete':True,'apps':{bundle:{},bundle+'.B2C3D4E5F6':{}}},'ambiguous-installed-app')]
     for additions,reason in cases:
         value={'udid':'0'*40};value.update(additions)
         e,c,_=self.flow(value);self.assertIn('metadata='+reason,net.error_summary(e));self.assertEqual(c,['--mirsa-update-info'])
@@ -73,7 +85,7 @@ class StartupMetadata(unittest.TestCase):
             e,_,_=self.flow(value);self.assertIn('metadata='+reason,net.error_summary(e))
 
  def test_late_vpn_success_then_valid_metadata_reaches_catalog_once_not_account(self):
-    for bundle in update.CANDIDATES:
+    for bundle in (update.SOURCE,update.SOURCE+'.'+TEST_TEAM):
         e,c,v=self.flow(metadata(bundle),late_vpn=True)
         self.assertIsInstance(e,ReachedPublicCatalog);self.assertTrue(v['available'])
         self.assertEqual(c,['--mirsa-update-info','public-catalog'])
@@ -81,7 +93,7 @@ class StartupMetadata(unittest.TestCase):
  def test_late_vpn_does_not_fix_missing_metadata_or_trigger_auth_retry(self):
     e,c,v=self.flow({'udid':'0'*40,'apps':{}},late_vpn=True)
     self.assertTrue(v['available']);self.assertEqual(c,['--mirsa-update-info'])
-    self.assertIn('metadata=no-installed-app',net.error_summary(e))
+    self.assertIsInstance(e,BoundaryError)
 
  def test_lookup_failure_and_late_vpn_transport_failure_keep_native_stage_no_retry(self):
     for substage,cls in [('install-preflight','OperationError'),('install-proxy-connect','ConnectionError'),('install-proxy-checkin','TimeoutError')]:
