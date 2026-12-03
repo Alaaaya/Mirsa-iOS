@@ -275,7 +275,8 @@ async fn run() -> Result<()> {
             loop {
                 let (stream, peer_addr) = listener.accept().await?;
                 diagnostics::record(&format!("TCP accepted peer={} local={:?}; handshake starting", peer_addr, stream.local_addr()));
-                if !["127.0.0.1".parse::<std::net::IpAddr>()?, "::1".parse()?, "10.7.0.1".parse()?].contains(&peer_addr.ip()) {
+                if !discovery::pairing_source_allowed(peer_addr.ip()) {
+                    diagnostics::record("TCP rejected: source outside fixed local-route allowlist");
                     return Err("unexpected pairing source".into());
                 }
                 let socket = RpPairingSocket::new_device(stream);

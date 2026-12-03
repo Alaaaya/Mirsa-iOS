@@ -58,6 +58,18 @@ pub fn listener() -> std::io::Result<tokio::net::TcpListener> {
     })
 }
 
+// Dual-stack accept reports IPv4 peers as ::ffff:a.b.c.d on Linux/iSH.
+// Canonicalize before enforcing the fixed local-route allowlist.
+pub fn pairing_source_allowed(ip: std::net::IpAddr) -> bool {
+    let canonical = match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped()
+            .map(std::net::IpAddr::V4).unwrap_or(std::net::IpAddr::V6(v6)),
+        v4 => v4,
+    };
+    ["127.0.0.1".parse::<std::net::IpAddr>().unwrap(),
+     "::1".parse().unwrap(), "10.7.0.1".parse().unwrap()].contains(&canonical)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -76,6 +88,8 @@ mod tests {
                 .await
                 .unwrap();
         let (accepted, _) = listener.accept().await.unwrap();
+        assert!(super::pairing_source_allowed(accepted.peer_addr().unwrap().ip()),
+            "real dual-stack accepted peer must survive source filter");
         assert_eq!(
             peer.local_addr().unwrap().port(),
             accepted.peer_addr().unwrap().port()
@@ -127,5 +141,18 @@ mod tunnel_tests {
             assert_eq!(state.observe(false), None);
         }
         assert_eq!(state.observe(false), Some(false));
+    }
+}
+
+#[cfg(test)]
+mod source_tests {
+    #[test]
+    fn fixed_allowlist_normalizes_only_ipv4_mapped_addresses() {
+        for addr in ["127.0.0.1", "::1", "10.7.0.1", "::ffff:127.0.0.1", "::ffff:10.7.0.1"] {
+            assert!(super::pairing_source_allowed(addr.parse().unwrap()), "{addr}");
+        }
+        for addr in ["192.168.1.1", "::ffff:192.168.1.1", "127.0.0.2", "::127.0.0.1", "10.7.0.2", "::", "0.0.0.0"] {
+            assert!(!super::pairing_source_allowed(addr.parse().unwrap()), "{addr}");
+        }
     }
 }
