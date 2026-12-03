@@ -241,8 +241,8 @@ class Tests(unittest.TestCase):
             self.assertEqual((f.sms,f.sms_verified),([82],[("123456",82)]))
         text=self.out.getvalue()
         from mirsa_progress import lines
-        self.assertIn(lines("خليك داخل الطرفية")[0],text)
-        self.assertIn(lines("وصول الإشعار أو الرسالة مو مضمون.")[0].split()[0],text)
+        self.assertIn("Stay in iSH",text)
+        self.assertIn("Delivery is not guaranteed",text)
         for word in ("Settings","Safari","الإعدادات",SECRET):self.assertNotIn(word,text)
 
     def test_409_default_enter_requests_one_push_then_same_process_code(self):
@@ -254,7 +254,7 @@ class Tests(unittest.TestCase):
     def test_push_to_sms_crosspath_only_sms_verification_and_one_continuation(self):
         f=SMSFake(["needs_device_2fa_verification","logged_in"])
         f.numbers=[NUMBERS[0]]
-        with patch.object(run,"password_prompt",side_effect=["","2","123456"]),patch.object(run,"choice_prompt",return_value=""):
+        with patch.object(run,"DELIVERY_COOLDOWN",0),patch.object(run,"password_prompt",side_effect=["","2","123456"]),patch.object(run,"choice_prompt",side_effect=["send", ""]):
             run.login_once(f,"synthetic")
         self.assertEqual((f.calls,f.sends,f.verifies,f.fetches),(2,1,0,1))
         self.assertEqual((f.sms,f.sms_verified),([37],[("123456",37)]))

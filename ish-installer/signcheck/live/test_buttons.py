@@ -16,7 +16,7 @@ import test_sms
 from test_sms import SMSFake
 import run
 
-OPTIONS=(("ابعتلي إشعار",""),("ابعتلي SMS","2"),("عندي رمز","1"))
+OPTIONS=(("Send push",""),("Send SMS","2"),("I have a code","1"))
 
 class Buttons(unittest.TestCase):
     def interact(self, kind, steps, cancel=False):
@@ -46,7 +46,7 @@ class Buttons(unittest.TestCase):
     def test_all_three_buttons_select_without_numeric_entry(self):
         for keys,expected in [(['\r'],''),(['\t','\r'],'2'),(['\x1b[B','\x1b[B','\r'],'1'),(['\x1b[Z','\r'],'1')]:
             result,raw,shots=self.interact('choice',keys);self.assertEqual(result,expected)
-            self.assertTrue(any(rtl('ابعتلي SMS') in shot for shot in shots) or keys==['\r'])
+            self.assertTrue(any('Send SMS' in shot for shot in shots) or keys==['\r'])
             self.assertNotIn('1)',raw);self.assertNotIn('2)',raw)
 
     def test_code_requires_six_ascii_digits_and_masks_every_redraw(self):

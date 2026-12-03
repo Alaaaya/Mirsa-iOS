@@ -219,12 +219,24 @@ def _twofactor_json(blob, url, empty=False):
     diagnostic = apple_error_from_body(blob)
     if diagnostic is not None:
         raise annotate_http_error(diagnostic, getattr(blob, "http_status", None), url)
+    _check_challenge_limits(value, url, getattr(blob, "http_status", None))
     # Unknown, malformed service errors must not count as a successful code.
     if value.get("serviceErrors"):
         raise annotate_http_error(protocol_error("malformed-status"), getattr(blob, "http_status", None), url)
     if "ec" in value and value["ec"] not in (0, "0"):
         raise annotate_http_error(protocol_error("malformed-status"), getattr(blob, "http_status", None), url)
     return value
+
+
+def _check_challenge_limits(value, url, http_status=None):
+    # Explicit lock/cooldown/rate flags are security failures, not delivery
+    # acceptance. Never echo provider strings or offer an automatic retry.
+    if not isinstance(value, dict):
+        return
+    code = value.get("securityCode")
+    for section in (value, code if isinstance(code, dict) else {}):
+        if any(section.get(k) is True for k in ("tooManyCodesSent", "tooManyCodesValidated", "securityCodeLocked", "securityCodeCooldown")):
+            raise annotate_http_error(protocol_error("twofactor-security-limit"), http_status, url)
 
 
 def _phone_id(value):
@@ -446,9 +458,11 @@ class AppleAccount:
         headers.update(self.grandslam.base_headers(sms=True))
         blob = self.grandslam.raw_get(GSA_AUTH, headers)
         value = _twofactor_json(blob, GSA_AUTH)
-        numbers = value.get("trustedPhoneNumbers")
-        if numbers is None and isinstance(value.get("trustedPhoneNumber"), dict):
-            numbers = [value["trustedPhoneNumber"]]
+        numbers = value.get("trustedPhoneNumbers", value.get("phoneNumbers"))
+        if numbers is None:
+            single = value.get("trustedPhoneNumber", value.get("phoneNumber"))
+            if isinstance(single, dict):
+                numbers = [single]
         if not isinstance(numbers, list) or not 1 <= len(numbers) <= 32:
             raise BoundaryError("Trusted phone numbers unavailable")
         out, ids = [], set()
@@ -463,7 +477,7 @@ class AppleAccount:
             if not isinstance(last, str) or not re.fullmatch(r"[0-9]{2}", last):
                 # Apple may provide only numberWithDialCode. Retain just its
                 # final two digits; never print or return the full number.
-                raw = n.get("numberWithDialCode")
+                raw = n.get("numberWithDialCode", n.get("obfuscatedNumber"))
                 digits = re.sub(r"[^0-9]", "", raw) if isinstance(raw, str) else ""
                 last = digits[-2:] if len(digits) >= 2 else "??"
             out.append({"id": number_id, "masked_number": "•••• " + last})
@@ -484,6 +498,11 @@ class AppleAccount:
             # Never suppress auth errors or throttling, even with an active-code ec.
             if exc.code not in (400, 409, 412):
                 raise
+            try:
+                error_value = json.loads(error_blob)
+            except (ValueError, TypeError):
+                error_value = None
+            _check_challenge_limits(error_value, GSA_AUTH_VERIFY_PHONE, exc.code)
             diagnostic = apple_error_from_body(error_blob)
             if diagnostic is not None and diagnostic.apple_ec in (-22979, -22981):
                 return LoginState("needs_sms_2fa_verification", selected_number_id=number_id)

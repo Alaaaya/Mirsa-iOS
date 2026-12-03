@@ -51,9 +51,9 @@ class Tests(unittest.TestCase):
     def test_request_failure_preserves_code_prompt_without_verify_or_login_retry(self):
         f=Fake(["needs_device_2fa_verification"])
         err=HTTPError("https://gsa.apple.com/auth/verify/trusteddevice",429,"SECRET",{},io.BytesIO(b"SECRET"))
-        with patch.object(f,"send_trusted_device_2fa",side_effect=err) as send,patch.object(run,"password_prompt",return_value="") as prompt, self.assertRaises(run.BoundaryError):
+        with patch.object(f,"send_trusted_device_2fa",side_effect=err) as send,patch.object(run,"password_prompt",return_value="") as prompt, self.assertRaises(HTTPError):
             run.login_once(f,"synthetic")
-        self.assertEqual(f.calls,1);send.assert_called_once();self.assertEqual(prompt.call_count,2);self.assertTrue(prompt.call_args.args[0].sms_fallback);self.assertEqual(f.verifies,0)
+        self.assertEqual(f.calls,1);send.assert_called_once();self.assertEqual(prompt.call_count,1);self.assertEqual(f.verifies,0)
 
     def test_wrong_code_after_requested_trigger_stops(self):
         f=Fake(["needs_device_2fa_verification"])

@@ -3,7 +3,7 @@ import sys
 if sys.version_info < (3, 9):
     raise SystemExit("هالنسخة بدها Python 3.9 أو أحدث. وقفنا قبل أي اتصال أو تسجيل دخول.")
 
-import getpass, hashlib, json, os, plistlib, re, ssl, subprocess, tempfile
+import getpass, hashlib, json, os, plistlib, re, ssl, subprocess, tempfile, time
 from urllib.error import HTTPError, URLError
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
@@ -34,97 +34,149 @@ def password_prompt(label):
         raise BoundaryError("A local interactive iSH terminal is required")
     return secret_prompt(label)
 
-def sms_code_once(account):
-    # Called only after the user explicitly chooses SMS. Fetch server IDs,
-    # show masked tails, and confirm one delivery, never guess an account phone.
+MAX_DELIVERIES = 4
+DELIVERY_COOLDOWN = 30.0
+MAX_LOCAL_ACTIONS = 24
+
+class DeliveryBudget:
+    """Shared across push/SMS switching, never sleeps or retries a request."""
+    def __init__(self):
+        self.count = 0
+        self.last = None
+
+    def remaining(self):
+        if self.last is None:
+            return 0
+        return max(0, int(DELIVERY_COOLDOWN - (time.monotonic() - self.last) + .999))
+
+    def reserve(self):
+        if self.count >= MAX_DELIVERIES:
+            raise BoundaryError("Delivery limit reached; stopped without another request")
+        if self.remaining():
+            return False
+        self.count += 1
+        self.last = time.monotonic()
+        return True
+
+
+def select_sms_number(account):
     numbers = account.get_trusted_numbers()
     if not numbers:
         raise BoundaryError("No trusted SMS number available")
-    prompt = Prompt("اختار رقم Apple الموثوق لطلب SMS مرة واحدة", kind="choice",
-                    options=tuple(("ابعتلي SMS · " + n["masked_number"], str(i))
+    prompt = Prompt("Choose a trusted Apple phone", kind="choice",
+                    options=tuple(("SMS " + n["masked_number"].replace("••••", "****"), str(i))
                                   for i, n in enumerate(numbers, 1)))
     choice = choice_prompt(prompt).strip()
     if len(numbers) == 1 and not choice:
-        choice = "1"  # Legacy test adapter only, the UI always returns a selection.
+        choice = "1"  # Offline legacy adapter, never the actual UI default.
     if not re.fullmatch(r"[0-9]{1,2}", choice) or not 1 <= int(choice) <= len(numbers):
         raise BoundaryError("Trusted SMS number not selected")
-    selected = numbers[int(choice) - 1]
-    state = account.send_sms_2fa(selected["id"])
-    if state.kind != "needs_sms_2fa_verification" or state.selected_number_id != selected["id"]:
-        raise BoundaryError("Unexpected SMS challenge; stopped")
-    progress("تم طلب الرسالة مرة واحدة. وصولها مو مضمون وما رح نعيد الإرسال.")
-    code = password_prompt(Prompt("تم طلب SMS، استنى الرسالة…"))
-    if not re.fullmatch(r"[0-9]{6}", code):
-        raise BoundaryError("Invalid verification code; stopped")
-    return account.verify_sms_2fa(code, selected["id"])
+    return numbers[int(choice) - 1]["id"]
+
+
+def request_push(account):
+    try:
+        state = account.send_trusted_device_2fa()
+        if state.kind != "needs_device_2fa_verification":
+            raise BoundaryError("Unsupported verification response; stopped")
+        return "Push requested. Delivery is not confirmed."
+    except (HTTPError, URLError, TimeoutError, ConnectionError, BoundaryError) as exc:
+        if isinstance(exc, AppleStatusError):
+            raise
+        if isinstance(exc, HTTPError):
+            if exc.code in (401, 403, 429) or getattr(exc, "apple_ec", 0):
+                raise
+        elif isinstance(exc, URLError):
+            if isinstance(exc.reason, ssl.SSLError):
+                raise
+        elif isinstance(exc, BoundaryError):
+            if getattr(exc, "safe_reason", None) != "twofactor-request-status":
+                raise
+        return "Push not confirmed. Enter a code or choose SMS."
 
 
 def login_once(account, password):
-    # One initial SRP attempt, plus exactly one continuation after successful
-    # mandatory 2FA. No error/code retry, resync, auto-SMS or marker reset.
+    # Exactly one initial SRP and one successful-2FA continuation. Delivery
+    # requests require focused actions, then a separate confirmation screen.
     state = account.login_inner(password)
     if state.kind == "logged_in":
         return
     if state.kind not in {"needs_device_2fa", "needs_device_2fa_verification", "needs_sms_2fa"}:
         raise BoundaryError("Unsupported required verification; stopped without retries")
-    progress("خليك داخل الطرفية وخلي الشاشة شغّالة. وصول الإشعار أو الرسالة مو مضمون.")
+    progress("Stay in iSH with the screen awake. Delivery is not guaranteed.")
     sms_only = state.kind == "needs_sms_2fa"
-    options = (("ابعتلي SMS", "2"), ("عندي رمز", "1")) if sms_only else (
-        ("ابعتلي إشعار", ""), ("ابعتلي SMS", "2"), ("عندي رمز", "1"))
-    choice = password_prompt(Prompt("اختار طريقة التحقق. خليك داخل iSH وخلي الشاشة شغّالة.",
-                                    kind="choice", options=options))
+    options = (("Send SMS", "2"), ("I have a code", "1")) if sms_only else (
+        ("Send push", ""), ("Send SMS", "2"), ("I have a code", "1"))
+    choice = password_prompt(Prompt("Choose verification method", kind="choice", options=options))
+    budget = DeliveryBudget()
+    channel, number_id = "push", None
+    message = "Enter a code from your trusted Apple device."
     if choice == "2" or (not choice and sms_only):
-        state = sms_code_once(account)
+        action = "sms"
+    elif not choice:
+        action = "push"
+    elif choice == "1":
+        action = None
+    elif re.fullmatch(r"[0-9]{6}", choice):
+        action = None
     else:
-        if choice == "1":
-            code = password_prompt(Prompt("أدخل رمز جهاز Apple الموثوق"))
-        elif not choice:
-            # A 409 challenge does not guarantee a delivered notification.
-            # Enter explicitly requests one push even in this state.
-            accepted = False
-            try:
-                state = account.send_trusted_device_2fa()
-                if state.kind != "needs_device_2fa_verification":
-                    raise BoundaryError("Unsupported verification response; stopped")
-                accepted = True
-            except (HTTPError, URLError, TimeoutError, ConnectionError, BoundaryError) as exc:
-                # Delivery/transport failure does not invalidate the current SRP
-                # challenge. Keep code input and explicit SMS in this session.
-                # Never hide explicit account rejection, invalid session, trust
-                # failures, TLS verification failures or programming errors.
-                if isinstance(exc, AppleStatusError):
-                    raise
-                if isinstance(exc, HTTPError):
-                    if exc.code in (401, 403) or getattr(exc, "apple_ec", 0):
-                        raise
-                elif isinstance(exc, URLError):
-                    if isinstance(exc.reason, ssl.SSLError):
-                        raise
-                elif isinstance(exc, BoundaryError):
-                    if getattr(exc, "safe_reason", None) != "twofactor-request-status":
-                        raise
-            label = ("تم الطلب، استنى الإشعار…" if accepted else
-                     "طلب الإشعار ما تأكد. أدخل رمزك أو اختار SMS.")
-            progress(label + " ما رح نعيد طلب الإشعار تلقائياً.")
-            code = password_prompt(Prompt(label, sms_fallback=True))
-            if code == "2":
-                state = sms_code_once(account)
-                code = None
-        elif re.fullmatch(r"[0-9]{6}", choice):
-            code = choice
-        else:
-            raise BoundaryError("Verification choice cancelled or invalid; stopped")
-        if code is not None:
-            if not re.fullmatch(r"[0-9]{6}", code):
-                raise BoundaryError("Invalid verification code; stopped")
-            state = account.verify_trusted_device_2fa(code)
+        raise BoundaryError("Verification choice cancelled or invalid; stopped")
+    direct_code = choice if re.fullmatch(r"[0-9]{6}", choice) else None
+    for _ in range(MAX_LOCAL_ACTIONS):
+        if action:
+            if budget.count >= MAX_DELIVERIES:
+                message = "Delivery limit reached. Enter a code or cancel."
+            elif budget.remaining():
+                message = "Wait %ss before requesting another code." % budget.remaining()
+            else:
+                # Initial method choice is already deliberate. Later deliveries
+                # use a cancel-first confirmation, never repeated Enter resend.
+                if budget.count:
+                    confirm = choice_prompt(Prompt("Request another code? Delivery is not guaranteed.", kind="choice",
+                        options=(("Back to code", "back"), ("Confirm " + action, "send"))))
+                    if confirm not in ("back", "send"):
+                        raise BoundaryError("Unexpected delivery confirmation")
+                    if confirm == "back":
+                        action = None
+                if action:
+                    if action == "sms" and number_id is None:
+                        number_id = select_sms_number(account)
+                    if not budget.reserve():
+                        raise BoundaryError("Delivery cooldown changed; no request sent")
+                    if action == "sms":
+                        state = account.send_sms_2fa(number_id)
+                        if state.kind != "needs_sms_2fa_verification" or state.selected_number_id != number_id:
+                            raise BoundaryError("Unexpected SMS challenge; stopped")
+                        channel = "sms"
+                        message = "SMS requested. Delivery is not confirmed."
+                    else:
+                        message = request_push(account)
+                        channel = "push"
+            action = None
+        remaining = budget.remaining()
+        actions = []
+        if budget.count < MAX_DELIVERIES:
+            if not sms_only:
+                actions.append(("Push again" if channel == "push" else "Switch to push", "push"))
+            actions.append(("Resend SMS" if channel == "sms" else "Send SMS", "2"))
+        status = message + (" Wait %ss to resend." % remaining if remaining else "")
+        code = direct_code or password_prompt(Prompt(status, options=tuple(actions), sms_fallback=channel == "push"))
+        direct_code = None
+        if code in ("2", "push"):
+            action = "sms" if code == "2" else "push"
+            continue
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise BoundaryError("Invalid verification code; stopped")
+        state = (account.verify_sms_2fa(code, number_id) if channel == "sms"
+                 else account.verify_trusted_device_2fa(code))
         code = None
-    if state.kind != "needs_login":
-        raise BoundaryError("Apple verification rejected; stopped")
-    # Required successful 2FA continuation, never an error retry.
-    state = account.login_inner(password)
-    if state.kind != "logged_in":
-        raise BoundaryError("Apple did not finish the verified login; stopped")
+        if state.kind != "needs_login":
+            raise BoundaryError("Apple verification rejected; stopped")
+        state = account.login_inner(password)
+        if state.kind != "logged_in":
+            raise BoundaryError("Apple did not finish the verified login; stopped")
+        return
+    raise BoundaryError("Local action limit reached; stopped without another request")
 
 
 def certificate_once(session, team, key):

@@ -16,16 +16,16 @@ class Navigation(unittest.TestCase):
 
     def test_transport_failure_keeps_code_and_explicit_sms_without_resend(self):
         for path in ('code','sms'):
-            for error in (self.failure(429),self.failure(500),self.failure(302),URLError('SECRET'),TimeoutError('SECRET'),ConnectionError('SECRET'),protocol_error('twofactor-request-status')):
+            for error in (self.failure(500),self.failure(302),URLError('SECRET'),TimeoutError('SECRET'),ConnectionError('SECRET'),protocol_error('twofactor-request-status')):
                 f=SMSFake(['needs_device_2fa','logged_in']);f.numbers=[NUMBERS[0]]
                 seen=[];out=io.StringIO()
                 answers=iter(['','123456'] if path=='code' else ['','2','123456'])
                 def prompt(p):seen.append(p);return next(answers)
-                with patch.object(f,'send_trusted_device_2fa',side_effect=error) as push,patch.object(run,'password_prompt',side_effect=prompt),patch.object(run,'choice_prompt',return_value=''),patch('sys.stdout',out):
+                with patch.object(run,'DELIVERY_COOLDOWN',0),patch.object(f,'send_trusted_device_2fa',side_effect=error) as push,patch.object(run,'password_prompt',side_effect=prompt),patch.object(run,'choice_prompt',side_effect=['send','']),patch('sys.stdout',out):
                     run.login_once(f,'synthetic')
                 push.assert_called_once();self.assertEqual(f.calls,2)
                 self.assertTrue(seen[1].sms_fallback);self.assertNotIn('تم الطلب',seen[1].message)
-                self.assertIn('ما تأكد',seen[1].message);self.assertNotIn('SECRET',out.getvalue())
+                self.assertIn('Push not confirmed',seen[1].message);self.assertNotIn('SECRET',out.getvalue())
                 self.assertEqual(f.fetches,1 if path=='sms' else 0)
                 self.assertEqual(f.verifies,1 if path=='code' else 0)
                 self.assertEqual(f.sms,[37] if path=='sms' else [])
@@ -37,10 +37,10 @@ class Navigation(unittest.TestCase):
         with patch.object(f,'send_trusted_device_2fa',side_effect=a.send_trusted_device_2fa) as push,patch.object(net,'request',return_value=body) as wire,patch.object(run,'password_prompt',side_effect=prompt):
             run.login_once(f,'synthetic')
         self.assertEqual((f.calls,f.verifies),(2,1));wire.assert_called_once();push.assert_called_once()
-        self.assertIn('تم الطلب',seen[1].message);self.assertTrue(seen[1].sms_fallback)
+        self.assertIn('Push requested',seen[1].message);self.assertTrue(seen[1].sms_fallback)
 
     def test_explicit_account_session_and_trust_errors_do_not_show_code_screen(self):
-        rejected=[self.failure(401),self.failure(403),AppleStatusError(-22406,True),
+        rejected=[self.failure(429),self.failure(401),self.failure(403),AppleStatusError(-22406,True),
                   BoundaryError('SECRET'),protocol_error('twofactor-request-size'),
                   URLError(ssl.SSLCertVerificationError('SECRET'))]
         coded=self.failure(500);coded.apple_ec=-22406;rejected.append(coded)

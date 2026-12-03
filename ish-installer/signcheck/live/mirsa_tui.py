@@ -46,14 +46,14 @@ class Prompt:
 
 class Form:
     def __init__(self, title, subtitle, fields, button, *, note="", allow_empty=False, input=None, output=None, actions=(), validator=None):
-        # Fields are (Arabic label, secret). Password/code processors mask EVERY redraw.
+        # Fields are (plain Latin label, secret). Password/code processors mask EVERY redraw.
         self.buffers = [Buffer(multiline=False, history=DummyHistory()) for _ in fields]
         self.controls = []
         self.message = ""
         self.allow_empty = allow_empty
         self.validator = validator
         def line(text, style="class:dim", height=1):
-            return Window(FormattedTextControl(lambda: rtl(text() if callable(text) else text)), style=style, height=height, wrap_lines=True, dont_extend_height=True)
+            return Window(FormattedTextControl(lambda: text() if callable(text) else text), style=style, height=height, wrap_lines=True, dont_extend_height=True)
         body = [line(title, "class:title"), Window(height=1, char="━", style="class:accent"),
                 Window(height=1), line(subtitle, "", height=None)]
         for (label, secret), buffer in zip(fields, self.buffers):
@@ -62,17 +62,17 @@ class Form:
             def active(c=control):
                 return get_app().layout.has_focus(c)
             # Full-width 3-row gray input block, left accent for the active field.
-            label_window = Window(FormattedTextControl(rtl(label)), height=1,
+            label_window = Window(FormattedTextControl(label), height=1,
                                   style=lambda a=active: "class:active" if a() else "class:label")
             inner = HSplit([label_window, Window(control, height=1, wrap_lines=False, style="class:field"),
                             Window(height=1, style="class:field")])
             bar = Window(FormattedTextControl(lambda a=active: "▌\n▌\n▌" if a() else " \n \n "), width=1, style="class:edge")
             body.extend([VSplit([bar, Window(width=1, style="class:field"), inner]), Window(height=1)])
-        self.submit = FormattedTextControl("\n" + rtl(button) + "\n", focusable=True) if button else None
+        self.submit = FormattedTextControl("\n" + button + "\n", focusable=True) if button else None
         self.action_controls = {}
         buttons = ([(self.submit, None)] if self.submit else [])
         for label, value in actions:
-            control = FormattedTextControl("\n" + rtl(label) + "\n", focusable=True)
+            control = FormattedTextControl("\n" + label + "\n", focusable=True)
             self.action_controls[control] = value
             buttons.append((control, value))
         for control, _ in buttons:
@@ -80,7 +80,7 @@ class Form:
             body.extend([Window(control, height=3, align=WindowAlign.CENTER,
                          style=lambda c=control: "class:button.focused" if get_app().layout.has_focus(c) else "class:button"), Window(height=1)])
         body.extend([line(lambda: self.message, "class:error"), line(note, height=None)])
-        footer = line("Tab / الأسهم للتنقّل   Enter للمتابعة   Esc للرجوع   Ctrl+C للإلغاء", height=2)
+        footer = line("Tab/Arrows move   Enter select   Esc back   Ctrl+C cancel", height=2)
         layout = Layout(HSplit([ScrollablePane(HSplit(body), show_scrollbar=False), footer]), focused_element=self.controls[0])
         keys = KeyBindings()
         def move(delta):
@@ -101,10 +101,10 @@ class Form:
                 return
             values = tuple(b.text for b in self.buffers)
             if not self.allow_empty and any(not x.strip() for x in values):
-                self.message = "عبّي الحقول المطلوبة أولاً"
+                self.message = "Fill required fields first"
                 return
             if self.validator and not self.validator(values):
-                self.message = "أدخل رمز من ست خانات إنكليزية"
+                self.message = "Enter six ASCII digits"
                 return
             event.app.exit(result=values)
         @keys.add("escape", eager=True)
@@ -131,23 +131,23 @@ class Form:
 
 
 def sign_in():
-    return Form("Mirsa · تسجيل الدخول", "محاولة دخول واحدة وتثبيت التطبيق التجريبي فقط", 
-                [("Apple ID", False), ("كلمة السر", True)], "موافقة وتسجيل الدخول",
-                note="كلمة السر بتنرسل لـ Apple فقط. محاولة واحدة بلا إعادة عند الخطأ.").run()
+    return Form("Mirsa | Sign in", "One approved sign-in. Standalone test app only.",
+                [("Apple ID", False), ("Password", True)], "Sign in",
+                note="Password goes to Apple only. No automatic retry.").run()
 
 
 def choice_form(prompt, **kwargs):
-    return Form("Mirsa · التحقق بخطوتين", prompt.message, [], None,
+    return Form("Mirsa | Verification", prompt.message, [], None,
                 actions=prompt.options,
-                note="خليك داخل iSH وخلي الشاشة شغّالة. ما في ضمان لبقاء الجلسة بالخلفية.", **kwargs)
+                note="Keep iSH open and the screen awake. Background survival is not guaranteed.", **kwargs)
 
 
 def code_form(prompt, **kwargs):
-    return Form("Mirsa · التحقق بخطوتين", prompt.message,
-                [("رمز التحقق · 6 خانات", True)], "تأكيد الرمز",
+    return Form("Mirsa | Verification", prompt.message,
+                [("Verification code (6 digits)", True)], "Verify code",
                 validator=lambda values: bool(re.fullmatch(r"[0-9]{6}", values[0])),
-                actions=(("ابعتلي SMS", "2"),) if prompt.sms_fallback else (),
-                note="خليك داخل iSH. الإشعار أو SMS ممكن يظهر فوق، ووصوله مو مضمون. الرمز ما بينحفظ.", **kwargs)
+                actions=prompt.options or ((("Send SMS", "2"),) if prompt.sms_fallback else ()),
+                note="Tab to delivery actions. Resend requires confirmation. Code is not saved.", **kwargs)
 
 
 def secret_prompt(prompt):
