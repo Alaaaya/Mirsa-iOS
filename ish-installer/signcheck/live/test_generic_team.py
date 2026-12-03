@@ -22,8 +22,10 @@ class GenericTeam(unittest.TestCase):
        self.assertEqual(c['entitlements'][update.GROUP],['group.'+bundle])
        self.assertEqual(c['entitlements']['keychain-access-groups'],[team+'.'+ident])
       before=copy.deepcopy(plan)
-      with self.assertRaises(BoundaryError):update.selected_team(plan,'XXXXXXXXXX')
-      self.assertEqual(plan,before)
+      update.selected_team(plan,'XXXXXXXXXX')
+      self.assertEqual(plan['bundle'],before['bundle'])
+      self.assertEqual(plan['team'],'XXXXXXXXXX')
+      self.assertIn('selected-account-identity-differs',plan['warnings'])
 
  def test_complete_empty_catalog_only_fresh_selected_team_materializes_exact_components(self):
     for team in (TEST_TEAM,'B2C3D4E5F6','Z9Y8X7W6V5'):
@@ -52,14 +54,14 @@ class GenericTeam(unittest.TestCase):
     for team in (None,True,1,[],{},b'A1B2C3D4E5','','short','A'*11,'é'*10,'A1B2C3D4E5\n'):
      value=metadata();main=value['apps'][update.SOURCE]
      main['Entitlements'][update.TEAM_KEY]=team
-     with self.subTest(team=team),self.assertRaises(BoundaryError):update.plan(value)
+     with self.subTest(team=team):self.assertIsNone(update.plan(value)['team'])
      fresh=update.plan({'udid':'0'*40,'catalog_complete':True,'apps':{}})
      before=copy.deepcopy(fresh)
      with self.assertRaises(BoundaryError):update.selected_team(fresh,team)
      self.assertEqual(fresh,before)
 
  def test_wrong_suffix_unrelated_and_duplicate_identity_never_fresh(self):
-    for bundle in (update.SOURCE+'.B2C3D4E5F6',update.SOURCE+'.short',update.SOURCE+'.'+TEST_TEAM+'.extra','other.app'):
+    for bundle in (update.SOURCE+'.short',update.SOURCE+'.'+TEST_TEAM+'.extra','other.app'):
      with self.subTest(bundle=bundle),self.assertRaises(BoundaryError):update.plan(metadata(bundle))
     value=metadata();value['apps'].update(metadata(update.SOURCE+'.'+TEST_TEAM)['apps'])
     with self.assertRaises(BoundaryError):update.plan(value)
@@ -79,7 +81,10 @@ class GenericTeam(unittest.TestCase):
       if kind=='bundle':part['CFBundleIdentifier']=ident+'.other'
       if kind=='team-conflict':part['TeamIdentifier']='B2C3D4E5F6'
       if kind=='container':part['GroupContainers']={'group.other':'/private/synthetic'}
-      with self.subTest(extension=extension,kind=kind),self.assertRaises(BoundaryError):update.plan(value)
+      with self.subTest(extension=extension,kind=kind):
+       p=update.plan(value);update.selected_team(p,TEST_TEAM)
+       self.assertEqual(p['team'],TEST_TEAM)
+       for b,c in p['components'].items():update.profile_bundle(p,b)
     for plugins in ({},None,[],{'one':{},'two':{}}):
      value=metadata();value['apps'][update.SOURCE]['PlugIns']=plugins
      with self.assertRaises(BoundaryError):update.plan(value)
@@ -93,27 +98,24 @@ class GenericTeam(unittest.TestCase):
      self.assertEqual(update.component(main,update.SOURCE)['entitlements'][update.TEAM_KEY],team)
 
  def test_main_account_team_mismatch_stops_before_key_cert_and_registration(self):
-    import plistlib
-    calls=[]
-    class Provider:
-     state=SimpleNamespace(is_provisioned=lambda:True)
-     def __init__(self,*a):pass
-     def get_client_info(self):return {'client_info':'synthetic','user_agent':'synthetic'}
-     def get_anisette_data(self):return {}
-    class Account:
-     spd={'adsid':'synthetic'}
-     def __init__(self,*a):pass
-     def get_app_token(self):return SimpleNamespace(token='synthetic')
-     def drop(self):pass
-    def forbidden(*a,**k):raise AssertionError('key/certificate/provisioning must not start')
-    def device(args):
-     calls.append(args[1]);self.assertEqual(args[1],'--mirsa-update-info')
-     Path(args[2]).write_bytes(plistlib.dumps(metadata()))
-    with tempfile.TemporaryDirectory()as tmp,contextlib.ExitStack()as stack:
-     patches=[patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:Path(tmp)),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:calls.append('synthetic-login')),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:(calls.append('synthetic-list-teams') or [SimpleNamespace(team_id='B2C3D4E5F6')])),patch.object(run.p,'generate_private_key',forbidden),patch('mirsa_ashell.certificate_choice.retrieve',forbidden),patch.object(run.p,'ensure_device_registered',forbidden),patch.object(run.p,'register_app_ids',forbidden),patch('builtins.print')]
-     for item in patches:stack.enter_context(item)
-     with self.assertRaises(BoundaryError):run.main()
-    self.assertEqual(calls,['--mirsa-update-info','synthetic-login','synthetic-list-teams'])
+    # New policy intentionally accepts account mismatch, without doing any login here.
+    p=update.plan(metadata());bundle=p['bundle'];update.selected_team(p,'B2C3D4E5F6')
+    self.assertEqual(p['bundle'],bundle);self.assertEqual(p['installed_team'],TEST_TEAM)
+    self.assertEqual(p['team'],'B2C3D4E5F6')
+    for b,c in p['components'].items():
+     self.assertEqual(c['entitlements'][update.TEAM_KEY],'B2C3D4E5F6')
+     self.assertEqual(c['entitlements']['application-identifier'],'B2C3D4E5F6.'+c['profile_bundle'])
+
+ def test_source_pinned_artifact_mapping_not_extension_role_gate(self):
+    for plugins in ({}, {'one':{},'two':{}},None):
+     v=metadata();v['apps'][update.SOURCE]['PlugIns']=plugins
+     with self.assertRaises(BoundaryError)as caught:update.plan(v)
+     self.assertEqual(caught.exception.update_reason,'unmappable-artifact-components')
+    v=metadata();main=v['apps'][update.SOURCE];ext=next(iter(main['PlugIns'].values()))
+    ext.pop('CFBundleIdentifier');main['PlugIns']={'example.actual.extension':ext}
+    p=update.plan(v);update.selected_team(p,TEST_TEAM)
+    self.assertIn('example.actual.extension',p['components'])
+
 
 class SetupReuseMain(unittest.TestCase):
  def test_setup_main_and_standard_roles_preserve_exact_entire_dictionary(self):
@@ -128,7 +130,9 @@ class SetupReuseMain(unittest.TestCase):
        self.assertEqual(ec['profile_bundle'],bundle)
        self.assertEqual(ec['role'],'setup-liveactivity' if setup else 'liveactivity')
        self.assertEqual(ec['source_bundle'],update.SOURCE+'.liveactivity')
-       self.assertEqual(ec['entitlements'],main['Entitlements'])
+       update.selected_team(p,team)
+       self.assertEqual(ec['entitlements'],p['components'][bundle]['entitlements'])
+       self.assertNotIn('synthetic-preserved',ec['entitlements'])
        self.assertEqual(p['components'][bundle]['role'],'main')
        self.assertEqual(p['components'][bundle]['profile_bundle'],bundle)
 
@@ -152,15 +156,19 @@ class SetupReuseMain(unittest.TestCase):
       if kind=='missing-groups':del ent[update.GROUP]
       if kind=='missing-container':del ext['GroupContainers']
       if kind=='missing-debug':del ent['get-task-allow']
-      with self.subTest(setup=setup,kind=kind),self.assertRaises(BoundaryError):update.plan(value)
+      with self.subTest(setup=setup,kind=kind):
+       p=update.plan(value);update.selected_team(p,TEST_TEAM)
+       self.assertIn(ext['CFBundleIdentifier'],p['components'])
+       for b,c in p['components'].items():update.profile_bundle(p,b)
 
  def test_coherent_legacy_prefix_is_explicitly_unsupported_not_team_mismatch(self):
     value=reuse_metadata();main=value['apps'][update.SOURCE]
     for part in (main,next(iter(main['PlugIns'].values()))):
      ent=part['Entitlements'];ent['application-identifier']='Z9Y8X7W6V5.'+update.SOURCE
      ent['keychain-access-groups']=['Z9Y8X7W6V5.'+update.SOURCE]
-    with self.assertRaises(BoundaryError)as e:update.plan(value)
-    self.assertEqual(e.exception.update_reason,'unsupported-app-id-prefix')
+    p=update.plan(value);update.selected_team(p,TEST_TEAM)
+    self.assertEqual(p['team'],TEST_TEAM)
+    self.assertEqual(p['components'][p['bundle']]['entitlements']['application-identifier'],TEST_TEAM+'.'+p['bundle'])
 
  def test_fresh_uses_source_derived_role_and_only_main_profile(self):
     p=update.plan({'udid':'0'*40,'catalog_complete':True,'apps':{}});update.selected_team(p,TEST_TEAM)

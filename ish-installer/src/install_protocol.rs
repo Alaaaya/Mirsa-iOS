@@ -1,11 +1,16 @@
 //! Bounded fixed-vocabulary installation status reader. Never formats device errors.
 use std::{fmt, future::Future, time::Duration};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-#[derive(Debug)]
-pub struct InstallFailure { pub substage: &'static str, pub class: &'static str, pub protocol: &'static str }
+#[derive(Debug,Clone)]
+pub struct InstallFailure { pub substage: &'static str, pub class: &'static str, pub protocol: &'static str, pub preflight: Option<PreflightDetail> }
+#[derive(Debug,Clone)]
+pub struct PreflightDetail { pub reason: &'static str, pub component: &'static str, pub team: &'static str }
+pub fn preflight_failure(reason: &'static str, component: &'static str, team: &'static str)->InstallFailure {
+ let mut e=failure("install-preflight","IsolationError");e.preflight=Some(PreflightDetail{reason,component,team});e
+}
 impl fmt::Display for InstallFailure { fn fmt(&self,f:&mut fmt::Formatter<'_>)->fmt::Result { write!(f,"standalone installation failed") } }
 impl std::error::Error for InstallFailure {}
-pub fn failure(stage: &'static str, class: &'static str)->InstallFailure {InstallFailure{substage:stage,class,protocol:"none"}}
+pub fn failure(stage: &'static str, class: &'static str)->InstallFailure {InstallFailure{substage:stage,class,protocol:"none",preflight:None}}
 pub async fn step<T,E>(stage: &'static str, f: impl Future<Output=Result<T,E>>)->Result<T,InstallFailure> {
     match tokio::time::timeout(Duration::from_secs(45),f).await {Ok(Ok(v))=>Ok(v),Ok(Err(_))=>Err(failure(stage,"OperationError")),Err(_)=>Err(failure(stage,"TimeoutError"))}
 }
@@ -27,10 +32,10 @@ fn status(d: &plist::Dictionary)->Result<bool,InstallFailure> {
     if let Some(e)=d.get("Error") {
         let s=e.as_string().ok_or_else(||failure("install-status","MalformedResponse"))?;
         let safe=match s {"ApplicationVerificationFailed"=>"ApplicationVerificationFailed","PackageInspectionFailed"=>"PackageInspectionFailed","PackageExtractionFailed"=>"PackageExtractionFailed","ApplicationAlreadyInstalled"=>"ApplicationAlreadyInstalled","DeviceOSVersionTooLow"=>"DeviceOSVersionTooLow","DeviceFamilyNotSupported"=>"DeviceFamilyNotSupported","InstallProhibited"=>"InstallProhibited","MissingBundleIdentifier"=>"MissingBundleIdentifier","BundleVerificationFailed"=>"BundleVerificationFailed","InternalError"=>"InternalError",_=>"redacted"};
-        return Err(InstallFailure{substage:"install-status",class:"DeviceInstallError",protocol:safe});
+        return Err(InstallFailure{substage:"install-status",class:"DeviceInstallError",protocol:safe,preflight:None});
     }
     // Some services report description alone. Presence is a failure; never expose it.
-    if d.contains_key("ErrorDescription") {return Err(InstallFailure{substage:"install-status",class:"DeviceInstallError",protocol:"redacted"});}
+    if d.contains_key("ErrorDescription") {return Err(InstallFailure{substage:"install-status",class:"DeviceInstallError",protocol:"redacted",preflight:None});}
     let s=d.get("Status").and_then(|v|v.as_string()).ok_or_else(||failure("install-status","MalformedResponse"))?;
     if s.is_empty() || s.len()>128 {return Err(failure("install-status","MalformedResponse"));}
     if let Some(p)=d.get("PercentComplete") {if p.as_unsigned_integer().is_none_or(|n|n>100) {return Err(failure("install-status","MalformedResponse"));}}
@@ -112,13 +117,13 @@ pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallF
  for (id,v) in all{
   if id.is_empty() || id.len()>255 || !id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)){return Err(bad());}
   let m=v.as_dictionary().ok_or_else(bad)?;
-  if m.get("CFBundleIdentifier").and_then(plist::Value::as_string)!=Some(id){return Err(bad());}
+  if !crate::mirsa_update::candidate(id) && m.get("CFBundleIdentifier").and_then(plist::Value::as_string)!=Some(id){return Err(bad());}
   if crate::mirsa_update::candidate(id){chosen.insert(id.clone(),v.clone());}
   else if id.starts_with(&format!("{}.",crate::mirsa_update::BASE)) && !crate::mirsa_update::known_namespace_exclusion(id){
-   return Err(failure("install-preflight","IsolationError"));
+   return Err(preflight_failure("unknown-namespace","catalog","unavailable"));
   }
  }
- if !chosen.is_empty(){crate::mirsa_update::validate(&chosen).map_err(|e|failure("install-preflight",if e.downcast_ref::<InstallFailure>().is_some_and(|f|f.class=="UnsupportedAppIdentifierPrefix"){"UnsupportedAppIdentifierPrefix"}else{"IsolationError"}))?;}
+ if !chosen.is_empty(){crate::mirsa_update::validate(&chosen).map_err(|e|e.downcast_ref::<InstallFailure>().cloned().unwrap_or_else(||preflight_failure("validation-internal","catalog","unavailable")))?;}
  Ok(chosen)
 }
 pub async fn lookup_catalog<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S)->Result<plist::Dictionary,InstallFailure>{

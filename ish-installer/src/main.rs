@@ -104,6 +104,7 @@ async fn main() {
             if std::env::args().any(|a| a == "--install-test" || a == "--install-mirsa-update" || a == "--mirsa-update-info") {
                 if let Some(e) = err.downcast_ref::<install_protocol::InstallFailure>() {
                     std::eprintln!("MIRSA_INSTALL_V1 substage={} class={} protocol={}",e.substage,e.class,e.protocol);
+                    if let Some(d)=&e.preflight {std::eprintln!("MIRSA_PREFLIGHT_V1 reason={} component={} team={}",d.reason,d.component,d.team);}
                 } else {
                     std::eprintln!("MIRSA_INSTALL_V1 substage=install-connection class=ConnectionError protocol=none");
                 }

@@ -42,16 +42,14 @@ class StartupMetadata(unittest.TestCase):
         ent=part['Entitlements'];ent['application-identifier']='Z9Y8X7W6V5.'+update.SOURCE
         ent['keychain-access-groups']=['Z9Y8X7W6V5.'+update.SOURCE]
     error,calls,_=self.flow(value)
-    self.assertIsInstance(error,BoundaryError)
-    self.assertIn('metadata=unsupported-app-id-prefix',net.error_summary(error))
-    self.assertNotIn('team-mismatch',net.error_summary(error))
-    self.assertEqual(calls,['--mirsa-update-info'])
+    self.assertIsInstance(error,ReachedPublicCatalog)
+    self.assertEqual(calls,['--mirsa-update-info','public-catalog'])
 
  def test_exact_missing_entitlements_shape_previously_only_startup_now_fixed_reason(self):
     snapshot={'udid':'0'*40,'apps':{'com.alaa.mirsa':{'CFBundleIdentifier':'com.alaa.mirsa','TeamIdentifier':TEST_TEAM}},'catalog_complete':True}
     error,calls,_=self.flow(snapshot)
     self.assertEqual(calls,['--mirsa-update-info'])
-    self.assertEqual(net.error_summary(error),'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError')
+    self.assertIn('metadata=unmappable-artifact-components',net.error_summary(error))
 
  def test_local_snapshot_read_errors_are_not_lookup_or_account_errors(self):
     for raw in (b'PRIVATE-ACCOUNT-TOKEN',b'x'*(1024*1024+1)):
@@ -68,21 +66,22 @@ class StartupMetadata(unittest.TestCase):
         value={'udid':'0'*40};value.update(additions)
         e,c,_=self.flow(value);self.assertIn('metadata='+reason,net.error_summary(e));self.assertEqual(c,['--mirsa-update-info'])
     value=copy.deepcopy(valid);value['apps'][bundle]['Entitlements']['com.apple.developer.team-identifier']='PRIVATE-WRONGTEAM'
-    e,_,_=self.flow(value);self.assertIn('metadata=team-mismatch',net.error_summary(e));self.assertNotIn('PRIVATE',net.error_summary(e))
+    e,_,_=self.flow(value);self.assertIsInstance(e,ReachedPublicCatalog);self.assertNotIn('PRIVATE',net.error_summary(e))
 
  def test_all_main_and_extension_metadata_fields_have_fixed_private_failure_labels(self):
     b=update.SOURCE
     for extension in (False,True):
-        for key,reason in [('Entitlements','missing-entitlements'),('GroupContainers','missing-group-containers'),('CFBundleIdentifier','bundle-mismatch')]:
-            value=metadata();main=value['apps'][b];component=next(iter(main['PlugIns'].values()))if extension else main
-            del component[key]
-            e,c,_=self.flow(value);summary=net.error_summary(e)
-            self.assertIn('substage=update-'+('extension'if extension else 'main')+'-identity',summary)
-            self.assertIn('metadata='+reason,summary);self.assertEqual(c,['--mirsa-update-info'])
-        for key,reason in [(update.GROUP,'missing-app-groups'),('keychain-access-groups','missing-keychain-groups'),('get-task-allow','missing-debug-entitlement')]:
-            value=metadata();main=value['apps'][b];component=next(iter(main['PlugIns'].values()))if extension else main
-            del component['Entitlements'][key]
-            e,_,_=self.flow(value);self.assertIn('metadata='+reason,net.error_summary(e))
+     for key in ('Entitlements','GroupContainers','CFBundleIdentifier'):
+      value=metadata();main=value['apps'][b];part=next(iter(main['PlugIns'].values()))if extension else main
+      del part[key]
+      e,c,_=self.flow(value)
+      if extension and key=='CFBundleIdentifier':
+       self.assertIsInstance(e,BoundaryError);self.assertIn('metadata=unmappable-artifact-components',net.error_summary(e))
+      else:self.assertIsInstance(e,ReachedPublicCatalog)
+     for key in (update.GROUP,'keychain-access-groups','get-task-allow'):
+      value=metadata();main=value['apps'][b];part=next(iter(main['PlugIns'].values()))if extension else main
+      del part['Entitlements'][key]
+      e,_,_=self.flow(value);self.assertIsInstance(e,ReachedPublicCatalog)
 
  def test_late_vpn_success_then_valid_metadata_reaches_catalog_once_not_account(self):
     for bundle in (update.SOURCE,update.SOURCE+'.'+TEST_TEAM):

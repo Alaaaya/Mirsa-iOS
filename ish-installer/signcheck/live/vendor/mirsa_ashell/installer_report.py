@@ -1,0 +1,132 @@
+"""One-shot fixed-schema installer diagnostics. No Apple/device/auth actions."""
+import os
+import json
+import hashlib
+from urllib.request import Request, HTTPRedirectHandler, HTTPSHandler, ProxyHandler, build_opener
+import re
+import threading
+from . import install_diagnostics as native
+from .net import STAGES, SUBSTAGES
+
+ENDPOINT = "https://stupendously-permissively-tender-binturong.kitten.space/public/installer-diagnostic"
+SUCCESS_MESSAGE = "تم إرسال الخطأ لكات"
+UNAVAILABLE_MESSAGE = "تعذّر إرسال الخطأ لكات تلقائياً، ابعت التشخيص الظاهر هون."
+LOCAL_CLASSES = native.CLASSES | frozenset((
+    "InvalidFileException", "ExpatError", "JSONDecodeError", "UnicodeDecodeError",
+    "ValueError", "TypeError", "OverflowError", "UnsupportedAlgorithm",
+    "RecursionError", "ModuleNotFoundError", "InvalidTag", "BoundaryError",
+    "DeveloperError", "KeyError", "IndexError", "AttributeError",
+    "FileNotFoundError", "PermissionError", "OSError", "HTTPError", "URLError",
+    "ConnectionRefusedError", "ConnectionResetError", "SSLError",
+    "SSLCertVerificationError", "gaierror", "Error"))
+_LOCK = threading.Lock()
+_attempted = False
+
+def build_payload(safe_summary, installer_commit=None):
+    """Pick fixed vocabulary only; never forward a summary or exception verbatim."""
+    if type(safe_summary) is not str or len(safe_summary) > 4096:
+        return None
+    commit = (os.environ.get("MIRSA_INSTALLER_COMMIT", "")
+              if installer_commit is None else installer_commit)
+    if type(commit) is not str or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+        return None
+    # Duplicated selected fields are ambiguous and must not reach a server.
+    fields = {}
+    keys = {"stage", "substage", "local_class", "protocol_error",
+            "team_source", "team_entitlement", "team_metadata"}
+    for token in safe_summary.split():
+        key, sep, value = token.partition("=")
+        if sep and key in keys:
+            if key in fields:
+                return None
+            fields[key] = value
+    if fields.get("stage") not in STAGES | {"launcher"}:
+        return None
+    result = {"installer_commit": commit, "stage": fields["stage"]}
+    allowed = {"substage": SUBSTAGES | native.SUBSTAGES | {"payload-download", "payload-extraction"},
+               "local_class": LOCAL_CLASSES,
+               "protocol_error": native.PROTOCOL}
+    for key, choices in allowed.items():
+        if key in fields:
+            if fields[key] not in choices:
+                return None
+            result[key] = fields[key]
+    protocol = result.get("protocol_error")
+    if result.get("local_class") == "DeviceInstallError" and protocol in native.IOS_MESSAGES:
+        result["ios_message"] = native.IOS_MESSAGES[protocol]
+    # Even valid ten-character team IDs are never included. Only type/state.
+    for key in ("team_entitlement", "team_metadata"):
+        value = fields.get(key)
+        if value is None:
+            continue
+        if value in {"missing", "null", "list", "dict", "int", "bool", "bytes", "float", "other"}:
+            result[key] = value
+        elif re.fullmatch(r"string:value=[A-Za-z0-9]{10}", value):
+            result[key] = "string:redacted"
+        elif re.fullmatch(r"string:redacted:length=[0-9]{1,7}", value):
+            result[key] = "string:redacted"
+        else:
+            return None
+    if "team_source" in fields:
+        if fields["team_source"] not in {"Entitlements.com.apple.developer.team-identifier", "TeamIdentifier"}:
+            return None
+        result["team_source"] = fields["team_source"]
+    return result
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _post(body):
+    """One HTTPS POST, no redirects, cookies, proxy credentials, or retry."""
+    request = Request(ENDPOINT, data=body, method="POST", headers={
+        "Content-Type": "application/json", "User-Agent": "Mirsa-Installer-Diagnostic/1"})
+    opener = build_opener(ProxyHandler({}), _NoRedirect(), HTTPSHandler())
+    with opener.open(request, timeout=5) as response:
+        if response.status != 202:
+            return False
+        if response.headers.get_content_type() != "application/json":
+            return False
+        raw = response.read(4097)
+        if len(raw) > 4096:
+            return False
+        ack = json.loads(raw.decode("utf-8"))
+    expected = "ins_" + hashlib.sha256(body).hexdigest()
+    return (type(ack) is dict and set(ack) == {"accepted", "eventId", "replayed"}
+            and ack["accepted"] is True and type(ack["replayed"]) is bool
+            and type(ack["eventId"]) is str and ack["eventId"] == expected)
+
+
+def report_once(summary, commit=None, emit=print):
+    """Call only after a failure summary is printed. At most one POST, no retry."""
+    global _attempted
+    with _LOCK:
+        if _attempted:
+            return False
+        _attempted = True
+    accepted = False
+    try:
+        payload = build_payload(summary, commit)
+        if ENDPOINT and payload is not None:
+            body = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+            if len(body) <= 4096:
+                accepted = _post(body) is True
+    except (Exception, KeyboardInterrupt):
+        pass
+    try:
+        emit(SUCCESS_MESSAGE if accepted else UNAVAILABLE_MESSAGE)
+    except (Exception, KeyboardInterrupt):
+        pass
+    return accepted
+
+
+def report_failure_once(safe_summary, installer_commit=None, emit=print):
+    """Compatibility entry point; same process-wide guard as report_once."""
+    return report_once(safe_summary, installer_commit, emit=emit)
+
+
+def reporting_status():
+    """Machine-readable configuration, not a delivery claim."""
+    return {"enabled": bool(ENDPOINT), "endpoint_configured": bool(ENDPOINT),
+            "reason": "public-diagnostic-intake" if ENDPOINT else "no-authorized-public-installer-ingest"}

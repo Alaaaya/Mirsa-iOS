@@ -251,10 +251,12 @@ def device_command(args):
         raise
     # Native success text has a fixed grammar. Drop unknown output rather than
     # accidentally displaying a future upstream payload/traceback/credential.
-    native = getattr(result, "stdout", "")
+    native = "\n".join(value for value in (getattr(result,"stdout",""),getattr(result,"stderr","")) if isinstance(value,str))
     if isinstance(native, str):
         for line in native.splitlines():
-            if line in _DEVICE_PROGRESS:
+            if line=='MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable':
+                progress('Installed signing metadata is advisory. Continuing without identity rejection; iOS decides compatibility. No uninstall or retry.')
+            elif line in _DEVICE_PROGRESS:
                 progress(_DEVICE_PROGRESS[line])
             else:
                 for label, english in _DEVICE_LABELS.items():
@@ -266,7 +268,7 @@ def device_command(args):
 
 # Exact native phrases are input matching only, never displayed as labels.
 _DEVICE_PROGRESS = {
-    "Installing verified Mirsa update. Existing app data is preserved; no uninstall.": "Installing the verified Mirsa update. No uninstall.",
+    "Installing verified Mirsa update. No uninstall; iOS decides compatibility.": "Installing the verified Mirsa update. No uninstall.",
     "Mirsa installation completed and identity was found. Device launch is not tested.": "Mirsa installation completed. Device launch is not tested.",
     "مرسى، اختبار اتصال فقط": "Mirsa connection check only",
     "ملف الاقتران موجود. عم أبحث عن نفس الآيفون…": "Pairing found. Looking for the same iPhone...",
@@ -320,8 +322,8 @@ def main():
                     raise BoundaryError('Invalid private device metadata file')
                 device = plistlib.loads(device_info.read_bytes())
             if UPDATE_MODE:
-                update_plan=update.plan(device)  # Fail closed before catalog, attestation or account submission.
-                progress('Installed identity and data groups are unambiguous. No uninstall will be used.' if update_plan['mode']=='update' else 'No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.')
+                update_plan=update.plan(device)  # Select one usable target before any account submission; installed identity hints do not gate signing.
+                progress('One installed Mirsa selected. Installed identity differences are warnings only. iOS decides whether the update is allowed. No uninstall.' if update_plan['mode']=='update' else 'No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.')
             with diagnostic_substage('device-identifier'):
                 udid = device['udid']
                 if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
@@ -369,10 +371,13 @@ def main():
                 with diagnostic_substage("developer-list-teams"):
                     teams = p.list_teams(session)
                 with diagnostic_substage("developer-select-team"):
-                    if len(teams) != 1:
+                    if not teams or (not UPDATE_MODE and len(teams) != 1):
                         raise BoundaryError("Cannot safely choose one signing team")
                     team = teams[0]
-                    if UPDATE_MODE:update.selected_team(update_plan,team.team_id)
+                    if UPDATE_MODE:
+                        update.selected_team(update_plan,team.team_id)
+                        if update_plan.get('warnings'):
+                            progress('Installed signing metadata differs or is incomplete. Continuing with the selected account team and coherent new profiles. iOS may reject the update; no uninstall or retry.')
                 with diagnostic_substage("developer-bundle"):
                     bundle = update_plan['bundle'] if UPDATE_MODE else p.team_suffixed_bundle_id(BASE, team.team_id)
                     if not UPDATE_MODE and not allowed_bundle(bundle):
@@ -397,7 +402,7 @@ def main():
                     app_ids = p.register_app_ids(session, team, identifiers)
                 with diagnostic_substage("developer-profile"):
                     if UPDATE_MODE:
-                        if update_plan['mode']=='fresh':
+                        if UPDATE_MODE:
                             group='group.'+bundle
                             group_obj=p.ensure_app_group(session,team,'Mirsa',group)
                             update.require(type(group_obj) is dict and group_obj.get('identifier')==group,'invalid-app-groups')
@@ -425,7 +430,7 @@ def main():
                     raise BoundaryError("Signed bundle mismatch")
                 sign.verify_signed_ipa(signed, bundle, identity, profiles, update_plan=update_plan)
                 if UPDATE_MODE:
-                    # Bind native upload to the exact independently verified artifact and installed metadata.
+                    # Bind native upload to the verified artifact and selected target; installed metadata is advisory.
                     device['selected_team']=team.team_id
                     device['target_bundle']=bundle
                     device['artifact_sha256']=hashlib.sha256(Path(signed).read_bytes()).hexdigest()
@@ -439,7 +444,7 @@ def main():
                     raise BoundaryError("Refuse replacing existing session")
                 private_write(session_file, plistlib.dumps({"email": email, "spd": account.spd,
                     "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
-            progress('Signature consistency verified. Rechecking installed identity before upload.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
+            progress('Signature consistency verified. Checking that Mirsa can still be selected before upload. iOS decides update compatibility.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
             with diagnostic_stage("device-install"):
                 if UPDATE_MODE:
                     device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)])
@@ -460,5 +465,12 @@ if __name__ == "__main__":
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
         progress("Stopped without another sign-in. No apps deleted. Any confirmed revocation is not undone.", file=sys.stderr)
         progress("Error details", file=sys.stderr)
-        progress(error_summary(exc), file=sys.stderr)
+        safe_summary=error_summary(exc)
+        progress(safe_summary, file=sys.stderr)
+        try:
+            from mirsa_ashell.installer_report import report_once
+            report_once(safe_summary, emit=lambda text:progress(text,file=sys.stderr))
+        except (Exception,KeyboardInterrupt):
+            # Error reporting is best effort, never recursive and never a retry.
+            pass
         sys.exit(1)

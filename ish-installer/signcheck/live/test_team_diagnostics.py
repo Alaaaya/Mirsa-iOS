@@ -12,8 +12,9 @@ class TeamDiagnostics(unittest.TestCase):
     target,key=(part,'TeamIdentifier')if optional else (part['Entitlements'],update.TEAM_KEY)
     if missing:target.pop(key,None)
     else:target[key]=value
+    ent=part.get('Entitlements',{})
     with self.assertRaises(BoundaryError)as caught:
-        with net.diagnostic_stage('device-metadata'):update.plan(snapshot)
+        update.team_require(False,update.TEAM_SOURCES[1 if optional else 0],ent,part)
     return net.error_summary(caught.exception),caught.exception,snapshot
 
  def test_dynamic_entitlement_change_not_a_fixed_expected_team(self):
@@ -26,8 +27,8 @@ class TeamDiagnostics(unittest.TestCase):
      self.assertIn('team_metadata=string:value=B2C3D4E5F6',text)
      self.assertEqual(error.update_reason,'team-mismatch')
     text,error,_=self.capture('B2C3D4E5F6')
-    self.assertEqual(error.update_reason,'unsupported-app-id-prefix')
-    self.assertNotIn('team_source=',text)
+    self.assertEqual(error.update_reason,'team-mismatch')
+    self.assertIn('team_source=',text)
 
  def test_missing_and_null_entitlement_distinct_optional_presence_preserved(self):
     text,_,_=self.capture(None,missing=True)
@@ -36,8 +37,8 @@ class TeamDiagnostics(unittest.TestCase):
     self.assertIn('team_entitlement=null',text)
     text,_,snapshot=self.capture(None)
     del snapshot['apps'][update.SOURCE]['TeamIdentifier']
-    with self.assertRaises(BoundaryError)as caught:update.plan(snapshot)
-    self.assertIn('team_metadata=missing',net.error_summary(caught.exception))
+    p=update.plan(snapshot);self.assertIsNone(p['team'])
+    update.selected_team(p,TEST_TEAM);self.assertEqual(p['team'],TEST_TEAM)
     text,_,_=self.capture(None,optional=True)
     self.assertIn('team_source=TeamIdentifier',text);self.assertIn('team_metadata=null',text)
 
@@ -78,23 +79,17 @@ class TeamDiagnostics(unittest.TestCase):
 
  def test_gate_order_not_changed_by_conflicting_fields(self):
     snapshot=metadata();main=snapshot['apps'][update.SOURCE]
-    main['Entitlements'][update.TEAM_KEY]='B2C3D4E5F6';main['Entitlements']['application-identifier']='B2C3D4E5F6.'+update.SOURCE;main['TeamIdentifier']='Z9Y8X7W6V5'
-    with self.assertRaises(BoundaryError)as caught:update.plan(snapshot)
-    text=net.error_summary(caught.exception)
-    self.assertIn('team_source='+update.TEAM_SOURCES[1],text)
-    self.assertIn('team_entitlement=string:value=B2C3D4E5F6 team_metadata=string:value=Z9Y8X7W6V5',text)
-    main['Entitlements'][update.TEAM_KEY]=TEST_TEAM;main['TeamIdentifier']=TEST_TEAM
+    main['Entitlements'][update.TEAM_KEY]='B2C3D4E5F6';main['TeamIdentifier']='Z9Y8X7W6V5'
     main['Entitlements']['application-identifier']='PRIVATE'
-    with self.assertRaises(BoundaryError)as caught:update.plan(snapshot)
-    self.assertEqual(caught.exception.update_reason,'application-identifier-mismatch')
-    self.assertNotIn('team_source=',net.error_summary(caught.exception))
+    p=update.plan(snapshot);self.assertEqual(p['team'],'B2C3D4E5F6')
+    update.selected_team(p,TEST_TEAM);self.assertEqual(p['team'],TEST_TEAM)
+    self.assertNotIn('PRIVATE',str(p['warnings']))
 
  def test_unreadable_or_missing_entitlements_not_falsely_labeled_different_team(self):
     for value in (None,[],True,'PRIVATE'):
      snapshot=metadata();snapshot['apps'][update.SOURCE]['Entitlements']=value
-     with self.assertRaises(BoundaryError)as caught:update.plan(snapshot)
-     self.assertEqual(caught.exception.update_reason,'missing-entitlements')
-     self.assertNotIn('team_source=',net.error_summary(caught.exception))
+     p=update.plan(snapshot);self.assertIsNone(p['team'])
+     update.selected_team(p,TEST_TEAM);self.assertEqual(p['team'],TEST_TEAM)
 
  def test_forged_exception_attributes_never_reflect_arbitrary_values(self):
     _,error,_=self.capture('B2C3D4E5F6',optional=True)
@@ -119,8 +114,8 @@ class TeamDiagnostics(unittest.TestCase):
       try:error,calls,_=harness.flow(snapshot,old_marker=True)
       finally:os.umask(mask)
       self.assertEqual(calls,['--mirsa-update-info'])
-      self.assertIn('metadata=team-mismatch',net.error_summary(error))
-      self.assertIn('team_source=',net.error_summary(error))
+      self.assertIsInstance(error,BoundaryError)
+      self.assertNotIn('metadata=team-mismatch',net.error_summary(error))
       self.assertNotIn('PRIVATE',net.error_summary(error))
 
 if __name__=='__main__':unittest.main()

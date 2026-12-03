@@ -168,7 +168,12 @@
     {
       "path": "vendor/mirsa_ashell/install_diagnostics.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "8391ad11ebf672a907d58b15db03d7bef89b70ae114c8105d42e48144cfb7c29"
+      "sha256": "2438bab4b5eb96b210c0bda2a177f082fd2c270244bfb985267533e2a47c60ca"
+    },
+    {
+      "path": "vendor/mirsa_ashell/installer_report.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "19f4a612328541f39b768dae430d449766f4b8b41ae6a06dc5afe6b9eaac6a7c"
     },
     {
       "path": "vendor/mirsa_ashell/integrity.py",
@@ -201,12 +206,12 @@
     {
       "path": "vendor/mirsa_ashell/sign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "1f3f9ced4cb191141bb873b9c1628f610e1d990db91c19cc89c77c8560b5203f"
+      "sha256": "0baf519c073b972d9d335e78cd93dfd58bb47c7f8ecfbe87944f6c979a8c5029"
     },
     {
       "path": "vendor/mirsa_ashell/update.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "bd4a35762525f0a9e74698fa37f2c6edf1429884b9ca3042f7dc920579ab17ae"
+      "sha256": "8c84c46a6ded5d5279f188f8fba2dea8a23675629e38ac1c16b30b1c44ea104c"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",
@@ -1101,7 +1106,7 @@
     {
       "path": "mirsa-test-install-i386",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "2bb6f1b3bb40d26cd9881c394b2b3ddde0b0f0479df5973f75fdfb17dbe6e88d"
+      "sha256": "c8a5e9f61aa683d82895d5d0885b53d6cf7ea575bb97d3b49c9402ab8551aa34"
     },
     {
       "path": "mirsa_tui.py",

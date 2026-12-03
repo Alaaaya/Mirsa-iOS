@@ -18,6 +18,7 @@ def helper(args,**kw):
  assert args[1]=='--mirsa-update-info';calls.append('lookup')
  # Model one waiting discovery helper that succeeds after VPN becomes available.
  # No retry and no attribution of a physical VPN root cause.
+ if mode=='native-preflight':raise subprocess.CalledProcessError(1,args,stderr='MIRSA_INSTALL_V1 substage=install-preflight class=IsolationError protocol=none\nMIRSA_PREFLIGHT_V1 reason=plugins-dictionary component=main team=valid\nPRIVATE-DEVICE-TEAM-EXTENSION')
  if mode=='lookup-failure':raise subprocess.CalledProcessError(1,args,stderr='MIRSA_INSTALL_V1 substage=install-preflight class=OperationError protocol=none\nPRIVATE-DEVICE')
  value=metadata()
  if mode=='missing-entitlements':del value['apps']['com.alaa.mirsa']['Entitlements']
@@ -36,19 +37,20 @@ with tempfile.TemporaryDirectory()as tmp,contextlib.ExitStack()as stack:
  try:runpy.run_path(str(root/'run.py'),run_name='__main__')
  except SystemExit as error:assert error.code==1
  else:raise AssertionError('CLI failed to stop')
- assert calls==(['lookup','public-catalog']if mode=='late-vpn-valid'else ['lookup']),calls
+ advisory=mode in ('late-vpn-valid','missing-entitlements','team-missing','team-list','team-different','team-meta-different','team-meta-bool','team-malicious')
+ assert calls==(['lookup','public-catalog']if advisory else ['lookup']),calls
  assert not(Path(tmp)/'.mirsa/signcheck/apple-login-attempted').exists()
 print('STARTUP-CLI-PTY-OK',flush=True)
 '''
 class StartupPTY(unittest.TestCase):
  def test_cli_fixed_labels_without_credentials_and_terminal_restored(self):
     root=Path(__file__).resolve().parent
-    for mode,expected in [('missing-entitlements',b'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'team_entitlement=missing team_metadata=string:value=A1B2C3D4E5'),
-        ('team-list',b'team_entitlement=list'),
-        ('team-different',b'metadata=unsupported-app-id-prefix'),
-        ('team-meta-different',b'team_source=TeamIdentifier team_entitlement=string:value=A1B2C3D4E5 team_metadata=string:value=Z9Y8X7W6V5'),
-        ('team-meta-bool',b'team_metadata=bool'),
-        ('team-malicious',b'team_entitlement=string:redacted:length=')]:
+    for mode,expected in [('native-preflight',b'stage=device-connection substage=install-preflight local_class=IsolationError protocol_error=none preflight_reason=plugins-dictionary preflight_component=main preflight_team=valid'),('missing-entitlements',b'stage=anisette-catalog'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'stage=anisette-catalog'),
+        ('team-list',b'stage=anisette-catalog'),
+        ('team-different',b'stage=anisette-catalog'),
+        ('team-meta-different',b'stage=anisette-catalog'),
+        ('team-meta-bool',b'stage=anisette-catalog'),
+        ('team-malicious',b'stage=anisette-catalog')]:
         master,slave=pty.openpty();proc=None;raw=b''
         try:
             fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,180,0,0));before=termios.tcgetattr(slave)
@@ -62,6 +64,8 @@ class StartupPTY(unittest.TestCase):
             self.assertEqual(proc.returncode,0,raw.decode(errors='replace'))
             self.assertIn(b'STARTUP-CLI-PTY-OK',raw);self.assertIn(expected,b' '.join(raw.split()))
             for secret in (b'PRIVATE-',b'Apple ID',b'Verification code',b'<script>',b'\xe2\x80\xae'):self.assertNotIn(secret,raw)
+            if mode in ('missing-entitlements','team-missing','team-list','team-different','team-meta-different','team-meta-bool','team-malicious'):
+                self.assertIn(b'Installed identity differences are warnings only.',raw)
             self.assertEqual(before[:6],termios.tcgetattr(slave)[:6])
         finally:
             if proc and proc.poll()is None:proc.kill();proc.wait()

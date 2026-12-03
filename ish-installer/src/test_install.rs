@@ -35,7 +35,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if !checked.success() {return Err(failure("install-validate","LocalValidationError").into());}
     if let Some(expected)=expected {
         let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
-        if crate::mirsa_update::select_target(&state,expected)?!=bundle{return Err(failure("install-preflight","IsolationError").into());}
+        let _=crate::mirsa_update::select_target(&state,expected)?;
         let snapshot=verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?;
         let verifier=std::env::current_exe()?.parent().ok_or("missing helper parent")?.join("verify_update_artifact.py");
         let mut command=std::process::Command::new("python3");command.arg("-I").arg(verifier).arg(ipa).arg(snapshot);
@@ -48,11 +48,12 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     };
     let stream=step("install-proxy-connect",provider.connect_to_service_port(port("com.apple.mobile.installation_proxy.shim.remote")?)).await?;
     let mut proxy=step("install-proxy-checkin",<InstallationProxyClient as RsdService>::from_stream(stream)).await?;
-    let apps=step("install-preflight",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?;
+    let apps=if expected.is_none(){step("install-preflight",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?}else{std::collections::HashMap::new()};
     if let Some(expected)=expected {
         let all=crate::mirsa_update::lookup(rsd,provider).await?;
         let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
-        if &all!=expected || crate::mirsa_update::select_target(&state,&all)?!=bundle {return Err(failure("install-preflight","IsolationError").into());}
+        let current=crate::mirsa_update::select_target(&state,&all)?;
+        if &all!=expected || current!=bundle {std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
     } else if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err(failure("install-preflight","IsolationError").into());}
     let stream=step("afc-connect",provider.connect_to_service_port(port("com.apple.afc.shim.remote")?)).await?;
     let mut afc=step("afc-checkin",<AfcClient as RsdService>::from_stream(stream)).await?;
@@ -66,7 +67,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         let mut f=step("afc-open",afc.open(name.clone(),AfcFopenMode::WrOnly)).await?;
         for chunk in bytes.chunks(32*1024) {step("afc-write",f.write_entire(chunk)).await?;}
         step("afc-close",f.close()).await?;
-        if expected.is_some(){std::println!("Installing verified Mirsa update. Existing app data is preserved; no uninstall.");}else{std::println!("عم ثبّت التطبيق التجريبي فقط…");}
+        if expected.is_some(){std::println!("Installing verified Mirsa update. No uninstall; iOS decides compatibility.");}else{std::println!("عم ثبّت التطبيق التجريبي فقط…");}
         let socket=idevice::IdeviceService::get_socket(&mut proxy).ok_or_else(||failure("install-request","TransportError"))?;
         crate::install_protocol::install(socket.as_mut(),&name).await?;
         let apps=step("install-confirm",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?;

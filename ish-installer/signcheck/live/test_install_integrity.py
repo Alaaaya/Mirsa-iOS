@@ -71,7 +71,7 @@ class UpdateGate(unittest.TestCase):
  def test_three_reported_identities_are_not_rewritten_or_inferred(self):
     for b in (update.SOURCE,update.SOURCE+'.'+TEST_TEAM):
      p=update.plan(metadata(b));self.assertEqual(p['bundle'],b);update.selected_team(p,TEST_TEAM)
-     with self.assertRaises(BoundaryError):update.selected_team(p,'S72V3W2Y49')
+     update.selected_team(p,'B2C3D4E5F6');self.assertEqual(p['bundle'],b);self.assertEqual(p['team'],'B2C3D4E5F6')
  def test_missing_ambiguous_team_extension_groups_keychain_stop(self):
     base=metadata();b=update.SOURCE
     cases=[]
@@ -83,8 +83,12 @@ class UpdateGate(unittest.TestCase):
     x=copy.deepcopy(base);x['apps'][b]['Entitlements']['com.apple.developer.team-identifier']='S72V3W2Y49';cases.append(x)
     x=copy.deepcopy(base);x['apps'][b]['PlugIns']['synthetic-plugin']['CFBundleIdentifier']='wrong.extension';cases.append(x)
     x=copy.deepcopy(base);x['apps'][b]['GroupContainers']={'group.other':'private'};cases.append(x)
-    for x in cases:
-     with self.assertRaises(BoundaryError):update.plan(x)
+    for index,x in enumerate(cases):
+     if index in (0,3):
+      with self.assertRaises(BoundaryError):update.plan(x)
+     else:
+      p=update.plan(x);update.selected_team(p,TEST_TEAM)
+      self.assertEqual(p['team'],TEST_TEAM)
  def test_unapproved_profile_cannot_drop_or_migrate_entitlements(self):
     p=update.plan(metadata());b=p['bundle'];ent=p['components'][b]['entitlements'];self.assertEqual(update.requested(p,b,ent),ent)
     for k in ent:
@@ -162,22 +166,29 @@ class ActualCIInputOfflineSigning(unittest.TestCase):
     self.actual_input(False)
  def test_actual_pinned_fresh_ipa_and_native_snapshot_verifier(self):
     self.actual_input(True)
- def actual_input(self,fresh):
+ def test_actual_ci_arbitrary_extension_selected_account_mismatch(self):
+    self.actual_input(False,arbitrary=True)
+ def actual_input(self,fresh,arbitrary=False):
     # Fresh synthetic key/cert and locally issued profiles, never Apple/device calls.
     key,cert=_make_key_cert();key_der=key.private_bytes(serialization.Encoding.DER,serialization.PrivateFormat.PKCS8,serialization.NoEncryption());cert_der=cert.public_bytes(serialization.Encoding.DER)
     snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else metadata()
-    plan=update.plan(snapshot);update.selected_team(plan,TEST_TEAM);profiles={}
+    if arbitrary:
+     main=snapshot['apps'][update.SOURCE];ext=next(iter(main['PlugIns'].values()))
+     ext['CFBundleIdentifier']='example.synthetic.actual-extension'
+     ext['Entitlements']=copy.deepcopy(main['Entitlements'])
+    signing_team='B2C3D4E5F6' if arbitrary else TEST_TEAM
+    plan=update.plan(snapshot);update.selected_team(plan,signing_team);profiles={}
     for ident,c in plan['components'].items():
      if c.get('profile_bundle',ident)!=ident:continue
-     raw=sign.parse_mobileprovision(_make_profile(key,cert,ident,team=TEST_TEAM)).plist;raw['Entitlements']=c['entitlements']
+     raw=sign.parse_mobileprovision(_make_profile(key,cert,ident,team=signing_team)).plist;raw['Entitlements']=c['entitlements']
      profiles[ident]=pkcs7.PKCS7SignatureBuilder().set_data(plistlib.dumps(raw)).add_signer(cert,key,hashes.SHA256()).sign(serialization.Encoding.DER,[pkcs7.PKCS7Options.Binary])
     for ident,c in plan['components'].items():profiles[ident]=profiles[c.get('profile_bundle',ident)]
     source=Path(__file__).with_name('mirsa-update-unsigned.ipa');update.verify_input(source)
     with tempfile.TemporaryDirectory()as t,patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True):
-     signed,report=sign.sign_ipa(source,sign.SigningIdentity(key_der,cert_der),profiles,TEST_TEAM,UDID,Path(t)/'signed',update_plan=plan)
+     signed,report=sign.sign_ipa(source,sign.SigningIdentity(key_der,cert_der),profiles,signing_team,UDID,Path(t)/'signed',update_plan=plan)
      self.assertTrue(report['verified']);self.assertEqual(report['bundle_id'],plan['bundle'])
      import verify_update_artifact
-     snapshot.update(selected_team=TEST_TEAM,target_bundle=plan['bundle'],artifact_sha256=hashlib.sha256(signed.read_bytes()).hexdigest(),certificate_der=cert_der)
+     snapshot.update(selected_team=signing_team,target_bundle=plan['bundle'],artifact_sha256=hashlib.sha256(signed.read_bytes()).hexdigest(),certificate_der=cert_der)
      state=Path(t)/'verified.plist';state.write_bytes(plistlib.dumps(snapshot))
      self.assertTrue(verify_update_artifact.verify(signed,state)['verified'])
      for field in ('selected_team','target_bundle'):
@@ -195,14 +206,18 @@ class UpdateMainBoundary(unittest.TestCase):
  def test_fresh_invalid_server_group_id_stops_before_profiles_or_assignment(self):
     for group_id in (None,True,[],{},'', 'bad group','bad/group','é'*10,'A'*257):
      with self.subTest(group_id=group_id):self.main_flow(True,group_id)
- def main_flow(self,fresh,server_group='SyntheticGroup001'):
+ def test_setup_reusemain_full_flow_preserves_full_snapshot_for_native_proof(self):
+    self.main_flow(False,setup_layout=True)
+ def test_different_account_team_full_flow_signs_and_installs_once(self):
+    self.main_flow(False,account_team='B2C3D4E5F6')
+ def main_flow(self,fresh,server_group='SyntheticGroup001',setup_layout=False,account_team=TEST_TEAM):
     import verify_update_artifact
     key,cert=_make_key_cert();cert_der=cert.public_bytes(serialization.Encoding.DER)
-    snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else metadata()
-    plan=update.plan(snapshot);update.selected_team(plan,TEST_TEAM);profiles={}
+    snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else (reuse_metadata(update.SOURCE+'.'+TEST_TEAM,TEST_TEAM,True) if setup_layout else metadata())
+    plan=update.plan(snapshot);update.selected_team(plan,account_team);profiles={}
     for ident,c in plan['components'].items():
      if c.get('profile_bundle',ident)!=ident:continue
-     raw=sign.parse_mobileprovision(_make_profile(key,cert,ident,team=TEST_TEAM)).plist;raw['Entitlements']=c['entitlements']
+     raw=sign.parse_mobileprovision(_make_profile(key,cert,ident,team=account_team)).plist;raw['Entitlements']=c['entitlements']
      profiles[ident]=pkcs7.PKCS7SignatureBuilder().set_data(plistlib.dumps(raw)).add_signer(cert,key,hashes.SHA256()).sign(serialization.Encoding.DER,[pkcs7.PKCS7Options.Binary])
     for ident,c in plan['components'].items():profiles[ident]=profiles[c.get('profile_bundle',ident)]
     provisioned={c.get('profile_bundle',ident)for ident,c in plan['components'].items()}
@@ -235,7 +250,7 @@ class UpdateMainBoundary(unittest.TestCase):
      setup.append(('profile',ident));return SimpleNamespace(encoded_profile=profiles[ident])
     with tempfile.TemporaryDirectory() as t:
      home=Path(t)
-     patches=[patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:home),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic-password')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:issued.append(1)),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:[SimpleNamespace(team_id=TEST_TEAM)]),patch.object(run.p,'generate_private_key',lambda:key),patch('mirsa_ashell.certificate_choice.retrieve',lambda session,team,k,*a:(SimpleNamespace(cert_der=cert_der),k)),patch.object(run.p,'ensure_device_registered',lambda *a:None),patch.object(run.p,'register_app_ids',register),patch.object(run.p,'ensure_app_group',ensure_group),patch.object(run.p,'enable_app_group_feature',feature),patch.object(run.p,'assign_app_group',assign),patch.object(run.p,'download_team_provisioning_profile',profile),patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True),patch('builtins.print')]
+     patches=[patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:home),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic-password')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:issued.append(1)),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:[SimpleNamespace(team_id=account_team)]),patch.object(run.p,'generate_private_key',lambda:key),patch('mirsa_ashell.certificate_choice.retrieve',lambda session,team,k,*a:(SimpleNamespace(cert_der=cert_der),k)),patch.object(run.p,'ensure_device_registered',lambda *a:None),patch.object(run.p,'register_app_ids',register),patch.object(run.p,'ensure_app_group',ensure_group),patch.object(run.p,'enable_app_group_feature',feature),patch.object(run.p,'assign_app_group',assign),patch.object(run.p,'download_team_provisioning_profile',profile),patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True),patch('builtins.print')]
      import contextlib
      with contextlib.ExitStack()as stack:
       for p in patches:stack.enter_context(p)
@@ -247,9 +262,8 @@ class UpdateMainBoundary(unittest.TestCase):
       with self.assertRaises(diag.InstallError)as e:run.main()
       self.assertEqual(e.exception.protocol,'ApplicationVerificationFailed');self.assertEqual(calls,['--mirsa-update-info','--install-mirsa-update']);self.assertEqual(issued,[1])
       expected=[('register',)]
-      if fresh:
-       expected.append(('group','group.'+plan['bundle']))
-       for ident in sorted(provisioned):expected.extend([('feature',ident),('assign',ident)])
+      expected.append(('group','group.'+plan['bundle']))
+      for ident in sorted(provisioned):expected.extend([('feature',ident),('assign',ident)])
       expected.extend(('profile',ident)for ident in sorted(provisioned))
       self.assertEqual(setup,expected)
       marker=home/'.mirsa/signcheck/apple-login-attempted';self.assertTrue(marker.exists());before=marker.read_bytes()

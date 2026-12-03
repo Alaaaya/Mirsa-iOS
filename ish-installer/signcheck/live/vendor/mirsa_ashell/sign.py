@@ -611,7 +611,7 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         if update_plan is not None:
             requested=update.requested(update_plan,mapped_id,allowed)
         if update_plan is not None:
-            # requested() validates every exact installed entitlement against the
+            # requested() validates coherent selected-account entitlements against the
             # selected profile. Setup ReuseMain deliberately retains the main
             # application identifier and keychains on its extension.
             entitlements, dropped = dict(requested), []
@@ -893,7 +893,7 @@ def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan
                 if update_plan is not None:
                     expected_component=update_plan['components'].get(node.id)
                     if expected_component is None or actual_ent != expected_component['entitlements']:
-                        raise BoundaryError("Final update entitlements differ from installed identity")
+                        raise BoundaryError("Final update entitlements differ from selected signing identity")
                     from .update import requested
                     requested(update_plan,node.id,parsed.entitlements)
                 expected_appid = team_id+"."+node.id
