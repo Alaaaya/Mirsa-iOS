@@ -149,7 +149,7 @@ class LookupTests(unittest.TestCase):
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
             provider=MagicMock();provider.get_client_info.return_value={'client_info':'public','user_agent':'public'}
             provider.state.is_provisioned.return_value=True
-            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com'}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',side_effect=['','synthetic@example.invalid','']) as prompt, patch.object(run,'password_prompt',return_value=SECRET),patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',side_effect=['','synthetic@example.invalid','']) as prompt, patch.object(run,'password_prompt',return_value=SECRET),patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
                 with self.assertRaises(RuntimeError):run.main()
                 self.assertEqual(prompt.call_count,3)
                 for idx in (0,2):
@@ -165,7 +165,7 @@ class LookupTests(unittest.TestCase):
     def test_cancel_at_external_prompt_never_touches_provider_account(self):
         with tempfile.TemporaryDirectory() as d:
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
-            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com'}]), patch('builtins.input',side_effect=KeyboardInterrupt),patch.object(run,'NoResyncProvider') as provider,patch.object(run,'AppleAccount') as account:
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch('builtins.input',side_effect=KeyboardInterrupt),patch.object(run,'NoResyncProvider') as provider,patch.object(run,'AppleAccount') as account:
                 with self.assertRaises(KeyboardInterrupt):run.main()
                 provider.assert_not_called();account.assert_not_called()
             self.assertFalse((Path(d)/'.mirsa/signcheck/apple-login-attempted').exists())

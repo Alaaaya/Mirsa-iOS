@@ -33,8 +33,9 @@
       "path": "vendor/mirsa_ashell/anisette.py",
       "upstream": "ashell-installer/mirsa_ashell/anisette.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "66f2fab8cad96392afa15409eab4c616532d01dc3a526b2fa47dce6260932579",
-      "same_snapshot": true
+      "sha256": "c2beebfc5759fbf8887be9644d6f91fc1b99c6cad92c07fc1430ab1889c695ba",
+      "same_snapshot": false,
+      "local_patch": "v3 coherent local identity, ordered provisioning and UTC metadata"
     },
     {
       "path": "vendor/mirsa_ashell/provisioning.py",

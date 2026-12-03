@@ -68,6 +68,15 @@ def certificate_once(session, team, key):
             return cert
     raise BoundaryError("New certificate not available; stopped without retry or revocation")
 
+def select_anisette_server(choices):
+    # Catalog kind 2 identifies native Mac backends. Android ADI currently
+    # fails Apple's finishMachineProvisioning. Never retry or rotate on error.
+    for choice in choices:
+        if choice.get("kind") == 2:
+            return choice["url"]
+    raise BoundaryError("No native Mac anisette service listed")
+
+
 def allowed_bundle(bundle):
     return bool(re.fullmatch(re.escape(BASE) + r"\.[A-Z0-9]{10}", bundle)) and bundle not in PROTECTED
 
@@ -122,14 +131,12 @@ def main():
             raise BoundaryError("The approved Apple sign-in attempt was already used; no retry")
         with diagnostic_stage("anisette-catalog"):
             choices = servers()
-        if not choices:
-            raise BoundaryError("No compatible anisette service listed")
-        server = choices[0]["url"]
+        server = select_anisette_server(choices)
         print("خدمة إثبات خارجية " + server, flush=True)
         print("بتشوف عنوان الإنترنت وبيانات إثبات الجهاز فقط، مو كلمة السر أو التوكن أو رمز التحقق.", flush=True)
         if input("اضغط Enter للموافقة على الخدمة الخارجية والمتابعة، أو Ctrl+C للإلغاء ").strip():
             raise BoundaryError("No external-service consent")
-        provider = NoResyncProvider(server, DirectoryKV(private / "anisette"))
+        provider = NoResyncProvider(server, DirectoryKV(private / "anisette" / hashlib.sha256(server.encode("utf-8")).hexdigest()))
         with diagnostic_stage("anisette-client-info"):
             client_info = provider.get_client_info()
         gs = NoRetryGrandSlam(client_info=client_info.get("client_info", ""), user_agent=client_info.get("user_agent", ""))
