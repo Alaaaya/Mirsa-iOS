@@ -26,9 +26,9 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "f2379b10f4a5569026f76a574f0ab0c4c201b04118577841e3dba3ac25a8e29f",
+      "sha256": "4c3fe116dd7360a47ae1f6e66222c0d24c3d7a0690012068f4c8152309cd7e23",
       "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics"
+      "local_patch": "offline-auth-diagnostics and bounded explicit trusted-device delivery with complete headers"
     },
     {
       "path": "vendor/mirsa_ashell/anisette.py",

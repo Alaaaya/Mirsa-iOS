@@ -251,7 +251,11 @@ class AppleAccount:
         """2FA headers from the SPD of a completed SRP exchange."""
         if not self.spd:
             raise BoundaryError("No completed SRP exchange for 2FA")
-        headers = dict(data.get_headers())
+        # raw_get does not merge base headers, unlike plist_request.
+        # Preserve coherent client metadata as well as fresh anisette identity.
+        headers = dict(self.grandslam.base_headers())
+        headers.update(data.get_headers())
+        headers["Accept-Language"] = "en-us"
         adsid = self.spd.get("adsid")
         token = self.spd.get("GsIdmsToken")
         if not adsid or not token:
@@ -343,7 +347,7 @@ class AppleAccount:
         if au == "trustedDeviceSecondaryAuth":
             if hsc == 409:
                 return LoginState("needs_device_2fa_verification",
-                                  "A code was already sent to a trusted device.")
+                                  "Apple reports an active code challenge; delivery is not confirmed.")
             return LoginState("needs_device_2fa")
         if au == "secondaryAuth":
             return LoginState("needs_sms_2fa")

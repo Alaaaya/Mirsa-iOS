@@ -36,11 +36,21 @@ def login_once(account, password):
     state = account.login_inner(password)
     if state.kind == "logged_in":
         return
+    not_requested = state.kind == "needs_device_2fa_verification"
     if state.kind == "needs_device_2fa":
         state = account.send_trusted_device_2fa()
     if state.kind != "needs_device_2fa_verification":
         raise BoundaryError("Unsupported required verification; stopped without retries")
-    code = password_prompt("رمز التحقق من Apple (مخفي) ")
+    print("إذا ما ظهر إشعار، فيك تدخل رمز من جهاز Apple موثوق إذا خيار إظهار الرمز متاح عندك. لا تعيد تسجيل الدخول.", flush=True)
+    # 409 may mean Apple already pushed a code, not that it was delivered.
+    # Offer exactly one explicit delivery request in that state, never a loop.
+    code = password_prompt("أدخل رمز Apple الموجود عندك (مخفي)، أو Enter لطلب إشعار واحد " if
+                           not_requested else "رمز التحقق من Apple (مخفي) ")
+    if not code and not_requested:
+        state = account.send_trusted_device_2fa()
+        if state.kind != "needs_device_2fa_verification":
+            raise BoundaryError("Unsupported verification response; stopped")
+        code = password_prompt("طلبنا الإشعار مرة واحدة. أدخل رمز Apple من جهاز موثوق (مخفي) ")
     if not re.fullmatch(r"[0-9]{6}", code):
         raise BoundaryError("Invalid verification code; stopped")
     state = account.verify_trusted_device_2fa(code)
