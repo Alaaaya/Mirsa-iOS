@@ -1,0 +1,68 @@
+Read-only cellular endpoint diagnostic, cellular-endpoint2
+
+Real device evidence supplied by Alaa
+The previous diagnostic matched the saved altIRK after one 299-byte mDNS
+response, then pairing-tcp-connect failed with ConnectionRefused os 111.
+This proves discovery succeeded and the selected TCP route was refused.
+It did not print its dynamic port, so the exact historical port is unknown.
+The source always used 10.7.0.1 plus the matching advertised SRV port.
+Ignoring the SRV address is not yet proven to be the physical-device bug.
+
+New isolated Zeus saved-record check observation
+An unmodified copy of the existing Zeus binary ran in a fresh network
+namespace, with a wholly synthetic saved pairing record and synthetic
+LocalDevVPN/Bonjour endpoints. No physical-device record, account, login,
+provisioning or remote device was used. Its check command read the saved
+record, queried Bonjour, selected the synthetic advertised port 54321,
+and sent a 188-byte pairing handshake to 10.7.0.1 port 54321. The SRV target
+had an AAAA record of ::1, but this path still used the VPN IPv4 endpoint.
+After the synthetic server deliberately closed without completing the
+handshake, Zeus tried 49152 and scanned the pinned VPN dynamic port range.
+This is stronger saved-record-path evidence than old pre-pairing traces,
+but it is NOT a successful authenticated cellular run on a real iPhone.
+It does NOT support claiming Zeus succeeds by using IPv6 loopback.
+The new Mirsa diagnostic deliberately DOES NOT copy the blind port scan.
+
+Code corrections and diagnostics
+Print only local routing endpoint IP/port, stage, counters and error class.
+Never print service target names, identifiers, authTag, PIN, keys or payloads.
+SRV/TXT cache is scoped to exact service owner and packet source, bounded,
+TTL-expiring, and processes goodbye TTL zero. Replace complete TXT fields,
+never mix stale identifier/tag. Changed SRV target/port invalidates old TXT,
+regardless of same-packet TXT/SRV ordering. Reject own advertiser identity.
+Record target-owned A/AAAA on the same source, never DNS-resolve untrusted
+names or connect arbitrary LAN/public/metadata IPs. Only pinned 10.7.0.1,
+127.0.0.1 and ::1 are candidates. Preserve VPN first. Bounded sequential TCP
+fallback covers distinct matching candidates, but no blind port scanning.
+The tunnel uses the selected pinned pairing IP, with its own IP/port log.
+Allow 200ms for coherent current advertisements rather than terminating
+on the first old partial match. Each TCP candidate has a 3-second deadline.
+
+Critical existing trust limitation preserved
+The existing schema-one record and vendor pair verifier have no saved peer
+Ed25519 public key or peer signature verification. An mDNS altIRK authTag
+and successful loopback TCP connect are not enough to trust a new peer.
+Therefore loopback fallbacks ONLY connect and close with zero pairing bytes,
+and stop explicitly at peer-trust blocked. Authenticated handshake/tunnel
+remain restricted to the old pinned VPN route. No trust bypass was added.
+A safe general authenticated loopback migration needs independently trusted
+peer-key material and verified peer signatures, not an automatic workaround.
+This diagnostic does not silently upgrade or rewrite the pairing record.
+
+Verification
+46 native offline tests pass. 46 i386-musl tests pass under qemu-i386.
+Static i386 release compiles. Tests cover source isolation, partial/missing
+TXT, invalid authTag, changed SRV, arbitrary/metadata IP rejection, exact
+target ownership, expiration/goodbye, own advertiser exclusion, IPv6 route,
+refused candidate fallback and zero payload before legacy trust rejection.
+Full static runtime runs in a fresh namespace with no external interface.
+The synthetic IPv6-only Bonjour responder selected pinned VPN first, then
+target-owned ::1; the loopback accepted zero bytes before explicit trust
+block. Pairing bytes unchanged, no account state, no private fixture values
+in logs, mixed diagnostic/install/debug modes rejected.
+Every unchanged compiled input must match the exact upstream Git blob.
+Only source auth_read/read_log, this report and standalone diagnostic binary
+are published. No signcheck launcher/package/marker edits, Apple/account/
+provisioning calls, install/device writes, main merge or public release.
+
+No claim of fixed real cellular operation. Device test still required.

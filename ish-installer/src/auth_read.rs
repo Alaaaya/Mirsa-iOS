@@ -1,5 +1,6 @@
 // A bounded, read-only device-info probe. The only remote destination is the
-// same iPhone's LocalDevVPN address. Never pair, install, start sessions or save.
+// same iPhone's pinned VPN address. Target-owned loopbacks are TCP-only probes.
+// Never widen legacy peer trust, pair, install, start sessions or save.
 use crate::{Result, read_log};
 use idevice::remote_pairing::{PeerDevice, RemotePairingClient, RpPairingFile, RpPairingSocket};
 use simple_dns::{Packet, rdata::RData};
@@ -7,7 +8,7 @@ use std::{
     collections::BTreeMap,
     fs::OpenOptions,
     io::Read,
-    net::UdpSocket,
+    net::{IpAddr, SocketAddr, UdpSocket},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
     time::{Duration, Instant},
@@ -83,55 +84,191 @@ fn load(dir: &Path) -> Result<Saved> {
     })
 }
 
+// mDNS is untrusted routing metadata, not peer authentication. Never resolve
+// arbitrary SRV targets or send pairing material outside the pinned VPN route.
 #[derive(Default)]
 struct Service {
-    port: Option<u16>,
-    identifier: Option<String>,
-    auth_tag: Option<String>,
+    srv: Option<(u16, String, Instant)>,
+    txt: Option<(String, String, Instant)>,
 }
-
-fn collect(packet: &[u8], services: &mut BTreeMap<String, Service>) {
+#[derive(Default)]
+struct Discovery {
+    services: BTreeMap<(IpAddr, String), Service>,
+    addresses: BTreeMap<(IpAddr, String), Vec<(IpAddr, Instant)>>,
+}
+fn dns_name(name: &simple_dns::Name<'_>) -> String {
+    name.to_string().trim_end_matches('.').to_ascii_lowercase()
+}
+fn allowed_ip(ip: IpAddr) -> bool {
+    ip == DEVICE.parse::<IpAddr>().unwrap()
+        || ip == "127.0.0.1".parse::<IpAddr>().unwrap()
+        || ip == "::1".parse::<IpAddr>().unwrap()
+}
+fn collect(packet: &[u8], source: IpAddr, cache: &mut Discovery, now: Instant) {
+    if !allowed_ip(source) {
+        return;
+    }
     let Ok(packet) = Packet::parse(packet) else {
         return;
     };
-    for rr in packet.answers.iter().chain(&packet.additional_records) {
-        let name = rr
-            .name
-            .to_string()
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
-        if !name.ends_with("._remotepairing._tcp.local") || rr.ttl == 0 {
-            continue;
-        }
-        // Untrusted mDNS cannot grow this map without bound.
-        if !services.contains_key(&name) && services.len() >= 32 {
-            continue;
-        }
-        let service = services.entry(name).or_default();
-        match &rr.rdata {
-            RData::SRV(srv) if srv.port != 0 => service.port = Some(srv.port),
-            RData::TXT(txt) => {
-                let attrs = txt.attributes();
-                if let Some(Some(value)) = attrs.get("identifier") {
-                    service.identifier = Some(value.clone());
-                }
-                if let Some(Some(value)) = attrs.get("authtag") {
-                    service.auth_tag = Some(value.clone());
-                }
+    if !packet.has_flags(simple_dns::PacketFlag::RESPONSE) {
+        return;
+    }
+    for rr in packet
+        .answers
+        .iter()
+        .chain(&packet.additional_records)
+        .filter(|rr| matches!(rr.rdata, RData::SRV(_)))
+        .chain(
+            packet
+                .answers
+                .iter()
+                .chain(&packet.additional_records)
+                .filter(|rr| matches!(rr.rdata, RData::TXT(_))),
+        )
+    {
+        let name = dns_name(&rr.name);
+        let key = (source, name.clone());
+        let expiry = now + Duration::from_secs(u64::from(rr.ttl.min(15)));
+        if name.ends_with("._remotepairing._tcp.local") {
+            if !cache.services.contains_key(&key) && cache.services.len() >= 32 {
+                continue;
             }
-            _ => {}
+            let service = cache.services.entry(key).or_default();
+            match &rr.rdata {
+                RData::SRV(srv) => {
+                    let target = dns_name(&srv.target);
+                    let next = (srv.port, target, expiry);
+                    // A new target/port cannot inherit an earlier TXT identity.
+                    if service
+                        .srv
+                        .as_ref()
+                        .is_some_and(|old| old.0 != next.0 || old.1 != next.1)
+                    {
+                        service.txt = None;
+                    }
+                    service.srv = (rr.ttl != 0 && srv.port != 0 && next.1.ends_with(".local"))
+                        .then_some(next);
+                    if service.srv.is_none() {
+                        service.txt = None;
+                    }
+                }
+                RData::TXT(txt) => {
+                    let attrs = txt.attributes();
+                    // Replace the entire TXT, never combine old identifier/new tag.
+                    service.txt = if rr.ttl == 0 {
+                        None
+                    } else {
+                        attrs
+                            .get("identifier")
+                            .and_then(|x| x.as_ref())
+                            .zip(attrs.get("authtag").and_then(|x| x.as_ref()))
+                            .map(|(id, tag)| (id.clone(), tag.clone(), expiry))
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+    // Address ownership is the exact SRV target and same datagram source.
+    // Only exact loopbacks and the pinned VPN IP can ever become candidates.
+    for rr in packet.answers.iter().chain(&packet.additional_records) {
+        let name = dns_name(&rr.name);
+        if !name.ends_with(".local") {
+            continue;
+        }
+        let ip = match &rr.rdata {
+            RData::A(a) => IpAddr::V4(a.address.into()),
+            RData::AAAA(a) => IpAddr::V6(a.address.into()),
+            _ => continue,
+        };
+        let key = (source, name);
+        if !cache.addresses.contains_key(&key) && cache.addresses.len() >= 64 {
+            continue;
+        }
+        let entries = cache.addresses.entry(key).or_default();
+        entries.retain(|(old, until)| *old != ip && *until > now);
+        if rr.ttl != 0 && allowed_ip(ip) && entries.len() < 3 {
+            entries.push((ip, now + Duration::from_secs(u64::from(rr.ttl.min(15)))));
         }
     }
 }
-
-fn matching_port(services: &BTreeMap<String, Service>, irk: &[u8]) -> Option<u16> {
-    services.values().find_map(|s| {
-        if PeerDevice::validate_auth_tag(irk, s.identifier.as_deref()?, s.auth_tag.as_deref()?) {
-            s.port
-        } else {
-            None
+fn matching_endpoints(
+    cache: &Discovery,
+    irk: &[u8],
+    own_id: &str,
+    now: Instant,
+) -> Vec<SocketAddr> {
+    let mut endpoints = Vec::new();
+    for ((source, _), s) in &cache.services {
+        let (Some((port, target, srv_until)), Some((id, tag, txt_until))) = (&s.srv, &s.txt) else {
+            continue;
+        };
+        if *srv_until <= now
+            || *txt_until <= now
+            || id.eq_ignore_ascii_case(own_id)
+            || !PeerDevice::validate_auth_tag(irk, id, tag)
+        {
+            continue;
         }
-    })
+        // Preserve the historically pinned route first. Local loopback TCP-only
+        // fallbacks require a target-owned address, not merely a local sender.
+        let vpn = SocketAddr::new(DEVICE.parse().unwrap(), *port);
+        if !endpoints.contains(&vpn) {
+            endpoints.push(vpn);
+        }
+        if let Some(addresses) = cache.addresses.get(&(*source, target.clone())) {
+            for (ip, until) in addresses {
+                if *until > now && source.is_loopback() && ip.is_loopback() {
+                    let addr = SocketAddr::new(*ip, *port);
+                    if !endpoints.contains(&addr) {
+                        endpoints.push(addr);
+                    }
+                }
+            }
+        }
+    }
+    endpoints.sort_by_key(|a| (a.ip().to_string() != DEVICE, *a));
+    endpoints.truncate(8);
+    endpoints
+}
+
+async fn connect_candidates(
+    endpoints: &[SocketAddr],
+) -> Result<(tokio::net::TcpStream, SocketAddr)> {
+    let mut last = None;
+    for endpoint in endpoints {
+        read_log::record(&format!(
+            "stage=pairing-endpoint attempt endpoint={endpoint}"
+        ));
+        let result = read_log::stage("pairing-tcp-connect", async {
+            Ok(timeout(
+                Duration::from_secs(3),
+                tokio::net::TcpStream::connect(endpoint),
+            )
+            .await??)
+        })
+        .await;
+        match result {
+            Ok(stream) => {
+                read_log::record(&format!(
+                    "stage=pairing-endpoint connected endpoint={endpoint}"
+                ));
+                return Ok((stream, *endpoint));
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| "no authenticated discovery endpoint".into()))
+}
+fn require_pinned_peer(endpoint: SocketAddr) -> Result<()> {
+    if endpoint.ip().to_string() == DEVICE {
+        return Ok(());
+    }
+    read_log::record(
+        "stage=peer-trust blocked legacy-record-no-peer-public-key no-pairing-bytes-sent",
+    );
+    Err("منفذ loopback فتح، بس ملف الاقتران القديم ما فيه مفتاح للتحقق من هوية الطرف. وقفت قبل إرسال أي بيانات اقتران، بدون تجاوز الأمان.".into())
 }
 
 fn browse_socket() -> Result<UdpSocket> {
@@ -177,7 +314,7 @@ fn browse_queries() -> [Vec<u8>; 2] {
     [qm, qu]
 }
 
-fn discover(irk: Vec<u8>) -> Result<u16> {
+fn discover(irk: Vec<u8>, own_id: String) -> Result<Vec<SocketAddr>> {
     let socket = browse_socket()?;
     // Preserve the captured Zeus QM wire query as well as the existing QU
     // variant. Neither path depends on multicast socket options in iSH.
@@ -193,7 +330,8 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
     });
     let started = Instant::now();
     let mut next_send = Instant::now();
-    let mut services = BTreeMap::new();
+    let mut services = Discovery::default();
+    let mut matched_at = None;
     let mut buf = [0u8; 65536];
     let mut responses = 0u32;
     read_log::record("stage=mdns-recv polling nonblocking");
@@ -220,10 +358,13 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
                     if responses <= 8 {
                         read_log::record(&format!("stage=mdns-recv packet bytes={n}"));
                     }
-                    collect(&buf[..n], &mut services);
-                    if let Some(port) = matching_port(&services, &irk) {
-                        read_log::record("stage=mdns-match ok (saved-altIRK)");
-                        return Ok(port);
+                    collect(&buf[..n], from.ip(), &mut services, Instant::now());
+                    if !matching_endpoints(&services, &irk, &own_id, Instant::now()).is_empty() {
+                        if matched_at.is_none() {
+                            read_log::record("stage=mdns-match ok (saved-altIRK)");
+                            read_log::record(&format!("stage=mdns-source endpoint={from}"));
+                            matched_at = Some(Instant::now());
+                        }
                     }
                 }
                 Ok(_) => {}
@@ -245,11 +386,21 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
                 }
             }
         }
+        if matched_at.is_some_and(|at: Instant| at.elapsed() >= Duration::from_millis(200)) {
+            let endpoints = matching_endpoints(&services, &irk, &own_id, Instant::now());
+            if !endpoints.is_empty() {
+                for endpoint in &endpoints {
+                    read_log::record(&format!("stage=mdns-endpoint candidate={endpoint}"));
+                }
+                return Ok(endpoints);
+            }
+            matched_at = None;
+        }
     }
     read_log::record(&format!(
         "stage=mdns-discovery timeout responses={responses} candidates={} authenticated={}",
-        services.len(),
-        matching_port(&services, &irk).is_some()
+        services.services.len(),
+        !matching_endpoints(&services, &irk, &own_id, Instant::now()).is_empty()
     ));
     Err("ما وصل إعلان موثوق للجهاز. ملف الاقتران بقي مثل ما هو.".into())
 }
@@ -269,22 +420,19 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
     std::println!("مرسى، اختبار اتصال فقط\nملف الاقتران موجود. عم أبحث عن نفس الآيفون…");
     crate::diagnostics::start();
     let irk = saved.peer_irk.clone();
-    let port = read_log::stage("mdns-discovery", async {
+    let own_id = saved.pairing.identifier().to_string();
+    let endpoints = read_log::stage("mdns-discovery", async {
         Ok(
-            tokio::task::spawn_blocking(move || discover(irk).map_err(|e| e.to_string()))
+            tokio::task::spawn_blocking(move || discover(irk, own_id).map_err(|e| e.to_string()))
                 .await?
                 .map_err(std::io::Error::other)?,
         )
     })
     .await?;
-    let stream = read_log::stage("pairing-tcp-connect", async {
-        Ok(timeout(
-            Duration::from_secs(8),
-            tokio::net::TcpStream::connect((DEVICE, port)),
-        )
-        .await??)
-    })
-    .await?;
+    let (stream, endpoint) = connect_candidates(&endpoints).await?;
+    // Legacy records lack peer signature verification. A loopback listener
+    // responding to TCP is NOT proof that it is the saved iPhone.
+    require_pinned_peer(endpoint)?;
     let mut pairing =
         RemotePairingClient::new(RpPairingSocket::new(stream), saved.pairing.identifier());
     // The initial handshake requests verification only. Never call connect(),
@@ -306,10 +454,14 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
         Ok(timeout(Duration::from_secs(10), pairing.create_tcp_listener()).await??)
     })
     .await?;
+    read_log::record(&format!(
+        "stage=tunnel-endpoint selected={}",
+        SocketAddr::new(endpoint.ip(), tunnel_port)
+    ));
     let tunnel_socket = read_log::stage("tunnel-tcp-connect", async {
         Ok(timeout(
             Duration::from_secs(8),
-            tokio::net::TcpStream::connect((DEVICE, tunnel_port)),
+            tokio::net::TcpStream::connect(SocketAddr::new(endpoint.ip(), tunnel_port)),
         )
         .await??)
     })
@@ -418,43 +570,207 @@ mod tests {
         CLASS, Name, ResourceRecord,
         rdata::{SRV, TXT},
     };
-    #[test]
-    fn accepts_split_txt_and_srv_only_with_right_auth_tag() {
-        use idevice::remote_pairing::compute_auth_tag;
-        let irk = [42u8; 16];
-        let id = "test-device";
-        let name = Name::new("test._remotepairing._tcp.local.").unwrap();
-        let srv = ResourceRecord::new(
-            name.clone(),
+    const INSTANCE: &str = "fixture._remotepairing._tcp.local.";
+    fn ip(x: &str) -> IpAddr {
+        x.parse().unwrap()
+    }
+    fn srv(port: u16, target: &str, ttl: u32) -> ResourceRecord<'static> {
+        ResourceRecord::new(
+            Name::new(INSTANCE).unwrap(),
             CLASS::IN,
-            60,
+            ttl,
             RData::SRV(SRV {
                 priority: 0,
                 weight: 0,
-                port: 55555,
-                target: Name::new("iPhone.local.").unwrap(),
+                port,
+                target: Name::new(target).unwrap().into_owned(),
             }),
-        );
-        let mut txt = TXT::new();
-        // Independent expected Base64 for the generated tag via system library.
+        )
+    }
+    fn txt(id: &str, valid: bool, ttl: u32) -> ResourceRecord<'static> {
         use base64::Engine;
-        let tag = base64::engine::general_purpose::STANDARD.encode(compute_auth_tag(&irk, id));
-        txt.add_attribute("identifier", Some(id.as_bytes()))
-            .unwrap();
-        txt.add_attribute("authTag", Some(tag.as_bytes())).unwrap();
-        let txt = ResourceRecord::new(name, CLASS::IN, 60, RData::TXT(txt));
-        let mut map = BTreeMap::new();
+        let mut t = TXT::new();
+        let irk = if valid { [42; 16] } else { [43; 16] };
+        let tag = base64::engine::general_purpose::STANDARD
+            .encode(idevice::remote_pairing::compute_auth_tag(&irk, id));
+        t.add_attribute("identifier", Some(id.as_bytes())).unwrap();
+        t.add_attribute("authTag", Some(tag.as_bytes())).unwrap();
+        ResourceRecord::new(
+            Name::new(INSTANCE).unwrap(),
+            CLASS::IN,
+            ttl,
+            RData::TXT(t.into_owned()),
+        )
+    }
+    fn addr(host: &str, value: &str, ttl: u32) -> ResourceRecord<'static> {
+        let data = match ip(value) {
+            IpAddr::V4(a) => RData::A(simple_dns::rdata::A { address: a.into() }),
+            IpAddr::V6(a) => RData::AAAA(simple_dns::rdata::AAAA { address: a.into() }),
+        };
+        ResourceRecord::new(Name::new(host).unwrap().into_owned(), CLASS::IN, ttl, data)
+    }
+    fn add(c: &mut Discovery, source: &str, records: Vec<ResourceRecord<'static>>, now: Instant) {
         let mut p = Packet::new_reply(0);
-        p.answers.push(srv);
-        collect(&p.build_bytes_vec().unwrap(), &mut map);
-        assert_eq!(matching_port(&map, &irk), None);
-        let mut p = Packet::new_reply(0);
-        p.additional_records.push(txt);
-        collect(&p.build_bytes_vec().unwrap(), &mut map);
-        assert_eq!(matching_port(&map, &irk), Some(55555));
-        assert_eq!(matching_port(&map, &[43; 16]), None);
-        collect(&[0; 4], &mut map);
-        assert_eq!(matching_port(&map, &irk), Some(55555));
+        p.answers = records;
+        collect(&p.build_bytes_vec().unwrap(), ip(source), c, now);
+    }
+    fn endpoints(c: &Discovery, now: Instant) -> Vec<SocketAddr> {
+        matching_endpoints(c, &[42; 16], "own-advertiser", now)
+    }
+    #[test]
+    fn split_records_require_same_source_exact_auth_and_never_leak_identifiers() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 60)],
+            now,
+        );
+        add(&mut c, "::1", vec![txt("saved-peer", true, 60)], now);
+        assert!(endpoints(&c, now).is_empty());
+        add(&mut c, "127.0.0.1", vec![txt("saved-peer", false, 60)], now);
+        assert!(endpoints(&c, now).is_empty());
+        add(&mut c, "127.0.0.1", vec![txt("saved-peer", true, 60)], now);
+        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54321".parse().unwrap()]);
+    }
+    #[test]
+    fn srv_target_owned_addresses_only_and_vpn_first() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "::1",
+            vec![
+                srv(54321, "phone.local.", 60),
+                txt("saved-peer", true, 60),
+                addr("other.local.", "127.0.0.1", 60),
+                addr("phone.local.", "::1", 60),
+                addr("phone.local.", "192.168.1.1", 60),
+                addr("phone.local.", "169.254.169.254", 60),
+            ],
+            now,
+        );
+        assert_eq!(
+            endpoints(&c, now),
+            vec![
+                "10.7.0.1:54321".parse().unwrap(),
+                "[::1]:54321".parse().unwrap()
+            ]
+        );
+    }
+    #[test]
+    fn changed_srv_cannot_reuse_old_txt_and_same_packet_order_is_irrelevant() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 60), txt("saved-peer", true, 60)],
+            now,
+        );
+        add(&mut c, "127.0.0.1", vec![srv(54322, "new.local.", 60)], now);
+        assert!(endpoints(&c, now).is_empty());
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![txt("saved-peer", true, 60), srv(54323, "newer.local.", 60)],
+            now,
+        );
+        assert_eq!(endpoints(&c, now), vec!["10.7.0.1:54323".parse().unwrap()]);
+    }
+    #[test]
+    fn expired_records_and_goodbyes_never_select_stale_ports() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 1), txt("saved-peer", true, 60)],
+            now,
+        );
+        assert!(endpoints(&c, now + Duration::from_secs(2)).is_empty());
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 60), txt("saved-peer", true, 60)],
+            now,
+        );
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 0)],
+            now,
+        );
+        assert!(endpoints(&c, now).is_empty());
+    }
+    #[test]
+    fn partial_txt_replaces_both_identity_fields_instead_of_merging() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![srv(54321, "phone.local.", 60), txt("saved-peer", true, 60)],
+            now,
+        );
+        let mut t = TXT::new();
+        t.add_attribute("authTag", Some(b"x")).unwrap();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![ResourceRecord::new(
+                Name::new(INSTANCE).unwrap(),
+                CLASS::IN,
+                60,
+                RData::TXT(t),
+            )],
+            now,
+        );
+        assert!(endpoints(&c, now).is_empty());
+    }
+    #[test]
+    fn own_advertiser_and_untrusted_sources_are_not_connection_candidates() {
+        let now = Instant::now();
+        let mut c = Discovery::default();
+        add(
+            &mut c,
+            "127.0.0.1",
+            vec![
+                srv(54321, "phone.local.", 60),
+                txt("own-advertiser", true, 60),
+            ],
+            now,
+        );
+        add(
+            &mut c,
+            "192.168.1.1",
+            vec![srv(54321, "phone.local.", 60), txt("saved-peer", true, 60)],
+            now,
+        );
+        assert!(endpoints(&c, now).is_empty());
+    }
+    #[test]
+    fn legacy_peer_trust_is_never_widened_to_loopback_or_arbitrary_ips() {
+        assert!(require_pinned_peer("10.7.0.1:54321".parse().unwrap()).is_ok());
+        for endpoint in ["127.0.0.1:54321", "[::1]:54321", "192.168.1.1:54321"] {
+            assert!(require_pinned_peer(endpoint.parse().unwrap()).is_err());
+        }
+    }
+    #[tokio::test]
+    async fn refused_endpoint_falls_back_without_sending_any_pairing_payload() {
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refused = closed.local_addr().unwrap();
+        drop(closed);
+        let live = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = live.local_addr().unwrap();
+        let (stream, chosen) = connect_candidates(&[refused, addr]).await.unwrap();
+        assert_eq!(chosen, addr);
+        assert!(require_pinned_peer(chosen).is_err());
+        drop(stream);
+        let (mut peer, _) = live.accept().await.unwrap();
+        use tokio::io::AsyncReadExt;
+        assert_eq!(peer.read(&mut [0u8; 8]).await.unwrap(), 0);
     }
 
     #[test]

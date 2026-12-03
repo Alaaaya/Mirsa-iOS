@@ -31,11 +31,11 @@ pub fn init(dir: &Path) -> io::Result<()> {
     file.set_len(0)?;
     LOG.set(Mutex::new(file))
         .map_err(|_| io::Error::other("diagnostics already initialized"))?;
-    record("read-device version=0.3.1 variant=cellular-diag1 local-only no-record-write");
+    record("read-device version=0.3.1 variant=cellular-endpoint2 local-only no-record-write");
     Ok(())
 }
 pub fn record(message: &str) {
-    // Only fixed stages, counters and error classes are passed to this logger.
+    // Only fixed stages, local endpoint addresses, counters and error classes are passed to this logger.
     // Do not enable global debug: upstream messages may contain private data.
     if std::env::args().any(|a| a == "--diagnose-device") {
         std::println!("{message}");
