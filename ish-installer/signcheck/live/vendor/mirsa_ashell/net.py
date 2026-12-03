@@ -133,6 +133,10 @@ def error_summary(exc):
     # Python 3.9 HTTPError forwards missing attrs into its closed tempfile.
     # Read our own exception metadata without invoking that forwarding hook.
     chain = exception_chain(exc)
+    from .install_diagnostics import summary as install_summary
+    native = next((install_summary(e) for e in reversed(chain) if install_summary(e) is not None), None)
+    if native is not None:
+        return native
     stage = next((vars(e).get("_mirsa_stage") for e in reversed(chain)
                   if vars(e).get("_mirsa_stage", None) in STAGES), "startup")
     detail = next((e for e in reversed(chain) if "_mirsa_endpoint" in vars(e)), None)

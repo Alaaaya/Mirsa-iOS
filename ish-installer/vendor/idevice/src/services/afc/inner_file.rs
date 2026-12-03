@@ -315,13 +315,14 @@ impl<'a> InnerFileDescriptor<'a> {
     }
 
     async fn close_inner(mut self: Pin<&mut Self>) -> Result<(), IdeviceError> {
+        // An attempted close must not trigger a second panic/log on error or cancellation.
+        unsafe { self.as_mut().get_unchecked_mut().dropped = true; }
         let header_payload = self.fd.to_le_bytes().to_vec();
 
         self.as_mut()
             .send_packet(AfcOpcode::FileClose, header_payload, Vec::new())
             .await?;
 
-        unsafe { Pin::into_inner_unchecked(self).dropped = true }
         Ok(())
     }
 }
@@ -480,8 +481,9 @@ crate::impl_trait_to_structs!(Drop for InnerFileDescriptor<'_>, OwnedInnerFileDe
     fn drop(&mut self) {
         self.pending_fut = None;
         if !self.dropped {
-            debug_assert!(false, "AFC file descriptor for {:?} dropped without calling .close().await", self.path);
-            println!("error: AFC file descriptor dropped without calling .close().await ({})", self.path);
+            // Connection teardown releases the descriptor. Never leak its path or mask
+            // the original transport error with a panic during unwinding.
+            tracing::warn!("AFC descriptor closed by connection teardown");
         }
     }
 });

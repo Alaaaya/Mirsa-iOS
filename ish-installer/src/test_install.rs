@@ -14,42 +14,66 @@ pub fn write_info(udid: &str, output: &str) -> Result<()> {
 pub async fn install(_: &RsdHandshake, _: &mut impl RsdProvider, _: &str, _: &str) -> Result<()> { Err("read-only build cannot install".into()) }
 #[cfg(not(feature="readonly"))]
 pub async fn install(rsd: &RsdHandshake, provider: &mut impl RsdProvider, ipa: &str, bundle: &str) -> Result<()> {
+    install_core(rsd,provider,ipa,bundle,None,None).await
+}
+#[cfg(feature="readonly")]
+pub async fn install_core(_: &RsdHandshake, _: &mut impl RsdProvider, _: &str, _: &str, _:Option<&plist::Dictionary>,_:Option<&str>) -> Result<()> {Err("read-only build cannot install".into())}
+#[cfg(not(feature="readonly"))]
+pub async fn install_core(rsd: &RsdHandshake, provider: &mut impl RsdProvider, ipa: &str, bundle: &str, expected:Option<&plist::Dictionary>,verification_snapshot:Option<&str>) -> Result<()> {
     use idevice::{RsdService, afc::{AfcClient, opcode::AfcFopenMode}, installation_proxy::InstallationProxyClient};
-    if !allowed(bundle) { return Err("not the standalone test bundle".into()); }
-    let m = std::fs::symlink_metadata(ipa)?;
-    if !m.is_file() || m.len()>4*1024*1024 || m.len()<1024 { return Err("invalid test IPA".into()); }
+    use crate::install_protocol::{step,failure};
+    if expected.is_none() && !allowed(bundle) { return Err(failure("install-validate","LocalValidationError").into()); }
+    let m = std::fs::symlink_metadata(ipa).map_err(|_|failure("install-validate","LocalValidationError"))?;
+    if !m.is_file() || m.len()>if expected.is_some(){64*1024*1024}else{4*1024*1024} || m.len()<1024 { return Err(failure("install-validate","LocalValidationError").into()); }
     let checked = std::process::Command::new("python3").args(["-c", r#"import sys,zipfile,plistlib
 with zipfile.ZipFile(sys.argv[1]) as z:
  infos=[i for i in z.infolist() if i.filename.startswith('Payload/') and i.filename.count('/')==2 and i.filename.endswith('.app/Info.plist')]
  assert len(infos)==1 and infos[0].file_size<65536
  assert plistlib.loads(z.read(infos[0]))['CFBundleIdentifier']==sys.argv[2]
- assert not any('.appex/' in i.filename for i in z.infolist())
-"#, ipa, bundle]).status()?;
-    if !checked.success() {return Err("IPA identity mismatch".into());}
+ if sys.argv[3]=='standalone':assert not any('.appex/' in i.filename for i in z.infolist())
+"#, ipa, bundle,if expected.is_some(){"update"}else{"standalone"}]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().map_err(|_|failure("install-validate","LocalValidationError"))?;
+    if !checked.success() {return Err(failure("install-validate","LocalValidationError").into());}
+    if let Some(expected)=expected {
+        crate::mirsa_update::validate(expected)?;
+        let snapshot=verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?;
+        let verifier=std::env::current_exe()?.parent().ok_or("missing helper parent")?.join("verify_update_artifact.py");
+        let mut command=std::process::Command::new("python3");command.arg("-I").arg(verifier).arg(ipa).arg(snapshot);
+        crate::install_protocol::local_validation(command,180).await?;
+    }
+
     let port = |name: &str| -> Result<u16> {
-        let s=rsd.services.get(name).ok_or("missing service")?;
-        if s.port==0 || s.uses_remote_xpc {return Err("unsupported service".into());} Ok(s.port)
+        let s=rsd.services.get(name).ok_or_else(||failure("install-service","MissingService"))?;
+        if s.port==0 || s.uses_remote_xpc {return Err(failure("install-service","UnsupportedService").into());} Ok(s.port)
     };
-    let stream=provider.connect_to_service_port(port("com.apple.mobile.installation_proxy.shim.remote")?).await?;
-    let mut proxy=<InstallationProxyClient as RsdService>::from_stream(stream).await?;
-    let apps=proxy.get_apps(Some("Any"),Some(vec![bundle.into()])).await?;
-    if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err("refuse overwrite or unfiltered response".into());}
-    let stream=provider.connect_to_service_port(port("com.apple.afc.shim.remote")?).await?;
-    let mut afc=<AfcClient as RsdService>::from_stream(stream).await?;
-    let name=format!("MirsaSigncheck-{:016x}.ipa",rand::random::<u64>());
-    if afc.list_dir("/").await?.iter().any(|n|n==&name) {return Err("staging collision".into());}
+    let stream=step("install-proxy-connect",provider.connect_to_service_port(port("com.apple.mobile.installation_proxy.shim.remote")?)).await?;
+    let mut proxy=step("install-proxy-checkin",<InstallationProxyClient as RsdService>::from_stream(stream)).await?;
+    let apps=step("install-preflight",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?;
+    if let Some(expected)=expected {
+        let all=crate::mirsa_update::lookup(rsd,provider).await?;
+        if &all!=expected || crate::mirsa_update::validate(&all)?!=bundle {return Err(failure("install-preflight","IsolationError").into());}
+    } else if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err(failure("install-preflight","IsolationError").into());}
+    let stream=step("afc-connect",provider.connect_to_service_port(port("com.apple.afc.shim.remote")?)).await?;
+    let mut afc=step("afc-checkin",<AfcClient as RsdService>::from_stream(stream)).await?;
+    let root=step("afc-staging",afc.list_dir("/")).await?;
+    if !root.iter().any(|p|p=="PublicStaging") {step("afc-staging",afc.mk_dir("PublicStaging")).await?;}
+    let basename=format!("MirsaSigncheck-{:016x}.ipa",rand::random::<u64>());
+    let name=format!("PublicStaging/{basename}");
+    if step("afc-staging",afc.list_dir("PublicStaging")).await?.iter().any(|n|n==&basename) {return Err(failure("afc-staging","IsolationError").into());}
     let result: Result<()> = async {
-        let bytes=std::fs::read(ipa)?;
-        let mut f=afc.open(name.clone(),AfcFopenMode::WrOnly).await?;
-        for chunk in bytes.chunks(32*1024) {f.write_entire(chunk).await?;}
-        f.close().await?;
-        std::println!("عم ثبّت التطبيق التجريبي فقط…");
-        proxy.install(name.clone(),None).await?;
-        let apps=proxy.get_apps(Some("Any"),Some(vec![bundle.into()])).await?;
-        if !apps.contains_key(bundle) || apps.keys().any(|k|k!=bundle) {return Err("install not confirmed".into());}
-        std::println!("تم تأكيد تثبيت Mirsa Signcheck Test. مرسى ما تغيّر."); Ok(())
+        let bytes=std::fs::read(ipa).map_err(|_|failure("afc-read-local","LocalValidationError"))?;
+        let mut f=step("afc-open",afc.open(name.clone(),AfcFopenMode::WrOnly)).await?;
+        for chunk in bytes.chunks(32*1024) {step("afc-write",f.write_entire(chunk)).await?;}
+        step("afc-close",f.close()).await?;
+        if expected.is_some(){std::println!("Installing verified Mirsa update. Existing app data is preserved; no uninstall.");}else{std::println!("عم ثبّت التطبيق التجريبي فقط…");}
+        let socket=idevice::IdeviceService::get_socket(&mut proxy).ok_or_else(||failure("install-request","TransportError"))?;
+        crate::install_protocol::install(socket.as_mut(),&name).await?;
+        let apps=step("install-confirm",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?;
+        if !apps.contains_key(bundle) || apps.keys().any(|k|k!=bundle) {return Err(failure("install-confirm","IncompleteInstall").into());}
+        if expected.is_some(){std::println!("Mirsa installation completed and identity was found. Device launch is not tested.");}else{std::println!("تم تأكيد تثبيت Mirsa Signcheck Test. مرسى ما تغيّر.");} Ok(())
     }.await;
-    let cleanup=afc.remove(name).await; result?; cleanup?; Ok(())
+    // Remove only this attempt's exact random IPA, never an app or shared directory.
+    let cleanup=step("afc-cleanup",afc.remove(name)).await;
+    result?; cleanup?; Ok(())
 }
 #[cfg(test)] mod tests {
  #[test] fn isolated_bundle(){assert!(super::allowed("com.alaa.mirsa.signcheck.S72V3W2Y49")); for s in ["com.alaa.mirsa.S72V3W2Y49","app.mirsa.katvoice","com.alaa.mirsa.setup","com.alaa.mirsa.signcheck.../"]{assert!(!super::allowed(s));}}

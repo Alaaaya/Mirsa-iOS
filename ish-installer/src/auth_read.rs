@@ -594,6 +594,15 @@ async fn run_mode(dir: &Path, check_services: bool, find_mirsa: bool, wifi_only:
                 }
             }
         }
+        if let Some(index)=std::env::args().position(|a|a=="--mirsa-update-info") {
+            let output=std::env::args().nth(index+1).ok_or("missing private output")?;
+            crate::mirsa_update::preflight(&rsd,&mut adapter,actual,&output).await?;
+        }
+        if let Some(index)=std::env::args().position(|a|a=="--install-mirsa-update") {
+            let ipa=std::env::args().nth(index+1).ok_or("missing private IPA")?;
+            let snapshot=std::env::args().nth(index+2).ok_or("missing private snapshot")?;
+            crate::mirsa_update::install(&rsd,&mut adapter,actual,&ipa,&snapshot).await?;
+        }
         if let Some(index) = std::env::args().position(|a| a == "--test-info") {
             let output = std::env::args()
                 .nth(index + 1)
@@ -615,7 +624,7 @@ async fn run_mode(dir: &Path, check_services: bool, find_mirsa: bool, wifi_only:
         if check_services {
             crate::service_check::run(&rsd, &mut adapter).await?;
         }
-        if !std::env::args().any(|a| a == "--install-test") {
+        if !std::env::args().any(|a| a == "--install-test" || a == "--install-mirsa-update") {
             std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");
         }
         Ok(())

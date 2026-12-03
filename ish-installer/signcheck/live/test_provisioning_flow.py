@@ -50,7 +50,7 @@ def encode(value,shape):
     return b
 
 class ProvisionFlow(unittest.TestCase):
-    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False,content_encoding=None, certificate_case=None, certificate_choices=()):
+    def flow(self,shape='xml',failure=None,real_credentials=False,teams=None,reuse=False,key_error=False,content_encoding=None, certificate_case=None, certificate_choices=(),post_sign_failure=None):
         v=VECTORS[0];requests=[];prompts=[];out=io.StringIO();ui=io.StringIO();accounts=[]
         proofs=[0];certs=[];apps=[];keys=[];devices=[];validated=[];info_calls=[];issued=[0]
         home=None;case=self; quota=[False]; choice_answers=iter(certificate_choices)
@@ -167,7 +167,8 @@ class ProvisionFlow(unittest.TestCase):
             self.assertEqual(udid,'0'*40);self.assertEqual(team,TEAM);self.assertEqual(bundle,BUNDLE)
             key=run.p.load_private_key((home/'.mirsa/signcheck/signing-key.der').read_bytes())
             self.assertEqual(run.p._cert_public_key_bytes(cert),key.public_key().public_bytes(serialization.Encoding.DER,serialization.PublicFormat.SubjectPublicKeyInfo))
-            raise StopAfterProvisioning()
+            if post_sign_failure is None:raise StopAfterProvisioning()
+        real_device_command=run.device_command
         with tempfile.TemporaryDirectory(prefix='offline-provision-main-') as d,contextlib.ExitStack() as stack:
             home=Path(d)
             if reuse:
@@ -176,7 +177,12 @@ class ProvisionFlow(unittest.TestCase):
                 csr=x509.load_pem_x509_csr(run.p.build_csr(key))
                 certs.append({'certificateId':'SYNTHETIC-CERT-ID','serialNumber':'7B','machineId':'SYNTHETIC-MACHINE','machineName':'Mirsa','certContent':certificate(csr)})
             def child(args):
-                info_calls.append(args[1]);case.assertEqual(args[1],'--test-info')
+                info_calls.append(args[1])
+                if args[1]=='--install-test' and post_sign_failure is not None:
+                    import subprocess
+                    with patch.object(run.subprocess,'run',side_effect=subprocess.CalledProcessError(1,args,stderr=post_sign_failure)):
+                        return real_device_command(args)
+                case.assertEqual(args[1],'--test-info')
                 Path(args[2]).write_bytes(plistlib.dumps({'udid':'0'*40}))
             patches=[
                 (run.Path,'home',lambda:home),(run.sys.stdin,'isatty',lambda:True),
@@ -186,6 +192,9 @@ class ProvisionFlow(unittest.TestCase):
                 (net,'tls_context',lambda _:None),(net,'build_opener',lambda *a:Opener()),
                 (grandslam.os,'urandom',lambda n:bytes.fromhex(v['a']) if n==256 else b'x'*n),
                 (run.sign,'validate_profile',validate)]
+            if post_sign_failure is not None:
+                patches.append((run.sign,'sign_ipa',lambda *a,**kw:(home/'synthetic-signed.ipa',{'bundle_id':BUNDLE,'verified':True})))
+                patches.append((run.sign,'verify_signed_ipa',lambda *a,**kw:{'verified':True}))
             if not real_credentials:patches.append((run,'credential_form',lambda:(v['email'],v['password'])))
             if key_error:patches.append((run.p,'generate_private_key',lambda:(_ for _ in ()).throw(PermissionError('PRIVATE-FILE-PATH'))))
             for obj,name,value in patches:stack.enter_context(patch.object(obj,name,value))
@@ -196,11 +205,11 @@ class ProvisionFlow(unittest.TestCase):
             else:self.fail('Synthetic stop expected')
             marker=home/'.mirsa/signcheck/apple-login-attempted';saved=marker.read_bytes()
             self.assertEqual(saved,b'One approved local sign-in attempt consumed. Do not retry without new approval.\n')
-            self.assertFalse((home/'.mirsa/signcheck/session-for-mirsa.plist').exists())
+            self.assertEqual((home/'.mirsa/signcheck/session-for-mirsa.plist').exists(),post_sign_failure is not None)
             count=len(requests)
             with self.assertRaises(BoundaryError):run.main()
             self.assertEqual(len(requests),count);self.assertEqual(marker.read_bytes(),saved)
-        self.assertEqual(info_calls,['--test-info','--test-info'])
+        self.assertEqual(info_calls,['--test-info']+(['--install-test']if post_sign_failure is not None else [])+['--test-info'])
         self.assertEqual(len(accounts),1);self.assertIsNone(accounts[0].spd);self.assertIsNone(accounts[0]._password)
         self.assertEqual(proofs[0],2)
         text=out.getvalue()+net.error_summary(error)
@@ -320,3 +329,12 @@ class DeveloperContracts(unittest.TestCase):
             self.assertIsNone(DeveloperError(code).developer_code)
 
 if __name__=='__main__':unittest.main()
+
+class PostSignatureInstallRegression(unittest.TestCase):
+    def test_full_main_physical_generic_failure_and_safe_native_status(self):
+        from mirsa_ashell.install_diagnostics import InstallError
+        for stderr,stage in [('private device error hidden','install-helper'),('MIRSA_INSTALL_V1 substage=install-status class=DeviceInstallError protocol=ApplicationVerificationFailed','install-status')]:
+            error,requests,_,_=ProvisionFlow().flow(post_sign_failure=stderr)
+            self.assertIsInstance(error,InstallError);self.assertEqual(error.substage,stage)
+            self.assertNotIn('private device',net.error_summary(error))
+            self.assertEqual(len([r for r in requests if 'submitDevelopmentCSR.action' in r.full_url]),1)

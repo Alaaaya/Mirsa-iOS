@@ -22,6 +22,8 @@ mod read_log;
 mod record_store;
 mod service_check;
 mod test_install;
+mod install_protocol;
+mod mirsa_update;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
@@ -94,12 +96,19 @@ async fn main() {
                 || a == "--read-device"
                 || a == "--check-services"
                 || a == "--find-mirsa"
-                || a == "--test-info"
-                || a == "--install-test"
+                || (a == "--test-info" || a == "--mirsa-update-info")
+                || (a == "--install-test" || a == "--install-mirsa-update")
         }) {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
-            let _ = err; // Service errors can contain device-controlled/private payloads.
-            if std::env::args().any(|a| a == "--test-info" || a == "--install-test") {
+            // Only our typed, fixed-vocabulary installation diagnostic crosses stderr.
+            if std::env::args().any(|a| a == "--install-test" || a == "--install-mirsa-update" || a == "--mirsa-update-info") {
+                if let Some(e) = err.downcast_ref::<install_protocol::InstallFailure>() {
+                    std::eprintln!("MIRSA_INSTALL_V1 substage={} class={} protocol={}",e.substage,e.class,e.protocol);
+                } else {
+                    std::eprintln!("MIRSA_INSTALL_V1 substage=install-connection class=ConnectionError protocol=none");
+                }
+            }
+            if std::env::args().any(|a| (a == "--test-info" || a == "--mirsa-update-info") || (a == "--install-test" || a == "--install-mirsa-update")) {
                 std::eprintln!("هالتجربة عبر Wi-Fi فقط. وصّل Wi-Fi وشغّل LocalDevVPN. لازم ملف اقتران آمن schema2؛ القديم بده إعادة اقتران صريحة بدون Apple ID.");
             } else { std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية."); }
             std::eprintln!("تفاصيل الاختبار بملف ~/.mirsa/read-device-debug.log");
@@ -123,10 +132,15 @@ async fn run() -> Result<()> {
         return tokio::time::timeout(Duration::from_secs(160), auth_read::run(&dir, false, false))
             .await?;
     }
-    if args.iter().any(|a| a == "--test-info" || a == "--install-test") {
+    if args.iter().any(|a| (a == "--test-info" || a == "--mirsa-update-info") || (a == "--install-test" || a == "--install-mirsa-update")) {
         if !valid_signcheck_args(&args) { return Err("standalone Wi-Fi mode accepts one operation only".into()); }
         let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
-        return tokio::time::timeout(Duration::from_secs(160), auth_read::run_wifi(&dir)).await?;
+        let budget = if (args[0] == "--install-test" || args[0] == "--install-mirsa-update") {480} else {160};
+        return match tokio::time::timeout(Duration::from_secs(budget), auth_read::run_wifi(&dir)).await {
+            Ok(v) => v,
+            Err(_) if (args[0] == "--install-test" || args[0] == "--install-mirsa-update") => Err(install_protocol::failure("install-total", "TimeoutError").into()),
+            Err(e) => Err(e.into()),
+        };
     }
     if args.iter().any(|a| a == "--version") {
         std::println!("Mirsa pairing probe 0.3.3 ({})", std::env::consts::ARCH);
@@ -137,8 +151,8 @@ async fn run() -> Result<()> {
             || a == "--read-device"
             || a == "--check-services"
             || a == "--find-mirsa"
-            || a == "--test-info"
-            || a == "--install-test"
+            || (a == "--test-info" || a == "--mirsa-update-info")
+            || (a == "--install-test" || a == "--install-mirsa-update")
     }) {
         let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
         return tokio::time::timeout(
@@ -442,6 +456,8 @@ mod tests {
 
 fn valid_signcheck_args(args: &[String]) -> bool {
     match args {
+        [flag,path] if flag == "--mirsa-update-info" => !path.is_empty() && !path.starts_with("--"),
+        [flag,path,snapshot] if flag == "--install-mirsa-update" => !path.is_empty() && !path.starts_with("--") && !snapshot.is_empty() && !snapshot.starts_with("--"),
         [flag, path] if flag == "--test-info" => !path.is_empty() && !path.starts_with("--"),
         [flag, path, bundle] if flag == "--install-test" => !path.is_empty() && !path.starts_with("--") && crate::test_install::allowed(bundle),
         _ => false,

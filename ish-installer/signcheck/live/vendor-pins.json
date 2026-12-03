@@ -109,7 +109,7 @@
     {
       "path": "vendor/mirsa_ashell/archive.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "b37d95f89a7790249fafcc7750768340758d981f281da204e0e73769f34fbe86"
+      "sha256": "b6d56127751c33d4047a77b2524e864509ffc9a38560f579f0857ce33a992b0a"
     },
     {
       "path": "vendor/mirsa_ashell/auth.py",
@@ -132,12 +132,12 @@
     {
       "path": "vendor/mirsa_ashell/coderesources.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "da17511fa148c9174b9edb92dbd2232aa05b334c9e8ce1147b1588fe41f5bc32"
+      "sha256": "2c5fa27db8e77fe4833bf6aa31e333e80c466bc9902ece1b195b7a71c3edab79"
     },
     {
       "path": "vendor/mirsa_ashell/codesign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "e8bca3457488f726db320f9ac8f30c0882d043a8f620155f918e4725423d6908"
+      "sha256": "a7a1bce89f3e3cc03b69372eb63a6866200e9eb0f05c9f214b8dd4867824ad8f"
     },
     {
       "path": "vendor/mirsa_ashell/der.py",
@@ -166,15 +166,25 @@
       "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
     {
+      "path": "vendor/mirsa_ashell/install_diagnostics.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "9db205b7fed381154c292c4d3175a07f6a8cc8f0d80396006ee1919cab85a5e7"
+    },
+    {
+      "path": "vendor/mirsa_ashell/integrity.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "16be29dca3aa9d45878202aaf7807f346cda692de73876eaf4beb5d93701a056"
+    },
+    {
       "path": "vendor/mirsa_ashell/mobileprovision.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "da7a7c239561a0122ea9de64d7361db9326b04de06f9bf68ae873ebd4d115d25"
+      "sha256": "06016c1248983d55441bd9aeeb07b1cb0c69a6c254620ce5fd7a8a3cfe3b1955"
     },
     {
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "f072fa3ec98e6eb8f6906e9f57f7d887c0ccc801403b133b0c273358d0de45ba",
+      "sha256": "b3414e0d84822308f72f45a89b0dafa5490eef6202751ad45149c9773086d218",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
@@ -191,7 +201,12 @@
     {
       "path": "vendor/mirsa_ashell/sign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "37b1f72709a3b1644d490051aa8faff91762521f67b3a3cfb559691f24e89009"
+      "sha256": "0b2ef1eb90e25cca16298337f142e712da6a52f5034a50ab3e784b338510b13f"
+    },
+    {
+      "path": "vendor/mirsa_ashell/update.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "45291bf455440ab71ee5776e8ffafab70f6997c37184b0a089d1ee7b36e4330c"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",
@@ -1086,7 +1101,7 @@
     {
       "path": "mirsa-test-install-i386",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "1ac0df49606a3e5f4c276b6acb0c1f332ca5fee02c589779bf416374e69b4409"
+      "sha256": "00bec388e8f7c513366c2db1e984717f0da221c571d73147a19ad040a8245c88"
     },
     {
       "path": "mirsa_tui.py",

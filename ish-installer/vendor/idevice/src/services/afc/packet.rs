@@ -74,6 +74,10 @@ impl AfcPacket {
     pub async fn read(reader: &mut Idevice) -> Result<Self, IdeviceError> {
         let header = AfcPacketHeader::read(reader).await?;
         debug!("afc header: {header:?}");
+        // Validate before subtraction/allocation in every build, including standalone install.
+        if header.header_payload_len < AfcPacketHeader::LEN || header.entire_len < header.header_payload_len || header.entire_len > 1024 * 1024 + 4096 {
+            return Err(AfcError::TooMuchData.into());
+        }
         #[cfg(feature = "readonly_probe")]
         crate::readonly_probe::afc_lengths(header.entire_len, header.header_payload_len)?;
         let header_payload = reader

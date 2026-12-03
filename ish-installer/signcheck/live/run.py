@@ -1,4 +1,4 @@
-"""Local iSH standalone test install. Never runs Apple authentication in CI."""
+"""Local iSH guarded Mirsa update (legacy standalone path is test-only). Never runs Apple authentication in CI."""
 import sys
 if sys.version_info < (3, 9):
     raise SystemExit("Python 3.9 or newer required. Stopped before any connection or sign-in.")
@@ -9,12 +9,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "vendor"))
 from mirsa_ashell.errors import BoundaryError, AppleStatusError
+from mirsa_ashell.install_diagnostics import InstallError, from_stderr
 from mirsa_ashell import provisioning as p, sign
 from mirsa_ashell.grandslam import AppleAccount, GrandSlam
 from mirsa_ashell.anisette import RemoteV3AnisetteProvider, DirectoryKV, servers
 from mirsa_ashell.devsession import DeveloperSession
 from mirsa_ashell.security import StateStore
 from mirsa_ashell.net import diagnostic_stage, diagnostic_substage, error_summary
+UPDATE_MODE=False
 BASE = "com.alaa.mirsa.signcheck"
 PROTECTED = {"com.alaa.mirsa", "com.alaa.mirsa.S72V3W2Y49", "app.mirsa.katvoice", "com.alaa.mirsa.setup"}
 
@@ -234,9 +236,15 @@ def device_command(args):
     # same. Never relay arbitrary native errors or raw server responses.
     try:
         result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
-    except subprocess.CalledProcessError:
-        raise  # outer fixed diagnostic, not the raw helper error
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=510)
+    except subprocess.CalledProcessError as exc:
+        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
+            raise from_stderr(exc.stderr) from None
+        raise
+    except subprocess.TimeoutExpired:
+        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
+            raise InstallError('install-total','TimeoutError') from None
+        raise
     # Native success text has a fixed grammar. Drop unknown output rather than
     # accidentally displaying a future upstream payload/traceback/credential.
     native = getattr(result, "stdout", "")
@@ -254,6 +262,8 @@ def device_command(args):
 
 # Exact native phrases are input matching only, never displayed as labels.
 _DEVICE_PROGRESS = {
+    "Installing verified Mirsa update. Existing app data is preserved; no uninstall.": "Installing the verified Mirsa update. No uninstall.",
+    "Mirsa installation completed and identity was found. Device launch is not tested.": "Mirsa installation completed. Device launch is not tested.",
     "مرسى، اختبار اتصال فقط": "Mirsa connection check only",
     "ملف الاقتران موجود. عم أبحث عن نفس الآيفون…": "Pairing found. Looking for the same iPhone...",
     "الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…": "Pairing key accepted. Opening a temporary read-only channel...",
@@ -292,9 +302,16 @@ def main():
         tmp = Path(tmp)
         device_info = tmp / "device.plist"
         progress("Connect Wi-Fi and enable LocalDevVPN. Keep iSH open.\nChecking secure pairing before sign-in.")
+        update_plan=None
+        if UPDATE_MODE:
+            from mirsa_ashell import update
+            update.verify_input(ROOT/'mirsa-update-unsigned.ipa')
         with diagnostic_stage("device-connection"):
-            device_command([str(binary), "--test-info", str(device_info)])
+            device_command([str(binary), "--mirsa-update-info" if UPDATE_MODE else "--test-info", str(device_info)])
         device = plistlib.loads(device_info.read_bytes())
+        if UPDATE_MODE:
+            update_plan=update.plan(device)  # Missing/ambiguous team/groups stop BEFORE account submission.
+            progress('Installed identity and data groups are unambiguous. No uninstall will be used.')
         udid = device["udid"]
         if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
             raise BoundaryError("Invalid device identifier")
@@ -344,9 +361,10 @@ def main():
                     if len(teams) != 1:
                         raise BoundaryError("Cannot safely choose one signing team")
                     team = teams[0]
+                    if UPDATE_MODE:update.selected_team(update_plan,team.team_id)
                 with diagnostic_substage("developer-bundle"):
-                    bundle = p.team_suffixed_bundle_id(BASE, team.team_id)
-                    if not allowed_bundle(bundle):
+                    bundle = update_plan['bundle'] if UPDATE_MODE else p.team_suffixed_bundle_id(BASE, team.team_id)
+                    if not UPDATE_MODE and not allowed_bundle(bundle):
                         raise BoundaryError("Unexpected standalone bundle identity")
                 with diagnostic_substage("developer-key"):
                     key_file = private / "signing-key.der"
@@ -357,24 +375,39 @@ def main():
                     else:
                         key = p.generate_private_key()
                         private_write(key_file, p.private_key_to_der(key))
-                progress('Preparing the test app signing profile. Revocation requires your separate confirmation.')
+                progress('Preparing exact Mirsa app and extension signing profiles. Revocation requires separate confirmation.' if UPDATE_MODE else 'Preparing the test app signing profile. Revocation requires your separate confirmation.')
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
                     cert, key = retrieve(session, team, key, Path.home(), choice_prompt)
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 with diagnostic_substage("developer-appids"):
-                    app_ids = p.register_app_ids(session, team, {bundle: "Mirsa Signcheck Test"})
+                    identifiers={b:'Mirsa' for b in update_plan['components']} if UPDATE_MODE else {bundle:'Mirsa Signcheck Test'}
+                    app_ids = p.register_app_ids(session, team, identifiers)
                 with diagnostic_substage("developer-profile"):
-                    profile = p.download_team_provisioning_profile(session, team, app_ids[bundle])
+                    if UPDATE_MODE:
+                        # Each extension gets its own exact profile. Never reuse the main profile.
+                        profiles={b:p.download_team_provisioning_profile(session,team,app_ids[b]).encoded_profile for b in identifiers}
+                    else:
+                        profile=p.download_team_provisioning_profile(session,team,app_ids[bundle])
+                        profiles={bundle:profile.encoded_profile}
             with diagnostic_stage("local-signing"):
-                profiles = {bundle: profile.encoded_profile}
                 identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
-                sign.validate_profile(profile.encoded_profile, cert.cert_der, udid, team.team_id, bundle)
-                signed, report = sign.sign_ipa(ROOT / "testapp-unsigned.ipa", identity, profiles, team.team_id, udid, tmp / "signed")
+                for b,encoded in profiles.items():
+                    sign.validate_profile(encoded,cert.cert_der,udid,team.team_id,b)
+                if UPDATE_MODE:
+                    signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan)
+                else:
+                    signed, report = sign.sign_ipa(ROOT / "testapp-unsigned.ipa", identity, profiles, team.team_id, udid, tmp / "signed")
                 if report.get("bundle_id") != bundle:
                     raise BoundaryError("Signed bundle mismatch")
-                sign.verify_signed_ipa(signed, bundle, identity, profiles)
+                sign.verify_signed_ipa(signed, bundle, identity, profiles, update_plan=update_plan)
+                if UPDATE_MODE:
+                    # Bind native upload to the exact independently verified artifact and installed metadata.
+                    device['artifact_sha256']=hashlib.sha256(Path(signed).read_bytes()).hexdigest()
+                    device['certificate_der']=cert.cert_der
+                    verified_update=tmp/"verified-update.plist"
+                    private_write(verified_update,plistlib.dumps(device))
                 # Private local session and key, never in the test app or uploaded.
                 # Future real Mirsa handoff uses the approved Setup schema.
                 session_file = private / "session-for-mirsa.plist"
@@ -382,16 +415,22 @@ def main():
                     raise BoundaryError("Refuse replacing existing session")
                 private_write(session_file, plistlib.dumps({"email": email, "spd": account.spd,
                     "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
-            progress('Signature verified. Installing the standalone test app...')
+            progress('Signature consistency verified. Rechecking installed identity before upload.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
             with diagnostic_stage("device-install"):
-                device_command([str(binary), "--install-test", str(signed), bundle])
-            progress('Installed. This signature test app closes when opened. It contains no account data.')
+                if UPDATE_MODE:
+                    device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)])
+                else:
+                    device_command([str(binary), "--install-test", str(signed), bundle])
+            progress('Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.')
         finally:
             password = None
             account.drop()
 
 if __name__ == "__main__":
     try:
+        if sys.argv[1:] != ['--mirsa-update']:
+            raise BoundaryError('Download only. A new approved attempt is required; no automatic sign-in or install.')
+        UPDATE_MODE=True
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
