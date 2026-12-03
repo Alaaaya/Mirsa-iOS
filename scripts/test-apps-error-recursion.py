@@ -85,5 +85,9 @@ with tempfile.TemporaryDirectory(prefix="mirsa-error-tests-") as folder:
     main = Path(folder) / "main.swift"
     binary = Path(folder) / "error-tests"
     main.write_text(source)
-    subprocess.run([swiftc, "-swift-version", "5", str(main), "-o", str(binary)], check=True)
+    developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
+    frameworks = developer / "Platforms/MacOSX.platform/Developer/Library/Frameworks"
+    subprocess.run([swiftc, "-swift-version", "5", "-F", str(frameworks),
+                    "-Xlinker", "-rpath", "-Xlinker", str(frameworks),
+                    str(main), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True, timeout=45)
