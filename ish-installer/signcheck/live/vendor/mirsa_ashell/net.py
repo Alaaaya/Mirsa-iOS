@@ -61,7 +61,8 @@ SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
     "srp-server-proof", "spd-decrypt", "spd-input", "spd-key-derive", "spd-aes-cbc",
     "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-numbers", "twofactor-request",
-    "twofactor-verify", "apptokens"})
+    "twofactor-verify", "apptokens", "apptokens-response", "apptokens-decrypt",
+    "apptokens-parse", "apptokens-fields"})
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
 
 
@@ -144,7 +145,10 @@ def error_summary(exc):
                      {"malformed-status", "missing-init-fields", "unsupported-protocol",
                       "invalid-server-proof", "malformed-response", "twofactor-request-size",
                       "twofactor-request-type", "twofactor-request-status", "twofactor-security-limit", "spd-invalid-key",
-                      "spd-invalid-ciphertext", "spd-invalid-payload-type"}), None)
+                      "spd-invalid-ciphertext", "spd-invalid-payload-type",
+                      "apptokens-invalid-payload", "apptokens-invalid-payload-type",
+                      "apptokens-invalid-ciphertext", "apptokens-invalid-key",
+                      "apptokens-rejected-status", "apptokens-missing-token"}), None)
     if protocol is not None:
         result += " local=" + protocol.safe_reason
     if substage:
@@ -154,7 +158,7 @@ def error_summary(exc):
                             if type(e).__name__ in {"InvalidFileException", "ExpatError",
                                 "JSONDecodeError", "UnicodeDecodeError", "ValueError",
                                 "TypeError", "OverflowError", "UnsupportedAlgorithm",
-                                "RecursionError", "ModuleNotFoundError"}), None)
+                                "RecursionError", "ModuleNotFoundError", "InvalidTag"}), None)
         if local_class:
             result += " local_class=" + local_class
     if status is not None:

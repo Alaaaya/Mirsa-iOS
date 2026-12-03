@@ -175,3 +175,67 @@ binary itself is unchanged and is invoked only through captured output here.
 Existing resend/switch confirmation, 30-second cooldown, four-request budget,
 consumed-attempt marker and one-login policy remain intact. Download only.
 Physical iSH rendering and this new build remain unverified.
+
+App-token parser correction and automatic disclosure continuation, December 3
+
+The owner physically confirmed that wifi07 received the push and successfully
+entered its verification code. End-to-end 2FA works. The later failure was
+apple-account-token/apptokens/InvalidFileException. Earlier speculation about
+no 2FA or a trusted session is incorrect and is superseded by that confirmation.
+This update does not change the working SRP/2FA request or verification flow.
+
+Fresh public references were read at immutable revisions
+https://raw.githubusercontent.com/SideStore/SideSign/752d1ef602aa792a432ffa1e71646dc1ecf7363c/Sources/DeveloperPortal/Authentication.swift
+and
+https://raw.githubusercontent.com/SideStore/AltSign/35b68f1aafaa038fd012b11d5acb71e6394c9c25/Sources/ALTAppleAPI+Authentication.swift
+Both fetchAuthToken functions send the apptokens operation using the normal
+GrandSlam POST envelope, not a newly invented fetchAuthToken HTTP endpoint.
+The local bag-resolved gsService URL, checksum, app identifier, session key,
+XYZ AAD, 16-byte IV and AES-GCM layout already match that protocol and remain
+unchanged. Their parsePlistOrJSON supports property lists and JSON dictionaries.
+They require t/<app>/token, not a mandatory decrypted status-code field, and
+SideSign accepts date-valued expiry metadata.
+
+A frozen synthetic system-OpenSSL AES-GCM fixture reproduces the reported
+InvalidFileException after authenticated decryption of headerless XML dicts
+and JSON. plistlib's automatic sniffing rejects those formats; explicit XML
+format or JSON decoding succeeds. The same auto-sniffer also affected the outer
+apptokens envelope. Both token-only parsing sites are corrected. Ordinary
+SRP/2FA parsing is unchanged. Actual response bytes from the phone were neither
+captured nor inspected, so the precise physical response format and which of
+the two parsing sites failed are not proven. No endpoint or crypto adjustment
+is inferred from the exception.
+
+Token parsing is bounded, dictionary-only, supports XML with or without its
+header/wrapper, binary plist and JSON, and never logs body/plaintext/token
+contents. XML data is base64-decoded only once by plistlib. Arbitrary base64
+plaintext and JSON string et values are rejected, not guessed or retried.
+Empty/malformed/oversized data, entity declarations, invalid GCM tags, explicit
+non-success status and missing/non-string/control-containing tokens stop.
+An absent redundant status-code is allowed only after a successful outer GSA
+status and authenticated decryption with a valid t/<app>/token. Optional expiry
+metadata handles native plist dates and ISO8601 dates without failing a valid
+token over irrelevant metadata. Diagnostics identify response/decrypt/parse/
+fields using fixed safe reasons and exception classes only.
+
+At the owner's explicit request, the external attestation service URL and
+privacy disclosure remain visible but no longer wait for Enter. The credential
+form still requires explicit submission; marker creation still happens only
+immediately before the single account attempt. Cancellation at credentials does
+not consume the attempt. Consumed markers, Wi-Fi schema2 pairing, protected-app
+isolation, no automatic login retry/resync, code UI, push acceptance and explicit
+resend controls are unchanged. Fifteen frozen production AST fingerprints
+verify the working authentication, 2FA, delivery and app-isolation functions.
+
+The suite exercises production main, real SRP proofs, independent system-
+OpenSSL CBC SPD and GCM token fixtures, mocked HTTPS opener below the real
+request and transport parser, actual code form, successful 2FA continuation,
+real get_app_token and receipt of its exact token at the provisioning boundary.
+It stops before any real provisioning. Rejections retain the consumed marker,
+clear account RAM, write no session/signing key, never retry and never provision.
+Two additional real-terminal cases reach credentials without any disclosure
+keystroke, type credentials, mask the 2FA code, resize, decode headerless XML or
+JSON tokens and restore terminal modes. Nineteen independent crypto fixtures
+and their offline system-OpenSSL generator are bundled for reproducibility.
+No Apple authentication, provisioning, device/install call, marker reset or
+new grant was made. Download only. The new build is not physically tested.

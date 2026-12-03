@@ -1,0 +1,36 @@
+{
+  "3.9": {
+    "grandslam.AppleAccount.login_inner": "1b13b1e1aadcf80f4e2ff39176910fe925b49abe73b0d4e76bcc6e889a623c50",
+    "grandslam.AppleAccount.send_trusted_device_2fa": "4e939b0eeec48310973e7276a994fef786541b225a915be7836bd1e13d3300c4",
+    "grandslam.AppleAccount.verify_trusted_device_2fa": "1be646237d8e1da21cba48ece14e9cb03419ad6579da58c7b8cd66e95083fc93",
+    "grandslam.AppleAccount.get_trusted_numbers": "bbb8b234f859f7bd8c5bc77313f7748bc3c8b8e0620dca991697313b24d27a7c",
+    "grandslam.AppleAccount.send_sms_2fa": "2a50c375b9fca2506f6d9ce2b5adce79407c8ef9cfc747798d0be1b68d20617e",
+    "grandslam.AppleAccount.verify_sms_2fa": "ac0b9e54db11552e608aa481b4297201d0ad5efca8179f05639b85b43db62434",
+    "grandslam.AppleAccount._fresh_cpd": "57d5bcf9319880c0dccc67cdaad94f2b7e380fe95359625163bb59b3dc802eb8",
+    "grandslam.AppleAccount._headers_for_2fa": "976692d68895cf4f5750d8643aea301c01e5b2ed19b008baf4978c0a294e1352",
+    "grandslam.build_cpd": "b8241998c4716999b8fe6bc16572313e38d41efb40a893277e53db08e4acc665",
+    "run.NoRetryGrandSlam": "962933689ec03bfd77880fafc96486f8c109ccbbd3f0f18e2e3e8ff96344b9c6",
+    "run.NoResyncProvider": "0db3bb8f95b2990bb530cebc181cc880642b4b0582bc79771a490b7b68b05f30",
+    "run.DeliveryBudget": "7cb2468136954bbb68281835c22cd92e1d8e74557774d16bdc4af1b1f2aad57b",
+    "run.login_once": "8477673fb817403983ca900566f275c85bcf0f520c428ce203926174f4122c24",
+    "run.allowed_bundle": "14a43deee087d53658952ecd4e97658bc55fef39a2141172a5203dc04c75db56",
+    "run.certificate_once": "ab72c9a47a1f9eaf3c944d55f5cf8e1880f4b8ee1523485528f1ae5d0bafa843"
+  },
+  "3.12": {
+    "grandslam.AppleAccount.login_inner": "ed2de79aa50bab67d6f66a70eab8782611f97e263b1ec8ad1679a98dfc46858f",
+    "grandslam.AppleAccount.send_trusted_device_2fa": "2094b73670935878102d66a2d8cbb0e779baa9f488ca707fa0c15a59df3ef6f5",
+    "grandslam.AppleAccount.verify_trusted_device_2fa": "f11fd24a6536a18b871dd5752b164b5fdfbecbba4fd841f16d94aaafd82db0d5",
+    "grandslam.AppleAccount.get_trusted_numbers": "155ada5c841ca028cce3ce60b7547e21d76d10167b932a69ee920b80e9722935",
+    "grandslam.AppleAccount.send_sms_2fa": "087f9953ee035c406ada98f1f29ce83e06e9e88432a0f8dd2a9cfca13c9e47b2",
+    "grandslam.AppleAccount.verify_sms_2fa": "0dc1d5bc57a4aba5263719fd551b3bd42bd326e37fb7a15f16b33fa48e4246a2",
+    "grandslam.AppleAccount._fresh_cpd": "4cc722c2f76a497aba4abfc49de053f6ed4da8b7b6624e90d12ca0ac5778f24a",
+    "grandslam.AppleAccount._headers_for_2fa": "825a8df4b4c920ca26984d3260d709e7d84c72575b62c9d4a5da07c41cadd47f",
+    "grandslam.build_cpd": "2093685f2051fccd7263efa667ae1ce786996cd02d3224639235c4cbfbdc629c",
+    "run.NoRetryGrandSlam": "b95422af31ee64c44add824c52e1f95b60ee5c5c7a1eb20d0e44c51f2316cc75",
+    "run.NoResyncProvider": "8a2ab33451c3010245d0ccf3f15d32f1fb5765a78caa869fce6325ab168c28a3",
+    "run.DeliveryBudget": "e28881194058f8343583b6f11cf29c9156b360c83f7c65b7ba9dab9a975e9bd2",
+    "run.login_once": "cbf7bb1af3e1435e612123e1f9f6f98db281ac1ef2d5fb1f6d691074fed7364b",
+    "run.allowed_bundle": "effcb7e3bfc3a8d72991457ac52190785e4600980f34fa3be3fb711d2d4d2f9e",
+    "run.certificate_once": "921738e26d0e2526ced4731defa1650167511fa6ef81e61eec6ad04bbb2e9182"
+  }
+}

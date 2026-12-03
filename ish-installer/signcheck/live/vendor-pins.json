@@ -156,7 +156,7 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "66c005e444183328c18651f2072b3ad9cc383de4bcb018a564a3c7f675634054",
+      "sha256": "728ceb88362221afeeffd5c2746036e1b1db19612ca311f87f507e5dda4b58f7",
       "same_snapshot": false,
       "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
@@ -169,7 +169,7 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "0147e86daa0fee5e298e4926f13ee36366d9c5afee491482c341bda4d61f42cd",
+      "sha256": "7a4fc32713490280374c37e92dfa9391c0f2abb0cb664f19f3bb7d1dcc384393",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },

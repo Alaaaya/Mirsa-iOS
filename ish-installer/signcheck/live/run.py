@@ -307,10 +307,8 @@ def main():
         progress("External attestation service")
         progress(server)
         progress("This service sees your IP and device attestation, not your password, token or verification code.")
-        progress("Press Enter to consent and continue. Press Ctrl+C to cancel.")
-        progress("Enter\nCtrl+C")
-        if input().strip():
-            raise BoundaryError("No external-service consent")
+        # Owner approved automatic continuation after this disclosure.
+        # Account submission and the one-use attempt boundary stay unchanged.
         provider = NoResyncProvider(server, DirectoryKV(private / "anisette" / hashlib.sha256(server.encode("utf-8")).hexdigest()))
         with diagnostic_stage("anisette-client-info"):
             client_info = provider.get_client_info()

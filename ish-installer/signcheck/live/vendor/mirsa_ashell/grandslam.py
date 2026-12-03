@@ -66,14 +66,62 @@ def decrypt_gcm(et, sk):
 
     Layout: et[0:3]==b"XYZ" (also the AAD), IV=et[3:19], rest=ciphertext+tag.
     """
-    if not isinstance(et, (bytes, bytearray)) or len(et) < 35:
-        raise BoundaryError("Invalid encrypted app token")
+    if not isinstance(et, (bytes, bytearray)) or not 35 <= len(et) <= 1024 * 1024 + 35:
+        raise protocol_error("apptokens-invalid-ciphertext")
     if not isinstance(sk, (bytes, bytearray)) or len(sk) != 32:
-        raise BoundaryError("Invalid app-token session key")
+        raise protocol_error("apptokens-invalid-key")
     et = bytes(et)
     if et[:3] != b"XYZ":
-        raise BoundaryError("Invalid encrypted app token header")
+        raise protocol_error("apptokens-invalid-ciphertext")
     return AESGCM(bytes(sk)).decrypt(et[3:19], et[19:], b"XYZ")
+
+
+
+def parse_app_token_dictionary(blob, maximum=1024 * 1024):
+    """Bounded plist/JSON token payload. Never guess base64 or expose contents.
+
+    Foundation accepts XML without its declaration (or outer plist wrapper).
+    plistlib needs an explicit XML format for these authenticated GSA payloads.
+    Binary plists keep their native date/data types. XML data is decoded once
+    by plistlib, not by a speculative extra base64/decryption fallback.
+    """
+    if not isinstance(blob, bytes) or not blob or len(blob) > maximum:
+        raise protocol_error("apptokens-invalid-payload")
+    def reject_constant(_):
+        raise ValueError("Invalid JSON constant")
+    try:
+        if blob.lstrip().startswith((b"{", b"[")):
+            value = json.loads(blob, parse_constant=reject_constant)
+        else:
+            fmt = plistlib.FMT_BINARY if blob.startswith(b"bplist00") else plistlib.FMT_XML
+            value = plistlib.loads(blob, fmt=fmt)
+    except Exception as exc:
+        raise protocol_error("apptokens-invalid-payload") from exc
+    if not isinstance(value, dict):
+        raise protocol_error("apptokens-invalid-payload-type")
+    return value
+
+
+def _token_time(value, date=False):
+    """Optional token metadata is not an authentication condition."""
+    from datetime import datetime, timezone
+    if date and isinstance(value, str) and not value.isdecimal():
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return 0
+    if date and isinstance(value, datetime):
+        try:
+            value = value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp()
+        except (ValueError, OverflowError, OSError):
+            return 0
+    if type(value) not in (int, float, str):
+        return 0
+    try:
+        number = int(value)
+        return number if 0 <= number <= 9223372036854775807 else 0
+    except (ValueError, OverflowError):
+        return 0
 
 
 class GrandSlam:
@@ -129,7 +177,12 @@ class GrandSlam:
             try:
                 blob = request(url, hosts=APPLE_HOSTS, data=data, headers=headers)
                 try:
-                    value = plistlib.loads(blob)
+                    # Keep the physically working SRP/2FA parser unchanged.
+                    # Token responses additionally support Foundation-style XML.
+                    if body.get("Request", {}).get("o") == "apptokens":
+                        value = parse_app_token_dictionary(blob, maximum=4 * 1024 * 1024)
+                    else:
+                        value = plistlib.loads(blob)
                     if not isinstance(value, dict):
                         raise protocol_error("malformed-response")
                 except Exception as exc:
@@ -554,18 +607,24 @@ class AppleAccount:
         body = {"Header": {"Version": "1.0.1"},
                 "Request": {"app": [app], "c": c, "checksum": checksum, "cpd": cpd,
                             "o": "apptokens", "u": adsid, "t": token}}
-        resp = self.grandslam.plist_request(url, body)
-        r = self.grandslam.check_response(resp)
-        et = r.get("et")
-        raw = decrypt_gcm(et, sk)
-        value = plistlib.loads(raw)
-        if not isinstance(value, dict) or value.get("status-code") != 200:
-            raise BoundaryError("Apple app token rejected")
-        entry = (value.get("t") or {}).get(app) if isinstance(value.get("t"), dict) else None
-        if not isinstance(entry, dict) or not entry.get("token"):
-            raise BoundaryError("Apple app token missing")
-        return AppToken(token=entry["token"], duration=int(entry.get("duration", 0) or 0),
-                        expiry=int(entry.get("expiry", 0) or 0))
+        with diagnostic_substage("apptokens-response"):
+            resp = self.grandslam.plist_request(url, body)
+            r = self.grandslam.check_response(resp)
+        with diagnostic_substage("apptokens-decrypt"):
+            raw = decrypt_gcm(r.get("et"), sk)
+        with diagnostic_substage("apptokens-parse"):
+            value = parse_app_token_dictionary(raw)
+        with diagnostic_substage("apptokens-fields"):
+            # Current AltSign/SideSign require t/<app>/token, not a mandatory
+            # status-code field. Still reject any explicit non-success status.
+            if "status-code" in value and (type(value["status-code"]) is not int or value["status-code"] != 200):
+                raise protocol_error("apptokens-rejected-status")
+            entry = value.get("t", {}).get(app) if isinstance(value.get("t"), dict) else None
+            token = entry.get("token") if isinstance(entry, dict) else None
+            if not isinstance(token, str) or not token or len(token) > 65536 or any(ord(c) < 32 or ord(c) == 127 for c in token):
+                raise protocol_error("apptokens-missing-token")
+            return AppToken(token=token, duration=_token_time(entry.get("duration", entry.get("ttl", 0))),
+                            expiry=_token_time(entry.get("expiry", entry.get("expiry-date", 0)), date=True))
 
     def get_name(self):
         if not self.spd:

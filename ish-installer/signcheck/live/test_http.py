@@ -1,3 +1,4 @@
+import contextlib
 """Offline failures only. Never sends Apple auth or device traffic."""
 import io, json, plistlib, tempfile, unittest, ssl, socket
 from pathlib import Path
@@ -144,29 +145,34 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(req.get_header('User-agent'),'public-client')
         self.assertEqual(op.open.call_count,1)
 
-    def test_enter_consents_then_single_auth_failure_consumes_marker(self):
+    def test_disclosure_auto_continues_then_single_auth_failure_consumes_marker(self):
         with tempfile.TemporaryDirectory() as d:
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
             provider=MagicMock();provider.get_client_info.return_value={'client_info':'public','user_agent':'public'}
             provider.state.is_provisioned.return_value=True
             with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',return_value='') as prompt, patch.object(run,'credential_form',return_value=('synthetic@example.invalid',SECRET)) as form,patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
                 with self.assertRaises(RuntimeError):run.main()
-                self.assertEqual(prompt.call_count,1);form.assert_called_once()
-                # Instructions are now printed on shaped, separate lines; input
-                # receives no mixed Arabic/Latin inline prompt.
-                self.assertEqual(prompt.call_args.args,())
+                prompt.assert_not_called();form.assert_called_once()
 
                 self.assertEqual(login.call_count,1);account.return_value.drop.assert_called_once()
             marker=Path(d)/'.mirsa/signcheck/apple-login-attempted'
             self.assertTrue(marker.exists())
             self.assertNotIn(SECRET,marker.read_text())
 
-    def test_cancel_at_external_prompt_never_touches_provider_account(self):
+    def test_cancel_at_credentials_before_attempt_does_not_consume_marker(self):
         with tempfile.TemporaryDirectory() as d:
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
-            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch('builtins.input',side_effect=KeyboardInterrupt),patch.object(run,'NoResyncProvider') as provider,patch.object(run,'AppleAccount') as account:
+            provider=MagicMock();provider.get_client_info.return_value={}
+            provider.state.is_provisioned.return_value=True
+            output=io.StringIO()
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch('builtins.input',side_effect=AssertionError('No disclosure pause')) as pause,patch.object(run,'NoResyncProvider',return_value=provider),patch.object(run,'credential_form',side_effect=KeyboardInterrupt),patch.object(run,'AppleAccount') as account,contextlib.redirect_stdout(output):
                 with self.assertRaises(KeyboardInterrupt):run.main()
-                provider.assert_not_called();account.assert_not_called()
+                pause.assert_not_called();account.assert_not_called()
+            text=output.getvalue()
+            self.assertIn('External attestation service',text)
+            self.assertIn('https://example.com',text)
+            self.assertIn('not your password, token or verification code.',' '.join(text.split()))
+            self.assertNotIn('Press Enter',text)
             self.assertFalse((Path(d)/'.mirsa/signcheck/apple-login-attempted').exists())
 
 GrandSlamURL='https://gsa.apple.com/grandslam/GsService2/lookup'
