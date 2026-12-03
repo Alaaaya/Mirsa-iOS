@@ -239,11 +239,15 @@ def device_command(args):
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=510)
     except subprocess.CalledProcessError as exc:
         if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
-            raise from_stderr(exc.stderr) from None
+            error=from_stderr(exc.stderr)
+            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+            raise error from None
         raise
     except subprocess.TimeoutExpired:
         if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
-            raise InstallError('install-total','TimeoutError') from None
+            error=InstallError('install-total','TimeoutError')
+            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+            raise error from None
         raise
     # Native success text has a fixed grammar. Drop unknown output rather than
     # accidentally displaying a future upstream payload/traceback/credential.
@@ -305,16 +309,23 @@ def main():
         update_plan=None
         if UPDATE_MODE:
             from mirsa_ashell import update
-            update.verify_input(ROOT/'mirsa-update-unsigned.ipa')
+            with diagnostic_stage('startup'), diagnostic_substage('update-input'):
+                update.verify_input(ROOT/'mirsa-update-unsigned.ipa')
         with diagnostic_stage("device-connection"):
             device_command([str(binary), "--mirsa-update-info" if UPDATE_MODE else "--test-info", str(device_info)])
-        device = plistlib.loads(device_info.read_bytes())
-        if UPDATE_MODE:
-            update_plan=update.plan(device)  # Missing/ambiguous team/groups stop BEFORE account submission.
-            progress('Installed identity and data groups are unambiguous. No uninstall will be used.')
-        udid = device["udid"]
-        if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
-            raise BoundaryError("Invalid device identifier")
+        with diagnostic_stage('device-metadata'):
+            with diagnostic_substage('device-snapshot-read'):
+                # Bound the local helper output before parsing. Never print it.
+                if device_info.is_symlink() or device_info.stat().st_size>1024*1024:
+                    raise BoundaryError('Invalid private device metadata file')
+                device = plistlib.loads(device_info.read_bytes())
+            if UPDATE_MODE:
+                update_plan=update.plan(device)  # Fail closed before catalog, attestation or account submission.
+                progress('Installed identity and data groups are unambiguous. No uninstall will be used.')
+            with diagnostic_substage('device-identifier'):
+                udid = device['udid']
+                if not isinstance(udid, str) or not re.fullmatch(r"[A-Fa-f0-9-]{20,64}", udid):
+                    raise BoundaryError("Invalid device identifier")
         marker = private / "apple-login-attempted"
         if marker.exists():
             raise BoundaryError("The approved Apple sign-in attempt was already used; no retry")

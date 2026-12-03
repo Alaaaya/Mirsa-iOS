@@ -17,7 +17,7 @@ SERVERS_URL = "https://servers.sidestore.io/servers.json"
 ASSET_HOSTS = {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 PUBLIC_USER_AGENT = "Mirsa-iSH-signcheck/0.2"
 _STAGE = ContextVar("signcheck_stage", default="startup")
-STAGES = frozenset({"startup", "device-connection", "anisette-catalog", "anisette-client-info",
+STAGES = frozenset({"startup", "device-connection", "device-metadata", "anisette-catalog", "anisette-client-info",
     "anisette-provisioning", "apple-service-lookup", "anisette-headers", "credentials-prompt",
     "apple-account-auth", "apple-account-token", "developer-provisioning", "local-signing",
     "device-install"})
@@ -65,7 +65,8 @@ def diagnostic_stage(name):
         _STAGE.reset(token)
 
 
-SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
+SUBSTAGES = frozenset({"update-input", "device-snapshot-read", "device-identifier",
+    "update-snapshot", "update-main-identity", "update-extension-identity", "dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
     "srp-server-proof", "spd-decrypt", "spd-input", "spd-key-derive", "spd-aes-cbc",
     "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-numbers", "twofactor-request",
@@ -181,6 +182,11 @@ def error_summary(exc):
                       "developer-missing-result-code", "developer-rejected-response"}), None)
     if protocol is not None:
         result += " local=" + protocol.safe_reason
+    from .update import REASONS as update_reasons
+    metadata = next((vars(e).get('update_reason') for e in reversed(chain)
+                     if type(e) is BoundaryError and vars(e).get('update_reason') in update_reasons), None)
+    if metadata is not None:
+        result += ' metadata=' + metadata
     if substage:
         # Fixed built-in/library class names only, never exception messages or
         # arbitrary class/module names from upstream or response data.

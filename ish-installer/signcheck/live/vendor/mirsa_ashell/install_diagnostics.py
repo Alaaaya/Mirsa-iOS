@@ -29,4 +29,5 @@ def summary(exc):
     # Type provenance plus repeat membership checks, not arbitrary exception attrs.
     if type(exc) is not InstallError:return None
     if exc.substage not in SUBSTAGES or exc.local_class not in CLASSES or exc.protocol not in PROTOCOL:return None
-    return 'stage=device-install substage='+exc.substage+' local_class='+exc.local_class+' protocol_error='+exc.protocol
+    stage=exc._mirsa_stage if exc._mirsa_stage in ('device-install','device-connection') else 'device-install'
+    return 'stage='+stage+' substage='+exc.substage+' local_class='+exc.local_class+' protocol_error='+exc.protocol
