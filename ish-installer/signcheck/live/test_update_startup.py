@@ -48,8 +48,8 @@ class StartupMetadata(unittest.TestCase):
  def test_exact_missing_entitlements_shape_previously_only_startup_now_fixed_reason(self):
     snapshot={'udid':'0'*40,'apps':{'com.alaa.mirsa':{'CFBundleIdentifier':'com.alaa.mirsa','TeamIdentifier':TEST_TEAM}},'catalog_complete':True}
     error,calls,_=self.flow(snapshot)
-    self.assertEqual(calls,['--mirsa-update-info'])
-    self.assertIn('metadata=unmappable-artifact-components',net.error_summary(error))
+    self.assertEqual(calls,['--mirsa-update-info','public-catalog'])
+    self.assertIsInstance(error,ReachedPublicCatalog)
 
  def test_local_snapshot_read_errors_are_not_lookup_or_account_errors(self):
     for raw in (b'PRIVATE-ACCOUNT-TOKEN',b'x'*(1024*1024+1)):
@@ -75,9 +75,7 @@ class StartupMetadata(unittest.TestCase):
       value=metadata();main=value['apps'][b];part=next(iter(main['PlugIns'].values()))if extension else main
       del part[key]
       e,c,_=self.flow(value)
-      if extension and key=='CFBundleIdentifier':
-       self.assertIsInstance(e,BoundaryError);self.assertIn('metadata=unmappable-artifact-components',net.error_summary(e))
-      else:self.assertIsInstance(e,ReachedPublicCatalog)
+      self.assertIsInstance(e,ReachedPublicCatalog)
      for key in (update.GROUP,'keychain-access-groups','get-task-allow'):
       value=metadata();main=value['apps'][b];part=next(iter(main['PlugIns'].values()))if extension else main
       del part['Entitlements'][key]

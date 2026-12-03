@@ -87,7 +87,8 @@ class GenericTeam(unittest.TestCase):
        for b,c in p['components'].items():update.profile_bundle(p,b)
     for plugins in ({},None,[],{'one':{},'two':{}}):
      value=metadata();value['apps'][update.SOURCE]['PlugIns']=plugins
-     with self.assertRaises(BoundaryError):update.plan(value)
+     p=update.plan(value);update.selected_team(p,TEST_TEAM)
+     self.assertIn(update.SOURCE+'.'+TEST_TEAM+'.liveactivity',p['components'])
 
  def test_optional_team_metadata_absence_and_component_generic_derivation(self):
     for team in (TEST_TEAM,'Z9Y8X7W6V5'):
@@ -109,12 +110,35 @@ class GenericTeam(unittest.TestCase):
  def test_source_pinned_artifact_mapping_not_extension_role_gate(self):
     for plugins in ({}, {'one':{},'two':{}},None):
      v=metadata();v['apps'][update.SOURCE]['PlugIns']=plugins
-     with self.assertRaises(BoundaryError)as caught:update.plan(v)
-     self.assertEqual(caught.exception.update_reason,'unmappable-artifact-components')
+     p=update.plan(v);update.selected_team(p,TEST_TEAM)
+     self.assertIn(update.SOURCE+'.'+TEST_TEAM+'.liveactivity',p['components'])
     v=metadata();main=v['apps'][update.SOURCE];ext=next(iter(main['PlugIns'].values()))
-    ext.pop('CFBundleIdentifier');main['PlugIns']={'example.actual.extension':ext}
+    ext.pop('CFBundleIdentifier');main['PlugIns']={'MirsaLiveActivity.appex':dict(ext,CFBundleIdentifier='example.actual.extension')}
     p=update.plan(v);update.selected_team(p,TEST_TEAM)
     self.assertIn('example.actual.extension',p['components'])
+
+ def test_missing_multiple_malformed_and_ambiguous_plugins_derive_after_account(self):
+    for plugins in (None,[],{}, {'one':{},'two':{}},
+                    {'one':{'CFBundleIdentifier':update.SOURCE+'.liveactivity'},'two':{'CFBundleIdentifier':update.SOURCE+'.setup.liveactivity'}},
+                    {'one':{'CFBundleIdentifier':'unrelated.extension'}},
+                    {'one':{'CFBundleIdentifier':update.SOURCE+'.liveactivity'},'two':{'CFBundleIdentifier':update.SOURCE+'.liveactivity'}}):
+     v=metadata();v['apps'][update.SOURCE]['PlugIns']=plugins
+     before=copy.deepcopy(v);p=update.plan(v)
+     self.assertEqual(v,before);self.assertEqual(len(p['components']),1)
+     self.assertIn('extension-mapping-derived',p['warnings'])
+     update.selected_team(p,'Z9Y8X7W6V5')
+     self.assertEqual(set(p['components']),{update.SOURCE,update.SOURCE+'.Z9Y8X7W6V5.liveactivity'})
+     self.assertEqual(update.mapping(p,list(update.SOURCE_IDS))[update.SOURCE+'.liveactivity'],update.SOURCE+'.Z9Y8X7W6V5.liveactivity')
+
+ def test_suffix_or_actual_plugin_filename_matches_not_unrelated_singleton(self):
+    for by_path in (False,True):
+     v=metadata();main=v['apps'][update.SOURCE];ext=next(iter(main['PlugIns'].values()))
+     ident='example.actual.extension' if by_path else update.SOURCE+'.setup.liveactivity'
+     ext['CFBundleIdentifier']=ident
+     main['PlugIns']={'MirsaLiveActivity.appex' if by_path else 'arbitrary-key':ext,'extra':{'CFBundleIdentifier':'other.extension'}}
+     p=update.plan(v);update.selected_team(p,TEST_TEAM)
+     self.assertEqual(set(p['components']),{update.SOURCE,ident})
+     self.assertIn('installed-plugins-ignored',p['warnings'])
 
 
 class SetupReuseMain(unittest.TestCase):
@@ -158,7 +182,7 @@ class SetupReuseMain(unittest.TestCase):
       if kind=='missing-debug':del ent['get-task-allow']
       with self.subTest(setup=setup,kind=kind):
        p=update.plan(value);update.selected_team(p,TEST_TEAM)
-       self.assertIn(ext['CFBundleIdentifier'],p['components'])
+       self.assertIn(update.SOURCE+'.'+TEST_TEAM+'.liveactivity' if kind=='bundle' else ext['CFBundleIdentifier'],p['components'])
        for b,c in p['components'].items():update.profile_bundle(p,b)
 
  def test_coherent_legacy_prefix_is_explicitly_unsupported_not_team_mismatch(self):

@@ -134,15 +134,30 @@ def plan(snapshot):
         team=main['entitlements'].get(TEAM_KEY)
 
     with diagnostic_substage('update-extension-identity'):
-        plugins=meta.get('PlugIns');require(type(plugins) is dict,'unmappable-artifact-components')
-        require(len(plugins)==len(SOURCE_COMPONENTS)-1,'unmappable-artifact-components')
-        ext_key,ext_meta=next(iter(plugins.items()));require(type(ext_meta) is dict,'unmappable-artifact-components')
-        ext_id=ext_meta.get('CFBundleIdentifier')
-        if not safe_bundle(ext_id):ext_id=ext_key
-        require(safe_bundle(ext_id),'unmappable-artifact-components')
-        ext=component(ext_meta,ext_id,team,bundle,main)
-    require(ext_id!=bundle,'bundle-mismatch')
-    return {'mode':'update','team':team,'installed_team':team,'bundle':bundle,'udid':udid,'warnings':['installed-identity-unverified'],'components':{bundle:main,ext['bundle']:ext}}
+        # The installed catalog is a hint, not the SHA-pinned artifact catalog.
+        plugins=meta.get('PlugIns');plugins=plugins if type(plugins) is dict else {}
+        matches={}
+        for key,value in plugins.items():
+            if type(value) is not dict:continue
+            ident=value.get('CFBundleIdentifier')
+            if not safe_bundle(ident):ident=key
+            if not safe_bundle(ident) or ident==bundle:continue
+            suffix=ident[len(bundle):] if ident.startswith(bundle+'.') else ''
+            # Setup may insert .setup before the actual source suffix.
+            suffix_match=suffix in ('.liveactivity','.setup.liveactivity')
+            paths=[key,value.get('Path'),value.get('BundlePath'),value.get('CFBundleExecutable')]
+            filename_match=any(type(v) is str and v.rstrip('/').rsplit('/',1)[-1] in ('MirsaLiveActivity.appex','MirsaLiveActivity') for v in paths)
+            if suffix_match or filename_match:
+                matches.setdefault(ident,[]).append(value)
+        warnings=['installed-identity-unverified']
+        components={bundle:main}
+        if len(matches)==1 and len(next(iter(matches.values())))==1:
+            ext_id=next(iter(matches));ext=component(matches[ext_id][0],ext_id,team,bundle,main)
+            components[ext_id]=ext
+        else:
+            warnings.append('extension-mapping-derived')
+        if len(plugins)!=len(components)-1:warnings.append('installed-plugins-ignored')
+    return {'mode':'update','team':team,'installed_team':team,'bundle':bundle,'udid':udid,'warnings':warnings,'components':components}
 
 def selected_team(plan,team):
     require(valid_team(team),'team-mismatch')
@@ -159,9 +174,16 @@ def selected_team(plan,team):
         plan.update(bundle=bundle,components=components)
     else:
         require(candidate(plan.get('bundle')),'bundle-mismatch')
-        require(type(plan.get('components')) is dict and len(plan['components'])==len(SOURCE_COMPONENTS),'unmappable-artifact-components')
+        require(type(plan.get('components')) is dict and plan['bundle'] in plan['components'],'missing-component')
+        if len(plan['components'])==1:
+            # Resolve only after account selection. Never invent an installed identity.
+            main=plan['bundle'];derived=SOURCE+'.'+team+'.liveactivity'
+            require(safe_bundle(derived) and derived!=main,'bundle-mismatch')
+            c=component({},derived,team,main,plan['components'][main])
+            c['profile_bundle']=main
+            plan['components'][derived]=c
         if plan.get('installed_team')!=team:
-            plan['warnings']=['installed-identity-unverified','selected-account-identity-differs']
+            plan['warnings']=list(dict.fromkeys(plan.get('warnings',[])+['selected-account-identity-differs']))
     plan['team']=team
     for b,c in plan['components'].items():
         pb=c['profile_bundle']
@@ -182,6 +204,7 @@ def verify_input(path):
             if i.filename.endswith(('.app/Info.plist','.appex/Info.plist','.framework/Info.plist')):
                 require(i.file_size<=1024*1024);ids.append(plistlib.loads(z.read(i))['CFBundleIdentifier'])
         require(sorted(ids)==sorted(SOURCE_IDS),'unmappable-artifact-components')
+        require([n for n in z.namelist() if n.endswith('.appex/Info.plist')]==['Payload/Mirsa.app/PlugIns/MirsaLiveActivity.appex/Info.plist'],'unmappable-artifact-components')
 def requested(plan,bundle,allowed):
     from .sign import _authorized
     ent=plan['components'][bundle]['entitlements']

@@ -84,7 +84,7 @@ class UpdateGate(unittest.TestCase):
     x=copy.deepcopy(base);x['apps'][b]['PlugIns']['synthetic-plugin']['CFBundleIdentifier']='wrong.extension';cases.append(x)
     x=copy.deepcopy(base);x['apps'][b]['GroupContainers']={'group.other':'private'};cases.append(x)
     for index,x in enumerate(cases):
-     if index in (0,3):
+     if index==0:
       with self.assertRaises(BoundaryError):update.plan(x)
      else:
       p=update.plan(x);update.selected_team(p,TEST_TEAM)
@@ -168,15 +168,19 @@ class ActualCIInputOfflineSigning(unittest.TestCase):
     self.actual_input(True)
  def test_actual_ci_arbitrary_extension_selected_account_mismatch(self):
     self.actual_input(False,arbitrary=True)
- def actual_input(self,fresh,arbitrary=False):
+ def test_actual_pinned_missing_plugins_derived_after_account_signs_and_verifies(self):
+    self.actual_input(False,missing=True)
+ def actual_input(self,fresh,arbitrary=False,missing=False):
     # Fresh synthetic key/cert and locally issued profiles, never Apple/device calls.
     key,cert=_make_key_cert();key_der=key.private_bytes(serialization.Encoding.DER,serialization.PrivateFormat.PKCS8,serialization.NoEncryption());cert_der=cert.public_bytes(serialization.Encoding.DER)
     snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else metadata()
     if arbitrary:
      main=snapshot['apps'][update.SOURCE];ext=next(iter(main['PlugIns'].values()))
      ext['CFBundleIdentifier']='example.synthetic.actual-extension'
+     main['PlugIns']={'MirsaLiveActivity.appex':ext}
      ext['Entitlements']=copy.deepcopy(main['Entitlements'])
-    signing_team='B2C3D4E5F6' if arbitrary else TEST_TEAM
+    if missing:snapshot['apps'][update.SOURCE].pop('PlugIns')
+    signing_team='B2C3D4E5F6' if arbitrary or missing else TEST_TEAM
     plan=update.plan(snapshot);update.selected_team(plan,signing_team);profiles={}
     for ident,c in plan['components'].items():
      if c.get('profile_bundle',ident)!=ident:continue
@@ -210,10 +214,13 @@ class UpdateMainBoundary(unittest.TestCase):
     self.main_flow(False,setup_layout=True)
  def test_different_account_team_full_flow_signs_and_installs_once(self):
     self.main_flow(False,account_team='B2C3D4E5F6')
- def main_flow(self,fresh,server_group='SyntheticGroup001',setup_layout=False,account_team=TEST_TEAM):
+ def test_missing_plugins_full_flow_reaches_mock_account_signs_and_installs_once(self):
+    self.main_flow(False,missing_plugins=True,account_team='B2C3D4E5F6')
+ def main_flow(self,fresh,server_group='SyntheticGroup001',setup_layout=False,account_team=TEST_TEAM,missing_plugins=False):
     import verify_update_artifact
     key,cert=_make_key_cert();cert_der=cert.public_bytes(serialization.Encoding.DER)
     snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else (reuse_metadata(update.SOURCE+'.'+TEST_TEAM,TEST_TEAM,True) if setup_layout else metadata())
+    if missing_plugins:snapshot['apps'][update.SOURCE].pop('PlugIns')
     plan=update.plan(snapshot);update.selected_team(plan,account_team);profiles={}
     for ident,c in plan['components'].items():
      if c.get('profile_bundle',ident)!=ident:continue

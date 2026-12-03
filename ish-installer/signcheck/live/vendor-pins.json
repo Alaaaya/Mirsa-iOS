@@ -211,7 +211,7 @@
     {
       "path": "vendor/mirsa_ashell/update.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "8c84c46a6ded5d5279f188f8fba2dea8a23675629e38ac1c16b30b1c44ea104c"
+      "sha256": "ddff1b1ee09c8ca75cdb35efdd8fb3acc08ce8a867bc264f469257b16b3e9f93"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",
