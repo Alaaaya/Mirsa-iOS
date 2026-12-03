@@ -23,7 +23,7 @@ STAGES = frozenset({"startup", "device-connection", "anisette-catalog", "anisett
     "device-install"})
 SAFE_PATHS = frozenset({"/servers.json", "/v3/client_info", "/v3/get_headers",
     "/v3/provisioning_session", "/grandslam/GsService2/lookup",
-    "/grandslam/GsService2", "/grandslam/GsService2/", "/auth",
+    "/grandslam/GsService2", "/grandslam/GsService2/", "/grandslam/GsService2/validate", "/auth",
     "/auth/verify/trusteddevice", "/auth/verify/trusteddevice/securitycode",
     "/auth/verify/phone", "/auth/verify/phone/securitycode",
     "/grandslam/MidService/startMachineProvisioning",
@@ -60,7 +60,7 @@ def diagnostic_stage(name):
 SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
     "srp-server-proof", "spd-decrypt", "spd-input", "spd-key-derive", "spd-aes-cbc",
-    "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-request",
+    "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-numbers", "twofactor-request",
     "twofactor-verify", "apptokens"})
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
 
@@ -220,13 +220,13 @@ class RestrictedRedirect(HTTPRedirectHandler):
 class ResponseBytes(bytes):
     pass
 
-def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024):
+def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, method=None):
     require_https(url, hosts)
     # The public catalog blocks Python-urllib's default UA with HTTP 403.
     # Do not override Apple's client-supplied User-Agent or retry failures.
     request_headers = {"User-Agent": PUBLIC_USER_AGENT}
     request_headers.update(headers or {})
-    req = Request(url, data=data, headers=request_headers)
+    req = Request(url, data=data, headers=request_headers, method=method)
     try:
         op = build_opener(HTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
         with op.open(req, timeout=30) as r:

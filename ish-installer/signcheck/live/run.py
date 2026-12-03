@@ -29,39 +29,82 @@ def password_prompt(label):
         warnings.simplefilter("error", getpass.GetPassWarning)
         return getpass.getpass(label)
 
+def sms_code_once(account):
+    # Called only after the user explicitly chooses SMS. Fetch server IDs,
+    # show masked tails, and confirm one delivery, never guess an account phone.
+    numbers = account.get_trusted_numbers()
+    if not numbers:
+        raise BoundaryError("No trusted SMS number available")
+    print("أرقام Apple الموثوقة، مخفية", flush=True)
+    for index, number in enumerate(numbers, 1):
+        print(str(index) + ") " + number["masked_number"], flush=True)
+    if len(numbers) == 1:
+        choice = input("Enter لطلب SMS واحد لهالرقم، أو Ctrl+C للإلغاء ").strip()
+        if choice not in ("", "1"):
+            raise BoundaryError("SMS delivery not confirmed")
+        selected = numbers[0]
+    else:
+        choice = input("اكتب رقم الخيار لطلب SMS واحد، أو Ctrl+C للإلغاء ").strip()
+        if not re.fullmatch(r"[0-9]{1,2}", choice) or not 1 <= int(choice) <= len(numbers):
+            raise BoundaryError("Trusted SMS number not selected")
+        selected = numbers[int(choice) - 1]
+    state = account.send_sms_2fa(selected["id"])
+    if state.kind != "needs_sms_2fa_verification" or state.selected_number_id != selected["id"]:
+        raise BoundaryError("Unexpected SMS challenge; stopped")
+    print("طلبنا SMS مرة واحدة. إذا في رمز سابق ولسه صالح، فيك تدخله. ما رح نعيد الإرسال.", flush=True)
+    code = password_prompt("رمز SMS من ست خانات (مخفي)، أو Ctrl+C للإلغاء ")
+    if not re.fullmatch(r"[0-9]{6}", code):
+        raise BoundaryError("Invalid verification code; stopped")
+    return account.verify_sms_2fa(code, selected["id"])
+
+
 def login_once(account, password):
-    # One initial SRP attempt. Only successful mandatory trusted-device 2FA
-    # may continue the same transaction. No incorrect-code, auth-error,
-    # rate-limit or anisette-resync retries.
+    # One initial SRP attempt, plus exactly one continuation after successful
+    # mandatory 2FA. No error/code retry, resync, auto-SMS or marker reset.
     state = account.login_inner(password)
     if state.kind == "logged_in":
         return
-    not_requested = state.kind == "needs_device_2fa_verification"
-    if state.kind == "needs_device_2fa":
-        state = account.send_trusted_device_2fa()
-    if state.kind != "needs_device_2fa_verification":
+    if state.kind not in {"needs_device_2fa", "needs_device_2fa_verification", "needs_sms_2fa"}:
         raise BoundaryError("Unsupported required verification; stopped without retries")
-    print("إذا ما ظهر إشعار، فيك تدخل رمز من جهاز Apple موثوق إذا خيار إظهار الرمز متاح عندك. لا تعيد تسجيل الدخول.", flush=True)
-    # 409 may mean Apple already pushed a code, not that it was delivered.
-    # Offer exactly one explicit delivery request in that state, never a loop.
-    code = password_prompt("أدخل رمز Apple الموجود عندك (مخفي)، أو Enter لطلب إشعار واحد " if
-                           not_requested else "رمز التحقق من Apple (مخفي) ")
-    if not code and not_requested:
-        state = account.send_trusted_device_2fa()
-        if state.kind != "needs_device_2fa_verification":
-            raise BoundaryError("Unsupported verification response; stopped")
-        code = password_prompt("طلبنا الإشعار مرة واحدة. أدخل رمز Apple من جهاز موثوق (مخفي) ")
-    if not re.fullmatch(r"[0-9]{6}", code):
-        raise BoundaryError("Invalid verification code; stopped")
-    state = account.verify_trusted_device_2fa(code)
-    code = None
+    print("لا تطلع من iSH، الرمز بيطلع كإشعار فوق", flush=True)
+    print("ظهوره فوق بيعتمد على تفعيل الإشعارات. إذا ما ظهر إشعار Apple، اختار SMS من هون. لا تفتح تطبيق تاني.", flush=True)
+    sms_only = state.kind == "needs_sms_2fa"
+    print("Enter لطلب SMS واحد" if sms_only else "Enter لطلب إشعار Apple واحد", flush=True)
+    print("1) إدخال رمز جهاز موثوق موجود عندك\n2) طلب رمز SMS\n0) إلغاء", flush=True)
+    # Code may be entered directly, hidden, without an unnecessary menu step.
+    choice = password_prompt("اختيارك أو الرمز الموجود عندك (مخفي) ")
+    if choice == "2" or (not choice and sms_only):
+        state = sms_code_once(account)
+    else:
+        if choice == "1":
+            code = password_prompt("رمز جهاز Apple موثوق من ست خانات (مخفي) ")
+        elif not choice:
+            # A 409 challenge does not guarantee a delivered notification.
+            # Enter explicitly requests one push even in this state.
+            state = account.send_trusted_device_2fa()
+            if state.kind != "needs_device_2fa_verification":
+                raise BoundaryError("Unsupported verification response; stopped")
+            print("طلبنا إشعار Apple مرة واحدة. ما رح نعيده.", flush=True)
+            code = password_prompt("رمز Apple من ست خانات (مخفي)، أو 2 لطلب SMS من هون ")
+            if code == "2":
+                state = sms_code_once(account)
+                code = None
+        elif re.fullmatch(r"[0-9]{6}", choice):
+            code = choice
+        else:
+            raise BoundaryError("Verification choice cancelled or invalid; stopped")
+        if code is not None:
+            if not re.fullmatch(r"[0-9]{6}", code):
+                raise BoundaryError("Invalid verification code; stopped")
+            state = account.verify_trusted_device_2fa(code)
+        code = None
     if state.kind != "needs_login":
         raise BoundaryError("Apple verification rejected; stopped")
-    # GrandSlam requires completion after successful code validation.
-    # This is the required 2FA continuation, never an error retry.
+    # Required successful 2FA continuation, never an error retry.
     state = account.login_inner(password)
     if state.kind != "logged_in":
         raise BoundaryError("Apple did not finish the verified login; stopped")
+
 
 def certificate_once(session, team, key):
     from cryptography.hazmat.primitives import serialization

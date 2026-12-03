@@ -28,19 +28,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(f.calls,1)
     def test_mandatory_2fa_continuation(self):
         f=Fake(["needs_device_2fa","logged_in"])
-        with patch.object(run,"password_prompt",return_value="123456"):run.login_once(f,"synthetic")
+        with patch.object(run,"password_prompt",side_effect=["","123456"]):run.login_once(f,"synthetic")
         self.assertEqual((f.calls,f.sends,f.verifies),(2,1,1))
     def test_wrong_code_no_retry(self):
         f=Fake(["needs_device_2fa"]);f.verify_trusted_device_2fa=lambda _:S("needs_device_2fa_verification")
-        with patch.object(run,"password_prompt",return_value="123456"),self.assertRaises(run.BoundaryError):run.login_once(f,"synthetic")
+        with patch.object(run,"password_prompt",side_effect=["","123456"]),self.assertRaises(run.BoundaryError):run.login_once(f,"synthetic")
         self.assertEqual(f.calls,1)
     def test_second_auth_error_no_retry(self):
         f=Fake(["needs_device_2fa",RuntimeError("synthetic")])
-        with patch.object(run,"password_prompt",return_value="123456"),self.assertRaises(RuntimeError):run.login_once(f,"synthetic")
+        with patch.object(run,"password_prompt",side_effect=["","123456"]),self.assertRaises(RuntimeError):run.login_once(f,"synthetic")
         self.assertEqual(f.calls,2)
     def test_sms_never_silently_retries(self):
         f=Fake(["needs_sms_2fa"])
-        with self.assertRaises(run.BoundaryError):run.login_once(f,"synthetic")
+        with patch.object(run,"password_prompt",return_value="0"), self.assertRaises(run.BoundaryError):run.login_once(f,"synthetic")
         self.assertEqual(f.calls,1)
     def test_bundle_boundary(self):
         self.assertTrue(run.allowed_bundle("com.alaa.mirsa.signcheck.S72V3W2Y49"))

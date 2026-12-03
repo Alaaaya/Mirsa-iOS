@@ -26,9 +26,9 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "4c3fe116dd7360a47ae1f6e66222c0d24c3d7a0690012068f4c8152309cd7e23",
+      "sha256": "c41dc31eca4336cbf7ddfedabc9aad128ad2ec750189c73d7e8b7581c113b90a",
       "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics and bounded explicit trusted-device delivery with complete headers"
+      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/anisette.py",
@@ -56,9 +56,9 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "9ff6aac769df7ecace9624dd6964d14d6c3362ee3b4253464a79e46833d67ece",
+      "sha256": "2f0ca643bd6ee6d084e1a9404ca1fdba40051a2039c6dc2bfff3b95361d5bc61",
       "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
+      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",
@@ -183,5 +183,15 @@
       "version": "1.17.0",
       "wheel_sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
     }
-  }
+  },
+  "sms_protocol_references": [
+    {
+      "url": "https://raw.githubusercontent.com/nab138/isideload/326e56229d0727cb6e7b34c8cf03e37e2cd3e17d/isideload/src/auth/apple_account.rs",
+      "sha256": "88938221649ac6b1a0155b64a8cd6944a25046b6176fc442e78400e8f615bceb"
+    },
+    {
+      "url": "https://raw.githubusercontent.com/nab138/isideload/326e56229d0727cb6e7b34c8cf03e37e2cd3e17d/isideload/src/auth/grandslam.rs",
+      "sha256": "956e3fb01d684d88749fbf8c353096d639c3b6470cf76cb067f72555da2087a3"
+    }
+  ]
 }

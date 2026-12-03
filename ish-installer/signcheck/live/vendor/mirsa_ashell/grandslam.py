@@ -157,29 +157,20 @@ class GrandSlam:
         raise BoundaryError("Apple service request failed") from last
 
     def raw_get(self, url, headers):
-        """A plain GET (2FA send / trusted numbers). The fake transport
-        overrides this; the real one uses net.request."""
-        from .net import request
-        require_https(url, APPLE_HOSTS)
-        return request(url, hosts=APPLE_HOSTS, headers=headers)
-
-    def raw_post_json(self, url, body, headers):
-        """A plain JSON POST (SMS send / verify). HTTPError propagates so
-        the caller can read the service-error codes."""
+        """One Apple-only GET. Never retry or reflect an upstream body."""
         from .net import request
         require_https(url, APPLE_HOSTS)
         try:
-            return request(url, hosts=APPLE_HOSTS, data=body, headers=headers)
+            return request(url, hosts=APPLE_HOSTS, headers=headers)
         except HTTPError as exc:
-            # Attach safe fields, but keep the original exception type and cause.
-            try:
-                diagnostic = apple_error_from_body(exc.read(65537))
-            except Exception:
-                diagnostic = None
-            if diagnostic is not None:
-                exc.apple_ec = diagnostic.apple_ec
-                exc.apple_em_present = diagnostic.apple_em_present
+            _twofactor_http_error(exc, url, exc.read(65537))
             raise
+
+    def raw_post_json(self, url, body, headers, method="POST"):
+        """One JSON request. The caller consumes HTTP errors once, bounded."""
+        from .net import request
+        require_https(url, APPLE_HOSTS)
+        return request(url, hosts=APPLE_HOSTS, data=body, headers=headers, method=method)
 
     @staticmethod
     def check_response(value, recoverable=()):
@@ -205,6 +196,56 @@ class GrandSlam:
                 annotate_http_error(exc, getattr(value, "http_status", None), value.endpoint)
             raise exc
         return {**r, "Status": {**status, "ec": ec}}
+
+
+def _twofactor_http_error(exc, url, blob):
+    annotate_http_error(exc, exc.code, url)
+    diagnostic = apple_error_from_body(blob)
+    if diagnostic is not None:
+        exc.apple_ec = diagnostic.apple_ec
+        exc.apple_em_present = diagnostic.apple_em_present
+
+
+def _twofactor_json(blob, url, empty=False):
+    """Reject malformed or application-error responses even with HTTP 200."""
+    try:
+        if not isinstance(blob, bytes) or len(blob) > 65536:
+            raise ValueError()
+        value = json.loads(blob) if blob else ({} if empty else None)
+        if not isinstance(value, dict):
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise annotate_http_error(protocol_error("malformed-response"), getattr(blob, "http_status", None), url) from None
+    diagnostic = apple_error_from_body(blob)
+    if diagnostic is not None:
+        raise annotate_http_error(diagnostic, getattr(blob, "http_status", None), url)
+    # Unknown, malformed service errors must not count as a successful code.
+    if value.get("serviceErrors"):
+        raise annotate_http_error(protocol_error("malformed-status"), getattr(blob, "http_status", None), url)
+    if "ec" in value and value["ec"] not in (0, "0"):
+        raise annotate_http_error(protocol_error("malformed-status"), getattr(blob, "http_status", None), url)
+    return value
+
+
+def _phone_id(value):
+    if type(value) is not int or not 0 < value <= 4294967295:
+        raise BoundaryError("Invalid trusted phone identifier")
+    return value
+
+
+def _active_sms_challenge(value, number_id):
+    """Only the exact unlocked 412 challenge for this server-selected number."""
+    if not isinstance(value, dict):
+        return False
+    code = value.get("securityCode")
+    selected = value.get("trustedPhoneNumber")
+    numbers = value.get("trustedPhoneNumbers")
+    return (value.get("mode") == "sms" and value.get("type") == "verification"
+            and value.get("authenticationType") == "hsa2"
+            and isinstance(selected, dict) and type(selected.get("id")) is int and selected["id"] == number_id
+            and isinstance(numbers, list) and any(isinstance(n, dict) and type(n.get("id")) is int and n["id"] == number_id for n in numbers)
+            and isinstance(code, dict) and type(code.get("length")) is int and code["length"] == 6
+            and all(code.get(k) is False for k in ("tooManyCodesSent", "tooManyCodesValidated", "securityCodeLocked", "securityCodeCooldown")))
 
 
 def build_cpd(anisette_data):
@@ -365,72 +406,85 @@ class AppleAccount:
 
     @at_substage("twofactor-verify")
     def verify_trusted_device_2fa(self, code):
-        code = (code or "").strip()
-        if len(code) != 6 or not code.isdigit():
-            raise BoundaryError("Verification code must be 6 digits")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise BoundaryError("Verification code must be 6 ASCII digits")
         cpd, data = self._fresh_cpd()
         headers = self._headers_for_2fa(data)
         headers["security-code"] = code
         url = self.grandslam.get_url("validateCode")
-        resp = self.grandslam.plist_request(url, {"Header": {"Version": "1.0.1"}, "Request": {}},
-                                            extra_headers=headers)
-        r = self.grandslam.check_response(resp, recoverable=(-21669,))
-        ec = r.get("Status", {}).get("ec", 0)
-        if ec == -21669:
-            return LoginState("needs_device_2fa_verification", "Wrong code. Try again.")
-        if ec != 0:
-            raise BoundaryError("Apple verification rejected")
-        return LoginState("needs_login", "Code accepted. Re-running login.")
+        blob = self.grandslam.raw_get(url, headers)
+        try:
+            value = plistlib.loads(blob)
+            # validateCode returns a top-level ec/em plist, not a GSA POST envelope.
+            # Accept nested status too for compatible Apple bag responses.
+            if isinstance(value, dict) and "Response" not in value:
+                value = {"Response": {"Status": value.get("Status", value)}}
+            self.grandslam.check_response(value)
+        except Exception as exc:
+            raise annotate_http_error(exc, getattr(blob, "http_status", None), url)
+        return LoginState("needs_login")
 
+    @at_substage("twofactor-numbers")
     def get_trusted_numbers(self):
         cpd, data = self._fresh_cpd()
         headers = self._headers_for_2fa(data)
         headers.update(self.grandslam.base_headers(sms=True))
         blob = self.grandslam.raw_get(GSA_AUTH, headers)
-        value = json.loads(blob)
-        numbers = value.get("trustedPhoneNumbers") if isinstance(value, dict) else None
-        if not isinstance(numbers, list):
+        value = _twofactor_json(blob, GSA_AUTH)
+        numbers = value.get("trustedPhoneNumbers")
+        if numbers is None and isinstance(value.get("trustedPhoneNumber"), dict):
+            numbers = [value["trustedPhoneNumber"]]
+        if not isinstance(numbers, list) or not 1 <= len(numbers) <= 32:
             raise BoundaryError("Trusted phone numbers unavailable")
-        out = []
+        out, ids = [], set()
         for n in numbers:
             if not isinstance(n, dict):
-                continue
-            out.append({"id": n.get("id"), "numberWithDialCode": n.get("numberWithDialCode"),
-                        "lastTwoDigits": n.get("lastTwoDigits"), "pushMode": n.get("pushMode")})
+                raise BoundaryError("Invalid trusted phone response")
+            number_id = _phone_id(n.get("id"))
+            if number_id in ids:
+                raise BoundaryError("Ambiguous trusted phone response")
+            ids.add(number_id)
+            last = n.get("lastTwoDigits")
+            if not isinstance(last, str) or not re.fullmatch(r"[0-9]{2}", last):
+                # Apple may provide only numberWithDialCode. Retain just its
+                # final two digits; never print or return the full number.
+                raw = n.get("numberWithDialCode")
+                digits = re.sub(r"[^0-9]", "", raw) if isinstance(raw, str) else ""
+                last = digits[-2:] if len(digits) >= 2 else "??"
+            out.append({"id": number_id, "masked_number": "•••• " + last})
         return out
 
     @at_substage("twofactor-request")
     def send_sms_2fa(self, number_id):
-        from urllib.error import HTTPError
+        _phone_id(number_id)
         cpd, data = self._fresh_cpd()
         headers = self._headers_for_2fa(data)
         headers.update(self.grandslam.base_headers(sms=True))
         body = json.dumps({"phoneNumber": {"id": number_id}, "mode": "sms"}).encode("utf-8")
         try:
-            self.grandslam.raw_post_json(GSA_AUTH_VERIFY_PHONE, body, headers)
+            blob = self.grandslam.raw_post_json(GSA_AUTH_VERIFY_PHONE, body, headers, method="PUT")
         except HTTPError as exc:
-            if exc.code == 412:
-                # Challenge already active; proceed to verification.
-                return LoginState("needs_sms_2fa_verification", "", selected_number_id=number_id)
-            try:
-                payload = json.loads(exc.read() or b"{}")
-            except Exception:
-                payload = {}
-            codes = {e.get("code") for e in payload.get("serviceErrors", []) if isinstance(e, dict) and type(e.get("code")) in (int, str)}
-            if type(getattr(exc, "apple_ec", None)) is int:
-                codes.add(exc.apple_ec)
-            if -28248 in codes:
-                return LoginState("needs_unknown_2fa", "This number cannot receive a code.")
-            if codes & {-22979, -22981}:
-                return LoginState("needs_sms_2fa_verification", "", selected_number_id=number_id)
-            raise BoundaryError("Apple SMS verification refused") from exc
-        return LoginState("needs_sms_2fa_verification", "", selected_number_id=number_id)
+            error_blob = exc.read(65537)
+            _twofactor_http_error(exc, GSA_AUTH_VERIFY_PHONE, error_blob)
+            # Never suppress auth errors or throttling, even with an active-code ec.
+            if exc.code not in (400, 409, 412):
+                raise
+            diagnostic = apple_error_from_body(error_blob)
+            if diagnostic is not None and diagnostic.apple_ec in (-22979, -22981):
+                return LoginState("needs_sms_2fa_verification", selected_number_id=number_id)
+            if exc.code == 412 and diagnostic is None:
+                value = _twofactor_json(error_blob, GSA_AUTH_VERIFY_PHONE)
+                if _active_sms_challenge(value, number_id):
+                    return LoginState("needs_sms_2fa_verification", selected_number_id=number_id)
+            raise
+        _twofactor_json(blob, GSA_AUTH_VERIFY_PHONE, empty=True)
+        return LoginState("needs_sms_2fa_verification", selected_number_id=number_id)
 
     @at_substage("twofactor-verify")
     def verify_sms_2fa(self, code, number_id):
-        code = (code or "").strip()
-        if len(code) != 6 or not code.isdigit():
-            raise BoundaryError("Verification code must be 6 digits")
+        if not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            raise BoundaryError("Verification code must be 6 ASCII digits")
+        _phone_id(number_id)
         cpd, data = self._fresh_cpd()
         headers = self._headers_for_2fa(data)
         headers.update(self.grandslam.base_headers(sms=True))
@@ -438,21 +492,11 @@ class AppleAccount:
                            "phoneNumber": {"id": number_id}, "mode": "sms"}).encode("utf-8")
         try:
             blob = self.grandslam.raw_post_json(GSA_AUTH_VERIFY_CODE, body, headers)
-        except Exception as exc:
-            raise BoundaryError("Apple SMS verification failed") from exc
-        value = json.loads(blob) if blob else {}
-        errors = value.get("serviceErrors") if isinstance(value, dict) else None
-        if isinstance(errors, list):
-            diagnostic = apple_error_from_body(blob)
-            codes = {e.get("code") for e in errors if isinstance(e, dict) and type(e.get("code")) in (int, str)}
-            if -21669 in codes:
-                return LoginState("needs_sms_2fa_verification",
-                                  "Wrong code. Try again.", selected_number_id=number_id)
-            if codes:
-                if diagnostic is not None:
-                    raise annotate_http_error(diagnostic, getattr(blob, "http_status", None), GSA_AUTH_VERIFY_CODE)
-                raise BoundaryError("Apple SMS verification rejected")
-        return LoginState("needs_login", "Code accepted. Re-running login.")
+        except HTTPError as exc:
+            _twofactor_http_error(exc, GSA_AUTH_VERIFY_CODE, exc.read(65537))
+            raise
+        _twofactor_json(blob, GSA_AUTH_VERIFY_CODE, empty=True)
+        return LoginState("needs_login")
 
     @at_substage("apptokens")
     def get_app_token(self, app="xcode.auth"):

@@ -181,9 +181,9 @@ class Tests(unittest.TestCase):
         gs=OfflineGS([response(-22406)])
         a=grandslam.AppleAccount("synthetic@example.invalid",Provider(),gs)
         a.spd={"adsid":"synthetic","GsIdmsToken":"synthetic"}
-        with self.assertRaises(AppleStatusError) as raised:a.verify_trusted_device_2fa("123456")
+        with patch.object(gs,"raw_get",return_value=plistlib.dumps(response(-22406))) as wire, self.assertRaises(AppleStatusError) as raised:a.verify_trusted_device_2fa("123456")
         self.assertIn("substage=twofactor-verify",net.error_summary(raised.exception))
-        self.assertEqual(len(gs.calls),1)
+        wire.assert_called_once()
     def test_no_secret_in_dependency_bundle_and_pins_consistent(self):
         pins=json.loads((run.ROOT/"vendor-pins.json").read_text())
         for item in pins["files"]:
