@@ -122,6 +122,8 @@ jobs:
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
+      - name: Guard retained segment and custom dock lifetimes
+        run: python3 scripts/test-segments-smooth.py
       - name: Test launch error normalization without account or device access
         run: python3 scripts/test-apps-error-recursion.py
       - name: Rebuild all embedded device libraries from this exact revision

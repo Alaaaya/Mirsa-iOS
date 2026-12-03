@@ -77,7 +77,8 @@ struct ClassicEncryptedAppsTab: View {
             }
         }
         .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
-        .onAppear { if vm.selectedTab == .encrypted { foldDock() }; refreshShownEntries(); refreshShownPackages() }
+        .onAppear { if vm.selectedTab == .encrypted { foldDock() } }
+        .task { refreshShownEntries(); refreshShownPackages() }
         .onDisappear { unfoldDock() }
         .onChange(of: libraryQuery) { refreshShownEntries() }
         .onChange(of: packagesQuery) { refreshShownPackages() }
@@ -174,6 +175,7 @@ struct ClassicEncryptedAppsTab: View {
     private func page<Content: View>(_ tab: AppStoreSectionTab, @ViewBuilder _ content: () -> Content) -> some View {
         content()
             .opacity(section == tab ? 1 : 0)
+            .animation(nil, value: section)
             .allowsHitTesting(section == tab)
             .accessibilityHidden(section != tab)
     }

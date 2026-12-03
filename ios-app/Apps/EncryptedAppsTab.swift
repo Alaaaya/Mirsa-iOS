@@ -104,9 +104,8 @@ struct EncryptedAppsTab: View {
         }
         .onChange(of: section) { _, value in
             if value == .discover { storeMode = .discover } else if value == .search { storeMode = .search }
-            Task { await storeAccount.refresh() }
         }
-        .onAppear { refreshShownDownloads(); refreshShownPackages() }
+        .task { refreshShownDownloads(); refreshShownPackages() }
         .onChange(of: appliedLibraryQuery) { refreshShownDownloads() }
         .onChange(of: appliedPackagesQuery) { refreshShownPackages() }
         .onChange(of: packageSort) { refreshShownPackages() }
@@ -191,7 +190,8 @@ struct EncryptedAppsTab: View {
 
     private func page<Content: View>(_ visible: Bool, @ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .storePageTransition(visible: visible)
+            .opacity(visible ? 1 : 0)
+            .animation(nil, value: visible)
             // One shared background is drawn by the tab; hidden pages rest their animations.
             .environment(\.storeBackdropProvided, true)
             .environment(\.storePageVisible, visible)

@@ -141,8 +141,7 @@ struct AppsTab: View {
                                     onDownloads: { segment = .downloads },
                                     menu: { app in menu(for: app) })
                 }
-                if segment == .downloads {
-                    VStack {
+                VStack {
                         HStack {
                             Text(tr("Downloads", "التنزيلات")).font(.headline)
                             Spacer()
@@ -155,32 +154,26 @@ struct AppsTab: View {
                     }
                     .padding(MirsaSpacing.page)
                     .background(MirsaPalette.sheet.ignoresSafeArea())
-                }
+                    .opacity(segment == .downloads ? 1 : 0)
+                    .allowsHitTesting(segment == .downloads)
+                    .accessibilityHidden(segment != .downloads)
+                    .animation(nil, value: segment)
             } else {
-                // Patch #68 — downloads use a native List (swipe actions), so
-                // the top section stays fixed and the List scrolls on its own.
-                // A List inside the ScrollView below would nest scrolling.
-                if segment == .downloads {
-                    VStack(spacing: 0) {
-                        topSection
-                            .padding(.horizontal, MirsaSpacing.page)
-                            .padding(.top, MirsaSpacing.xs)
+                // One header and three stable page identities. A segment change
+                // never removes the List, grids or their scroll positions.
+                VStack(spacing: 0) {
+                    topSection
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.top, MirsaSpacing.xs)
+                    ZStack(alignment: .top) {
+                        appsPage(.container)
+                        appsPage(.real)
                         DownloadsList(store: store)
+                            .opacity(segment == .downloads ? 1 : 0)
+                            .allowsHitTesting(segment == .downloads)
+                            .accessibilityHidden(segment != .downloads)
                     }
-                } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                        topSection
-                        grid
-                            .mirsaAppear(delay: 0.1)
-                    }
-                    .padding(.horizontal, MirsaSpacing.page)
-                    .padding(.top, MirsaSpacing.xs)
-                    // Keeps the last row clear of the floating + button.
-                    .padding(.bottom, 96)
-                }
-                .scrollIndicators(.hidden)
-                .mirsaStatusBarScrim()
+                    .animation(nil, value: segment)
                 }
 
             fab
@@ -433,16 +426,29 @@ struct AppsTab: View {
         hiddenStore.visible(segment == .container ? store.containerApps : store.realApps, ns: .main, id: { $0.id })
     }
 
+    private func appsPage(_ page: AppsSegment) -> some View {
+        ScrollView {
+            grid(for: page)
+                .padding(.horizontal, MirsaSpacing.page)
+                .padding(.top, MirsaSpacing.l)
+                .padding(.bottom, 96)
+        }
+        .scrollIndicators(.hidden)
+        .mirsaStatusBarScrim()
+        .opacity(segment == page ? 1 : 0)
+        .allowsHitTesting(segment == page)
+        .accessibilityHidden(segment != page)
+    }
+
     @ViewBuilder
-    private var grid: some View {
-        if segment == .downloads {
-            DownloadsList(store: store)
-        } else if currentApps.isEmpty {
+    private func grid(for page: AppsSegment) -> some View {
+        let currentApps = hiddenStore.visible(page == .container ? store.containerApps : store.realApps, ns: .main, id: { $0.id })
+        if currentApps.isEmpty {
             ContentUnavailableView {
-                Label(L.t("empty.title"), systemImage: segment == .container ? "shippingbox" : "app.badge")
+                Label(L.t("empty.title"), systemImage: page == .container ? "shippingbox" : "app.badge")
                     .foregroundStyle(.white)
             } description: {
-                Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
+                Text(page == .container ? L.t("empty.container") : L.t("empty.real"))
                     .foregroundStyle(.white.opacity(0.7))
             } actions: {
                 Button { showPicker = true } label: {

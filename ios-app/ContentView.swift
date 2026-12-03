@@ -689,7 +689,8 @@ struct ContentView: View {
             }
                 // Hidden retained tabs stop their decorative animations (backdrop drift).
                 .environment(\.mirsaTabActive, on)
-                .frame(width: on ? nil : 0, height: on ? nil : 0)
+                // Keep the same viewport while hidden. Zero-size inactive
+                // navigation stacks forced a complete UIKit/geometry relayout.
                 .opacity(on ? 1 : 0)
                 .allowsHitTesting(on)
                 .accessibilityHidden(!on)
