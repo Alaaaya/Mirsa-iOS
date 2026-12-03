@@ -323,9 +323,9 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
         ensure_no_error(&m3)?;
         expect_state(&m3, 3)?;
 
-        let a_pub = tlv::collect_component_data(&m3, Tt::PublicKey);
-        let client_proof = tlv::collect_component_data(&m3, Tt::Proof);
-        if a_pub.is_empty() || client_proof.is_empty() {
+        let a_pub = super::trust::field(&m3, Tt::PublicKey)?;
+        let client_proof = super::trust::field(&m3, Tt::Proof)?;
+        if a_pub.is_empty() || a_pub.len()>384 || client_proof.len()!=64 {
             return Err(IdeviceError::UnexpectedResponse(
                 "pair-setup M3 missing public key or proof".into(),
             ));
@@ -403,8 +403,10 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
             })?;
 
         let device_tlv = tlv::deserialize_tlv8(&plaintext)?;
-        debug!("Decrypted device identity TLV: {device_tlv:#?}");
+        // SRP-authenticated M5 carries the iPhone's controller signing identity.
+        let (peer_key, peer_id) = super::trust::setup_identity(&device_tlv, &session_key, true)?;
         let peer_device = peer_device::parse_peer_device_from_tlv(&device_tlv)?;
+        if peer_device.account_id != peer_id { return Err(super::trust::reject()); }
 
         // m6
         debug!("Sending pair-setup M6 (our identity)");
@@ -430,6 +432,8 @@ impl<R: super::RpPairingSocketProvider> PairableHost<R> {
         // Store the device's altIRK so we can validate its future
         // `_remotepairing._tcp` advertisements.
         pairing_file.alt_irk = Some(peer_device.alt_irk.clone());
+        pairing_file.peer_public_key = Some(peer_key);
+        pairing_file.peer_identifier = Some(peer_id);
         self.encryption_key = session_key;
         self.paired_peer_device = Some(peer_device.clone());
 
@@ -568,16 +572,7 @@ fn ensure_no_error(entries: &[tlv::TLV8Entry]) -> Result<(), IdeviceError> {
 
 /// Validates that the TLV stream carries the expected `State` value.
 fn expect_state(entries: &[tlv::TLV8Entry], expected: u8) -> Result<(), IdeviceError> {
-    let state = entries
-        .iter()
-        .find(|e| e.tlv_type == Tt::State)
-        .and_then(|e| e.data.first().copied());
-    match state {
-        Some(s) if s == expected => Ok(()),
-        other => Err(IdeviceError::UnexpectedResponse(format!(
-            "unexpected pair-setup state: expected {expected}, got {other:?}"
-        ))),
-    }
+    super::trust::state(entries, expected)
 }
 
 impl<R: super::RpPairingSocketProvider> std::fmt::Debug for PairableHost<R> {

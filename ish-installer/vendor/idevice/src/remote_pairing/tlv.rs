@@ -94,6 +94,7 @@ pub fn deserialize_tlv8(input: &[u8]) -> Result<Vec<TLV8Entry>, RemotePairingErr
         result.push(TLV8Entry { tlv_type, data });
     }
 
+    if index != input.len() { return Err(RemotePairingError::MalformedTlv); }
     Ok(result)
 }
 

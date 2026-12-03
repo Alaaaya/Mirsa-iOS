@@ -91,6 +91,7 @@ impl<R: ReadWrite> RpPairingSocket<R> {
     async fn send_rppairing(&mut self, value: impl Serialize) -> Result<(), IdeviceError> {
         let value = serde_json::to_string(&value)?;
         let x = value.as_bytes();
+        if x.is_empty() || x.len() > u16::MAX as usize { return Err(super::trust::reject()); }
 
         let mut frame = Vec::with_capacity(RPPAIRING_MAGIC.len() + 2 + x.len());
         frame.extend_from_slice(RPPAIRING_MAGIC);
@@ -150,9 +151,11 @@ impl<R: ReadWrite> RpPairingSocketProvider for RpPairingSocket<R> {
             self.read_counted(&mut magic, "magic").await?;
             super::observe_pairing(if magic == RPPAIRING_MAGIC { "RX frame magic matches" } else { "RX frame magic MISMATCH" });
 
+            if magic != RPPAIRING_MAGIC { return Err(super::trust::reject()); }
             let mut packet_len_bytes = [0u8; 2];
             self.read_counted(&mut packet_len_bytes, "length").await?;
             let packet_len = u16::from_be_bytes(packet_len_bytes);
+            if packet_len == 0 { return Err(super::trust::reject()); }
             super::observe_pairing(&format!("RX declared frame bytes={packet_len}"));
 
             let mut value = vec![0u8; packet_len as usize];

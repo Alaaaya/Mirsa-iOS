@@ -7,7 +7,7 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use plist::Dictionary;
 use plist_macro::plist_to_xml_bytes;
 use serde::de::Error;
-use tracing::{debug, warn};
+use tracing::warn;
 
 use crate::IdeviceError;
 
@@ -17,6 +17,8 @@ pub struct RpPairingFile {
     pub e_public_key: VerifyingKey,
     pub identifier: String,
     pub alt_irk: Option<Vec<u8>>,
+    pub peer_public_key: Option<VerifyingKey>,
+    pub peer_identifier: Option<String>,
 }
 
 impl RpPairingFile {
@@ -53,6 +55,8 @@ impl RpPairingFile {
             e_public_key: ed25519_public_key,
             identifier,
             alt_irk: None,
+            peer_public_key: None,
+            peer_identifier: None,
         }
     }
 
@@ -62,6 +66,8 @@ impl RpPairingFile {
         self.e_public_key = ed25519_public_key;
         self.e_private_key = ed25519_private_key;
         self.alt_irk = None;
+        self.peer_public_key = None;
+        self.peer_identifier = None;
     }
 
     /// Serialize to XML plist bytes.
@@ -82,13 +88,17 @@ impl RpPairingFile {
         if let Some(irk) = &self.alt_irk {
             dict.insert("alt_irk".into(), plist::Value::Data(irk.clone()));
         }
+        if let (Some(key), Some(id)) = (&self.peer_public_key, &self.peer_identifier) {
+            dict.insert("peer_public_key".into(), plist::Value::Data(key.to_bytes().to_vec()));
+            dict.insert("peer_identifier".into(), plist::Value::String(id.clone()));
+        }
         plist_to_xml_bytes(&dict)
     }
 
     /// Parse from plist bytes (XML or binary).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, IdeviceError> {
         let mut p: Dictionary = plist::from_bytes(bytes)?;
-        debug!("Read dictionary for rppairingfile: {p:#?}");
+        // Never log the private key dictionary.
 
         let public_key = match p
             .remove("public_key")
@@ -137,7 +147,23 @@ impl RpPairingFile {
             }
         };
 
+        if private_key.verifying_key() != public_key {
+            return Err(IdeviceError::UnexpectedResponse("local signing key mismatch".into()));
+        }
+        let pin = match (p.remove("peer_public_key"), p.remove("peer_identifier")) {
+            (None, None) => None, // Legacy is readable for migration, NEVER valid for PairVerify.
+            (Some(plist::Value::Data(k)), Some(plist::Value::String(id)))
+                if k.len() == 32 && !id.is_empty() && id.len() <= 1024 => {
+                let key = VerifyingKey::from_bytes(&k.try_into().unwrap())
+                    .map_err(|_| IdeviceError::UnexpectedResponse("invalid peer signing key".into()))?;
+                if key.is_weak() { return Err(IdeviceError::UnexpectedResponse("weak peer signing key".into())); }
+                Some((key, id))
+            }
+            _ => return Err(IdeviceError::UnexpectedResponse("incomplete peer pin".into())),
+        };
         Ok(Self {
+            peer_public_key: pin.as_ref().map(|p| p.0),
+            peer_identifier: pin.map(|p| p.1),
             e_private_key: private_key,
             e_public_key: public_key,
             identifier,
@@ -163,7 +189,7 @@ impl std::fmt::Debug for RpPairingFile {
         f.debug_struct("RpPairingFile")
             .field("e_public_key", &self.e_public_key)
             .field("identifier", &self.identifier)
-            .field("alt_irk", &self.alt_irk)
+            .field("has_alt_irk", &self.alt_irk.is_some())
             .finish()
     }
 }

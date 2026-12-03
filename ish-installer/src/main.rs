@@ -19,15 +19,16 @@ mod compat;
 mod discovery;
 mod ios_ux;
 mod read_log;
+mod record_store;
 mod service_check;
 mod test_install;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
     error::Error,
-    fs::{self, OpenOptions},
+    fs::{self},
     io::{self, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{PermissionsExt},
     path::Path,
     time::Duration,
 };
@@ -39,11 +40,15 @@ fn save_record(
     record: &RpPairingFile,
     host: &PairableHostInfo,
     peer: &PeerDevice,
+    old: Option<&[u8]>,
 ) -> Result<()> {
     // Preserve the upstream top-level fields for existing RpPairingFile readers,
     // plus versioned identity metadata needed by a future Mirsa native importer.
     let mut data: plist::Dictionary = plist::from_bytes(&record.to_bytes())?;
-    data.insert("mirsa_schema".into(), plist::Value::Integer(1.into()));
+    if record.peer_public_key.is_none() || record.peer_identifier.as_deref() != Some(&peer.account_id) {
+        return Err("authenticated peer pin missing".into());
+    }
+    data.insert("mirsa_schema".into(), plist::Value::Integer(2.into()));
     let mut host_data = plist::Dictionary::new();
     for (key, value) in [
         ("identifier", &host.identifier),
@@ -73,28 +78,7 @@ fn save_record(
     let mut bytes = Vec::new();
     plist::to_writer_xml(&mut bytes, &data)?;
 
-    if fs::symlink_metadata(dir)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("مجلد مرسى رابط رمزي، لن أحفظ مفاتيح الاقتران فيه.".into());
-    }
-    fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    // Never replace an existing trust record during a probe.
-    let tmp = dir.join("pairing.plist.pending");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    let target = dir.join("pairing.plist");
-    // link() is atomic and fails if target already exists.
-    let published = fs::hard_link(&tmp, &target);
-    fs::remove_file(&tmp)?;
-    published?;
+    record_store::publish(dir, &bytes, old)?;
     Ok(())
 }
 
@@ -118,7 +102,9 @@ async fn main() {
             std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية.");
             std::eprintln!("تفاصيل الاختبار بملف ~/.mirsa/read-device-debug.log");
         } else {
-            eprintln!("تعذّر إكمال اختبار مرسى. {err}");
+            let _ = err; // No device-controlled payloads, PINs or keys.
+            std::eprintln!("توقف الاقتران الآمن. ما صار تسجيل دخول Apple ID أو تثبيت.");
+            std::eprintln!("أعد أمر الاقتران لتوليد رمز جديد، بدون Apple ID.");
         }
         std::process::exit(1);
     }
@@ -158,17 +144,36 @@ async fn run() -> Result<()> {
         )
         .await?;
     }
+    let repair = args == ["--re-pair-secure"];
+    if !repair && args != ["--pair-secure"] {
+        return Err("use --pair-secure or --re-pair-secure only".into());
+    }
     let seconds: u64 = std::env::var("MIRSA_PROBE_SECONDS")
-        .unwrap_or_else(|_| "600".into())
+        .unwrap_or_else(|_| "300".into())
         .parse()?;
-    if !(1..=900).contains(&seconds) {
-        return Err("MIRSA_PROBE_SECONDS must be 1..900".into());
+    if !(1..=300).contains(&seconds) {
+        return Err("MIRSA_PROBE_SECONDS must be 1..300".into());
     }
     let home = std::env::var("HOME")?;
     let dir = Path::new(&home).join(".mirsa");
-    if dir.join("pairing.plist").exists() {
-        return Err("يوجد ملف اقتران محفوظ. الاختبار لن يستبدله.".into());
-    }
+    let _lease = record_store::lease(&dir)?;
+    let old = if repair {
+        let bytes = record_store::snapshot(&dir)?;
+        let _: RpPairingFile = RpPairingFile::from_bytes(&bytes)?;
+        std::println!("إعادة اقتران آمنة فقط، بدون Apple ID أو تثبيت. الملف القديم إله نسخة احتياطية بعد النجاح.");
+        Some(bytes)
+    } else {
+        if fs::symlink_metadata(dir.join("pairing.plist")).is_ok() {
+            return Err("existing record requires explicit --re-pair-secure".into());
+        }
+        None
+    };
+    let old_peer_udid = old.as_ref().map(|bytes| -> Result<String> {
+        let root: plist::Dictionary = plist::from_bytes(bytes)?;
+        Ok(root.get("mirsa_peer").and_then(plist::Value::as_dictionary)
+            .and_then(|p|p.get("udid")).and_then(plist::Value::as_string)
+            .filter(|s|!s.is_empty()).ok_or("legacy device identity missing")?.to_string())
+    }).transpose()?;
     diagnostics::init_file(&dir)?;
     idevice::remote_pairing::set_pairing_observer(diagnostics::record);
     diagnostics::record("probe started; waiting for incoming TCP");
@@ -197,7 +202,7 @@ async fn run() -> Result<()> {
     println!("شغّل LocalDevVPN واسمح لـ iSH بالوصول للشبكة المحلية.");
     println!("الاقتران لا يشترط Wi-Fi. افتح الإعدادات، الخصوصية والأمان، نمط المطور.");
     println!("اختر Pair with Mirsa وأدخل الرمز الظاهر أعلاه.");
-    println!("الاختبار ينتظر عشر دقائق كحد أقصى. ارجع إلى iSH لرؤية النتيجة.");
+    println!("الاختبار ينتظر خمس دقائق كحد أقصى. ارجع إلى iSH لرؤية النتيجة.");
     println!("TCP port {port}");
     io::stdout().flush()?;
     diagnostics::start();
@@ -270,6 +275,9 @@ async fn run() -> Result<()> {
             loop {
                 let (stream, peer_addr) = listener.accept().await?;
                 diagnostics::record(&format!("TCP accepted peer={} local={:?}; handshake starting", peer_addr, stream.local_addr()));
+                if !["127.0.0.1".parse::<std::net::IpAddr>()?, "::1".parse()?, "10.7.0.1".parse()?].contains(&peer_addr.ip()) {
+                    return Err("unexpected pairing source".into());
+                }
                 let socket = RpPairingSocket::new_device(stream);
                 let mut host = PairableHost::new(socket, host_info.clone()).with_setup_pin(pin.clone())?;
                 let mut attempt_record = record.clone();
@@ -277,17 +285,20 @@ async fn run() -> Result<()> {
                     host.accept(&mut attempt_record, |_| async {})).await;
                 match attempt {
                     Ok(Ok(peer)) => {
-                        diagnostics::record("SRP M6 sent; saving trust record");
-                        save_record(&dir, &attempt_record, &saved_host_info, &peer)?;
+                        if old_peer_udid.as_ref().is_some_and(|id|id != &peer.remotepairing_udid) {
+                            return Err("re-paired device differs from saved device; old record preserved".into());
+                        }
+                        diagnostics::record("SRP M6 sent; authenticated peer identity validated; saving trust record");
+                        save_record(&dir, &attempt_record, &saved_host_info, &peer, old.as_deref())?;
                         diagnostics::record("trust record saved; pairing successful");
                         break;
                     }
-                    Ok(Err(e)) => diagnostics::record(&format!("TCP pairing closed category={:?}; last stage above; listening for retry", std::mem::discriminant(&e))),
-                    Err(_) => diagnostics::record("TCP pairing timed out after 120s; closing; listening for retry"),
+                    Ok(Err(_)) => return Err("pairing failed; single-use code expired".into()),
+                    Err(_) => return Err("pairing timeout; single-use code expired".into()),
                 }
             }
-            println!("تم اقتران مرسى بنجاح.");
-            println!("تم الحفظ في ~/.mirsa/pairing.plist");
+            std::println!("تم الاقتران الآمن وحفظ مفتاح التحقق للآيفون. الملف القديم محفوظ كنسخة احتياطية.");
+            std::println!("ما صار تسجيل دخول Apple ID أو تثبيت.");
             Ok(())
         } => r,
         _ = tokio::time::sleep(Duration::from_secs(seconds)) => {
@@ -386,7 +397,12 @@ mod tests {
     fn private_record_roundtrip_no_overwrite() {
         let dir = std::env::temp_dir().join(format!("mirsa-probe-test-{}", std::process::id()));
         assert!(!dir.exists());
-        let rec = RpPairingFile::generate("test");
+        let mut rec = RpPairingFile::generate("test");
+        let key = RpPairingFile::generate("peer");
+        rec.peer_public_key = Some(key.e_public_key);
+        rec.peer_identifier = Some("test-account".into());
+        rec.alt_irk = Some(vec![1;16]);
+        let _lease = record_store::lease(&dir).unwrap();
         let host = PairableHostInfo::generate("Mirsa", "Mac17,7");
         let peer = PeerDevice {
             account_id: "test-account".into(),
@@ -395,7 +411,7 @@ mod tests {
             name: "test-device".into(),
             remotepairing_udid: "test-udid".into(),
         };
-        save_record(&dir, &rec, &host, &peer).unwrap();
+        save_record(&dir, &rec, &host, &peer, None).unwrap();
         let path = dir.join("pairing.plist");
         assert_eq!(
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -404,13 +420,13 @@ mod tests {
         let parsed = RpPairingFile::from_bytes(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(parsed.private_key_bytes(), rec.private_key_bytes());
         let metadata: plist::Dictionary = plist::from_bytes(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(metadata["mirsa_schema"].as_unsigned_integer(), Some(1));
+        assert_eq!(metadata["mirsa_schema"].as_unsigned_integer(), Some(2));
         assert_eq!(
             metadata["mirsa_peer"].as_dictionary().unwrap()["udid"].as_string(),
             Some("test-udid")
         );
         let before = fs::read(&path).unwrap();
-        assert!(save_record(&dir, &RpPairingFile::generate("other"), &host, &peer).is_err());
+        assert!(save_record(&dir, &RpPairingFile::generate("other"), &host, &peer, None).is_err());
         assert_eq!(fs::read(path).unwrap(), before);
         fs::remove_dir_all(dir).unwrap();
     }

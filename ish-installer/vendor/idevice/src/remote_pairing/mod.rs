@@ -28,6 +28,9 @@ mod rp_pairing_file;
 mod socket;
 pub mod tls_psk;
 mod tlv;
+mod trust;
+#[cfg(test)]
+mod trust_tests;
 pub mod tunnel;
 
 // export
@@ -55,6 +58,7 @@ pub struct RemotePairingClient<R: RpPairingSocketProvider> {
 
     client_cipher: ChaCha20Poly1305,
     server_cipher: ChaCha20Poly1305,
+    session_authenticated: bool,
 
     paired_peer_device: Option<PeerDevice>,
 }
@@ -74,6 +78,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             encryption_key: initial_key,
             client_cipher,
             server_cipher,
+            session_authenticated: false,
             paired_peer_device: None,
         }
     }
@@ -98,8 +103,8 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         &self.encryption_key
     }
 
-    /// Performs the RPPairing handshake, then pair-verify, falling back to a full
-    /// pair-setup if verification fails.
+    /// Performs the RPPairing handshake, then pinned pair-verify only.
+    /// Pair-setup is NEVER an automatic fallback after authentication failure.
     ///
     /// Both halves work against either of the services tvOS advertises. A
     /// successful return does not mean the connection can carry a tunnel, though:
@@ -113,12 +118,10 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
     where
         Fut: std::future::Future<Output = String>,
     {
+        let _ = pin_callback; // Pair-setup must be explicitly requested via pair(), never a downgrade.
+        trust::pin(pairing_file)?;
         self.attempt_pair_verify().await?;
-
-        if self.validate_pairing(pairing_file).await.is_err() {
-            self.pair(pairing_file, pin_callback).await?;
-        }
-        Ok(())
+        self.validate_pairing(pairing_file).await
     }
 
     /// Returns peer device info captured during this client's successful `pair()` flow.
@@ -134,6 +137,12 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         &mut self,
         pairing_file: &mut RpPairingFile,
     ) -> Result<(), IdeviceError> {
+        // Invalidate any previous session even when the pin is absent or M2 fails.
+        self.session_authenticated = false;
+        self.encryption_key = vec![0u8;32];
+        self.encrypted_sequence_number = 0;
+        // Mandatory before M1. Legacy records cannot authenticate any route.
+        trust::pin(pairing_file)?;
         let x_private_key = EphemeralSecret::random_from_rng(&mut rand::rng());
         let x_public_key = X25519PublicKey::from(&x_private_key);
 
@@ -177,6 +186,8 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             return Err(RemotePairingError::PairVerifyFailed.into());
         }
 
+        trust::state(&data, 2)?;
+        let peer_ephemeral = trust::field(&data, tlv::PairingDataComponentType::PublicKey)?;
         let device_public_key = match data
             .iter()
             .find(|x| x.tlv_type == tlv::PairingDataComponentType::PublicKey)
@@ -199,11 +210,11 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
                 ));
             }
         };
+        if peer_ephemeral.as_slice() != peer_pub_bytes { return Err(trust::reject()); }
         let device_public_key = x25519_dalek::PublicKey::from(peer_pub_bytes);
         let shared_secret = x_private_key.diffie_hellman(&device_public_key);
 
-        // Save the raw shared secret as the encryption key for tunnel PSK
-        self.encryption_key = shared_secret.as_bytes().to_vec();
+        if !shared_secret.was_contributory() { return Err(trust::reject()); }
 
         // Derive encryption key with HKDF-SHA512
         let hk =
@@ -215,6 +226,12 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         // ChaCha20Poly1305 AEAD cipher
         let cipher = ChaCha20Poly1305::new(chacha20poly1305::Key::from_slice(&okm));
 
+        // Authenticate the responder BEFORE disclosing our long-term identity/signature.
+        let encrypted = trust::field(&data, tlv::PairingDataComponentType::EncryptedData)?;
+        let plain = cipher.decrypt(Nonce::from_slice(b"\x00\x00\x00\x00PV-Msg02"),
+            encrypted.as_slice()).map_err(|_| trust::reject())?;
+        let identity = tlv::deserialize_tlv8(&plain)?;
+        trust::verify_identity(&identity, pairing_file, &peer_pub_bytes, &x_public_key.to_bytes())?;
         let ed25519_signing_key = &mut pairing_file.e_private_key;
 
         let mut signbuf = Vec::with_capacity(32 + pairing_file.identifier.len() + 32);
@@ -290,10 +307,14 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             return Err(RemotePairingError::PairVerifyFailed.into());
         }
 
+        trust::state(&data, 4)?;
+        // Publish session secrets only after authenticated M2 and accepted M4.
+        self.encryption_key = shared_secret.as_bytes().to_vec();
         // Re-derive main encryption ciphers from the X25519 shared secret
         let (cc, sc) = Self::derive_main_ciphers(&self.encryption_key);
         self.client_cipher = cc;
         self.server_cipher = sc;
+        self.session_authenticated = true;
 
         Ok(())
     }
@@ -374,6 +395,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
 
         pairing_file.alt_irk = Some(peer_device.alt_irk.clone());
         self.paired_peer_device = Some(peer_device);
+        self.session_authenticated = true;
 
         Ok(())
     }
@@ -535,11 +557,11 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             },
             tlv::TLV8Entry {
                 tlv_type: tlv::PairingDataComponentType::PublicKey,
-                data: a_public[..254].to_vec(),
+                data: a_public[..255].to_vec(),
             },
             tlv::TLV8Entry {
                 tlv_type: tlv::PairingDataComponentType::PublicKey,
-                data: a_public[254..].to_vec(),
+                data: a_public[255..].to_vec(),
             },
             tlv::TLV8Entry {
                 tlv_type: tlv::PairingDataComponentType::Proof,
@@ -639,6 +661,12 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
             "model": "computer-model",
             "name": self.sending_host.as_str()
         });
+        #[cfg(test)]
+        let device_info = {
+            let mut d = device_info.as_dictionary().unwrap().clone();
+            d.insert("remotepairing_udid".into(), plist::Value::String("fixture-udid".into()));
+            plist::Value::Dictionary(d)
+        };
         let device_info = opack::plist_to_opack(&device_info);
 
         let tlv = tlv::serialize_tlv8(&[
@@ -744,11 +772,13 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
                     aad: b"",
                 },
             )
-            .expect("decryption failure!");
+            .map_err(|_| trust::reject())?;
 
         let tlv = tlv::deserialize_tlv8(&plaintext)?;
 
-        debug!("Decrypted plaintext TLV: {tlv:?}");
+        let (peer_key, peer_id) = trust::setup_identity(&tlv, encryption_key, false)?;
+        pairing_file.peer_public_key = Some(peer_key);
+        pairing_file.peer_identifier = Some(peer_id);
         Ok(tlv)
     }
 
@@ -763,6 +793,7 @@ impl<R: RpPairingSocketProvider> RemotePairingClient<R> {
         )
         .map_err(|e| IdeviceError::InternalError(e.to_string()))?;
 
+        if !self.session_authenticated { return Err(trust::reject()); }
         // Build nonce: 8-byte LE sequence number + 4 zero bytes
         let mut nonce_bytes = [0u8; 12];
         nonce_bytes[..8].copy_from_slice(&self.encrypted_sequence_number.to_le_bytes());

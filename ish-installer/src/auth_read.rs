@@ -9,7 +9,7 @@ use std::{
     fs::OpenOptions,
     io::Read,
     net::{IpAddr, SocketAddr, UdpSocket},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     time::{Duration, Instant},
 };
@@ -28,7 +28,8 @@ struct Saved {
 }
 
 fn load(dir: &Path) -> Result<Saved> {
-    if std::fs::symlink_metadata(dir)?.file_type().is_symlink() {
+    let dm = std::fs::symlink_metadata(dir)?;
+    if !dm.is_dir() || dm.permissions().mode() & 0o077 != 0 || dm.uid() != unsafe {libc::getuid()} {
         return Err("مجلد الاقتران رابط رمزي، لم أغيّر أي ملف.".into());
     }
     let file = OpenOptions::new()
@@ -36,7 +37,7 @@ fn load(dir: &Path) -> Result<Saved> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(dir.join("pairing.plist"))?;
     let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > MAX_RECORD || meta.permissions().mode() & 0o077 != 0 {
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe {libc::getuid()} || meta.len() > MAX_RECORD || meta.permissions().mode() & 0o077 != 0 {
         return Err("ملف الاقتران مو ملف خاص صالح. لم أغيّر صلاحياته أو محتواه.".into());
     }
     let mut bytes = Vec::new();
@@ -48,7 +49,7 @@ fn load(dir: &Path) -> Result<Saved> {
     if root
         .get("mirsa_schema")
         .and_then(plist::Value::as_unsigned_integer)
-        != Some(1)
+        .is_none_or(|v| v != 1 && v != 2)
     {
         return Err("صيغة ملف الاقتران غير مدعومة.".into());
     }
@@ -71,6 +72,10 @@ fn load(dir: &Path) -> Result<Saved> {
         .ok_or("مفتاح اكتشاف الجهاز ناقص.")?
         .to_vec();
     let pairing = RpPairingFile::from_bytes(&bytes)?;
+    if root.get("mirsa_schema").and_then(plist::Value::as_unsigned_integer) == Some(2)
+        && (pairing.peer_public_key.is_none() || pairing.peer_identifier.as_deref() != Some(text("account_id")?.as_str())) {
+        return Err("ملف الاقتران الآمن ناقص، لازم إعادة اقتران صريحة.".into());
+    }
     if pairing.alt_irk.as_deref() != Some(peer_irk.as_slice()) {
         return Err("مفتاحا هوية الجهاز غير متطابقين.".into());
     }
@@ -261,14 +266,14 @@ async fn connect_candidates(
     }
     Err(last.unwrap_or_else(|| "no authenticated discovery endpoint".into()))
 }
-fn require_pinned_peer(endpoint: SocketAddr) -> Result<()> {
-    if endpoint.ip().to_string() == DEVICE {
-        return Ok(());
+fn require_pinned_peer(endpoint: SocketAddr, pairing: &RpPairingFile) -> Result<()> {
+    let ip = endpoint.ip();
+    if ![DEVICE.parse::<IpAddr>()?, "127.0.0.1".parse()?, "::1".parse()?].contains(&ip)
+        || pairing.peer_public_key.is_none() || pairing.peer_identifier.is_none() {
+        read_log::record("stage=peer-trust blocked re-pair-required no-pairing-bytes-sent");
+        return Err("ملف الاقتران القديم ما فيه مفتاح تحقق للآيفون. لازم إعادة اقتران آمنة، بدون Apple ID.".into());
     }
-    read_log::record(
-        "stage=peer-trust blocked legacy-record-no-peer-public-key no-pairing-bytes-sent",
-    );
-    Err("منفذ loopback فتح، بس ملف الاقتران القديم ما فيه مفتاح للتحقق من هوية الطرف. وقفت قبل إرسال أي بيانات اقتران، بدون تجاوز الأمان.".into())
+    Ok(())
 }
 
 fn browse_socket() -> Result<UdpSocket> {
@@ -432,7 +437,7 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
     let (stream, endpoint) = connect_candidates(&endpoints).await?;
     // Legacy records lack peer signature verification. A loopback listener
     // responding to TCP is NOT proof that it is the saved iPhone.
-    require_pinned_peer(endpoint)?;
+    require_pinned_peer(endpoint, &saved.pairing)?;
     let mut pairing =
         RemotePairingClient::new(RpPairingSocket::new(stream), saved.pairing.identifier());
     // The initial handshake requests verification only. Never call connect(),
@@ -752,9 +757,10 @@ mod tests {
     }
     #[test]
     fn legacy_peer_trust_is_never_widened_to_loopback_or_arbitrary_ips() {
-        assert!(require_pinned_peer("10.7.0.1:54321".parse().unwrap()).is_ok());
+        let record = RpPairingFile::generate("legacy");
+        assert!(require_pinned_peer("10.7.0.1:54321".parse().unwrap(), &record).is_err());
         for endpoint in ["127.0.0.1:54321", "[::1]:54321", "192.168.1.1:54321"] {
-            assert!(require_pinned_peer(endpoint.parse().unwrap()).is_err());
+            assert!(require_pinned_peer(endpoint.parse().unwrap(), &record).is_err());
         }
     }
     #[tokio::test]
@@ -766,7 +772,7 @@ mod tests {
         let addr = live.local_addr().unwrap();
         let (stream, chosen) = connect_candidates(&[refused, addr]).await.unwrap();
         assert_eq!(chosen, addr);
-        assert!(require_pinned_peer(chosen).is_err());
+        assert!(require_pinned_peer(chosen, &RpPairingFile::generate("legacy")).is_err());
         drop(stream);
         let (mut peer, _) = live.accept().await.unwrap();
         use tokio::io::AsyncReadExt;
@@ -842,7 +848,16 @@ mod safety_tests {
         };
         let mut record = RpPairingFile::generate("synthetic-host");
         record.alt_irk = Some(peer.alt_irk.clone());
-        crate::save_record(&dir, &record, &host, &peer).unwrap();
+        let pin = RpPairingFile::generate("peer");
+        record.peer_public_key = Some(pin.e_public_key);
+        record.peer_identifier = Some(peer.account_id.clone());
+        { let _lease = crate::record_store::lease(&dir).unwrap();
+          crate::save_record(&dir, &record, &host, &peer, None).unwrap(); }
+        let path = dir.join("pairing.plist");
+        let mut legacy: plist::Dictionary = plist::from_file(&path).unwrap();
+        legacy.insert("mirsa_schema".into(), plist::Value::Integer(1.into()));
+        legacy.remove("peer_public_key"); legacy.remove("peer_identifier");
+        plist::to_file_xml(&path, &legacy).unwrap();
         dir
     }
     #[test]
@@ -852,7 +867,7 @@ mod safety_tests {
         let saved = load(&dir).unwrap();
         assert_eq!(saved.peer_udid, "test-udid");
         assert_eq!(std::fs::read(dir.join("pairing.plist")).unwrap(), before);
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -885,4 +900,38 @@ mod safety_tests {
         assert!(load(&dir).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
+    #[test]
+    fn versioned_pin_roundtrip_and_malformed_missing_or_mismatched_pins_fail_closed() {
+        let dir=std::env::temp_dir().join(format!("mirsa-pins-{:016x}",rand::random::<u64>()));
+        let _lock=crate::record_store::lease(&dir).unwrap();
+        let mut rec=RpPairingFile::generate("fixture");let phone=RpPairingFile::generate("phone");
+        rec.peer_public_key=Some(phone.e_public_key);rec.peer_identifier=Some("phone".into());rec.alt_irk=Some(vec![3;16]);
+        let peer=PeerDevice{account_id:"phone".into(),alt_irk:vec![3;16],model:"fixture".into(),name:"fixture".into(),remotepairing_udid:"fixture".into()};
+        crate::save_record(&dir,&rec,&PairableHostInfo::generate("fixture","fixture"),&peer,None).unwrap();
+        let path=dir.join("pairing.plist");let good=std::fs::read(&path).unwrap();
+        for endpoint in ["127.0.0.1:1234","[::1]:1234","10.7.0.1:1234"]{
+            let loaded=load(&dir).unwrap();assert!(require_pinned_peer(endpoint.parse().unwrap(),&loaded.pairing).is_ok());
+        }
+        assert!(require_pinned_peer("192.168.1.2:1234".parse().unwrap(),&load(&dir).unwrap().pairing).is_err());
+        for case in 0..8{
+            let mut root:plist::Dictionary=plist::from_bytes(&good).unwrap();
+            match case{
+                0=>{root.remove("peer_public_key");},
+                1=>{root.remove("peer_identifier");},
+                2=>{root.insert("peer_public_key".into(),plist::Value::Data(vec![0;32]));},
+                3=>{root.insert("peer_public_key".into(),plist::Value::Data(vec![3;31]));},
+                4=>{root.insert("peer_identifier".into(),"other".into());},
+                5=>{root.insert("mirsa_schema".into(),plist::Value::Integer(3u64.into()));},
+                6=>{root.insert("public_key".into(),plist::Value::Data(phone.public_key_bytes()));},
+                _=>{root.insert("peer_identifier".into(),"".into());},
+            }
+            let mut bytes=vec![];plist::to_writer_xml(&mut bytes,&root).unwrap();std::fs::write(&path,bytes).unwrap();
+            assert!(load(&dir).is_err(),"case={case}");
+        }
+        // A legacy backup, even with correct pins, is never an automatic fallback.
+        std::fs::write(dir.join("pairing.legacy-fixture.backup"),&good).unwrap();
+        std::fs::remove_file(&path).unwrap();assert!(load(&dir).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }
