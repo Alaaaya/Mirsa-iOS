@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Run real error-boundary setters with Combine, without AppsStore startup I/O."""
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -75,19 +74,17 @@ final class AppsErrorBoundaryTests: XCTestCase {
 }
 """
 harness = harness.replace("BOUNDARY", boundary)
-classes = [("InstallErrorTextTests", tests), ("AppsErrorBoundaryTests", harness)]
-entries = []
-for name, source in classes:
-    methods = re.findall(r"func (test\w+)\(\)", source)
-    entries.append("testCase([" + ", ".join(f'("{method}", {name}.{method})' for method in methods) + "])")
-source = sanitizer + "\n" + tests + "\n" + harness + "\nXCTMain([" + ", ".join(entries) + "])\n"
+source = sanitizer + "\n" + tests + "\n" + harness
 with tempfile.TemporaryDirectory(prefix="mirsa-error-tests-") as folder:
-    main = Path(folder) / "main.swift"
-    binary = Path(folder) / "error-tests"
-    main.write_text(source)
-    developer = Path(subprocess.check_output(["xcode-select", "-p"], text=True).strip())
-    frameworks = developer / "Platforms/MacOSX.platform/Developer/Library/Frameworks"
-    subprocess.run([swiftc, "-swift-version", "5", "-F", str(frameworks),
-                    "-Xlinker", "-rpath", "-Xlinker", str(frameworks),
-                    str(main), "-o", str(binary)], check=True)
-    subprocess.run([str(binary)], check=True, timeout=45)
+    package = Path(folder)
+    (package / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "MirsaErrorRegression", platforms: [.macOS(.v13)],
+    targets: [.testTarget(name: "MirsaErrorTests", path: "Tests")])
+""")
+    testdir = package / "Tests"
+    testdir.mkdir()
+    (testdir / "ErrorTests.swift").write_text(source)
+    # SwiftPM discovers XCTest cases and configures Apple's Swift XCTest overlay.
+    subprocess.run(["swift", "test", "--package-path", str(package)],
+                   check=True, timeout=180)
