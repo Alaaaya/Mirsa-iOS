@@ -13,3 +13,14 @@ Startup metadata failures now identify whether the native device connection/look
 The prior generic startup error was reproduced from the exact shipped payload with a successful synthetic helper response missing installed entitlements. That demonstrates a diagnostic gap, not the physical reason for wifi13. Turning LocalDevVPN on during the attempt is not enough to establish a transport cause. Offline cases cover one helper that succeeds after simulated late VPN availability, a failed lookup/transport, an empty app catalog, and incomplete metadata. There is no connection or account retry. If the native final read-only completion line is printed, its scoped lookup and private snapshot write have completed; device model/version lines alone do not prove that.
 
 Code order places snapshot parsing and the mandatory update gate before the public anisette catalog, attestation setup, credential form and Apple account submission. A failure at that gate cannot submit account credentials. This does not mean zero network activity, since the shell can fetch public packages and the GitHub payload before the local helper runs. The physical wifi13 metadata was not captured, so neither the exact missing field nor a general no-contact claim is inferred from stage=startup alone.
+
+
+Offline team diagnostics preserve every identity gate and comparison order.
+A team mismatch reports its fixed field source, expected team, and both team
+field descriptors. Only exactly ten ASCII alphanumeric characters may appear
+as an actual team value. Other strings are fully redacted with a capped length;
+missing, null and wrong types are distinct. No arbitrary strings, raw metadata,
+entitlements, container paths, device IDs or credentials are printed.
+An absent optional TeamIdentifier still remains optional. A matching Apple ID
+does not establish the actual installed team. No account or device attempt
+is authorized by downloading this diagnostic build.

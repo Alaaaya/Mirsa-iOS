@@ -22,6 +22,12 @@ def helper(args,**kw):
  value=metadata()
  if mode=='missing-entitlements':del value['apps']['com.alaa.mirsa']['Entitlements']
  if mode=='late-vpn-empty':value['apps']={}
+ if mode=='team-missing':del value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']
+ if mode=='team-list':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']=['PRIVATE-TOKEN']
+ if mode=='team-different':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']='A1B2C3D4E5'
+ if mode=='team-meta-different':value['apps']['com.alaa.mirsa']['TeamIdentifier']='Z9Y8X7W6V5'
+ if mode=='team-meta-bool':value['apps']['com.alaa.mirsa']['TeamIdentifier']=True
+ if mode=='team-malicious':value['apps']['com.alaa.mirsa']['Entitlements']['com.apple.developer.team-identifier']='\u202ePRIVATE-\\x1b<script>'
  raw=b'PRIVATE-BROKEN-PLIST'if mode=='malformed-snapshot'else plistlib.dumps(value)
  Path(args[2]).write_bytes(raw)
  return subprocess.CompletedProcess(args,0,stdout='Device information read. No installation performed.\n')
@@ -37,7 +43,12 @@ print('STARTUP-CLI-PTY-OK',flush=True)
 class StartupPTY(unittest.TestCase):
  def test_cli_fixed_labels_without_credentials_and_terminal_restored(self):
     root=Path(__file__).resolve().parent
-    for mode,expected in [('missing-entitlements',b'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot metadata=no-installed-app'),('late-vpn-valid',b'stage=anisette-catalog')]:
+    for mode,expected in [('missing-entitlements',b'stage=device-metadata substage=update-main-identity metadata=missing-entitlements local_class=BoundaryError'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot metadata=no-installed-app'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'team_entitlement=missing team_metadata=string:value=U4Q689E4A3'),
+        ('team-list',b'team_entitlement=list'),
+        ('team-different',b'team_source=Entitlements.com.apple.developer.team-identifier team_expected=U4Q689E4A3 team_entitlement=string:value=A1B2C3D4E5'),
+        ('team-meta-different',b'team_source=TeamIdentifier team_expected=U4Q689E4A3 team_entitlement=string:value=U4Q689E4A3 team_metadata=string:value=Z9Y8X7W6V5'),
+        ('team-meta-bool',b'team_metadata=bool'),
+        ('team-malicious',b'team_entitlement=string:redacted:length=')]:
         master,slave=pty.openpty();proc=None;raw=b''
         try:
             fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',30,180,0,0));before=termios.tcgetattr(slave)
@@ -49,8 +60,8 @@ class StartupPTY(unittest.TestCase):
                 if select.select([master],[],[],.05)[0]:raw+=os.read(master,65536)
             while select.select([master],[],[],0)[0]:raw+=os.read(master,65536)
             self.assertEqual(proc.returncode,0,raw.decode(errors='replace'))
-            self.assertIn(b'STARTUP-CLI-PTY-OK',raw);self.assertIn(expected,raw)
-            for secret in (b'PRIVATE-',b'Apple ID',b'Verification code'):self.assertNotIn(secret,raw)
+            self.assertIn(b'STARTUP-CLI-PTY-OK',raw);self.assertIn(expected,b' '.join(raw.split()))
+            for secret in (b'PRIVATE-',b'Apple ID',b'Verification code',b'<script>',b'\xe2\x80\xae'):self.assertNotIn(secret,raw)
             self.assertEqual(before[:6],termios.tcgetattr(slave)[:6])
         finally:
             if proc and proc.poll()is None:proc.kill();proc.wait()

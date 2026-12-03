@@ -184,7 +184,7 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "a790790977b8de704a3f9b20f5b78076761f20f992c6431fa2783fa58561fc4c",
+      "sha256": "d1479980de510ab633fa8f798648b7e5e218b1b2a38ceb8e1158fb8d5085aad0",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
@@ -206,7 +206,7 @@
     {
       "path": "vendor/mirsa_ashell/update.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "2fc49e66c1e6451828fcd267fc1b070f14ef94b85dc7d040dbcc8844b14416d3"
+      "sha256": "34c13437961c19dcf8f4b7737aaa02520b8950b8d853d110046c492c09ebf4cd"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",

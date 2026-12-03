@@ -187,6 +187,12 @@ def error_summary(exc):
                      if type(e) is BoundaryError and vars(e).get('update_reason') in update_reasons), None)
     if metadata is not None:
         result += ' metadata=' + metadata
+        if metadata == 'team-mismatch':
+            from .update import team_diagnostic
+            team_error = next((e for e in reversed(chain) if type(e) is BoundaryError
+                               and vars(e).get('update_reason') == metadata), None)
+            if team_error is not None:
+                result += team_diagnostic(team_error)
     if substage:
         # Fixed built-in/library class names only, never exception messages or
         # arbitrary class/module names from upstream or response data.
