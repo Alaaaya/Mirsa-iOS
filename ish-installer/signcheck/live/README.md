@@ -239,3 +239,64 @@ JSON tokens and restore terminal modes. Nineteen independent crypto fixtures
 and their offline system-OpenSSL generator are bundled for reproducibility.
 No Apple authentication, provisioning, device/install call, marker reset or
 new grant was made. Download only. The new build is not physically tested.
+
+
+Developer-provisioning compatibility and safe diagnostics
+
+The owner reports wifi08 reached developer-provisioning after app tokens. No
+physical exception class, resultCode, response bytes or exact failing operation
+was supplied. This release does not claim to identify the physical root cause,
+and does not infer a cached account or absent 2FA from unseen prompts.
+
+Fresh public SideSign and AltSign developer-service implementations were read.
+Developer requests now include their Xcode user agent, plist accept/language,
+app identifier, existing Xcode version, provider client-info, and locale fields.
+Known numeric routing/account header fields are normalized; malformed header
+values fail locally. addDevice includes the reference DTDK_Platform=ios field.
+Developer response decoding explicitly accepts XML (including headerless plist
+or dict), binary plist and JSON dictionaries with a 4MiB bound. Empty, entity,
+non-finite JSON and non-dictionary inputs are rejected. JSON certificate DER
+strings are strictly base64-decoded once; plist data is already bytes.
+
+The old plistlib auto-sniffer reproducibly rejects synthetic headerless-dict
+and JSON portal responses with InvalidFileException. Missing Xcode metadata
+and absent per-operation diagnostics are verified source-level differences.
+Neither observation proves what happened on the phone. Existing legacy
+certificate list/submit endpoints and reuse-first CSR-once matching are kept.
+Current public clients also have v1 certificate-list and direct certificate
+response variants; this patch does not speculate that those caused wifi08,
+add paid-team hosts, or change the existing certificate request sequence.
+
+Every main provisioning phase now has a fixed allowlisted substage. Portal
+transport, headers, body encoding, response parsing and rejection are separate;
+safe diagnostics preserve the deepest substage plus the fixed portal operation.
+Only a bounded numeric developer code, HTTP status, fixed exception class and
+allowlisted endpoint are reported. Upstream messages, response contents, team,
+account, device, key, certificate, profile, token and URL query data are never
+logged or retained in DeveloperError. No automatic retry, revoke or reset.
+
+Additional full-main tests do not replace DeveloperSession or provisioning
+helpers. They run real SRP, independently generated OpenSSL SPD/GCM fixtures,
+the real 2FA form, the real app-token path, all provisioning requests, actual
+RSA-key/CSR creation, synthetic certificate issuance and profile decoding.
+Only the HTTPS opener/provider/local device-info helper are synthetic; the
+test stops before local signing to avoid pretending a profile is genuine.
+All five portal encodings reach profile decoding. Every portal operation is
+also rejected independently, with tests for HTTP 401/403/429/500, malformed
+responses, unsafe headers, ambiguous teams, key errors, certificate reuse,
+CSR-once, no revoke/retry/install/session, consumed marker and RAM cleanup.
+Two additional real-terminal cases type credentials and code, complete portal
+provisioning, resize and restore terminal modes with no disclosure Enter.
+
+Working SRP, push/2FA, app-token crypto/parser, explicit code-send controls,
+automatic anisette privacy disclosure, schema2 Wi-Fi pairing, test-app bundle
+isolation and one-use attempt boundaries are unchanged. Fifteen frozen working
+authentication/isolation AST fingerprints still pass. The native helper and
+unsigned IPA are byte-identical. Tests use blocked network and DNS on source
+and extracted payload under Alpine 3.14 x86 Python 3.9.17/cryptography 3.3.2,
+CPython 3.9.25 and CPython 3.12, plus compile and shell-syntax checks.
+
+No Apple authentication/provisioning/account call, real device or install
+call, marker reset, new grant, merge or release occurred. wifi08 stays consumed.
+The artifact is download-only and physically untested. A later single account
+attempt needs new explicit approval; no run command or grant is supplied.

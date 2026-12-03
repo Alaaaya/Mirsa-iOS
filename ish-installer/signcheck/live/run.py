@@ -14,7 +14,7 @@ from mirsa_ashell.grandslam import AppleAccount, GrandSlam
 from mirsa_ashell.anisette import RemoteV3AnisetteProvider, DirectoryKV, servers
 from mirsa_ashell.devsession import DeveloperSession
 from mirsa_ashell.security import StateStore
-from mirsa_ashell.net import diagnostic_stage, error_summary
+from mirsa_ashell.net import diagnostic_stage, diagnostic_substage, error_summary
 BASE = "com.alaa.mirsa.signcheck"
 PROTECTED = {"com.alaa.mirsa", "com.alaa.mirsa.S72V3W2Y49", "app.mirsa.katvoice", "com.alaa.mirsa.setup"}
 
@@ -335,27 +335,37 @@ def main():
             with diagnostic_stage("apple-account-token"):
                 token = account.get_app_token()
             with diagnostic_stage("developer-provisioning"):
-                session = DeveloperSession(provider.get_anisette_data, token.token, account.spd["adsid"])
-                teams = p.list_teams(session)
-                if len(teams) != 1:
-                    raise BoundaryError("Cannot safely choose one signing team")
-                team = teams[0]
-                bundle = p.team_suffixed_bundle_id(BASE, team.team_id)
-                if not allowed_bundle(bundle):
-                    raise BoundaryError("Unexpected standalone bundle identity")
-                key_file = private / "signing-key.der"
-                if key_file.exists():
-                    if key_file.is_symlink() or key_file.stat().st_mode & 0o077:
-                        raise BoundaryError("Unsafe signing key storage")
-                    key = p.load_private_key(key_file.read_bytes())
-                else:
-                    key = p.generate_private_key()
-                    private_write(key_file, p.private_key_to_der(key))
+                with diagnostic_substage("developer-session"):
+                    session = DeveloperSession(provider.get_anisette_data, token.token, account.spd["adsid"])
+                    session.client_info = client_info.get("client_info", "")
+                with diagnostic_substage("developer-list-teams"):
+                    teams = p.list_teams(session)
+                with diagnostic_substage("developer-select-team"):
+                    if len(teams) != 1:
+                        raise BoundaryError("Cannot safely choose one signing team")
+                    team = teams[0]
+                with diagnostic_substage("developer-bundle"):
+                    bundle = p.team_suffixed_bundle_id(BASE, team.team_id)
+                    if not allowed_bundle(bundle):
+                        raise BoundaryError("Unexpected standalone bundle identity")
+                with diagnostic_substage("developer-key"):
+                    key_file = private / "signing-key.der"
+                    if key_file.exists():
+                        if key_file.is_symlink() or key_file.stat().st_mode & 0o077:
+                            raise BoundaryError("Unsafe signing key storage")
+                        key = p.load_private_key(key_file.read_bytes())
+                    else:
+                        key = p.generate_private_key()
+                        private_write(key_file, p.private_key_to_der(key))
                 progress('Preparing the test app signing profile. No certificates will be revoked.')
-                cert = certificate_once(session, team, key)
-                p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
-                app_ids = p.register_app_ids(session, team, {bundle: "Mirsa Signcheck Test"})
-                profile = p.download_team_provisioning_profile(session, team, app_ids[bundle])
+                with diagnostic_substage("developer-certificate"):
+                    cert = certificate_once(session, team, key)
+                with diagnostic_substage("developer-device"):
+                    p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
+                with diagnostic_substage("developer-appids"):
+                    app_ids = p.register_app_ids(session, team, {bundle: "Mirsa Signcheck Test"})
+                with diagnostic_substage("developer-profile"):
+                    profile = p.download_team_provisioning_profile(session, team, app_ids[bundle])
             with diagnostic_stage("local-signing"):
                 profiles = {bundle: profile.encoded_profile}
                 identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)

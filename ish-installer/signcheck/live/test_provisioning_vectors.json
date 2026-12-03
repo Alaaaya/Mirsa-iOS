@@ -1,0 +1,68 @@
+{
+  "reference_note": "Synthetic, hand-authored response contracts using QH65B2 names in public provisioning sources, not captured Apple/account data. Certificate DER and profiles are generated locally during tests, never account material.",
+  "listTeams": {
+    "resultCode": 0,
+    "teams": [
+      {
+        "teamId": "A1B2C3D4E5",
+        "name": "PRIVATE-TEAM-NOT-LOGGED",
+        "type": "Individual",
+        "status": "active"
+      }
+    ]
+  },
+  "listAllDevelopmentCerts": {
+    "resultCode": 0,
+    "certificates": []
+  },
+  "submitDevelopmentCSR": {
+    "resultCode": 0,
+    "certRequest": {
+      "certRequestId": "SYNTHETIC-CERT-ID"
+    }
+  },
+  "listDevices": {
+    "resultCode": 0,
+    "devices": []
+  },
+  "addDevice": {
+    "resultCode": 0,
+    "device": {
+      "deviceNumber": "0000000000000000000000000000000000000000",
+      "name": "PRIVATE-DEVICE-NOT-LOGGED"
+    }
+  },
+  "listAppIds": {
+    "resultCode": 0,
+    "appIds": [],
+    "maxQuantity": 10,
+    "availableQuantity": 10
+  },
+  "addAppId": {
+    "resultCode": 0,
+    "appId": {
+      "appIdId": "SYNTHETIC-APP-ID",
+      "identifier": "com.alaa.mirsa.signcheck.A1B2C3D4E5",
+      "name": "Mirsa Signcheck Test"
+    }
+  },
+  "downloadTeamProvisioningProfile": {
+    "resultCode": 0,
+    "provisioningProfile": {
+      "provisioningProfileId": "SYNTHETIC-PROFILE-ID",
+      "UUID": "SYNTHETIC-PROFILE-UUID",
+      "name": "PRIVATE-PROFILE-NOT-LOGGED",
+      "encodedProfile": "U1lOVEhFVElDLVBST0ZJTEU="
+    }
+  },
+  "errors": [
+    {
+      "resultCode": 7460,
+      "userString": "PRIVATE-MAX-CERTIFICATES-NOT-LOGGED"
+    },
+    {
+      "resultCode": 8101,
+      "resultString": "PRIVATE-REJECTED-NOT-LOGGED"
+    }
+  ]
+}

@@ -27,7 +27,15 @@ SAFE_PATHS = frozenset({"/servers.json", "/v3/client_info", "/v3/get_headers",
     "/auth/verify/trusteddevice", "/auth/verify/trusteddevice/securitycode",
     "/auth/verify/phone", "/auth/verify/phone/securitycode",
     "/grandslam/MidService/startMachineProvisioning",
-    "/grandslam/MidService/finishMachineProvisioning"})
+    "/grandslam/MidService/finishMachineProvisioning",
+    "/services/QH65B2/listTeams.action",
+    "/services/QH65B2/ios/listAllDevelopmentCerts.action",
+    "/services/QH65B2/ios/submitDevelopmentCSR.action",
+    "/services/QH65B2/ios/listDevices.action",
+    "/services/QH65B2/ios/addDevice.action",
+    "/services/QH65B2/ios/listAppIds.action",
+    "/services/QH65B2/ios/addAppId.action",
+    "/services/QH65B2/ios/downloadTeamProvisioningProfile.action"})
 
 
 def safe_endpoint(url):
@@ -62,7 +70,14 @@ SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-server-proof", "spd-decrypt", "spd-input", "spd-key-derive", "spd-aes-cbc",
     "spd-padding", "spd-parse", "spd-type", "auth-status", "twofactor-numbers", "twofactor-request",
     "twofactor-verify", "apptokens", "apptokens-response", "apptokens-decrypt",
-    "apptokens-parse", "apptokens-fields"})
+    "apptokens-parse", "apptokens-fields",
+    "developer-session", "developer-list-teams", "developer-select-team",
+    "developer-bundle", "developer-key", "developer-certificate",
+    "developer-list-certificates", "developer-submit-csr", "developer-device",
+    "developer-list-devices", "developer-add-device", "developer-appids",
+    "developer-list-appids", "developer-add-appid", "developer-profile",
+    "developer-download-profile", "developer-request", "developer-request-body",
+    "developer-headers", "developer-response-parse", "developer-response-status"})
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
 
 
@@ -95,7 +110,7 @@ def annotate_http_error(exc, status, url):
     if type(status) is int and 100 <= status <= 599:
         exc._mirsa_http_status = status
     exc._mirsa_endpoint = safe_endpoint(url)
-    if _SUBSTAGE.get() in SUBSTAGES:
+    if _SUBSTAGE.get() in SUBSTAGES and vars(exc).get("_mirsa_substage") not in SUBSTAGES:
         exc._mirsa_substage = _SUBSTAGE.get()
     return exc
 
@@ -134,6 +149,15 @@ def error_summary(exc):
                        and 100 <= e._mirsa_http_status <= 599), None)
     apple = next((e for e in reversed(chain) if type(vars(e).get("apple_ec", None)) is int
                   and -2147483648 <= e.apple_ec <= 2147483647), None)
+    developer = next((e for e in reversed(chain)
+                      if type(vars(e).get("developer_code")) is int
+                      and -2147483648 <= e.developer_code <= 2147483647), None)
+    if developer is not None:
+        result += " developer_code=" + str(developer.developer_code)
+    operation = next((vars(e).get("_mirsa_developer_operation") for e in reversed(chain)
+                      if vars(e).get("_mirsa_developer_operation") in SUBSTAGES), None)
+    if operation is not None:
+        result += " operation=" + operation
     if apple is not None:
         result += " ec=" + str(apple.apple_ec)
         result += " em=" + ("[redacted]" if vars(apple).get("apple_em_present", False) else "[absent]")
@@ -148,7 +172,9 @@ def error_summary(exc):
                       "spd-invalid-ciphertext", "spd-invalid-payload-type",
                       "apptokens-invalid-payload", "apptokens-invalid-payload-type",
                       "apptokens-invalid-ciphertext", "apptokens-invalid-key",
-                      "apptokens-rejected-status", "apptokens-missing-token"}), None)
+                      "apptokens-rejected-status", "apptokens-missing-token",
+                      "developer-invalid-header", "developer-invalid-response",
+                      "developer-missing-result-code", "developer-rejected-response"}), None)
     if protocol is not None:
         result += " local=" + protocol.safe_reason
     if substage:
@@ -158,7 +184,12 @@ def error_summary(exc):
                             if type(e).__name__ in {"InvalidFileException", "ExpatError",
                                 "JSONDecodeError", "UnicodeDecodeError", "ValueError",
                                 "TypeError", "OverflowError", "UnsupportedAlgorithm",
-                                "RecursionError", "ModuleNotFoundError", "InvalidTag"}), None)
+                                "RecursionError", "ModuleNotFoundError", "InvalidTag",
+                                "BoundaryError", "DeveloperError", "KeyError", "IndexError",
+                                "AttributeError", "FileNotFoundError", "PermissionError", "OSError",
+                                "HTTPError", "URLError", "TimeoutError", "ConnectionError",
+                                "ConnectionRefusedError", "ConnectionResetError", "SSLError",
+                                "SSLCertVerificationError", "gaierror", "Error"}), None)
         if local_class:
             result += " local_class=" + local_class
     if status is not None:
