@@ -16,6 +16,8 @@ import hmac
 import json
 import os
 import plistlib
+import re
+from urllib.error import HTTPError
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -24,8 +26,8 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .auth import APPLE_HOSTS, decrypt_payload, password_key, _srp
-from .errors import BoundaryError
-from .net import require_https, diagnostic_stage
+from .errors import BoundaryError, AppleStatusError, protocol_error, apple_error_from_body
+from .net import require_https, diagnostic_stage, diagnostic_substage, at_substage, annotate_http_error
 
 GSA_LOOKUP = "https://gsa.apple.com/grandslam/GsService2/lookup"
 GSA_AUTH = "https://gsa.apple.com/auth"
@@ -126,12 +128,31 @@ class GrandSlam:
         for attempt in range(retries + 1):
             try:
                 blob = request(url, hosts=APPLE_HOSTS, data=data, headers=headers)
-                return plistlib.loads(blob)
+                try:
+                    value = plistlib.loads(blob)
+                    if not isinstance(value, dict):
+                        raise protocol_error("malformed-response")
+                except Exception as exc:
+                    raise annotate_http_error(exc, getattr(blob, "http_status", None), url)
+                class Response(dict):
+                    pass
+                result = Response(value)
+                result.http_status = getattr(blob, "http_status", None)
+                result.endpoint = url
+                return result
             except HTTPError as exc:
                 last = exc
                 if exc.code == 429 and attempt < retries:
                     time.sleep(min(2 ** attempt, 4))
                     continue
+                try:
+                    diagnostic = apple_error_from_body(exc.read(65537))
+                except Exception:
+                    diagnostic = None
+                if diagnostic is not None:
+                    diagnostic = annotate_http_error(diagnostic, exc.code, url)
+                    diagnostic.__cause__ = exc
+                    raise BoundaryError("Apple service request failed") from diagnostic
                 raise BoundaryError("Apple service request failed") from exc
         raise BoundaryError("Apple service request failed") from last
 
@@ -147,26 +168,43 @@ class GrandSlam:
         the caller can read the service-error codes."""
         from .net import request
         require_https(url, APPLE_HOSTS)
-        return request(url, hosts=APPLE_HOSTS, data=body, headers=headers)
+        try:
+            return request(url, hosts=APPLE_HOSTS, data=body, headers=headers)
+        except HTTPError as exc:
+            # Attach safe fields, but keep the original exception type and cause.
+            try:
+                diagnostic = apple_error_from_body(exc.read(65537))
+            except Exception:
+                diagnostic = None
+            if diagnostic is not None:
+                exc.apple_ec = diagnostic.apple_ec
+                exc.apple_em_present = diagnostic.apple_em_present
+            raise
 
     @staticmethod
     def check_response(value, recoverable=()):
-        """Return the Response dict, surfacing hsc/au to the caller.
+        """Validate nested GSA status, retaining only safe diagnostic metadata."""
+        def fail(reason):
+            exc = protocol_error(reason)
+            if getattr(value, "endpoint", None):
+                annotate_http_error(exc, getattr(value, "http_status", None), value.endpoint)
+            raise exc
 
-        Raises on a real error (ec != 0) except hsc == 434 (anisette
-        resync, which the caller handles by re-provisioning and retrying)
-        and any ec in `recoverable` (e.g. -21669 wrong 2FA code, which
-        the caller turns into a retry state instead of a failure).
-        """
         r = value.get("Response") if isinstance(value, dict) else None
         if not isinstance(r, dict) or not isinstance(r.get("Status"), dict):
-            raise BoundaryError("Malformed GrandSlam response")
+            fail("malformed-response")
         status = r["Status"]
-        ec = status.get("ec", 0)
-        hsc = status.get("hsc")
-        if ec != 0 and hsc != 434 and ec not in recoverable:
-            raise BoundaryError("Apple authentication rejected")
-        return r
+        ec = status.get("ec")
+        if type(ec) is str and re.fullmatch(r"-?[0-9]{1,10}", ec):
+            ec = int(ec)
+        if type(ec) is not int or not -2147483648 <= ec <= 2147483647:
+            fail("malformed-status")
+        if ec != 0 and status.get("hsc") != 434 and ec not in recoverable:
+            exc = AppleStatusError(ec, "em" in status)
+            if getattr(value, "endpoint", None):
+                annotate_http_error(exc, getattr(value, "http_status", None), value.endpoint)
+            raise exc
+        return {**r, "Status": {**status, "ec": ec}}
 
 
 def build_cpd(anisette_data):
@@ -232,9 +270,11 @@ class AppleAccount:
         retrying init with fresh CPD but the SAME private `a` / A2k.
         """
         from .net import request as _request  # noqa: F401 (kept for clarity)
-        s = _srp()
+        with diagnostic_substage("srp-setup"):
+            s = _srp()
         private = os.urandom(256)
-        cpd, data = self._fresh_cpd()
+        with diagnostic_substage("cpd"):
+            cpd, data = self._fresh_cpd()
         gs = self.grandslam
         url = gs.get_url("gsService")
         user = s.User(self.email, b"", hash_alg=s.SHA256, ng_type=s.NG_2048, bytes_a=private)
@@ -242,8 +282,9 @@ class AppleAccount:
         init_body = {"Header": {"Version": "1.0.1"},
                      "Request": {"A2k": public, "cpd": cpd, "o": "init",
                                  "ps": ["s2k", "s2k_fo"], "u": self.email}}
-        resp = gs.plist_request(url, init_body)
-        r = gs.check_response(resp)
+        with diagnostic_substage("srp-init"):
+            resp = gs.plist_request(url, init_body)
+            r = gs.check_response(resp)
         status = r.get("Status", {})
         if status.get("hsc") == 434:
             # Anisette resync: extract sim, resync, retry init once with
@@ -259,31 +300,41 @@ class AppleAccount:
             status = r.get("Status", {})
             if status.get("hsc") == 434:
                 raise BoundaryError("Anisette resync did not satisfy Apple")
-        salt, server = r.get("s"), r.get("B")
-        if not isinstance(server, bytes) or not 1 <= len(server) <= 256:
-            raise BoundaryError("Invalid SRP server public value")
-        if not isinstance(salt, bytes):
-            raise BoundaryError("Invalid SRP salt")
-        derived = password_key(password, salt, r.get("i"), r.get("sp"))
+        with diagnostic_substage("srp-init-parse"):
+            salt, server = r.get("s"), r.get("B")
+            if not isinstance(r.get("c"), str) or not r["c"]:
+                raise protocol_error("missing-init-fields")
+            if r.get("sp") not in {"s2k", "s2k_fo"}:
+                raise protocol_error("unsupported-protocol")
+            if not isinstance(server, bytes) or not 1 <= len(server) <= 256:
+                raise BoundaryError("Invalid SRP server public value")
+            if not isinstance(salt, bytes):
+                raise BoundaryError("Invalid SRP salt")
+        with diagnostic_substage("srp-password-key"):
+            derived = password_key(password, salt, r.get("i"), r.get("sp"))
         user = s.User(self.email, derived, hash_alg=s.SHA256, ng_type=s.NG_2048, bytes_a=private)
-        proof = user.process_challenge(salt, server)
-        if proof is None:
-            raise BoundaryError("SRP public value safety check failed")
+        with diagnostic_substage("srp-client-proof"):
+            proof = user.process_challenge(salt, server)
+            if proof is None:
+                raise BoundaryError("SRP public value safety check failed")
         complete_body = {"Header": {"Version": "1.0.1"},
                          "Request": {"M1": proof, "c": r.get("c"), "cpd": cpd,
                                      "o": "complete", "u": self.email}}
-        done = gs.plist_request(url, complete_body)
-        d = gs.check_response(done)
-        m2 = d.get("M2")
-        if not isinstance(m2, bytes) or not hmac.compare_digest(user.H_AMK, m2):
-            raise BoundaryError("Apple SRP server proof invalid")
-        user.verify_session(m2)
-        key = user.get_session_key()
-        if key is None:
-            raise BoundaryError("SRP session not authenticated")
-        spd = decrypt_payload(key, d.get("spd"))
-        if not isinstance(spd, dict):
-            raise BoundaryError("Invalid GrandSlam session payload")
+        with diagnostic_substage("srp-complete"):
+            done = gs.plist_request(url, complete_body)
+            d = gs.check_response(done)
+        with diagnostic_substage("srp-server-proof"):
+            m2 = d.get("M2")
+            if not isinstance(m2, bytes) or not hmac.compare_digest(user.H_AMK, m2):
+                raise protocol_error("invalid-server-proof")
+            user.verify_session(m2)
+            key = user.get_session_key()
+            if key is None:
+                raise BoundaryError("SRP session not authenticated")
+        with diagnostic_substage("spd-decrypt"):
+            spd = decrypt_payload(key, d.get("spd"))
+            if not isinstance(spd, dict):
+                raise BoundaryError("Invalid GrandSlam session payload")
         self.spd = spd
         au = d.get("Status", {}).get("au", "")
         hsc = d.get("Status", {}).get("hsc")
@@ -300,6 +351,7 @@ class AppleAccount:
             return LoginState("logged_in", "No two-factor authentication configured.")
         raise BoundaryError("Unknown Apple follow-up authentication requirement")
 
+    @at_substage("twofactor-request")
     def send_trusted_device_2fa(self):
         cpd, data = self._fresh_cpd()
         headers = self._headers_for_2fa(data)
@@ -307,6 +359,7 @@ class AppleAccount:
         self.grandslam.raw_get(url, headers)
         return LoginState("needs_device_2fa_verification")
 
+    @at_substage("twofactor-verify")
     def verify_trusted_device_2fa(self, code):
         code = (code or "").strip()
         if len(code) != 6 or not code.isdigit():
@@ -342,6 +395,7 @@ class AppleAccount:
                         "lastTwoDigits": n.get("lastTwoDigits"), "pushMode": n.get("pushMode")})
         return out
 
+    @at_substage("twofactor-request")
     def send_sms_2fa(self, number_id):
         from urllib.error import HTTPError
         cpd, data = self._fresh_cpd()
@@ -358,7 +412,9 @@ class AppleAccount:
                 payload = json.loads(exc.read() or b"{}")
             except Exception:
                 payload = {}
-            codes = {e.get("code") for e in payload.get("serviceErrors", []) if isinstance(e, dict)}
+            codes = {e.get("code") for e in payload.get("serviceErrors", []) if isinstance(e, dict) and type(e.get("code")) in (int, str)}
+            if type(getattr(exc, "apple_ec", None)) is int:
+                codes.add(exc.apple_ec)
             if -28248 in codes:
                 return LoginState("needs_unknown_2fa", "This number cannot receive a code.")
             if codes & {-22979, -22981}:
@@ -366,6 +422,7 @@ class AppleAccount:
             raise BoundaryError("Apple SMS verification refused") from exc
         return LoginState("needs_sms_2fa_verification", "", selected_number_id=number_id)
 
+    @at_substage("twofactor-verify")
     def verify_sms_2fa(self, code, number_id):
         code = (code or "").strip()
         if len(code) != 6 or not code.isdigit():
@@ -382,14 +439,18 @@ class AppleAccount:
         value = json.loads(blob) if blob else {}
         errors = value.get("serviceErrors") if isinstance(value, dict) else None
         if isinstance(errors, list):
-            codes = {e.get("code") for e in errors if isinstance(e, dict)}
+            diagnostic = apple_error_from_body(blob)
+            codes = {e.get("code") for e in errors if isinstance(e, dict) and type(e.get("code")) in (int, str)}
             if -21669 in codes:
                 return LoginState("needs_sms_2fa_verification",
                                   "Wrong code. Try again.", selected_number_id=number_id)
             if codes:
+                if diagnostic is not None:
+                    raise annotate_http_error(diagnostic, getattr(blob, "http_status", None), GSA_AUTH_VERIFY_CODE)
                 raise BoundaryError("Apple SMS verification rejected")
         return LoginState("needs_login", "Code accepted. Re-running login.")
 
+    @at_substage("apptokens")
     def get_app_token(self, app="xcode.auth"):
         """Derive the app token (DeveloperSession input for Part 3)."""
         if not self.spd:

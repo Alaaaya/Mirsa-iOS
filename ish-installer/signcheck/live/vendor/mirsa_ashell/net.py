@@ -6,6 +6,7 @@ import socket
 from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import wraps
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHandler
@@ -56,6 +57,47 @@ def diagnostic_stage(name):
         _STAGE.reset(token)
 
 
+SUBSTAGES = frozenset({"dependency-preflight", "srp-setup", "cpd", "srp-init",
+    "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
+    "srp-server-proof", "spd-decrypt", "auth-status", "twofactor-request",
+    "twofactor-verify", "apptokens"})
+_SUBSTAGE = ContextVar("signcheck_substage", default=None)
+
+
+@contextmanager
+def diagnostic_substage(name):
+    if name not in SUBSTAGES:
+        raise ValueError("Unknown diagnostic substage")
+    token = _SUBSTAGE.set(name)
+    try:
+        yield
+    except (Exception, KeyboardInterrupt) as exc:
+        if getattr(exc, "_mirsa_substage", None) not in SUBSTAGES:
+            exc._mirsa_substage = name
+        raise
+    finally:
+        _SUBSTAGE.reset(token)
+
+
+def at_substage(name):
+    def decorate(fn):
+        @wraps(fn)
+        def call(*args, **kwargs):
+            with diagnostic_substage(name):
+                return fn(*args, **kwargs)
+        return call
+    return decorate
+
+
+def annotate_http_error(exc, status, url):
+    if type(status) is int and 100 <= status <= 599:
+        exc._mirsa_http_status = status
+    exc._mirsa_endpoint = safe_endpoint(url)
+    if _SUBSTAGE.get() in SUBSTAGES:
+        exc._mirsa_substage = _SUBSTAGE.get()
+    return exc
+
+
 def exception_chain(exc):
     pending, chain, seen = [exc], [], set()
     while pending:
@@ -78,6 +120,28 @@ def error_summary(exc):
     status = next((e.code for e in reversed(chain) if isinstance(e, HTTPError)
                    and type(e.code) is int and 100 <= e.code <= 599), None)
     result = "stage=" + stage
+    substage = next((getattr(e, "_mirsa_substage", None) for e in reversed(chain)
+                     if getattr(e, "_mirsa_substage", None) in SUBSTAGES), None)
+    if substage:
+        result += " substage=" + substage
+    if status is None:
+        status = next((getattr(e, "_mirsa_http_status", None) for e in reversed(chain)
+                       if type(getattr(e, "_mirsa_http_status", None)) is int
+                       and 100 <= e._mirsa_http_status <= 599), None)
+    apple = next((e for e in reversed(chain) if type(getattr(e, "apple_ec", None)) is int
+                  and -2147483648 <= e.apple_ec <= 2147483647), None)
+    if apple is not None:
+        result += " ec=" + str(apple.apple_ec)
+        result += " em=" + ("[redacted]" if getattr(apple, "apple_em_present", False) else "[absent]")
+    missing = next((e for e in reversed(chain) if isinstance(e, ModuleNotFoundError)
+                    and e.name in {"srp", "srp._pysrp", "six", "cryptography"}), None)
+    if missing is not None:
+        result += " local=missing-dependency module=" + missing.name
+    protocol = next((e for e in reversed(chain) if getattr(e, "safe_reason", None) in
+                     {"malformed-status", "missing-init-fields", "unsupported-protocol",
+                      "invalid-server-proof", "malformed-response"}), None)
+    if protocol is not None:
+        result += " local=" + protocol.safe_reason
     if status is not None:
         result += " HTTP=" + str(status)
     transport = next((e for e in reversed(chain) if isinstance(e, (ssl.SSLError,
@@ -141,6 +205,9 @@ class RestrictedRedirect(HTTPRedirectHandler):
         return Request(newurl, headers={"User-Agent": "Mirsa-aShell-source/0.1"})
 
 
+class ResponseBytes(bytes):
+    pass
+
 def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024):
     require_https(url, hosts)
     # The public catalog blocks Python-urllib's default UA with HTTP 403.
@@ -151,7 +218,8 @@ def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024):
     try:
         op = build_opener(HTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
         with op.open(req, timeout=30) as r:
-            blob = r.read(maximum + 1)
+            blob = ResponseBytes(r.read(maximum + 1))
+            blob.http_status = getattr(r, "status", None)
     except Exception as exc:
         exc._mirsa_stage = _STAGE.get()
         exc._mirsa_endpoint = safe_endpoint(url)

@@ -110,6 +110,11 @@ def main():
         path = ROOT / entry["path"]
         if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
             raise BoundaryError("Vendored source hash mismatch")
+    with diagnostic_stage("startup"):
+        from mirsa_ashell.net import diagnostic_substage
+        with diagnostic_substage("dependency-preflight"):
+            from mirsa_ashell.auth import _srp
+            _srp()
     verify_payload()
     if not sys.stdin.isatty():
         raise BoundaryError("Run inside your local interactive iSH terminal")

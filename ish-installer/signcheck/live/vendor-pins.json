@@ -18,16 +18,17 @@
       "path": "vendor/mirsa_ashell/auth.py",
       "upstream": "ashell-installer/mirsa_ashell/auth.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "4da617b8bc8f80d61e781bce8dff32a275a87d50d6662e58209f141c2df29f85",
-      "same_snapshot": true
+      "sha256": "863d636a5c12f2c6fdeb3191c3c5355bac78046358d0f25787b963abb90ae2e6",
+      "same_snapshot": false,
+      "local_patch": "offline-auth-diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "7b0a3529828cb8b0bceddc515fc604a81eb3ebc245ee2eb5ca794d4029440e05",
+      "sha256": "f2379b10f4a5569026f76a574f0ab0c4c201b04118577841e3dba3ac25a8e29f",
       "same_snapshot": false,
-      "local_patch": "HTTP diagnostics and explicit public User-Agent; no auth retry changes"
+      "local_patch": "offline-auth-diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/anisette.py",
@@ -55,9 +56,9 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "d137f5a7445b17b6888693f853ca548838f07720e9b218dcddb06debd00f20cd",
+      "sha256": "2a688d16464851142f0bafdeb15b6c5d7433a8f59e3aa041c2d4e3fa2fa17d2c",
       "same_snapshot": false,
-      "local_patch": "Scoped official Apple Root CA for gsa TLS, sanitized transport diagnostics and public User-Agent; no auth retries"
+      "local_patch": "offline-auth-diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",
@@ -70,8 +71,9 @@
       "path": "vendor/mirsa_ashell/errors.py",
       "upstream": "ashell-installer/mirsa_ashell/errors.py",
       "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "38c6a7284403e5dc179a55be227122fe808c32a0a91f3c239ea14927f953aa36",
-      "same_snapshot": true
+      "sha256": "5a1a156876c7366bda2676b90428116cccd969f8aefca62296396c4a74e1f497",
+      "same_snapshot": false,
+      "local_patch": "offline-auth-diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/archive.py",
@@ -139,6 +141,47 @@
       "upstream": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
       "sha256": "f476b5c8ebe6468094981fb6a986e3d930fd020f6f379248000395a1a854c125",
       "der_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+    },
+    {
+      "path": "vendor/srp/__init__.py",
+      "upstream": "srp 1.0.22",
+      "sha256": "f22cdccafc49e0888136680607ca9f022efafcb7c3ecac4c49f3c1932bf9d871",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/srp/_pysrp.py",
+      "upstream": "srp 1.0.22",
+      "sha256": "a1600e7ee7b2b7b203f9cad488fd7e0a441297597743ba5433ed9c5193e7a359",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/srp/LICENSE",
+      "upstream": "srp 1.0.22",
+      "sha256": "3717bd0aaf73e3ec56ee6b03a338cea487d5f8bc6e73108bc83a476ee4f84495",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/six.py",
+      "upstream": "six 1.17.0",
+      "sha256": "c51c91f703d3d4b3696c923cb5fec213e05e75d9215393befac7f2fa6a3904df",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/six-LICENSE",
+      "upstream": "six 1.17.0",
+      "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
+      "same_snapshot": true
     }
-  ]
+  ],
+  "dependencies": {
+    "srp": {
+      "version": "1.0.22",
+      "source_sha256": "f330d0ec7387e2ac8577487b164963155d4a031bca6e2024f1b0930eb92baa5d",
+      "backend": "pure-python-only"
+    },
+    "six": {
+      "version": "1.17.0",
+      "wheel_sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+    }
+  }
 }
