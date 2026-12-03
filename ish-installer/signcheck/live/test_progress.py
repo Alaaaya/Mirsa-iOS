@@ -18,18 +18,15 @@ from mirsa_progress import lines, progress, _visual
 import run
 
 class Progress(unittest.TestCase):
-    def test_arabic_and_latin_values_are_separate_and_not_midword_wrapped(self):
-        source='الجهاز  iPhone Alaa\nإصدار النظام  27.0.1\nعم أفحص الاقتران الآمن قبل تسجيل الدخول'
+    def test_english_labels_wrap_without_shaping_user_values(self):
+        source='Checking secure pairing before sign-in'
         for width in (80,40,20,12,5,2,1):
-            with self.subTest(width=width):
-                rendered=lines(source,width)
-                self.assertTrue(rendered)
-                for line in rendered:
-                    self.assertLessEqual(wcswidth(line),max(1,width-1))
-                    self.assertFalse(re.search('[A-Za-z0-9]',line) and re.search('[\ufe70-\ufeff\u0600-\u06ff]',line),line)
-        self.assertEqual(lines('الجهازiPhone Alaa',80),[_visual('الجهاز'),'iPhone Alaa'])
-        self.assertEqual(lines('الجهاز  iPhone Alaa',80),[_visual('الجهاز'),'iPhone Alaa'])
-        self.assertEqual(lines('عم أفحص الاقتران الآمن',12),[_visual('عم أفحص'),_visual('الاقتران'),_visual('الآمن')])
+            for line in lines(source,width):
+                self.assertLessEqual(wcswidth(line),max(1,width-1))
+        self.assertEqual(lines('Device iPhone Alaa',80),['Device iPhone Alaa'])
+        self.assertEqual(lines('Checking secure pairing',16),['Checking secure','pairing'])
+        self.assertEqual(lines('علاء iPhone',80),['علاء iPhone'])
+        self.assertEqual(_visual('علاء iPhone'),'علاء iPhone')
 
     def test_display_cells_not_python_length_and_no_control_injection(self):
         for width in (2,5,8,12):
@@ -80,7 +77,7 @@ sys.addaudithook(audit)
 for width in (24,12,5):
  fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',20,width,0,0))
  print('BEGIN'+str(width),flush=True)
- progress('عم أفحص الاقتران الآمن قبل تسجيل الدخول')
+ progress('Checking secure pairing before sign-in')
  with patch.object(run.subprocess,'run',return_value=SimpleNamespace(stdout='الجهاز  iPhone Alaa\nإصدار النظام  27.0.1\nSECRET-TOKEN',stderr='SECRET')):
   run.device_command(['fixture'])
  print('END',flush=True)

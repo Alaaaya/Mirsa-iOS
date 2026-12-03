@@ -1,7 +1,7 @@
 """Local iSH standalone test install. Never runs Apple authentication in CI."""
 import sys
 if sys.version_info < (3, 9):
-    raise SystemExit("هالنسخة بدها Python 3.9 أو أحدث. وقفنا قبل أي اتصال أو تسجيل دخول.")
+    raise SystemExit("Python 3.9 or newer required. Stopped before any connection or sign-in.")
 
 import getpass, hashlib, json, os, plistlib, re, ssl, subprocess, tempfile, time
 from urllib.error import HTTPError, URLError
@@ -229,7 +229,7 @@ def verify_payload():
             raise BoundaryError("Not an arm64 test executable")
 
 def device_command(args):
-    # Native subprocess output used to bypass the plain Arabic renderer. Buffer
+    # Native helper output is captured and translated to fixed English. Buffer
     # only this fixed local helper's output; its protocol and arguments stay the
     # same. Never relay arbitrary native errors or raw server responses.
     try:
@@ -243,24 +243,28 @@ def device_command(args):
     if isinstance(native, str):
         for line in native.splitlines():
             if line in _DEVICE_PROGRESS:
-                progress(line)
+                progress(_DEVICE_PROGRESS[line])
             else:
-                for label in ("الجهاز", "الموديل", "إصدار النظام", "إصدار البناء", "نوع الجهاز"):
+                for label, english in _DEVICE_LABELS.items():
                     prefix = label + "  "
                     if line.startswith(prefix):
-                        progress(label)
+                        progress(english)
                         progress(line[len(prefix):][:120])
                         break
 
-_DEVICE_PROGRESS = frozenset((
-    "مرسى، اختبار اتصال فقط",
-    "ملف الاقتران موجود. عم أبحث عن نفس الآيفون…",
-    "الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…",
-    "نجح الاتصال بالآيفون نفسه عبر القناة المشفّرة.",
-    "قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.",
-    "عم ثبّت التطبيق التجريبي فقط…",
-    "تم تأكيد تثبيت Mirsa Signcheck Test. مرسى ما تغيّر.",
-))
+# Exact native phrases are input matching only, never displayed as labels.
+_DEVICE_PROGRESS = {
+    "مرسى، اختبار اتصال فقط": "Mirsa connection check only",
+    "ملف الاقتران موجود. عم أبحث عن نفس الآيفون…": "Pairing found. Looking for the same iPhone...",
+    "الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…": "Pairing key accepted. Opening a temporary read-only channel...",
+    "نجح الاتصال بالآيفون نفسه عبر القناة المشفّرة.": "Connected to the same iPhone over the encrypted channel.",
+    "قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.": "Device info read. No install or pairing change.",
+    "عم ثبّت التطبيق التجريبي فقط…": "Installing the test app only...",
+    "تم تأكيد تثبيت Mirsa Signcheck Test. مرسى ما تغيّر.": "Mirsa Signcheck Test installed. Mirsa is unchanged.",
+}
+_DEVICE_LABELS = {"الجهاز": "Device", "الموديل": "Model", "إصدار النظام": "OS version",
+                  "إصدار البناء": "Build version", "نوع الجهاز": "Device type"}
+
 
 
 def main():
@@ -287,7 +291,7 @@ def main():
     with store.locked(), tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
         tmp = Path(tmp)
         device_info = tmp / "device.plist"
-        progress("وصّل الشبكة اللاسلكية وشغّل النفق المحلي. خليك داخل الطرفية.\nعم أفحص الاقتران الآمن قبل تسجيل الدخول.")
+        progress("Connect Wi-Fi and enable LocalDevVPN. Keep iSH open.\nChecking secure pairing before sign-in.")
         with diagnostic_stage("device-connection"):
             device_command([str(binary), "--test-info", str(device_info)])
         device = plistlib.loads(device_info.read_bytes())
@@ -300,10 +304,10 @@ def main():
         with diagnostic_stage("anisette-catalog"):
             choices = servers()
         server = select_anisette_server(choices)
-        progress("خدمة إثبات خارجية")
+        progress("External attestation service")
         progress(server)
-        progress("بتشوف عنوان الإنترنت وبيانات إثبات الجهاز فقط، مو كلمة السر أو التوكن أو رمز التحقق.")
-        progress("اضغط زر الإدخال للموافقة على الخدمة الخارجية والمتابعة. للإلغاء اضغط الاختصار.")
+        progress("This service sees your IP and device attestation, not your password, token or verification code.")
+        progress("Press Enter to consent and continue. Press Ctrl+C to cancel.")
         progress("Enter\nCtrl+C")
         if input().strip():
             raise BoundaryError("No external-service consent")
@@ -327,7 +331,7 @@ def main():
         private_write(marker, b"One approved local sign-in attempt consumed. Do not retry without new approval.\n")
         account = AppleAccount(email, provider, gs)
         try:
-            progress('عم سجّل الدخول مرة واحدة…')
+            progress('Signing in once...')
             with diagnostic_stage("apple-account-auth"):
                 login_once(account, password)
             with diagnostic_stage("apple-account-token"):
@@ -349,7 +353,7 @@ def main():
                 else:
                     key = p.generate_private_key()
                     private_write(key_file, p.private_key_to_der(key))
-                progress('عم جهّز شهادة وملف توقيع للتطبيق التجريبي فقط، بدون إلغاء أي شهادة…')
+                progress('Preparing the test app signing profile. No certificates will be revoked.')
                 cert = certificate_once(session, team, key)
                 p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 app_ids = p.register_app_ids(session, team, {bundle: "Mirsa Signcheck Test"})
@@ -369,10 +373,10 @@ def main():
                     raise BoundaryError("Refuse replacing existing session")
                 private_write(session_file, plistlib.dumps({"email": email, "spd": account.spd,
                     "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
-            progress('نجح فحص التوقيع. عم ثبّت التطبيق المستقل…')
+            progress('Signature verified. Installing the standalone test app...')
             with diagnostic_stage("device-install"):
                 device_command([str(binary), "--install-test", str(signed), bundle])
-            progress('خلص التثبيت. التطبيق فحص توقيع فقط، بيسكّر فور فتحه. بيانات حسابك مو داخله.')
+            progress('Installed. This signature test app closes when opened. It contains no account data.')
         finally:
             password = None
             account.drop()
@@ -382,7 +386,7 @@ if __name__ == "__main__":
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
-        progress("توقفت العملية بدون إعادة تسجيل دخول. لم يتم إلغاء أي شهادة أو حذف أي تطبيق.", file=sys.stderr)
-        progress("مرحلة الخطأ", file=sys.stderr)
+        progress("Stopped without another sign-in. No certificates revoked or apps deleted.", file=sys.stderr)
+        progress("Error details", file=sys.stderr)
         progress(error_summary(exc), file=sys.stderr)
         sys.exit(1)

@@ -420,11 +420,14 @@ class AppleAccount:
             # XMLUI alerts/pin views/empty bodies are not account error schemas.
             if not 200 <= getattr(blob, "http_status", 200) < 300:
                 raise protocol_error("twofactor-request-status")
-            if not isinstance(blob, bytes) or len(blob) > 65536:
-                raise protocol_error("twofactor-request-size")
+            # The HTTPS transport already bounds response bodies at 4 MiB.
+            # A push response is opaque presentation, not a 64 KiB code result.
+            # The old extra 64 KiB check aborted AFTER a successful push.
+            if not isinstance(blob, bytes):
+                raise protocol_error("twofactor-request-type")
             # Preserve explicit structured Apple account/session errors. Do not
             # parse arbitrary XMLUI or require a plist ec on a push response.
-            error = apple_error_from_body(blob)
+            error = apple_error_from_body(blob, maximum=4 * 1024 * 1024)
             if error is not None:
                 raise error
         except Exception as exc:

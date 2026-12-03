@@ -1,14 +1,12 @@
 """Plain terminal presentation only. No account, protocol or persistence code.
 
-Wrap logical words before shaping each Arabic line once. Never feed this
-output through the TUI's rtl renderer. Values remain on their own LTR lines.
+English labels and word wrapping only. Never shape or reorder text.
+User values remain on their own lines.
 """
 import re
 import shutil
 import sys
 import unicodedata
-import arabic_reshaper
-from bidi.algorithm import get_display
 from wcwidth import wcswidth
 
 _ARABIC = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
@@ -20,7 +18,8 @@ def _clean(text):
     return ''.join(c for c in text if c == '\n' or not unicodedata.category(c).startswith('C'))
 
 def _visual(text):
-    return get_display(arabic_reshaper.reshape(text), base_dir='R') if _ARABIC.search(text) else text
+    # Preserve user-provided values exactly; labels are English at their source.
+    return text
 
 def _fit_word(word, width):
     if wcswidth(_visual(word)) <= width:
@@ -40,17 +39,7 @@ def lines(text, columns=None):
     width = max(1, columns - 1)
     result = []
     for paragraph in _clean(text).split('\n'):
-        groups = []
-        # Device display names can join Arabic and Latin with no space.
-        paragraph = re.sub(r'([\u0600-\u06ff])([A-Za-z0-9])', r'\1 \2', paragraph)
-        paragraph = re.sub(r'([A-Za-z0-9])([\u0600-\u06ff])', r'\1 \2', paragraph)
-        for word in paragraph.split():
-            # Isolate Latin identifiers/numbers from Arabic text. The known
-            # native device-label output uses whitespace around each value.
-            kind = bool(_LATIN_VALUE.search(word))
-            if not groups or groups[-1][0] != kind:
-                groups.append((kind, []))
-            groups[-1][1].append(word)
+        groups = [(False, paragraph.split())]
         for _, words in groups:
             line = ''
             for word in words:

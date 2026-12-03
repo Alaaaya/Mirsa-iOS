@@ -139,3 +139,39 @@ Fresh public protocol audit read SideStore/SideSign main Sources/DeveloperPortal
 The confirmed-working push trigger, all-2xx opaque presentation acceptance, bag-resolved GET, identity headers, code-validation protocol, one-use marker, schema2 pairing and standalone app boundaries are preserved. Explicit securityCode lock/cooldown/too-many flags are now rejected even in an HTTP-success or otherwise active-code response. No account authentication, provisioning, connected-device call, installation, marker reset or authorization grant was performed for this build. Download only; no run command is supplied. An updated script cannot patch an already-running authentication process or resurrect its in-memory context.
 
 Source and extracted-package offline suites each pass 194 tests under actual Alpine 3.14.10 x86 Python 3.9.17/cryptography 3.3.2, CPython 3.9.25 and host CPython 3.12. Connection and DNS access are sealed by an audit hook. Sixteen real PTY scenarios per suite include masked code entry, resend/switch navigation, cancel-first confirmation, resizing, cancellation, terminal raw-mode/cursor/alternate-screen restoration and separate plain-progress width cases. Additional mocked tests cover exact repeated PUT/POST wire payloads, server ID82 (not index1), both-direction switching, shared cooldown/cap, 429, wrong code, confirmation cancellation, no automatic retry and no TUI bidi transformation. Python compilation, shell syntax and all pins pass. Native executable and unsigned test IPA remain byte-identical. Physical iSH delivery, rendering, signing and installation remain unverified.
+
+
+HTTP 200 code-entry correction (offline verified)
+
+Both eb04c722 and be722fb0 had identical trusted-device push send, raw GET,
+HTTPS transport, error parser and verification implementations. Immutable
+launchers and archives match their published SHA256 values and vendor pins.
+There is no proven push-source or dependency regression between them.
+
+A successful opaque push body larger than 65536 bytes previously hit a stale
+second size check, even though HTTPS accepts bounded bodies up to 4 MiB. This
+raises twofactor-request-size before code entry. The old safe summary hid that
+reason, reproducing exactly the reported HTTP200 stop. That is a proven offline
+bug, NOT a proven diagnosis of the physical device body, which was not captured.
+The redundant 64 KiB push check is removed. Numeric structured account errors
+remain fatal across the existing transport bound, and HTTP401/403/429, TLS,
+untrusted endpoints and real protocol failures are not suppressed. No request
+method, endpoint, header, anisette, SRP, SMS or delivery retry behavior changes.
+
+The full production main function is exercised with synthetic local state,
+independent SRP fixture proofs, a mocked HTTPS opener (not mocked push helper),
+real response bytes/status, actual verification-code UI, typed code, validation
+and successful SRP continuation. Empty, plist, XMLUI, opaque and large 2xx
+bodies reach code entry and wait for typing. Two real PTY cases run the same
+main path, verify waiting without input, code masking, resize and restoration.
+No live Apple, provisioning or device traffic is allowed by the offline tests.
+
+All normal and error presentation in the supported installer is English,
+including translated native helper status and device labels. Raw native output
+is never passed through. User-provided device values remain unchanged except
+terminal-control sanitization, length bounds and width wrapping. No bidi or
+Arabic-reshaping import remains in either presentation module. The native helper
+binary itself is unchanged and is invoked only through captured output here.
+Existing resend/switch confirmation, 30-second cooldown, four-request budget,
+consumed-attempt marker and one-login policy remain intact. Download only.
+Physical iSH rendering and this new build remain unverified.

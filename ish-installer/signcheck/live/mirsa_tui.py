@@ -5,8 +5,6 @@ Mouse reporting is intentionally off because iSH taps are not verified.
 """
 from dataclasses import dataclass
 import re
-import arabic_reshaper
-from bidi.algorithm import get_display
 from prompt_toolkit import Application
 from prompt_toolkit.application import get_app
 from prompt_toolkit.buffer import Buffer
@@ -30,10 +28,8 @@ STYLE = Style.from_dict({
 
 
 def rtl(text):
-    # Shape presentation labels only. Never transform credentials or code bytes.
-    return "\n".join(get_display(arabic_reshaper.reshape(line), base_dir="R")
-                     if re.search(r"[\u0600-\u06ff]", line) else line
-                     for line in text.split("\n"))
+    # Compatibility identity only. No presentation shaping or reordering.
+    return text
 
 
 @dataclass(frozen=True)

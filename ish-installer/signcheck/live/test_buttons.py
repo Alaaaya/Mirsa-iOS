@@ -63,7 +63,7 @@ class Buttons(unittest.TestCase):
 
     def test_arabic_shaping_preserves_latin_code_and_sms_direction(self):
         self.assertIn('SMS',rtl('ابعتلي SMS'));self.assertEqual(rtl('123456'),'123456')
-        self.assertNotEqual(rtl('عندي رمز'),'عندي رمز')
+        self.assertEqual(rtl('عندي رمز'),'عندي رمز')
 
     def test_backend_passes_structured_choices_and_no_numeric_instructions(self):
         f=SMSFake(['needs_device_2fa','logged_in']);seen=[]

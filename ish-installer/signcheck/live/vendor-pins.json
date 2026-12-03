@@ -148,7 +148,7 @@
       "path": "vendor/mirsa_ashell/errors.py",
       "upstream": "ashell-installer/mirsa_ashell/errors.py",
       "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "5a1a156876c7366bda2676b90428116cccd969f8aefca62296396c4a74e1f497",
+      "sha256": "597df2a2afa0bde74dc207b784f16546cefadc28cf3a24f163ceb75f9a3d41d3",
       "same_snapshot": false,
       "local_patch": "offline-auth-diagnostics"
     },
@@ -156,7 +156,7 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "c127c7592f17ce54f42585204e77aabc219d3c4ad009ec2df8d25c7fd34dc21b",
+      "sha256": "66c005e444183328c18651f2072b3ad9cc383de4bcb018a564a3c7f675634054",
       "same_snapshot": false,
       "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
@@ -169,7 +169,7 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "218c6ea7acfa1d1faa626194403d019671443cb2a440bc33ca473ec148ae41f9",
+      "sha256": "0147e86daa0fee5e298e4926f13ee36366d9c5afee491482c341bda4d61f42cd",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
@@ -1086,12 +1086,12 @@
     {
       "path": "mirsa_tui.py",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "756e5312cb54ed4c23351bc2ae4a61dac045efc9a34c75ec45772a27d120d30f"
+      "sha256": "4b220e875e2eebed6b6c5989836fb52ce6a0ee493ae1972dcb4cb8ca3ba43db8"
     },
     {
       "path": "mirsa_progress.py",
       "upstream": "Mirsa Wi-Fi schema2 standalone test",
-      "sha256": "1aa32fe695d45b7270950c219cbdb288ac67e43804ec1bfbcfabb7fbcc656a7a"
+      "sha256": "e6e7d9fb8c65b3ade4ed34c71d221abdd35372707f5ccf3ec5a5cb4a54bfebbb"
     }
   ],
   "dependencies": {

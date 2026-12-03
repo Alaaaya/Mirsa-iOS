@@ -23,11 +23,11 @@ def apple_numeric_code(value):
     return value if type(value) is int and -2147483648 <= value <= 2147483647 else None
 
 
-def apple_error_from_body(blob):
+def apple_error_from_body(blob, maximum=65536):
     """Bounded offline parse, returns only a numeric error and em-presence bit."""
     import json
     import plistlib
-    if not isinstance(blob, bytes) or len(blob) > 65536:
+    if not isinstance(blob, bytes) or len(blob) > maximum:
         return None
     for parse in (plistlib.loads, json.loads):
         try:

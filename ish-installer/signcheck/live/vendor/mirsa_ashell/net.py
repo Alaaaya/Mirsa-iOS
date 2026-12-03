@@ -142,11 +142,12 @@ def error_summary(exc):
         result += " local=missing-dependency module=" + missing.name
     protocol = next((e for e in reversed(chain) if vars(e).get("safe_reason", None) in
                      {"malformed-status", "missing-init-fields", "unsupported-protocol",
-                      "invalid-server-proof", "malformed-response", "spd-invalid-key",
+                      "invalid-server-proof", "malformed-response", "twofactor-request-size",
+                      "twofactor-request-type", "twofactor-request-status", "twofactor-security-limit", "spd-invalid-key",
                       "spd-invalid-ciphertext", "spd-invalid-payload-type"}), None)
     if protocol is not None:
         result += " local=" + protocol.safe_reason
-    if substage and substage.startswith("spd-"):
+    if substage:
         # Fixed built-in/library class names only, never exception messages or
         # arbitrary class/module names from upstream or response data.
         local_class = next((type(e).__name__ for e in reversed(chain)
