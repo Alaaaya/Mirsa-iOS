@@ -8,11 +8,9 @@ import UniformTypeIdentifiers
 
 /// Fourth tab: App Store (FairPlay-encrypted) IPAs, installed unmodified.
 struct ClassicEncryptedAppsTab: View {
-    @Environment(\.mirsaDockBottomSafeArea) private var bottomSafeArea
     @EnvironmentObject var vm: AppViewModel
     @ObservedObject private var store = EncryptedAppsStore.shared
     @ObservedObject private var storeAccount = AppStoreSectionModel.shared
-    @ObservedObject private var dockState = MirsaDockState.shared
     @State private var picking = false
     @State private var storeLoginAvailable = false
     @State private var showingAppStore = false
@@ -34,11 +32,6 @@ struct ClassicEncryptedAppsTab: View {
     @State private var showingAdd = false
     @State private var showingTools = false
     @State private var priorAccountID: String?
-    /// Same keyboard rule as the main dock (see ContentView): the folded row's
-    /// bottom padding also reads the keyboard-adjusted safe area, so hide it
-    /// while any keyboard is visible instead of floating it mid-screen.
-    @StateObject private var keyboardVisibility = MirsaKeyboardVisibility()
-
     private func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String { EncryptedText.t(en, ar, ckb, kmr) }
 
     var body: some View {
@@ -64,28 +57,19 @@ struct ClassicEncryptedAppsTab: View {
                                     onAccountSwitched: { storeAccount.updateAccount(nil); storeViewID = UUID(); Task { await storeAccount.refresh() } })
             }
         }
-        // The folded row sits in the dock's own band, so the dock clearance
-        // alone keeps content clear of it; the old bar-above-the-dock reserve
-        // (56 + xs) is gone with the old bar.
-        .contentMargins(.bottom, MirsaTabBarMetrics.scrollClearance(bottomSafeArea), for: .scrollContent)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .overlay(alignment: .bottom) {
-            if dockState.classicStoreFolded && !keyboardVisibility.isVisible {
-                ClassicStoreFoldedRow(section: $section, selection: $vm.selectedTab, onRestore: { unfoldDock() })
-                    .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(bottomSafeArea))
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        // Keep store sections above the system tab bar, without replacing it
+        // or adding a second AI button / restore control.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ClassicAppStoreSectionBar(selection: $section, embedded: true)
+                .padding(.horizontal, MirsaSpacing.page)
+                .padding(.vertical, MirsaSpacing.xs)
+                .accessibilityIdentifier("store-classic-capsule")
         }
-        .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
-        .onAppear { if vm.selectedTab == .encrypted { foldDock() }; refreshShownEntries(); refreshShownPackages() }
-        .onDisappear { unfoldDock() }
+        .onAppear { refreshShownEntries(); refreshShownPackages() }
         .onChange(of: libraryQuery) { refreshShownEntries() }
         .onChange(of: packagesQuery) { refreshShownPackages() }
         .onReceive(store.$entries) { _ in refreshShownEntries(); refreshShownPackages() }
         .onReceive(store.$decryptedIDs) { _ in refreshShownPackages() }
-        .onChange(of: vm.selectedTab) { _, tab in
-            if tab == .encrypted { foldDock() } else { unfoldDock() }
-        }
         .task {
             storeLoginAvailable = false
             storeLoginAvailable = true
@@ -194,18 +178,6 @@ struct ClassicEncryptedAppsTab: View {
             storeViewID = UUID()
             await storeAccount.refresh()
         }
-    }
-
-    /// The Classic store tab folds the main dock away (see MirsaDockState):
-    /// entering this tab folds, leaving it or tapping the restore circle unfolds.
-    private func foldDock() {
-        guard !dockState.classicStoreFolded else { return }
-        withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = true }
-    }
-
-    private func unfoldDock() {
-        guard dockState.classicStoreFolded else { return }
-        withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = false }
     }
 
     // MARK: pages

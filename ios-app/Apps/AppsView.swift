@@ -85,6 +85,20 @@ enum IconTint {
 
 enum AppsSegment { case container, real, downloads }
 
+/// Opacity keeps scroll position and child state alive without intercepting
+/// touches or VoiceOver from the selected segment. No whole-page transition.
+private struct AppsSegmentVisibility: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(active ? 1 : 0)
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .zIndex(active ? 1 : 0)
+    }
+}
+
 struct AppsTab: View {
     @EnvironmentObject var vm: AppViewModel
     @StateObject private var store = AppsStore.shared
@@ -106,8 +120,6 @@ struct AppsTab: View {
     @ObservedObject private var progressState = MirsaOperationProgress.shared
     @ObservedObject private var hiddenStore = HiddenAppsStore.shared
     @ObservedObject private var downloads = DownloadsLibrary.shared
-    @ObservedObject private var dockState = MirsaDockState.shared
-    @Environment(\.accessibilityReduceMotion) private var reduceMotionDock
     @AppStorage("mirsa.apps.homeLayout") private var homeLayout = false
     @AppStorage("mirsa.home.style") private var homeStyle = "pages"
     @Namespace private var segNS
@@ -141,8 +153,7 @@ struct AppsTab: View {
                                     onDownloads: { segment = .downloads },
                                     menu: { app in menu(for: app) })
                 }
-                if segment == .downloads {
-                    VStack {
+                VStack {
                         HStack {
                             Text(tr("Downloads", "التنزيلات")).font(.headline)
                             Spacer()
@@ -155,40 +166,27 @@ struct AppsTab: View {
                     }
                     .padding(MirsaSpacing.page)
                     .background(MirsaPalette.sheet.ignoresSafeArea())
-                }
+                    .modifier(AppsSegmentVisibility(active: segment == .downloads))
             } else {
-                // Patch #68 — downloads use a native List (swipe actions), so
-                // the top section stays fixed and the List scrolls on its own.
-                // A List inside the ScrollView below would nest scrolling.
-                if segment == .downloads {
-                    VStack(spacing: 0) {
-                        topSection
-                            .padding(.horizontal, MirsaSpacing.page)
-                            .padding(.top, MirsaSpacing.xs)
+                // One header and segment control, never removed when content changes.
+                // Each segment owns a stable scroll surface, including the native List.
+                VStack(spacing: 0) {
+                    topSection
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.top, MirsaSpacing.xs)
+                        .padding(.bottom, MirsaSpacing.s)
+                    ZStack {
+                        appSegment(.container)
+                        appSegment(.real)
                         DownloadsList(store: store)
+                            .modifier(AppsSegmentVisibility(active: segment == .downloads))
                     }
-                } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                        topSection
-                        grid
-                            .mirsaAppear(delay: 0.1)
-                    }
-                    .padding(.horizontal, MirsaSpacing.page)
-                    .padding(.top, MirsaSpacing.xs)
-                    // Keeps the last row clear of the floating + button.
-                    .padding(.bottom, 96)
-                }
-                .scrollIndicators(.hidden)
-                .mirsaStatusBarScrim()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
-            fab
-                .padding(.trailing, MirsaSpacing.page)
-                // Clear gap above the floating dock (the tab already reserves the dock's own room).
-                // The dock publishes its expanded card height: the button rides above it.
-                .padding(.bottom, MirsaSpacing.xl + MirsaTabBarMetrics.clearance + dockState.expansionHeight)
-                .animation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: dockState.expansionHeight)
+                fab
+                    .padding(.trailing, MirsaSpacing.page)
+                    .padding(.bottom, MirsaSpacing.xl)
 
             }
 
@@ -357,8 +355,7 @@ struct AppsTab: View {
         }
     }
 
-    /// Patch #68 — the fixed top section (header, hero, warnings, segment
-    /// control), shared by the scrolling grid and the downloads List.
+    /// A single stable header above the retained segment scroll surfaces.
     private var topSection: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.l) {
             header
@@ -388,12 +385,13 @@ struct AppsTab: View {
         .frame(maxWidth: .infinity)
         .padding(4)
         .appsGlassCapsule()
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: segment)
         .environment(\.layoutDirection, .leftToRight)
     }
 
     private func segButton(_ s: AppsSegment, title: String, trailing: String) -> some View {
         Button {
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { segment = s }
+            segment = s
         } label: {
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold))
@@ -433,16 +431,27 @@ struct AppsTab: View {
         hiddenStore.visible(segment == .container ? store.containerApps : store.realApps, ns: .main, id: { $0.id })
     }
 
+    private func appSegment(_ kind: AppsSegment) -> some View {
+        ScrollView {
+            grid(for: kind)
+                .padding(.horizontal, MirsaSpacing.page)
+                .padding(.top, MirsaSpacing.s)
+                .padding(.bottom, 96)
+        }
+        .scrollIndicators(.hidden)
+        .mirsaStatusBarScrim()
+        .modifier(AppsSegmentVisibility(active: segment == kind))
+    }
+
     @ViewBuilder
-    private var grid: some View {
-        if segment == .downloads {
-            DownloadsList(store: store)
-        } else if currentApps.isEmpty {
+    private func grid(for kind: AppsSegment) -> some View {
+        let apps = hiddenStore.visible(kind == .container ? store.containerApps : store.realApps, ns: .main, id: { $0.id })
+        if apps.isEmpty {
             ContentUnavailableView {
-                Label(L.t("empty.title"), systemImage: segment == .container ? "shippingbox" : "app.badge")
+                Label(L.t("empty.title"), systemImage: kind == .container ? "shippingbox" : "app.badge")
                     .foregroundStyle(.white)
             } description: {
-                Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
+                Text(kind == .container ? L.t("empty.container") : L.t("empty.real"))
                     .foregroundStyle(.white.opacity(0.7))
             } actions: {
                 Button { showPicker = true } label: {
@@ -457,7 +466,7 @@ struct AppsTab: View {
             .appsGlass(cornerRadius: 28)
         } else {
             LazyVGrid(columns: columns, spacing: 22) {
-                ForEach(currentApps) { app in
+                ForEach(apps) { app in
                     AppTile(app: app)
                         .onTapGesture { launchIfIdle(app) }
                         .contextMenu { menu(for: app) }

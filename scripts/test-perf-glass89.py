@@ -12,16 +12,14 @@ account = (r / "AppStoreAccountView.swift").read_text()
 section = (r / "AppStoreSection.swift").read_text()
 vm = (app / "AppViewModel.swift").read_text()
 
-# One glass dock, real Liquid Glass, morphing selection.
+# The native tab host replaces the custom dock; legacy glass components remain
+# available for existing secondary screens.
 assert '.matchedGeometryEffect(id: "dock-selection", in: selectionGlass)' in tabs
 assert '.glassEffectID("dock-selection", in: selectionGlass)' in tabs
-assert "Color.clear.modifier(MirsaDockGlass" not in tabs
-assert 'glassID: "mirsa-dock-bar", glassNamespace: dockGlass' in dock
-assert ".glassEffectID(glassID, in: glassNamespace)" in dock
-assert "ultraThinMaterial" not in dock.split("} else {", 1)[0]
-assert content.count("ExpandableGlassDock(") == 1
-# Root does not observe dock state; the overlay does.
-assert "struct MirsaDockOverlay: View" in content
+assert "TabView(selection: $vm.selectedTab)" in content
+assert "Tab(value: AppTab.mirsaAI, role: .search)" in content
+assert "ExpandableGlassDock(" not in content
+assert "struct MirsaDockOverlay: View" not in content
 head = content.split("struct ContentView: View {", 1)[1].split("var sourcesStore", 1)[0]
 assert "MirsaDockState" not in head
 # 120 Hz on ProMotion iPhones.
@@ -33,4 +31,4 @@ assert "enum StorePurchaseLookup" in section and "JSONDecoder().decode(Reply.sel
 assert "if !loaded { loaded = true }" in section
 assert "@ObservedObject private var tints" not in account.split("struct StoreDetailBackdrop", 1)[0]
 assert "private func enqueueLog(_ line: String)" in vm
-print("PASS one glass dock with matched selection, root isolation, 120Hz, off-main store/screenshot work")
+print("PASS native tab host, legacy selection, root isolation, 120Hz, off-main store/screenshot work")

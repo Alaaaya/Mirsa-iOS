@@ -640,16 +640,9 @@ struct ContentView: View {
         }
         incoming = nil
     }
-    @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue // theme only recolors; the floating dock is shared by every theme
-    private var liquidTheme: Bool { true }
     @AppStorage(StoreStyle.key) private var storeStyle = StoreStyle.fallback.rawValue
-    /// The New store style (gallery) reserves its own bottom space: its capsule floats above the main dock.
+    /// Select the shared window backdrop for the gallery store style.
     private var newStoreStyle: Bool { StoreStyle.from(storeStyle) == .new }
-    @State private var chatComposerFocused = false
-    @State private var wallpaperMakerFocused = false
-    /// The floating dock never rides up with the software keyboard (see the
-    /// dock overlay below): hide it while any keyboard is visible.
-    @StateObject private var keyboardVisibility = MirsaKeyboardVisibility()
     @State private var toolsStoreActive = false
     @AppStorage(SourcesTheme.key) private var sourceThemeRaw = SourcesTheme.aurora.rawValue
     private var usesSourcesBackdrop: Bool {
@@ -669,108 +662,54 @@ struct ContentView: View {
         }
     }
 
-    @State private var loadedTabs: Set<AppTab> = []
-
-    @ViewBuilder
-    private func sixTab<C: View>(_ tab: AppTab, @ViewBuilder _ content: @escaping () -> C) -> some View {
-        if loadedTabs.contains(tab) || vm.selectedTab == tab {
-            let on = vm.selectedTab == tab
-            GeometryReader { viewport in
-                content()
-                    // Bound the UIKit navigation/Form host to its offered viewport.
-                    // Its intrinsic content must not widen the shared ZStack/dock.
-                    .frame(width: viewport.size.width > 1 ? viewport.size.width : nil,
-                           height: viewport.size.height > 1 ? viewport.size.height : nil)
-                    // Measure before tabs expand under the home indicator. Both
-                    // bars and scroll content use the same full-window reference.
-                    .environment(\.mirsaDockBottomSafeArea, viewport.safeAreaInsets.bottom)
-                    // Inactive stacks are hidden below; never mask the active
-                    // scroll surface at the dock or at its safe-area boundary.
+    // Stable Tab values preserve each destination's navigation and local state.
+    // The saved configuration still supplies order, visibility, icons and launch page.
+    private var tabHost: some View {
+        TabView(selection: $vm.selectedTab) {
+            ForEach(vm.tabBarConfig.barTabs()) { item in
+                Tab(item.title, systemImage: item.icon, value: item.tab) {
+                    tabPage(item.tab)
+                        .environment(\.mirsaTabActive, vm.selectedTab == item.tab)
+                }
             }
-                // Hidden retained tabs stop their decorative animations (backdrop drift).
-                .environment(\.mirsaTabActive, on)
-                .frame(width: on ? nil : 0, height: on ? nil : 0)
-                .opacity(on ? 1 : 0)
-                .allowsHitTesting(on)
-                .accessibilityHidden(!on)
-                .zIndex(on ? 1 : 0)
+            Tab(value: AppTab.mirsaAI, role: .search) {
+                ForgeChatRoot(embedded: true)
+                    .environment(\.mirsaTabActive, vm.selectedTab == .mirsaAI)
+            } label: {
+                Label(ForgeChatText.title, systemImage: "bubble.left.and.bubble.right")
+            }
         }
+        .tint(MirsaPalette.accent)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
-    // MARK: - Tab bar (#86: the pre-#60 host restored — one glass dock on
-    // every tab, Liquid Glass via MirsaDockGlass, Mirsa AI as the single
-    // floating circle beside the bar. The iOS 26 native TabView (#60) is gone.)
-    private var tabHost: some View {
-        // Custom six-tab host: the native TabView folds a sixth tab under "More", so every tab
-        // is kept alive here (lazily, first visit) and only the selected one is shown.
-        ZStack {
-            sixTab(.apps) { AppsTab().modifier(LiquidTabChrome(liquid: liquidTheme)) }
-            sixTab(.sources) { SourcesTab(store: sourcesStore).modifier(LiquidTabChrome(liquid: liquidTheme)) }
-            sixTab(.mirsaAI) {
-                ForgeChatRoot(embedded: true)
-                    .environment(\.layoutDirection, .leftToRight)
-                    .modifier(LiquidTabChrome(liquid: liquidTheme, chatEditing: chatComposerFocused, nestedNavigation: true))
-            }
-            sixTab(.pairing) {
-                ToolsTab()
-                    .modifier(LiquidTabChrome(liquid: liquidTheme, chatEditing: chatComposerFocused || wallpaperMakerFocused, nestedNavigation: true))
-            }
-            // Classic keeps the original store and folds the main dock into one unified row
-            // (restore circle, store bar, Mirsa AI); New (gallery) floats its capsule above the
-            // main dock and reserves the space for both itself.
-            sixTab(.encrypted) { StoreStyleTab().modifier(LiquidTabChrome(liquid: liquidTheme, ownsBottomBar: true)) }
-            sixTab(.personalHub) {
-                PersonalAppsHub()
-                    .modifier(LiquidTabChrome(liquid: liquidTheme))
-                    .accessibilityIdentifier("personal-hub-root")
-            }
-        }
-        // The dock animates its selection pill, not the retained NavigationStacks.
-        // Inheriting its spring shrinks/fades the old stack over the new UIKit bar.
-        // Suppress only selection-change animation inside the content host.
-        .animation(nil, value: vm.selectedTab)
-        .overlay(alignment: .bottom) {
-            // The main dock stays visible on every tab — except the Classic App
-            // Store tab, where it folds away and the store bar takes the middle
-            // slot of one unified row (ClassicStoreFoldedRow). The New style
-            // keeps the dock and floats its capsule above it.
-            // The dock also hides while the software keyboard is visible: its
-            // bottom padding reads the keyboard-adjusted safe area, so without
-            // this it floats up mid-screen and covers the search chips.
-            if liquidTheme && !chatComposerFocused && !wallpaperMakerFocused && !keyboardVisibility.isVisible {
-                // Own view: only the dock observes MirsaDockState. The root used to,
-                // so every expansion-height write (measured while the dock card
-                // animates) re-evaluated the whole six-tab host.
-                MirsaDockOverlay(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightSourcesDock)
-            }
+    @ViewBuilder
+    private func tabPage(_ tab: AppTab) -> some View {
+        switch tab {
+        case .apps: AppsTab()
+        case .sources: SourcesTab(store: sourcesStore)
+        case .pairing, .walletCards, .passcodeThemes, .wallpapers: ToolsTab()
+        case .encrypted: StoreStyleTab()
+        case .personalHub:
+            PersonalAppsHub()
+                .accessibilityIdentifier("personal-hub-root")
+        case .mirsaAI: ForgeChatRoot(embedded: true)
         }
     }
 
     var body: some View {
         tabHost
         // One backdrop for the whole window, under the status bar, every tab and the
-        // floating dock, so nothing between the pages and the screen edge shows black.
+        // native tab bar, so no screen edges flash black.
         .modifier(MirsaWindowBackdropHost())
         .background { windowBackdrop.ignoresSafeArea() }
-        .onAppear { loadedTabs.insert(vm.selectedTab) }
-        .onChange(of: vm.selectedTab) { _, t in loadedTabs.insert(t) }
         .environment(\.layoutDirection, .leftToRight)
-        .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
-        .overlay(alignment: .topLeading) {
-            #if DEBUG
-            if MirsaUITestHarness.active {
-                MirsaDockWindowGeometryProbe().frame(width: 1, height: 1).allowsHitTesting(false)
-            }
-            #endif
-        }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("mirsa.store.wishlist.open"))) { _ in vm.selectedTab = .encrypted }
-        .onPreferenceChange(ForgeChatComposerFocusKey.self) { chatComposerFocused = $0 }
         // UIVisualEffect materials resolve from the hosting window's appearance.
         // A child colorScheme environment alone leaves the dock's UIKit blur dark.
         // Scope the window preference to the active page, not retained hidden tabs.
         .preferredColorScheme(lightSourcesDock ? .light : .dark)
         .onPreferenceChange(ToolsStoreActiveKey.self) { toolsStoreActive = $0 }
-        .onPreferenceChange(WallpaperMakerFocusKey.self) { wallpaperMakerFocused = $0 }
         .onOpenURL { url in
             if url.scheme == "mirsa", url.host == "wishlist" {
                 vm.selectedTab = .encrypted
@@ -1323,8 +1262,7 @@ struct VPNStatusRow: View {
     }
 }
 
-/// Liquid Glass theme: hide the system tab bar (a floating glass bar replaces it)
-/// and keep content clear of it.
+/// Shared tab labels and icons, including legacy consumers.
 extension LiquidTabItem {
     /// The app's main tabs, shared by the floating dock and the App Store bar's Mirsa menu.
     /// Patch #79 (build fix): nonisolated — the body only does plain string
@@ -1339,75 +1277,5 @@ extension LiquidTabItem {
             LiquidTabItem(tab: .encrypted, title: EncryptedText.tabTitle, icon: "lock.shield"),
             LiquidTabItem(tab: .personalHub, title: tr("Certificate", "الشهادة", ckb: "بڕوانامە", kmr: "Sertîfîka"), icon: "checkmark.seal"),
         ]
-    }
-}
-
-struct LiquidTabChrome: ViewModifier {
-    @Environment(\.mirsaDockBottomSafeArea) private var bottomSafeArea
-    let liquid: Bool
-    var chatEditing: Bool = false
-    var nestedNavigation: Bool = false
-    /// The tab reserves its own bottom space (New App Store style: its capsule above the main dock):
-    /// hide the system tab bar and add no extra clearance; the tab's own inset covers the dock too.
-    var ownsBottomBar: Bool = false
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if ownsBottomBar {
-            content.toolbar(.hidden, for: .tabBar)
-                .ignoresSafeArea(.container, edges: .bottom)
-        } else if liquid {
-            content
-                .toolbar(.hidden, for: .tabBar)
-                // Keep the viewport full-height. Only scroll content gets dock
-                // clearance, so rows travel behind the translucent overlay.
-                .ignoresSafeArea(.container, edges: .bottom)
-                .contentMargins(.bottom, chatEditing ? 0 : MirsaTabBarMetrics.scrollClearance(bottomSafeArea), for: .scrollContent)
-                // UIKit-hosted Forms/Lists inside the tab read this (mirsaDockClearance()).
-                .environment(\.mirsaDockClearance, chatEditing ? 0 : MirsaTabBarMetrics.scrollClearance(bottomSafeArea))
-        } else {
-            content.toolbar(chatEditing ? .hidden : .visible, for: .tabBar)
-        }
-    }
-}
-
-/// The floating dock layer of the tab host (see ContentView.tabHost). Owns the
-/// MirsaDockState observation so dock expansion / height changes re-render only
-/// this layer, not the root view and its retained tab stacks.
-struct MirsaDockOverlay: View {
-    @Binding var selection: AppTab
-    let items: [LiquidTabItem]
-    let light: Bool
-    @ObservedObject private var dockState = MirsaDockState.shared
-
-    var body: some View {
-        GeometryReader { dockViewport in
-            // The overlay receives the safe viewport. Extend ONLY its
-            // layout to the window edge, then add the shared indicator
-            // gap once. Content viewports and their hit areas stay intact.
-            ZStack(alignment: .bottom) {
-                // This page-sized hit plane is deliberately a sibling
-                // of the intrinsically sized glass dock, never its parent.
-                if dockState.isExpanded {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            NotificationCenter.default.post(name: .mirsaDockDismiss, object: nil)
-                        }
-                        .accessibilityHidden(true)
-                }
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    if !dockState.classicStoreFolded {
-                        ExpandableGlassDock(selection: $selection, items: items, light: light)
-                            .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                }
-            }
-            .frame(width: dockViewport.size.width,
-                   height: dockViewport.size.height + dockViewport.safeAreaInsets.bottom,
-                   alignment: .bottom)
-        }
-        .ignoresSafeArea(.keyboard)
     }
 }

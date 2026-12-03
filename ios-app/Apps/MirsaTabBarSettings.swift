@@ -4,8 +4,8 @@ import SwiftUI
 //
 // The tab-bar configuration the user edits in Settings. The tab bar itself
 // reads it ONCE at launch (AppViewModel.tabBarConfig) — edits apply on the
-// next launch, never live. Mirsa AI is not a bar tab: it is a fixed floating
-// button and is never in the order/hide/icon lists (it IS a launch option).
+// next launch, never live. Mirsa AI is a fixed native search-role tab, separate
+// from the configurable bar tabs (it IS a launch option).
 
 struct MirsaTabBarConfig: Codable, Equatable {
     static let key = "mirsa.tabbar.config"
