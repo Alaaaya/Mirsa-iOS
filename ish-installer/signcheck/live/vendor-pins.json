@@ -54,9 +54,9 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "9157d8efa9f50068d6f196dba2063cf71341da216281a6d2163d5e0a19be7342",
+      "sha256": "d137f5a7445b17b6888693f853ca548838f07720e9b218dcddb06debd00f20cd",
       "same_snapshot": false,
-      "local_patch": "HTTP diagnostics and explicit public User-Agent; no auth retry changes"
+      "local_patch": "Scoped official Apple Root CA for gsa TLS, sanitized transport diagnostics and public User-Agent; no auth retries"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",
@@ -132,6 +132,12 @@
       "upstream": "ashell-installer/mirsa_ashell/websocket.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
       "sha256": "f373e30ce7422ac2256a4d2bc58ffdb8f30c4bb063b6f13e600b324319f857a8"
+    },
+    {
+      "path": "vendor/mirsa_ashell/apple-root-ca.pem",
+      "upstream": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+      "sha256": "f476b5c8ebe6468094981fb6a986e3d930fd020f6f379248000395a1a854c125",
+      "der_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
     }
   ]
 }

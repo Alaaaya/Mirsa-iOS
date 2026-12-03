@@ -1,8 +1,8 @@
 """Offline failures only. Never sends Apple auth or device traffic."""
-import io, json, plistlib, tempfile, unittest
+import io, json, plistlib, tempfile, unittest, ssl, socket
 from pathlib import Path
 from unittest.mock import patch, MagicMock
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 import run
 from mirsa_ashell import net
 from mirsa_ashell.grandslam import GrandSlam
@@ -79,7 +79,7 @@ class Tests(unittest.TestCase):
                 Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
             with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',side_effect=failure()), patch('builtins.input') as prompt, patch.object(run,'password_prompt') as password, patch.object(run,'AppleAccount') as account:
                 with self.assertRaises(HTTPError) as e:run.main()
-                self.assertEqual(net.error_summary(e.exception),'stage=anisette-catalog')
+                self.assertEqual(net.error_summary(e.exception),'stage=anisette-catalog HTTP=403')
                 prompt.assert_not_called();password.assert_not_called();account.assert_not_called()
             self.assertFalse((Path(d)/'.mirsa/signcheck/apple-login-attempted').exists())
 
@@ -92,5 +92,84 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(run.BoundaryError):run.main()
                 catalog.assert_not_called();account.assert_not_called()
             self.assertEqual(marker.read_bytes(),b'consumed')
+
+class LookupTests(unittest.TestCase):
+    def test_wrapped_unannotated_http_status_is_preserved(self):
+        try:
+            try:
+                raise failure(status=503)
+            except HTTPError as e:
+                raise RuntimeError(SECRET) from e
+        except RuntimeError as e:
+            self.assertEqual(net.error_summary(e), 'stage=startup HTTP=503')
+
+    def test_transport_types_no_messages_even_when_wrapped(self):
+        cert=ssl.SSLCertVerificationError(1, SECRET); cert.verify_code=19
+        for reason, expected in [(cert,'tls-certificate-verification verify_code=19'),
+                (ssl.SSLError(SECRET),'tls-handshake'), (TimeoutError(SECRET),'timeout'),
+                (socket.gaierror(-2,SECRET),'dns'), (ConnectionRefusedError(SECRET),'connection'),
+                (SECRET,'url-transport')]:
+            op=MagicMock();op.open.side_effect=URLError(reason)
+            with patch.object(net,'build_opener',return_value=op):
+                try:
+                    with net.diagnostic_stage('apple-service-lookup'):
+                        net.request(GrandSlamURL,hosts={'gsa.apple.com'})
+                except URLError as e:
+                    wrapped=RuntimeError(SECRET);wrapped.__cause__=e
+                    summary=net.error_summary(wrapped)
+            self.assertEqual(summary,'stage=apple-service-lookup HTTP=unavailable transport='+expected+' endpoint=gsa.apple.com/grandslam/GsService2/lookup')
+            self.assertNotIn(SECRET,summary)
+            self.assertEqual(op.open.call_count,1)
+
+    def test_root_scoped_to_gsa_and_validation_remains_enabled(self):
+        for host in ('gsa.apple.com','servers.sidestore.io','example.com'):
+            with patch.object(net.ssl,'create_default_context') as create:
+                c=net.tls_context(host)
+                self.assertEqual(create.call_count,1)
+                self.assertEqual(c.load_verify_locations.call_count, int(host=='gsa.apple.com'))
+        c=net.tls_context('gsa.apple.com')
+        self.assertTrue(c.check_hostname)
+        self.assertEqual(c.verify_mode,ssl.CERT_REQUIRED)
+        import hashlib
+        der=ssl.PEM_cert_to_DER_cert(Path('vendor/mirsa_ashell/apple-root-ca.pem').read_text())
+        self.assertEqual(hashlib.sha256(der).hexdigest(),'b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024')
+
+    def test_lookup_still_same_get_no_credentials_or_body(self):
+        op=MagicMock();op.open.return_value.__enter__.return_value.read.return_value=plistlib.dumps({'urls':{'gsService':'https://gsa.apple.com/grandslam/GsService2'}})
+        with patch.object(net,'build_opener',return_value=op):
+            GrandSlam(client_info='public-info',user_agent='public-client').fetch_url_bag()
+        req=op.open.call_args.args[0]
+        self.assertEqual(req.get_method(),'GET');self.assertIsNone(req.data)
+        self.assertEqual(req.get_header('X-mme-client-info'),'public-info')
+        self.assertEqual(req.get_header('User-agent'),'public-client')
+        self.assertEqual(op.open.call_count,1)
+
+    def test_enter_consents_then_single_auth_failure_consumes_marker(self):
+        with tempfile.TemporaryDirectory() as d:
+            def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
+            provider=MagicMock();provider.get_client_info.return_value={'client_info':'public','user_agent':'public'}
+            provider.state.is_provisioned.return_value=True
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com'}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',side_effect=['','synthetic@example.invalid','']) as prompt, patch.object(run,'password_prompt',return_value=SECRET),patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
+                with self.assertRaises(RuntimeError):run.main()
+                self.assertEqual(prompt.call_count,3)
+                for idx in (0,2):
+                    text=prompt.call_args_list[idx].args[0]
+                    self.assertIn('Enter',text);self.assertIn('Ctrl+C',text)
+                self.assertIn('الخدمة الخارجية',prompt.call_args_list[0].args[0])
+                self.assertIn('محاولة تسجيل واحدة',prompt.call_args_list[2].args[0])
+                self.assertEqual(login.call_count,1);account.return_value.drop.assert_called_once()
+            marker=Path(d)/'.mirsa/signcheck/apple-login-attempted'
+            self.assertTrue(marker.exists())
+            self.assertNotIn(SECRET,marker.read_text())
+
+    def test_cancel_at_external_prompt_never_touches_provider_account(self):
+        with tempfile.TemporaryDirectory() as d:
+            def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com'}]), patch('builtins.input',side_effect=KeyboardInterrupt),patch.object(run,'NoResyncProvider') as provider,patch.object(run,'AppleAccount') as account:
+                with self.assertRaises(KeyboardInterrupt):run.main()
+                provider.assert_not_called();account.assert_not_called()
+            self.assertFalse((Path(d)/'.mirsa/signcheck/apple-login-attempted').exists())
+
+GrandSlamURL='https://gsa.apple.com/grandslam/GsService2/lookup'
 
 if __name__=='__main__':unittest.main()

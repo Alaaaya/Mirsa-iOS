@@ -127,7 +127,7 @@ def main():
         server = choices[0]["url"]
         print("خدمة إثبات خارجية " + server, flush=True)
         print("بتشوف عنوان الإنترنت وبيانات إثبات الجهاز فقط، مو كلمة السر أو التوكن أو رمز التحقق.", flush=True)
-        if input("للموافقة اكتب موافق ").strip() != "موافق":
+        if input("اضغط Enter للموافقة على الخدمة الخارجية والمتابعة، أو Ctrl+C للإلغاء ").strip():
             raise BoundaryError("No external-service consent")
         provider = NoResyncProvider(server, DirectoryKV(private / "anisette"))
         with diagnostic_stage("anisette-client-info"):
@@ -146,7 +146,7 @@ def main():
             password = password_prompt("كلمة السر (مخفية) ")
             if not password:
                 raise BoundaryError("Empty password")
-            if input("محاولة تسجيل واحدة وتثبيت التطبيق التجريبي فقط. اكتب موافق ").strip() != "موافق":
+            if input("محاولة تسجيل واحدة بحساب Apple وتثبيت التطبيق التجريبي فقط، بدون إعادة عند الخطأ. اضغط Enter للموافقة أو Ctrl+C للإلغاء ").strip():
                 raise BoundaryError("No sign-in consent")
         private_write(marker, b"One approved local sign-in attempt consumed. Do not retry without new approval.\n")
         account = AppleAccount(email, provider, gs)

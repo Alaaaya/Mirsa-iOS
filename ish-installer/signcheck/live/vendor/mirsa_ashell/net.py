@@ -1,9 +1,12 @@
 """HTTPS only. Redirects never carry authentication to another authority."""
 import json
 import re
+import ssl
+import socket
+from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener, HTTPSHandler
 from .errors import BoundaryError
@@ -53,22 +56,62 @@ def diagnostic_stage(name):
         _STAGE.reset(token)
 
 
+def exception_chain(exc):
+    pending, chain, seen = [exc], [], set()
+    while pending:
+        current = pending.pop()
+        if not isinstance(current, BaseException) or id(current) in seen:
+            continue
+        seen.add(id(current)); chain.append(current)
+        pending.extend([current.__context__, current.__cause__])
+        if isinstance(current, URLError):
+            pending.append(current.reason)
+    return chain
+
+
 def error_summary(exc):
-    # Only internally captured scalar fields. Never str(exc), body or headers.
-    chain, seen = [], set()
-    while exc is not None and id(exc) not in seen:
-        seen.add(id(exc)); chain.append(exc)
-        exc = exc.__cause__ or exc.__context__
+    # Never stringify exceptions, TLS messages, URLs with queries, bodies or headers.
+    chain = exception_chain(exc)
     stage = next((getattr(e, "_mirsa_stage") for e in reversed(chain)
                   if getattr(e, "_mirsa_stage", None) in STAGES), "startup")
     detail = next((e for e in reversed(chain) if hasattr(e, "_mirsa_endpoint")), None)
+    status = next((e.code for e in reversed(chain) if isinstance(e, HTTPError)
+                   and type(e.code) is int and 100 <= e.code <= 599), None)
     result = "stage=" + stage
+    if status is not None:
+        result += " HTTP=" + str(status)
+    transport = next((e for e in reversed(chain) if isinstance(e, (ssl.SSLError,
+                     TimeoutError, socket.gaierror, ConnectionError, URLError))), None)
+    if status is None and transport is not None:
+        result += " HTTP=unavailable"
+        if isinstance(transport, ssl.SSLCertVerificationError):
+            result += " transport=tls-certificate-verification"
+            code = getattr(transport, "verify_code", None)
+            if type(code) is int and 0 <= code <= 999:
+                result += " verify_code=" + str(code)
+        elif isinstance(transport, ssl.SSLError):
+            result += " transport=tls-handshake"
+        elif isinstance(transport, TimeoutError):
+            result += " transport=timeout"
+        elif isinstance(transport, socket.gaierror):
+            result += " transport=dns"
+        elif isinstance(transport, ConnectionError):
+            result += " transport=connection"
+        else:
+            result += " transport=url-transport"
     if detail is not None:
-        status = getattr(detail, "_mirsa_http_status", None)
-        if isinstance(status, int) and 100 <= status <= 599:
-            result += " HTTP=" + str(status)
         result += " endpoint=" + detail._mirsa_endpoint
     return result
+
+
+def tls_context(host):
+    context = ssl.create_default_context()
+    if host == "gsa.apple.com":
+        # Apple uses its own non-WebPKI root here, absent from Linux CA bundles.
+        # Official Apple PKI root, pinned by vendor-pins.json. Never learn trust
+        # from a server's presented chain or disable hostname/cert verification.
+        context.load_verify_locations(cafile=str(Path(__file__).with_name("apple-root-ca.pem")))
+    return context
 
 
 DEV_HOSTS = frozenset({"developerservices2.apple.com"})
@@ -100,13 +143,13 @@ class RestrictedRedirect(HTTPRedirectHandler):
 
 def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024):
     require_https(url, hosts)
-    op = build_opener(HTTPSHandler(), RestrictedRedirect(hosts))
     # The public catalog blocks Python-urllib's default UA with HTTP 403.
     # Do not override Apple's client-supplied User-Agent or retry failures.
     request_headers = {"User-Agent": PUBLIC_USER_AGENT}
     request_headers.update(headers or {})
     req = Request(url, data=data, headers=request_headers)
     try:
+        op = build_opener(HTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
         with op.open(req, timeout=30) as r:
             blob = r.read(maximum + 1)
     except Exception as exc:
