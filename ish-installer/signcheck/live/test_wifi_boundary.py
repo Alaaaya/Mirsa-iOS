@@ -25,7 +25,7 @@ class Tests(unittest.TestCase):
         pins=json.loads((run.ROOT/'vendor-pins.json').read_text());files={x['path']:x['sha256'] for x in pins['files']}
         for f in ('mirsa-test-install-i386','mirsa_tui.py','vendor/prompt_toolkit/__init__.py','vendor/wcwidth/__init__.py'):
             self.assertEqual(files[f],hashlib.sha256((run.ROOT/f).read_bytes()).hexdigest())
-        self.assertEqual(pins['terminal_libraries'],{'prompt_toolkit':'3.0.53','wcwidth':'0.2.13','mouse_reporting':False})
+        self.assertEqual(pins['terminal_libraries'],{'prompt_toolkit':'3.0.52','wcwidth':'0.2.13','mouse_reporting':False})
 
     def test_tampered_executable_stops_before_any_device_or_account(self):
         with tempfile.TemporaryDirectory() as tmp:

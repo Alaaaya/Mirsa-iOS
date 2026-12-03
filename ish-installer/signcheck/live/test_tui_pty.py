@@ -64,7 +64,18 @@ class Tests(unittest.TestCase):
             self.assertIn(('FORM-'+{'ok':'OK','cancel':'CANCEL','error':'ERROR'}[mode]).encode(),raw)
             self.assertIn(b'\x1b[?1049l',raw)
             self.assertIn(b'\x1b[?25h',raw)
-            self.assertEqual(termios.tcgetattr(slave),before)
+            after=termios.tcgetattr(slave)
+            self.assertEqual(after[:6],before[:6])
+            # musl's NCCS=32 includes padding beyond Linux's 19 c_cc slots.
+            # CPython 3.9 exposes uninitialized padding. Check every actual
+            # named control character, not those nondeterministic tail bytes.
+            names=('VINTR','VQUIT','VERASE','VKILL','VEOF','VTIME','VMIN',
+                   'VSWTC','VSTART','VSTOP','VSUSP','VEOL','VREPRINT',
+                   'VDISCARD','VWERASE','VLNEXT','VEOL2')
+            for name in names:
+                if hasattr(termios,name):
+                    index=getattr(termios,name)
+                    self.assertEqual(after[6][index],before[6][index],name)
         finally:
             if proc and proc.poll() is None:proc.kill();proc.wait()
             os.close(master);os.close(slave)

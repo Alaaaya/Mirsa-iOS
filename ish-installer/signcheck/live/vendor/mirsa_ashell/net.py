@@ -50,7 +50,7 @@ def diagnostic_stage(name):
     try:
         yield
     except (Exception, KeyboardInterrupt) as exc:
-        if not hasattr(exc, "_mirsa_stage"):
+        if "_mirsa_stage" not in vars(exc):
             exc._mirsa_stage = name
         raise
     finally:
@@ -73,7 +73,7 @@ def diagnostic_substage(name):
     try:
         yield
     except (Exception, KeyboardInterrupt) as exc:
-        if getattr(exc, "_mirsa_substage", None) not in SUBSTAGES:
+        if vars(exc).get("_mirsa_substage") not in SUBSTAGES:
             exc._mirsa_substage = name
         raise
     finally:
@@ -114,31 +114,33 @@ def exception_chain(exc):
 
 def error_summary(exc):
     # Never stringify exceptions, TLS messages, URLs with queries, bodies or headers.
+    # Python 3.9 HTTPError forwards missing attrs into its closed tempfile.
+    # Read our own exception metadata without invoking that forwarding hook.
     chain = exception_chain(exc)
-    stage = next((getattr(e, "_mirsa_stage") for e in reversed(chain)
-                  if getattr(e, "_mirsa_stage", None) in STAGES), "startup")
-    detail = next((e for e in reversed(chain) if hasattr(e, "_mirsa_endpoint")), None)
+    stage = next((vars(e).get("_mirsa_stage") for e in reversed(chain)
+                  if vars(e).get("_mirsa_stage", None) in STAGES), "startup")
+    detail = next((e for e in reversed(chain) if "_mirsa_endpoint" in vars(e)), None)
     status = next((e.code for e in reversed(chain) if isinstance(e, HTTPError)
                    and type(e.code) is int and 100 <= e.code <= 599), None)
     result = "stage=" + stage
-    substage = next((getattr(e, "_mirsa_substage", None) for e in reversed(chain)
-                     if getattr(e, "_mirsa_substage", None) in SUBSTAGES), None)
+    substage = next((vars(e).get("_mirsa_substage", None) for e in reversed(chain)
+                     if vars(e).get("_mirsa_substage", None) in SUBSTAGES), None)
     if substage:
         result += " substage=" + substage
     if status is None:
-        status = next((getattr(e, "_mirsa_http_status", None) for e in reversed(chain)
-                       if type(getattr(e, "_mirsa_http_status", None)) is int
+        status = next((vars(e).get("_mirsa_http_status", None) for e in reversed(chain)
+                       if type(vars(e).get("_mirsa_http_status", None)) is int
                        and 100 <= e._mirsa_http_status <= 599), None)
-    apple = next((e for e in reversed(chain) if type(getattr(e, "apple_ec", None)) is int
+    apple = next((e for e in reversed(chain) if type(vars(e).get("apple_ec", None)) is int
                   and -2147483648 <= e.apple_ec <= 2147483647), None)
     if apple is not None:
         result += " ec=" + str(apple.apple_ec)
-        result += " em=" + ("[redacted]" if getattr(apple, "apple_em_present", False) else "[absent]")
+        result += " em=" + ("[redacted]" if vars(apple).get("apple_em_present", False) else "[absent]")
     missing = next((e for e in reversed(chain) if isinstance(e, ModuleNotFoundError)
                     and e.name in {"srp", "srp._pysrp", "six", "cryptography"}), None)
     if missing is not None:
         result += " local=missing-dependency module=" + missing.name
-    protocol = next((e for e in reversed(chain) if getattr(e, "safe_reason", None) in
+    protocol = next((e for e in reversed(chain) if vars(e).get("safe_reason", None) in
                      {"malformed-status", "missing-init-fields", "unsupported-protocol",
                       "invalid-server-proof", "malformed-response", "spd-invalid-key",
                       "spd-invalid-ciphertext", "spd-invalid-payload-type"}), None)

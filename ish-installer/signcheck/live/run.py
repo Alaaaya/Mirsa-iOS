@@ -1,5 +1,9 @@
 """Local iSH standalone test install. Never runs Apple authentication in CI."""
-import getpass, hashlib, json, os, plistlib, re, subprocess, sys, tempfile
+import sys
+if sys.version_info < (3, 9):
+    raise SystemExit("هالنسخة بدها Python 3.9 أو أحدث. وقفنا قبل أي اتصال أو تسجيل دخول.")
+
+import getpass, hashlib, json, os, plistlib, re, subprocess, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "vendor"))
