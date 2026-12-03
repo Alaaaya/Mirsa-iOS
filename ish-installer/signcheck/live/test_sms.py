@@ -240,8 +240,8 @@ class Tests(unittest.TestCase):
             self.assertEqual((f.calls,f.sends,f.verifies,f.fetches),(2,0,0,1))
             self.assertEqual((f.sms,f.sms_verified),([82],[("123456",82)]))
         text=self.out.getvalue()
-        self.assertIn("لا تطلع من iSH، الرمز بيطلع كإشعار فوق",text)
-        self.assertIn("بيعتمد على تفعيل الإشعارات",text)
+        self.assertIn("خليك داخل iSH",text)
+        self.assertIn("مو مضمون",text)
         for word in ("Settings","Safari","الإعدادات",SECRET):self.assertNotIn(word,text)
 
     def test_409_default_enter_requests_one_push_then_same_process_code(self):

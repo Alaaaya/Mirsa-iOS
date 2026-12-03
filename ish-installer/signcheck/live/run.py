@@ -25,7 +25,7 @@ class NoResyncProvider(RemoteV3AnisetteProvider):
     def resync(self, sim):
         raise BoundaryError("Apple requested anisette resync; stopped without another login")
 
-from mirsa_tui import secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
+from mirsa_tui import Prompt, secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
 
 def password_prompt(label):
     if not sys.stdin.isatty():
@@ -38,24 +38,20 @@ def sms_code_once(account):
     numbers = account.get_trusted_numbers()
     if not numbers:
         raise BoundaryError("No trusted SMS number available")
-    print("أرقام Apple الموثوقة، مخفية", flush=True)
-    for index, number in enumerate(numbers, 1):
-        print(str(index) + ") " + number["masked_number"], flush=True)
-    if len(numbers) == 1:
-        choice = choice_prompt(numbers[0]["masked_number"] + "\nEnter لطلب SMS واحد لهالرقم، أو Ctrl+C للإلغاء ").strip()
-        if choice not in ("", "1"):
-            raise BoundaryError("SMS delivery not confirmed")
-        selected = numbers[0]
-    else:
-        choice = choice_prompt("\n".join(str(i) + ") " + n["masked_number"] for i,n in enumerate(numbers,1)) + "\nاكتب رقم الخيار لطلب SMS واحد، أو Ctrl+C للإلغاء ").strip()
-        if not re.fullmatch(r"[0-9]{1,2}", choice) or not 1 <= int(choice) <= len(numbers):
-            raise BoundaryError("Trusted SMS number not selected")
-        selected = numbers[int(choice) - 1]
+    prompt = Prompt("اختار رقم Apple الموثوق لطلب SMS مرة واحدة", kind="choice",
+                    options=tuple(("ابعتلي SMS · " + n["masked_number"], str(i))
+                                  for i, n in enumerate(numbers, 1)))
+    choice = choice_prompt(prompt).strip()
+    if len(numbers) == 1 and not choice:
+        choice = "1"  # Legacy test adapter only, the UI always returns a selection.
+    if not re.fullmatch(r"[0-9]{1,2}", choice) or not 1 <= int(choice) <= len(numbers):
+        raise BoundaryError("Trusted SMS number not selected")
+    selected = numbers[int(choice) - 1]
     state = account.send_sms_2fa(selected["id"])
     if state.kind != "needs_sms_2fa_verification" or state.selected_number_id != selected["id"]:
         raise BoundaryError("Unexpected SMS challenge; stopped")
-    print("طلبنا SMS مرة واحدة. إذا في رمز سابق ولسه صالح، فيك تدخله. ما رح نعيد الإرسال.", flush=True)
-    code = password_prompt("رمز SMS من ست خانات (مخفي)، أو Ctrl+C للإلغاء ")
+    print("تم طلب SMS مرة واحدة، وصول الرسالة مو مضمون. ما رح نعيد الإرسال.", flush=True)
+    code = password_prompt(Prompt("تم طلب SMS، استنى الرسالة…"))
     if not re.fullmatch(r"[0-9]{6}", code):
         raise BoundaryError("Invalid verification code; stopped")
     return account.verify_sms_2fa(code, selected["id"])
@@ -69,26 +65,25 @@ def login_once(account, password):
         return
     if state.kind not in {"needs_device_2fa", "needs_device_2fa_verification", "needs_sms_2fa"}:
         raise BoundaryError("Unsupported required verification; stopped without retries")
-    print("لا تطلع من iSH، الرمز بيطلع كإشعار فوق", flush=True)
-    print("ظهوره فوق بيعتمد على تفعيل الإشعارات. إذا ما ظهر إشعار Apple، اختار SMS من هون. لا تفتح تطبيق تاني.", flush=True)
+    print("خليك داخل iSH وخلي الشاشة شغّالة. وصول الإشعار أو SMS مو مضمون.", flush=True)
     sms_only = state.kind == "needs_sms_2fa"
-    print("Enter لطلب SMS واحد" if sms_only else "Enter لطلب إشعار Apple واحد", flush=True)
-    print("1) إدخال رمز جهاز موثوق موجود عندك\n2) طلب رمز SMS\n0) إلغاء", flush=True)
-    # Code may be entered directly, hidden, without an unnecessary menu step.
-    choice = password_prompt(("Enter لطلب SMS واحد" if sms_only else "Enter لطلب إشعار Apple واحد") + "\n1 إدخال رمز موجود   2 طلب SMS   0 إلغاء\nأو أدخل الرمز مباشرة (مخفي)")
+    options = (("ابعتلي SMS", "2"), ("عندي رمز", "1")) if sms_only else (
+        ("ابعتلي إشعار", ""), ("ابعتلي SMS", "2"), ("عندي رمز", "1"))
+    choice = password_prompt(Prompt("اختار طريقة التحقق. خليك داخل iSH وخلي الشاشة شغّالة.",
+                                    kind="choice", options=options))
     if choice == "2" or (not choice and sms_only):
         state = sms_code_once(account)
     else:
         if choice == "1":
-            code = password_prompt("رمز جهاز Apple موثوق من ست خانات (مخفي) ")
+            code = password_prompt(Prompt("أدخل رمز جهاز Apple الموثوق"))
         elif not choice:
             # A 409 challenge does not guarantee a delivered notification.
             # Enter explicitly requests one push even in this state.
             state = account.send_trusted_device_2fa()
             if state.kind != "needs_device_2fa_verification":
                 raise BoundaryError("Unsupported verification response; stopped")
-            print("طلبنا إشعار Apple مرة واحدة. ما رح نعيده.", flush=True)
-            code = password_prompt("رمز Apple من ست خانات (مخفي)، أو 2 لطلب SMS من هون ")
+            print("تم الطلب، استنى الإشعار… وصول الإشعار مو مضمون، وما رح نعيد الطلب.", flush=True)
+            code = password_prompt(Prompt("تم الطلب، استنى الإشعار…", sms_fallback=True))
             if code == "2":
                 state = sms_code_once(account)
                 code = None

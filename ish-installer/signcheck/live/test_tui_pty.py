@@ -14,21 +14,26 @@ import unittest
 
 CHILD = r'''
 import asyncio,sys
-from mirsa_tui import Form
+from mirsa_tui import Form, Prompt, choice_form, code_form
 # Seal network in child too. Only terminal I/O is allowed here.
 def audit(event,args):
  if event in ('socket.connect','socket.connect_ex','socket.getaddrinfo','socket.gethostbyname','socket.gethostbyaddr','socket.sendto'):
   raise RuntimeError('OFFLINE')
 sys.addaudithook(audit)
 f=Form('Mirsa · تسجيل الدخول','synthetic terminal only',[('Apple ID',False),('كلمة السر',True)],'تسجيل الدخول')
-if sys.argv[1]=='error':
+mode=sys.argv[1]
+if mode.startswith('choice'):
+ f=choice_form(Prompt('اختار طريقة التحقق',kind='choice',options=(('ابعتلي إشعار',''),('ابعتلي SMS','2'),('عندي رمز','1'))))
+elif mode.startswith('code'):
+ f=code_form(Prompt('تم الطلب، استنى الإشعار…',sms_fallback=True))
+if mode=='error':
  f.app.pre_run_callables.append(lambda: asyncio.get_running_loop().call_later(.1,lambda:f.app.exit(exception=RuntimeError('synthetic'))))
 try:
  v=f.run()
- assert v==('a@b.invalid','HIDDEN123')
+ assert v==({'choice_push':'','choice_sms':'2','choice_existing':'1','code_ok':('987654',),'code_sms':'2'}.get(mode,('a@b.invalid','HIDDEN123')))
  print('FORM-OK',flush=True)
 except KeyboardInterrupt:
- assert sys.argv[1]=='cancel'
+ assert mode in ('cancel','code_cancel')
  print('FORM-CANCEL',flush=True)
 except RuntimeError:
  assert sys.argv[1]=='error'
@@ -52,16 +57,18 @@ class Tests(unittest.TestCase):
                 if select.select([master],[],[],.1)[0]:raw+=os.read(master,65536)
                 self.assertIsNone(proc.poll(),'child exited before raw mode')
             if mode!='error':
-                os.write(master,b'a@b.invalid\tHIDDEN123')
+                data={'choice_push':b'', 'choice_sms':b'\t', 'choice_existing':b'\x1b[B\x1b[B',
+                      'code_ok':b'987654\t', 'code_sms':b'987654\t\t', 'code_cancel':b'987654'}.get(mode,b'a@b.invalid\tHIDDEN123')
+                os.write(master,data)
                 fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack('HHHH',14,27,0,0));proc.send_signal(signal.SIGWINCH)
-                os.write(master,b'\x03' if mode=='cancel' else b'\t\r')
+                os.write(master,b'\x03' if mode in ('cancel','code_cancel') else b'\r' if mode.startswith(('choice','code')) else b'\t\r')
             while proc.poll() is None:
                 self.assertLess(time.monotonic(),deadline,'PTY completion timeout')
                 if select.select([master],[],[],.1)[0]:raw+=os.read(master,65536)
             while select.select([master],[],[],0)[0]:raw+=os.read(master,65536)
             self.assertEqual(proc.returncode,0,raw.decode(errors='replace'))
-            self.assertNotIn(b'HIDDEN123',raw)
-            self.assertIn(('FORM-'+{'ok':'OK','cancel':'CANCEL','error':'ERROR'}[mode]).encode(),raw)
+            self.assertNotIn(b'HIDDEN123',raw);self.assertNotIn(b'987654',raw)
+            self.assertIn(('FORM-'+('ERROR' if mode=='error' else 'CANCEL' if mode in ('cancel','code_cancel') else 'OK')).encode(),raw)
             self.assertIn(b'\x1b[?1049l',raw)
             self.assertIn(b'\x1b[?25h',raw)
             after=termios.tcgetattr(slave)
@@ -79,6 +86,10 @@ class Tests(unittest.TestCase):
         finally:
             if proc and proc.poll() is None:proc.kill();proc.wait()
             os.close(master);os.close(slave)
+    def test_real_pty_three_choices_navigation(self):
+        for mode in ('choice_push','choice_sms','choice_existing'):self.check(mode)
+    def test_real_pty_code_masking_resize_and_fallback(self):
+        for mode in ('code_ok','code_sms','code_cancel'):self.check(mode)
     def test_real_pty_success_resize_and_raw_mode_restore(self):self.check('ok')
     def test_real_pty_ctrl_c_and_raw_mode_restore(self):self.check('cancel')
     def test_real_pty_exception_and_raw_mode_restore(self):self.check('error')

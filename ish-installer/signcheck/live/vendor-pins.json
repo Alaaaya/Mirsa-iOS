@@ -8,6 +8,86 @@
   "handoff": "Reference only. No handoff or installer source shipped or imported.",
   "files": [
     {
+      "path": "vendor/arabic_reshaper/__init__.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "46dae116286540be851b1b570e3c8023b84e0f284269cd4bd114a85de183eb2c"
+    },
+    {
+      "path": "vendor/arabic_reshaper/__version__.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "599c5507edbfe39e09c60766208b311be0d473ae626be560b728dc82f5789aba"
+    },
+    {
+      "path": "vendor/arabic_reshaper/arabic_reshaper.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "3aa603b411a1c8fec4fad1d7d3b7ab2d799161392a4cc8282f9df552c1b440b7"
+    },
+    {
+      "path": "vendor/arabic_reshaper/letters.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "2c6f3d12970b1f5c533bd70be85fcab13c7935ca3f716a4276aabc17e93d33a8"
+    },
+    {
+      "path": "vendor/arabic_reshaper/ligatures.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "f319d2d300ee2a450d5b632d7fdb06ce9850fa71ddb377547ec4b950886241bc"
+    },
+    {
+      "path": "vendor/arabic_reshaper/reshaper_config.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "6bb5d602b96552639f90542983090986670a732c9cf8323facd8f4a44172395b"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/INSTALLER",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e6184ce10e266134fdcfa401e8f1a95005bcd4f18d16b62b757323e2833fe9a9"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/LICENSE",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "cfc4b57d2d57747943c952a212b5885ffc6f23dfa048433288a545330b25b174"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/METADATA",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "09dd4977fda0270e364090aecab73c82fd5c3f6fd02cb151cc75065cf4cc339f"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/RECORD",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "ffd68dcaf3a8425d6b5a37514008335a902b49ea04597798fb63cedf89e98c24"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/REQUESTED",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/WHEEL",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "db07a93359e4e034b8785a58ad6d534ea3dca0635f1e184efe2e66e1c3a299ba"
+    },
+    {
+      "path": "vendor/arabic_reshaper-3.0.0.dist-info/top_level.txt",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e04a717f0e07c5a8e380d9b92f382654a709677bc473957110589d94ab3d15ea"
+    },
+    {
+      "path": "vendor/bidi/__init__.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "ae3545ba49966c0c30a8ea3e0a53e7e18daa8a0c92083941d7d1a46014af3b3f"
+    },
+    {
+      "path": "vendor/bidi/algorithm.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "4414e63b54123acf8430581daf9dc15b3dae793599a61b52d6aa69ab80b90844"
+    },
+    {
+      "path": "vendor/bidi/mirror.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "a47d40ff37e497aab54a04204878dbf3a64fd464e567a8274694d8f443e690ec"
+    },
+    {
       "path": "vendor/mirsa_ashell/__init__.py",
       "upstream": "bundled offline terminal dependency",
       "sha256": "cbe902c7359637829b637cc1ba2446068f9cc23689c88386c32893b42c353a81"
@@ -76,7 +156,7 @@
       "path": "vendor/mirsa_ashell/grandslam.py",
       "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
       "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "c41dc31eca4336cbf7ddfedabc9aad128ad2ec750189c73d7e8b7581c113b90a",
+      "sha256": "96649073ff3f0cef8a7c8c1a78903777f627ca5f8362ac8c3a8e31da797591b1",
       "same_snapshot": false,
       "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
@@ -864,6 +944,56 @@
       "sha256": "303574d9bdd85c757d6025017942bf17baeedf2778f62bd7f425d07d880f4c4a"
     },
     {
+      "path": "vendor/python_bidi-0.4.2.dist-info/AUTHORS.rst",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "0aca5aafbe78be9dd812bfc08cf083767a25ab0b655ee7373b5af04e6bf53bda"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/COPYING",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/COPYING.LESSER",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/INSTALLER",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e6184ce10e266134fdcfa401e8f1a95005bcd4f18d16b62b757323e2833fe9a9"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/METADATA",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "bae2c6ab96a369c1f6af8ad49a8f07ec57b11ff6126dd53c1b48418e0d684876"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/RECORD",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "81d4f82eee0144602a4420bb5ac5c2d92824014bb81834d9eac4ebf12eed2747"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/REQUESTED",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/WHEEL",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "87f6959f9381d8811152331b8b6a6e72647fcf3589b64df4dd85ef861eb4349f"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/entry_points.txt",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "7843815b1deb0cb1834e1c795ee7ff2db26ecc1243e0b07bca80e99e8f492600"
+    },
+    {
+      "path": "vendor/python_bidi-0.4.2.dist-info/top_level.txt",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "1dd8f8c9fe886abce8f3f8e0fcb0ae51c86f3e481d09112f1d04080c25b639e1"
+    },
+    {
       "path": "vendor/six-LICENSE",
       "upstream": "six 1.17.0",
       "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
@@ -956,7 +1086,7 @@
     {
       "path": "mirsa_tui.py",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "6293fdd46565427e34d58a763304c657bf369d22bdce03921136cf2a47a36837"
+      "sha256": "4c2b698eb03ae79629c66dda81df7c4e78321bbbc9debdf8437d95bb3460c91e"
     }
   ],
   "dependencies": {
