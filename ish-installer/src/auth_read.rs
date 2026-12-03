@@ -18,6 +18,7 @@ const DEVICE: &str = "10.7.0.1";
 const MAX_RECORD: u64 = 1024 * 1024;
 
 struct Saved {
+    schema: u64,
     pairing: RpPairingFile,
     peer_irk: Vec<u8>,
     peer_udid: String,
@@ -79,6 +80,7 @@ fn load(dir: &Path) -> Result<Saved> {
         return Err("مفتاحا هوية الجهاز غير متطابقين.".into());
     }
     Ok(Saved {
+        schema: root.get("mirsa_schema").and_then(plist::Value::as_unsigned_integer).unwrap(),
         pairing,
         peer_irk,
         peer_udid: text("udid")?,
@@ -478,13 +480,28 @@ fn clean(value: &str) -> String {
         .collect()
 }
 
+fn require_schema2(saved: &Saved) -> Result<()> {
+    if saved.schema != 2 { return Err("ملف الاقتران قديم. أعد الاقتران الآمن بشكل صريح أولاً، بدون Apple ID. الملف الحالي ما تغيّر.".into()); }
+    require_pinned_peer(format!("{DEVICE}:1").parse()?, &saved.pairing)
+}
+fn wifi_endpoints(endpoints: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    endpoints.into_iter().filter(|e| e.ip().to_string() == DEVICE).collect()
+}
 pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<()> {
+    run_mode(dir, check_services, find_mirsa, false).await
+}
+pub async fn run_wifi(dir: &Path) -> Result<()> {
+    run_mode(dir, false, false, true).await
+}
+async fn run_mode(dir: &Path, check_services: bool, find_mirsa: bool, wifi_only: bool) -> Result<()> {
     let mut saved = load(dir)?;
+    // Before mDNS, diagnostics, or any socket. No automatic pair-setup/write.
+    if wifi_only { require_schema2(&saved)?; }
     read_log::init(dir)?;
     read_log::record("stage=record-load ok");
     std::println!("مرسى، اختبار اتصال فقط\nملف الاقتران موجود. عم أبحث عن نفس الآيفون…");
     crate::diagnostics::start();
-    vpn_health().await;
+    if !wifi_only { vpn_health().await; }
     let irk = saved.peer_irk.clone();
     let own_id = saved.pairing.identifier().to_string();
     let endpoints = read_log::stage("mdns-discovery", async {
@@ -495,6 +512,7 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
         )
     })
     .await?;
+    let endpoints = if wifi_only { wifi_endpoints(endpoints) } else { endpoints };
     let (mut pairing, endpoint) = connect_verified_candidates(&endpoints, &saved.pairing).await?;
     std::println!("الآيفون قَبِل مفتاح الاقتران المحفوظ. عم أفتح قناة مؤقتة للقراءة…");
     let tunnel_port = read_log::stage("tunnel-listener-request", async {
@@ -904,6 +922,20 @@ mod safety_tests {
         dir
     }
     #[test]
+    fn wifi_legacy_rejected_before_discovery_preserving_record() {
+        let dir=fixture(); let path=dir.join("pairing.plist");
+        let before=std::fs::read(&path).unwrap();
+        assert!(require_schema2(&load(&dir).unwrap()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(),before);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(),2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn wifi_never_selects_loopbacks_or_arbitrary_tcp_peers() {
+        let candidates=["10.7.0.1:49152","127.0.0.1:49152","[::1]:49152","192.168.1.1:62078"];
+        assert_eq!(wifi_endpoints(candidates.iter().map(|x|x.parse().unwrap()).collect()), vec!["10.7.0.1:49152".parse::<SocketAddr>().unwrap()]);
+    }
+    #[test]
     fn existing_schema_one_record_loads_without_any_write() {
         let dir = fixture();
         let before = std::fs::read(dir.join("pairing.plist")).unwrap();
@@ -953,7 +985,7 @@ mod safety_tests {
         crate::save_record(&dir,&rec,&PairableHostInfo::generate("fixture","fixture"),&peer,None).unwrap();
         let path=dir.join("pairing.plist");let good=std::fs::read(&path).unwrap();
         for endpoint in ["127.0.0.1:1234","[::1]:1234","10.7.0.1:1234"]{
-            let loaded=load(&dir).unwrap();assert!(require_pinned_peer(endpoint.parse().unwrap(),&loaded.pairing).is_ok());
+            let loaded=load(&dir).unwrap();assert!(require_schema2(&loaded).is_ok());assert!(require_pinned_peer(endpoint.parse().unwrap(),&loaded.pairing).is_ok());
         }
         assert!(require_pinned_peer("192.168.1.2:1234".parse().unwrap(),&load(&dir).unwrap().pairing).is_err());
         for case in 0..8{

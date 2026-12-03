@@ -99,7 +99,9 @@ async fn main() {
         }) {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             let _ = err; // Service errors can contain device-controlled/private payloads.
-            std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية.");
+            if std::env::args().any(|a| a == "--test-info" || a == "--install-test") {
+                std::eprintln!("هالتجربة عبر Wi-Fi فقط. وصّل Wi-Fi وشغّل LocalDevVPN. لازم ملف اقتران آمن schema2؛ القديم بده إعادة اقتران صريحة بدون Apple ID.");
+            } else { std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية."); }
             std::eprintln!("تفاصيل الاختبار بملف ~/.mirsa/read-device-debug.log");
         } else {
             let _ = err; // No device-controlled payloads, PINs or keys.
@@ -121,8 +123,13 @@ async fn run() -> Result<()> {
         return tokio::time::timeout(Duration::from_secs(160), auth_read::run(&dir, false, false))
             .await?;
     }
+    if args.iter().any(|a| a == "--test-info" || a == "--install-test") {
+        if !valid_signcheck_args(&args) { return Err("standalone Wi-Fi mode accepts one operation only".into()); }
+        let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
+        return tokio::time::timeout(Duration::from_secs(160), auth_read::run_wifi(&dir)).await?;
+    }
     if args.iter().any(|a| a == "--version") {
-        std::println!("Mirsa pairing probe 0.3.1 ({})", std::env::consts::ARCH);
+        std::println!("Mirsa pairing probe 0.3.3 ({})", std::env::consts::ARCH);
         return Ok(());
     }
     if args.iter().any(|a| {
@@ -430,5 +437,25 @@ mod tests {
         assert!(save_record(&dir, &RpPairingFile::generate("other"), &host, &peer, None).is_err());
         assert_eq!(fs::read(path).unwrap(), before);
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+fn valid_signcheck_args(args: &[String]) -> bool {
+    match args {
+        [flag, path] if flag == "--test-info" => !path.is_empty() && !path.starts_with("--"),
+        [flag, path, bundle] if flag == "--install-test" => !path.is_empty() && !path.starts_with("--") && crate::test_install::allowed(bundle),
+        _ => false,
+    }
+}
+#[cfg(test)]
+mod wifi_cli_tests {
+    #[test]
+    fn exact_standalone_operations_only() {
+        for args in [vec!["--test-info","/tmp/private.plist"],vec!["--install-test","/tmp/test.ipa","com.alaa.mirsa.signcheck.ABCDE12345"]] {
+            assert!(super::valid_signcheck_args(&args.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
+        }
+        for args in [vec!["--test-info"],vec!["--test-info","--re-pair-secure"],vec!["--test-info","x","--read-device"],vec!["--install-test","x","com.alaa.mirsa.S72V3W2Y49"],vec!["--install-test","x","com.alaa.mirsa.signcheck.ABCDE12345","--pair-secure"]] {
+            assert!(!super::valid_signcheck_args(&args.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
+        }
     }
 }

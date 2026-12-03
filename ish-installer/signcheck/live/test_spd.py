@@ -103,7 +103,7 @@ class Tests(unittest.TestCase):
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
             provider=MagicMock();provider.get_client_info.return_value={'client_info':'public','user_agent':'public'}
             provider.state.is_provisioned.return_value=True
-            with patch.object(Path,'home',return_value=Path(d)),patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device),patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]),patch.object(run,'NoResyncProvider',return_value=provider),patch('builtins.input',side_effect=['',v['email'],'']),patch.object(run,'password_prompt',return_value=v['password']),patch.object(run,'AppleAccount',return_value=account),patch.object(account,'get_app_token') as token,patch.object(grandslam.os,'urandom',return_value=bytes.fromhex(v['a'])):
+            with patch.object(Path,'home',return_value=Path(d)),patch.object(run.sys.stdin,'isatty',return_value=True),patch.object(run.subprocess,'run',side_effect=device),patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]),patch.object(run,'NoResyncProvider',return_value=provider),patch('builtins.input',return_value=''),patch.object(run,'credential_form',return_value=(v['email'],v['password'])),patch.object(run,'AppleAccount',return_value=account),patch.object(account,'get_app_token') as token,patch.object(grandslam.os,'urandom',return_value=bytes.fromhex(v['a'])):
                 with self.assertRaises(BoundaryError) as raised:run.main()
                 token.assert_not_called()
                 self.assertIn('substage=spd-input',net.error_summary(raised.exception))

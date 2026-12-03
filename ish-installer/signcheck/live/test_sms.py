@@ -235,7 +235,7 @@ class Tests(unittest.TestCase):
     def test_direct_sms_multiple_number_selection_no_push(self):
         for initial in ("needs_device_2fa","needs_device_2fa_verification","needs_sms_2fa"):
             f=SMSFake([initial,"logged_in"])
-            with patch.object(run,"password_prompt",side_effect=["2","123456"]),patch("builtins.input",return_value="2"):
+            with patch.object(run,"password_prompt",side_effect=["2","123456"]),patch.object(run,"choice_prompt",return_value="2"):
                 run.login_once(f,"synthetic")
             self.assertEqual((f.calls,f.sends,f.verifies,f.fetches),(2,0,0,1))
             self.assertEqual((f.sms,f.sms_verified),([82],[("123456",82)]))
@@ -253,14 +253,14 @@ class Tests(unittest.TestCase):
     def test_push_to_sms_crosspath_only_sms_verification_and_one_continuation(self):
         f=SMSFake(["needs_device_2fa_verification","logged_in"])
         f.numbers=[NUMBERS[0]]
-        with patch.object(run,"password_prompt",side_effect=["","2","123456"]),patch("builtins.input",return_value=""):
+        with patch.object(run,"password_prompt",side_effect=["","2","123456"]),patch.object(run,"choice_prompt",return_value=""):
             run.login_once(f,"synthetic")
         self.assertEqual((f.calls,f.sends,f.verifies,f.fetches),(2,1,0,1))
         self.assertEqual((f.sms,f.sms_verified),([37],[("123456",37)]))
 
     def test_sms_only_enter_is_explicit_single_delivery_not_phone_id_one(self):
         f=SMSFake(["needs_sms_2fa","logged_in"]);f.numbers=[NUMBERS[0]]
-        with patch.object(run,"password_prompt",side_effect=["","123456"]),patch("builtins.input",return_value=""):
+        with patch.object(run,"password_prompt",side_effect=["","123456"]),patch.object(run,"choice_prompt",return_value=""):
             run.login_once(f,"synthetic")
         self.assertEqual(f.sms,[37]);self.assertEqual(f.sends,0);self.assertEqual(f.calls,2)
 
@@ -276,7 +276,7 @@ class Tests(unittest.TestCase):
     def test_sms_number_selection_no_default_guess_no_send(self):
         for selection in ("","0","3","82","bad","１２",SECRET):
             f=SMSFake(["needs_device_2fa"])
-            with patch.object(run,"password_prompt",return_value="2"),patch("builtins.input",return_value=selection),self.assertRaises(BoundaryError):
+            with patch.object(run,"password_prompt",return_value="2"),patch.object(run,"choice_prompt",return_value=selection),self.assertRaises(BoundaryError):
                 run.login_once(f,"synthetic")
             self.assertEqual((f.calls,f.sends,f.verifies),(1,0,0));self.assertEqual(f.sms,[])
 
@@ -289,7 +289,7 @@ class Tests(unittest.TestCase):
                 f.numbers=[NUMBERS[0]]
                 prompts={"choice":[KeyboardInterrupt()],"phone":["2"],"code":["2",KeyboardInterrupt()],
                          "after-push":["",KeyboardInterrupt()]}[path]
-                with patch.object(run,"password_prompt",side_effect=prompts),patch("builtins.input",side_effect=KeyboardInterrupt() if path=="phone" else [""]),self.assertRaises(KeyboardInterrupt):
+                with patch.object(run,"password_prompt",side_effect=prompts),patch.object(run,"choice_prompt",side_effect=KeyboardInterrupt() if path=="phone" else [""]),self.assertRaises(KeyboardInterrupt):
                     run.login_once(f,"synthetic")
                 self.assertEqual(f.calls,1);self.assertEqual(f.verifies,0);self.assertEqual(f.sms_verified,[])
                 self.assertEqual(marker.read_bytes(),before)
@@ -297,18 +297,18 @@ class Tests(unittest.TestCase):
     def test_sms_invalid_empty_or_wrong_code_no_login_continuation(self):
         for code in ("","bad","12345","１２３４５６"):
             f=SMSFake(["needs_device_2fa"]);f.numbers=[NUMBERS[0]]
-            with patch.object(run,"password_prompt",side_effect=["2",code]),patch("builtins.input",return_value=""),self.assertRaises(BoundaryError):
+            with patch.object(run,"password_prompt",side_effect=["2",code]),patch.object(run,"choice_prompt",return_value=""),self.assertRaises(BoundaryError):
                 run.login_once(f,"synthetic")
             self.assertEqual(f.calls,1);self.assertEqual(f.sms,[37]);self.assertEqual(f.sms_verified,[])
         f=SMSFake(["needs_device_2fa"]);f.numbers=[NUMBERS[0]]
-        with patch.object(f,"verify_sms_2fa",return_value=S("needs_sms_2fa_verification")) as verify,patch.object(run,"password_prompt",side_effect=["2","123456"]),patch("builtins.input",return_value=""),self.assertRaises(BoundaryError):
+        with patch.object(f,"verify_sms_2fa",return_value=S("needs_sms_2fa_verification")) as verify,patch.object(run,"password_prompt",side_effect=["2","123456"]),patch.object(run,"choice_prompt",return_value=""),self.assertRaises(BoundaryError):
             run.login_once(f,"synthetic")
         self.assertEqual(f.calls,1);verify.assert_called_once_with("123456",37)
 
     def test_failures_never_fallback_auto_resend_or_restart(self):
         for step in ("get_trusted_numbers","send_sms_2fa","verify_sms_2fa"):
             f=SMSFake(["needs_device_2fa"]);f.numbers=[NUMBERS[0]]
-            with patch.object(f,step,side_effect=RuntimeError(SECRET)) as fn,patch.object(run,"password_prompt",side_effect=["2","123456"]),patch("builtins.input",return_value=""),self.assertRaises(RuntimeError):
+            with patch.object(f,step,side_effect=RuntimeError(SECRET)) as fn,patch.object(run,"password_prompt",side_effect=["2","123456"]),patch.object(run,"choice_prompt",return_value=""),self.assertRaises(RuntimeError):
                 run.login_once(f,"synthetic")
             self.assertEqual(f.calls,1);self.assertEqual(f.sends,0);fn.assert_called_once()
         f=SMSFake(["needs_device_2fa_verification"])
@@ -319,7 +319,7 @@ class Tests(unittest.TestCase):
     def test_sms_continuation_unfinished_or_failed_not_repeated(self):
         for final in ("needs_device_2fa","needs_sms_2fa",RuntimeError(SECRET)):
             f=SMSFake(["needs_device_2fa",final]);f.numbers=[NUMBERS[0]]
-            with patch.object(run,"password_prompt",side_effect=["2","123456"]),patch("builtins.input",return_value=""),self.assertRaises((BoundaryError,RuntimeError)):
+            with patch.object(run,"password_prompt",side_effect=["2","123456"]),patch.object(run,"choice_prompt",return_value=""),self.assertRaises((BoundaryError,RuntimeError)):
                 run.login_once(f,"synthetic")
             self.assertEqual(f.calls,2);self.assertEqual(f.sms,[37])
             self.assertEqual(f.sms_verified,[("123456",37)])
@@ -359,7 +359,7 @@ class Tests(unittest.TestCase):
             provider.get_client_info.return_value={"client_info":"public","user_agent":"public"}
             f=SMSFake(["needs_device_2fa_verification"])
             f.numbers=[NUMBERS[0]];f.drop=MagicMock();f.get_app_token=MagicMock()
-            with patch.object(Path,"home",return_value=home),patch.object(run.sys.stdin,"isatty",return_value=True),patch.object(run.subprocess,"run",side_effect=device),patch.object(run,"servers",return_value=[{"url":"https://anisette.example.invalid","kind":2}]),patch.object(run,"NoResyncProvider",return_value=provider),patch.object(run,"AppleAccount",return_value=f),patch("builtins.input",side_effect=["","fixture@example.invalid","",""]),patch.object(run,"password_prompt",side_effect=["SECRET-PASSWORD","2",KeyboardInterrupt()]),self.assertRaises(KeyboardInterrupt):
+            with patch.object(Path,"home",return_value=home),patch.object(run.sys.stdin,"isatty",return_value=True),patch.object(run.subprocess,"run",side_effect=device),patch.object(run,"servers",return_value=[{"url":"https://anisette.example.invalid","kind":2}]),patch.object(run,"NoResyncProvider",return_value=provider),patch.object(run,"AppleAccount",return_value=f),patch("builtins.input",return_value=""),patch.object(run,"credential_form",return_value=("fixture@example.invalid","SECRET-PASSWORD")),patch.object(run,"choice_prompt",return_value=""),patch.object(run,"password_prompt",side_effect=["2",KeyboardInterrupt()]),self.assertRaises(KeyboardInterrupt):
                 run.main()
             self.assertEqual(f.calls,1);self.assertEqual(f.sms,[37])
             self.assertEqual(f.sms_verified,[]);f.drop.assert_called_once();f.get_app_token.assert_not_called()
@@ -378,7 +378,7 @@ class Tests(unittest.TestCase):
         self.assertEqual((f.calls,f.sends,f.fetches),(1,0,0))
         for result in (S("needs_login"),SimpleNamespace(kind="needs_sms_2fa_verification",selected_number_id=82)):
             f=SMSFake(["needs_device_2fa"]);f.numbers=[NUMBERS[0]]
-            with patch.object(f,"send_sms_2fa",return_value=result) as send,patch.object(run,"password_prompt",return_value="2"),patch("builtins.input",return_value=""),self.assertRaises(BoundaryError):
+            with patch.object(f,"send_sms_2fa",return_value=result) as send,patch.object(run,"password_prompt",return_value="2"),patch.object(run,"choice_prompt",return_value=""),self.assertRaises(BoundaryError):
                 run.login_once(f,"synthetic")
             self.assertEqual(f.calls,1);self.assertEqual(f.sms_verified,[]);send.assert_called_once_with(37)
 

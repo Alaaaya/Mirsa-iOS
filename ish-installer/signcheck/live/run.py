@@ -21,13 +21,12 @@ class NoResyncProvider(RemoteV3AnisetteProvider):
     def resync(self, sim):
         raise BoundaryError("Apple requested anisette resync; stopped without another login")
 
+from mirsa_tui import secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
+
 def password_prompt(label):
     if not sys.stdin.isatty():
         raise BoundaryError("A local interactive iSH terminal is required")
-    import warnings
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", getpass.GetPassWarning)
-        return getpass.getpass(label)
+    return secret_prompt(label)
 
 def sms_code_once(account):
     # Called only after the user explicitly chooses SMS. Fetch server IDs,
@@ -39,12 +38,12 @@ def sms_code_once(account):
     for index, number in enumerate(numbers, 1):
         print(str(index) + ") " + number["masked_number"], flush=True)
     if len(numbers) == 1:
-        choice = input("Enter لطلب SMS واحد لهالرقم، أو Ctrl+C للإلغاء ").strip()
+        choice = choice_prompt(numbers[0]["masked_number"] + "\nEnter لطلب SMS واحد لهالرقم، أو Ctrl+C للإلغاء ").strip()
         if choice not in ("", "1"):
             raise BoundaryError("SMS delivery not confirmed")
         selected = numbers[0]
     else:
-        choice = input("اكتب رقم الخيار لطلب SMS واحد، أو Ctrl+C للإلغاء ").strip()
+        choice = choice_prompt("\n".join(str(i) + ") " + n["masked_number"] for i,n in enumerate(numbers,1)) + "\nاكتب رقم الخيار لطلب SMS واحد، أو Ctrl+C للإلغاء ").strip()
         if not re.fullmatch(r"[0-9]{1,2}", choice) or not 1 <= int(choice) <= len(numbers):
             raise BoundaryError("Trusted SMS number not selected")
         selected = numbers[int(choice) - 1]
@@ -72,7 +71,7 @@ def login_once(account, password):
     print("Enter لطلب SMS واحد" if sms_only else "Enter لطلب إشعار Apple واحد", flush=True)
     print("1) إدخال رمز جهاز موثوق موجود عندك\n2) طلب رمز SMS\n0) إلغاء", flush=True)
     # Code may be entered directly, hidden, without an unnecessary menu step.
-    choice = password_prompt("اختيارك أو الرمز الموجود عندك (مخفي) ")
+    choice = password_prompt(("Enter لطلب SMS واحد" if sms_only else "Enter لطلب إشعار Apple واحد") + "\n1 إدخال رمز موجود   2 طلب SMS   0 إلغاء\nأو أدخل الرمز مباشرة (مخفي)")
     if choice == "2" or (not choice and sms_only):
         state = sms_code_once(account)
     else:
@@ -159,7 +158,9 @@ def main():
     os.umask(0o077)
     pins = json.loads((ROOT / "vendor-pins.json").read_text())
     for entry in pins["files"]:
-        if not entry["path"].startswith("vendor/"): continue
+        if not entry["path"].startswith("vendor/") and entry["path"] not in ("mirsa-test-install-i386", "mirsa_tui.py"): continue
+        if Path(entry["path"]).is_absolute() or ".." in Path(entry["path"]).parts:
+            raise BoundaryError("Invalid pinned payload path")
         path = ROOT / entry["path"]
         if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
             raise BoundaryError("Vendored source hash mismatch")
@@ -177,7 +178,7 @@ def main():
     with store.locked(), tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
         tmp = Path(tmp)
         device_info = tmp / "device.plist"
-        print("عم أفحص اتصال الآيفون قبل تسجيل الدخول…", flush=True)
+        print("وصّل Wi-Fi وشغّل LocalDevVPN وخليك داخل iSH. عم أفحص الاقتران الآمن قبل تسجيل الدخول…", flush=True)
         with diagnostic_stage("device-connection"):
             subprocess.run([str(binary), "--test-info", str(device_info)], check=True)
         device = plistlib.loads(device_info.read_bytes())
@@ -205,14 +206,12 @@ def main():
         with diagnostic_stage("anisette-headers"):
             provider.get_anisette_data()
         with diagnostic_stage("credentials-prompt"):
-            email = input("Apple ID ").strip()
+            email, password = credential_form()
+            email = email.strip()
             if "@" not in email or len(email) > 254:
                 raise BoundaryError("Invalid Apple ID")
-            password = password_prompt("كلمة السر (مخفية) ")
             if not password:
                 raise BoundaryError("Empty password")
-            if input("محاولة تسجيل واحدة بحساب Apple وتثبيت التطبيق التجريبي فقط، بدون إعادة عند الخطأ. اضغط Enter للموافقة أو Ctrl+C للإلغاء ").strip():
-                raise BoundaryError("No sign-in consent")
         private_write(marker, b"One approved local sign-in attempt consumed. Do not retry without new approval.\n")
         account = AppleAccount(email, provider, gs)
         try:

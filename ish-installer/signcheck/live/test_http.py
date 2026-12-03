@@ -149,14 +149,14 @@ class LookupTests(unittest.TestCase):
             def device(args,**kw):Path(args[-1]).write_bytes(plistlib.dumps({'udid':'A'*40}))
             provider=MagicMock();provider.get_client_info.return_value={'client_info':'public','user_agent':'public'}
             provider.state.is_provisioned.return_value=True
-            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',side_effect=['','synthetic@example.invalid','']) as prompt, patch.object(run,'password_prompt',return_value=SECRET),patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
+            with patch.object(Path,'home',return_value=Path(d)), patch.object(run.sys.stdin,'isatty',return_value=True), patch.object(run.subprocess,'run',side_effect=device), patch.object(run,'servers',return_value=[{'url':'https://example.com','kind':2}]), patch.object(run,'NoResyncProvider',return_value=provider), patch('builtins.input',return_value='') as prompt, patch.object(run,'credential_form',return_value=('synthetic@example.invalid',SECRET)) as form,patch.object(run,'AppleAccount') as account, patch.object(run,'login_once',side_effect=RuntimeError(SECRET)) as login:
                 with self.assertRaises(RuntimeError):run.main()
-                self.assertEqual(prompt.call_count,3)
-                for idx in (0,2):
+                self.assertEqual(prompt.call_count,1);form.assert_called_once()
+                for idx in (0,):
                     text=prompt.call_args_list[idx].args[0]
                     self.assertIn('Enter',text);self.assertIn('Ctrl+C',text)
                 self.assertIn('الخدمة الخارجية',prompt.call_args_list[0].args[0])
-                self.assertIn('محاولة تسجيل واحدة',prompt.call_args_list[2].args[0])
+
                 self.assertEqual(login.call_count,1);account.return_value.drop.assert_called_once()
             marker=Path(d)/'.mirsa/signcheck/apple-login-attempted'
             self.assertTrue(marker.exists())

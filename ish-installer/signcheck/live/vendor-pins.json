@@ -9,26 +9,8 @@
   "files": [
     {
       "path": "vendor/mirsa_ashell/__init__.py",
-      "upstream": "ashell-installer/mirsa_ashell/__init__.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "cbe902c7359637829b637cc1ba2446068f9cc23689c88386c32893b42c353a81",
-      "same_snapshot": true
-    },
-    {
-      "path": "vendor/mirsa_ashell/auth.py",
-      "upstream": "ashell-installer/mirsa_ashell/auth.py",
-      "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "1477d5a79c96e6d4ce69245b74e4d20a36d71c7273a62fc07c36e9198955c700",
-      "same_snapshot": false,
-      "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
-    },
-    {
-      "path": "vendor/mirsa_ashell/grandslam.py",
-      "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
-      "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
-      "sha256": "c41dc31eca4336cbf7ddfedabc9aad128ad2ec750189c73d7e8b7581c113b90a",
-      "same_snapshot": false,
-      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "cbe902c7359637829b637cc1ba2446068f9cc23689c88386c32893b42c353a81"
     },
     {
       "path": "vendor/mirsa_ashell/anisette.py",
@@ -39,33 +21,48 @@
       "local_patch": "v3 coherent local identity, ordered provisioning and UTC metadata"
     },
     {
-      "path": "vendor/mirsa_ashell/provisioning.py",
-      "upstream": "ashell-installer/mirsa_ashell/provisioning.py",
-      "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "5045e210031d41b2973b1ea1ac8a1d0e1675c21dac369d8ab02c4a66e5c0061e",
-      "same_snapshot": true
+      "path": "vendor/mirsa_ashell/apple-root-ca.pem",
+      "upstream": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
+      "sha256": "f476b5c8ebe6468094981fb6a986e3d930fd020f6f379248000395a1a854c125",
+      "der_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+    },
+    {
+      "path": "vendor/mirsa_ashell/archive.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "b37d95f89a7790249fafcc7750768340758d981f281da204e0e73769f34fbe86"
+    },
+    {
+      "path": "vendor/mirsa_ashell/auth.py",
+      "upstream": "ashell-installer/mirsa_ashell/auth.py",
+      "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
+      "sha256": "1477d5a79c96e6d4ce69245b74e4d20a36d71c7273a62fc07c36e9198955c700",
+      "same_snapshot": false,
+      "local_patch": "offline-auth-diagnostics and bounded headerless SPD parsing"
+    },
+    {
+      "path": "vendor/mirsa_ashell/cms.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e99ea02c696310ae46b7f66736bc8dabb3dbfeb3f38108a85febc6bdec0e2ed7"
+    },
+    {
+      "path": "vendor/mirsa_ashell/coderesources.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "da17511fa148c9174b9edb92dbd2232aa05b334c9e8ce1147b1588fe41f5bc32"
+    },
+    {
+      "path": "vendor/mirsa_ashell/codesign.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e8bca3457488f726db320f9ac8f30c0882d043a8f620155f918e4725423d6908"
+    },
+    {
+      "path": "vendor/mirsa_ashell/der.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "295daf0fc059fd5c1a9516239496154154b8f9792aaa8db9dbb2d5c681d3c34c"
     },
     {
       "path": "vendor/mirsa_ashell/devsession.py",
-      "upstream": "ashell-installer/mirsa_ashell/devsession.py",
-      "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "b0339d6758aab92253b453a81d3acdfcda46625e5f1a7f3ccd66b9ae2d7cdf70",
-      "same_snapshot": true
-    },
-    {
-      "path": "vendor/mirsa_ashell/net.py",
-      "upstream": "ashell-installer/mirsa_ashell/net.py",
-      "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "2f0ca643bd6ee6d084e1a9404ca1fdba40051a2039c6dc2bfff3b95361d5bc61",
-      "same_snapshot": false,
-      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
-    },
-    {
-      "path": "vendor/mirsa_ashell/security.py",
-      "upstream": "ashell-installer/mirsa_ashell/security.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "e20324611a37277450869f91929163c32d2e40516805c501fc732d3a973ff994",
-      "same_snapshot": true
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "b0339d6758aab92253b453a81d3acdfcda46625e5f1a7f3ccd66b9ae2d7cdf70"
     },
     {
       "path": "vendor/mirsa_ashell/errors.py",
@@ -76,71 +73,813 @@
       "local_patch": "offline-auth-diagnostics"
     },
     {
-      "path": "vendor/mirsa_ashell/archive.py",
-      "upstream": "ashell-installer/mirsa_ashell/archive.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "b37d95f89a7790249fafcc7750768340758d981f281da204e0e73769f34fbe86",
-      "same_snapshot": true
-    },
-    {
-      "path": "vendor/mirsa_ashell/codesign.py",
-      "upstream": "ashell-installer/mirsa_ashell/codesign.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "e8bca3457488f726db320f9ac8f30c0882d043a8f620155f918e4725423d6908",
-      "same_snapshot": true
-    },
-    {
-      "path": "vendor/mirsa_ashell/coderesources.py",
-      "upstream": "ashell-installer/mirsa_ashell/coderesources.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "da17511fa148c9174b9edb92dbd2232aa05b334c9e8ce1147b1588fe41f5bc32",
-      "same_snapshot": true
-    },
-    {
-      "path": "vendor/mirsa_ashell/sign.py",
-      "upstream": "ashell-installer/mirsa_ashell/sign.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "37b1f72709a3b1644d490051aa8faff91762521f67b3a3cfb559691f24e89009",
-      "same_snapshot": false
+      "path": "vendor/mirsa_ashell/grandslam.py",
+      "upstream": "ashell-installer/mirsa_ashell/grandslam.py",
+      "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
+      "sha256": "c41dc31eca4336cbf7ddfedabc9aad128ad2ec750189c73d7e8b7581c113b90a",
+      "same_snapshot": false,
+      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
     {
       "path": "vendor/mirsa_ashell/mobileprovision.py",
-      "upstream": "ashell-installer/mirsa_ashell/mobileprovision.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "da7a7c239561a0122ea9de64d7361db9326b04de06f9bf68ae873ebd4d115d25",
-      "same_snapshot": true
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "da7a7c239561a0122ea9de64d7361db9326b04de06f9bf68ae873ebd4d115d25"
     },
     {
-      "path": "vendor/mirsa_ashell/cms.py",
-      "upstream": "ashell-installer/mirsa_ashell/cms.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "e99ea02c696310ae46b7f66736bc8dabb3dbfeb3f38108a85febc6bdec0e2ed7",
-      "same_snapshot": true
+      "path": "vendor/mirsa_ashell/net.py",
+      "upstream": "ashell-installer/mirsa_ashell/net.py",
+      "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
+      "sha256": "2f0ca643bd6ee6d084e1a9404ca1fdba40051a2039c6dc2bfff3b95361d5bc61",
+      "same_snapshot": false,
+      "local_patch": "offline 2FA explicit single delivery, JSON SMS protocol and safe response diagnostics"
     },
     {
-      "path": "vendor/mirsa_ashell/der.py",
-      "upstream": "ashell-installer/mirsa_ashell/der.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "295daf0fc059fd5c1a9516239496154154b8f9792aaa8db9dbb2d5c681d3c34c",
-      "same_snapshot": true
+      "path": "vendor/mirsa_ashell/provisioning.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "5045e210031d41b2973b1ea1ac8a1d0e1675c21dac369d8ab02c4a66e5c0061e"
     },
     {
-      "path": "vendor/tests/test_sign.py",
-      "upstream": "ashell-installer/tests/test_sign.py",
-      "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "e9a998ef948cb93030268b4053d1bb8867b8732e6892490ec6d47486fe94418b"
+      "path": "vendor/mirsa_ashell/security.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e20324611a37277450869f91929163c32d2e40516805c501fc732d3a973ff994"
+    },
+    {
+      "path": "vendor/mirsa_ashell/sign.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "37b1f72709a3b1644d490051aa8faff91762521f67b3a3cfb559691f24e89009"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",
-      "upstream": "ashell-installer/mirsa_ashell/websocket.py",
-      "commit": "3f29d2c9b039a311b0b019f0689316f22c82e4e2",
+      "upstream": "bundled offline terminal dependency",
       "sha256": "f373e30ce7422ac2256a4d2bc58ffdb8f30c4bb063b6f13e600b324319f857a8"
     },
     {
-      "path": "vendor/mirsa_ashell/apple-root-ca.pem",
-      "upstream": "https://www.apple.com/appleca/AppleIncRootCertificate.cer",
-      "sha256": "f476b5c8ebe6468094981fb6a986e3d930fd020f6f379248000395a1a854c125",
-      "der_sha256": "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+      "path": "vendor/prompt_toolkit/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "8cc8b221c53fa1e0d3ea2995b142baff2bbec0da7240daee1a34084a3664554c"
+    },
+    {
+      "path": "vendor/prompt_toolkit/application/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "adab7d88f8584e6a3b9ddd8153cc59494ffe01f2698e79c19b17bdcb74d08af3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/application/application.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c2bb7bdda19753d560abd3a3de81390c7384304cdf382b45efe2098485dcf5fd"
+    },
+    {
+      "path": "vendor/prompt_toolkit/application/current.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3c8314b6ce461cb563ed75277758e5813ca78eb89dda399572ef34559645704e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/application/dummy.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "023f7d18c55e0febf5d04f5cf1ffa0d82e24ee635af1e20bd9f2314868a2949f"
+    },
+    {
+      "path": "vendor/prompt_toolkit/application/run_in_terminal.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "a8d86cd9701f23680e674838c949656b19458c994b020ef44d40d1c6e44df8ac"
+    },
+    {
+      "path": "vendor/prompt_toolkit/auto_suggest.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "26c1cfc1f5a6a55290d4bb1dbd04715772c73859b65265d7b42568fb9355235b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/buffer.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "65fc7dea7ee112404a6431eb70c7446b614ae7153fc07894c8d6bf3dfff0fd22"
+    },
+    {
+      "path": "vendor/prompt_toolkit/cache.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6e5be924e83161e91c3dd8f101eb98c5a24b27cf128eeef591c635d4b6a9f39e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/clipboard/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c8ad0ba2721f119472a17a9c80b761f248ce85e7218cef848f6f82d60dd57a04"
+    },
+    {
+      "path": "vendor/prompt_toolkit/clipboard/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "9d873ab604619f9ff64b729732f194d4041b10c9d260f6cf1762666d40d5c889"
+    },
+    {
+      "path": "vendor/prompt_toolkit/clipboard/in_memory.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "53f898e9451ebe428c7d3be2aff5ccb03d2ac2e2d52aea137917639195be03a2"
+    },
+    {
+      "path": "vendor/prompt_toolkit/clipboard/pyperclip.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "1fd1ce972196d1722dbf1fc98bae3305092240f7cb6fa0c5030e49e62af32b6f"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "f079b6c89d67a8191a0be47dba010b823854df6537d3c57cf45e9b246d100d8a"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "96fbcc91350fbc06bfbd7f5dd3b2d50d0c6aea52df79383e39af80f8d1b2ae6e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/deduplicate.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2b081bb8f4f25e8052e9e642c4a9493e76b086ee4bae16574e9b7eb3f3888d22"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/filesystem.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3d2265930b7731d3d0cd7f26090fcb4baaf139b63fd7d843c5c8b2cc58084eb7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/fuzzy_completer.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "8d3e1026896c7817e7c1be8148394efa382943473d4670cbd9947de60c7261d8"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/nested.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "fdac1aa85130dc4f6dafb04be9c40558ca81c769638702de8b15fa616afe0343"
+    },
+    {
+      "path": "vendor/prompt_toolkit/completion/word_completer.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "42b4e9132d6c1a61f20a0718e712187080129f1a7e45a8f4ebdd62d523671077"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/completers/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "a8907fc4d1466e17e20efff351aa31f66910106a8162a3ff8df0724036fdde10"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/completers/system.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d077367738a1784c76a8da20e183a5fb84eef058390f1db18cd5114f1d3d0438"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "72031091a903e056ef2d4a330c6b9c45114e93cc9271f70a7ea38ca42b6f00fa"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/compiler.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "8bab3733fbf9588031b8bc2c0bbc674add573963fd619c4a0cd6572fafae20c2"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/completion.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "8b2c3d2f18f3f9774b597dc3483637b28e85cfe02f860beee2cab87b4ea09a84"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/lexer.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "047118064a451525506b077043b9c34b3c202cb4a56790c2e892c7c92c3b0b34"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/regex_parser.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "cd61897d04a3a26bdd8f6ac3ecc3e99f6a5639447b54cbf8b2ee62015d23ccce"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/regular_languages/validation.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e24e70c6050573f293396e4f9a664ead66fe67e1e35fc7e38caaae97ea11f2e7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/ssh/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "51c446db0736f0410ab4512e768217cff0c5cd628a4230154afe9c7feb9f3e23"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/ssh/server.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6ca7ffa7dfd823dbe2aea360c3e4ec04c77d33ebacc71b31a779b7330dd6d35b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/telnet/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "37251fb2625d69f1a25310fd83361036555d1eefc82c31fb179ed5270f1e7d43"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/telnet/log.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2dc1510f2471a1129266c55156904eac482c12dfcb40bc941cab60559925a292"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/telnet/protocol.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "58f94fe07fd40fbc50647aae020f13c10af6f775948af058b778ddf75c0bfea5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/contrib/telnet/server.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3513534da1b484fd9c8f9e5eda79f11387557a478560579ae12be641311d5390"
+    },
+    {
+      "path": "vendor/prompt_toolkit/cursor_shapes.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d968c24db411aea143807a60455b0c631675ee63327714911cb034134c1568d7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/data_structures.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c34059cba169c78b1efa4008f4a8fc43b94028b967f14fc49bf9dca6a9c2d716"
+    },
+    {
+      "path": "vendor/prompt_toolkit/document.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2d5757568ce8bad1da2be5e4e4cd87ec33798d6687753233c141c133f56791d7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/enums.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "177abd2661fdbe1a4c2c0d8e28a37b46b350bbf60394d5a83d4fb4aac4d4b80b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/eventloop/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "a714a457fcf26dea23e857f796034785b0f910d9815bd9a4fd7922c9e44bfce6"
+    },
+    {
+      "path": "vendor/prompt_toolkit/eventloop/async_generator.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "bfd4acb4bfe2f1d1aa3a544d7437febd479952753b8482ec237f7f0cf4cce4c3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/eventloop/inputhook.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e2f5707972d40695321d4f0b92b82ad2388c889207b8e7455fa1bc16cc70b46c"
+    },
+    {
+      "path": "vendor/prompt_toolkit/eventloop/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "362ce5ad5fd1c5d252508adf6c489262d75f168be1be62ab336f9081c2d7bbd6"
+    },
+    {
+      "path": "vendor/prompt_toolkit/eventloop/win32.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c2b2c954eb4ec3fb6a54e78aeadb4d178ed2936a17df8d9d2cdd69c4a04b08be"
+    },
+    {
+      "path": "vendor/prompt_toolkit/filters/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d98495c1fe049cb7f554e5d899bf03af45a803ddd71863b4882508af5e0a1974"
+    },
+    {
+      "path": "vendor/prompt_toolkit/filters/app.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "180433537027fe9508215d236b8455ed67e5d026cb23e5351d430e22dac228d2"
+    },
+    {
+      "path": "vendor/prompt_toolkit/filters/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b2765da1e93c76d592fe955cb550e4b3e4f5028351ebe6d8baa7d1b14d829d4e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/filters/cli.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "40657b253efe0545e93d737304b51c347dc623af6e8056420d5d67ca53a3abbf"
+    },
+    {
+      "path": "vendor/prompt_toolkit/filters/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e273a31cf11de39d4f8f7aa97e0e347eadd74a7b75926ab75a801b86ed8d57ef"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "690b4d8713a121afc79af94d390d91186a69960f8a5f7b181495a25e035f4316"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/ansi.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "aecec32ac08404e28fc83daa01ae8f7a151e2cf47861bcd59c3029392f801dc4"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "734af91b5649fdc816c1e65372a1a35e3f54c79065d94af2cc43fab68398772d"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/html.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "fbcf15c2eb822d1364cc480af0524a3874fd34387ddfd0711fcbc68afbc82dd5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/pygments.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b0af9e145cce9c3dac81a7552e03645bec4eb93c3fb887fcff3d3a0d9e0203c8"
+    },
+    {
+      "path": "vendor/prompt_toolkit/formatted_text/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b2776b9b41a0fd243264f401f155bac4775f46da124876f370626194fbc22f24"
+    },
+    {
+      "path": "vendor/prompt_toolkit/history.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "651d72fdecc4c46740737d9167c35dc86176ddacbb9a1a5cf4f4a2a879dac32a"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ee0ea4c0d6a71b8325d76145763f44d62bc28695d671f45431427399340c4bb5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/ansi_escape_sequences.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "87bef5e12660b36cfcd0f651571b027c71c98ed114996953a15081b4516f7d1e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "1731d271f3f10676115f6d309e13235ad575bf4e91418b56921ef53e05e58a81"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/defaults.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d0642edf9e837dc2e1e609454ef9d275c68aa49068a2807161d2b5e5418fe07b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/posix_pipe.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "179799600c80cd0308114f010d788657aea5f7f09a39f7ce22f96555211dfab8"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/posix_utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c926841a7b7f2301b99f3c5ca482e01170bad266eb2006c2dd967a92e13dcc2c"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/typeahead.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "98069fe7f5ca4cba5aa35930f4e448ae1186133f60beee2873e89928a310cf79"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/vt100.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "03cba62abcc0ae5314c39a637f357464e79f5ad940da7ee09257b2d2ffed22a1"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/vt100_parser.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "451b39536c140d7dfba71489fe583b92304b6f8ef5d50aadfa1d6c03d19163f5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/win32.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "a6b793f7be111c453f3008a8ccae76c8c37ca8bba9f56a39d3f1865abf2aa1f8"
+    },
+    {
+      "path": "vendor/prompt_toolkit/input/win32_pipe.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b452f4b6fd5499ceac524e53593b2bb07ed72a99948345e8a90eeaa5d813ad08"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2195aa24b06341a40c7e8d122538ea24a407d1365c48d6b609d967f8ce33f092"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/auto_suggest.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e0fac956020afcdb76a3746d56db919b66853c6ada72486e30205536d8cf8fb3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/basic.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "169f668fe4586651a6014f5457dc082049e5c442cdecd274a9a90c547eccb915"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/completion.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ea747759f19eec50ec8ead714ec0dacde6a3915f4a04ba426108b7925ba374b5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/cpr.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d7cd5740d674fac80bfaf57607aeda462b5314769da20bcc521e8b5953144d5d"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/emacs.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b6b21952ef1ee6424649aaba35d6fe131cf835d1d5f528d4b1fb30fd433c73aa"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/focus.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2c83f822771c514bc3ec8e0d66baad63d5a355f3bfc092f2ad5728c40c3ddae5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/mouse.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e893ebd01ab315f2c455bec493f58ed027a351cc2ad2322bacdc2f4869077aeb"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/named_commands.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e4233403b3e6a31b5008090bb03b9abee5657a6373d136518e06317e06f2fef9"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/open_in_editor.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6e0566783995b47b20cc99dce7d6fe74e67e9cee96c9d05823feda3963297b97"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/page_navigation.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "44f2d4119b99bde904acf6b37b1ee92b473a2f1795f4bb217b0047a74d7688c2"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/scroll.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "850790d26d804ad50a8d53435df6bd0d3330dd64b9ab35b59f7814d1f91f5859"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/search.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ad4e9562b6b5203ccdea61b89ab6c68afad9fa18f2fe465c8ec2aa99d5492801"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/bindings/vi.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e86a7840c91684d0e3fc5659dcb1c34966d7d7421ea4ac7510d9f10744751faa"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/defaults.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "259253b21c81577f5c587d804fbc433fd0173a2c974298da23e72478f4e2ee8b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/digraphs.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ad9be1f40758e537ba6d29481d140db2425854838d61a858baefb0f4fb62e723"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/emacs_state.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "64905670b4f382d464516f54883b88f9246b9e52ecc6edc8ad338ad3f510b796"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/key_bindings.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6efbc3f8abc189056b1f0a1509a2268c1f983ac59998bc6fdf1263b34497cbe7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/key_processor.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "95f287681471e7b5f7858b51136746bbb496cf533dd44c2c626b362a70459ff1"
+    },
+    {
+      "path": "vendor/prompt_toolkit/key_binding/vi_state.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "781fd1d0450aa185bca8bacbad47aa8757a8d3650a7714350fa4cbeda0619edc"
+    },
+    {
+      "path": "vendor/prompt_toolkit/keys.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "9c3908a896e6fdd46c56302ba7ba08b462881400274b17129e24b07353be0580"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "80d6e788b9a5be45b03c4e8a836ca4c992514ce2ac5a71dbc148f23be5450cff"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/containers.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6d97f0366f6b6634509d9b68b649aceb87a7a5b1fdbe21360cf98752739dbc40"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/controls.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "7bb0b7f2692c443e325667f9fb97daf51c450333f733f2d50f761921fcc34ff1"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/dimension.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d6d96224238d6b82f906e721001e7b8caa24ba8aec05e928e6abd453260b1f64"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/dummy.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "f330773300c377846923cf345942a1bfbd7db53cf2e5b5d2f609bdcdd901675d"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/layout.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3b4da8cd97dfb437fd248da56c072cf74c1285dee4c483751777b3909e06bdfb"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/margins.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "1113a6e02c72a8bcb8ce10df6664fdab8da5ff9fc7d828f1a7f59030ff828019"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/menus.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "fc4fd4773c7b9c6aa4cf5af34d072a6f480c6784f80265bea374b4f7b278fd67"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/mouse_handlers.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "8ee2cd50489c457925ac89100bc1b6ff2b7ee4809d56cefb417f7ba6702c0fd4"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/processors.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "b4ad1c64bd44c8667cb26d0787b4379995522e4853f5ee8ab48328a204cb8a3e"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/screen.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "58c4457c25b33c0e3569cd21a8a47bb3631c071e8cc6dbc8f4b1fe31a2acb1f3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/scrollable_pane.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "250b4f7da7d4eb5449b77333196db0b30f7aa35b23247d20d83495c8eec9eaa0"
+    },
+    {
+      "path": "vendor/prompt_toolkit/layout/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "6c14977bef567ac3b692753613811f56d6efebd76b3550b1718fd9ff268a366b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/lexers/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "425755f5bf09d8a6fd131cafd9f0ecb3e611ccfd3bcf6158021c0f3787285a7f"
+    },
+    {
+      "path": "vendor/prompt_toolkit/lexers/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "954098f1740474e2d5fda4741b92618fcd69827c0301ec0b5f394451e9fbc5f5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/lexers/pygments.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e0bf0f8bbcf85b5139665093b31d095092936780188645b1573a3f3234e2db8b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/log.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "eadca9a4bfe39dec1d51cde3d8ea299552f09cff5d48c3a422c272fec811f486"
+    },
+    {
+      "path": "vendor/prompt_toolkit/mouse_events.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e2650725b1bc5abad0ce7c3bcff8ec3ab76695d0b964c44ce200c3532e75a729"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "195953f94fd6d04b883fe735423ca9d0337a165d8fb021211738d43111ec1962"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "a3be15a24edc5cbc601e801aa8a1d000670d6482e7e41e60e99d2951753ac7bb"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/color_depth.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2841539710984ea3af03e543c78c146fc1ba1da603e476dfe462a63d9c2cb02b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/conemu.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ff0d8810547e997b1a30520d819213889351092f50a302d4c5eb243c4a73d861"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/defaults.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ef645e713bae82b8ef7d98a76efb054580f031c73313d670dedb669a21b422f8"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/flush_stdout.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "dfc602fbcb5dbd2f714affa7873a26cbeb077ff78c61d734473f59bd1abc2166"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/plain_text.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "5678e80e6cb4a4a428b9b5d740943f3258e80d88b515c2dd35907628dfd3408b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/vt100.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "be9ef5bd863f9de7ea37308ff0cdb0acfea6999ebee317d7cfc463e1009619d3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/win32.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "84fb240f2328a2a9400c76e36bfcb1d815d2823c4c2bcaa5c8beb230f7dd0c92"
+    },
+    {
+      "path": "vendor/prompt_toolkit/output/windows10.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c9fd22d7102cfa66ea382c2adb92bbf219098e3bb58d76796f47bec3d6920410"
+    },
+    {
+      "path": "vendor/prompt_toolkit/patch_stdout.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c0b406a8da99756828bfb50bf5a9b631101721b6abcba1b6a268a5467fa2cd03"
+    },
+    {
+      "path": "vendor/prompt_toolkit/py.typed",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "vendor/prompt_toolkit/renderer.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3c414d3062300d61d74cb5ee1b9182844cb84a14e6ccc01e14e886c20a8c6297"
+    },
+    {
+      "path": "vendor/prompt_toolkit/search.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e86a3f2ed05e06520c91d502a9bf9614204a2dc85def4920b5c72a3f9772bf4f"
+    },
+    {
+      "path": "vendor/prompt_toolkit/selection.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3facd039a841aaab7561999f436f95f622633a8e1cc65d1b76653ffb48decc92"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "10db9cd0c3db0edc4c9cf36160a51e603ce9e3f27fc9c43e6900df820ee2991c"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/choice_input.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "02de3887c94fa9f66e7a2a72eb060385f85878fa0f5a7c7921ee83e6bfde8fb5"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/dialogs.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ec463a82a5015f777f32418cf8d09aeb11975b57a740c844cc45733c061419e7"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/progress_bar/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "41e02cb261410cf082e5546839b029e1491e6f01133f7a92efe9dae1a72cb563"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/progress_bar/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "031b262c3d469d4c9c83abb4457b0e872a3d62399dcdecf7dee8d6bad474de4a"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/progress_bar/formatters.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "55f4400f0526f28a7e0f3a0ce7552b288f2949ad53d4b033e6af553145b6b222"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/prompt.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "859797832f38b98d49e677f348fd6f2d37b6e9648c7a79745e47ec19e76472b2"
+    },
+    {
+      "path": "vendor/prompt_toolkit/shortcuts/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "34d8c163406b91c6f5dc6c6187b61cef6fd8a4316c41b908966ed95ef5b7acad"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ecdd4d344d604d0a399a34fd7fb991c11a1d92b0683694fda66a962be96b49e6"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "62313d01057db89839e522193d993bb2d305ad2943fe407bb970225aef457beb"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/defaults.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "4d19cfd4f7ae6ae61afd1bb53e927f226b1f6a576f2c4d498e63d5f2dbdf263b"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/named_colors.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c99df4a0a07e7c2464e9130049883cab7533db381d7f2fd835bb90598a7261ab"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/pygments.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c9624472f602168d5ed8437d205e475a9c47435d382741ce260d4b52c480f683"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/style.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e8561a46b38eaf9ddb57182548cd983257e1000eb18908493c6537fc9c00a97a"
+    },
+    {
+      "path": "vendor/prompt_toolkit/styles/style_transformation.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "3de1deed72c6510d5c08663e099b519bb358932c8bd8ef885bd2794d289b4ded"
+    },
+    {
+      "path": "vendor/prompt_toolkit/token.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "768dc49f12eb08355bab8ecccc9dafa92629b3e0a354a58d096cc266075fe49a"
+    },
+    {
+      "path": "vendor/prompt_toolkit/utils.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "7519b9531dcebf1bab98042c06e27454b06d2a05e7821b40432eeb4b9c8bf0ab"
+    },
+    {
+      "path": "vendor/prompt_toolkit/validation.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "5719f0aa812a63e67104902d71907d53327f49d54a25b4ad24c1a51f50699db3"
+    },
+    {
+      "path": "vendor/prompt_toolkit/widgets/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "4595e3e94cd9585bb13905dcd53c072c8c30658254f98040695e282eb0b67420"
+    },
+    {
+      "path": "vendor/prompt_toolkit/widgets/base.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "f69773118ad9fec132fa43ecaebc243317cc8acbf29fdecf2d6d13c124533d3d"
+    },
+    {
+      "path": "vendor/prompt_toolkit/widgets/dialogs.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "60045aa520ba77f42961a1f6700b4b845f54d22aec9c93c10e2e661e3aa7d105"
+    },
+    {
+      "path": "vendor/prompt_toolkit/widgets/menus.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "41948c59e738de313f66bb3cdc723e0b793dc9d66936fc96a5488100a79e8303"
+    },
+    {
+      "path": "vendor/prompt_toolkit/widgets/toolbars.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "328c4ec5a6bc622de726f1f81bc382c2536ec31dd7594274ec9d1aec3d7bff0d"
+    },
+    {
+      "path": "vendor/prompt_toolkit/win32_types.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "df156369b440dd0f91376c770cba933abb2db988f8fee0aaeb0da2f2de8b67a1"
+    },
+    {
+      "path": "vendor/prompt_toolkit-3.0.53.dist-info/METADATA",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "d04994e4401b88abf884ca54fb3b85e50a8b4fb1fde1ed7eb3ece9d8bf5459a9"
+    },
+    {
+      "path": "vendor/prompt_toolkit-3.0.53.dist-info/WHEEL",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2b6eb4118ce7cd7b09601406aa623c553c4476265836f0d9c16f5c061f7efcc0"
+    },
+    {
+      "path": "vendor/prompt_toolkit-3.0.53.dist-info/top_level.txt",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e6b257ac41b1eacb782a49a138f47a9742130db579df1fd7cba32eaceba45df0"
+    },
+    {
+      "path": "vendor/prompt_toolkit-LICENSE",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "303574d9bdd85c757d6025017942bf17baeedf2778f62bd7f425d07d880f4c4a"
+    },
+    {
+      "path": "vendor/six-LICENSE",
+      "upstream": "six 1.17.0",
+      "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/six.py",
+      "upstream": "six 1.17.0",
+      "sha256": "c51c91f703d3d4b3696c923cb5fec213e05e75d9215393befac7f2fa6a3904df",
+      "same_snapshot": true
+    },
+    {
+      "path": "vendor/srp/LICENSE",
+      "upstream": "srp 1.0.22",
+      "sha256": "3717bd0aaf73e3ec56ee6b03a338cea487d5f8bc6e73108bc83a476ee4f84495",
+      "same_snapshot": true
     },
     {
       "path": "vendor/srp/__init__.py",
@@ -155,22 +894,69 @@
       "same_snapshot": true
     },
     {
-      "path": "vendor/srp/LICENSE",
-      "upstream": "srp 1.0.22",
-      "sha256": "3717bd0aaf73e3ec56ee6b03a338cea487d5f8bc6e73108bc83a476ee4f84495",
-      "same_snapshot": true
+      "path": "vendor/tests/test_sign.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "e9a998ef948cb93030268b4053d1bb8867b8732e6892490ec6d47486fe94418b"
     },
     {
-      "path": "vendor/six.py",
-      "upstream": "six 1.17.0",
-      "sha256": "c51c91f703d3d4b3696c923cb5fec213e05e75d9215393befac7f2fa6a3904df",
-      "same_snapshot": true
+      "path": "vendor/wcwidth/__init__.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "79c671dd456892d66e02f6ad1ba35eb41c9516010d90a97d86d9a4d196ac4e60"
     },
     {
-      "path": "vendor/six-LICENSE",
-      "upstream": "six 1.17.0",
-      "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
-      "same_snapshot": true
+      "path": "vendor/wcwidth/table_vs16.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "84f6eea05c66c6b19fb8169ea2178c4c01a6801d9ae04b9d87162c62890b7faa"
+    },
+    {
+      "path": "vendor/wcwidth/table_wide.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "bd41e310eb91c35586c94708c362fd1b2999b18bc2d88ddd73ce7c9a56324d83"
+    },
+    {
+      "path": "vendor/wcwidth/table_zero.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "e197a284b6431fca1b82bc00e9cb7ebeeda5c5ce2dfc3b1fca207da7d3afc5ba"
+    },
+    {
+      "path": "vendor/wcwidth/unicode_versions.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "ee74a181e458aef645906a5111dafe3e451e5e7b8cf96c5e3a61988fa40d69a1"
+    },
+    {
+      "path": "vendor/wcwidth/wcwidth.py",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "4cbcf21f56a17440c33ce20c72a54ee14d20c8ac12c9977302c4a010fb951466"
+    },
+    {
+      "path": "vendor/wcwidth-0.2.13.dist-info/METADATA",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "c01b3600bb9b9f49137611050d7735819054ff37f8ae57cd82fd584b4da3ccb4"
+    },
+    {
+      "path": "vendor/wcwidth-0.2.13.dist-info/WHEEL",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "89896fe5f5f7e7b3d0c914f6a3ab70d5b37e61c2851472aa07f2f01cee703fe8"
+    },
+    {
+      "path": "vendor/wcwidth-0.2.13.dist-info/top_level.txt",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "2cb8d2f121625d7b8b11c0f604d7457468692967b9a291edbe7eca363f402112"
+    },
+    {
+      "path": "vendor/wcwidth-LICENSE",
+      "upstream": "bundled pinned offline terminal dependency",
+      "sha256": "70b98a95a2144eb70af8017fa8c6d95ce247e40867436e8bc649e137fe13d21a"
+    },
+    {
+      "path": "mirsa-test-install-i386",
+      "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
+      "sha256": "1ac0df49606a3e5f4c276b6acb0c1f332ca5fee02c589779bf416374e69b4409"
+    },
+    {
+      "path": "mirsa_tui.py",
+      "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
+      "sha256": "6293fdd46565427e34d58a763304c657bf369d22bdce03921136cf2a47a36837"
     }
   ],
   "dependencies": {
@@ -193,5 +979,14 @@
       "url": "https://raw.githubusercontent.com/nab138/isideload/326e56229d0727cb6e7b34c8cf03e37e2cd3e17d/isideload/src/auth/grandslam.rs",
       "sha256": "956e3fb01d684d88749fbf8c353096d639c3b6470cf76cb067f72555da2087a3"
     }
-  ]
+  ],
+  "terminal_libraries": {
+    "prompt_toolkit": "3.0.53",
+    "wcwidth": "0.2.13",
+    "mouse_reporting": false
+  },
+  "terminal_wheels": {
+    "prompt_toolkit": "01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2",
+    "wcwidth": "3da69048e4540d84af32131829ff948f1e022c1c6bdb8d6102117aac784f6859"
+  }
 }
