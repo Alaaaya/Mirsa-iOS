@@ -57,13 +57,18 @@ struct ClassicEncryptedAppsTab: View {
                                     onAccountSwitched: { storeAccount.updateAccount(nil); storeViewID = UUID(); Task { await storeAccount.refresh() } })
             }
         }
-        // Keep store sections above the system tab bar, without replacing it
-        // or adding a second AI button / restore control.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            ClassicAppStoreSectionBar(selection: $section, embedded: true)
-                .padding(.horizontal, MirsaSpacing.page)
-                .padding(.vertical, MirsaSpacing.xs)
-                .accessibilityIdentifier("store-classic-capsule")
+        // Native top segments cannot collide with the system tab bar.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker(tr("Store sections", "أقسام المتجر"), selection: $section) {
+                ForEach(AppStoreSectionTab.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, MirsaSpacing.page)
+            .padding(.vertical, MirsaSpacing.xs)
+            .background(MirsaPalette.sheet)
+            .accessibilityIdentifier("store-classic-segments")
         }
         .onAppear { refreshShownEntries(); refreshShownPackages() }
         .onChange(of: libraryQuery) { refreshShownEntries() }

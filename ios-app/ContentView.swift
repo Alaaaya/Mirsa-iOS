@@ -662,25 +662,88 @@ struct ContentView: View {
         }
     }
 
-    // Stable Tab values preserve each destination's navigation and local state.
-    // The saved configuration still supplies order, visibility, icons and launch page.
+    @State private var auxiliaryPage: AppTab?
+    @State private var lastNativeTab: AppTab = .apps
+
+    private var nativeSelection: Binding<AppTab> {
+        Binding(
+            get: {
+                let tabs = vm.tabBarConfig.barTabs()
+                return tabs.contains(where: { $0.tab == vm.selectedTab })
+                    ? vm.selectedTab : (tabs.first(where: { $0.tab == lastNativeTab })?.tab ?? tabs.first?.tab ?? .apps)
+            },
+            set: { vm.selectedTab = $0 }
+        )
+    }
+
+    // Only the four primary destinations are native tabs. AI is a separate
+    // action and Certificate is available from Apps settings, never in More.
     private var tabHost: some View {
-        TabView(selection: $vm.selectedTab) {
+        TabView(selection: nativeSelection) {
             ForEach(vm.tabBarConfig.barTabs()) { item in
                 Tab(item.title, systemImage: item.icon, value: item.tab) {
                     tabPage(item.tab)
+                        // A dedicated action lane above the system bar keeps AI
+                        // clear of each page's add button and last content row.
+                        .safeAreaPadding(.bottom, 68)
                         .environment(\.mirsaTabActive, vm.selectedTab == item.tab)
                 }
-            }
-            Tab(value: AppTab.mirsaAI, role: .search) {
-                ForgeChatRoot(embedded: true)
-                    .environment(\.mirsaTabActive, vm.selectedTab == .mirsaAI)
-            } label: {
-                Label(ForgeChatText.title, systemImage: "bubble.left.and.bubble.right")
             }
         }
         .tint(MirsaPalette.accent)
         .environment(\.layoutDirection, .leftToRight)
+        .overlay(alignment: .bottomTrailing) {
+            aiLauncher
+                .padding(.trailing, MirsaSpacing.page)
+                // Separate from, and above, the system-owned tab bar.
+                .padding(.bottom, 76)
+        }
+        .onAppear { routeAuxiliaryPage(vm.selectedTab) }
+        .onChange(of: vm.selectedTab) { _, tab in routeAuxiliaryPage(tab) }
+        .fullScreenCover(item: $auxiliaryPage) { page in
+            if page == .mirsaAI {
+                // Own NavigationStack and native close control.
+                ForgeChatRoot()
+                    .environmentObject(vm)
+                    .environment(\.layoutDirection, .leftToRight)
+                    .environment(\.mirsaTabActive, true)
+            } else {
+                NavigationStack {
+                    tabPage(page)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(ForgeChatText.close) { auxiliaryPage = nil }
+                            }
+                        }
+                }
+                .environmentObject(vm)
+                .environment(\.layoutDirection, .leftToRight)
+                .environment(\.mirsaTabActive, true)
+            }
+        }
+    }
+
+    private func routeAuxiliaryPage(_ tab: AppTab) {
+        if vm.tabBarConfig.barTabs().contains(where: { $0.tab == tab }) {
+            lastNativeTab = tab
+        } else {
+            auxiliaryPage = tab
+            vm.selectedTab = nativeSelection.wrappedValue
+        }
+    }
+
+    private var aiLauncher: some View {
+        Button { auxiliaryPage = .mirsaAI } label: {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(MirsaPalette.accent)
+                .frame(width: 56, height: 56)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .modifier(MirsaAIActionGlass())
+        .accessibilityLabel(ForgeChatText.title)
+        .accessibilityIdentifier("mirsa-ai-floating-action")
     }
 
     @ViewBuilder
@@ -1277,5 +1340,28 @@ extension LiquidTabItem {
             LiquidTabItem(tab: .encrypted, title: EncryptedText.tabTitle, icon: "lock.shield"),
             LiquidTabItem(tab: .personalHub, title: tr("Certificate", "الشهادة", ckb: "بڕوانامە", kmr: "Sertîfîka"), icon: "checkmark.seal"),
         ]
+    }
+}
+
+
+// System material only. This action does not supply tab chrome or a selection pill.
+private struct MirsaAIActionGlass: ViewModifier {
+    @StateObject private var keyboard = MirsaKeyboardVisibility()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        Group {
+            if reduceTransparency {
+                content.background(MirsaPalette.sheet, in: Circle())
+            } else if #available(iOS 26.0, *) {
+                content.glassEffect(.regular.interactive(), in: Circle())
+            } else {
+                content.background(.regularMaterial, in: Circle())
+            }
+        }
+        .opacity(keyboard.isVisible ? 0 : 1)
+        .allowsHitTesting(!keyboard.isVisible)
+        .accessibilityHidden(keyboard.isVisible)
     }
 }

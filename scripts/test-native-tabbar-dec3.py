@@ -8,11 +8,14 @@ config = (app / "Apps/MirsaTabBarSettings.swift").read_text()
 classic = (app / "Apps/ClassicEncryptedAppsTab.swift").read_text()
 gallery = (app / "Apps/EncryptedAppsTab.swift").read_text()
 
-assert "TabView(selection: $vm.selectedTab)" in content
+assert "TabView(selection: nativeSelection)" in content
 assert "ForEach(vm.tabBarConfig.barTabs())" in content
 assert "Tab(item.title, systemImage: item.icon, value: item.tab)" in content
-assert content.count("role: .search") == 1
-assert "Label(ForgeChatText.title" in content
+assert "role: .search" not in content
+assert "Tab(value: AppTab.mirsaAI" not in content
+assert 'accessibilityIdentifier("mirsa-ai-floating-action")' in content
+assert ".fullScreenCover(item: $auxiliaryPage)" in content
+assert ".accessibilityLabel(ForgeChatText.title)" in content
 assert ".tint(MirsaPalette.accent)" in content
 assert ".environment(\\.layoutDirection, .leftToRight)" in content
 assert "LiquidTabChrome" not in content
@@ -36,13 +39,18 @@ assert "withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { segment"
 assert "dockState.expansionHeight" not in apps
 
 for store in (classic, gallery):
-    assert ".safeAreaInset(edge: .bottom, spacing: 0)" in store
+    assert ".safeAreaInset(edge: .top, spacing: 0)" in store
+    assert ".safeAreaInset(edge: .bottom" not in store
+    assert ".pickerStyle(.segmented)" in store
     assert "bottomSafeArea" not in store
     assert "mirsaDockClearance" not in store
 assert "ClassicStoreFoldedRow(" not in classic
 assert "foldForClassicStore" not in classic
-assert "StoreGalleryCapsuleBar(" in gallery
+assert "StoreGalleryCapsuleBar(" not in gallery
+assert "ClassicAppStoreSectionBar(" not in classic.split("struct ClassicStoreFoldedRow", 1)[0]
+assert 'accessibilityIdentifier("settings-certificate-hub")' in apps
 assert ".filter { !hidden.contains($0.tab.rawValue) }" in config
+assert "var seen = Set<AppTab>()" in config
 assert "icons[item.tab.rawValue]" in config and "func resolvedLaunchTab()" in config
-assert "LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI }" in config
-print("PASS native tabs, AI role, configurable identity, retained app segments, accessible isolation and store safe areas")
+assert "LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI && $0.tab != .personalHub }" in config
+print("PASS four native tabs, floating AI action, configurable identity, retained app segments, accessible isolation and store safe areas")

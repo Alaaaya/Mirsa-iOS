@@ -16,8 +16,9 @@ vm = (app / "AppViewModel.swift").read_text()
 # available for existing secondary screens.
 assert '.matchedGeometryEffect(id: "dock-selection", in: selectionGlass)' in tabs
 assert '.glassEffectID("dock-selection", in: selectionGlass)' in tabs
-assert "TabView(selection: $vm.selectedTab)" in content
-assert "Tab(value: AppTab.mirsaAI, role: .search)" in content
+assert "TabView(selection: nativeSelection)" in content
+assert "role: .search" not in content
+assert 'accessibilityIdentifier("mirsa-ai-floating-action")' in content
 assert "ExpandableGlassDock(" not in content
 assert "struct MirsaDockOverlay: View" not in content
 head = content.split("struct ContentView: View {", 1)[1].split("var sourcesStore", 1)[0]

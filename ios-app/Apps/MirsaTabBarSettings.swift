@@ -4,8 +4,8 @@ import SwiftUI
 //
 // The tab-bar configuration the user edits in Settings. The tab bar itself
 // reads it ONCE at launch (AppViewModel.tabBarConfig) — edits apply on the
-// next launch, never live. Mirsa AI is a fixed native search-role tab, separate
-// from the configurable bar tabs (it IS a launch option).
+// next launch, never live. Mirsa AI is a separate circular action, not a tab. Certificate lives
+// inside Apps settings. Both remain launch options.
 
 struct MirsaTabBarConfig: Codable, Equatable {
     static let key = "mirsa.tabbar.config"
@@ -22,16 +22,16 @@ struct MirsaTabBarConfig: Codable, Equatable {
     static var `default`: MirsaTabBarConfig {
         MirsaTabBarConfig(
             order: [AppTab.apps.rawValue, AppTab.sources.rawValue, AppTab.pairing.rawValue,
-                    AppTab.encrypted.rawValue, AppTab.personalHub.rawValue],
+                    AppTab.encrypted.rawValue],
             hidden: [],
             icons: [:],
             launchTab: AppTab.apps.rawValue
         )
     }
 
-    /// The five bar tabs in their default order (no user overrides).
+    /// The four primary bar tabs in their default order (no user overrides).
     static func defaultBarTabs() -> [LiquidTabItem] {
-        LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI }
+        LiquidTabItem.mainTabs.filter { $0.tab != .mirsaAI && $0.tab != .personalHub }
     }
 
     static func load() -> MirsaTabBarConfig {
@@ -45,16 +45,17 @@ struct MirsaTabBarConfig: Codable, Equatable {
         UserDefaults.standard.set(data, forKey: Self.key)
     }
 
-    /// The five bar tabs in the user's order, visible only, with custom icons.
+    /// The four primary bar tabs in the user's order, visible only, with custom icons.
     func barTabs() -> [LiquidTabItem] {
         let defaults = Self.defaultBarTabs()
         let byRaw = Dictionary(uniqueKeysWithValues: defaults.map { ($0.tab.rawValue, $0) })
         // Saved order first, then any tab the saved order does not know
         // (e.g. a tab added later) appended in default order.
-        var ordered = order.compactMap { byRaw[$0] }
+        var seen = Set<AppTab>()
+        var ordered = order.compactMap { byRaw[$0] }.filter { seen.insert($0.tab).inserted }
         for item in defaults where !order.contains(item.tab.rawValue) { ordered.append(item) }
-        return ordered
-            .filter { !hidden.contains($0.tab.rawValue) }
+        let visible = ordered.filter { !hidden.contains($0.tab.rawValue) }
+        return (visible.isEmpty ? Array(ordered.prefix(1)) : visible)
             .map { item in
                 guard let icon = icons[item.tab.rawValue] else { return item }
                 return LiquidTabItem(tab: item.tab, title: item.title, icon: icon)
@@ -75,14 +76,14 @@ struct MirsaTabBarConfig: Codable, Equatable {
     /// wrong one (CI 46802755213).
     func resolvedLaunchTab() -> AppTab {
         let visible = Set(barTabs().map { $0.tab.rawValue })
-        if let tab = AppTab(rawValue: launchTab), tab == .mirsaAI || visible.contains(tab.rawValue) { return tab }
+        if let tab = AppTab(rawValue: launchTab), tab == .mirsaAI || tab == .personalHub || visible.contains(tab.rawValue) { return tab }
         return barTabs().first?.tab ?? .apps
     }
 
     /// The pages the launch picker may offer: visible bar tabs plus Mirsa AI.
     func launchOptions() -> [LiquidTabItem] {
         var options = barTabs()
-        if let ai = LiquidTabItem.mainTabs.first(where: { $0.tab == .mirsaAI }) { options.append(ai) }
+        options += LiquidTabItem.mainTabs.filter { $0.tab == .mirsaAI || $0.tab == .personalHub }
         return options
     }
 }
@@ -106,7 +107,8 @@ struct MirsaTabBarSettingsView: View {
     private var orderedTabs: [LiquidTabItem] {
         let defaults = MirsaTabBarConfig.defaultBarTabs()
         let byRaw = Dictionary(uniqueKeysWithValues: defaults.map { ($0.tab.rawValue, $0) })
-        var ordered = config.order.compactMap { byRaw[$0] }
+        var seen = Set<AppTab>()
+        var ordered = config.order.compactMap { byRaw[$0] }.filter { seen.insert($0.tab).inserted }
         for item in defaults where !config.order.contains(item.tab.rawValue) { ordered.append(item) }
         return ordered.map { item in
             guard let icon = config.icons[item.tab.rawValue] else { return item }
@@ -170,7 +172,7 @@ struct MirsaTabBarSettingsView: View {
 
     @ViewBuilder
     private func tabRow(_ item: LiquidTabItem) -> some View {
-        let isFirst = config.order.first == item.tab.rawValue
+        let isFirst = orderedTabs.first?.tab == item.tab
         let isVisible = !config.hidden.contains(item.tab.rawValue)
         HStack {
             Button { iconPickerTab = item.tab } label: {
@@ -195,7 +197,11 @@ struct MirsaTabBarSettingsView: View {
     }
 
     private func moveTabs(from source: IndexSet, to destination: Int) {
-        config.order.move(fromOffsets: source, toOffset: destination)
+        // Old saved orders may still contain Certificate. Move visible settings
+        // rows, not stale indices from the former five-item bar.
+        var order = orderedTabs.map { $0.tab.rawValue }
+        order.move(fromOffsets: source, toOffset: destination)
+        config.order = order
         // The first tab can never be hidden — unhide it if the move put a
         // hidden tab first.
         if let first = config.order.first { config.hidden.remove(first) }

@@ -77,11 +77,27 @@ struct EncryptedAppsTab: View {
                                     onLeave: { tab in withAnimation(MirsaMotion.select) { vm.selectedTab = tab } })
             }
         }
-        // The system TabView owns its safe area; reserve only this store capsule.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            StoreGalleryCapsuleBar(selection: $section, downloadsBadge: downloadsBadge,
-                                   onReselect: { item in if item == .discover || item == .search { galleryReset += 1 } })
-                .padding(.vertical, StoreGallery.capsuleTopGap)
+        // Top segments leave the entire bottom edge to the native tab bar.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            Picker(tr("Store sections", "أقسام المتجر"), selection: Binding(
+                get: { section.capsuleItem },
+                set: { item in
+                    if section == item {
+                        if item == .discover || item == .search { galleryReset += 1 }
+                    } else {
+                        section = item
+                    }
+                }
+            )) {
+                ForEach(StoreGalleryPage.capsule) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, MirsaSpacing.page)
+            .padding(.vertical, MirsaSpacing.xs)
+            .background(MirsaPalette.sheet)
+            .accessibilityIdentifier("store-gallery-segments")
         }
         .task {
             storeLoginAvailable = false

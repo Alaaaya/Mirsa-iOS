@@ -1272,6 +1272,7 @@ struct AppsSettingsSheet: View {
     @State private var adminCode = ""
     @State private var adminNote: String?
     @State private var showCertificates = false
+    @State private var showCertificateHub = false
     @State private var showDailyShortcut = false
     @ObservedObject private var storage = MirsaStorageEngine.shared
     private func claim() async {
@@ -1298,6 +1299,12 @@ struct AppsSettingsSheet: View {
                     } else {
                         Button(L.t("hero.signIn"), action: onSignIn)
                     }
+                }
+                Section {
+                    Button { showCertificateHub = true } label: {
+                        Label(tr("Certificate", "الشهادة", ckb: "بڕوانامە", kmr: "Sertîfîka"), systemImage: "checkmark.seal")
+                    }
+                    .accessibilityIdentifier("settings-certificate-hub")
                 }
                 Section(tr("Install mode", "طريقة التثبيت")) {
                     Picker(tr("Install mode", "طريقة التثبيت"), selection: $installMode) {
@@ -1466,6 +1473,18 @@ struct AppsSettingsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button(L.t("settings.done")) { dismiss() } }
+            }
+            .sheet(isPresented: $showCertificateHub) {
+                NavigationStack {
+                    PersonalAppsHub()
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button(ForgeChatText.close) { showCertificateHub = false }
+                            }
+                        }
+                }
+                .environmentObject(vm)
+                .environment(\.layoutDirection, .leftToRight)
             }
             .sheet(isPresented: $showCertificates) { PersonalCertificateManagerView() }
         }
