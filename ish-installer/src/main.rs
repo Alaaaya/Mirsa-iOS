@@ -105,9 +105,14 @@ async fn main() {
         std::sync::atomic::Ordering::Relaxed,
     );
     if let Err(err) = run().await {
-        if std::env::args()
-            .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa" || a == "--test-info" || a == "--install-test")
-        {
+        if std::env::args().any(|a| {
+            a == "--diagnose-device"
+                || a == "--read-device"
+                || a == "--check-services"
+                || a == "--find-mirsa"
+                || a == "--test-info"
+                || a == "--install-test"
+        }) {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             let _ = err; // Service errors can contain device-controlled/private payloads.
             std::eprintln!("تأكد إن LocalDevVPN شغّال وجرّب مرة تانية.");
@@ -121,14 +126,27 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Standalone read-only diagnostic. No mixing with write/account modes.
+    if args.iter().any(|a| a == "--diagnose-device") {
+        if args.len() != 1 {
+            return Err("diagnostic mode accepts no other arguments".into());
+        }
+        let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
+        return tokio::time::timeout(Duration::from_secs(160), auth_read::run(&dir, false, false))
+            .await?;
+    }
     if args.iter().any(|a| a == "--version") {
         std::println!("Mirsa pairing probe 0.3.1 ({})", std::env::consts::ARCH);
         return Ok(());
     }
-    if args
-        .iter()
-        .any(|a| a == "--read-device" || a == "--check-services" || a == "--find-mirsa" || a == "--test-info" || a == "--install-test")
-    {
+    if args.iter().any(|a| {
+        a == "--diagnose-device"
+            || a == "--read-device"
+            || a == "--check-services"
+            || a == "--find-mirsa"
+            || a == "--test-info"
+            || a == "--install-test"
+    }) {
         let dir = Path::new(&std::env::var("HOME")?).join(".mirsa");
         return tokio::time::timeout(
             std::time::Duration::from_secs(160),

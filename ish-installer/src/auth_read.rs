@@ -135,8 +135,12 @@ fn matching_port(services: &BTreeMap<String, Service>, irk: &[u8]) -> Option<u16
 }
 
 fn browse_socket() -> Result<UdpSocket> {
+    browse_socket_at("0.0.0.0:0")
+}
+
+fn browse_socket_at(bind: &str) -> Result<UdpSocket> {
     read_log::record("stage=mdns-bind begin");
-    let socket = read_log::checked("mdns-bind", UdpSocket::bind("0.0.0.0:0"))?;
+    let socket = read_log::checked("mdns-bind", UdpSocket::bind(bind))?;
     // The previous i386 binary calls setsockopt(SOL_SOCKET, SO_RCVTIMEO=20).
     // iSH can reject socket timeout options with EINVAL; the device stage was
     // not logged, so this is a compatibility fix, not a proven device cause.
@@ -165,13 +169,28 @@ fn browse_socket() -> Result<UdpSocket> {
     Ok(socket)
 }
 
+fn browse_queries() -> [Vec<u8>; 2] {
+    let qm = crate::discovery::browse_packet();
+    let mut qu = qm.clone();
+    let n = qu.len();
+    qu[n - 2] |= 0x80;
+    [qm, qu]
+}
+
 fn discover(irk: Vec<u8>) -> Result<u16> {
     let socket = browse_socket()?;
-    let mut query = crate::discovery::browse_packet();
-    // Request a unicast response to this ephemeral socket, no multicast
-    // entitlement, permanent listener or user-entered service port required.
-    let n = query.len();
-    query[n - 2] = 0x80;
+    // Preserve the captured Zeus QM wire query as well as the existing QU
+    // variant. Neither path depends on multicast socket options in iSH.
+    let queries = browse_queries();
+    // Optional IPv6 loopback is independent of IPv4/VPN availability. Some
+    // iSH/iOS routes expose loopback responders on only one address family.
+    // This is compatibility coverage, not proof of the cellular failure cause.
+    let v6 = browse_socket_at("[::1]:0").ok();
+    read_log::record(if v6.is_some() {
+        "stage=mdns-ipv6 available"
+    } else {
+        "stage=mdns-ipv6 unavailable optional"
+    });
     let started = Instant::now();
     let mut next_send = Instant::now();
     let mut services = BTreeMap::new();
@@ -180,49 +199,59 @@ fn discover(irk: Vec<u8>) -> Result<u16> {
     read_log::record("stage=mdns-recv polling nonblocking");
     while started.elapsed() < Duration::from_secs(15) {
         if Instant::now() >= next_send {
-            for (label, target) in [
-                ("mdns-send-loopback", "127.0.0.1:5353"),
-                ("mdns-send-vpn", "10.7.0.1:5353"),
-            ] {
-                // One unavailable destination must not prevent the other from working.
-                let _ = read_log::checked(label, socket.send_to(&query, target));
+            for query in &queries {
+                for (label, target) in [
+                    ("mdns-send-loopback", "127.0.0.1:5353"),
+                    ("mdns-send-vpn", "10.7.0.1:5353"),
+                ] {
+                    let _ = read_log::checked(label, socket.send_to(query, target));
+                }
+                if let Some(v6) = &v6 {
+                    let _ =
+                        read_log::checked("mdns-send-loopback-v6", v6.send_to(query, "[::1]:5353"));
+                }
             }
             next_send = Instant::now() + Duration::from_secs(1);
         }
-        match socket.recv_from(&mut buf) {
-            Ok((n, from)) if from.ip().is_loopback() || from.ip().to_string() == DEVICE => {
-                responses = responses.saturating_add(1);
-                if responses <= 8 {
-                    read_log::record(&format!("stage=mdns-recv packet bytes={n}"));
+        for receiver in std::iter::once(&socket).chain(v6.iter()) {
+            match receiver.recv_from(&mut buf) {
+                Ok((n, from)) if from.ip().is_loopback() || from.ip().to_string() == DEVICE => {
+                    responses = responses.saturating_add(1);
+                    if responses <= 8 {
+                        read_log::record(&format!("stage=mdns-recv packet bytes={n}"));
+                    }
+                    collect(&buf[..n], &mut services);
+                    if let Some(port) = matching_port(&services, &irk) {
+                        read_log::record("stage=mdns-match ok (saved-altIRK)");
+                        return Ok(port);
+                    }
                 }
-                collect(&buf[..n], &mut services);
-                if let Some(port) = matching_port(&services, &irk) {
-                    read_log::record("stage=mdns-match ok (saved-altIRK)");
-                    return Ok(port);
+                Ok(_) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    crate::compat::sleep(Duration::from_millis(20))
                 }
-            }
-            Ok(_) => {}
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::TimedOut
-                        | std::io::ErrorKind::WouldBlock
-                        | std::io::ErrorKind::Interrupted
-                ) =>
-            {
-                crate::compat::sleep(Duration::from_millis(20))
-            }
-            Err(e) => {
-                let _ = read_log::checked::<()>("mdns-recv", Err(std::io::Error::from(e.kind())));
-                read_log::record(&format!("stage=mdns-recv error os={:?}", e.raw_os_error()));
-                return Err(e.into());
+                Err(e) => {
+                    let _ =
+                        read_log::checked::<()>("mdns-recv", Err(std::io::Error::from(e.kind())));
+                    read_log::record(&format!("stage=mdns-recv error os={:?}", e.raw_os_error()));
+                    return Err(e.into());
+                }
             }
         }
     }
     read_log::record(&format!(
-        "stage=mdns-discovery timeout responses={responses}"
+        "stage=mdns-discovery timeout responses={responses} candidates={} authenticated={}",
+        services.len(),
+        matching_port(&services, &irk).is_some()
     ));
-    Err("ما وصل إعلان موثوق للجهاز. خلّي LocalDevVPN شغّال وWi-Fi مفعّل، وجرّب نفس الأمر. ملف الاقتران بقي مثل ما هو.".into())
+    Err("ما وصل إعلان موثوق للجهاز. ملف الاقتران بقي مثل ما هو.".into())
 }
 
 fn clean(value: &str) -> String {
@@ -335,24 +364,32 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
         }
         read_log::record("stage=identity-compare ok");
         std::println!("نجح الاتصال بالآيفون نفسه عبر القناة المشفّرة.");
-        std::println!("الجهاز  {}", clean(&saved.peer_name));
-        std::println!("الموديل  {}", clean(&saved.peer_model));
-        for (key, label) in [
-            ("OSVersion", "إصدار النظام"),
-            ("BuildVersion", "إصدار البناء"),
-            ("ProductType", "نوع الجهاز"),
-        ] {
-            if let Some(value) = rsd.properties.get(key).and_then(plist::Value::as_string) {
-                std::println!("{}  {}", label, clean(value));
+        if !std::env::args().any(|a| a == "--diagnose-device") {
+            std::println!("الجهاز  {}", clean(&saved.peer_name));
+            std::println!("الموديل  {}", clean(&saved.peer_model));
+            for (key, label) in [
+                ("OSVersion", "إصدار النظام"),
+                ("BuildVersion", "إصدار البناء"),
+                ("ProductType", "نوع الجهاز"),
+            ] {
+                if let Some(value) = rsd.properties.get(key).and_then(plist::Value::as_string) {
+                    std::println!("{}  {}", label, clean(value));
+                }
             }
         }
         if let Some(index) = std::env::args().position(|a| a == "--test-info") {
-            let output = std::env::args().nth(index + 1).ok_or("missing private output path")?;
+            let output = std::env::args()
+                .nth(index + 1)
+                .ok_or("missing private output path")?;
             crate::test_install::write_info(actual, &output)?;
         }
         if let Some(index) = std::env::args().position(|a| a == "--install-test") {
-            let ipa = std::env::args().nth(index + 1).ok_or("missing test IPA path")?;
-            let bundle = std::env::args().nth(index + 2).ok_or("missing test bundle")?;
+            let ipa = std::env::args()
+                .nth(index + 1)
+                .ok_or("missing test IPA path")?;
+            let bundle = std::env::args()
+                .nth(index + 2)
+                .ok_or("missing test bundle")?;
             crate::test_install::install(&rsd, &mut adapter, &ipa, &bundle).await?;
         }
         if find_mirsa {
@@ -361,7 +398,9 @@ pub async fn run(dir: &Path, check_services: bool, find_mirsa: bool) -> Result<(
         if check_services {
             crate::service_check::run(&rsd, &mut adapter).await?;
         }
-        if !std::env::args().any(|a| a == "--install-test") {std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");}
+        if !std::env::args().any(|a| a == "--install-test") {
+            std::println!("قرأت معلومات الجهاز فقط. ما ثبّتت شي وما غيّرت ملف الاقتران.");
+        }
         Ok(())
     }
     .await;
@@ -428,6 +467,36 @@ mod tests {
         let err = socket.recv_from(&mut [0u8; 16]).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
         assert!(started.elapsed() < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn qm_and_qu_queries_preserve_captured_bytes_and_only_change_response_bit() {
+        let [qm, qu] = browse_queries();
+        assert_eq!(qm, crate::discovery::browse_packet());
+        let changed: Vec<_> = qm
+            .iter()
+            .zip(&qu)
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .collect();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].0, qm.len() - 2);
+        assert_eq!(qu[qu.len() - 2], 0x80);
+        assert!(Packet::parse(&qm).is_ok());
+        assert!(Packet::parse(&qu).is_ok());
+    }
+
+    #[test]
+    fn ipv6_loopback_socket_is_nonblocking_if_available() {
+        use std::os::fd::AsRawFd;
+        if let Ok(socket) = browse_socket_at("[::1]:0") {
+            let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+            assert_ne!(flags & libc::O_NONBLOCK, 0);
+            assert_eq!(
+                socket.recv_from(&mut [0u8; 16]).unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
     }
 
     #[test]

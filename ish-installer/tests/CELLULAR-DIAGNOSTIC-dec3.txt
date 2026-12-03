@@ -1,0 +1,42 @@
+Read-only cellular discovery diagnostic, variant cellular-diag1
+
+Observed source differences, not yet a proven physical-device root cause
+The installer binary browsed only IPv4 loopback and the LocalDevVPN IPv4
+endpoint, and changed the captured Zeus QM DNS question to QU. Existing
+Zeus traces cover pairing/synthetic flows, not successful saved-key
+cellular authenticated reads. A working pairing UI alone does not prove
+that saved-key discovery or the subsequent tunnel works on cellular.
+
+Compatibility coverage
+Retain the old QU question, also send the exact captured Zeus QM query.
+Add optional IPv6 loopback browse/receive, using independent sockets and
+nonblocking fcntl, without multicast or socket timeout options. A failed
+send does not stop other destinations. Still bounded to 15s, same 32-service
+cap, same saved altIRK authentication, same fixed local VPN TCP destination,
+same pair-verify and same post-tunnel identity comparison. No blind port
+scan, no trust bypass, no saved-record change.
+
+Diagnostic
+Run the separate static binary with --diagnose-device alone. It accepts
+no extra arguments and cannot mix with install/debug/test-info modes.
+Only fixed stages/counters/error classes are printed inline. Device
+name/model/OS properties are omitted in diagnostic mode. Payloads,
+addresses, identifiers and saved keys are not printed. Private local
+64KiB-bounded log remains at ~/.mirsa/read-device-debug.log.
+No Python installer, Apple account, anisette, provisioning, push or SMS
+code is invoked. No sign-in attempt marker is touched.
+
+Offline verification
+39 native tests PASS. 39 i386 musl tests PASS under qemu-i386 in a network
+namespace with no external interface. i386 static release compilation PASS.
+Synthetic comparison in isolated network namespace with IPv6-only QM-only
+responder: original exact installer binary timed out with zero responses;
+new binary authenticated fixture service and reached bounded TCP connect.
+No fake server was allowed to complete pair verify; the test proves
+coverage of the missing discovery route, not real cellular compatibility.
+Both runs preserved pairing bytes and emitted no private fixture metadata.
+Mixed diagnostic/install, diagnostic/debug and diagnostic/info args refused
+before creating files. All fixture traffic was isolated from real devices.
+
+Physical iPhone cellular diagnosis remains UNVERIFIED until this standalone
+read-only diagnostic is run on-device. Do not issue a login retry command.
