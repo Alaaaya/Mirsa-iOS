@@ -306,3 +306,26 @@ class SetupReuseMainActualCI(unittest.TestCase):
      snapshot['artifact_sha256']=hashlib.sha256(tampered.read_bytes()).hexdigest();state.write_bytes(plistlib.dumps(snapshot))
      with self.assertRaises(BoundaryError):verify_update_artifact.verify(tampered,state)
      self.assertTrue(sign.verify_signed_ipa(signed,b,identity,profiles,update_plan=plan)['verified'])
+
+class Wifi18CompactActualCI(unittest.TestCase):
+ def test_compact_actual_ci_setup_shared_profile_artifact_verification(self):
+    original=reuse_metadata
+    def compact(*args,**kwargs):
+     value=original(*args,**kwargs);main=next(iter(value['apps'].values()));main['irrelevant']=b'x'*65536
+     before=update.plan(value)
+     main.pop('irrelevant')
+     def project(m):
+      out={k:v for k,v in m.items() if k in ('CFBundleIdentifier','Path','BundlePath','CFBundleExecutable')}
+      out['Entitlements']={k:v for k,v in m.get('Entitlements',{}).items() if k in ('application-identifier','com.apple.developer.team-identifier')}
+      return out
+     out=project(main);out['PlugIns']={}
+     for key,ext in main['PlugIns'].items():
+      e=project(ext);e['_mirsa_entitlements_equal_main']=ext.get('Entitlements')==main.get('Entitlements');out['PlugIns'][key]=e
+     value['apps'][next(iter(value['apps']))]=out
+     after=update.plan(value)
+     for ident,c in before['components'].items():
+      self.assertEqual(c['profile_bundle'],after['components'][ident]['profile_bundle'])
+      self.assertEqual(c['entitlements'],after['components'][ident]['entitlements'])
+     return value
+    with patch.dict(globals(),reuse_metadata=compact):
+     SetupReuseMainActualCI('test_actual_ci_setup_role_main_cms_shared_and_native_verifier').test_actual_ci_setup_role_main_cms_shared_and_native_verifier()

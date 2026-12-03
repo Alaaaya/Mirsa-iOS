@@ -61,10 +61,10 @@ class StartupMetadata(unittest.TestCase):
 
  def test_missing_empty_ambiguous_catalog_and_wrong_team_remain_failclosed(self):
     valid=metadata();bundle=update.SOURCE
-    cases=[({'catalog_complete':True},'missing-app-catalog'),({'catalog_complete':True,'apps':{bundle:{},bundle+'.B2C3D4E5F6':{}}},'ambiguous-installed-app')]
+    cases=[({'catalog_complete':True},'metadata-dictionary'),({'catalog_complete':True,'apps':{bundle:{},bundle+'.B2C3D4E5F6':{}}},'candidate-count')]
     for additions,reason in cases:
         value={'udid':'0'*40};value.update(additions)
-        e,c,_=self.flow(value);self.assertIn('metadata='+reason,net.error_summary(e));self.assertEqual(c,['--mirsa-update-info'])
+        e,c,_=self.flow(value);self.assertIsInstance(e,diag.InstallError);self.assertIn('preflight_reason='+reason,net.error_summary(e));self.assertEqual(c,['--mirsa-update-info'])
     value=copy.deepcopy(valid);value['apps'][bundle]['Entitlements']['com.apple.developer.team-identifier']='PRIVATE-WRONGTEAM'
     e,_,_=self.flow(value);self.assertIsInstance(e,ReachedPublicCatalog);self.assertNotIn('PRIVATE',net.error_summary(e))
 
@@ -90,7 +90,8 @@ class StartupMetadata(unittest.TestCase):
  def test_late_vpn_does_not_fix_missing_metadata_or_trigger_auth_retry(self):
     e,c,v=self.flow({'udid':'0'*40,'apps':{}},late_vpn=True)
     self.assertTrue(v['available']);self.assertEqual(c,['--mirsa-update-info'])
-    self.assertIsInstance(e,BoundaryError)
+    self.assertIsInstance(e,diag.InstallError)
+    self.assertIn('preflight_reason=catalog-incomplete',net.error_summary(e))
 
  def test_lookup_failure_and_late_vpn_transport_failure_keep_native_stage_no_retry(self):
     for substage,cls in [('install-preflight','OperationError'),('install-proxy-connect','ConnectionError'),('install-proxy-checkin','TimeoutError')]:

@@ -283,6 +283,20 @@ _DEVICE_LABELS = {"الجهاز": "Device", "الموديل": "Model", "إصدا
 
 
 
+def update_snapshot_plan(device):
+    from mirsa_ashell import update
+    try:
+        return update.plan(device)
+    except BoundaryError as exc:
+        reasons={'invalid-snapshot':'metadata-dictionary','missing-device-identifier':'device-binding',
+                 'missing-app-catalog':'metadata-dictionary','incomplete-app-catalog':'catalog-incomplete',
+                 'ambiguous-installed-app':'candidate-count','unexpected-installed-app':'candidate-identity',
+                 'missing-component':'metadata-dictionary'}
+        error=InstallError('install-preflight','IsolationError')
+        error._mirsa_stage='device-connection'
+        error.preflight=(reasons.get(getattr(exc,'update_reason',None),'validation-internal'),'catalog','unavailable')
+        raise error from None
+
 def main():
     os.umask(0o077)
     pins = json.loads((ROOT / "vendor-pins.json").read_text())
@@ -322,7 +336,7 @@ def main():
                     raise BoundaryError('Invalid private device metadata file')
                 device = plistlib.loads(device_info.read_bytes())
             if UPDATE_MODE:
-                update_plan=update.plan(device)  # Select one usable target before any account submission; installed identity hints do not gate signing.
+                update_plan=update_snapshot_plan(device)  # Select one usable target before any account submission; installed identity hints do not gate signing.
                 progress('One installed Mirsa selected. Installed identity differences are warnings only. iOS decides whether the update is allowed. No uninstall.' if update_plan['mode']=='update' else 'No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.')
             with diagnostic_substage('device-identifier'):
                 udid = device['udid']

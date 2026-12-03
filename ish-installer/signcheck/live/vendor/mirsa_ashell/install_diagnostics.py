@@ -28,7 +28,7 @@ PREFLIGHT_REASONS = frozenset(('candidate-count','candidate-identity','metadata-
     'entitlements-dictionary','team-entitlement','bundle-team-suffix','unsupported-app-id-prefix',
     'application-identifier','bundle-identifier','component-team','get-task-allow','team-metadata',
     'application-groups','keychain-groups','group-containers-dictionary','group-containers-value',
-    'plugins-dictionary','plugin-count','extension-role','validation-internal','unknown-namespace','identity-policy-relaxed','duplicate-identity','catalog-incomplete','selected-team'))
+    'plugins-dictionary','plugin-count','extension-role','validation-internal','unknown-namespace','identity-policy-relaxed','duplicate-identity','catalog-incomplete','selected-team','snapshot-size','snapshot-serialization','device-binding','lookup-malformed','lookup-limit','lookup-timeout','lookup-failed'))
 PREFLIGHT_COMPONENTS = frozenset(('main','extension','catalog'))
 PREFLIGHT_TEAMS = frozenset(('unavailable','invalid','valid','mismatch'))
 def _safe_preflight(value):

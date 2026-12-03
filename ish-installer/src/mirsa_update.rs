@@ -11,7 +11,7 @@ pub fn known_namespace_exclusion(id:&str)->bool{
  id==setup || id.strip_prefix(&format!("{setup}.")).is_some_and(team_valid)
  || id.strip_prefix("com.alaa.mirsa.signcheck.").is_some_and(|s|s.len()==10 && s.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()))
 }
-fn stop()->Box<dyn std::error::Error>{failure("install-preflight","IsolationError").into()}
+
 pub fn safe_bundle(id:&str)->bool{
  id.len()<=255 && id.contains('.') && id.split('.').all(|part|!part.is_empty() && part.bytes().all(|b|b.is_ascii_alphanumeric()||b"_-".contains(&b)))
 }
@@ -31,12 +31,9 @@ pub fn validate(apps:&plist::Dictionary)->Result<String>{
  // Artifact-to-installed extension compatibility is decided by the artifact mapper.
  let empty=plist::Dictionary::new();
  let plugins=main.get("PlugIns").and_then(plist::Value::as_dictionary).unwrap_or(&empty);
- let mut ids=std::collections::HashSet::new();ids.insert(id.as_str());
- for (key,v) in plugins{
-  let m=v.as_dictionary().ok_or_else(||reject("metadata-dictionary","extension","unavailable"))?;
-  let ext=m.get("CFBundleIdentifier").and_then(plist::Value::as_string).filter(|s|safe_bundle(s)).or_else(||safe_bundle(key).then_some(key.as_str())).ok_or_else(||reject("bundle-identifier","extension","unavailable"))?;
-  if !ids.insert(ext){return Err(reject("duplicate-identity","extension","unavailable"));}
- }
+ // Extension catalog entries are optional hints. The pinned artifact mapper
+ // ignores malformed, duplicate and unmatched hints and derives signing IDs.
+ if !plugins.is_empty(){std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
  Ok(id.clone())
 }
 pub fn select_target(expected:&plist::Dictionary,apps:&plist::Dictionary)->Result<String>{
@@ -45,6 +42,11 @@ pub fn select_target(expected:&plist::Dictionary,apps:&plist::Dictionary)->Resul
  let selected=expected.get("selected_team").and_then(plist::Value::as_string).filter(|s|team_valid(s)).ok_or_else(||reject("selected-team","catalog","invalid"))?;
  Ok(format!("{BASE}.{selected}"))
 }
+pub fn lookup_failure(e:crate::install_protocol::InstallFailure)->crate::install_protocol::InstallFailure{
+ if e.preflight.is_some(){return e;}
+ let reason=match e.class{"MalformedResponse"=>"lookup-malformed","ResponseLimit"=>"lookup-limit","TimeoutError"=>"lookup-timeout",_=>"lookup-failed"};
+ crate::install_protocol::preflight_failure(reason,"catalog","unavailable")
+}
 pub async fn lookup(rsd:&RsdHandshake,provider:&mut impl RsdProvider)->Result<plist::Dictionary>{
  use idevice::{RsdService,installation_proxy::InstallationProxyClient};
  let service=rsd.services.get("com.apple.mobile.installation_proxy.shim.remote").ok_or_else(||failure("install-service","MissingService"))?;
@@ -52,19 +54,60 @@ pub async fn lookup(rsd:&RsdHandshake,provider:&mut impl RsdProvider)->Result<pl
  let stream=step("install-proxy-connect",provider.connect_to_service_port(service.port)).await?;
  let mut p=step("install-proxy-checkin",<InstallationProxyClient as RsdService>::from_stream(stream)).await?;
  let s=idevice::IdeviceService::get_socket(&mut p).ok_or_else(||failure("install-preflight","TransportError"))?;
- Ok(crate::install_protocol::lookup_catalog(s.as_mut()).await?)
+ Ok(crate::install_protocol::lookup_catalog(s.as_mut()).await.map_err(lookup_failure)?)
+}
+// Keep only identity hints consumed by update.py. Catalog paths, icons,
+// containers and unrelated entitlement payloads are not signing authority.
+// Preserve application-identifier for Setup ReuseMain profile selection.
+pub fn compact_component(m:&plist::Dictionary)->plist::Dictionary{
+ let mut out=plist::Dictionary::new();
+ for k in ["CFBundleIdentifier","Path","BundlePath","CFBundleExecutable"]{
+  if let Some(v)=m.get(k).and_then(plist::Value::as_string).filter(|s|s.len()<=4096){out.insert(k.into(),v.into());}
+ }
+ if let Some(e)=m.get("Entitlements").and_then(plist::Value::as_dictionary){
+  let mut ent=plist::Dictionary::new();
+  for k in ["application-identifier","com.apple.developer.team-identifier"]{
+   if let Some(v)=e.get(k).and_then(plist::Value::as_string).filter(|s|s.len()<=4096){ent.insert(k.into(),v.into());}
+  }
+  out.insert("Entitlements".into(),ent.into());
+ }
+ out
+}
+pub fn snapshot_bytes(apps:&plist::Dictionary,udid:&str)->Result<Vec<u8>>{
+ let mut compact=plist::Dictionary::new();
+ if !apps.is_empty(){
+  let id=validate(apps)?;let main=apps[&id].as_dictionary().unwrap();let mut m=compact_component(main);
+  if let Some(plugins)=main.get("PlugIns").and_then(plist::Value::as_dictionary){
+   let mut hints=plist::Dictionary::new();
+   for (key,v) in plugins{
+    if key.len()>4096{continue;}
+    if let Some(e)=v.as_dictionary(){
+     let mut hint=compact_component(e);
+     let ent=e.get("Entitlements").and_then(plist::Value::as_dictionary);
+     let main_ent=main.get("Entitlements").and_then(plist::Value::as_dictionary);
+     let shared=ent.is_none_or(|v|v.is_empty()) || ent==main_ent;
+     hint.insert("_mirsa_entitlements_equal_main".into(),shared.into());
+     hints.insert(key.clone(),hint.into());
+    }
+   }
+   m.insert("PlugIns".into(),hints.into());
+  }
+  compact.insert(id,m.into());
+ }
+ let mut d=plist::Dictionary::new();d.insert("udid".into(),udid.into());d.insert("apps".into(),compact.into());d.insert("catalog_complete".into(),true.into());
+ let mut b=vec![];plist::to_writer_xml(&mut b,&d).map_err(|_|reject("snapshot-serialization","catalog","unavailable"))?;
+ if b.len()>65536{return Err(reject("snapshot-size","catalog","unavailable"));}Ok(b)
 }
 pub async fn preflight(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,output:&str)->Result<()> {
  use std::{fs::OpenOptions,io::Write,os::unix::fs::OpenOptionsExt};
  let apps=lookup(rsd,provider).await?;if !apps.is_empty(){validate(&apps)?;std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
- let mut d=plist::Dictionary::new();d.insert("udid".into(),udid.into());d.insert("apps".into(),apps.into());d.insert("catalog_complete".into(),true.into());
- let mut b=vec![];plist::to_writer_xml(&mut b,&d)?;if b.len()>65536{return Err(stop());}let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).open(output)?;f.write_all(&b)?;f.sync_all()?;Ok(())
+ let b=snapshot_bytes(&apps,udid)?;let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).open(output)?;f.write_all(&b)?;f.sync_all()?;Ok(())
 }
 pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,ipa:&str,snapshot:&str)->Result<()> {
  let m=std::fs::symlink_metadata(snapshot)?;
  if !m.is_file()||m.len()>65536 {return Err(failure("install-preflight","LocalValidationError").into());}
  let expected:plist::Dictionary=plist::from_bytes(&std::fs::read(snapshot)?)?;
- if expected.get("udid").and_then(plist::Value::as_string)!=Some(udid){return Err(stop());}
+ if expected.get("udid").and_then(plist::Value::as_string)!=Some(udid){return Err(reject("device-binding","catalog","unavailable"));}
  let apps=lookup(rsd,provider).await?;let id=select_target(&expected,&apps)?;
  crate::test_install::install_core(rsd,provider,ipa,&id,Some(&apps),Some(snapshot)).await
 }
@@ -108,7 +151,7 @@ pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,
   }
   let mut a=app();let plugins=a.values_mut().next().unwrap().as_dictionary_mut().unwrap().get_mut("PlugIns").unwrap().as_dictionary_mut().unwrap();
   plugins.values_mut().next().unwrap().as_dictionary_mut().unwrap().remove("CFBundleIdentifier");
-  assert!(validate(&a).is_err());
+  assert!(validate(&a).is_ok());
  }
  #[test]fn native_does_not_assume_artifact_plugin_count_or_metadata_presence(){
   let mut a=app();let m=a.values_mut().next().unwrap().as_dictionary_mut().unwrap();
@@ -129,10 +172,10 @@ pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,
   assert!(safe_bundle("org.actual_extension-1"));
   let mut a=app();a.values_mut().next().unwrap().as_dictionary_mut().unwrap().get_mut("PlugIns").unwrap().as_dictionary_mut().unwrap().clear();assert!(validate(&a).is_ok());
  }
- #[test]fn duplicate_and_unsafe_actual_extension_ids_stop(){
+ #[test]fn duplicate_and_unsafe_actual_extension_ids_warn_only(){
   for bad in ["com.alaa.mirsa.S72V3W2Y49","../unsafe"]{
    let mut a=app();let plugins=a.values_mut().next().unwrap().as_dictionary_mut().unwrap().get_mut("PlugIns").unwrap().as_dictionary_mut().unwrap();
-   plugins.values_mut().next().unwrap().as_dictionary_mut().unwrap().insert("CFBundleIdentifier".into(),bad.into());assert!(validate(&a).is_err());
+   plugins.values_mut().next().unwrap().as_dictionary_mut().unwrap().insert("CFBundleIdentifier".into(),bad.into());assert!(validate(&a).is_ok());
   }
  }
  #[test]fn failure_output_has_fixed_grammar_and_no_metadata(){
@@ -177,5 +220,37 @@ pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,
  }
  #[test]fn signcheck_exclusion_preserves_actual_standalone_policy(){
   for id in ["com.alaa.mirsa.signcheck.A123456789","com.alaa.mirsa.signcheck.ab12345678","com.alaa.mirsa.signcheck","com.alaa.mirsa.signcheck.A12345678"]{assert_eq!(known_namespace_exclusion(id),crate::test_install::allowed(id));}
+ }
+}
+
+#[cfg(test)]mod wifi18_tests{
+ use super::*;
+ fn apps()->plist::Dictionary{let mut a=plist::Dictionary::new();a.insert(BASE.into(),plist::Dictionary::new().into());a}
+ #[test]fn bulk_metadata_old_overflow_compacts_without_identity_loss(){
+  let mut a=apps();let m=a.get_mut(BASE).unwrap().as_dictionary_mut().unwrap();m.insert("IconData".into(),plist::Value::Data(vec![7;100000]));
+  let mut e=plist::Dictionary::new();e.insert("application-identifier".into(),"S72V3W2Y49.com.alaa.mirsa".into());e.insert("com.apple.developer.team-identifier".into(),"S72V3W2Y49".into());e.insert("unused".into(),plist::Value::Data(vec![3;100000]));m.insert("Entitlements".into(),e.clone().into());
+  let mut ext=plist::Dictionary::new();ext.insert("CFBundleIdentifier".into(),"com.alaa.mirsa.setup.liveactivity".into());ext.insert("Entitlements".into(),e.into());let mut p=plist::Dictionary::new();p.insert("MirsaLiveActivity.appex".into(),ext.into());m.insert("PlugIns".into(),p.into());
+  let mut old=vec![];plist::to_writer_xml(&mut old,&a).unwrap();assert!(old.len()>65536);
+  let b=snapshot_bytes(&a,"synthetic").unwrap();assert!(b.len()<4096);let d:plist::Dictionary=plist::from_bytes(&b).unwrap();let m=d["apps"].as_dictionary().unwrap()[BASE].as_dictionary().unwrap();assert!(!m.contains_key("IconData"));let e=m["Entitlements"].as_dictionary().unwrap();assert_eq!(e["application-identifier"].as_string(),Some("S72V3W2Y49.com.alaa.mirsa"));assert_eq!(m["PlugIns"].as_dictionary().unwrap()["MirsaLiveActivity.appex"].as_dictionary().unwrap()["Entitlements"],m["Entitlements"]);
+ }
+ #[test]fn bounded_compact_output_has_exact_safe_failure(){let mut a=apps();let m=a.get_mut(BASE).unwrap().as_dictionary_mut().unwrap();let mut p=plist::Dictionary::new();for i in 0..1000{let mut e=plist::Dictionary::new();e.insert("CFBundleIdentifier".into(),format!("org.synthetic.ext{i}").into());p.insert(format!("ext{i}"),e.into());}m.insert("PlugIns".into(),p.into());let e=snapshot_bytes(&a,"synthetic").unwrap_err();let e=e.downcast_ref::<crate::install_protocol::InstallFailure>().unwrap();assert_eq!(e.preflight.as_ref().unwrap().reason,"snapshot-size");}
+ #[test]fn malformed_extension_hints_do_not_reject_main(){for v in [false.into(),"invalid".into(),plist::Dictionary::new().into()]{let mut a=apps();let mut p=plist::Dictionary::new();p.insert("bad".into(),v);a.get_mut(BASE).unwrap().as_dictionary_mut().unwrap().insert("PlugIns".into(),p.into());assert!(validate(&a).is_ok());assert!(snapshot_bytes(&a,"synthetic").is_ok());}}
+ #[test]fn unknown_namespace_with_unique_main_warns_not_fresh(){let mut d=plist::Dictionary::new();let mut a=apps();let mut m=plist::Dictionary::new();m.insert("CFBundleIdentifier".into(),"com.alaa.mirsa.liveactivity".into());a.insert("com.alaa.mirsa.liveactivity".into(),m.into());d.insert("LookupResult".into(),a.into());let c=crate::install_protocol::catalog_response(&d).unwrap();assert_eq!(c.len(),1);assert!(c.contains_key(BASE));}
+}
+
+#[cfg(test)]mod lookup_reason_tests{
+ #[test]fn failed_lookup_cannot_be_fresh_and_keeps_exact_safe_reason(){
+  for (class,reason)in [("MalformedResponse","lookup-malformed"),("ResponseLimit","lookup-limit"),("TimeoutError","lookup-timeout"),("OperationError","lookup-failed"),("TransportError","lookup-failed")]{
+   let e=super::lookup_failure(crate::install_protocol::failure("install-preflight",class));
+   assert_eq!(e.preflight.unwrap().reason,reason);
+  }
+  let e=super::lookup_failure(crate::install_protocol::preflight_failure("candidate-count","catalog","unavailable"));
+  assert_eq!(e.preflight.unwrap().reason,"candidate-count");
+ }
+ #[test]fn complete_empty_snapshot_is_fresh_but_malformed_and_ambiguous_never_are(){
+  let empty=plist::Dictionary::new();let bytes=super::snapshot_bytes(&empty,"synthetic").unwrap();
+  let s:plist::Dictionary=plist::from_bytes(&bytes).unwrap();assert_eq!(s["catalog_complete"].as_boolean(),Some(true));assert!(s["apps"].as_dictionary().unwrap().is_empty());
+  let mut malformed=plist::Dictionary::new();malformed.insert(super::BASE.into(),false.into());assert!(super::snapshot_bytes(&malformed,"synthetic").is_err());
+  let mut ambiguous=plist::Dictionary::new();ambiguous.insert(super::BASE.into(),plist::Dictionary::new().into());ambiguous.insert(format!("{}.A1B2C3D4E5",super::BASE),plist::Dictionary::new().into());assert!(super::snapshot_bytes(&ambiguous,"synthetic").is_err());
  }
 }

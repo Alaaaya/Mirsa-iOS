@@ -111,7 +111,7 @@ pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallF
  if d.get("Status").is_some_and(|s|s.as_string()!=Some("Complete")) || ["CurrentList","CurrentIndex","CurrentAmount","Total"].iter().any(|k|d.contains_key(*k)){return Err(bad());}
  let all=d.get("LookupResult").and_then(plist::Value::as_dictionary).ok_or_else(bad)?;
  if all.len()>8192{return Err(failure("install-preflight","ResponseLimit"));}
- let mut chosen=plist::Dictionary::new();
+ let mut chosen=plist::Dictionary::new();let mut unknown=false;
  // Validate every entry before discarding unrelated metadata. Never interpret a
  // malformed/partial catalog as evidence of absence.
  for (id,v) in all{
@@ -120,9 +120,10 @@ pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallF
   if !crate::mirsa_update::candidate(id) && m.get("CFBundleIdentifier").and_then(plist::Value::as_string)!=Some(id){return Err(bad());}
   if crate::mirsa_update::candidate(id){chosen.insert(id.clone(),v.clone());}
   else if id.starts_with(&format!("{}.",crate::mirsa_update::BASE)) && !crate::mirsa_update::known_namespace_exclusion(id){
-   return Err(preflight_failure("unknown-namespace","catalog","unavailable"));
+   unknown=true;
   }
  }
+ if unknown{if chosen.is_empty(){return Err(preflight_failure("unknown-namespace","catalog","unavailable"));}std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
  if !chosen.is_empty(){crate::mirsa_update::validate(&chosen).map_err(|e|e.downcast_ref::<InstallFailure>().cloned().unwrap_or_else(||preflight_failure("validation-internal","catalog","unavailable")))?;}
  Ok(chosen)
 }

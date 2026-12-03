@@ -45,7 +45,7 @@ print('STARTUP-CLI-PTY-OK',flush=True)
 class StartupPTY(unittest.TestCase):
  def test_cli_fixed_labels_without_credentials_and_terminal_restored(self):
     root=Path(__file__).resolve().parent
-    for mode,expected in [('native-preflight',b'stage=device-connection substage=install-preflight local_class=IsolationError protocol_error=none preflight_reason=plugins-dictionary preflight_component=main preflight_team=valid'),('missing-entitlements',b'stage=anisette-catalog'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-metadata substage=update-snapshot'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'stage=anisette-catalog'),
+    for mode,expected in [('native-preflight',b'stage=device-connection substage=install-preflight local_class=IsolationError protocol_error=none preflight_reason=plugins-dictionary preflight_component=main preflight_team=valid'),('missing-entitlements',b'stage=anisette-catalog'),('malformed-snapshot',b'stage=device-metadata substage=device-snapshot-read'),('lookup-failure',b'stage=device-connection substage=install-preflight local_class=OperationError'),('late-vpn-empty',b'stage=device-connection substage=install-preflight local_class=IsolationError protocol_error=none preflight_reason=catalog-incomplete preflight_component=catalog preflight_team=unavailable'),('late-vpn-valid',b'stage=anisette-catalog'),('team-missing',b'stage=anisette-catalog'),
         ('team-list',b'stage=anisette-catalog'),
         ('team-different',b'stage=anisette-catalog'),
         ('team-meta-different',b'stage=anisette-catalog'),

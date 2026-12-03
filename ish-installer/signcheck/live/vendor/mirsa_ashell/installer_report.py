@@ -33,7 +33,8 @@ def build_payload(safe_summary, installer_commit=None):
     # Duplicated selected fields are ambiguous and must not reach a server.
     fields = {}
     keys = {"stage", "substage", "local_class", "protocol_error",
-            "team_source", "team_entitlement", "team_metadata"}
+            "team_source", "team_entitlement", "team_metadata",
+            "preflight_reason", "preflight_component", "preflight_team"}
     for token in safe_summary.split():
         key, sep, value = token.partition("=")
         if sep and key in keys:
@@ -45,12 +46,21 @@ def build_payload(safe_summary, installer_commit=None):
     result = {"installer_commit": commit, "stage": fields["stage"]}
     allowed = {"substage": SUBSTAGES | native.SUBSTAGES | {"payload-download", "payload-extraction"},
                "local_class": LOCAL_CLASSES,
-               "protocol_error": native.PROTOCOL}
+               "protocol_error": native.PROTOCOL,
+               "preflight_reason": native.PREFLIGHT_REASONS,
+               "preflight_component": native.PREFLIGHT_COMPONENTS,
+               "preflight_team": native.PREFLIGHT_TEAMS}
     for key, choices in allowed.items():
         if key in fields:
             if fields[key] not in choices:
                 return None
             result[key] = fields[key]
+    preflight = {"preflight_reason", "preflight_component", "preflight_team"}
+    if preflight & result.keys():
+        if not preflight <= result.keys():
+            return None
+        if result.get("substage") != "install-preflight" or result.get("local_class") not in {"IsolationError", "UnsupportedAppIdentifierPrefix"}:
+            return None
     protocol = result.get("protocol_error")
     if result.get("local_class") == "DeviceInstallError" and protocol in native.IOS_MESSAGES:
         result["ios_message"] = native.IOS_MESSAGES[protocol]

@@ -91,7 +91,9 @@ def component(meta,bundle,team=None,main_bundle=None,main=None):
     actual=ent.get(TEAM_KEY)
     hint=actual if valid_team(actual) else (bundle[len(SOURCE)+1:] if candidate(bundle) and bundle!=SOURCE else team)
     role='main' if main is None else ('setup-liveactivity' if bundle==main_bundle+'.setup.liveactivity' else ('liveactivity' if bundle==main_bundle+'.liveactivity' else 'extension'))
-    shared=main is not None and (not ent or ent==main.get('installed_entitlements') or ent.get('application-identifier')==main.get('installed_entitlements',{}).get('application-identifier') and ent.get('application-identifier') is not None)
+    equality=meta.get('_mirsa_entitlements_equal_main')
+    same_entitlements=equality if type(equality) is bool else (not ent or ent==main.get('installed_entitlements')) if main is not None else False
+    shared=main is not None and (same_entitlements or ent.get('application-identifier')==main.get('installed_entitlements',{}).get('application-identifier') and ent.get('application-identifier') is not None)
     profile=main_bundle if main is None or shared else bundle
     return {'bundle':bundle,'entitlements':canonical(hint,main_bundle,profile) if valid_team(hint) else {},
             'groups':['group.'+main_bundle],'keychain':[hint+'.'+profile] if valid_team(hint) else [],
