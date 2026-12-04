@@ -18,12 +18,14 @@ The original 7460 exception remains in the exception context through failed reco
 
 Independent read-only review found a malformed-list verification blocker in the first source commit. That was fixed by requiring the portal list schema and checking all remaining certificate identities before accepting absence. The reviewer confirmed that the fix closes the issue at code level and reported no additional blockers.
 
-Source commit 730ef30162e26d8b3a7947e3375e8628fc093472.
-Package commit 216657b169a8c60bca7c8d5a7771c0d75262611e.
-Package SHA256 84204067877b7dd1d4b23138127aa1b7fb9d059e6d4a5075fc05f2edb3293d71.
+Source commit 727a910601151e2032fafe9530f766156774141a.
+Package commit 04c8d161a9d56ae83ca136b64cd2a7bd31c2f821.
+Package SHA256 b60ad5f256ec758a30daec27b7fcfb689952b3aec4d173c31a162a1ad7b1f7f0.
 Bootstrap SHA256 e18f92bd7b5272cb86c0332ccc14db11e2f16b9c6fb56ac4f680d64757f99277.
-Review release SHA256 934fdebdf72f6eb668a69bbb01b83f212f42443a474272014eaabfaf66b89ab7.
+Review release SHA256 126222fb7e689d0749fa46c02ba9bbb97eeffa5a8e5d0404c0dc1af5359c443f.
 
 The new offline suite covers synthetic certificate matching, existing local-key reuse, both cancellation paths, timeout and interruption, duplicate and malformed identities, metadata sanitation, team mismatch, fresh target changes, API and uncertain mutation failures, malformed post-revoke lists through the real portal parser, post-revoke absence confirmation, second-CSR failures and no-loop behavior. A real prompt-toolkit pipe-input test types the phrase into the actual text form, and a real event-loop timeout test verifies an empty cancellation result. These are simulated terminal tests, not physical a-Shell tests.
+
+Final source and freshly extracted final payload each passed nine suites with cryptography 41.0.7 and 3.4.8, 232 tests per combination. The added quota suite contributes 29 tests. The final extracted package also passed four isolated -I -S clean-environment suites per crypto version, including the quota and actual typed-input UI tests with no ambient site-packages fallback. Python 3.9 syntax checks and compilation passed. The final ZIP used in that matrix has the package hash above.
 
 No real device connection, Apple login, CSR, certificate revocation, installer attempt, grant, run command or retry was performed. Physical Arabic rendering, portal behavior and iOS behavior remain unverified. Revoking a certificate can invalidate apps that use it; there is no undo or rollback. Network uncertainty after revocation can mean the certificate has already been revoked even though the installer stops. Hark review and a separate explicit user approval are still required before a physical attempt.
