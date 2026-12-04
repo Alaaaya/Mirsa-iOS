@@ -478,15 +478,31 @@ jobs:
           unzip -q build/setup/original/Mirsa-Setup.ipa -d build/setup/unpacked
           APP=$(find build/setup/unpacked/Payload -maxdepth 1 -name '*.app' -type d)
           test -n "$APP"
-          codesign -d --entitlements :- "$APP" > build/setup/entitlements.plist
-          bash scripts/strip-app-symbols.sh "$APP" build/setup/debug
-          if [ -s build/setup/entitlements.plist ]; then
-            plutil -lint build/setup/entitlements.plist
-            codesign --force --sign - --entitlements build/setup/entitlements.plist "$APP"
+          SIGNED=0
+          if codesign -d --entitlements :- "$APP" > build/setup/entitlements.plist 2> build/setup/signature-before.txt; then
+            SIGNED=1
+          elif grep -q 'code object is not signed at all' build/setup/signature-before.txt; then
+            echo 'Source Setup is unsigned; preserve unsigned distribution for installer signing.'
           else
-            codesign --force --sign - "$APP"
+            cat build/setup/signature-before.txt
+            exit 1
           fi
-          codesign --verify --strict "$APP"
+          bash scripts/strip-app-symbols.sh "$APP" build/setup/debug
+          if [ "$SIGNED" = 1 ]; then
+            if [ -s build/setup/entitlements.plist ]; then
+              plutil -lint build/setup/entitlements.plist
+              codesign --force --sign - --entitlements build/setup/entitlements.plist "$APP"
+            else
+              codesign --force --sign - "$APP"
+            fi
+            codesign --verify --strict "$APP"
+          else
+            if codesign -d "$APP" > build/setup/signature-after.txt 2>&1; then
+              echo 'Unexpected signature added to originally unsigned Setup'
+              exit 1
+            fi
+            grep -q 'code object is not signed at all' build/setup/signature-after.txt
+          fi
           (cd build/setup/unpacked && zip -q -r ../Mirsa-Setup.ipa Payload)
           python3 scripts/verify-setup-strip.py build/setup
           shasum -a 256 build/setup/Mirsa-Setup.ipa > build/setup/optimized.sha256
