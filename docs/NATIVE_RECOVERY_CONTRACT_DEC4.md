@@ -1,3 +1,5 @@
+SUPERSEDED REVIEW HISTORY. The single current candidate is NATIVE_JOINT_BOOTSTRAP_FREEZE_DEC4.md. Extra completedInstallCommitment field is withdrawn. Exploratory extra review UX in this draft is not adopted.
+
 Versioned recovery contract, explicit approved product delta, review candidate
 
 Supersedes the absolute unchanged-storage-on-hardware-lock race requirement ONLY as explicitly approved by the user on December4. Cancellation is guaranteed until the final save begins. If lock/leave or uncertainty occurs DURING that save, the result is UNCERTAIN, not cancelled-with-no-change. The prior credential bytes and prior version must remain preserved throughout. A new candidate is quarantined and MUST NOT activate until the user opens Mirsa and explicitly reviews that particular transaction. Opening alone is not approval. No fallible rollback guarantee or in-place overwrite of the only old copy is allowed. 015cdc25 remains disconnected, and its readback poisoning is NOT a recovery design.

@@ -1,3 +1,5 @@
+SUPERSEDED REVIEW HISTORY. The single current candidate is NATIVE_JOINT_BOOTSTRAP_FREEZE_DEC4.md. Extra completedInstallCommitment field is withdrawn. Exploratory extra review UX in this draft is not adopted.
+
 Exact joint bootstrap definition candidate, awaiting reviewer freeze
 
 This supplements native7a22d00fc83a54c6a8ed06d9c89569f3d8e0aecb after comparison with producer42dd6514ba9c8ba7a74d22f9084e0ac7fc78db5e and original producer8c0728ed493a976db1b2d014df84498ce3904bc9. It is a frozen review candidate, not mutual runtime approval. No challenge interop codec or filesystem adapter is implemented here.
