@@ -12,7 +12,7 @@ impl ImmutableStorage for Memory {
     fn delete(&mut self,k:&str)->Result<()>{self.before()?;self.data.remove(k);self.deletes.push(k.into());self.after()}
     fn keys(&mut self)->Result<Vec<String>>{self.before()?;let v=self.data.keys().cloned().collect();self.after()?;Ok(v)}
 }
-struct Source {fence:Option<Fence>,root:VerifyingKey,floor:u64}
+pub(super) struct Source {fence:Option<Fence>,root:VerifyingKey,floor:u64}
 impl FenceSource for Source {
     fn current(&mut self)->Result<Fence>{self.fence.take().ok_or(Error::Untrusted)}
     fn root(&self)->VerifyingKey{self.root}
@@ -20,7 +20,7 @@ impl FenceSource for Source {
 }
 fn sign(k:&SigningKey,bytes:Vec<u8>)->Signed{Signed{signature:k.sign(&bytes).to_bytes(),bytes}}
 fn context()->Context{Context{relationship:[1;32],identity:[2;32],policy:[3;32]}}
-fn fixture()->(Snapshot,Fence,SigningKey,Memory){
+pub(super) fn fixture()->(Snapshot,Fence,SigningKey,Memory){
     let key=SigningKey::from_bytes(&[41;32]);
     let mut s=Snapshot{commits:BTreeMap::new(),anchors:BTreeMap::new(),credentials:BTreeMap::new()};
     let mut store=Memory::default();
@@ -44,9 +44,9 @@ fn fixture()->(Snapshot,Fence,SigningKey,Memory){
     (s,f,key,store)
 }
 fn tx<'a>(m:&'a mut Memory,f:&'a mut Source)->Transaction<'a,Memory,Source>{
-    Transaction{storage:m,source:f,_guard:ownership::Guard{file:None},poisoned:false}
+    Transaction{storage:m,source:f,_guard:HeldOwner::Owned(ownership::Guard{file:None}),poisoned:false}
 }
-fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_key(),floor:7}}
+pub(super) fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_key(),floor:7}}
 #[test] fn retained_checkpoint_accepts_rotation_and_genesis_gap(){
     let (mut s,f,k,_)=fixture();
     s.commits.remove(&1);s.anchors.remove(&1);s.credentials.remove(&1);

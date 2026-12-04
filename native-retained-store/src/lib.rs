@@ -195,6 +195,8 @@ fn stored_signed(bytes:&[u8],proof:&Signed)->Vec<u8>{
 }
 
 pub trait ImmutableStorage {
+    // Read-only diagnostic adapters may deny ALL transaction mutation/GC.
+    fn mutation_ready(&self)->Result<()> {Ok(())}
     fn read(&mut self,key:&str)->Result<Option<Vec<u8>>>;
     fn add(&mut self,key:&str,value:&[u8])->Result<()>;
     fn delete(&mut self,key:&str)->Result<()>;
@@ -207,14 +209,17 @@ pub trait FenceSource {
     fn root(&self)->VerifyingKey;
     fn minimum_epoch(&self)->u64;
 }
-// Only SharedOwner::enter can construct a transaction. Every entrypoint must use
-// this one inode; disconnected crate exports no app/Intent/import registration.
+// Transactions either own a SharedOwner guard or borrow the journal cache's
+// retained guard. No app/Intent/import entrypoint is registered.
+#[allow(dead_code)]
+enum HeldOwner<'a> { Owned(ownership::Guard), Journal(&'a ownership::Guard) }
 pub struct Transaction<'a,S:ImmutableStorage,F:FenceSource>{
-    storage:&'a mut S, source:&'a mut F, _guard:ownership::Guard,
+    storage:&'a mut S, source:&'a mut F, _guard:HeldOwner<'a>,
     poisoned:bool,
 }
 impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
     fn no_unresolved(&mut self)->Result<()> {
+        self.storage.mutation_ready()?;
         for key in self.storage.keys()? {
             if let Some(id)=key.strip_prefix("reserve.") {
                 let id=id.parse::<u64>().map_err(|_|Error::UnresolvedWriter)?;
@@ -381,12 +386,17 @@ pub mod ownership {
             Ok(Self{file,device,inode})
         }
         pub fn enter_at<'a,S:ImmutableStorage,F:FenceSource>(&self,path:&Path,storage:&'a mut S,source:&'a mut F)->Result<Transaction<'a,S,F>>{
+            let guard=self.lock_at(path)?;
+            Ok(Transaction{storage,source,_guard:HeldOwner::Owned(guard),poisoned:false})
+        }
+        // Separate open description, held across journal replay AND cached life.
+        pub(super) fn lock_at(&self,path:&Path)->Result<Guard>{
             let another=Self::open_existing(path,self.device,self.inode)?;
             if unsafe{libc::flock(another.file.as_raw_fd(),libc::LOCK_EX|libc::LOCK_NB)}!=0{return Err(Error::Ownership);}
+            let guard=Guard{file:Some(another.file)};
             let m=self.file.metadata().map_err(|_|Error::Ownership)?;
             if m.nlink()!=1{return Err(Error::Ownership);}
-            let tx=Transaction{storage,source,_guard:Guard{file:Some(another.file)},poisoned:false};
-            Ok(tx)
+            Ok(guard)
         }
     }
 }
