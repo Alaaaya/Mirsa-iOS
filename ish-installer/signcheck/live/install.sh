@@ -37,8 +37,8 @@ if [ -e /dev/location ]; then
   location_pid=$!
 fi
 # END LOCATION KEEPALIVE
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/c7c36b8fd21a0da90cc00ac7eb1832d0acaa5d76/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' '3af43182c95bab97252e87730e704040e9d703978d563226b7adefb7fb329120' "$work/payload.tgz" | sha256sum -c -
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/b54bbf7ee63b4bb39a1003505ab93b904cfe7ceb/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' '1002e003d513cc9689b7870d03c186b781e9e736091230184638ec55532576d2' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
-MIRSA_INSTALLER_COMMIT=c7c36b8fd21a0da90cc00ac7eb1832d0acaa5d76 python3 "$work/run.py" --mirsa-update </dev/tty
+MIRSA_INSTALLER_COMMIT=b54bbf7ee63b4bb39a1003505ab93b904cfe7ceb python3 "$work/run.py" --mirsa-update </dev/tty
