@@ -1,13 +1,17 @@
 {
   "baseline": "37e543b5f13779c15bd8b777cfc7b300fb164a6d",
-  "status": "local-review-only-no-device-command",
-  "package_path": "/tmp/Mirsa-aShell-terminal-candidate.zip",
-  "package_sha256": "86c7eeb22b11f9c58d573adb80eced4ba49caee5afc2b2932be6320a5274737c",
-  "package_bytes": 692805,
-  "bootstrap_sha256": "53670dd6188beee25dfd5492e5cdd8d80ead14ff917d0c82303aa765cb5b04a6",
+  "status": "local-hark-fixes-await-parent-independent-audit-before-push",
+  "package_path": "docs/reviews/ashell-terminal-dec4/artifacts/terminal-hark-6dd8e7659099458f.zip",
+  "package_sha256": "6dd8e7659099458fabc20a4c9497da955e1d8e3c414352637efa42b0744e6e4c",
+  "package_bytes": 693390,
+  "bootstrap_sha256": "fa0709108b0eb0f6de02dab4290969b77bee7c5c8db0d3110178673f6db2fb7a",
   "baseline_package_sha256": "0fc5fccab25f5bdc998b57bc367211bf092d9eb7319282a9299c3312202fc4f2",
   "baseline_review_release_sha256": "5df83692105dd0c893647db2d49863548a9cd79202e0f703fba5f7fd7db7233c",
   "new_runtime_dependencies": [],
   "payload_crypto_changed": false,
-  "published": false
+  "published": false,
+  "previous_candidate_sha256": "86c7eeb22b11f9c58d573adb80eced4ba49caee5afc2b2932be6320a5274737c",
+  "previous_candidate_path": "docs/reviews/ashell-terminal-dec4/artifacts/terminal-ui-86c7eeb22b11f9c5.zip",
+  "source_commit": "8dd78dce082e54e8e0ef68e064b8b7d1d6d4c8c7",
+  "certificate_revocation_gate_changed": true
 }
