@@ -1,3 +1,9 @@
+Revised approval comparison
+
+Current approved_selection models valid committed NEW even lock/error/death, with explicit synthetic authentication/durable-fence/exclusive-owner/use-fence premises. Missing/invalid candidate permits only valid unrevoked established OLD. No 15-minute auto-commit. discard_uncommitted_pending only deletes inert candidate records when no commit exists, never activates/retries. bound_commit rejects invalid timestamp and corrupted ancestor hash. Historical checked_report/BoundaryView/proposed_launch are comparison-only and do not express latest authority. Fake death return models subsequent resolution, not continued execution after actual death. Enumerated tests do not exhaust concurrent interleavings.
+
+Current suite has 28 methods. Historical 17-method evaluation is retained below; its OLD-preservation verdict for valid commits is explicitly superseded. No actual proof-premise implementation, no actual storage or runtime activity.
+
 In-memory add-only proposal simulator, unsafe behavior labeled
 
 Reproduce from repository root with python3 -m unittest discover -s scripts/tests/native-addonly-offline -v and python3 -m py_compile scripts/tests/native-addonly-offline/*.py.

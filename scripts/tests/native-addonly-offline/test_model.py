@@ -237,5 +237,126 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(v.active, 2)
 
 
+
+
+class RevisedApproval(unittest.TestCase):
+    def select(self, k, old=1, candidate=2, **changes):
+        from model import approved_selection
+        args = dict(authenticated=True, durable_fence=True,
+                    exclusive_owner=True, use_fenced=True)
+        args.update(changes)
+        return approved_selection(k, old, candidate, **args)
+
+    def test_valid_persisted_commit_wins_despite_callback_lock_or_death(self):
+        for mode in ('lock-error-after', 'lock-success-after', 'kill-after', 'error-after'):
+            k = baseline(10)
+            k.fault = (4, mode)
+            enroll(k)
+            self.assertEqual(self.select(k, 10, 11), 11)
+
+    def test_missing_invalid_commit_retains_only_valid_unrevoked_prior(self):
+        for fault in ('kill-before', 'deny-before'):
+            k = baseline()
+            k.fault = (4, fault)
+            enroll(k)
+            self.assertEqual(self.select(k), 1)
+        for target, field in (('commit', 'hash'), ('cred', 'checksum'),
+                              ('verified', 'session'), ('verified', 'hash'),
+                              ('commit', 'prev')):
+            k = baseline(2)
+            k.items[(target, 2)][field] = 'invalid'
+            self.assertEqual(self.select(k), 1)
+            k.items[('revoke', 1)] = record(fingerprints=())
+            self.assertIsNone(self.select(k))
+
+    def test_all_enrollment_fault_points_revised_selection(self):
+        for n, call, mode in itertools.product((1, 2), range(1, 5),
+                ('kill-before', 'kill-after', 'deny-before', 'error-after',
+                 'lock-error-after', 'lock-success-after')):
+            k = baseline(n)
+            k.fault = (call, mode)
+            enroll(k)
+            expected = n+1 if ('commit', n+1) in k.items else n
+            self.assertEqual(self.select(k, n, n+1), expected)
+
+    def test_missing_authority_or_fences_never_authorized_by_hash(self):
+        k = baseline(2)
+        for flag in ('authenticated', 'durable_fence', 'exclusive_owner', 'use_fenced'):
+            self.assertEqual(self.select(k, **{flag: False}), 'UNSUPPORTED_NO_AUTHORITY')
+
+    def test_revoked_prior_never_resurrected_and_fingerprint_fence(self):
+        k = baseline(2)
+        k.items[('revoke', 1)] = record(fingerprints=())
+        self.assertEqual(self.select(k), 2)
+        k.items[('commit', 2)]['hash'] = 'bad'
+        self.assertIsNone(self.select(k))
+        k = baseline(2)
+        k.items[('revoke', 1)] = record(fingerprints=('fp',))
+        self.assertIsNone(self.select(k))
+
+    def test_unexpected_higher_and_broken_lineage_no_arbitrary_downgrade(self):
+        k = baseline(3)
+        self.assertEqual(self.select(k), 'AMBIGUOUS_HIGHER_COMMIT')
+        k = baseline(2)
+        k.items[('commit', 1)]['hash'] = 'bad'
+        self.assertIsNone(self.select(k))
+        k.items[('revoke', 3)] = {'fingerprints': 'bad'}
+        self.assertEqual(self.select(k), 'AMBIGUOUS_REVOKE')
+
+    def test_discard_pending_no_autocommit_at_any_age(self):
+        from model import discard_uncommitted_pending
+        for now in (100, 101, 999, 1000, -1):
+            k = baseline()
+            k.fault = (4, 'kill-before')
+            enroll(k, now=now)
+            k.fault = None
+            k.trace.clear()
+            self.assertEqual(discard_uncommitted_pending(k, 2), 'DISCARDED_NO_ACTIVATION')
+            self.assertEqual(self.select(k), 1)
+            self.assertNotIn(('commit', 2), k.items)
+            self.assertTrue(all(op == 'delete' for op, _ in k.trace))
+
+    def test_discard_faults_nonactivating_no_automatic_retry(self):
+        from model import discard_uncommitted_pending
+        for call, mode in itertools.product((1, 2), ('kill-before', 'kill-after', 'deny-before')):
+            k = baseline()
+            k.fault = (4, 'kill-before')
+            enroll(k)
+            k.calls = 0
+            k.trace.clear()
+            k.fault = (call, mode)
+            self.assertEqual(discard_uncommitted_pending(k, 2), 'DISCARD_INCOMPLETE_NO_ACTIVATION')
+            self.assertEqual(self.select(k), 1)
+            self.assertNotIn(('commit', 2), k.items)
+            self.assertLessEqual(len(k.trace), 2)
+
+    def test_discard_never_erases_existing_invalid_or_valid_commit(self):
+        from model import discard_uncommitted_pending
+        for bad in (False, True):
+            k = baseline(2)
+            if bad:
+                k.items[('commit', 2)]['hash'] = 'bad'
+            snap = copy.deepcopy(k.items)
+            discard_uncommitted_pending(k, 2)
+            self.assertEqual(k.items, snap)
+
+    def test_fenced_use_must_include_revoke_recheck(self):
+        k = baseline(2)
+        self.assertEqual(self.select(k), 2)
+        k.items[('revoke', 2)] = record(fingerprints=('fp',))
+        self.assertIsNone(self.select(k))
+        self.assertEqual(self.select(k, use_fenced=False), 'UNSUPPORTED_NO_AUTHORITY')
+
+
+    def test_invalid_timestamp_and_ancestor_hash_rejected(self):
+        for value in (None, True, 'yesterday', -1, 2**64):
+            k = baseline(2)
+            k.items[('verified', 2)]['time'] = value
+            self.assertEqual(self.select(k), 1)
+        k = baseline(2)
+        k.items[('commit', 1)]['hash'] = 'corrupted-ancestor'
+        self.assertIsNone(self.select(k))
+
+
 if __name__ == '__main__':
     unittest.main()

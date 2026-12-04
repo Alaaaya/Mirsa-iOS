@@ -168,3 +168,75 @@ class BoundaryView:
             return 'UNSUPPORTED'
         self.active = candidate
         return 'ACCEPTED_WITHOUT_SECOND_TAP'
+
+
+# Revised policy simulator. All authority/fence inputs below are explicit fake
+# premises, not evidence manufactured by hashes, callbacks, or this module.
+def bound_commit(kc, g, session):
+    if type(g) is not int or g < 1:
+        return False
+    for n in range(1, g + 1):
+        c, v, m = [kc.items.get((kind, n)) for kind in ('cred', 'verified', 'commit')]
+        if not all(type(x) is dict for x in (c, v, m)):
+            return False
+        if any(x.get('accessible') != 'AfterFirstUnlockThisDeviceOnly'
+               or x.get('sync') is not False for x in (c, v, m)):
+            return False
+        if not all(type(c.get(k)) is str for k in ('pair', 'key', 'checksum', 'fingerprint')):
+            return False
+        h = digest(repr(sorted(c.items())))
+        if (c['checksum'] != digest(c['pair'] + '|' + c['key'])
+                or v.get('hash') != h or v.get('session') != session
+                or type(v.get('time')) is not int or not 0 <= v['time'] < 2**64
+                or type(m.get('g')) is not int or m['g'] != n
+                or type(m.get('prev')) is not int or m['prev'] != n-1
+                or m.get('hash') != h):
+            return False
+    return True
+
+
+def approved_selection(kc, old, candidate, session='session', *,
+                       authenticated=False, durable_fence=False,
+                       exclusive_owner=False, use_fenced=False):
+    """Offline revised-policy oracle. No implementation of these proof premises."""
+    if not all((authenticated, durable_fence, exclusive_owner, use_fenced)):
+        return 'UNSUPPORTED_NO_AUTHORITY'
+    # Unknown namespace entries make max ordering ambiguous, never downgrade.
+    if any(type(k) is not tuple or len(k) != 2 or
+           k[0] not in ('cred', 'verified', 'commit', 'revoke') or
+           type(k[1]) is not int or k[1] < 1 for k in kc.items):
+        return 'AMBIGUOUS_NAMESPACE'
+    if any(k[0] == 'commit' and k[1] > candidate for k in kc.items):
+        return 'AMBIGUOUS_HIGHER_COMMIT'
+    revoked = set()
+    for k, v in kc.items.items():
+        if k[0] == 'revoke':
+            if (type(v) is not dict or type(v.get('fingerprints')) is not tuple
+                    or not all(type(x) is str for x in v['fingerprints'])):
+                return 'AMBIGUOUS_REVOKE'
+            revoked.update(v['fingerprints'])
+    def allowed(g):
+        return (bound_commit(kc, g, session) and g > max_revoke(kc)
+                and kc.items[('cred', g)]['fingerprint'] not in revoked)
+    # Last observed lock, callback status, and process survival are deliberately
+    # absent. Fully valid committed outcome wins under the changed policy.
+    if allowed(candidate):
+        return candidate
+    # Only an explicitly established prior generation, not arbitrary max fallback.
+    return old if old is not None and allowed(old) else None
+
+
+def discard_uncommitted_pending(kc, g):
+    """Approved nonactivating cleanup simulation. Never adds a commit.
+
+    Existing commit, even malformed, is retained for diagnosis, not auto-repair.
+    Fault may leave partial pending data. Caller must not auto-retry/activate it.
+    """
+    if ('commit', g) in kc.items:
+        return 'COMMITTED_OR_INVALID_RETAIN_FOR_RESOLUTION'
+    for kind in ('verified', 'cred'):
+        try:
+            kc.call('delete', (kind, g))
+        except Fault:
+            return 'DISCARD_INCOMPLETE_NO_ACTIVATION'
+    return 'DISCARDED_NO_ACTIVATION'
