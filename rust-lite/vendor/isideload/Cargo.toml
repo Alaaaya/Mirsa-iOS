@@ -144,9 +144,6 @@ features = [
     "json",
     "gzip",
     "rustls-no-provider",
-    "http2",
-    "charset",
-    "system-proxy",
 ]
 default-features = false
 

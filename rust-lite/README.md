@@ -1,6 +1,6 @@
 Mirsa Setup Lite native core
 
-Only pairing, tunnel connection, Keychain callbacks, Apple login, session restore,
+Only tunnel connection, Keychain callbacks, Apple login/2FA, session restore,
 bounded ZIP extraction and sign/update-install are exposed. No uninstall, exploit,
 personal-signing or broad device-tool entrypoints. Headers are in include/.
 
@@ -34,6 +34,8 @@ cargo generate-lockfile --offline. No local large build on WEB per disk policy.
 cargo fmt is unavailable in WEB's installed stable toolchain. Compile/tests and
 arm64 archive size remain pending the caller-owned macOS CI. No device run.
 
-Crypto requests ring only in Lite and its vendored signer. idevice-ffi default
-features are off; explicit service features only. That existing dependency still
-has its own unconditional tracing and provider code, but no full feature flag.
+Crypto requests ring only in Setup and its vendored signer. The broad idevice-ffi
+dependency and pairing-creation FFI are removed. Only copied private async tunnel
+helpers and explicit idevice service features remain. HTTP uses TLS-verified
+HTTP/1.1 with UTF-8 responses; unused HTTP/2, charset-conversion and system HTTP
+proxy support are disabled. This does not disable the device VPN route.
