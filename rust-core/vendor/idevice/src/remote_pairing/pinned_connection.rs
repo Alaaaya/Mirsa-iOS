@@ -10,7 +10,13 @@ use rsa::rand_core::OsRng;
 /// No Deref, legacy conversion, public constructor, or unverified state exists.
 /// The record and transport never touch disk and failed attempts are discarded.
 pub struct PinnedRemoteSession<R: RpPairingSocketProvider> {
-    client: RemotePairingClient<R>,
+    client: Option<SecretSessionClient<R>>,
+}
+// This guard follows the client even while a request future is cancelled.
+// ChaCha20Poly1305 independently zeroizes its own keys on drop.
+struct SecretSessionClient<R:RpPairingSocketProvider> { inner:RemotePairingClient<R> }
+impl<R:RpPairingSocketProvider> Drop for SecretSessionClient<R> {
+    fn drop(&mut self) { use zeroize::Zeroize; self.inner.encryption_key.zeroize(); }
 }
 fn rejected() -> IdeviceError {
     IdeviceError::UnexpectedResponse("Saved peer authentication failed; no automatic pairing or legacy fallback".into())
@@ -50,14 +56,19 @@ impl<R: RpPairingSocketProvider> PinnedRemoteSession<R> {
         client.encryption_key=verified.shared_secret().to_vec();
         let (cc,sc)=RemotePairingClient::<R>::derive_main_ciphers(verified.shared_secret());
         client.client_cipher=cc;client.server_cipher=sc;
-        Ok(Self{client})
+        Ok(Self{client:Some(SecretSessionClient{inner:client})})
     }
     /// Post-authenticated RPC only; no pairing, validation or file APIs exposed.
     pub async fn request(&mut self,request:plist::Value)->Result<plist::Value,IdeviceError> {
-        self.client.send_receive_encrypted_request(request).await
+        // Poison before the first await. On error OR cancellation the guard is
+        // dropped and no second request can reuse the partially used nonce.
+        let mut client=self.client.take().ok_or_else(rejected)?;
+        let result=client.inner.send_receive_encrypted_request(request).await;
+        if result.is_ok() {self.client=Some(client);}
+        result
     }
     /// TLS-PSK is raw contributory X25519, never the M2/M3 verification key.
-    pub fn tunnel_psk(&self)->&[u8] {&self.client.encryption_key}
+    pub fn tunnel_psk(&self)->Result<&[u8],IdeviceError> {self.client.as_ref().map(|c|c.inner.encryption_key.as_slice()).ok_or_else(rejected)}
 }
 
 #[cfg(test)]
@@ -70,7 +81,7 @@ mod tests {
     use sha2::Sha512;
     use plist::Value;
     use plist_macro::PlistExt;
-    #[derive(Debug)] struct State { mode:u8, read:usize, writes:usize, host:[u8;32], verified_m3:bool }
+    #[derive(Debug)] struct State { mode:u8, read:usize, writes:usize, host:[u8;32], verified_m3:bool, rpc_writes:usize, rpc_reads:usize, rpc_plain:Vec<Vec<u8>> }
     #[derive(Debug)] struct Socket(Arc<Mutex<State>>);
     fn tlv(fields:&[(u8,&[u8])])->Vec<u8> {
         let mut out=Vec::new();for(k,v)in fields{out.extend([*k,v.len() as u8]);out.extend_from_slice(v);}out
@@ -116,14 +127,33 @@ mod tests {
             }
             Box::pin(async{Ok(())})
         }
-        fn send_encrypted(&mut self,_:Vec<u8>,_:usize)->Pin<Box<dyn Future<Output=Result<(),IdeviceError>>+Send+'_>> {Box::pin(async{panic!("no post-auth RPC during handshake")})}
+        fn send_encrypted(&mut self,ciphertext:Vec<u8>,_:usize)->Pin<Box<dyn Future<Output=Result<(),IdeviceError>>+Send+'_>> {
+            let mut s=self.0.lock().unwrap();
+            let shared=StaticSecret::from([11;32]).diffie_hellman(&PublicKey::from(s.host));
+            let mut key=[0;32];Hkdf::<Sha512>::new(None,shared.as_bytes()).expand(b"ClientEncrypt-main",&mut key).unwrap();
+            let mut nonce=[0;12];nonce[..8].copy_from_slice(&(s.rpc_writes as u64).to_le_bytes());
+            let plain=ChaCha20Poly1305::new_from_slice(&key).unwrap().decrypt(Nonce::from_slice(&nonce),ciphertext.as_slice()).unwrap();
+            s.rpc_plain.push(plain);s.rpc_writes+=1;
+            let error=s.mode==12;
+            Box::pin(async move{if error{Err(rejected())}else{Ok(())}})
+        }
         fn recv_plain<'a>(&'a mut self)->Pin<Box<dyn Future<Output=Result<Value,IdeviceError>>+Send+'a>> {
             let mut s=self.0.lock().unwrap();s.read+=1;
             let value=match s.read {
                 1=>plist!({"response":{"_1":{"handshake":{"_0":{}}}}}),
                 2=>plist!({"event":{"_0":{"pairingData":{"_0":{"data":Value::Data(m2(&s))}}}}}),
                 3=>plist!({"event":{"_0":{"pairingData":{"_0":{"data":Value::Data(if s.mode==11 {vec![6,1,3]}else{vec![6,1,4]})}}}}}),
-                _=>panic!("unexpected extra exchange / fallback"),
+                _=>{
+                    if s.mode==13 {return Box::pin(async{Err(rejected())});}
+                    if s.mode==15 {return Box::pin(std::future::pending());}
+                    let shared=StaticSecret::from([11;32]).diffie_hellman(&PublicKey::from(s.host));
+                    let mut key=[0;32];Hkdf::<Sha512>::new(None,shared.as_bytes()).expand(b"ServerEncrypt-main",&mut key).unwrap();
+                    let mut nonce=[0;12];nonce[..8].copy_from_slice(&(s.rpc_reads as u64).to_le_bytes());s.rpc_reads+=1;
+                    let plain=serde_json::to_vec(&serde_json::json!({"response":{"_1":{"ok":true}}})).unwrap();
+                    let mut encrypted=ChaCha20Poly1305::new_from_slice(&key).unwrap().encrypt(Nonce::from_slice(&nonce),plain.as_slice()).unwrap();
+                    if s.mode==14 {encrypted[0]^=1;}
+                    plist!({"message":{"streamEncrypted":{"_0":Value::Data(encrypted)}}})
+                },
             };
             Box::pin(async move{Ok(value)})
         }
@@ -137,7 +167,7 @@ mod tests {
         let mut b=Vec::new();Value::Dictionary(d).to_writer_xml(&mut b).unwrap();PinnedPairingRecord::from_import_bytes(&b).unwrap()
     }
     fn socket(mode:u8)->(Socket,Arc<Mutex<State>>) {
-        let state=Arc::new(Mutex::new(State{mode,read:0,writes:0,host:[0;32],verified_m3:false}));(Socket(state.clone()),state)
+        let state=Arc::new(Mutex::new(State{mode,read:0,writes:0,host:[0;32],verified_m3:false,rpc_writes:0,rpc_reads:0,rpc_plain:Vec::new()}));(Socket(state.clone()),state)
     }
     #[tokio::test] async fn malformed_peer_never_invokes_actual_host_signing_boundary() {
         let record=record();
@@ -154,7 +184,7 @@ mod tests {
             let (socket,state)=socket(0);let calls=Cell::new(0);
             let session=PinnedRemoteSession::connect_signing(socket,&record,|message|{calls.set(calls.get()+1);record.host_key.sign(message)}).await.unwrap();
             let s=state.lock().unwrap();assert!(s.verified_m3);assert_eq!(s.writes,3);assert_eq!(calls.get(),1);
-            let shared=StaticSecret::from([11;32]).diffie_hellman(&PublicKey::from(s.host));assert_eq!(session.tunnel_psk(),shared.as_bytes());
+            let shared=StaticSecret::from([11;32]).diffie_hellman(&PublicKey::from(s.host));assert_eq!(session.tunnel_psk().unwrap(),shared.as_bytes());
             if let Some(prev)=previous{assert_ne!(prev,s.host);}previous=Some(s.host);
         }
     }
@@ -162,4 +192,24 @@ mod tests {
         let record=record();let(socket,_)=socket(11);
         assert!(PinnedRemoteSession::connect(socket,&record).await.is_err());
     }
+    #[tokio::test] async fn rpc_errors_and_cancellation_poison_before_second_write() {
+        let record=record();
+        for mode in [12,13,14,15] {
+            let(socket,state)=socket(mode);let mut session=PinnedRemoteSession::connect(socket,&record).await.unwrap();
+            if mode==15 {
+                assert!(tokio::time::timeout(std::time::Duration::from_millis(1),session.request(Value::String("first".into()))).await.is_err());
+            } else {assert!(session.request(Value::String("first".into())).await.is_err());}
+            assert_eq!(state.lock().unwrap().rpc_writes,1);
+            assert!(session.request(Value::String("second different payload".into())).await.is_err());
+            assert_eq!(state.lock().unwrap().rpc_writes,1);
+            assert!(session.tunnel_psk().is_err());
+        }
+    }
+    #[tokio::test] async fn sequential_rpc_uses_independently_verified_role_keys_and_nonces_zero_one() {
+        let record=record();let(socket,state)=socket(0);let mut session=PinnedRemoteSession::connect(socket,&record).await.unwrap();
+        assert!(session.request(Value::String("first".into())).await.is_ok());
+        assert!(session.request(Value::String("second".into())).await.is_ok());
+        let s=state.lock().unwrap();assert_eq!(s.rpc_writes,2);assert_eq!(s.rpc_reads,2);assert_ne!(s.rpc_plain[0],s.rpc_plain[1]);
+    }
+
 }

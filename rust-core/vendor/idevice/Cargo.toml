@@ -28,6 +28,7 @@ jktcp = { version = "0.1.6", optional = true, default-features = false }
 
 thiserror = { version = "2" }
 tracing = { version = "0.1.41" }
+zeroize = "1.8"
 base64 = { version = "0.22" }
 
 indexmap = { version = "2.11", features = ["serde"], optional = true }

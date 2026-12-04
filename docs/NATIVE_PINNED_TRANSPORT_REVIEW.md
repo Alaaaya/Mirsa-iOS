@@ -53,3 +53,39 @@ It defines device ephemeral || peer identifier || host ephemeral, HKDF-SHA512 Pa
 Producer active device_transport/pairing/host.py acts as SRP SERVER and authenticates device M5 ControllerSign proof before saving peer after M6; different old client modules are not interchangeable provenance evidence. Native import must require authenticated approved-producer handoff, independently compared complete transcript on both devices, strict one-use transaction and no plaintext staging. Presence of peer fields alone never proves their origin. Protocol remains unfrozen pending end-to-end native capability.
 
 Remaining work includes memory-only pinned tunnel/UDID consumer; checked ThisDeviceOnly Keychain transaction and CryptoKit AEAD handoff; identity-entitlement signed metadata verification for main and every extension; checked existing native auth/foreground 2FA; exact-preserving signer and per-bundle newer verified profiles bounded by certificate expiry; localizations; App Intent and UI; cross-language full cryptographic fixture; negative integration tests; compile-only parent-owned CI. No producer sender may be activated from this checkpoint.
+
+## Cancellation-safe RPC revision
+
+The typed session now owns `Option<SecretSessionClient>` and takes it BEFORE
+awaiting any encrypted RPC. It restores ownership only after a fully authenticated,
+parsed response. Send failure, receive failure, malformed AEAD, and dropping a
+cancelled future permanently poison this session. Further requests and PSK access
+fail without touching the socket. The guard zeroizes the raw PSK on drop; the
+ChaCha20Poly1305 type separately zeroizes its keys on drop. Legacy RPC behavior
+is intentionally unchanged.
+
+The actual production wrapper's socket fixtures now exercise first-write send
+failure, receive failure, malformed ciphertext, and cancellation while awaiting
+the response. Each proves exactly one encrypted write total after a second,
+different request is rejected. Successful sequential calls are independently
+decrypted with the CLIENT role key at nonce 0 and nonce 1; mock replies use the
+SERVER role key at those nonces and must decrypt successfully in production.
+The narrow suite now passes 25 tests. This remains component-only: no native
+self-refresh connection/Swift entry exists yet, and it is not readiness approval.
+
+### Exact narrow audit dependency graph
+
+`docs/NATIVE_PINNED_AUDIT.Cargo.lock` freezes the graph actually tested (SHA256
+`7f2deac7bfdeac7742d829cf8ce716434c95d2e20abdd1c5128cf8b6a01edc0a`).
+In an isolated checkout, copy it over `rust-core/vendor/idevice/Cargo.lock`, then:
+
+```sh
+cargo fetch --locked --manifest-path rust-core/vendor/idevice/Cargo.toml
+cargo test --locked --manifest-path rust-core/vendor/idevice/Cargo.toml \
+  --no-default-features --features remote_pairing,ring,tcp --lib remote_pairing::
+```
+
+The owner's standalone vendored lock is restored after testing; only the named
+audit snapshot is versioned with this revision. No runtime secrets or real-device
+fixtures are part of these tests. Remove only the isolated build target after
+review to keep the host below its storage cap, not referenced frozen harnesses.
