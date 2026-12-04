@@ -44,12 +44,12 @@ fn installed_setup_groups(app:Option<&plist::Value>)->Result<Option<Vec<plist::V
  let Some(app)=app else {return Ok(None)};
  let groups=app.as_dictionary().and_then(|m|m.get("Entitlements"))
   .and_then(plist::Value::as_dictionary).and_then(|e|e.get("keychain-access-groups"))
-  .and_then(plist::Value::as_array).ok_or("Installed Setup keychain groups unreadable")?;
+  .and_then(plist::Value::as_array).ok_or_else(||crate::install_protocol::failure("setup-groups-unreadable","LocalValidationError"))?;
  if groups.is_empty() || groups.len()>32 || groups.iter().any(|v|v.as_string().is_none_or(|s|s.is_empty()||s.len()>255)) {
-  return Err("Installed Setup keychain groups malformed".into())
+  return Err(crate::install_protocol::failure("setup-groups-malformed","LocalValidationError").into())
  }
  let mut seen=std::collections::HashSet::new();
- if groups.iter().any(|v|!seen.insert(v.as_string().unwrap())) {return Err("Installed Setup duplicate groups".into())}
+ if groups.iter().any(|v|!seen.insert(v.as_string().unwrap())) {return Err(crate::install_protocol::failure("setup-groups-duplicate","LocalValidationError").into())}
  Ok(Some(groups.clone()))
 }
 #[cfg(test)] mod tests {

@@ -97,6 +97,7 @@ async fn main() {
         if std::env::args().any(|a| {
             a == "--diagnose-device"
                 || a == "--read-device"
+                || a == "--setup-info" || a == "--install-setup-verified" || a == "--setup-secure-transfer"
                 || a == "--check-services"
                 || a == "--find-mirsa"
                 || (a == "--test-info" || a == "--mirsa-update-info")
@@ -104,9 +105,9 @@ async fn main() {
         }) {
             std::eprintln!("ما اكتمل اختبار الاتصال. ملف الاقتران ما تغيّر.");
             // Only our typed, fixed-vocabulary installation diagnostic crosses stderr.
-            if std::env::args().any(|a| a == "--install-test" || a == "--install-mirsa-update" || a == "--mirsa-update-info") {
+            if std::env::args().any(|a| a == "--install-test" || a == "--install-mirsa-update" || a == "--mirsa-update-info" || a == "--setup-info" || a == "--install-setup-verified" || a == "--setup-secure-transfer") {
                 if let Some(e) = err.downcast_ref::<install_protocol::InstallFailure>() {
-                    std::eprintln!("MIRSA_INSTALL_V1 substage={} class={} protocol={}",e.substage,e.class,e.protocol);
+                    std::eprintln!("MIRSA_INSTALL_V1 substage={} class={} protocol={}",canonical_setup_substage(e.substage),e.class,e.protocol);
                     if let Some(d)=&e.preflight {std::eprintln!("MIRSA_PREFLIGHT_V1 reason={} component={} team={}",d.reason,d.component,d.team);}
                 } else {
                     std::eprintln!("MIRSA_INSTALL_V1 substage=install-connection class=ConnectionError protocol=none");
@@ -123,6 +124,20 @@ async fn main() {
         }
         std::process::exit(1);
     }
+}
+
+// Canonical intake vocabulary only. The Setup-only strings are local code, never data.
+fn canonical_setup_substage(s:&str)->&str {
+ match s {
+  "setup-info"=>"install-proxy-checkin",
+  "setup-groups-unreadable"|"setup-groups-malformed"|"setup-groups-duplicate"=>"install-preflight",
+  "setup-install-validate"|"setup-input"|"setup-identity"=>"install-validate",
+  "setup-clock"|"setup-deadline"=>"install-total",
+  "setup-vend"=>"handoff-vend",
+  "setup-readonly"=>"install-validate",
+  _ if s.starts_with("setup-")=>"install-helper",
+  _=>s,
+ }
 }
 
 async fn run() -> Result<()> {

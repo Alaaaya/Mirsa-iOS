@@ -66,7 +66,7 @@ class SetupRoute(unittest.TestCase):
    patches=[
     (s,"EXPECTED_SETUP_SHA256",sha),
     (s.Path,"home",lambda:home),(s.sys.stdin,"isatty",lambda:True),(s.r,"ROOT",root),
-    (s.r,"device_command",native),(s,"servers",lambda:[{"kind":2,"url":"https://synthetic.invalid"}]),
+    (s.r,"device_command",native),(s.r,"_real_subprocess_run",lambda:False),(s,"servers",lambda:[{"kind":2,"url":"https://synthetic.invalid"}]),
     (s.r,"NoResyncProvider",lambda *a:provider),(s.r,"NoRetryGrandSlam",lambda **k:object()),
     (s.r,"credential_form",lambda:("test@example.invalid","synthetic-password")),(s.r,"login_once",lambda *a:None),
     (s,"AppleAccount",lambda *a:account),(s,"DeveloperSession",lambda *a:NS()),
