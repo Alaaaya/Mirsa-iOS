@@ -68,6 +68,15 @@ def diagnostic_stage(name):
         _STAGE.reset(token)
 
 
+# Fixed local-signing step labels (diagnostics only, never derived from data).
+SIGNING_SUBSTAGES = frozenset({"signing-preflight", "signing-identity",
+    "signing-validate-key", "signing-extract", "signing-inventory",
+    "signing-encryption-check", "signing-rewrite-ids", "signing-profiles",
+    "signing-entitlements", "signing-chain", "signing-bundle", "signing-dylib",
+    "signing-coderesources", "signing-codedirectory", "signing-cms", "signing-zip",
+    "signing-verify-inner", "signing-bundle-check", "signing-verify-outer",
+    "signing-artifact-hash", "signing-verified-write", "signing-session-write"})
+SIGNING_ROLES = frozenset({"main", "extension", "framework", "bundle"})
 SUBSTAGES = frozenset({"update-input", "device-snapshot-read", "device-identifier",
     "update-snapshot", "update-main-identity", "update-extension-identity", "dependency-preflight", "srp-setup", "cpd", "srp-init",
     "srp-init-parse", "srp-password-key", "srp-client-proof", "srp-complete",
@@ -83,7 +92,7 @@ SUBSTAGES = frozenset({"update-input", "device-snapshot-read", "device-identifie
     "developer-list-app-groups", "developer-add-app-group",
     "developer-enable-app-group", "developer-assign-app-group",
     "developer-download-profile", "developer-request", "developer-request-body",
-    "developer-headers", "developer-response-parse", "developer-response-status"})
+    "developer-headers", "developer-response-parse", "developer-response-status"}) | SIGNING_SUBSTAGES
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
 
 
@@ -100,6 +109,79 @@ def diagnostic_substage(name):
         raise
     finally:
         _SUBSTAGE.reset(token)
+
+
+_SIGNING_BUNDLE = ContextVar("signcheck_signing_bundle", default=None)
+
+
+def _valid_signing_bundle(value):
+    return (type(value) is tuple and len(value) == 3 and type(value[0]) is int
+            and type(value[1]) is int and 1 <= value[0] <= value[1] <= 9999
+            and value[2] in SIGNING_ROLES)
+
+
+@contextmanager
+def signing_bundle(index, total, role):
+    """Tag a failure with which bundle (index/total, fixed role) was being handled."""
+    value = (index, total, role if role in SIGNING_ROLES else "bundle")
+    token = _SIGNING_BUNDLE.set(value if _valid_signing_bundle(value) else None)
+    try:
+        yield
+    except (Exception, KeyboardInterrupt) as exc:
+        if not _valid_signing_bundle(vars(exc).get("_mirsa_signing_bundle")) and _valid_signing_bundle(_SIGNING_BUNDLE.get()):
+            exc._mirsa_signing_bundle = _SIGNING_BUNDLE.get()
+        raise
+    finally:
+        _SIGNING_BUNDLE.reset(token)
+
+
+# Fixed class names safe to print for local signing (never module paths or messages).
+SIGNING_CLASSES = frozenset({"MemoryError", "BadZipFile", "LargeZipFile", "StopIteration",
+    "InvalidSignature", "FileExistsError", "IsADirectoryError", "NotADirectoryError",
+    "RuntimeError", "AssertionError", "UnicodeEncodeError", "EOFError",
+    "KeyboardInterrupt", "AppleStatusError", "unlisted"})
+LOCAL_CLASSES = frozenset({"InvalidFileException", "ExpatError",
+    "JSONDecodeError", "UnicodeDecodeError", "ValueError",
+    "TypeError", "OverflowError", "UnsupportedAlgorithm",
+    "RecursionError", "ModuleNotFoundError", "InvalidTag",
+    "BoundaryError", "DeveloperError", "KeyError", "IndexError",
+    "AttributeError", "FileNotFoundError", "PermissionError", "OSError",
+    "HTTPError", "URLError", "TimeoutError", "ConnectionError",
+    "ConnectionRefusedError", "ConnectionResetError", "SSLError",
+    "SSLCertVerificationError", "gaierror", "Error"})
+
+
+def signing_reason(chain):
+    """One fixed reason code for a local-signing failure."""
+    import errno
+    import zipfile
+    import zlib
+    from .errors import SIGNING_REASONS
+    from .update import REASONS as update_reasons
+    for e in reversed(chain):
+        if isinstance(e, MemoryError):
+            return "memory"
+    for e in reversed(chain):
+        if vars(e).get("signing_reason") in SIGNING_REASONS:
+            return e.signing_reason
+    for e in reversed(chain):
+        if isinstance(e, KeyboardInterrupt):
+            return "interrupted"
+        if type(e) is BoundaryError and vars(e).get("update_reason") in update_reasons:
+            return "metadata"
+        if isinstance(e, (zipfile.BadZipFile, zipfile.LargeZipFile, zlib.error)):
+            return "zip"
+        if isinstance(e, OSError) and e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            return "disk-full"
+    substage = next((vars(e).get("_mirsa_substage") for e in reversed(chain)
+                     if vars(e).get("_mirsa_substage") in SUBSTAGES), None)
+    if substage == "signing-session-write" and any(isinstance(e, FileExistsError) for e in chain):
+        return "session-exists"
+    if any(isinstance(e, BoundaryError) for e in chain):
+        if substage in {"signing-verify-inner", "signing-verify-outer"}:
+            return "verify-mismatch"
+        return "refused"
+    return "unexpected"
 
 
 def at_substage(name):
@@ -198,19 +280,21 @@ def error_summary(exc):
                                and vars(e).get('update_reason') == metadata), None)
             if team_error is not None:
                 result += team_diagnostic(team_error)
-    if substage:
+    if stage == "local-signing":
+        # Always name the failing class here (fixed names only, else "unlisted"),
+        # plus one fixed reason code and which bundle was being handled.
+        local_class = next((type(e).__name__ for e in reversed(chain)
+                            if type(e).__name__ in LOCAL_CLASSES | SIGNING_CLASSES), "unlisted")
+        result += " local_class=" + local_class + " reason=" + signing_reason(chain)
+        bundle = next((vars(e).get("_mirsa_signing_bundle") for e in reversed(chain)
+                       if _valid_signing_bundle(vars(e).get("_mirsa_signing_bundle"))), None)
+        if bundle is not None:
+            result += " bundle=%d/%d role=%s" % bundle
+    elif substage:
         # Fixed built-in/library class names only, never exception messages or
         # arbitrary class/module names from upstream or response data.
         local_class = next((type(e).__name__ for e in reversed(chain)
-                            if type(e).__name__ in {"InvalidFileException", "ExpatError",
-                                "JSONDecodeError", "UnicodeDecodeError", "ValueError",
-                                "TypeError", "OverflowError", "UnsupportedAlgorithm",
-                                "RecursionError", "ModuleNotFoundError", "InvalidTag",
-                                "BoundaryError", "DeveloperError", "KeyError", "IndexError",
-                                "AttributeError", "FileNotFoundError", "PermissionError", "OSError",
-                                "HTTPError", "URLError", "TimeoutError", "ConnectionError",
-                                "ConnectionRefusedError", "ConnectionResetError", "SSLError",
-                                "SSLCertVerificationError", "gaierror", "Error"}), None)
+                            if type(e).__name__ in LOCAL_CLASSES), None)
         if local_class:
             result += " local_class=" + local_class
     if status is not None:

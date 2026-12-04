@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "vendor"))
-from mirsa_ashell.errors import BoundaryError, AppleStatusError
+from mirsa_ashell.errors import BoundaryError, AppleStatusError, signing_refusal
 from mirsa_ashell.install_diagnostics import InstallError, from_stderr
 from mirsa_ashell import provisioning as p, sign
 from mirsa_ashell.grandslam import AppleAccount, GrandSlam
@@ -223,6 +223,22 @@ def private_write(path, data):
         f.write(data)
         f.flush()
         os.fsync(f.fileno())
+
+SESSION_PREFLIGHT_NOTE = "Note: an earlier session handoff file exists; signing will stop at the end if it is not replaced."
+
+def session_handoff_preflight(session_file):
+    # Diagnostic only: report, never remove or fail. The refusal stays at the end.
+    with diagnostic_substage("signing-preflight"):
+        if os.path.lexists(str(session_file)):
+            progress(SESSION_PREFLIGHT_NOTE)
+            return True
+    return False
+
+def write_session_handoff(session_file, encode):
+    with diagnostic_substage("signing-session-write"):
+        if session_file.exists():
+            raise signing_refusal("Refuse replacing existing session", "session-exists")
+        private_write(session_file, encode())
 
 def verify_payload():
     import zipfile
@@ -471,29 +487,41 @@ def main():
                         from mirsa_ashell.provision_resume import profile_for
                         profiles={bundle:profile_for(private,session,team,app_ids[bundle],cert,udid,bundle)}
             with diagnostic_stage("local-signing"):
-                identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
+                # Diagnostics only: fixed step labels, elapsed-second progress and
+                # one preflight note. Signing and session refusal are unchanged.
+                steps = sign.SigningProgress(progress)
+                session_file = private / "session-for-mirsa.plist"
+                session_handoff_preflight(session_file)
+                steps.say("starting local signing (several minutes in iSH)")
+                with diagnostic_substage("signing-identity"):
+                    identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
                 if UPDATE_MODE:
-                    signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan)
+                    signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan,progress=steps)
                 else:
-                    signed, report = sign.sign_ipa(ROOT / "testapp-unsigned.ipa", identity, profiles, team.team_id, udid, tmp / "signed")
-                if report.get("bundle_id") != bundle:
-                    raise BoundaryError("Signed bundle mismatch")
-                sign.verify_signed_ipa(signed, bundle, identity, profiles, update_plan=update_plan)
+                    signed, report = sign.sign_ipa(ROOT / "testapp-unsigned.ipa", identity, profiles, team.team_id, udid, tmp / "signed", progress=steps)
+                with diagnostic_substage("signing-bundle-check"):
+                    if report.get("bundle_id") != bundle:
+                        raise signing_refusal("Signed bundle mismatch", "bundle-mismatch")
+                steps.say("verifying signed IPA again")
+                with diagnostic_substage("signing-verify-outer"):
+                    sign.verify_signed_ipa(signed, bundle, identity, profiles, update_plan=update_plan, progress=steps)
                 if UPDATE_MODE:
                     # Bind native upload to the verified artifact and selected target; installed metadata is advisory.
                     device['selected_team']=team.team_id
                     device['target_bundle']=bundle
-                    device['artifact_sha256']=hashlib.sha256(Path(signed).read_bytes()).hexdigest()
-                    device['certificate_der']=cert.cert_der
-                    verified_update=tmp/"verified-update.plist"
-                    private_write(verified_update,plistlib.dumps(device))
+                    steps.say("hashing signed IPA")
+                    with diagnostic_substage("signing-artifact-hash"):
+                        device['artifact_sha256']=hashlib.sha256(Path(signed).read_bytes()).hexdigest()
+                    with diagnostic_substage("signing-verified-write"):
+                        device['certificate_der']=cert.cert_der
+                        verified_update=tmp/"verified-update.plist"
+                        private_write(verified_update,plistlib.dumps(device))
                 # Private local session and key, never in the test app or uploaded.
                 # Future real Mirsa handoff uses the approved Setup schema.
-                session_file = private / "session-for-mirsa.plist"
-                if session_file.exists():
-                    raise BoundaryError("Refuse replacing existing session")
-                private_write(session_file, plistlib.dumps({"email": email, "spd": account.spd,
+                steps.say("saving private session handoff")
+                write_session_handoff(session_file, lambda: plistlib.dumps({"email": email, "spd": account.spd,
                     "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
+                steps.say("local signing finished")
             progress('Signature consistency verified. Checking that Mirsa can still be selected before upload. iOS decides update compatibility.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
             with diagnostic_stage("device-install"):
                 if UPDATE_MODE:

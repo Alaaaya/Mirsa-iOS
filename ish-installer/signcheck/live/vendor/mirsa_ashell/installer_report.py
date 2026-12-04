@@ -6,7 +6,8 @@ from urllib.request import Request, HTTPRedirectHandler, HTTPSHandler, ProxyHand
 import re
 import threading
 from . import install_diagnostics as native
-from .net import STAGES, SUBSTAGES
+from .net import STAGES, SUBSTAGES, LOCAL_CLASSES as _NET_CLASSES, SIGNING_CLASSES, SIGNING_ROLES
+from .errors import SIGNING_REASONS
 
 ENDPOINT = "https://stupendously-permissively-tender-binturong.kitten.space/public/installer-diagnostic"
 SUCCESS_MESSAGE = "تم إرسال الخطأ لكات"
@@ -18,7 +19,10 @@ LOCAL_CLASSES = native.CLASSES | frozenset((
     "DeveloperError", "KeyError", "IndexError", "AttributeError",
     "FileNotFoundError", "PermissionError", "OSError", "HTTPError", "URLError",
     "ConnectionRefusedError", "ConnectionResetError", "SSLError",
-    "SSLCertVerificationError", "gaierror", "Error"))
+    "SSLCertVerificationError", "gaierror", "Error")) | _NET_CLASSES | SIGNING_CLASSES
+# Local-signing diagnostics (fixed vocabulary). Set False if the intake rejects
+# unknown keys; stage/substage/local_class are still sent either way.
+FORWARD_SIGNING_FIELDS = True
 _LOCK = threading.Lock()
 _attempted = False
 
@@ -34,7 +38,8 @@ def build_payload(safe_summary, installer_commit=None):
     fields = {}
     keys = {"stage", "substage", "local_class", "protocol_error",
             "team_source", "team_entitlement", "team_metadata",
-            "preflight_reason", "preflight_component", "preflight_team"}
+            "preflight_reason", "preflight_component", "preflight_team",
+            "reason", "bundle", "role"}
     for token in safe_summary.split():
         key, sep, value = token.partition("=")
         if sep and key in keys:
@@ -64,6 +69,21 @@ def build_payload(safe_summary, installer_commit=None):
             return None
         if result.get("substage") != "install-preflight" or result.get("local_class") not in {"IsolationError", "UnsupportedAppIdentifierPrefix"}:
             return None
+    signing = {key: fields[key] for key in ("reason", "bundle", "role") if key in fields}
+    if signing:
+        if result["stage"] != "local-signing":
+            signing = {}
+        elif (signing.get("reason", "unexpected") not in SIGNING_REASONS
+              or signing.get("role", "main") not in SIGNING_ROLES
+              or ("bundle" in signing) != ("role" in signing)
+              or ("bundle" in signing and re.fullmatch(r"[1-9][0-9]{0,3}/[1-9][0-9]{0,3}", signing["bundle"]) is None)):
+            return None
+    if FORWARD_SIGNING_FIELDS:
+        if "reason" in signing:
+            result["signing_reason"] = signing["reason"]
+        if "bundle" in signing:
+            result["signing_bundle"] = signing["bundle"]
+            result["signing_role"] = signing["role"]
     protocol = result.get("protocol_error")
     if result.get("local_class") == "DeviceInstallError" and protocol in native.IOS_MESSAGES:
         result["ios_message"] = native.IOS_MESSAGES[protocol]

@@ -109,7 +109,7 @@
     {
       "path": "vendor/mirsa_ashell/archive.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "b6d56127751c33d4047a77b2524e864509ffc9a38560f579f0857ce33a992b0a"
+      "sha256": "9c7074ed29bd08a204635b2368b915b0fcdaa6cb7b92c5ec6663484442c6a850"
     },
     {
       "path": "vendor/mirsa_ashell/auth.py",
@@ -153,7 +153,7 @@
       "path": "vendor/mirsa_ashell/errors.py",
       "upstream": "ashell-installer/mirsa_ashell/errors.py",
       "commit": "8e2c7a5003d84a91ea1520e3278b88fa5803e510",
-      "sha256": "597df2a2afa0bde74dc207b784f16546cefadc28cf3a24f163ceb75f9a3d41d3",
+      "sha256": "9d436142058489511920eab1c3c4c2cd639f553b4b632f13620ced67a956b023",
       "same_snapshot": false,
       "local_patch": "offline-auth-diagnostics"
     },
@@ -173,12 +173,12 @@
     {
       "path": "vendor/mirsa_ashell/installer_report.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "9b2ac8d0e399b2d4c1252edc35ed29e9d92e4ccceed881a05bc1d5bd46ddd3c1"
+      "sha256": "c4df8a17e0f0a68ecb01bf18d9a94d4ee7f41ed45f050ff921ad9c083672268c"
     },
     {
       "path": "vendor/mirsa_ashell/integrity.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "16be29dca3aa9d45878202aaf7807f346cda692de73876eaf4beb5d93701a056"
+      "sha256": "bfc6d4f4beb93916eeb34b7ce3985440540b2ef501674df6c7199847ff217a12"
     },
     {
       "path": "vendor/mirsa_ashell/mobileprovision.py",
@@ -189,7 +189,7 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "ec2c9630133fcb334f0974005b25986c8714933788fb2135275cf0ab9f093bd3",
+      "sha256": "651304bfbe0c987e4751242024ea478ab111abfad2e89bca6b37c00c990c7d7a",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
@@ -211,7 +211,7 @@
     {
       "path": "vendor/mirsa_ashell/sign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "0baf519c073b972d9d335e78cd93dfd58bb47c7f8ecfbe87944f6c979a8c5029"
+      "sha256": "c93725828a478bf11739293d920d958f59c10761a69f929a8e79c3538288ad40"
     },
     {
       "path": "vendor/mirsa_ashell/update.py",

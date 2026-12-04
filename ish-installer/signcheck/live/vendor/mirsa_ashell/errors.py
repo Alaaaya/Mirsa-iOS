@@ -2,6 +2,41 @@ class BoundaryError(Exception):
     """Operation refused at a security or unimplemented capability boundary."""
 
 
+# Fixed local-signing reason codes. Never derived from exception text.
+SIGNING_REASONS = frozenset((
+    "session-exists", "memory", "key-cert-mismatch", "certificate-expired",
+    "profile-invalid", "profile-missing", "integrity", "zip", "encrypted-binary",
+    "disk-full", "bundle-mismatch", "verify-mismatch", "metadata", "refused",
+    "interrupted", "unexpected"))
+
+
+def signing_refusal(message, reason):
+    """BoundaryError carrying one fixed local-signing reason code."""
+    exc = BoundaryError(message)
+    exc.signing_reason = reason if reason in SIGNING_REASONS else "unexpected"
+    return exc
+
+
+class signing_reason_scope:
+    """Tag BoundaryErrors raised inside with a fixed reason unless already tagged.
+
+    Diagnostics only: never catches, converts or suppresses an exception.
+    """
+    def __init__(self, reason, also=()):
+        self.reason = reason if reason in SIGNING_REASONS else "unexpected"
+        self.also = tuple(also)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, exc, tb):
+        if (exc is not None and isinstance(exc, (BoundaryError,) + self.also)
+                and "signing_reason" not in vars(exc)
+                and "update_reason" not in vars(exc)):
+            exc.signing_reason = self.reason
+        return False
+
+
 class AppleStatusError(BoundaryError):
     """Only numeric Apple status and presence of em. Never retain upstream text."""
     def __init__(self, code, message_present=False):

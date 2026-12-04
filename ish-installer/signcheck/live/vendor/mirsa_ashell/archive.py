@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 from .errors import BoundaryError
 
 
-def extract_ipa(path, dest_dir, expected_bundle=None):
+def extract_ipa(path, dest_dir, expected_bundle=None, tick=None):
     """Extract an IPA to dest_dir, reusing inspect_ipa's validation.
 
     Restores Unix modes from external_attr>>16; the main executable must
@@ -19,7 +19,10 @@ def extract_ipa(path, dest_dir, expected_bundle=None):
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(path) as z:
-        for entry in z.infolist():
+        entries = z.infolist()
+        for number, entry in enumerate(entries, 1):
+            if tick is not None:
+                tick(number, len(entries))  # diagnostics only; caller throttles
             target = dest / entry.filename
             if entry.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -40,7 +43,7 @@ def extract_ipa(path, dest_dir, expected_bundle=None):
     return dest
 
 
-def repack_ipa(root_dir, output_path):
+def repack_ipa(root_dir, output_path, tick=None):
     """Re-pack an extracted tree as an IPA (mirrors ipa_editor.rs pack()).
 
     Sorted entries, ZIP_DEFLATED, directory entries with a trailing slash,
@@ -61,7 +64,9 @@ def repack_ipa(root_dir, output_path):
             files.append(Path(dirpath) / name)
     files.sort(key=lambda p: str(p.relative_to(root)).replace(os.sep, "/"))
     with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as z:
-        for path in files:
+        for number, path in enumerate(files, 1):
+            if tick is not None:
+                tick(number, len(files))  # diagnostics only; caller throttles
             rel = str(path.relative_to(root)).replace(os.sep, "/")
             mode = path.stat().st_mode & 0o777
             if path.is_dir():

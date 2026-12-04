@@ -13,6 +13,7 @@ import plistlib
 import shutil
 import struct
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -21,11 +22,57 @@ from cryptography.hazmat.primitives import serialization
 
 from . import archive, codesign, coderesources
 from .cms import build_apple_cms, build_cert_chain, bundled_apple_chain_candidates, verify_cms
-from .errors import BoundaryError
+from .errors import BoundaryError, signing_refusal, signing_reason_scope
+from .net import diagnostic_substage, signing_bundle
 from .mobileprovision import parse_mobileprovision, verify_mobileprovision
 
 APP_GROUPS = "com.apple.security.application-groups"
 ENTRY_LIMIT = 30000
+
+
+# ---------------------------------------------------------------------------
+# Signing progress (diagnostics only; no signals, timers or threads)
+# ---------------------------------------------------------------------------
+
+class SigningProgress:
+    """Fixed English progress lines with elapsed seconds since local signing began.
+
+    say() always prints; tick() prints at most once per THROTTLE seconds and is
+    meant for per-file loops. Only time.monotonic() is polled, inline.
+    """
+    THROTTLE = 5.0
+
+    def __init__(self, sink=None, clock=time.monotonic):
+        self.sink = sink
+        self.clock = clock
+        self.started = clock()
+        self.last = None
+
+    def elapsed(self):
+        return int(self.clock() - self.started)
+
+    def say(self, text):
+        self.last = self.clock()
+        if self.sink is not None:
+            self.sink("Signing: %s (%ds elapsed)." % (text, int(self.last - self.started)))
+
+    def tick(self, text):
+        now = self.clock()
+        if self.last is None or now - self.last >= self.THROTTLE:
+            self.say(text)
+
+
+def as_signing_progress(progress):
+    if isinstance(progress, SigningProgress):
+        return progress
+    return SigningProgress(progress if callable(progress) else None)
+
+
+def _bundle_role(path, is_root):
+    if is_root:
+        return "main"
+    suffix = Path(path).suffix
+    return {".appex": "extension", ".framework": "framework"}.get(suffix, "bundle")
 
 
 # ---------------------------------------------------------------------------
@@ -357,13 +404,14 @@ def validate_key_certificate(key_der, cert_der):
     public = cert.public_key()
     key_public = key.public_key()
     if public.public_numbers() != key_public.public_numbers():
-        raise BoundaryError("Private key does not match the certificate")
+        raise signing_refusal("Private key does not match the certificate", "key-cert-mismatch")
 
 
 def validate_profile(profile_bytes, cert_der, udid, team_id, bundle_id,
                      expected_groups=None):
     """Expiry, UDID, certificate-in-profile and team checks (Part 3 rules)."""
-    parsed = parse_mobileprovision(profile_bytes)
+    with signing_reason_scope("profile-invalid"):
+        parsed = parse_mobileprovision(profile_bytes)
     # A legacy AppIdentifierPrefix is not a TeamIdentifier mismatch.
     # Fail clearly rather than attempting an unproved data/keychain migration.
     appid=parsed.entitlements.get("application-identifier")
@@ -373,10 +421,11 @@ def validate_profile(profile_bytes, cert_der, udid, team_id, bundle_id,
         if prefix!=team_id and parsed.team_identifier==team_id and parsed.entitlements.get("com.apple.developer.team-identifier")==team_id:
             from . import update
             update.require(not update.valid_team(prefix),'unsupported-app-id-prefix')
-    verify_mobileprovision(parsed, team_id=team_id, udid=udid,
-                           bundle_id=bundle_id,
-                           expected_app_groups=expected_groups or (),
-                           our_cert_der=cert_der)
+    with signing_reason_scope("profile-invalid"):
+        verify_mobileprovision(parsed, team_id=team_id, udid=udid,
+                               bundle_id=bundle_id,
+                               expected_app_groups=expected_groups or (),
+                               our_cert_der=cert_der)
     return parsed
 
 
@@ -398,6 +447,9 @@ class BundleSigningSettings:
             embedded_mobileprovisions_by_bundle_id or {})
         self.omit_embedded_mobileprovision = omit_embedded_mobileprovision
         self.cms_blob_reservation = cms_blob_reservation
+        # Diagnostics only: progress lines and bundle position for error summaries.
+        self.progress = SigningProgress()
+        self.order = {}
 
 
 def _sub_bundles(bundle_path):
@@ -415,42 +467,55 @@ def _sub_bundles(bundle_path):
 def sign_bundle(bundle_path, settings, is_root=True):
     """Sign one bundle; returns its CodeResourcesMaps."""
     bundle_path = Path(bundle_path)
-    fairplay = bundle_path / coderesources.FAIRPLAY_DIR
-    if fairplay.exists():
-        shutil.rmtree(fairplay)
-    info = plistlib.loads((bundle_path / "Info.plist").read_bytes())
-    bundle_id = info.get("CFBundleIdentifier")
-    executable = info.get("CFBundleExecutable")
-    if not isinstance(bundle_id, str) or not isinstance(executable, str):
-        raise BoundaryError("Bundle is missing identifier or executable")
-    sub_bundles = _sub_bundles(bundle_path)
+    order = getattr(settings, "order", None) or {}
+    index, total = order.get(str(bundle_path), (None, len(order)))
+    role = _bundle_role(bundle_path, is_root)
+    if index is None:
+        return _sign_bundle(bundle_path, settings, is_root, None, role)
+    with signing_bundle(index, total, role):
+        return _sign_bundle(bundle_path, settings, is_root, (index, total), role)
 
-    sig_dir = bundle_path / coderesources.CODE_SIGNATURE_DIR
-    sig_dir.mkdir(parents=True, exist_ok=True)
-    code_resources_path = sig_dir / coderesources.CODE_RESOURCES_FILE
-    if code_resources_path.exists():
-        code_resources_path.unlink()
 
-    info_data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
-    (bundle_path / "Info.plist").write_bytes(info_data)
+def _sign_bundle(bundle_path, settings, is_root, position, role):
+    steps = getattr(settings, "progress", None) or SigningProgress()
+    with diagnostic_substage("signing-bundle"):
+        fairplay = bundle_path / coderesources.FAIRPLAY_DIR
+        if fairplay.exists():
+            shutil.rmtree(fairplay)
+        info = plistlib.loads((bundle_path / "Info.plist").read_bytes())
+        bundle_id = info.get("CFBundleIdentifier")
+        executable = info.get("CFBundleExecutable")
+        if not isinstance(bundle_id, str) or not isinstance(executable, str):
+            raise BoundaryError("Bundle is missing identifier or executable")
+        sub_bundles = _sub_bundles(bundle_path)
 
-    profile_path = bundle_path / "embedded.mobileprovision"
-    mobileprovision = settings.embedded_mobileprovisions_by_bundle_id.get(bundle_id)
-    if mobileprovision is None and is_root:
-        mobileprovision = settings.embedded_mobileprovisions_by_bundle_id.get(None)
-    if settings.omit_embedded_mobileprovision:
-        if profile_path.is_symlink() or profile_path.is_file():
-            profile_path.unlink()
-        elif profile_path.exists():
-            raise BoundaryError("embedded.mobileprovision is a directory")
-    elif mobileprovision is not None:
-        profile_path.write_bytes(mobileprovision)
+        sig_dir = bundle_path / coderesources.CODE_SIGNATURE_DIR
+        sig_dir.mkdir(parents=True, exist_ok=True)
+        code_resources_path = sig_dir / coderesources.CODE_RESOURCES_FILE
+        if code_resources_path.exists():
+            code_resources_path.unlink()
+
+        info_data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+        (bundle_path / "Info.plist").write_bytes(info_data)
+
+        profile_path = bundle_path / "embedded.mobileprovision"
+        mobileprovision = settings.embedded_mobileprovisions_by_bundle_id.get(bundle_id)
+        if mobileprovision is None and is_root:
+            mobileprovision = settings.embedded_mobileprovisions_by_bundle_id.get(None)
+        if settings.omit_embedded_mobileprovision:
+            if profile_path.is_symlink() or profile_path.is_file():
+                profile_path.unlink()
+            elif profile_path.exists():
+                raise BoundaryError("embedded.mobileprovision is a directory")
+        elif mobileprovision is not None:
+            profile_path.write_bytes(mobileprovision)
 
     # Sub-bundles first (deepest-first), then own files.
     sub_results = []
     for sub in sub_bundles:
         sub_maps = sign_bundle(sub, settings, is_root=False)
-        sub_info = plistlib.loads((sub / "Info.plist").read_bytes())
+        with diagnostic_substage("signing-bundle"):
+            sub_info = plistlib.loads((sub / "Info.plist").read_bytes())
         sub_results.append({
             "path": sub,
             "relative_root": os.path.relpath(sub, bundle_path).replace(os.sep, "/"),
@@ -458,39 +523,50 @@ def sign_bundle(bundle_path, settings, is_root=True):
             "resources": sub_maps,
         })
 
-    resource_files, libraries = coderesources.collect_bundle_files(
-        bundle_path, executable, sub_bundles)
-    for lib in libraries:
-        lib=Path(lib)
+    label = ("bundle %d/%d (%s)" % (position[0], position[1], role)) if position else "bundle (%s)" % role
+    steps.say("signing " + label)
+    with diagnostic_substage("signing-bundle"):
+        resource_files, libraries = coderesources.collect_bundle_files(
+            bundle_path, executable, sub_bundles)
+    with diagnostic_substage("signing-dylib"):
+        for number, lib in enumerate(libraries, 1):
+            steps.tick("%s, loose library %d/%d" % (label, number, len(libraries)))
+            lib=Path(lib)
+            config = codesign.MachOConfig(
+                lib.name, settings.team_id, {},
+                cms_signer=settings.cms_signer,
+                cms_blob_reservation=settings.cms_blob_reservation)
+            codesign.sign_macho_file(lib, config)
+
+    steps.say("CodeResources for " + label)
+    with diagnostic_substage("signing-coderesources"):
+        maps = coderesources.CodeResourcesMaps()
+        for sub in sub_results:
+            maps.merge_rerooted(sub["relative_root"], sub["resources"])
+            maps.insert_hash(coderesources.hash_bundle_file(
+                bundle_path, sub["path"] / sub["executable"]))
+            maps.insert_hash(coderesources.hash_bundle_file(
+                bundle_path, sub["path"] / coderesources.CODE_SIGNATURE_DIR
+                / coderesources.CODE_RESOURCES_FILE))
+        for number, path in enumerate(resource_files, 1):
+            steps.tick("CodeResources for %s, file %d/%d" % (label, number, len(resource_files)))
+            maps.insert_hash(coderesources.hash_bundle_file(bundle_path, path))
+
+        code_resources = coderesources.encode_code_resources(maps)
+        code_resources_path.write_bytes(code_resources)
+
+    steps.say("code signature for " + label)
+    with diagnostic_substage("signing-codedirectory"):
+        entitlements = settings.entitlements_by_bundle_id.get(bundle_id)
+        if entitlements is None:
+            entitlements = settings.main_entitlements if is_root else {}
         config = codesign.MachOConfig(
-            lib.name, settings.team_id, {},
+            bundle_id, settings.team_id, entitlements,
             cms_signer=settings.cms_signer,
+            info_plist=info_data, code_resources=code_resources,
             cms_blob_reservation=settings.cms_blob_reservation)
-        codesign.sign_macho_file(lib, config)
-
-    maps = coderesources.CodeResourcesMaps()
-    for sub in sub_results:
-        maps.merge_rerooted(sub["relative_root"], sub["resources"])
-        maps.insert_hash(coderesources.hash_bundle_file(
-            bundle_path, sub["path"] / sub["executable"]))
-        maps.insert_hash(coderesources.hash_bundle_file(
-            bundle_path, sub["path"] / coderesources.CODE_SIGNATURE_DIR
-            / coderesources.CODE_RESOURCES_FILE))
-    for path in resource_files:
-        maps.insert_hash(coderesources.hash_bundle_file(bundle_path, path))
-
-    code_resources = coderesources.encode_code_resources(maps)
-    code_resources_path.write_bytes(code_resources)
-
-    entitlements = settings.entitlements_by_bundle_id.get(bundle_id)
-    if entitlements is None:
-        entitlements = settings.main_entitlements if is_root else {}
-    config = codesign.MachOConfig(
-        bundle_id, settings.team_id, entitlements,
-        cms_signer=settings.cms_signer,
-        info_plist=info_data, code_resources=code_resources,
-        cms_blob_reservation=settings.cms_blob_reservation)
-    codesign.sign_macho_file(bundle_path / executable, config)
+        # CMS failures inside are labelled signing-cms by the signer wrapper.
+        codesign.sign_macho_file(bundle_path / executable, config)
     return maps
 
 
@@ -517,123 +593,140 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
     """
     ipa_path = Path(ipa_path)
     work_dir = Path(work_dir)
-    validate_key_certificate(identity.key_der, identity.cert_der)
-    cert = x509.load_der_x509_certificate(identity.cert_der)
-    now = datetime.now(timezone.utc)
-    # cryptography 3.4.8 (a-Shell) has no not_valid_after_utc (added in 42.0);
-    # not_valid_after is a naive UTC datetime there.
-    not_after = getattr(cert, "not_valid_after_utc", None)
-    if not_after is None:
-        not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
-    if not_after <= now:
-        raise BoundaryError("Signing certificate has expired")
+    steps = as_signing_progress(progress)
+    steps.say("checking signing key and certificate")
+    with diagnostic_substage("signing-validate-key"):
+        validate_key_certificate(identity.key_der, identity.cert_der)
+        cert = x509.load_der_x509_certificate(identity.cert_der)
+        now = datetime.now(timezone.utc)
+        # cryptography 3.4.8 (a-Shell) has no not_valid_after_utc (added in 42.0);
+        # not_valid_after is a naive UTC datetime there.
+        not_after = getattr(cert, "not_valid_after_utc", None)
+        if not_after is None:
+            not_after = cert.not_valid_after.replace(tzinfo=timezone.utc)
+        if not_after <= now:
+            raise signing_refusal("Signing certificate has expired", "certificate-expired")
 
-    extract_dir = work_dir / "extracted"
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    # The main bundle id comes from the IPA itself; source.download() has
-    # already verified it against the catalog via inspect_ipa().
-    import zipfile as _zipfile
-    with _zipfile.ZipFile(ipa_path) as z:
-        main_info_name = next(
-            n for n in z.namelist()
-            if len(n.split("/")) == 3 and n.startswith("Payload/")
-            and n.endswith(".app/Info.plist"))
-        main_info = plistlib.loads(z.read(main_info_name))
-    old_main_id = main_info.get("CFBundleIdentifier")
-    if not isinstance(old_main_id, str):
-        raise BoundaryError("Main app has no bundle identifier")
-    archive.extract_ipa(ipa_path, extract_dir, expected_bundle=old_main_id)
-    app_root = next(extract_dir.glob("Payload/*.app"))
-    info = plistlib.loads((app_root / "Info.plist").read_bytes())
-    if info.get("CFBundleIdentifier") != old_main_id:
-        raise BoundaryError("Extracted app identity differs from IPA")
-    if update_plan is not None:
-        from . import update
-        update.selected_team(update_plan,team_id)
-        update.require(old_main_id==update.SOURCE)
-        new_main_id=update_plan['bundle']
-    else:
-        new_main_id = "%s.%s" % (old_main_id, team_id)
+    steps.say("extracting IPA")
+    with diagnostic_substage("signing-extract"), signing_reason_scope("zip"):
+        extract_dir = work_dir / "extracted"
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        # The main bundle id comes from the IPA itself; source.download() has
+        # already verified it against the catalog via inspect_ipa().
+        import zipfile as _zipfile
+        with _zipfile.ZipFile(ipa_path) as z:
+            main_info_name = next(
+                n for n in z.namelist()
+                if len(n.split("/")) == 3 and n.startswith("Payload/")
+                and n.endswith(".app/Info.plist"))
+            main_info = plistlib.loads(z.read(main_info_name))
+        old_main_id = main_info.get("CFBundleIdentifier")
+        if not isinstance(old_main_id, str):
+            raise BoundaryError("Main app has no bundle identifier")
+        archive.extract_ipa(ipa_path, extract_dir, expected_bundle=old_main_id,
+                            tick=lambda i, n: steps.tick("extracting IPA, file %d/%d" % (i, n)))
+        app_root = next(extract_dir.glob("Payload/*.app"))
+        info = plistlib.loads((app_root / "Info.plist").read_bytes())
+        if info.get("CFBundleIdentifier") != old_main_id:
+            raise BoundaryError("Extracted app identity differs from IPA")
+    with diagnostic_substage("signing-inventory"):
+        if update_plan is not None:
+            from . import update
+            update.selected_team(update_plan,team_id)
+            update.require(old_main_id==update.SOURCE)
+            new_main_id=update_plan['bundle']
+        else:
+            new_main_id = "%s.%s" % (old_main_id, team_id)
 
-    nodes = inventory(app_root)
-    mapping = (update.mapping(update_plan, [n.id for n in nodes])
-               if update_plan is not None else id_map(nodes, old_main_id, new_main_id))
+        nodes = inventory(app_root)
+        mapping = (update.mapping(update_plan, [n.id for n in nodes])
+                   if update_plan is not None else id_map(nodes, old_main_id, new_main_id))
 
     # Refuse encrypted binaries before touching anything.
-    for node in nodes:
-        exe = node.executable()
-        if codesign.is_encrypted_macho(exe.read_bytes()):
-            raise BoundaryError(
-                "Encrypted binary %s cannot be signed; decrypt first" % exe.name)
+    steps.say("checking %d bundle executables" % len(nodes))
+    with diagnostic_substage("signing-encryption-check"):
+        for node in nodes:
+            exe = node.executable()
+            if codesign.is_encrypted_macho(exe.read_bytes()):
+                raise signing_refusal(
+                    "Encrypted binary %s cannot be signed; decrypt first" % exe.name,
+                    "encrypted-binary")
 
     # Rewrite bundle IDs.
-    for node in nodes:
-        rewrite_node(node, mapping)
+    with diagnostic_substage("signing-rewrite-ids"):
+        for node in nodes:
+            rewrite_node(node, mapping)
 
     # Profiles + entitlements per node.
+    steps.say("checking provisioning profiles")
     parsed_profiles = {}
     entitlements_by_bundle = {}
     pairs = []
-    for node in nodes:
-        mapped_id = mapping[node.id]
-        if node.framework:
-            continue
-        profile_bytes = profiles.get(mapped_id)
-        if profile_bytes is None:
-            raise BoundaryError(
-                "No profile for bundle %s; run Part 3 provisioning first" % mapped_id)
-        profile_id = mapped_id
-        if update_plan is not None:
-            profile_id = update.profile_bundle(update_plan, mapped_id)
-            if profile_id != mapped_id:
-                update.require(profile_bytes == profiles.get(profile_id))
-        parsed = validate_profile(profile_bytes, identity.cert_der, udid,
-                                  team_id, profile_id)
-        parsed_profiles[mapped_id] = parsed
-        requested = codesign.read_entitlements(node.executable().read_bytes())
-        allowed = parsed.plist.get("Entitlements", {})
-        if not isinstance(allowed, dict):
-            allowed = {}
-        if update_plan is not None:
-            requested=update.requested(update_plan,mapped_id,allowed)
-        if update_plan is None:
-            prepare_app_groups(requested, allowed)
-        pairs.append((requested, allowed))
-    groups_plan = app_group_plan(pairs)
+    with diagnostic_substage("signing-profiles"):
+        for node in nodes:
+            mapped_id = mapping[node.id]
+            if node.framework:
+                continue
+            profile_bytes = profiles.get(mapped_id)
+            if profile_bytes is None:
+                raise signing_refusal(
+                    "No profile for bundle %s; run Part 3 provisioning first" % mapped_id,
+                    "profile-missing")
+            profile_id = mapped_id
+            if update_plan is not None:
+                profile_id = update.profile_bundle(update_plan, mapped_id)
+                if profile_id != mapped_id:
+                    update.require(profile_bytes == profiles.get(profile_id))
+            parsed = validate_profile(profile_bytes, identity.cert_der, udid,
+                                      team_id, profile_id)
+            parsed_profiles[mapped_id] = parsed
+            requested = codesign.read_entitlements(node.executable().read_bytes())
+            allowed = parsed.plist.get("Entitlements", {})
+            if not isinstance(allowed, dict):
+                allowed = {}
+            if update_plan is not None:
+                requested=update.requested(update_plan,mapped_id,allowed)
+            if update_plan is None:
+                prepare_app_groups(requested, allowed)
+            pairs.append((requested, allowed))
     warnings = []
-    for node in nodes:
-        if node.framework:
-            continue
-        mapped_id = mapping[node.id]
-        parsed = parsed_profiles[mapped_id]
-        requested = codesign.read_entitlements(node.executable().read_bytes())
-        allowed = parsed.plist.get("Entitlements", {})
-        if update_plan is not None:
-            requested=update.requested(update_plan,mapped_id,allowed)
-        if update_plan is not None:
-            # requested() validates coherent selected-account entitlements against the
-            # selected profile. Setup ReuseMain deliberately retains the main
-            # application identifier and keychains on its extension.
-            entitlements, dropped = dict(requested), []
-        else:
-            prepare_app_groups(requested, allowed)
-            entitlements, dropped = constrain_with_groups(
-                requested, allowed, team_id, mapped_id, team_id, mapping,
-                groups_plan)
-        if dropped:
-            warnings.append({"bundle": mapped_id, "dropped_entitlements": dropped})
-        entitlements_by_bundle[mapped_id] = entitlements
+    with diagnostic_substage("signing-entitlements"):
+        groups_plan = app_group_plan(pairs)
+        for node in nodes:
+            if node.framework:
+                continue
+            mapped_id = mapping[node.id]
+            parsed = parsed_profiles[mapped_id]
+            requested = codesign.read_entitlements(node.executable().read_bytes())
+            allowed = parsed.plist.get("Entitlements", {})
+            if update_plan is not None:
+                requested=update.requested(update_plan,mapped_id,allowed)
+            if update_plan is not None:
+                # requested() validates coherent selected-account entitlements against the
+                # selected profile. Setup ReuseMain deliberately retains the main
+                # application identifier and keychains on its extension.
+                entitlements, dropped = dict(requested), []
+            else:
+                prepare_app_groups(requested, allowed)
+                entitlements, dropped = constrain_with_groups(
+                    requested, allowed, team_id, mapped_id, team_id, mapping,
+                    groups_plan)
+            if dropped:
+                warnings.append({"bundle": mapped_id, "dropped_entitlements": dropped})
+            entitlements_by_bundle[mapped_id] = entitlements
 
     # Certificate chain: profile certs + bundled Apple intermediates.
-    candidates = list(bundled_apple_chain_candidates())
-    for parsed in parsed_profiles.values():
-        candidates.extend(parsed.developer_certificates)
-    chain = build_cert_chain(identity.cert_der, candidates)
+    with diagnostic_substage("signing-chain"):
+        candidates = list(bundled_apple_chain_candidates())
+        for parsed in parsed_profiles.values():
+            candidates.extend(parsed.developer_certificates)
+        chain = build_cert_chain(identity.cert_der, candidates)
 
     def cms_signer(code_directories):
-        return build_apple_cms(code_directories, identity.key_der,
-                               identity.cert_der, chain,
-                               signing_time=datetime.now(timezone.utc))
+        with diagnostic_substage("signing-cms"):
+            return build_apple_cms(code_directories, identity.key_der,
+                                   identity.cert_der, chain,
+                                   signing_time=datetime.now(timezone.utc))
 
     settings = BundleSigningSettings(
         team_id, entitlements_by_bundle.get(new_main_id, {}), cms_signer,
@@ -642,11 +735,20 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             mapped_id: profiles[mapped_id]
             for mapped_id in parsed_profiles},
         cms_blob_reservation=codesign.DEFAULT_CMS_BLOB_RESERVATION)
+    settings.progress = steps
+    # Bundle numbers follow inventory order (main app is 1), same as verification.
+    settings.order = {str(node.path): (number, len(nodes)) for number, node in enumerate(nodes, 1)}
     sign_bundle(app_root, settings, is_root=True)
 
+    steps.say("writing signed IPA")
     signed_ipa = work_dir / "Mirsa-private.ipa"
-    archive.repack_ipa(extract_dir, signed_ipa)
-    report = verify_signed_ipa(signed_ipa, new_main_id, identity, profiles, update_plan=update_plan)
+    with diagnostic_substage("signing-zip"), signing_reason_scope("zip"):
+        archive.repack_ipa(extract_dir, signed_ipa,
+                           tick=lambda i, n: steps.tick("writing signed IPA, entry %d/%d" % (i, n)))
+    steps.say("verifying signed IPA")
+    with diagnostic_substage("signing-verify-inner"):
+        report = verify_signed_ipa(signed_ipa, new_main_id, identity, profiles,
+                                   update_plan=update_plan, progress=steps)
     report["warnings"] = warnings
     report["bundle_id"] = new_main_id
     return signed_ipa, report
@@ -814,14 +916,19 @@ def _verify_macho_signature(data, node, info_plist, code_resources, team_id):
     return signer_der
 
 
-def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan=None):
+def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan=None,
+                      progress=None):
     """Full self-verification of a signed IPA. Raises on any failure."""
     ipa_path = Path(ipa_path)
-    archive.inspect_ipa(ipa_path, expected_bundle, download_only=True)
+    steps = as_signing_progress(progress)
+    with signing_reason_scope("zip"):
+        archive.inspect_ipa(ipa_path, expected_bundle, download_only=True)
     with tempfile.TemporaryDirectory() as tmp:
         extract_dir = Path(tmp) / "extracted"
         extract_dir.mkdir()
-        archive.extract_ipa(ipa_path, extract_dir)
+        with signing_reason_scope("zip"):
+            archive.extract_ipa(ipa_path, extract_dir,
+                                tick=lambda i, n: steps.tick("verifying, extracting file %d/%d" % (i, n)))
         app_root = next(extract_dir.glob("Payload/*.app"))
         nodes = inventory(app_root)
         signer_ders = set()
@@ -829,89 +936,96 @@ def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan
         team_id = main_profile.team_identifier
         if not isinstance(team_id,str) or not team_id:
             raise BoundaryError("Missing profile team")
-        for node in nodes:
-            exe_path = node.executable()
-            data = exe_path.read_bytes()
-            info_plist = (node.path / "Info.plist").read_bytes()
-            if plistlib.loads(info_plist).get("CFBundleIdentifier") != node.id:
-                raise BoundaryError("Bundle Info.plist identity mismatch")
-            cr_path = (node.path / coderesources.CODE_SIGNATURE_DIR
-                       / coderesources.CODE_RESOURCES_FILE)
-            code_resources = cr_path.read_bytes() if cr_path.exists() else None
-            signer_der = _verify_macho_signature(
-                data, node, info_plist, code_resources, team_id)
-            if signer_der != identity.cert_der:
-                raise BoundaryError("Signer certificate does not match selected identity")
-            from .integrity import macho, resource_coverage
-            macho(data,node.id,team_id,info_plist,code_resources,identity.cert_der)
-            signer_ders.add(signer_der)
-            # CodeResources re-hash from disk.
-            if code_resources is not None:
-                resources = plistlib.loads(code_resources)
-                nested_executables = {os.path.relpath(n.executable(),node.path).replace(os.sep,"/")
-                                      for n in nodes if n.path != node.path and node.path in n.path.parents}
-                resource_coverage(node.path,plistlib.loads(info_plist)["CFBundleExecutable"],nested_executables,resources)
-                for section in ("files", "files2"):
-                    for rel, entry in resources.get(section, {}).items():
-                        target = node.path / rel
-                        if not target.exists():
-                            raise BoundaryError(
-                                "CodeResources lists missing file %s" % rel)
-                        h = coderesources.hash_bundle_file(node.path, target)
-                        if isinstance(entry, dict):
-                            if entry.get("hash") != h.sha1:
+        for number, node in enumerate(nodes, 1):
+            role = ("main" if node.path == app_root else
+                    "framework" if node.framework else _bundle_role(node.path, False))
+            steps.say("verifying bundle %d/%d (%s)" % (number, len(nodes), role))
+            with signing_bundle(number, len(nodes), role):
+                exe_path = node.executable()
+                data = exe_path.read_bytes()
+                info_plist = (node.path / "Info.plist").read_bytes()
+                if plistlib.loads(info_plist).get("CFBundleIdentifier") != node.id:
+                    raise BoundaryError("Bundle Info.plist identity mismatch")
+                cr_path = (node.path / coderesources.CODE_SIGNATURE_DIR
+                           / coderesources.CODE_RESOURCES_FILE)
+                code_resources = cr_path.read_bytes() if cr_path.exists() else None
+                signer_der = _verify_macho_signature(
+                    data, node, info_plist, code_resources, team_id)
+                if signer_der != identity.cert_der:
+                    raise BoundaryError("Signer certificate does not match selected identity")
+                from .integrity import macho, resource_coverage
+                macho(data,node.id,team_id,info_plist,code_resources,identity.cert_der)
+                signer_ders.add(signer_der)
+                # CodeResources re-hash from disk.
+                if code_resources is not None:
+                    resources = plistlib.loads(code_resources)
+                    nested_executables = {os.path.relpath(n.executable(),node.path).replace(os.sep,"/")
+                                          for n in nodes if n.path != node.path and node.path in n.path.parents}
+                    resource_coverage(node.path,plistlib.loads(info_plist)["CFBundleExecutable"],nested_executables,resources)
+                    for section in ("files", "files2"):
+                        for rel, entry in resources.get(section, {}).items():
+                            target = node.path / rel
+                            if not target.exists():
+                                raise BoundaryError(
+                                    "CodeResources lists missing file %s" % rel)
+                            steps.tick("verifying bundle %d/%d (%s) resources" % (number, len(nodes), role))
+                            h = coderesources.hash_bundle_file(node.path, target)
+                            if isinstance(entry, dict):
+                                if entry.get("hash") != h.sha1:
+                                    raise BoundaryError(
+                                        "CodeResources SHA-1 mismatch for %s" % rel)
+                                if section == "files2" and entry.get("hash2") != h.sha256:
+                                    raise BoundaryError(
+                                        "CodeResources SHA-256 mismatch for %s" % rel)
+                            elif entry != h.sha1:
                                 raise BoundaryError(
                                     "CodeResources SHA-1 mismatch for %s" % rel)
-                            if section == "files2" and entry.get("hash2") != h.sha256:
-                                raise BoundaryError(
-                                    "CodeResources SHA-256 mismatch for %s" % rel)
-                        elif entry != h.sha1:
-                            raise BoundaryError(
-                                "CodeResources SHA-1 mismatch for %s" % rel)
-            # Profile checks for non-framework nodes.
-            if not node.framework:
-                profile_bytes = profiles.get(node.id)
-                if profile_bytes is None:
-                    raise BoundaryError("No profile for %s at verify time" % node.id)
-                if (node.path / "embedded.mobileprovision").read_bytes() != profile_bytes:
-                    raise BoundaryError("Embedded provisioning profile does not match selected profile")
-                profile_id = node.id
-                if update_plan is not None:
-                    from . import update
-                    profile_id = update.profile_bundle(update_plan, node.id)
-                    if profile_id != node.id:
-                        update.require(profile_bytes == profiles.get(profile_id))
-                    parsed = validate_profile(
-                        profile_bytes, identity.cert_der, update_plan['udid'],
-                        team_id, profile_id)
-                else:
-                    parsed = parse_mobileprovision(profile_bytes)
-                if parsed.team_identifier != team_id:
-                    raise BoundaryError("Profile team mismatch")
-                source_ent = parsed.entitlements
-                actual_ent = codesign.read_entitlements(data)
-                if update_plan is not None:
-                    expected_component=update_plan['components'].get(node.id)
-                    if expected_component is None or actual_ent != expected_component['entitlements']:
-                        raise BoundaryError("Final update entitlements differ from selected signing identity")
-                    from .update import requested
-                    requested(update_plan,node.id,parsed.entitlements)
-                expected_appid = team_id+"."+node.id
-                if update_plan is not None:
-                    expected_appid = expected_component['entitlements'].get("application-identifier")
-                    update.require(expected_appid == team_id+"."+profile_id)
-                if actual_ent.get("application-identifier") != expected_appid or source_ent.get("application-identifier") != expected_appid:
-                    raise BoundaryError("Entitlement application identifier mismatch")
-                if source_ent.get("com.apple.developer.team-identifier") != team_id or actual_ent.get("com.apple.developer.team-identifier") != team_id:
-                    raise BoundaryError("Entitlement team mismatch")
-                if type(source_ent.get("get-task-allow")) is not bool or actual_ent.get("get-task-allow") is not source_ent.get("get-task-allow"):
-                    raise BoundaryError("Entitlement debugging permission mismatch")
-                if signer_der not in parsed.developer_certificates:
-                    raise BoundaryError(
-                        "Signer certificate is not in %s profile" % node.id)
+                # Profile checks for non-framework nodes.
+                if not node.framework:
+                    profile_bytes = profiles.get(node.id)
+                    if profile_bytes is None:
+                        raise BoundaryError("No profile for %s at verify time" % node.id)
+                    if (node.path / "embedded.mobileprovision").read_bytes() != profile_bytes:
+                        raise BoundaryError("Embedded provisioning profile does not match selected profile")
+                    profile_id = node.id
+                    if update_plan is not None:
+                        from . import update
+                        profile_id = update.profile_bundle(update_plan, node.id)
+                        if profile_id != node.id:
+                            update.require(profile_bytes == profiles.get(profile_id))
+                        parsed = validate_profile(
+                            profile_bytes, identity.cert_der, update_plan['udid'],
+                            team_id, profile_id)
+                    else:
+                        parsed = parse_mobileprovision(profile_bytes)
+                    if parsed.team_identifier != team_id:
+                        raise BoundaryError("Profile team mismatch")
+                    source_ent = parsed.entitlements
+                    actual_ent = codesign.read_entitlements(data)
+                    if update_plan is not None:
+                        expected_component=update_plan['components'].get(node.id)
+                        if expected_component is None or actual_ent != expected_component['entitlements']:
+                            raise BoundaryError("Final update entitlements differ from selected signing identity")
+                        from .update import requested
+                        requested(update_plan,node.id,parsed.entitlements)
+                    expected_appid = team_id+"."+node.id
+                    if update_plan is not None:
+                        expected_appid = expected_component['entitlements'].get("application-identifier")
+                        update.require(expected_appid == team_id+"."+profile_id)
+                    if actual_ent.get("application-identifier") != expected_appid or source_ent.get("application-identifier") != expected_appid:
+                        raise BoundaryError("Entitlement application identifier mismatch")
+                    if source_ent.get("com.apple.developer.team-identifier") != team_id or actual_ent.get("com.apple.developer.team-identifier") != team_id:
+                        raise BoundaryError("Entitlement team mismatch")
+                    if type(source_ent.get("get-task-allow")) is not bool or actual_ent.get("get-task-allow") is not source_ent.get("get-task-allow"):
+                        raise BoundaryError("Entitlement debugging permission mismatch")
+                    if signer_der not in parsed.developer_certificates:
+                        raise BoundaryError(
+                            "Signer certificate is not in %s profile" % node.id)
         # Loose Swift/runtime dylibs are signed code too, not just sealed resources.
         from types import SimpleNamespace
-        for library in sorted(app_root.rglob('*.dylib')):
+        libraries = sorted(app_root.rglob('*.dylib'))
+        for number, library in enumerate(libraries, 1):
+            steps.tick("verifying loose library %d/%d" % (number, len(libraries)))
             raw=library.read_bytes()
             actual=_verify_macho_signature(raw,SimpleNamespace(id=library.name),None,None,team_id)
             if actual!=identity.cert_der:raise BoundaryError("Loose library signer mismatch")

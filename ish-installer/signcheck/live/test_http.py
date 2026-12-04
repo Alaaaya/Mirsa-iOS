@@ -37,7 +37,9 @@ class Tests(unittest.TestCase):
                             net.request('https://gsa.apple.com/auth?secret='+SECRET,hosts={'gsa.apple.com'},data=SECRET.encode(),headers={'Authorization':SECRET})
                     except HTTPError as exc:
                         summary=net.error_summary(exc)
-                self.assertEqual(summary,'stage='+stage+' HTTP=403 endpoint=gsa.apple.com/auth')
+                # local-signing always names a fixed class and reason code.
+                extra=' local_class=HTTPError reason=unexpected' if stage=='local-signing' else ''
+                self.assertEqual(summary,'stage='+stage+extra+' HTTP=403 endpoint=gsa.apple.com/auth')
                 self.assertNotIn(SECRET,summary)
                 self.assertEqual(op.open.call_count,1)
 

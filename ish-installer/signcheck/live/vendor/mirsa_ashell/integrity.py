@@ -13,7 +13,10 @@ from cryptography.hazmat.primitives.serialization import pkcs7
 from .errors import BoundaryError
 
 def require(ok):
-    if not ok:raise BoundaryError('Independent signature integrity check failed')
+    if not ok:
+        exc=BoundaryError('Independent signature integrity check failed')
+        exc.signing_reason='integrity'  # fixed diagnostic code only
+        raise exc
 
 def items(data):
     """Minimal definite-length DER reader, bounded by its parent's actual bytes."""
