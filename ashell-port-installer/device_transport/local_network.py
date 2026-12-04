@@ -45,7 +45,7 @@ def prepare_local_network(on_line=print, *, info=None, socket_factory=None):
         address = ipaddress.IPv4Address(wifi["addr"])
         if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_link_local:
             raise ValueError("not Wi-Fi")
-        if str(wifi.get("iface", "")).startswith(("utun", "ipsec", "pdp_ip", "lo")):
+        if wifi.get("iface") != "en0":
             raise ValueError("not Wi-Fi")
     except (KeyError, TypeError, ValueError, ipaddress.AddressValueError):
         raise LocalNetworkError("اتصل بشبكة Wi-Fi، بيانات الهاتف لحالها ما بتكفي للاقتران.") from None

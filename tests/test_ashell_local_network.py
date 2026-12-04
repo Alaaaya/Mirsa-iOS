@@ -44,7 +44,8 @@ class PermissionTests(unittest.TestCase):
     def test_no_wifi_or_wrong_interface_no_socket(self):
         for wifi in (None, {}, {"addr":"127.0.0.1"}, {"addr":"0.0.0.0"},
                      {"addr":"224.0.0.251"}, {"addr":"169.254.1.1"},
-                     {"addr":"10.7.1.1","iface":"utun3"}, {"addr":"not an ip"}):
+                     {"addr":"10.7.1.1","iface":"utun3"}, {"addr":"192.168.1.1","iface":"?"},
+                     {"addr":"192.168.1.1","iface":"en1"}, {"addr":"not an ip"}):
             with self.assertRaises(LocalNetworkError):
                 self.run_probe(info={"wifi":wifi})
         self.factory.assert_not_called()
