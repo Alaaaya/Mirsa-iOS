@@ -331,7 +331,7 @@ class BootstrapTests(unittest.TestCase):
         result, pair, _, _ = self.pair_flow("test-install-cancel", install=True,
                                           pair_error=KeyboardInterrupt())
         self.assertEqual(result, 130)
-        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "finish", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
 
     def test_browser_launcher_only_used_for_pair(self):
         self.pair_flow("test-launch-pair")
