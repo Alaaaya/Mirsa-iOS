@@ -21,10 +21,7 @@ enum SessionStore {
     static var prefix: String? { (profileEntitlements?["ApplicationIdentifierPrefix"] as? [String])?.first }
     static var group: String? { prefix.map { $0 + ".com.alaa.mirsa.shared" } }
 
-    /// Shared group is optional: used only when the signing profile actually grants it.
-    /// Old Setup sessions live in the app's default group (no explicit access group); those stay readable.
-    static let sharedUsable: Bool = {
-        guard let g = group else { return false }
+    private static func probeGroup(_ g: String) -> Bool {
         let probe: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecAttrAccount as String: "kv.setup.probe", kSecAttrAccessGroup as String: g,
@@ -34,12 +31,34 @@ enum SessionStore {
         let st = SecItemAdd(probe as CFDictionary, nil)
         SecItemDelete(probe as CFDictionary)
         return st == errSecSuccess
+    }
+
+    /// Shared group is optional: used only when the signing profile actually grants it.
+    static let sharedUsable: Bool = group.map(probeGroup) ?? false
+
+    /// The group iOS assigns to an add with no explicit group (the original default group).
+    /// Discovered with a unique non-secret probe item, then removed by its explicit returned group and
+    /// unique account. Cached. nil means no default group: never inferred, never wildcard.
+    static let defaultGroup: String? = {
+        let acct = "kv.setup.defaultprobe." + UUID().uuidString
+        let add: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                  kSecAttrAccount as String: acct, kSecValueData as String: Data("1".utf8),
+                                  kSecReturnAttributes as String: true]
+        var out: AnyObject?
+        guard SecItemAdd(add as CFDictionary, &out) == errSecSuccess,
+              let g = (out as? [String: Any])?[kSecAttrAccessGroup as String] as? String, !g.isEmpty else { return nil }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                       kSecAttrAccount as String: acct, kSecAttrAccessGroup as String: g] as CFDictionary)
+        return g
     }()
 
+    /// Every query names ONE explicit access group, so nothing ever touches another group.
     private static func query(_ key: String, shared: Bool) -> [String: Any]? {
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
-        if shared { guard sharedUsable, let g = group else { return nil }; q[kSecAttrAccessGroup as String] = g }
-        return q
+        let g: String?
+        if shared { g = sharedUsable ? group : nil } else { g = defaultGroup }
+        guard let g else { return nil }
+        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                kSecAttrAccount as String: key, kSecAttrAccessGroup as String: g]
     }
 
     private static func read(_ key: String, shared: Bool) -> String? {
@@ -50,28 +69,44 @@ enum SessionStore {
         return String(data: d, encoding: .utf8)
     }
 
+    private static let writeLock = NSRecursiveLock()
+
+    /// Serialized update-then-add. A failed write leaves the previous value untouched.
     private static func write(_ key: String, _ value: String?, shared: Bool) -> Bool {
+        writeLock.lock(); defer { writeLock.unlock() }
         guard let base = query(key, shared: shared) else { return false }
-        SecItemDelete(base as CFDictionary)
-        guard let v = value, !v.isEmpty else { return true }
+        guard let v = value, !v.isEmpty else {
+            let st = SecItemDelete(base as CFDictionary)
+            return st == errSecSuccess || st == errSecItemNotFound
+        }
+        let data = Data(v.utf8)
+        let st = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if st == errSecSuccess { return true }
+        guard st == errSecItemNotFound else { return false }
         var add = base
-        add[kSecValueData as String] = Data(v.utf8)
+        add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        let a = SecItemAdd(add as CFDictionary, nil)
+        if a == errSecDuplicateItem { // lost a race with another writer: update instead
+            return SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess
+        }
+        return a == errSecSuccess
     }
 
     /// Shared first, then the old default group. A value found only in the old group is copied
-    /// into the shared one (old copy is kept, so nothing is lost if the copy fails).
+    /// into the shared one (old copy is kept).
     static func get(_ key: String) -> String? {
+        writeLock.lock(); defer { writeLock.unlock() }
         if let v = read(key, shared: true) { return v }
         guard let old = read(key, shared: false) else { return nil }
         if sharedUsable { _ = write(key, old, shared: true) }
         return old
     }
 
-    /// Writes to the shared group when available (and mirrors to the default group so old reads keep working); else default only.
+    /// Writes shared when usable and mirrors to the default group so old reads keep working.
     @discardableResult
     static func set(_ key: String, _ value: String?) -> Bool {
+        writeLock.lock(); defer { writeLock.unlock() }
         let d = write(key, value, shared: false)
         if sharedUsable { return write(key, value, shared: true) || d }
         return d

@@ -32,6 +32,8 @@ enum ReleaseDownloader {
 
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("Mirsa-\(UUID().uuidString).ipa")
         FileManager.default.createFile(atPath: dest.path, contents: nil)
+        var verified = false
+        defer { if !verified { try? FileManager.default.removeItem(at: dest) } }
         let fh = try FileHandle(forWritingTo: dest)
         defer { try? fh.close() }
         var r = URLRequest(url: url); r.timeoutInterval = 60
@@ -57,6 +59,7 @@ enum ReleaseDownloader {
             let hex = hasher.finalize().map { String(format: "%02x", $0) }.joined()
             guard hex == digest else { throw SetupError.msg("بصمة الملف غير مطابقة") }
         } catch { try? FileManager.default.removeItem(at: dest); throw error }
+        verified = true
         progress(1, "تم التنزيل")
         return dest.path
     }

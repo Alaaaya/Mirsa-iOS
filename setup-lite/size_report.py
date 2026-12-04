@@ -57,6 +57,10 @@ def analyze(ipa, load_commands=None):
             "meets_2mb_target": len(data) <= 2_000_000,
             "meets_5mb_target": len(data) <= 5_000_000,
             "signing": "Ad hoc test package, not provisioned for a device",
+            "not_implemented": [
+                "Secure iSH certificate/private-key/provisioning-profile transfer and import",
+                "Session reader in the downloaded full Mirsa release",
+            ],
             "untested": [
                 "Physical iPhone pairing and LocalDevVPN connectivity",
                 "Apple sign-in, 2FA, certificate/provisioning requests",

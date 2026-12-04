@@ -103,37 +103,61 @@ final class SetupModel: ObservableObject {
         installTask?.cancel()
     }
 
+    /// One-shot reply channel for a single 2FA prompt.
+    final class PromptChannel: @unchecked Sendable {
+        private let cond = NSCondition()
+        private var reply: String?
+        private var done = false
+        func send(_ r: String?) { cond.lock(); if !done { reply = r; done = true; cond.broadcast() }; cond.unlock() }
+        func wait() -> String? { cond.lock(); while !done { cond.wait() }; let r = reply; cond.unlock(); return r }
+    }
+    private var activeAttempt: UUID?
+    private var channel: PromptChannel?
+
     func login(email: String, password: String) {
-        guard !email.isEmpty, !password.isEmpty else { return }
-        busy = true; error = nil
+        guard !email.isEmpty, !password.isEmpty, activeAttempt == nil else { return }
+        let attempt = UUID()
+        activeAttempt = attempt; busy = true; error = nil
         let box = self
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 _ = try SideloadLite.login(email: email, password: password) { json in
-                let kind = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])?["kind"] as? String
-                guard kind == nil || kind == "2fa" || kind == "two_factor" || kind == "twoFactor" else { return nil } // e.g. max_certs: never answered, login fails safely
-                    DispatchQueue.main.async { box.phase = .twoFactor; box.busy = false; box.detail = "أدخل الرمز اللي وصلك" }
-                    return box.waitTwoFactor()
+                    let kind = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])?["kind"] as? String
+                    guard kind == nil || kind == "two_factor" else { return nil } // max_certs etc: never answered
+                    let ch = PromptChannel()
+                    var accepted = false
+                    // Reply state is installed on the main actor BEFORE the 2FA UI is exposed.
+                    DispatchQueue.main.sync {
+                        MainActor.assumeIsolated {
+                            guard box.activeAttempt == attempt else { return }
+                            box.channel = ch; box.phase = .twoFactor; box.busy = false; box.detail = "أدخل الرمز اللي وصلك"
+                            accepted = true
+                        }
+                    }
+                    guard accepted else { return nil }
+                    return ch.wait()
                 }
-                DispatchQueue.main.async { box.advance() }
-            } catch { DispatchQueue.main.async { box.fail(error) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { box.finishLogin(attempt, nil) } }
+            } catch { DispatchQueue.main.async { MainActor.assumeIsolated { box.finishLogin(attempt, error) } } }
         }
     }
 
-    private let sema = DispatchSemaphore(value: 0)
-    private var answer: String?
-    nonisolated private func waitTwoFactor() -> String? {
-        DispatchQueue.main.sync { self.answer = nil }
-        sema.wait()
-        return DispatchQueue.main.sync { self.answer }
+    private func finishLogin(_ attempt: UUID, _ e: Error?) {
+        guard activeAttempt == attempt else { return } // stale completion
+        activeAttempt = nil; channel = nil
+        if let e { fail(e) } else { advance() }
     }
+
+    /// Sends nil to the waiting worker; busy stays true until that worker exits.
     func cancelTwoFactor() {
-        guard phase == .twoFactor else { return }
-        answer = nil; busy = false; phase = .login; error = "تم إلغاء التحقق"; sema.signal()
+        guard phase == .twoFactor, let ch = channel else { return }
+        channel = nil; busy = true; phase = .login; error = "تم إلغاء التحقق"
+        ch.send(nil)
     }
     func answerTwoFactor(_ c: String) {
-        guard !c.isEmpty else { return }
-        answer = "code:" + c; busy = true; phase = .login; sema.signal()
+        guard !c.isEmpty, phase == .twoFactor, let ch = channel else { return }
+        channel = nil; busy = true; phase = .login
+        ch.send("code:" + c)
     }
 
     private func install() {
