@@ -249,3 +249,33 @@ fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_k
     assert!(ownership::SharedOwner::open_existing(&path,meta.dev(),meta.ino()).is_err());
     drop(file);drop(owner);drop(owner2);fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test] fn cleanup_rejects_conflicting_established_authority_without_rolling_back_new(){
+    for mutation in 0..4 {
+        let (mut s,mut f,k,mut m)=fixture();
+        match mutation {
+            0=>f.established_generation=1,
+            1=>f.established_commit=[0;32],
+            2=>f.established_anchor=[0;32],
+            _=>{
+                let prior_commit=hash(&s.commits[&1].0.canonical());
+                let prior_anchor=hash(&s.anchors[&1].0.canonical());
+                let c=&mut s.commits.get_mut(&3).unwrap().0;
+                c.prior=1;c.predecessor=prior_commit;
+                let (c,p)=s.commits.get_mut(&3).unwrap();*p=sign(&k,c.canonical());
+                f.commit=hash(&c.canonical());
+                m.data.insert("commit.3".into(),stored_signed(&c.canonical(),p));
+                let (a,p)=s.anchors.get_mut(&3).unwrap();
+                a.predecessor_generation=1;a.predecessor_commit=hash(&s.commits[&1].0.canonical());
+                a.predecessor_anchor=prior_anchor;a.commit=f.commit;
+                *p=sign(&k,a.canonical());f.anchor=hash(&a.canonical());
+                m.data.insert("anchor.3".into(),stored_signed(&a.canonical(),p));
+            }
+        }
+        f.signed=sign(&k,f.canonical().unwrap());
+        assert_eq!(authorize(&s,&f,&k.verifying_key(),7).unwrap().generation,3);
+        let before=m.data.clone();let mut src=source(f,&k);
+        assert!(tx(&mut m,&mut src).cleanup(&s).is_err());
+        assert!(m.deletes.is_empty());assert_eq!(m.data,before);
+    }
+}

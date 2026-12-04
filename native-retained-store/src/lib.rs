@@ -147,6 +147,13 @@ fn cleanup_authorized(s:&Snapshot,f:&Fence,root:&VerifyingKey,a:&Authorized)->Re
     if hash(&anchor.canonical())!=f.anchor || anchor.context!=f.context || anchor.generation!=a.generation
        || anchor.predecessor_generation!=a.old || anchor.commit!=f.commit || anchor.session!=c.session
        || anchor.predecessor_commit!=c.predecessor {return Err(Error::Invalid);}
+    // Retention authority must agree before any delete. This restriction is
+    // deliberately cleanup-only: valid committed NEW selection is independent.
+    if a.old!=f.established_generation {return Err(Error::Conflict);}
+    if a.old>0 && (c.predecessor!=f.established_commit
+        || anchor.predecessor_commit!=f.established_commit
+        || anchor.predecessor_anchor!=f.established_anchor) {return Err(Error::Conflict);}
+    if a.old==0 && (f.established_commit!=[0;32] || f.established_anchor!=[0;32]) {return Err(Error::Conflict);}
     if a.old>0 {
         let (old,oldproof)=s.commits.get(&a.old).ok_or(Error::Invalid)?;
         let (previous,previousproof)=s.anchors.get(&a.old).ok_or(Error::Invalid)?;
