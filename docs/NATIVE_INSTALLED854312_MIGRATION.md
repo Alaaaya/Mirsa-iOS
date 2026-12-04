@@ -66,3 +66,39 @@ No signing/profile checks changed and no fake iOS rejection callback.
 12 Python source invariants pass. These are source comparisons only, NOT
 Swift compilation, UI execution, runtime security or device clearance.
 All changed Swift remains SWIFT UNCOMPILED until parent macOS CI.
+
+Final offline evidence
+
+Entire installed-lineage Rust library suite:280 passed,0 failed.
+Scoped personal_sign suite:98 passed,0 failed,182 filtered.
+Boundary28 are INCLUDED in98, and98 INCLUDED in280. Do not sum.
+Full-library log, web-build:/tmp/native-installed854312-full-lib.log,
+SHA256e56d6791decd8a3443115dd2eab517d9f76e74b0f214ac7ad5e2f6a1d15744c1.
+Locked scoped log, web-build:/tmp/native-installed854312-locked.log,
+SHA256094bcedbbeed2edb3a099aaaf540f248334379b28e47ae577ebdd13a0d105f6b.
+
+All467 rust-core/vendor source entries match the tested build copy.
+Manifest /tmp/native-installed854312-source-manifest.sha256 on WEB/web-build,
+SHA25643e432a8cc424c645a4f8dc03f51b36769c2d42043e9fecf371ee3469dfac584.
+Three pinned_record/pinned_connection/verified_peer source files compare
+byte-for-byte to626d9da2. Dependency-unit tests were not rerun by the
+root-library suite; this is source-preservation evidence, not new trust.
+
+Source checks:12 installed-lineage invariants plus4 updated disabled-route
+guards passed. Historical duplicate-intent scaffold assertions were replaced
+with existing-intent/shared-coordinator invariants, not silently kept stale.
+Cargo.lock churn74insertions/52deletions includes dependency/resolver changes.
+No Rust source was changed after the successful locked library tests.
+
+Parent-only compile dispatch ported from reviewed f321f3c8:default false,
+only the same TWO unrelated store-test steps omitted when explicitly true.
+All original build-step command payloads remain unchanged;16 source checks
+added. No CI dispatched by this worker. Typed Swift crypto fixtures are
+preserved but NOT executed by this installed-lineage compile workflow, and
+have NO successful cross-language equality result yet. Old695c8c05 run was
+cancelled while queued as obsolete lineage, NOT a fixture or build result.
+
+Remaining security capabilities are NOT_CONFIGURED, including real channel,
+installed signed identity/certificate authority, durable Keychain import,
+cancellation handling and process restart invalidation. No runtime enablement
+or device-test authorization is implied by any successful offline test.
