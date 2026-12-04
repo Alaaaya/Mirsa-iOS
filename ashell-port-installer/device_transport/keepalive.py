@@ -101,9 +101,9 @@ small{display:block;margin-top:16px;color:#8e84b3}
 var AUTH="__AUTH__",TAP="__TAP__",D={pin:"",status:"",progress:-1,state:"waiting",msg:""};
 var cv=document.getElementById("cv"),c=cv.getContext("2d"),vid=document.getElementById("vid");
 var m=document.getElementById("m"),tx=document.getElementById("tx"),go=document.getElementById("go");
-var wanted=false,err="",lost=0,dead=false,timers=[];
+var wanted=false,err="",lost=0,dead=false,timers=[],seq=0,busy=false,queued=false,pipShown=false;
 vid.srcObject=cv.captureStream(8);
-function inPip(){return vid.webkitPresentationMode==="picture-in-picture"||document.pictureInPictureElement===vid}
+function inPip(){return pipShown||vid.webkitPresentationMode==="picture-in-picture"||document.pictureInPictureElement===vid}
 function say(t,cls){tx.textContent=t;m.className=cls||""}
 function draw(){
  var W=cv.width,H=cv.height;
@@ -112,14 +112,14 @@ function draw(){
  c.fillStyle="#a78bfa";c.font="700 28px -apple-system,system-ui,sans-serif";c.fillText("Mirsa",W/2,48);
  c.fillStyle="#fff";
  if(D.pin){c.font="800 120px ui-monospace,Menlo,monospace";c.fillText(D.pin,W/2,190)}
- else{c.font="700 48px -apple-system,system-ui,sans-serif";c.fillText(D.state==="failed"?"Stopped":"Running",W/2,180)}
+ else{c.font="700 48px -apple-system,system-ui,sans-serif";c.fillText(D.state==="failed"?"Stopped":D.state==="armed"&&inPip()&&!queued?"Running":"Waiting",W/2,180)}
  c.font="600 26px -apple-system,system-ui,sans-serif";c.fillStyle=D.state==="failed"?"#ff9a8f":"#e5dcff";
  c.fillText((D.status||"").slice(0,48),W/2,250);
  if(D.progress>=0){c.fillStyle="rgba(255,255,255,.15)";c.fillRect(60,290,W-120,12);
   c.fillStyle="#7ce3a1";c.fillRect(60,290,(W-120)*Math.min(1,D.progress),12)}
 }
 function cleanup(){
- if(dead)return;dead=true;wanted=false;D={pin:"",status:"",progress:-1,state:"finished",msg:""};
+ if(dead)return;dead=true;wanted=false;pipShown=false;D={pin:"",status:"",progress:-1,state:"finished",msg:""};
  timers.forEach(clearInterval);
  try{vid.pause()}catch(e){}
  try{if(vid.webkitPresentationMode==="picture-in-picture")vid.webkitSetPresentationMode("inline");else if(document.pictureInPictureElement)document.exitPictureInPicture().catch(function(){})}catch(e){}
@@ -128,20 +128,24 @@ function cleanup(){
 }
 function beat(){
  if(dead)return;
- var x=new XMLHttpRequest();x.open("POST","/beat");
+ if(busy){queued=true;return}busy=true;
+ var sent=++seq,x=new XMLHttpRequest();x.open("POST","/beat");
  x.setRequestHeader("X-Auth",AUTH);x.setRequestHeader("Content-Type","application/json");
  x.timeout=4000;
- function failed(){if(++lost>=2)cleanup()}
+ function done(){busy=false;if(queued&&!dead){queued=false;beat()}}
+ function failed(){if(++lost>=2)cleanup();done()}
  x.onerror=x.ontimeout=failed;
  x.onload=function(){if(x.status!==200){failed();return}
   var next;try{next=JSON.parse(x.responseText)}catch(e){failed();return}
   if(!next||typeof next!=="object"||Array.isArray(next)||typeof next.state!=="string"||typeof next.pin!=="string"){failed();return}
+  if(next.seq!==sent){failed();return}
   D=next;lost=0;
   if(D.state==="finished"){cleanup();return}
   if(D.state==="failed"){say(D.msg,"err")}
-  else if(inPip()){say("صورة داخل صورة شغالة. خلي النافذة العائمة مفتوحة، وافتح الإعدادات.","on")}
-  else if(!wanted){say(D.msg||"")}};
- x.send(JSON.stringify({pip:inPip(),err:err}));
+  else if(D.state==="armed"&&inPip()&&!queued){say("صورة داخل صورة شغالة. خلي النافذة العائمة مفتوحة، وافتح الإعدادات.","on")}
+  else{say(D.msg||"عم ننتظر تأكيد الاتصال بالجلسة.","")}
+  done()};
+ x.send(JSON.stringify({seq:sent,pip:inPip(),err:err}));
 }
 function enter(){
  err="";wanted=true;
@@ -159,9 +163,9 @@ go.addEventListener("click",enter);
 function keepPlaying(){if(!dead&&wanted&&inPip()&&vid.paused)vid.play().catch(function(){})}
 vid.addEventListener("pause",function(){setTimeout(keepPlaying,50)});
 document.addEventListener("visibilitychange",keepPlaying);
-vid.addEventListener("webkitpresentationmodechanged",beat);
-vid.addEventListener("enterpictureinpicture",beat);
-vid.addEventListener("leavepictureinpicture",beat);
+vid.addEventListener("webkitpresentationmodechanged",function(){pipShown=vid.webkitPresentationMode==="picture-in-picture";beat()});
+vid.addEventListener("enterpictureinpicture",function(){pipShown=true;beat()});
+vid.addEventListener("leavepictureinpicture",function(){pipShown=false;beat()});
 timers.push(setInterval(draw,250),setInterval(beat,2000),setInterval(keepPlaying,1000));draw();beat();
 })();
 </script></body></html>
@@ -444,7 +448,12 @@ class _Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(n).decode("utf-8"))
             if not isinstance(data, dict):
                 raise ValueError
-            o._beat(bool(data.get("pip") is True), data.get("err") if data.get("err") in ("", "unsupported", "denied") else "")
+            seq = data.get("seq")
+            if type(seq) is not int or not 0 < seq <= 9007199254740991:
+                raise ValueError
+            if type(data.get("pip")) is not bool or data.get("err") not in ("", "unsupported", "denied"):
+                raise ValueError
+            o._beat(data["pip"], data["err"], seq)
             self._send(200, json.dumps(o._public_state()).encode("utf-8"), "application/json")
         except (ValueError, UnicodeDecodeError):
             try:
@@ -476,6 +485,8 @@ class BackgroundSession:
         self._pin = ""
         self._status = ""
         self._progress = -1.0
+        self._last_seq = 0
+        self._last_seq = 0
         self._last_pip = None
         self._ever_pip = False
         self._failed = ""
@@ -542,13 +553,14 @@ class BackgroundSession:
             html = PAGE.replace("__AUTH__", self._auth).replace("__NONCE__", self._nonce).replace("__TAP__", "")
             return html, self._nonce
 
-    def _beat(self, pip, err):
+    def _beat(self, pip, err, seq):
         with self._cond:
-            if self._closed:
+            if self._closed or seq <= self._last_seq:
                 return
+            self._last_seq = seq
             if err and not self._failed:
                 self._failed = MSG_UNSUPPORTED if err == "unsupported" else MSG_DENIED
-            if pip:
+            if pip and not err:
                 self._last_pip = self._clock()
                 self._ever_pip = True
                 self._failed = ""
@@ -560,7 +572,7 @@ class BackgroundSession:
         with self._lock:
             if self._finished:
                 self._finish_seen = True
-            return {"pin": "" if self._finished else self._pin, "status": self._status, "progress": self._progress,
+            return {"seq": self._last_seq, "pin": "" if self._finished else self._pin, "status": self._status, "progress": self._progress,
                     "state": "finished" if self._finished else "failed" if self._failed else ("armed" if self._active_locked() else "waiting"),
                     "msg": self._failed or ""}
 

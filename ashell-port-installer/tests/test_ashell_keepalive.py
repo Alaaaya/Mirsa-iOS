@@ -18,10 +18,12 @@ def req(s, path, method="GET", body=None, headers=None, host=None):
         return e.code, e.read(), e.headers
 
 
-def beat(s, pip=True, err="", **kw):
+def beat(s, pip=True, err="", seq=None, **kw):
     h = {"Origin": s._origin, "X-Auth": s._auth, "Content-Type": "application/json"}
     h.update(kw)
-    return req(s, "/beat", "POST", json.dumps({"pip": pip, "err": err}).encode(), h)
+    if seq is None:
+        seq = s._last_seq + 1
+    return req(s, "/beat", "POST", json.dumps({"seq": seq, "pip": pip, "err": err}).encode(), h)
 
 
 class T(unittest.TestCase):
@@ -208,7 +210,7 @@ const vm=require("vm"),assert=require("assert");
 const fn=JSON.parse(process.argv[1]);
 for(const failure of ["http","json","shape","network"]){
  const c={dead:false,lost:0,D:{pin:"123456"},AUTH:"dummy",err:"",wanted:false,
-          requests:[],inPip:()=>true,say:()=>{}};
+          requests:[],seq:0,busy:false,queued:false,inPip:()=>true,say:()=>{}};
  c.cleanup=()=>{c.dead=true;c.D={pin:""}};
  c.XMLHttpRequest=function(){this.open=()=>{};this.setRequestHeader=()=>{};
    this.send=()=>{};c.requests.push(this)};
@@ -224,6 +226,75 @@ for(const failure of ["http","json","shape","network"]){
 """
         result = subprocess.run([node, "-e", fixture, json.dumps(function)],
                                 capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_delayed_old_false_does_not_revoke_new_true(self):
+        s = self.mk().start()
+        beat(s, True, seq=2)
+        self.assertTrue(s.wait_ready(1))
+        result = json.loads(beat(s, False, seq=1)[1])
+        self.assertEqual((result["seq"], result["state"]), (2, "armed"))
+        s.require_active()
+        beat(s, False, seq=3)
+        self.assertFalse(s.is_active())
+        beat(s, True, seq=2)
+        self.assertFalse(s.is_active())
+
+    def test_error_cannot_mark_pip_active_and_sequence_is_strict(self):
+        s = self.mk().start()
+        beat(s, True, "denied", seq=1)
+        self.assertFalse(s.is_active())
+        for seq in (True, 0, -1, "2", None, 9007199254740992):
+            h = {"Origin": s._origin, "X-Auth": s._auth, "Content-Type": "application/json"}
+            self.assertEqual(req(s, "/beat", "POST",
+                json.dumps({"seq": seq, "pip": True, "err": ""}).encode(), h)[0], 400)
+        self.assertFalse(s.is_active())
+
+
+    def test_duplicate_snapshot_does_not_refresh_expiry(self):
+        now = [100.0]
+        s = self.mk(clock=lambda: now[0]).start()
+        beat(s, True, seq=1)
+        now[0] += 13
+        beat(s, True, seq=1)
+        self.assertFalse(s.is_active())
+        beat(s, True, seq=2)
+        self.assertTrue(s.is_active())
+
+    def test_page_singleflight_and_authoritative_readiness(self):
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node host browser regression")
+        function = "function beat(){" + K.PAGE.split("function beat(){", 1)[1].split("function enter(){", 1)[0]
+        fixture = """
+const vm=require("vm"),assert=require("assert"),fn=JSON.parse(process.argv[1]);
+function make(){
+ const c={dead:false,lost:0,D:{pin:""},AUTH:"dummy",err:"",wanted:true,
+ seq:0,busy:false,queued:false,pip:true,requests:[],says:[],inPip:()=>c.pip,
+ say:(text,cls)=>c.says.push(cls||"")};
+ c.cleanup=()=>{c.dead=true;c.D={pin:""}};
+ c.XMLHttpRequest=function(){this.open=()=>{};this.setRequestHeader=()=>{};
+ this.send=(body)=>{this.body=JSON.parse(body)};c.requests.push(this)};
+ vm.createContext(c);vm.runInContext(fn,c);
+ c.send=()=>vm.runInContext("beat()",c);
+ c.ack=(x,state,seq=x.body.seq)=>{x.status=200;x.responseText=JSON.stringify({seq,state,pin:"",msg:""});x.onload()};
+ return c;
+}
+let c=make();c.send();c.send();c.send();
+assert.equal(c.requests.length,1);assert.equal(c.queued,true);
+c.pip=false;c.ack(c.requests[0],"armed");
+assert(!c.says.includes("on"));assert.equal(c.requests.length,2);
+assert.equal(c.requests[1].body.pip,false);
+c.ack(c.requests[1],"waiting");assert(!c.says.includes("on"));
+for(const [state,pip] of [["waiting",true],["armed",false]]){
+ c=make();c.pip=pip;c.send();c.ack(c.requests[0],state);
+ assert(!c.says.includes("on"));
+}
+c=make();c.send();c.ack(c.requests[0],"armed");assert(c.says.includes("on"));
+c=make();c.send();c.ack(c.requests[0],"armed",0);assert(!c.says.includes("on"));
+"""
+        result = subprocess.run([node, "-e", fixture, json.dumps(function)], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
 
     def test_slowloris_bounded(self):
