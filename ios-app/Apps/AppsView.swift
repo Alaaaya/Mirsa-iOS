@@ -244,6 +244,7 @@ struct AppsTab: View {
                 .mirsaSheetBackground()
                 .interactiveDismissDisabled()
         }
+        .modifier(MirsaHandoffDisabledPresentation())
         .sheet(isPresented: $showSettings) {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
@@ -1398,6 +1399,13 @@ struct AppsSettingsSheet: View {
                     }
                     .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
                 } footer: { Text(L.t("settings.selfInstallFoot")) }
+
+                Section {
+                    Button(role: .destructive) { MirsaHandoffPresentation.shared.revoke() } label: {
+                        Label(MirsaHandoffCopy.revoke, systemImage: "link.badge.plus")
+                    }
+                    .disabled(true) // No enrollment is persisted in this disabled candidate.
+                } footer: { Text(MirsaHandoffCopy.refusal) }
 
                 MirsaNotificationSettings()
 
