@@ -13,9 +13,32 @@ apk add -q curl ca-certificates python3 py3-cryptography
 mkdir -p "$HOME/.mirsa"
 chmod 700 "$HOME/.mirsa"
 work="$(mktemp -d "$HOME/.mirsa/signcheck-program.XXXXXX")"
-trap 'rm -rf "$work"' EXIT HUP INT TERM
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/9d270880e5b16a843cac45c190f5291cc8cf0193/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' 'd43f48c04f73858dca63616ee876585b585c8cb587530f1362f8be1977a84442' "$work/payload.tgz" | sha256sum -c -
+# BEGIN LOCATION KEEPALIVE
+location_pid=''
+cleanup_location() {
+  if [ -n "$location_pid" ]; then
+    # This PID is an unreaped direct child only. Never discover/kill by name.
+    kill "$location_pid" 2>/dev/null || :
+    wait "$location_pid" 2>/dev/null || :
+    location_pid=''
+  fi
+}
+cleanup() {
+  cleanup_location
+  rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+if [ -e /dev/location ]; then
+  printf '%s\n' 'إذا طلب iSH إذن الموقع اختار دائماً أو أثناء الاستخدام. خليه مفتوح، الاستمرار بالخلفية مو مضمون.'
+  cat /dev/location >/dev/null 2>/dev/null &
+  location_pid=$!
+fi
+# END LOCATION KEEPALIVE
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/c7c36b8fd21a0da90cc00ac7eb1832d0acaa5d76/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' '3af43182c95bab97252e87730e704040e9d703978d563226b7adefb7fb329120' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
-MIRSA_INSTALLER_COMMIT=9d270880e5b16a843cac45c190f5291cc8cf0193 python3 "$work/run.py" --mirsa-update </dev/tty
+MIRSA_INSTALLER_COMMIT=c7c36b8fd21a0da90cc00ac7eb1832d0acaa5d76 python3 "$work/run.py" --mirsa-update </dev/tty
