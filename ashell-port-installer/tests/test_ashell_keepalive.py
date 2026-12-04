@@ -1,0 +1,234 @@
+import json, os, sys, threading, time, unittest, urllib.request, urllib.error
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from device_transport import keepalive as K
+
+
+def req(s, path, method="GET", body=None, headers=None, host=None):
+    h = dict(headers or {})
+    url = s._origin + path
+    r = urllib.request.Request(url, data=body, method=method)
+    for k, v in h.items():
+        r.add_header(k, v)
+    if host:
+        r.remove_header("Host"); r.add_header("Host", host)
+    try:
+        with urllib.request.urlopen(r, timeout=3) as x:
+            return x.status, x.read(), x.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers
+
+
+def beat(s, pip=True, err="", **kw):
+    h = {"Origin": s._origin, "X-Auth": s._auth, "Content-Type": "application/json"}
+    h.update(kw)
+    return req(s, "/beat", "POST", json.dumps({"pip": pip, "err": err}).encode(), h)
+
+
+class T(unittest.TestCase):
+    def mk(self, **kw):
+        s = K.BackgroundSession("pair", on_line=lambda x: self.lines.append(x), **kw)
+        self.addCleanup(s.close)
+        self.lines = []
+        return s
+
+    def test_bind_loopback_and_page_once(self):
+        s = self.mk().start()
+        self.assertTrue(s._host.startswith("127.0.0.1:"))
+        self.assertEqual(s._server.server_address[0], "127.0.0.1")
+        code, body, h = req(s, "/k/%s/" % s._cap)
+        self.assertEqual(code, 200)
+        self.assertIn(b"requestPictureInPicture", body)
+        self.assertLess(body.index(b'webkitSetPresentationMode("picture-in-picture")'), body.index(b"vid.play()"))
+        self.assertLess(body.index(b"requestPictureInPicture().catch"), body.index(b"vid.play()"))
+        self.assertIn("script-src 'nonce-", h["Content-Security-Policy"])
+        self.assertNotIn(b"http://", body.replace(b"http://127", b""))
+        self.assertEqual(req(s, "/k/%s/" % s._cap)[0], 404)       # one-time
+
+    def test_paths_and_host(self):
+        s = self.mk().start()
+        self.assertEqual(req(s, "/")[0], 404)
+        self.assertEqual(req(s, "/k/wrong/")[0], 404)
+        self.assertEqual(req(s, "/k/%s/" % s._cap, host="evil.example")[0], 400)
+        self.assertEqual(req(s, "/x", "PUT", b"")[0], 405)
+
+    def test_beat_auth_origin_body(self):
+        s = self.mk().start()
+        self.assertEqual(beat(s, Origin="http://evil")[0], 403)
+        self.assertEqual(beat(s, **{"X-Auth": "bad"})[0], 403)
+        self.assertEqual(beat(s, **{"Content-Type": "text/plain"})[0], 415)
+        h = {"Origin": s._origin, "X-Auth": s._auth, "Content-Type": "application/json"}
+        self.assertEqual(req(s, "/beat", "POST", b"x" * 600, h)[0], 413)
+        self.assertEqual(req(s, "/beat", "POST", b"[1]", h)[0], 400)
+        self.assertEqual(req(s, "/beat", "POST", b"{bad", h)[0], 400)
+        self.assertFalse(s.is_active())
+
+    def test_ready_pin_status_no_secret_in_logs(self):
+        s = self.mk().start()
+        s.set_pin("123456"); s.set_status("x\x00y" * 100, 5)
+        threading.Timer(0.2, lambda: beat(s, True)).start()
+        self.assertTrue(s.wait_ready(3))
+        code, body, _ = beat(s, True)
+        d = json.loads(body)
+        self.assertEqual((d["pin"], d["state"], d["progress"]), ("123456", "armed", 1.0))
+        self.assertLessEqual(len(d["status"]), 80); self.assertNotIn("\x00", d["status"])
+        blob = " ".join(self.lines)
+        for secret in (s._cap, s._auth, "123456"):
+            self.assertNotIn(secret, blob)
+        s.require_active()
+
+    def test_fail_closed(self):
+        s = self.mk().start()
+        threading.Timer(0.1, lambda: beat(s, False, "unsupported")).start()
+        with self.assertRaises(K.KeepaliveError) as c:
+            s.wait_ready(3)
+        self.assertEqual(str(c.exception), K.MSG_UNSUPPORTED)
+        s2 = self.mk().start()
+        with self.assertRaises(K.KeepaliveError):
+            s2.wait_ready(0.3)
+        with self.assertRaises(K.KeepaliveError):
+            s2.require_active()
+
+    def test_staleness(self):
+        now = [100.0]
+        s = self.mk(clock=lambda: now[0]).start()
+        beat(s, True); self.assertTrue(s.is_active())
+        now[0] += 13; self.assertFalse(s.is_active())
+        with self.assertRaises(K.KeepaliveError):
+            s.require_active()
+
+    def test_cancel_and_idempotent_close(self):
+        s = self.mk().start()
+        res = []
+        th = threading.Thread(target=lambda: res.append(self._w(s)))
+        th.start(); time.sleep(0.2); s.close(); th.join(3)
+        self.assertEqual(res, [K.MSG_CLOSED])
+        s.close(); s.close()
+        self.assertFalse(s._thread.is_alive())
+        with self.assertRaises(K.KeepaliveError):
+            s.start()
+        with self.assertRaises(K.KeepaliveError):
+            s.launch_url()
+
+    def _w(self, s):
+        try:
+            s.wait_ready(10)
+        except K.KeepaliveError as e:
+            return str(e)
+
+    def test_validation_and_context(self):
+        with self.assertRaises(ValueError):
+            K.BackgroundSession("x")
+        class F:
+            def check(self): pass
+            def close(self): pass
+        with K.BackgroundSession("pair", on_line=None) as s:
+            s.start()
+            for bad in ("12", "abc123", "1" * 11, "12 34"):
+                with self.assertRaises(ValueError):
+                    s.set_pin(bad)
+        self.assertTrue(s._closed)
+
+    def test_install_audio_mode(self):
+        log = []
+
+        class Fake:
+            def check(self): log.append("check")
+            def close(self): log.append("close")
+        s = K.BackgroundSession("install", on_line=None, audio_factory=Fake)
+        s.start()
+        self.assertTrue(s.wait_ready(1)); s.require_active(); s.set_status("Signing", 0.5)
+        self.assertIsNone(s._server)
+        with self.assertRaises(K.BackgroundError):
+            s.launch_url()
+        s.close(); s.close()
+        self.assertEqual(log, ["close"])
+        self.assertFalse(s.is_active())
+
+    def test_install_audio_fail_closed(self):
+        def bad(): raise OSError("no audio output")
+        s = K.BackgroundSession("install", on_line=None, audio_factory=bad)
+        with self.assertRaises(K.BackgroundError) as c:
+            s.start()
+        self.assertEqual(c.exception.user_message, K.MSG_AUDIO)
+        self.assertTrue(s._closed)
+        with self.assertRaises(K.BackgroundError):
+            s.require_active()
+
+    def test_ascii_status(self):
+        s = self.mk(); s.set_status("ok \u0627\u0644 x")
+        self.assertEqual(s._status, "ok  x")
+
+    def test_arabic_text_and_constants(self):
+        s = self.mk().start()
+        body = req(s, "/k/%s/" % s._cap)[1].decode()
+        self.assertIn("خلي النافذة العائمة مفتوحة، وافتح الإعدادات", body)
+        self.assertNotIn("ارجع للتطبيق", body)
+        self.assertIn("خلي النافذة العائمة مفتوحة، وافتح الإعدادات", K.MSG_TAP)
+        self.assertNotIn("ارجع للتطبيق", K.MSG_TAP)
+        for needle in ("keepPlaying", "visibilitychange", "setInterval(keepPlaying,1000)", "function cleanup"):
+            self.assertIn(needle, body)
+        s.close()
+        for call in (s.start, s.launch_url):
+            with self.assertRaises(K.BackgroundError) as c:
+                call()
+            self.assertTrue(any(ord(ch) > 127 for ch in c.exception.user_message))
+        s2 = self.mk().start()
+        with self.assertRaises(K.BackgroundError) as c:
+            s2.start()
+        self.assertEqual(c.exception.user_message, K.MSG_STARTED)
+
+    def test_pip_closed_revokes_at_once(self):
+        s = self.mk().start()
+        beat(s, True); self.assertTrue(s.is_active())
+        beat(s, False); self.assertFalse(s.is_active())
+        with self.assertRaises(K.BackgroundError):
+            s.require_active()
+        beat(s, True); beat(s, False, "denied")
+        self.assertFalse(s.is_active())
+
+    def test_finish_clears_pin_and_tells_page(self):
+        s = self.mk().start()
+        s.set_pin("4321"); beat(s, True)
+        th = threading.Thread(target=lambda: s.finish(3))
+        th.start(); time.sleep(0.2)
+        d = json.loads(beat(s, True)[1])
+        th.join(5)
+        self.assertEqual((d["state"], d["pin"]), ("finished", ""))
+        self.assertTrue(s._closed); self.assertEqual(s._pin, "")
+        s.finish(); s.close()
+
+    def test_slowloris_bounded(self):
+        import socket
+        K.CONN_TOTAL = 1.0
+        self.addCleanup(setattr, K, "CONN_TOTAL", 8.0)
+        s = self.mk().start()
+        port = s._server.server_address[1]
+        socks = []
+        for _ in range(K.MAX_CONNS):
+            c = socket.create_connection(("127.0.0.1", port))
+            c.sendall(b"GET /k/x/ HTTP/1.0\r\nHost: ")      # never finishes
+            socks.append(c)
+        time.sleep(0.3)
+        # server still answers? slots are full: extra connection is dropped, not blocked
+        t0 = time.monotonic()
+        # total deadline closes the stalled sockets (drip does not renew it)
+        for c in socks:
+            c.settimeout(3)
+            for _ in range(3):
+                try:
+                    c.sendall(b"a"); time.sleep(0.2)
+                except OSError:
+                    break
+        time.sleep(1.2)
+        self.assertEqual(req(s, "/k/wrong/")[0], 404)       # slots free again
+        # close with fresh stalled sockets: bounded
+        c2 = socket.create_connection(("127.0.0.1", port)); c2.sendall(b"GET ")
+        t1 = time.monotonic(); s.close()
+        self.assertLess(time.monotonic() - t1, 4.0)
+        self.assertFalse(s._thread.is_alive())
+        self.assertEqual(s._socks, {})
+        for c in socks + [c2]:
+            c.close()
+
+if __name__ == "__main__":
+    unittest.main()

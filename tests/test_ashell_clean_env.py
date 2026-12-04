@@ -55,12 +55,16 @@ from mirsa_ashell.auth import _srp
 assert pathlib.Path(six.__file__).resolve() == (vendor / "six.py").resolve()
 assert pathlib.Path(srp.__file__).resolve() == (vendor / "srp/__init__.py").resolve()
 _srp()
+# Importing background support must not start a UI, probe or native runtime.
+import device_transport.keepalive, device_transport.local_network
+assert pathlib.Path(device_transport.keepalive.__file__).resolve().is_relative_to(code)
+assert pathlib.Path(device_transport.local_network.__file__).resolve().is_relative_to(code)
 if mode == "application-suite":
     spec = importlib.util.spec_from_file_location("isolated_app_tests", root / "tests/test_app_ashell.py")
     tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tests)
     suite = unittest.defaultTestLoader.loadTestsFromModule(tests)
-    assert suite.countTestCases() == 26
+    assert suite.countTestCases() == 27
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if not result.wasSuccessful():
         raise SystemExit(1)

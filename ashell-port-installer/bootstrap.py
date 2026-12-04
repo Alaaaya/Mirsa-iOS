@@ -354,6 +354,7 @@ def run_device_action(args, release, root, cache):
             session.require_active()
             run_installer(ipa, root, args.attempt_id, background_check=session.require_active)
             session.set_status("Finished")
+        session.finish()
     except (BackgroundError, LocalNetworkError) as exc:
         # These classes have locally defined constant messages, never remote
         # response text, addresses, pairing keys or account information.
