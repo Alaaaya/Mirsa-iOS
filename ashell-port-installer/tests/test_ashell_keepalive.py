@@ -197,6 +197,35 @@ class T(unittest.TestCase):
         self.assertTrue(s._closed); self.assertEqual(s._pin, "")
         s.finish(); s.close()
 
+    def test_page_http_and_malformed_failures_expire_pin(self):
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node is optional for host-only browser regression")
+        function = "function beat(){" + K.PAGE.split("function beat(){", 1)[1].split("function enter(){", 1)[0]
+        fixture = """
+const vm=require("vm"),assert=require("assert");
+const fn=JSON.parse(process.argv[1]);
+for(const failure of ["http","json","shape","network"]){
+ const c={dead:false,lost:0,D:{pin:"123456"},AUTH:"dummy",err:"",wanted:false,
+          requests:[],inPip:()=>true,say:()=>{}};
+ c.cleanup=()=>{c.dead=true;c.D={pin:""}};
+ c.XMLHttpRequest=function(){this.open=()=>{};this.setRequestHeader=()=>{};
+   this.send=()=>{};c.requests.push(this)};
+ vm.createContext(c);vm.runInContext(fn,c);
+ for(let i=0;i<2;i++){
+  vm.runInContext("beat()",c);const x=c.requests[c.requests.length-1];
+  if(failure==="network"){x.onerror()}
+  else{x.status=failure==="http"?503:200;x.responseText=failure==="json"?"{":"[]";x.onload()}
+  if(i===0)assert.equal(c.dead,false);
+ }
+ assert.equal(c.dead,true,failure);assert.equal(c.D.pin,"",failure);
+}
+"""
+        result = subprocess.run([node, "-e", fixture, json.dumps(function)],
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
     def test_slowloris_bounded(self):
         import socket
         K.CONN_TOTAL = 1.0

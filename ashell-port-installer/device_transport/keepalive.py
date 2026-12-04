@@ -131,8 +131,12 @@ function beat(){
  var x=new XMLHttpRequest();x.open("POST","/beat");
  x.setRequestHeader("X-Auth",AUTH);x.setRequestHeader("Content-Type","application/json");
  x.timeout=4000;
- x.onerror=x.ontimeout=function(){if(++lost>=2)cleanup()};
- x.onload=function(){lost=0;if(x.status!==200)return;try{D=JSON.parse(x.responseText)}catch(e){return}
+ function failed(){if(++lost>=2)cleanup()}
+ x.onerror=x.ontimeout=failed;
+ x.onload=function(){if(x.status!==200){failed();return}
+  var next;try{next=JSON.parse(x.responseText)}catch(e){failed();return}
+  if(!next||typeof next!=="object"||Array.isArray(next)||typeof next.state!=="string"||typeof next.pin!=="string"){failed();return}
+  D=next;lost=0;
   if(D.state==="finished"){cleanup();return}
   if(D.state==="failed"){say(D.msg,"err")}
   else if(inPip()){say("صورة داخل صورة شغالة. خلي النافذة العائمة مفتوحة، وافتح الإعدادات.","on")}
