@@ -29,7 +29,8 @@ class Model:
     def prepare(self, tx, version, *, explicit_tap, lifecycle='FOREGROUND'):
         if (not explicit_tap or lifecycle != 'FOREGROUND' or self.phase != 'IDLE'
                 or self.revoked or tx in self.denied
-                or version in self.disk.candidates):
+                or version in self.disk.candidates
+                or (self.disk.prior is not None and version == self.disk.prior[0])):
             return 'STOP'
         self.tx, self.version = tx, version
         self.lifecycle, self.token, self.phase = lifecycle, True, 'PREPARED'

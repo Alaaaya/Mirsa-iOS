@@ -108,6 +108,19 @@ class Recovery(unittest.TestCase):
         self.assertEqual(m.actual_write(bytes_label='replacement'), 'STOP')
         self.assertEqual(m.disk.candidates, before)
 
+    def test_accepted_prior_id_collision_rejected(self):
+        m = Model()
+        self.assertEqual(m.prepare('tx', 'old-version', explicit_tap=True), 'STOP')
+        self.assertEqual(m.issue(), 'STOP')
+        self.assertEqual(m.actual_write(), 'STOP')
+        self.assertEqual(m.disk.candidates, {})
+        self.invariant(m)
+        empty = Model(Disk(prior=None))
+        self.assertEqual(empty.prepare('tx', 'old-version', explicit_tap=True), 'PREPARED')
+        self.assertEqual(empty.issue(), 'ISSUED')
+        self.assertEqual(empty.actual_write(), 'WRITTEN')
+        self.invariant(empty, prior=None)
+
     def test_actor_is_not_crossprocess_owner(self):
         disk = Disk(); a = Model(disk); b = Model(disk)
         # Both can issue: the model exposes rather than pretends to solve fencing.
