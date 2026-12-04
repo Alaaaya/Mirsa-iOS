@@ -14,21 +14,24 @@ class NativeRefreshScaffoldTests(unittest.TestCase):
         for call in ["ensureSession(", "installSelf(", "refreshAll(", "SideloadService.", "Keychain.", "al_"]:
             self.assertNotIn(call, executable)
 
-    def test_ui_is_disabled_and_does_not_hide_errors(self):
+    def test_existing_ui_preserves_apps_and_reports_unavailable_self(self):
         source = (ROOT / "ios-app/Apps/AppsView.swift").read_text()
-        section = source.split("try await MirsaNativeRefresh.shared.refresh()", 1)[1].split("MirsaNotificationSettings()", 1)[0]
-        self.assertIn("catch { store.error = error.localizedDescription }", section)
-        self.assertIn(".disabled(!MirsaNativeRefresh.isReady || store.busy != nil)", section)
-        self.assertIn("MirsaNativeRefresh.statusMessage", section)
+        self.assertIn("await MirsaRenewalCoordinator.run(store: store, vm: vm)", source)
+        self.assertIn("if !result.succeeded { store.error = result.message }", source)
+        coordinator = (ROOT / "ios-app/Apps/MirsaNativeRefresh.swift").read_text()
+        self.assertIn("includeLegacySelf: false", coordinator)
+        self.assertIn("succeeded: false", coordinator)
+        self.assertNotIn("succeeded: true", coordinator)
 
-    def test_shortcut_opens_foreground_and_never_reports_success(self):
-        source = (ROOT / "ios-app/Apps/AppsIntents.swift").read_text().split("struct RenewMirsaIntent: AppIntent {", 1)[1]
-        self.assertIn("static var openAppWhenRun = true", source)
-        self.assertIn('static var title: LocalizedStringResource = "جدّد مرسى"', source)
-        self.assertIn("value: false", source)
-        self.assertNotIn("value: true", source)
-        for call in ["ensureSession(", "installSelf(", "refreshAll(", "refreshAccount("]:
-            self.assertNotIn(call, source)
+    def test_existing_shortcuts_open_foreground_and_report_real_result(self):
+        source = (ROOT / "ios-app/Apps/AppsIntents.swift").read_text()
+        self.assertNotIn("struct RenewMirsaIntent", source)
+        for name, end in [("RefreshAppsIntent", "MirsaAppShortcuts"), ("RefreshAllAppsIntent", "OpenAppInMirsaIntent")]:
+            action = source.split("struct " + name + ":", 1)[1].split("struct " + end, 1)[0]
+            self.assertIn("= true", action)
+            self.assertIn("MirsaRenewalCoordinator.run", action)
+            self.assertIn("ReturnsValue<Bool>", action)
+            self.assertNotIn("installSelf(", action)
 
     def test_candidate_cannot_claim_install_verification(self):
         source = (ROOT / "rust-core/src/native_exact_refresh.rs").read_text()
