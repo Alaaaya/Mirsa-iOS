@@ -68,6 +68,14 @@ tempfile = "3"
 isideload = { version = "0.5.2", default-features = false, features = ["install", "tokio-mt"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "aws-lc-rs", "tls12", "std"] }
 base64 = "0.22"
+# Wipe decrypted handoff plaintext on every return path using maintained primitive.
+zeroize = { version = "1", features = ["std"] }
+curve25519-dalek = "4"
+ed25519-dalek = "2"
+quick-xml = "=0.38.0"
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+hkdf = "0.12"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
 # Same versions isideload uses, so their types line up (container signer).
 apple-codesign-quick = "0.1.0"
 x509-cert = "0.2.5"

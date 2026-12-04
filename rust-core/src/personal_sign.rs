@@ -11,6 +11,8 @@ pub(crate) mod incoming_ipa;
 mod cms_verify;
 #[path = "native_exact_refresh.rs"]
 pub(crate) mod exact_refresh;
+#[path = "native_automatic_handoff.rs"]
+pub(crate) mod automatic_handoff;
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 pub fn matches_id(pattern: &str, id: &str) -> bool {
     if let Some(prefix) = pattern.strip_suffix('*') {
