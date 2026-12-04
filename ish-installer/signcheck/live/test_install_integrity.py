@@ -246,15 +246,15 @@ class UpdateMainBoundary(unittest.TestCase):
      self.assertEqual(state.stat().st_mode&0o077,0);self.assertTrue(verify_update_artifact.verify(path,state)['verified'])
      raise diag.InstallError('install-status','DeviceInstallError','ApplicationVerificationFailed')
     def register(session,team,ids):
-     self.assertEqual(set(ids),provisioned);setup.append(('register',));return {i:i for i in ids}
+     self.assertEqual(set(ids),provisioned);setup.append(('register',));return {i:run.p.AppId(i,i,'Fixture') for i in ids}
     def ensure_group(session,team,name,group):
      self.assertEqual(group,'group.'+plan['bundle']);setup.append(('group',group));return dict(identifier=group,**({'applicationGroup':server_group} if server_group is not None else {}))
     def feature(session,team,ident):
-     self.assertIn(ident,plan['components']);setup.append(('feature',ident))
+     self.assertIn(ident.identifier,plan['components']);setup.append(('feature',ident.identifier))
     def assign(session,team,ident,groups):
-     self.assertEqual(groups,'SyntheticGroup001');self.assertIs(type(groups),str);setup.append(('assign',ident))
+     self.assertEqual(groups,'SyntheticGroup001');self.assertIs(type(groups),str);setup.append(('assign',ident.identifier))
     def profile(session,team,ident):
-     setup.append(('profile',ident));return SimpleNamespace(encoded_profile=profiles[ident])
+     setup.append(('profile',ident.identifier));return SimpleNamespace(encoded_profile=profiles[ident.identifier])
     with tempfile.TemporaryDirectory() as t:
      home=Path(t)
      patches=[patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:home),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic-password')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:issued.append(1)),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:[SimpleNamespace(team_id=account_team)]),patch.object(run.p,'generate_private_key',lambda:key),patch('mirsa_ashell.certificate_choice.retrieve',lambda session,team,k,*a:(SimpleNamespace(cert_der=cert_der),k)),patch.object(run.p,'ensure_device_registered',lambda *a:None),patch.object(run.p,'register_app_ids',register),patch.object(run.p,'ensure_app_group',ensure_group),patch.object(run.p,'enable_app_group_feature',feature),patch.object(run.p,'assign_app_group',assign),patch.object(run.p,'download_team_provisioning_profile',profile),patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True),patch('builtins.print')]

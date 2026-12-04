@@ -131,6 +131,13 @@ def certificates(session, team):
     certs = p.list_development_certs(session, team)
     if len(certs) > MAX_CERTS:
         raise BoundaryError("Too many certificate entries; nothing selected")
+    team_id = getattr(team, "team_id", None)
+    if team_id:
+        for cert in certs:
+            parsed = parsed_certificate(cert)
+            ous = parsed.subject.get_attributes_for_oid(NameOID.ORGANIZATIONAL_UNIT_NAME) if parsed else []
+            if ous and any(a.value != team_id for a in ous):
+                raise BoundaryError("Certificate team does not match selected team")
     return certs
 
 

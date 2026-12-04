@@ -122,7 +122,7 @@
     {
       "path": "vendor/mirsa_ashell/certificate_choice.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "9a9ba5b4aff5361c418cc18ebeb32306d854c99d7da3bdc40966a6b1b119a9da"
+      "sha256": "4a11c457563873800e3c806e6f4ba2e3975807394d1d45e7aaa5bc842829694e"
     },
     {
       "path": "vendor/mirsa_ashell/cms.py",
@@ -192,6 +192,11 @@
       "sha256": "d1479980de510ab633fa8f798648b7e5e218b1b2a38ceb8e1158fb8d5085aad0",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
+    },
+    {
+      "path": "vendor/mirsa_ashell/provision_resume.py",
+      "upstream": "bundled offline terminal dependency",
+      "sha256": "4e3299904834421af6e39b997a2500877c48b857e4d36067073abc0f8d244468"
     },
     {
       "path": "vendor/mirsa_ashell/provisioning.py",

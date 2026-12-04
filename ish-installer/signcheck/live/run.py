@@ -409,6 +409,10 @@ def main():
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
                     cert, key = retrieve(session, team, key, Path.home(), choice_prompt)
+                    # Recovery may select another existing local key. Preserve it
+                    # under its public-key fingerprint before any profile request.
+                    from mirsa_ashell.provision_resume import preserve_key
+                    preserve_key(private, key)
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
                 with diagnostic_substage("developer-appids"):
@@ -427,15 +431,14 @@ def main():
                                 p.assign_app_group(session,team,app_id,group_id)
                         # Provision each distinct validated profile identity once. Setup
                         # ReuseMain shares the exact encoded main profile with its extension.
-                        selected_profiles={b:p.download_team_provisioning_profile(session,team,app_ids[b]).encoded_profile for b in identifiers}
+                        from mirsa_ashell.provision_resume import profile_for
+                        selected_profiles={b:profile_for(private,session,team,app_ids[b],cert,udid,b) for b in identifiers}
                         profiles={b:selected_profiles[update.profile_bundle(update_plan,b)] for b in update_plan['components']}
                     else:
-                        profile=p.download_team_provisioning_profile(session,team,app_ids[bundle])
-                        profiles={bundle:profile.encoded_profile}
+                        from mirsa_ashell.provision_resume import profile_for
+                        profiles={bundle:profile_for(private,session,team,app_ids[bundle],cert,udid,bundle)}
             with diagnostic_stage("local-signing"):
                 identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
-                for b,encoded in profiles.items():
-                    sign.validate_profile(encoded,cert.cert_der,udid,team.team_id,update.profile_bundle(update_plan,b) if UPDATE_MODE else b)
                 if UPDATE_MODE:
                     signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan)
                 else:
