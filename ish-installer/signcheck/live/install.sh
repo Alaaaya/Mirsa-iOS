@@ -50,24 +50,24 @@ if [ -e /dev/location ]; then
   location_pid=$!
 fi
 # END LOCATION KEEPALIVE
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/12315108a4cd29cd1693bea10fb7b1b543437a1d/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' '24b0dd45e970400e21e7cb896fcc4dc8cc413646e97915db43d297e74200d591' "$work/payload.tgz" | sha256sum -c -
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/b2ddbed4edd5f9ac08dd679a8f40c6958b7bd366/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' 'b83ac8bc0b131e52ab7f8fe2f49de89d3bd0670bac0293efaf81038e9c08f83f' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
 # BEGIN CHILD STATUS
 child_status=0
 if [ "$mode" = setup ]; then
-  MIRSA_INSTALLER_COMMIT=12315108a4cd29cd1693bea10fb7b1b543437a1d python3 "$work/run_setup.py" \
+  MIRSA_INSTALLER_COMMIT=b2ddbed4edd5f9ac08dd679a8f40c6958b7bd366 python3 "$work/run_setup.py" \
     --setup-ipa "$work/Mirsa-Setup.ipa" \
     --setup-ipa-sha256 c35274150a981641257f404d48457d2b28202e8c52f90b4af24dee52b7908e06 \
     --setup-metadata "$work/setup-source-376f723.json" \
     --approved-attempt "$3" </dev/tty || child_status=$?
 else
-  MIRSA_INSTALLER_COMMIT=12315108a4cd29cd1693bea10fb7b1b543437a1d python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
+  MIRSA_INSTALLER_COMMIT=b2ddbed4edd5f9ac08dd679a8f40c6958b7bd366 python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
 fi
 if [ "$child_status" -eq 159 ]; then
   # Fixed vocabulary only. Never capture child output or exception details.
-  diagnostic='{ "installer_commit":"12315108a4cd29cd1693bea10fb7b1b543437a1d","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
+  diagnostic='{ "installer_commit":"b2ddbed4edd5f9ac08dd679a8f40c6958b7bd366","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
   curl -fsS --connect-timeout 5 --max-time 8 --max-redirs 0 --noproxy '*' \
     -H 'Content-Type: application/json' -H 'User-Agent: Mirsa-Installer-Diagnostic/1' \
     --data-binary "$diagnostic" -o /dev/null \
