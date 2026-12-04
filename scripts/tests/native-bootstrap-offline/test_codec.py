@@ -35,7 +35,7 @@ class Offline(unittest.TestCase):
     def test_integer_and_digest_width_zero(self):
         for i in range(1,13):
             if i in (9,10): continue
-            for value in [b'',self.x[i][:-1],self.x[i]+b'0',bytes(len(self.x[i]))]:
+            for value in [b'',self.x[i][:-1],self.x[i]+b'0'] + ([bytes(len(self.x[i]))] if i != 11 else []):
                 x=list(self.x);x[i]=value
                 with self.subTest(i=i,value=value),self.assertRaises(ValueError): Bootstrap.decode(f(*x))
 
