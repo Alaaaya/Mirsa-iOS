@@ -23,7 +23,7 @@ sys.dont_write_bytecode=True
 sys.path[:0]=[str(app),str(app/'vendor'),str(app.parent)]
 import cryptography
 print('crypto',cryptography.__version__)
-files=['tests/test_app_ashell.py','tests/test_ashell_certificate_quota.py','tests/test_ashell_terminal_design.py','ashell-port-installer/tests/test_transport_adapter.py','ashell-port-installer/tests/test_ashell_keepalive.py','tests/test_ashell_local_network.py','ashell-installer/tests/test_sign.py']
+files=['tests/test_transport_auth.py','tests/test_transport_wire.py','tests/test_app_ashell.py','tests/test_ashell_certificate_quota.py','tests/test_ashell_terminal_design.py','ashell-port-installer/tests/test_transport_adapter.py','ashell-port-installer/tests/test_ashell_keepalive.py','tests/test_ashell_local_network.py','ashell-installer/tests/test_sign.py']
 suite=unittest.TestSuite()
 for i,file in enumerate(files):
  spec=importlib.util.spec_from_file_location('suite'+str(i),root/file);m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=m;spec.loader.exec_module(m)

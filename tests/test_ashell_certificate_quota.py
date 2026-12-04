@@ -89,7 +89,7 @@ class Quota(unittest.TestCase):
         self.flow()
         self.assertIsNone(self.error)
         self.assertIs(self.result[0], self.new)
-        self.revoke.assert_called_once_with(None, TEAM, "BB")
+        self.revoke.assert_called_once_with(None, TEAM, "BB", selected=self.b, confirmed=True)
         self.assertEqual(self.submit.call_count, 2)
         self.assertEqual(self.listing.call_count, 5)
         self.assertEqual([q.kind for q in self.prompts], ["choice", "choice"])
@@ -239,7 +239,7 @@ class Quota(unittest.TestCase):
         for error in (DeveloperError(77), TimeoutError(), ConnectionError()):
             self.flow(revoke_error=error)
             self.assertIs(self.error, error)
-            self.revoke.assert_called_once_with(None, TEAM, "BB")
+            self.revoke.assert_called_once_with(None, TEAM, "BB", selected=self.b, confirmed=True)
             self.assertEqual(self.submit.call_count, 1)
             self.assertEqual(self.listing.call_count, 3)
             chain = exception_chain(self.error)
@@ -313,6 +313,59 @@ class Quota(unittest.TestCase):
                 self.assertEqual(endpoints.count("revokeDevelopmentCert"), 1)
                 selected = next(body for endpoint, body in portal.calls if endpoint == "revokeDevelopmentCert")
                 self.assertEqual(selected, {"teamId": TEAM.team_id, "serialNumber": "BB"})
+
+    def test_final_gate_requires_explicit_named_confirmation(self):
+        for selected,confirmed,serial in ((None,True,'BB'),(self.b,False,'BB'),(self.b,'yes','BB'),(self.b,True,'AA')):
+            portal=Mock()
+            with self.assertRaises(BoundaryError):
+                p.revoke_development_cert(portal,TEAM,serial,selected=selected,confirmed=confirmed)
+            portal.get.assert_not_called()
+
+    def test_final_gate_rejects_nonselectable_forged_and_stale_rows(self):
+        broken=copy.copy(self.b);broken.cert_der=b'bad'
+        wrongserial=copy.copy(self.b);wrongserial.serial_number='AA'
+        wrongteam=make_cert(self.other,0xBB,team='Z9Y8X7W6V5')
+        missingou=make_cert(self.other,0xBB,team='')
+        changed=copy.copy(self.b);changed.machine_name='Changed after consent'
+        changedid=copy.copy(self.b);changedid.certificate_id='forged'
+        for selected,current in ((broken,[broken]),(wrongserial,[wrongserial]),(wrongteam,[wrongteam]),(missingou,[missingou]),(self.b,[]),(self.b,[self.b,self.b]),(self.b,[changed]),(self.b,[changedid]),(self.b,[broken]),(self.b,[wrongteam])):
+            portal=Mock()
+            with patch.object(p,'list_development_certs',return_value=current):
+                with self.assertRaises(BoundaryError):
+                    p.revoke_development_cert(portal,TEAM,selected.serial_number,selected=selected,confirmed=True)
+            portal.get.assert_not_called()
+
+    def test_final_gate_fresh_read_failure_never_reaches_portal_revoke(self):
+        portal=Mock()
+        with patch.object(p,'list_development_certs',side_effect=TimeoutError()):
+            with self.assertRaises(TimeoutError):
+                p.revoke_development_cert(portal,TEAM,'BB',selected=self.b,confirmed=True)
+        portal.get.assert_not_called()
+
+    def test_final_gate_eligible_named_consent_fresh_read_then_one_revoke(self):
+        portal=Mock();events=[]
+        def listing(*args):events.append('fresh-list');return [self.a,self.b]
+        portal.get.side_effect=lambda *args:events.append('revoke')
+        with patch.object(p,'list_development_certs',side_effect=listing):
+            p.revoke_development_cert(portal,TEAM,'BB',selected=self.b,confirmed=True)
+        self.assertEqual(events,['fresh-list','revoke'])
+        portal.get.assert_called_once_with('revokeDevelopmentCert',{'teamId':TEAM.team_id,'serialNumber':'BB'})
+
+    def test_forged_selection_for_nonselectable_rows_with_real_confirm_never_revokes(self):
+        broken=copy.copy(self.b);broken.cert_der=b'bad'
+        missingou=make_cert(self.other,0xBB,team='')
+        for items in ([broken],[missingou],[self.b,self.b]):
+            self.flow(answers=('certificate-0','revoke-selected-certificate'),lists=[items,items])
+            self.assertIsInstance(self.error,BoundaryError);self.unchanged()
+
+    def test_last_boundary_catches_change_after_first_revalidation(self):
+        changed=copy.copy(self.b);changed.machine_name='Changed at last boundary'
+        portal=Mock()
+        with patch.object(p,'list_development_certs',side_effect=[[self.a,self.b],[self.a,changed]]):
+            first=c.revalidate_selected(portal,TEAM,self.b)
+            with self.assertRaises(BoundaryError):
+                p.revoke_development_cert(portal,TEAM,'BB',selected=first,confirmed=True)
+        portal.get.assert_not_called()
 
     def test_list_bound(self):
         with patch.object(p, "list_development_certs", return_value=[self.a] * 101):

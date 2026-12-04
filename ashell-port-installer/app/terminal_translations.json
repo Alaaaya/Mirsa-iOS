@@ -2584,5 +2584,17 @@
     "de": "Gestoppt. Kein automatischer Neuversuch.",
     "ku": "Rawestiya. Dîsa ceribandina bixweber tune.",
     "ckb": "وەستا. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Certificate revocation requires an eligible named confirmed selection": {
+    "ar": "إلغاء الشهادة بده اختيار مؤهل بالاسم وتأكيد صريح.",
+    "de": "Zertifikatswiderruf erfordert eine zulässige, namentlich bestätigte Auswahl.",
+    "ku": "Betalkirina sertîfîkayê hilbijartineke destûrdayî bi nav û pejirandina eşkere dixwaze.",
+    "ckb": "هەڵوەشاندنەوەی بڕوانامە پێویستی بە هەڵبژاردنێکی شیاو بە ناو و پشتڕاستکردنەوەی ڕوون هەیە."
+  },
+  "Certificate revocation identity could not be verified": {
+    "ar": "ما قدرنا نتحقق من هوية الشهادة للإلغاء.",
+    "de": "Die Identität des zu widerrufenden Zertifikats konnte nicht geprüft werden.",
+    "ku": "Nasnameya sertîfîkaya ku dê were betalkirin nehat piştrastkirin.",
+    "ckb": "نەتوانرا ناسنامەی بڕوانامە بۆ هەڵوەشاندنەوە پشتڕاست بکرێتەوە."
   }
 }

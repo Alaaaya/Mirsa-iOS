@@ -265,7 +265,8 @@ def retrieve(session, team, key, home, choose):
         current = revalidate_selected(session, team, selected)
         emit("سيتم إلغاء الشهادة التي أكّدتها فقط. لا توجد إعادة تلقائية.")
         # A failed/uncertain mutation stops here. Never choose another certificate.
-        p.revoke_development_cert(session, team, current.serial_number)
+        p.revoke_development_cert(session, team, current.serial_number,
+                                  selected=current, confirmed=True)
         # A success response alone is not sufficient for a new CSR.
         remaining = certificates(session, team)
         if any(not eligible(cert, team) for cert in remaining):

@@ -202,7 +202,16 @@ def submit_development_csr(session, team, csr_pem):
     return req.get("certRequestId", "")
 
 
-def revoke_development_cert(session, team, serial_number):
+def revoke_development_cert(session, team, serial_number, *, selected=None, confirmed=False):
+    # Final side-effect gate. Never trust a displayed row, caller serial, or a
+    # previously read eligible object without a fresh unique portal identity.
+    from .certificate_choice import eligible, revalidate_selected
+    if (confirmed is not True or selected is None or not eligible(selected, team)
+            or serial_number != selected.serial_number):
+        raise BoundaryError("Certificate revocation requires an eligible named confirmed selection")
+    current = revalidate_selected(session, team, selected)
+    if not eligible(current, team) or current.serial_number != serial_number:
+        raise BoundaryError("Certificate revocation identity could not be verified")
     session.get("revokeDevelopmentCert", {
         "teamId": team.team_id, "serialNumber": serial_number})
 
