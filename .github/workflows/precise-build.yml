@@ -53,13 +53,14 @@ jobs:
           name: Mirsa-v3-synthetic-offline-vector
           path: ${{ runner.temp }}/mirsa-v3-swift-output.json
           if-no-files-found: warn
-      - name: Offline independent Swift v4 typed synthetic fixture
+      - name: Offline independent Swift v4 slice-relative typed synthetic fixture
         if: ${{ inputs.compile_only == true }}
         run: |
           set -euo pipefail
           cd scripts/tests/native-handoff-v4
-          printf '%s  %s\n' '73a4e94d4878a27228c80776f10449082a01b2db3b98750a6c5cbfd933e03ea6' v4-inputs.json 'c649439da6803c0b66a50c422c6f4e6dd843fa8166834e31e4bd3f05daefbd07' independent.swift 'b47adc2192e3f5e6d104329858e9d353a3b22ccad301e0cf02b86e3d17891439' python-frozen.json | shasum -a 256 --check
-          swift independent.swift v4-inputs.json > "$RUNNER_TEMP/mirsa-v4-swift-typed-output.json"
+          printf '%s  %s\n' '73a4e94d4878a27228c80776f10449082a01b2db3b98750a6c5cbfd933e03ea6' v4-inputs.json 'c649439da6803c0b66a50c422c6f4e6dd843fa8166834e31e4bd3f05daefbd07' independent.swift 'b47adc2192e3f5e6d104329858e9d353a3b22ccad301e0cf02b86e3d17891439' python-frozen.json 'c79119fd3552031d53481280395bb3092dcecae0a3f561c7e84a0a6cf50e8774' independent-slice-relative.swift 'f9fcaa646c1a1a222f7316433022aea65fba6793245586e4f21f6a4df0a3e96d' slice-index-regression.swift | shasum -a 256 --check
+          swift slice-index-regression.swift
+          swift independent-slice-relative.swift v4-inputs.json > "$RUNNER_TEMP/mirsa-v4-swift-typed-output.json"
           chmod 400 "$RUNNER_TEMP/mirsa-v4-swift-typed-output.json"
           shasum -a 256 "$RUNNER_TEMP/mirsa-v4-swift-typed-output.json"
           python3 compare.py "$RUNNER_TEMP/mirsa-v4-swift-typed-output.json"
@@ -67,7 +68,7 @@ jobs:
         if: ${{ always() && inputs.compile_only == true }}
         uses: actions/upload-artifact@v4
         with:
-          name: Mirsa-v4-synthetic-typed-vector
+          name: Mirsa-v4-slice-relative-synthetic-typed-vector
           path: ${{ runner.temp }}/mirsa-v4-swift-typed-output.json
           if-no-files-found: warn
       - name: Synthetic purchase history parser and account-switch regression tests

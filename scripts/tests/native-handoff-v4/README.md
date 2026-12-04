@@ -28,3 +28,20 @@ structural payload compatibility, NOT Apple developer or target identity authori
 Real structural validation still needs raw-plist duplicate/type/point checks,
 RSA/cert matching, trusted authority, protected storage and channel gates.
 No fixture allowlist or source can be selected in production runtime.
+
+Slice-relative derivative
+
+The [original frozen run](https://github.com/Alaaaya/Mirsa-iOS/actions/runs/47374338801)
+failed with exit 133 and yielded empty stdout before comparison or iOS compile.
+Its unsymbolized trace does not prove the fault location. The derivative
+independent-slice-relative.swift SHA256 c79119fd3552031d53481280395bb3092dcecae0a3f561c7e84a0a6cf50e8774
+changes only the ciphertext and tag mutation indices to be relative to
+Data.startIndex. Nonzero indices in CryptoKit Data slices are a hypothesis
+for the trap, not a confirmed root cause. Original source, inputs and
+Python outputs remain unchanged. No expected output was regenerated.
+
+The standalone Foundation slice regression uses deliberately nonzero indices.
+SHA256 f9fcaa646c1a1a222f7316433022aea65fba6793245586e4f21f6a4df0a3e96d.
+The compile-only workflow verifies both added hashes and all three original
+hashes, runs the regression and the derivative, then preserves and hashes raw
+stdout before comparison. The derivative has not run at source freeze.
