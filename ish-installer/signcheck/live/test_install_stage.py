@@ -174,8 +174,8 @@ class LiveStreaming(unittest.TestCase):
 
 
 class HandoffGate(unittest.TestCase):
-    def test_shipped_helper_and_mirsa_build_do_not_support_handoff_yet(self):
-        self.assertNotIn('handoff', run.helper_capabilities(run.ROOT / 'mirsa-test-install-i386'))
+    def test_shipped_helper_supports_handoff_but_mirsa_build_does_not(self):
+        self.assertIn('handoff', run.helper_capabilities(run.ROOT / 'mirsa-test-install-i386'))
         ipa = run.ROOT / 'mirsa-update-unsigned.ipa'
         if ipa.exists():
             self.assertFalse(run.mirsa_consumes_handoff(ipa))
