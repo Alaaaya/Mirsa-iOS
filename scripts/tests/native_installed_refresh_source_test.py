@@ -65,4 +65,65 @@ class InstalledSourceChecks(unittest.TestCase):
         self.assertEqual(old(p),s.replace(insertion,""))
         p="rust-core/src/personal_nested.rs"
         self.assertEqual(old(p),read(p).replace("pub(super) fn authorized(", "fn authorized("))
+    def test_explicit_resign_outcomes(self):
+        s=read("ios-app/Apps/AppsStore.swift")
+        body=section(s,"    func resign(_ app:", "    // MARK: Real apps")
+        self.assertIn("async -> ContainerResignOutcome",body)
+        self.assertIn("return .skipped(",body)
+        self.assertIn("return .failed(error ??",body)
+        self.assertIn("return .completed",body)
+        self.assertIn("return .failed(error.localizedDescription)",body)
+        self.assertNotIn("else { return }",body)
+    def test_checkmark_only_explicit_completion(self):
+        s=section(read("ios-app/Apps/MirsaNativeRefresh.swift"),"    private static func containerLine", "    private static func failure")
+        self.assertIn('case .completed: return',s)
+        self.assertEqual(s.count("✓"),1)
+        self.assertIn("case .failed(let reason)",s)
+        self.assertIn("case .skipped(let reason)",s)
+    def test_remainder_unattempted_after_stop(self):
+        s=read("ios-app/Apps/MirsaNativeRefresh.swift")
+        self.assertIn("if stopped {",s)
+        self.assertIn("Not attempted after an earlier failure or skip.",s)
+        self.assertIn("case .failed, .skipped: stopped = true",s)
+        self.assertIn("outcome = await store.resign(app)",s)
+        self.assertNotIn("if let error = store.error",s)
+    def test_default_changed_certificate_only(self):
+        s=read("ios-app/Apps/MirsaNativeRefresh.swift")
+        self.assertIn("containerPolicy: ContainerPolicy = .changedCertificateOnly",s)
+        self.assertIn("for result in report.containers",s)
+        part=section(read("ios-app/Apps/AppsIntents.swift"),"struct RefreshAppsIntent","struct MirsaAppShortcuts")
+        self.assertNotIn("containerPolicy: .all",part)
+    def test_all_only_existing_all_intent(self):
+        s=read("ios-app/Apps/AppsIntents.swift")
+        self.assertEqual(s.count("containerPolicy: .all"),1)
+        self.assertIn("containerPolicy: .all",section(s,"struct RefreshAllAppsIntent","struct OpenAppInMirsaIntent"))
+        for p in ["ios-app/Apps/AppsView.swift","ios-app/Apps/DailyRefreshShortcutView.swift"]:
+            self.assertNotIn("containerPolicy: .all",read(p))
+    def test_changed_certificate_path_explicitly_skips(self):
+        s=read("ios-app/Apps/AppsStore.swift")
+        part=section(s,"    func resignContainerIfCertChanged", "    @discardableResult\n    func resign(")
+        self.assertIn("guard a.signedSerial != serial",part)
+        self.assertIn("Certificate unchanged; not attempted.",part)
+        for status in [".completed", ".failed(", ".skipped("]: self.assertIn(status,part)
+        self.assertIn("report.containers = await resignContainerIfCertChanged()",s)
+
+    def test_floating_add_menu_keeps_only_imports(self):
+        s=section(read("ios-app/Apps/AppsView.swift"),"    private var fab:",'.accessibilityIdentifier("apps-fab")')
+        self.assertIn("MirsaAddMenu(onFiles: { showPicker = true }, onLink: { showURLImport = true }, onBrowser: { showBrowser = true })",s)
+        for token in ["showHidden", "eye.slash", "apps-hidden", "التطبيقات المخفية"]:
+            self.assertNotIn(token,s)
+        menu=read("ios-app/Apps/MirsaAddMenu.swift")
+        for token in ["من الملفات","من رابط","المتصفح"]: self.assertIn(token,menu)
+
+    def test_apps_quick_panel_still_opens_hidden_sheet(self):
+        dock=section(read("ios-app/Apps/ExpandableGlassDock.swift"),"static func actions(for tab:", "case .sources:")
+        for token in ['"apps-files"', '"apps-link"', '"apps-hidden"', 'التطبيقات المخفية']:
+            self.assertIn(token,dock)
+        s=read("ios-app/Apps/AppsView.swift")
+        self.assertIn('case "apps-hidden": showHidden = true',s)
+        self.assertIn('.sheet(isPresented: $showHidden)',s)
+        self.assertIn('HiddenAppsView(store: hiddenStore)',s)
+        self.assertIn('HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID)',s)
+        self.assertIn('publisher(for: .mirsaShowHidden)',s)
+
 if __name__=="__main__": unittest.main()

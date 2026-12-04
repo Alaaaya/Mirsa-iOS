@@ -819,28 +819,55 @@ final class AppsStore: ObservableObject {
         return String(cString: p)
     }
 
-    /// After the development certificate changes, re-sign every container app.
-    func resignContainerIfCertChanged() async {
-        guard let serial = account?.certSerial, !serial.isEmpty else { return }
-        for var a in containerApps where a.signedSerial != serial {
+    enum ContainerResignOutcome {
+        case completed
+        case failed(String)
+        case skipped(String)
+    }
+    struct ContainerResignResult {
+        let name: String
+        let outcome: ContainerResignOutcome
+    }
+
+    /// Same changed-certificate-only operations as before, now with honest outcomes.
+    @discardableResult
+    func resignContainerIfCertChanged() async -> [ContainerResignResult] {
+        guard let serial = account?.certSerial, !serial.isEmpty else {
+            return containerApps.map { ContainerResignResult(name: $0.name, outcome: .skipped(L.t("err.notSignedIn"))) }
+        }
+        var results: [ContainerResignResult] = []
+        for var a in containerApps {
+            guard a.signedSerial != serial else {
+                results.append(ContainerResignResult(name: a.name, outcome: .skipped(
+                    tr5("Certificate unchanged; not attempted.", "الشهادة ما تغيرت؛ ما جربنا نوقّع.", de: "Zertifikat unverändert; nicht versucht.", ckb: "بڕوانامە نەگۆڕاوە؛ هەوڵ نەدرا.", kmr: "Sertîfîka neguheriye; nehat ceribandin."))))
+                continue
+            }
             let path = Self.appDir(a.id).path
-            if let o = try? await Task.detached(operation: { try SideloadService.containerSign(appDir: path) }).value {
+            do {
+                let o = try await Task.detached(operation: { try SideloadService.containerSign(appDir: path) }).value
                 Self.freshInodes(Self.appDir(a.id))
                 a.signedSerial = o["cert_serial"] as? String
                 upsert(a)
+                results.append(ContainerResignResult(name: a.name, outcome: .completed))
+            } catch {
+                results.append(ContainerResignResult(name: a.name, outcome: .failed(error.localizedDescription)))
             }
         }
+        return results
     }
 
-    func resign(_ app: ManagedApp) async {
-        guard busy == nil else { return }
+    @discardableResult
+    func resign(_ app: ManagedApp) async -> ContainerResignOutcome {
+        guard busy == nil else {
+            return .skipped(tr5("Busy; not attempted.", "مشغول؛ ما جربنا نوقّع.", de: "Beschäftigt; nicht versucht.", ckb: "سەرقاڵە؛ هەوڵ نەدرا.", kmr: "Mijûl e; nehat ceribandin."))
+        }
         let operation = MirsaOperationProgress.shared.begin(appID: app.id, phase: .signing)
         var outcome: MirsaCompletionFeedback.Outcome = .failure
         defer {
             MirsaOperationProgress.shared.finish(operation)
             MirsaCompletionFeedback.shared.finish(operationID: operation, outcome: outcome)
         }
-        guard await ensureSession() else { return }
+        guard await ensureSession() else { return .failed(error ?? L.t("err.notSignedIn")) }
         busy = L.t("busy.signing"); defer { busy = nil }
         var a = app
         let path = Self.appDir(a.id).path
@@ -849,9 +876,11 @@ final class AppsStore: ObservableObject {
             a.signedSerial = o["cert_serial"] as? String
             upsert(a)
             outcome = .success
+            return .completed
         } catch {
             outcome = MirsaCompletionFeedback.outcome(for: error)
             self.error = error.localizedDescription
+            return .failed(error.localizedDescription)
         }
     }
 
@@ -958,6 +987,7 @@ final class AppsStore: ObservableObject {
         var renewed: [String] = []
         var failed: [(name: String, reason: String)] = []
         var attempted: Int { renewed.count + failed.count }
+        var containers: [ContainerResignResult] = []
     }
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
@@ -977,7 +1007,7 @@ final class AppsStore: ObservableObject {
             }
         }
         error = report.failed.last?.reason
-        await resignContainerIfCertChanged()
+        report.containers = await resignContainerIfCertChanged()
         if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
         if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()

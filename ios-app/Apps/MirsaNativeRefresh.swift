@@ -42,8 +42,10 @@ struct MirsaRenewalResult {
 
 @MainActor
 enum MirsaRenewalCoordinator {
+    enum ContainerPolicy { case changedCertificateOnly, all }
     private static var running = false
-    static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil) async -> MirsaRenewalResult {
+    static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil,
+                    containerPolicy: ContainerPolicy = .changedCertificateOnly) async -> MirsaRenewalResult {
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
             return failure(tr5("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من ملف الاقتران.", de: "LocalDevVPN aktivieren und Kopplungsdatei prüfen.", ckb: "LocalDevVPN چالاک بکە و فایلی هاوتاکردن بپشکنە.", kmr: "LocalDevVPN çalak bike û pelê cotkirinê kontrol bike."))
@@ -61,14 +63,25 @@ enum MirsaRenewalCoordinator {
         let report = await store.refreshAllDetailed(vm: vm, withinDays: withinDays, includeLegacySelf: false)
         var lines = [L.f("refresh.report.ok", report.renewed.count, report.attempted)]
         for item in report.failed { lines.append("\(item.name): \(item.reason)") }
-        for app in store.apps where app.location == .container {
-            store.error = nil
-            await store.resign(app)
-            if let error = store.error {
-                lines.append("\(app.name): \(error)")
-                break
+        switch containerPolicy {
+        case .changedCertificateOnly:
+            for result in report.containers { lines.append(containerLine(result)) }
+        case .all:
+            var stopped = false
+            for app in store.apps where app.location == .container {
+                let outcome: AppsStore.ContainerResignOutcome
+                if stopped {
+                    outcome = .skipped(tr5("Not attempted after an earlier failure or skip.", "ما جربنا بعد فشل أو تخطي سابق.", de: "Nach vorherigem Fehler oder Überspringen nicht versucht.", ckb: "دوای هەڵە یان تێپەڕاندنی پێشوو هەوڵ نەدرا.", kmr: "Piştî têkçûn an derbaskirina berê nehat ceribandin."))
+                } else {
+                    store.error = nil
+                    outcome = await store.resign(app)
+                    switch outcome {
+                    case .completed: break
+                    case .failed, .skipped: stopped = true
+                    }
+                }
+                lines.append(containerLine(AppsStore.ContainerResignResult(name: app.name, outcome: outcome)))
             }
-            lines.append("\(app.name): ✓")
         }
         do {
             try await MirsaNativeRefresh.shared.refresh()
@@ -79,6 +92,14 @@ enum MirsaRenewalCoordinator {
         }
         // No successful self-renewal receipt exists. Never hide partial failure.
         return MirsaRenewalResult(succeeded: false, message: lines.joined(separator: "\n"))
+    }
+
+    private static func containerLine(_ result: AppsStore.ContainerResignResult) -> String {
+        switch result.outcome {
+        case .completed: return "\(result.name): ✓"
+        case .failed(let reason): return "\(result.name): ✗ \(reason)"
+        case .skipped(let reason): return "\(result.name): \(reason)"
+        }
     }
 
     private static func failure(_ message: String) -> MirsaRenewalResult {

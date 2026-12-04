@@ -143,7 +143,7 @@ struct RefreshAllAppsIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel())
+            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(), containerPolicy: .all)
         let succeeded = result.succeeded
         let message = result.message
         let center = UNUserNotificationCenter.current()

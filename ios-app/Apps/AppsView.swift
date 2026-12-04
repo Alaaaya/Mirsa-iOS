@@ -474,7 +474,7 @@ struct AppsTab: View {
                 Label(L.t("menu.toReal"), systemImage: "iphone.and.arrow.forward")
             }
             .disabled(store.slotsLeft == 0)
-            Button { Task { await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
+            Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
             Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
             Button { shortcutError = HomeShortcut.add(app) } label: {
                 Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")
@@ -500,12 +500,7 @@ struct AppsTab: View {
 
     private var fab: some View {
         Menu {
-            // Patch #64: the add menu is the shared MirsaAddMenu (same order
-            // and icons as the Projects page); Hidden apps stays appended
-            // after the import trio (#60).
-            MirsaAddMenu(onFiles: { showPicker = true }, onLink: { showURLImport = true }, onBrowser: { showBrowser = true }) {
-                Button { showHidden = true } label: { Label(tr5("Hidden apps", "التطبيقات المخفية", de: "Versteckte Apps", ckb: "ئەپە شاراوەکان", kmr: "Sepanên veşartî"), systemImage: "eye.slash") }
-            }
+            MirsaAddMenu(onFiles: { showPicker = true }, onLink: { showURLImport = true }, onBrowser: { showBrowser = true })
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .bold))
