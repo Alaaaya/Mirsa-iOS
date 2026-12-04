@@ -267,3 +267,49 @@ no replay reconnect/reapply, no secrets in logs/files/URLs/clipboard, no auth/
 sign/install from pending/verification, no legacy or unavailable-channel fallback.
 All native activation remains disabled until security review, executable offline
 cross-language tests, checked signed-identity capabilities and compile CI succeed.
+
+Review corrections (reviewer 528521bb, applied to this draft)
+
+This document replaces v2 explicitly; no v2/v3 mixing. Version value is integer3
+in request, envelope and plaintext. The three frozen strings are
+MirsaNativeRefresh/v3 (AAD first line), MirsaNativeRefresh/v3/key (HKDF info
+prefix) and MirsaNativeRefresh/v3/approval (fingerprint prefix). Any other
+version or domain string is rejected, and cross-version fixtures must fail.
+
+Identifier grammar correction: pairing identifiers AND peer_udid are1..128 bytes
+of ASCII letters, digits and hyphen only, exactly as the current native pinned
+parser. This replaces any earlier wording about arbitrary noncontrol ASCII on
+both sides. peer_alt_irk is omitted or exactly16 decoded bytes; null, empty
+encoded value, other lengths and unknown fields reject. Weak peer key,
+host key equal peer key and host seed/public mismatch also reject.
+
+AAD source: native takes request fields from protected pending state, and
+sender_public_key plus device_id_sha256 from the initially untrusted envelope.
+Successful AEAD authenticates them but grants no device authority. Before the
+fingerprint is displayed native requires SHA256(UTF8 plaintext pairing_record.peer_udid)
+equal envelope device_id_sha256. After the tap the live nonempty authenticated
+RSD UniqueDeviceID must equal that peer_udid and reproduce that hash. No
+metadata or missing-value fallback.
+
+Restricted verifier: the existing generic tunnel connect capability must never
+reach pending/import code. A private one-shot verifier consumes the approved
+transaction, performs ONLY pinned peer verification and live identity read,
+drops all transport, and returns a result bound to the exact request, transcript
+and state generation. No service client, socket, tunnel or session survives.
+
+Approval binding: volatile approval is bound to immutable request, complete
+transcript and monotonically increasing state generation. After EVERY await and
+immediately before commit recheck generation, request, transcript, both expiry
+deadlines, foreground and unlocked state. Actor isolation alone is insufficient
+against reentrant rotation. Cancellation, replacement input, backgrounding,
+locking or restart invalidates approval and prevents late completion from
+committing. Active credentials survive every rejection, timeout or Keychain failure.
+
+UI text must state that «هاد جهازي» attests the intended device and matching full
+transcript, not cryptographic proof of physical co-location. Signed
+main/extension identity and certificate authorization gates stay unresolved
+until implemented and tested; CandidateArtifact stays noninstallable.
+
+Additional required vectors: device-hash substitution, payload/live-peer mismatch,
+all v2/v3 mixing cases, malformed optional IRK, request rotation during
+verification, lock/background cancellation, restart and commit failure.
