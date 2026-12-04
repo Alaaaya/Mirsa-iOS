@@ -1,0 +1,14 @@
+{
+  "contract_commit": "d24b9e899665888b59d1fc0821a1d41fa30be2ba",
+  "scope": "synthetic crypto framing only; no typed payload/schema/certificate/Apple trust coverage",
+  "recipient_private_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+  "sender_private_hex": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+  "request_id": "e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+  "created_at": 1800000000,
+  "expires_at": 1800000600,
+  "bundle_id": "com.example.mirsa.fixture",
+  "team_id": "TESTTEAM01",
+  "live_udid": "TEST-DEVICE-0001",
+  "nonce_hex": "101112131415161718191a1b",
+  "plaintext_utf8": "{\"v\":3,\"request_id\":\"e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff\",\"fixture\":\"synthetic crypto only\"}"
+}

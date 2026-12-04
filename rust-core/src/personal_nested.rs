@@ -98,7 +98,7 @@ pub(super) fn apply_removals(root: &Path, o: &Options) -> Result<()> {
     }
     Ok(())
 }
-fn authorized(request: &Value, allowed: &Value) -> bool {
+pub(super) fn authorized(request: &Value, allowed: &Value) -> bool {
     match (request,allowed) {
         (Value::String(r),Value::String(a)) => matches_id(a,r),
         (Value::Array(rs),Value::Array(as_)) => rs.iter().all(|r| as_.iter().any(|a| authorized(r,a))),
