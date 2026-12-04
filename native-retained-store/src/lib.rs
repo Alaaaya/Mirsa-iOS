@@ -1,5 +1,5 @@
 //! Disconnected native source. No production registration, FFI export or constructor.
-//! Tests use memory storage only. Platform ownership code is compiled, never run.
+//! Credential tests use memory only; Linux ownership and journal tests use disposable files.
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -396,3 +396,6 @@ mod tests;
 
 #[allow(dead_code)]
 mod apple;
+
+#[allow(dead_code)]
+mod issued_journal;

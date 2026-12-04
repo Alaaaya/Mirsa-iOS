@@ -1,7 +1,7 @@
 use super::*;
 use ed25519_dalek::{Signer,SigningKey};
 #[derive(Default)]
-struct Memory { data:BTreeMap<String,Vec<u8>>, calls:usize, fault:Option<(usize,bool)>, deletes:Vec<String> }
+pub(super) struct Memory { pub(super) data:BTreeMap<String,Vec<u8>>, pub(super) calls:usize, pub(super) fault:Option<(usize,bool)>, pub(super) deletes:Vec<String> }
 impl Memory {
     fn before(&mut self)->Result<()> {self.calls+=1;if self.fault==Some((self.calls,false)){return Err(Error::Storage);} Ok(())}
     fn after(&self)->Result<()> {if self.fault==Some((self.calls,true)){return Err(Error::Storage);}Ok(())}
