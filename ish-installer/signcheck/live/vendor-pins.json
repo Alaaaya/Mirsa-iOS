@@ -1111,7 +1111,7 @@
     {
       "path": "mirsa-test-install-i386",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "2bb5f07353fb780b026c206cd6939c00687823b23f0f10c265f5519424684e0f"
+      "sha256": "ddec73481a4a51f42e6b98831cc80948acbfbcfb23f19d0fe5ab9a835c46d6c5"
     },
     {
       "path": "mirsa_tui.py",

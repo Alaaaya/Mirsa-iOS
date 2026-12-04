@@ -38,6 +38,20 @@ class SetupRoute(unittest.TestCase):
    with patch.object(s.transfer,"prepare",side_effect=fail),patch.object(s.transfer,"send_prepared") as send:
     with self.assertRaises(RuntimeError):s.finish_transfer("signed","key",b"cert","x@y","0"*40,"helper",d)
     send.assert_not_called();self.assertFalse((Path(d)/"setup-transfer-input.json").exists())
+ def test_window_notice_covers_return_import_and_no_automatic_retry(self):
+  with patch.object(s.r,"progress") as progress,patch.object(s.r,"choice_prompt",return_value="cancel"):
+   with self.assertRaises(s.BoundaryError):s.confirm_transfer()
+   text=progress.call_args.args[0]
+   for part in ("10 دقائق","من فتح Setup","ترجع تفتحه ليستورد","Apple والبناء خلصوا","بدون إعادة تلقائية"):
+    self.assertIn(part,text)
+ def test_cancel_during_native_transfer_cleans_only_generated_input(self):
+  with tempfile.TemporaryDirectory() as d,patch.object(s,"confirm_transfer"):
+   identity=Path(d)/"retained-key.der";identity.write_bytes(b"existing-synthetic-key")
+   def prepare(*args):Path(args[6]).write_bytes(b"synthetic-input")
+   with patch.object(s.transfer,"prepare",side_effect=prepare),patch.object(s.transfer,"send_prepared",side_effect=KeyboardInterrupt):
+    with self.assertRaises(KeyboardInterrupt):s.finish_transfer("signed","key",b"cert","x@y","0"*40,"helper",d)
+   self.assertFalse((Path(d)/"setup-transfer-input.json").exists())
+   self.assertEqual(identity.read_bytes(),b"existing-synthetic-key")
  def test_full_production_caller_same_signing_certificate_and_oneattempt(self):
   with tempfile.TemporaryDirectory() as d,contextlib.ExitStack() as stack:
    home=Path(d);ipa,sha,meta=self.artifact(d);root=home/"program";root.mkdir();(root/"vendor-pins.json").write_text('{"files":[]}')

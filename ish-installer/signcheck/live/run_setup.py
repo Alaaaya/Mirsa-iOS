@@ -35,7 +35,7 @@ def artifact(path,digest,metadata):
  return path
 def confirm_transfer():
  # Cancel-first explicit foreground boundary. No timer, background poll or autorun.
- r.progress("افتح Mirsa Setup مرة ليجهّز الاستقبال، بعدين ارجع لـ iSH. النقل رح يكون مشفّر وبدون كلمة سر أو توكن.")
+ r.progress("تسجيل Apple والبناء خلصوا قبل فتح Setup. افتح Mirsa Setup ليجهّز الاستقبال، وبعدها ارجع فوراً لـ iSH للإرسال المشفّر. عندك 10 دقائق من فتح Setup، وضمنها لازم ترجع تفتحه ليستورد البيانات. مو 10 دقائق للإرسال لحاله. إذا الوقت ما بكفّي رح نوقف بدون إعادة تلقائية.")
  answer=r.choice_prompt(Prompt("رجعت من Mirsa Setup وبدك ترسل الشهادة والمفتاح والاقتران المشفّرين مرة واحدة؟",kind="choice",options=(("إلغاء","cancel"),("إرسال مشفّر","transfer"))))
  if answer!="transfer":raise BoundaryError("Setup transfer cancelled; no transfer performed")
 def finish_transfer(signed,key,cert,email,udid,binary,work):
@@ -46,7 +46,7 @@ def finish_transfer(signed,key,cert,email,udid,binary,work):
   transfer.send_prepared(binary,local,r.device_command)
  finally:
   if os.path.lexists(local):local.unlink()
- r.progress("وصل الظرف المشفّر. ارجع وافتح Mirsa Setup ليستورد البيانات. الاستيراد على الجهاز لسا مو مؤكّد.")
+ r.progress("وصل الظرف المشفّر. ارجع فوراً وافتح Mirsa Setup ليستورد البيانات قبل انتهاء مهلة الـ 10 دقائق من فتحه الأول. الاستيراد على الجهاز لسا مو مؤكّد، وما في إعادة تلقائية.")
 def main(args):
  if args.setup_ipa_sha256.lower()!=EXPECTED_SETUP_SHA256:raise BoundaryError("Immutable reviewed Setup IPA required")
  ipa=artifact(args.setup_ipa,args.setup_ipa_sha256,args.setup_metadata)
@@ -59,7 +59,7 @@ def main(args):
  for entry in pins["files"]:
   path=Path(entry["path"])
   if path.is_absolute() or ".." in path.parts:raise BoundaryError("Invalid payload pin")
-  if str(path).startswith("vendor/") and hashlib.sha256((r.ROOT/path).read_bytes()).hexdigest()!=entry["sha256"]:raise BoundaryError("Vendored source hash mismatch")
+  if hashlib.sha256((r.ROOT/path).read_bytes()).hexdigest()!=entry["sha256"]:raise BoundaryError("Vendored source hash mismatch")
  with store.locked(),tempfile.TemporaryDirectory(prefix="setup-",dir=private) as work:
   work=Path(work);device_file=work/"device.plist"
   marker=private/"apple-login-attempted"
