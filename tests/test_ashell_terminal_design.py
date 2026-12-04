@@ -128,6 +128,20 @@ class TerminalDesignTests(unittest.TestCase):
             self.assertIn('WARNING',clean('Name\x1b]unclosed Serial ABC123 WARNING'))
             self.assertNotIn('\x1b',clean('Name\x1b]unclosed Serial ABC123 WARNING'))
 
+    def test_actual_sorani_warning_joiners_survive_both_cleaners(self):
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('joiner_bootstrap',ROOT/'ashell-port-installer/bootstrap.py')
+        bootstrap=importlib.util.module_from_spec(spec);spec.loader.exec_module(bootstrap)
+        warnings=[row['ckb'] for row in locale.CATALOGUE.values() if '\u200c' in row.get('ckb','')]
+        self.assertEqual(len(warnings),5)
+        for text in warnings:
+            for clean in (ui._clean,bootstrap.terminal_clean):
+                self.assertEqual(clean(text),text)
+                self.assertEqual(clean(text+'\u200d'),text+'\u200d')
+                for control in ('\u202e','\u2066','\u200b','\x00','\x07'):
+                    self.assertEqual(clean(text+control),text)
+        self.assertEqual(locale.tr('Fast. Private. Yours.','ar'),'سريع. خاص. إلك.')
+
     def test_legacy_encoding_no_crash(self):
         class ASCII(Terminal):
             encoding='ascii'

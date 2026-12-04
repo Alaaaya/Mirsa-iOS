@@ -714,7 +714,7 @@ def terminal_language():
 
 def terminal_clean(text):
     text = re.sub(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\](?:(?!\x07|\x1b\\)[\s\S])*(?:\x07|\x1b\\))', '', str(text))
-    return ''.join(c for c in text if c == '\n' or not unicodedata.category(c).startswith('C'))
+    return ''.join(c for c in text if c in ('\n', '\u200c', '\u200d') or not unicodedata.category(c).startswith('C'))
 
 
 def terminal_text(text):

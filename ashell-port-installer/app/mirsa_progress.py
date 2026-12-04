@@ -20,7 +20,7 @@ _ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\](?:(?!\x07|\x1b\\)[\s\S])*(?:\
 def _clean(text):
     # Suppress ANSI, CR, directional overrides and other terminal controls.
     text = _ANSI.sub('', str(text).replace('\t', ' '))
-    return ''.join(c for c in text if c == '\n' or not unicodedata.category(c).startswith('C'))
+    return ''.join(c for c in text if c in ('\n', '\u200c', '\u200d') or not unicodedata.category(c).startswith('C'))
 
 def safe_output(text, stream):
     # ASCII-only/legacy terminal encodings must not abort an installation.
