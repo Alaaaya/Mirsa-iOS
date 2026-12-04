@@ -117,7 +117,7 @@ class CleanPackageTests(unittest.TestCase):
     def test_extracted_package_all_26_app_tests_without_ambient_six(self):
         self.assertIn("six resolved only from payload", self.isolated("application-suite"))
 
-    def test_quota_flow_and_typed_ui_without_ambient_packages(self):
+    def test_quota_flow_and_confirmation_buttons_without_ambient_packages(self):
         self.assertIn("six resolved only from payload", self.isolated("certificate-suite"))
 
     def test_missing_six_is_detected_without_site_packages_fallback(self):

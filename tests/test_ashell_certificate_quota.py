@@ -55,7 +55,7 @@ class Quota(unittest.TestCase):
         self.net.start()
         self.addCleanup(self.net.stop)
 
-    def flow(self, answers=("certificate-1", "REVOKE BB"), lists=None,
+    def flow(self, answers=("certificate-1", "revoke-selected-certificate"), lists=None,
              errors=None, revoke_error=None):
         self.prompts = []
         answer = iter(answers)
@@ -85,16 +85,18 @@ class Quota(unittest.TestCase):
         self.revoke.assert_not_called()
         self.assertEqual(self.submit.call_count, 1)
 
-    def test_named_selection_then_typed_confirm_one_revoke_one_new_csr(self):
+    def test_numbered_selection_then_explicit_button_one_revoke_one_new_csr(self):
         self.flow()
         self.assertIsNone(self.error)
         self.assertIs(self.result[0], self.new)
         self.revoke.assert_called_once_with(None, TEAM, "BB")
         self.assertEqual(self.submit.call_count, 2)
         self.assertEqual(self.listing.call_count, 5)
-        self.assertEqual([q.kind for q in self.prompts], ["choice", "certificate-confirm"])
-        self.assertFalse(self.prompts[1].options)
-        self.assertIn("REVOKE BB", self.prompts[1].message)
+        self.assertEqual([q.kind for q in self.prompts], ["choice", "choice"])
+        self.assertEqual(self.prompts[1].options[0][1], "")
+        self.assertEqual(self.prompts[1].options[1], ("إلغاء هالشهادة", "revoke-selected-certificate"))
+        self.assertIn("الرقم التسلسلي BB", self.prompts[1].message)
+        self.assertTrue(self.prompts[0].options[1][0].startswith("1) "))
         self.assertIn("قد تتوقف", self.prompts[0].message)
         self.assertIn("الإنشاء", self.prompts[0].message)
         self.assertIn("الجهاز", self.prompts[0].message)
@@ -104,7 +106,7 @@ class Quota(unittest.TestCase):
         for answers in [("",), (None,), ("cancel",), ("certificate-9",),
                         ("certificate-0,certificate-1",), ([],),
                         ("certificate-1", ""), ("certificate-1", "yes"),
-                        ("certificate-1", "revoke-one"), ("certificate-1", "REVOKE AA"),
+                        ("certificate-1", "revoke-one"), ("certificate-1", "REVOKE AA"), ("certificate-1", "REVOKE BB"),
                         ("certificate-1", "REVOKE BB "), ("certificate-1", True)]:
             with self.subTest(answers=answers):
                 self.flow(answers=answers)
@@ -292,7 +294,7 @@ class Quota(unittest.TestCase):
                             return {"resultCode": 0}
                         raise AssertionError("Unexpected API operation")
                 portal = Portal()
-                answers = iter(("certificate-1", "REVOKE BB"))
+                answers = iter(("certificate-1", "revoke-selected-certificate"))
                 with patch.object(c, "emit"):
                     with self.assertRaises((BoundaryError, ValueError, TypeError)):
                         c.retrieve(portal, TEAM, self.key, None, lambda _: next(answers))
@@ -308,48 +310,38 @@ class Quota(unittest.TestCase):
                 c.certificates(None, TEAM)
 
 
-class TypedConfirmationUI(unittest.TestCase):
-    def test_text_form_empty_initial_safe_default_and_typed_result(self):
-        prompt = tui.Prompt("Type REVOKE BB", kind="certificate-confirm")
-        for result, expected in (("", ""), (("REVOKE BB",), "REVOKE BB"), (("",), "")):
-            with patch.object(tui, "Form") as form:
-                form.return_value.run.return_value = result
-                self.assertEqual(tui.text_prompt(prompt, timeout=180), expected)
-            args, kwargs = form.call_args
-            self.assertEqual(args[2], [("اكتب نص التأكيد كما هو", False)])
-            self.assertEqual(kwargs["actions"], (("إلغاء بدون إلغاء شهادة", ""),))
-            self.assertTrue(kwargs["allow_empty"])
-            form.return_value.run.assert_called_once_with(timeout=180, default="")
+class ConfirmationButtonsUI(unittest.TestCase):
+    def prompt(self):
+        return tui.Prompt("تحذير", kind="choice",
+                          options=(("إلغاء العملية", ""), ("إلغاء هالشهادة", "revoke-selected-certificate")))
 
-    def test_typed_confirmation_real_terminal_input(self):
-        from prompt_toolkit.input.defaults import create_pipe_input
-        from prompt_toolkit.output import DummyOutput
-        original = tui.Form
-        def factory(*args, **kwargs):
-            return original(*args, input=pipe, output=DummyOutput(), **kwargs)
-        with create_pipe_input() as pipe:
-            pipe.send_text("REVOKE BB\t\r")
-            with patch.object(tui, "Form", side_effect=factory):
-                self.assertEqual(tui.text_prompt(tui.Prompt("Type", kind="certificate-confirm"), timeout=2), "REVOKE BB")
-
-    def test_no_input_real_timer_returns_empty_not_confirmation(self):
+    def actual(self, keystrokes, timeout=.02):
         from prompt_toolkit.input.defaults import create_pipe_input
         from prompt_toolkit.output import DummyOutput
         original = tui.Form
         with create_pipe_input() as pipe:
             def factory(*args, **kwargs):
                 return original(*args, input=pipe, output=DummyOutput(), **kwargs)
+            if keystrokes:
+                pipe.send_text(keystrokes)
             with patch.object(tui, "Form", side_effect=factory):
-                self.assertEqual(tui.text_prompt(tui.Prompt("Type", kind="certificate-confirm"), timeout=.02), "")
+                return tui.text_prompt(self.prompt(), timeout=timeout)
 
-    def test_installer_passes_timeout_for_both_kinds(self):
+    def test_initial_enter_is_cancel_not_revoke(self):
+        self.assertEqual(self.actual("\r", timeout=2), "")
+
+    def test_explicit_move_to_revoke_button_and_enter(self):
+        self.assertEqual(self.actual("\t\r", timeout=2), "revoke-selected-certificate")
+
+    def test_unanswered_timeout_is_cancel(self):
+        self.assertEqual(self.actual(""), "")
+
+    def test_installer_times_both_screens_with_safe_first_action(self):
         spec = importlib.util.spec_from_file_location("quota_app", ROOT / "app/run.py")
         app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
-        for kind in ("choice", "certificate-confirm"):
-            prompt = tui.Prompt("test", kind=kind, options=(("Cancel", ""),) if kind == "choice" else ())
-            with patch.object(tui, "text_prompt", return_value="") as ui_prompt, patch.object(app, "choice_prompt", ui_prompt):
-                app.timed_choice_prompt(prompt)
-            ui_prompt.assert_called_once_with(prompt, timeout=180)
+        with patch.object(tui, "text_prompt", return_value="") as ui_prompt, patch.object(app, "choice_prompt", ui_prompt):
+            app.timed_choice_prompt(self.prompt())
+        ui_prompt.assert_called_once_with(self.prompt(), timeout=180)
 
 
 if __name__ == "__main__":

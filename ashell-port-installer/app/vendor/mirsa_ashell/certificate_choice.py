@@ -194,21 +194,21 @@ def choose_one(certs, choose, team):
         lines.append(label + ("" if allowed else " | غير قابلة للاختيار: هوية غير مؤكدة"))
         if allowed:
             token = "certificate-" + str(i)
-            options.append((label, token))
+            options.append((str(i + 1) + ") " + label, token))
             available[token] = cert
     selection = choose(Prompt("\n".join(lines), kind="choice", options=tuple(options)))
     selected = available.get(selection) if isinstance(selection, str) else None
     if selected is None:
         raise BoundaryError("لم يتم الاختيار. لم تُلغَ أي شهادة.")
-    phrase = "REVOKE " + selected.serial_number
-    # A separate editable text field, never a yes button or prefilled value.
+    # A distinct second choice screen. Cancel is the initial focused action.
     confirm = choose(Prompt(
         "تأكيد إلغاء هذه الشهادة فقط\n" + metadata(selected)
-        + "\nتحذير: كل تطبيق يستخدم هذه الشهادة قد يتوقف."
-        + "\nللتأكيد اكتب النص التالي حرفياً، أو اتركه فارغاً للإلغاء\n" + phrase,
-        kind="certificate-confirm"))
-    if not isinstance(confirm, str) or confirm != phrase:
-        raise BoundaryError("التأكيد غير مطابق. لم تُلغَ أي شهادة.")
+        + "\nتحذير: كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore."
+        + "\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.",
+        kind="choice", options=(("إلغاء العملية بدون إلغاء شهادات", ""),
+                                ("إلغاء هالشهادة", "revoke-selected-certificate"))))
+    if confirm != "revoke-selected-certificate":
+        raise BoundaryError("لم يتم تأكيد الإلغاء. لم تُلغَ أي شهادة.")
     return selected
 
 
@@ -247,7 +247,7 @@ def retrieve(session, team, key, home, choose):
         if quota.code != 7460:
             raise
         quota_context = quota
-        emit("خطأ أبل 7460: لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك الكتابي.")
+        emit("خطأ أبل 7460: لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك.")
         # Refresh quota state and try existing-key reuse again before any prompt.
         certs = certificates(session, team)
         found = matching_key(certs, key, home)
