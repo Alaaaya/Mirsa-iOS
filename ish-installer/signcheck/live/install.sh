@@ -37,16 +37,16 @@ if [ -e /dev/location ]; then
   location_pid=$!
 fi
 # END LOCATION KEEPALIVE
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/4ecb3ac395bdb22c78a7fce81ddf74258f3b4dc7/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' 'd4727816cfe4ba06166e233bb2cefb60ecf087e1e3b0f1cf1b5c490b6c2c0b02' "$work/payload.tgz" | sha256sum -c -
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/4df805b6b84f1297f14a96ff08bbeb0d9b7cdea3/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' '1dbeb21bbe9502116837a20f14c0a88629e0f933b798524d1c1935beefeffa67' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
 # BEGIN CHILD STATUS
 child_status=0
-MIRSA_INSTALLER_COMMIT=4ecb3ac395bdb22c78a7fce81ddf74258f3b4dc7 python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
+MIRSA_INSTALLER_COMMIT=4df805b6b84f1297f14a96ff08bbeb0d9b7cdea3 python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
 if [ "$child_status" -eq 159 ]; then
   # Fixed vocabulary only. Never capture child output or exception details.
-  diagnostic='{ "installer_commit":"4ecb3ac395bdb22c78a7fce81ddf74258f3b4dc7","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
+  diagnostic='{ "installer_commit":"4df805b6b84f1297f14a96ff08bbeb0d9b7cdea3","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
   curl -fsS --connect-timeout 5 --max-time 8 --max-redirs 0 --noproxy '*' \
     -H 'Content-Type: application/json' -H 'User-Agent: Mirsa-Installer-Diagnostic/1' \
     --data-binary "$diagnostic" -o /dev/null \
