@@ -24,6 +24,7 @@ mod service_check;
 mod test_install;
 mod install_protocol;
 mod mirsa_update;
+mod handoff;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
@@ -142,6 +143,10 @@ async fn run() -> Result<()> {
             Err(_) if (args[0] == "--install-test" || args[0] == "--install-mirsa-update") => Err(install_protocol::failure("install-total", "TimeoutError").into()),
             Err(e) => Err(e.into()),
         };
+    }
+    if args == ["--capabilities"] {
+        std::println!("{}", install_protocol::CAPABILITIES);
+        return Ok(());
     }
     if args.iter().any(|a| a == "--version") {
         std::println!("Mirsa pairing probe 0.3.3 ({})", std::env::consts::ARCH);
@@ -459,6 +464,7 @@ fn valid_signcheck_args(args: &[String]) -> bool {
     match args {
         [flag,path] if flag == "--mirsa-update-info" => !path.is_empty() && !path.starts_with("--"),
         [flag,path,snapshot] if flag == "--install-mirsa-update" => !path.is_empty() && !path.starts_with("--") && !snapshot.is_empty() && !snapshot.starts_with("--"),
+        [flag,path,snapshot,h,session] if flag == "--install-mirsa-update" && h == "--handoff" => [path,snapshot,session].iter().all(|v|!v.is_empty() && !v.starts_with("--")),
         [flag, path] if flag == "--test-info" => !path.is_empty() && !path.starts_with("--"),
         [flag, path, bundle] if flag == "--install-test" => !path.is_empty() && !path.starts_with("--") && crate::test_install::allowed(bundle),
         _ => false,
@@ -470,6 +476,10 @@ mod wifi_cli_tests {
     fn exact_standalone_operations_only() {
         for args in [vec!["--test-info","/tmp/private.plist"],vec!["--install-test","/tmp/test.ipa","com.alaa.mirsa.signcheck.ABCDE12345"]] {
             assert!(super::valid_signcheck_args(&args.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
+        }
+        assert!(super::valid_signcheck_args(&["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff","/tmp/h.plist"].iter().map(|s|s.to_string()).collect::<Vec<_>>()));
+        for bad in [vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--other","/tmp/h"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff","--debug"]] {
+            assert!(!super::valid_signcheck_args(&bad.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
         }
         for args in [vec!["--test-info"],vec!["--test-info","--re-pair-secure"],vec!["--test-info","x","--read-device"],vec!["--install-test","x","com.alaa.mirsa.S72V3W2Y49"],vec!["--install-test","x","com.alaa.mirsa.signcheck.ABCDE12345","--pair-secure"]] {
             assert!(!super::valid_signcheck_args(&args.iter().map(|s|s.to_string()).collect::<Vec<_>>()));

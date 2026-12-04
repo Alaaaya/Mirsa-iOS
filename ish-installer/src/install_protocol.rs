@@ -14,6 +14,52 @@ pub fn failure(stage: &'static str, class: &'static str)->InstallFailure {Instal
 pub async fn step<T,E>(stage: &'static str, f: impl Future<Output=Result<T,E>>)->Result<T,InstallFailure> {
     match tokio::time::timeout(Duration::from_secs(45),f).await {Ok(Ok(v))=>Ok(v),Ok(Err(_))=>Err(failure(stage,"OperationError")),Err(_)=>Err(failure(stage,"TimeoutError"))}
 }
+/// Helper capability marker. Python scans the shipped binary for this exact
+/// text instead of running an unknown flag on an older helper.
+pub const CAPABILITIES: &str = "MIRSA_HELPER_CAPS_V1 progress afc-detail cleanup-warning handoff;";
+/// Fixed AFC status names only (idevice AfcError codes). Never Display text.
+pub fn afc_detail(e:&idevice::IdeviceError)->(i32,&'static str){
+    use idevice::afc::errors::AfcError as A;
+    match e {
+        idevice::IdeviceError::Afc(a)=>(a.sub_code(),match a {
+            A::Success=>"Success",A::UnknownError=>"UnknownError",A::OpHeaderInvalid=>"OpHeaderInvalid",A::NoResources=>"NoResources",
+            A::ReadError=>"ReadError",A::WriteError=>"WriteError",A::UnknownPacketType=>"UnknownPacketType",A::InvalidArg=>"InvalidArg",
+            A::ObjectNotFound=>"ObjectNotFound",A::ObjectIsDir=>"ObjectIsDir",A::PermDenied=>"PermDenied",A::ServiceNotConnected=>"ServiceNotConnected",
+            A::OpTimeout=>"OpTimeout",A::TooMuchData=>"TooMuchData",A::EndOfData=>"EndOfData",A::OpNotSupported=>"OpNotSupported",
+            A::ObjectExists=>"ObjectExists",A::ObjectBusy=>"ObjectBusy",A::NoSpaceLeft=>"NoSpaceLeft",A::OpWouldBlock=>"OpWouldBlock",
+            A::IoError=>"IoError",A::OpInterrupted=>"OpInterrupted",A::OpInProgress=>"OpInProgress",A::InternalError=>"InternalError",
+            A::MuxError=>"MuxError",A::NoMem=>"NoMem",A::NotEnoughData=>"NotEnoughData",A::DirNotEmpty=>"DirNotEmpty",
+            A::UnknownOpcode=>"UnknownOpcode",A::InvalidMagic=>"InvalidMagic",A::MissingAttribute=>"MissingAttribute",#[allow(unreachable_patterns)] _=>"Unlisted"}),
+        _=>(-1,"NotAfc"),
+    }
+}
+/// Only our own random staging/handoff names may be printed; anything else is redacted.
+pub fn safe_afc_path(path:&str)->&str{
+    let ok=|prefix:&str,suffix:&str|path.strip_prefix(prefix).and_then(|r|r.strip_suffix(suffix)).is_some_and(|h|h.len()==16&&h.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c)));
+    if ok("PublicStaging/MirsaSigncheck-",".ipa")||ok(".mirsa-handoff-",".plist")||ok(".mirsa-handoff-",".partial") {path} else {"redacted"}
+}
+pub fn afc_line(stage:&'static str,path:&str,e:&idevice::IdeviceError)->String{
+    let(code,name)=afc_detail(e);format!("MIRSA_AFC_V1 substage={stage} code={code} name={name} path={}",safe_afc_path(path))
+}
+/// Like `step`, but an AFC failure also emits one fixed MIRSA_AFC_V1 line.
+pub async fn afc_step<T>(stage:&'static str,path:&str,f:impl Future<Output=Result<T,idevice::IdeviceError>>)->Result<T,InstallFailure>{
+    match tokio::time::timeout(Duration::from_secs(45),f).await {
+        Ok(Ok(v))=>Ok(v),
+        Ok(Err(e))=>{std::eprintln!("{}",afc_line(stage,path,&e));Err(failure(stage,"OperationError"))},
+        Err(_)=>Err(failure(stage,"TimeoutError")),
+    }
+}
+/// One fixed progress line, flushed immediately (stdout may be a pipe).
+pub fn progress(line:&str){use std::io::Write;let mut o=std::io::stdout().lock();let _=writeln!(o,"{line}");let _=o.flush();}
+pub fn upload_line(done:usize,total:usize,chunk:usize,chunks:usize)->String{
+    let pct=if total==0{100}else{(done as u128*100/total as u128) as usize};
+    format!("MIRSA_PROGRESS_V1 phase=upload percent={pct} chunk={chunk}/{chunks} bytes={done}/{total}")
+}
+const INSTALL_STATUSES:[&str;17]=["CreatingStagingDirectory","ExtractingPackage","InspectingPackage","TakingInstallLock","PreflightingApplication","InstallingEmbeddedProfile","VerifyingApplication","CreatingContainer","InstallingApplication","PostflightingApplication","SandboxingApplication","GeneratingApplicationMap","UpdatingApplicationMap","CreatingPlaceholder","CopyingFiles","DownloadingApplication","Complete"];
+pub fn install_line(status:&str,percent:Option<u64>)->String{
+    let s=INSTALL_STATUSES.iter().copied().find(|x|*x==status).unwrap_or("Other");
+    match percent {Some(p)=>format!("MIRSA_PROGRESS_V1 phase=install percent={p} status={s}"),None=>format!("MIRSA_PROGRESS_V1 phase=install status={s}")}
+}
 pub async fn local_validation(mut command:std::process::Command,seconds:u64)->Result<(),InstallFailure>{
     let mut child=command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|_|failure("install-validate","LocalValidationError"))?;
     let deadline=tokio::time::Instant::now()+Duration::from_secs(seconds);
@@ -39,6 +85,8 @@ fn status(d: &plist::Dictionary)->Result<bool,InstallFailure> {
     let s=d.get("Status").and_then(|v|v.as_string()).ok_or_else(||failure("install-status","MalformedResponse"))?;
     if s.is_empty() || s.len()>128 {return Err(failure("install-status","MalformedResponse"));}
     if let Some(p)=d.get("PercentComplete") {if p.as_unsigned_integer().is_none_or(|n|n>100) {return Err(failure("install-status","MalformedResponse"));}}
+    let percent=d.get("PercentComplete").and_then(|p|p.as_unsigned_integer());
+    progress(&install_line(s,percent));
     Ok(s=="Complete")
 }
 async fn frame<S:AsyncRead+Unpin+?Sized>(s:&mut S)->Result<plist::Dictionary,InstallFailure> {
@@ -140,4 +188,22 @@ pub async fn lookup_catalog<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S)->Resu
   catalog_response(&d)
  };
  tokio::time::timeout(Duration::from_secs(45),read).await.map_err(|_|failure("install-preflight","TimeoutError"))?
+}
+#[cfg(test)] mod stage_tests {
+ use super::*;
+ #[test] fn fixed_progress_lines(){
+  assert_eq!(upload_line(0,10,0,1),"MIRSA_PROGRESS_V1 phase=upload percent=0 chunk=0/1 bytes=0/10");
+  assert_eq!(upload_line(10,10,1,1),"MIRSA_PROGRESS_V1 phase=upload percent=100 chunk=1/1 bytes=10/10");
+  assert_eq!(install_line("VerifyingApplication",Some(40)),"MIRSA_PROGRESS_V1 phase=install percent=40 status=VerifyingApplication");
+  assert_eq!(install_line("/private/var/secret",None),"MIRSA_PROGRESS_V1 phase=install status=Other");
+ }
+ #[test] fn afc_detail_names_and_path_privacy(){
+  let e=idevice::IdeviceError::Afc(idevice::afc::errors::AfcError::ObjectNotFound);
+  assert_eq!(afc_detail(&e),(8,"ObjectNotFound"));
+  assert_eq!(afc_line("afc-cleanup","PublicStaging/MirsaSigncheck-0123456789abcdef.ipa",&e),"MIRSA_AFC_V1 substage=afc-cleanup code=8 name=ObjectNotFound path=PublicStaging/MirsaSigncheck-0123456789abcdef.ipa");
+  assert_eq!(safe_afc_path("PublicStaging/../../etc"),"redacted");
+  assert_eq!(safe_afc_path("PublicStaging/MirsaSigncheck-0123456789ABCDEF.ipa"),"redacted");
+  assert_eq!(afc_detail(&idevice::IdeviceError::UnexpectedResponse("private".into())),(-1,"NotAfc"));
+ }
+ #[test] fn capabilities_marker_text(){assert!(CAPABILITIES.starts_with("MIRSA_HELPER_CAPS_V1 ")&&CAPABILITIES.contains(" handoff"));}
 }

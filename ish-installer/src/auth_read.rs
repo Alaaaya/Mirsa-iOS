@@ -601,7 +601,8 @@ async fn run_mode(dir: &Path, check_services: bool, find_mirsa: bool, wifi_only:
         if let Some(index)=std::env::args().position(|a|a=="--install-mirsa-update") {
             let ipa=std::env::args().nth(index+1).ok_or("missing private IPA")?;
             let snapshot=std::env::args().nth(index+2).ok_or("missing private snapshot")?;
-            crate::mirsa_update::install(&rsd,&mut adapter,actual,&ipa,&snapshot).await?;
+            let handoff=std::env::args().position(|a|a=="--handoff").and_then(|i|std::env::args().nth(i+1));
+            crate::mirsa_update::install(&rsd,&mut adapter,actual,&ipa,&snapshot,handoff.as_deref()).await?;
         }
         if let Some(index) = std::env::args().position(|a| a == "--test-info") {
             let output = std::env::args()

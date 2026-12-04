@@ -69,6 +69,14 @@ pub fn compact_component(m:&plist::Dictionary)->plist::Dictionary{
   for k in ["application-identifier","com.apple.developer.team-identifier"]{
    if let Some(v)=e.get(k).and_then(plist::Value::as_string).filter(|s|s.len()<=4096){ent.insert(k.into(),v.into());}
   }
+  // Keychain/app groups decide which saved Keychain items the update can read;
+  // the installer copies them exactly when the profile allows (bounded string lists).
+  for k in ["keychain-access-groups","com.apple.security.application-groups"]{
+   if let Some(a)=e.get(k).and_then(plist::Value::as_array).filter(|a|!a.is_empty()&&a.len()<=32){
+    let v:Vec<plist::Value>=a.iter().filter_map(|x|x.as_string()).filter(|s|!s.is_empty()&&s.len()<=255).map(|s|plist::Value::String(s.into())).collect();
+    if v.len()==a.len(){ent.insert(k.into(),plist::Value::Array(v));}
+   }
+  }
   out.insert("Entitlements".into(),ent.into());
  }
  out
@@ -103,13 +111,13 @@ pub async fn preflight(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&st
  let apps=lookup(rsd,provider).await?;if !apps.is_empty(){validate(&apps)?;std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
  let b=snapshot_bytes(&apps,udid)?;let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).open(output)?;f.write_all(&b)?;f.sync_all()?;Ok(())
 }
-pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,ipa:&str,snapshot:&str)->Result<()> {
+pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,ipa:&str,snapshot:&str,handoff:Option<&str>)->Result<()> {
  let m=std::fs::symlink_metadata(snapshot)?;
  if !m.is_file()||m.len()>65536 {return Err(failure("install-preflight","LocalValidationError").into());}
  let expected:plist::Dictionary=plist::from_bytes(&std::fs::read(snapshot)?)?;
  if expected.get("udid").and_then(plist::Value::as_string)!=Some(udid){return Err(reject("device-binding","catalog","unavailable"));}
  let apps=lookup(rsd,provider).await?;let id=select_target(&expected,&apps)?;
- crate::test_install::install_core(rsd,provider,ipa,&id,Some(&apps),Some(snapshot)).await
+ crate::test_install::install_core(rsd,provider,ipa,&id,Some(&apps),Some(snapshot),handoff).await
 }
 #[cfg(test)]mod tests{
  use super::*;
@@ -252,5 +260,17 @@ pub async fn install(rsd:&RsdHandshake,provider:&mut impl RsdProvider,udid:&str,
   let s:plist::Dictionary=plist::from_bytes(&bytes).unwrap();assert_eq!(s["catalog_complete"].as_boolean(),Some(true));assert!(s["apps"].as_dictionary().unwrap().is_empty());
   let mut malformed=plist::Dictionary::new();malformed.insert(super::BASE.into(),false.into());assert!(super::snapshot_bytes(&malformed,"synthetic").is_err());
   let mut ambiguous=plist::Dictionary::new();ambiguous.insert(super::BASE.into(),plist::Dictionary::new().into());ambiguous.insert(format!("{}.A1B2C3D4E5",super::BASE),plist::Dictionary::new().into());assert!(super::snapshot_bytes(&ambiguous,"synthetic").is_err());
+ }
+ #[test] fn compact_keeps_bounded_identity_groups(){
+  let mut e=plist::Dictionary::new();e.insert("keychain-access-groups".into(),plist::Value::Array(vec!["A1B2C3D4E5.*".into()]));
+  e.insert("com.apple.security.application-groups".into(),plist::Value::Array(vec!["group.com.alaa.mirsa".into()]));
+  e.insert("com.apple.private.secret".into(),"x".into());
+  let mut m=plist::Dictionary::new();m.insert("Entitlements".into(),e.into());
+  let out=crate::mirsa_update::compact_component(&m);let ent=out["Entitlements"].as_dictionary().unwrap();
+  assert_eq!(ent["keychain-access-groups"].as_array().unwrap()[0].as_string(),Some("A1B2C3D4E5.*"));
+  assert!(ent.contains_key("com.apple.security.application-groups"));assert!(!ent.contains_key("com.apple.private.secret"));
+  let mut bad=plist::Dictionary::new();bad.insert("keychain-access-groups".into(),plist::Value::Array(vec!["ok".into(),1u64.into()]));
+  let mut m=plist::Dictionary::new();m.insert("Entitlements".into(),bad.into());
+  assert!(!crate::mirsa_update::compact_component(&m)["Entitlements"].as_dictionary().unwrap().contains_key("keychain-access-groups"));
  }
 }
