@@ -16,5 +16,5 @@ if not re.fullmatch(r"[0-9a-f]{4}( [0-9a-f]{4}){15}", actual["display"]):
     raise SystemExit("noncanonical display")
 if not isinstance(actual.get("aead_rejected_mutations"), int) or actual["aead_rejected_mutations"] < 12:
     raise SystemExit("Swift negative-vector evidence missing")
-print("PASS independent Swift outputs match frozen Python outputs, all 12 fields")
+print("PASS independent Swift outputs match frozen Python outputs, fields checked =", len(fields))
 print("Scope is synthetic CRYPTO FRAMING ONLY, no typed credential/Apple trust/activation clearance")
