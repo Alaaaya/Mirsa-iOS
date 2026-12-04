@@ -2,6 +2,7 @@ use crate::Result;
 use std::{io::Write, fs::OpenOptions, os::unix::fs::OpenOptionsExt};
 use idevice::{provider::RsdProvider, services::rsd::RsdHandshake};
 pub fn allowed(bundle: &str) -> bool {
+    if crate::mirsa_setup::candidate(bundle){return true;}
     let Some(team) = bundle.strip_prefix("com.alaa.mirsa.signcheck.") else { return false; };
     team.len() == 10 && team.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
@@ -35,7 +36,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     if !checked.success() {return Err(failure("install-validate","LocalValidationError").into());}
     if let Some(expected)=expected {
         let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
-        let _=crate::mirsa_update::select_target(&state,expected)?;
+        let _=crate::mirsa_setup::select_any(&state,expected)?;
         let snapshot=verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?;
         let verifier=std::env::current_exe()?.parent().ok_or("missing helper parent")?.join("verify_update_artifact.py");
         let mut command=std::process::Command::new("python3");command.arg("-I").arg(verifier).arg(ipa).arg(snapshot);
@@ -50,9 +51,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     let mut proxy=step("install-proxy-checkin",<InstallationProxyClient as RsdService>::from_stream(stream)).await?;
     let apps=if expected.is_none(){step("install-preflight",proxy.get_apps(Some("Any"),Some(vec![bundle.into()]))).await?}else{std::collections::HashMap::new()};
     if let Some(expected)=expected {
-        let all=crate::mirsa_update::lookup(rsd,provider).await?;
         let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
-        let current=crate::mirsa_update::select_target(&state,&all)?;
+        let setup=state.get("target_kind").and_then(plist::Value::as_string)==Some("setup");
+        let all=crate::mirsa_update::lookup_target(rsd,provider,setup).await?;
+        let current=crate::mirsa_setup::select_any(&state,&all)?;
         if &all!=expected || current!=bundle {std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
     } else if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err(failure("install-preflight","IsolationError").into());}
     let stream=step("afc-connect",provider.connect_to_service_port(port("com.apple.afc.shim.remote")?)).await?;
@@ -76,8 +78,8 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     }.await;
     // Remove only this attempt's exact random IPA, never an app or shared directory.
     let cleanup=step("afc-cleanup",afc.remove(name)).await;
-    result?; cleanup?; Ok(())
+    result?; if cleanup.is_err(){std::eprintln!("MIRSA_INSTALL_WARN_V1 reason=post-install-cleanup");} Ok(())
 }
 #[cfg(test)] mod tests {
- #[test] fn isolated_bundle(){assert!(super::allowed("com.alaa.mirsa.signcheck.S72V3W2Y49")); for s in ["com.alaa.mirsa.S72V3W2Y49","app.mirsa.katvoice","com.alaa.mirsa.setup","com.alaa.mirsa.signcheck.../"]{assert!(!super::allowed(s));}}
+ #[test] fn isolated_bundle(){assert!(super::allowed("com.alaa.mirsa.signcheck.S72V3W2Y49")); for s in ["com.alaa.mirsa.S72V3W2Y49","app.mirsa.katvoice","com.alaa.mirsa.signcheck.../"]{assert!(!super::allowed(s));}}
 }

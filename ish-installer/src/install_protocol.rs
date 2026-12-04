@@ -106,6 +106,9 @@ pub async fn lookup<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S,ids:&[String])
 }
 // An unfiltered Lookup is a single bounded response, not a paginated Browse.
 pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallFailure>{
+ catalog_response_target(d,false)
+}
+pub fn catalog_response_target(d:&plist::Dictionary,setup:bool)->Result<plist::Dictionary,InstallFailure>{
  let bad=||failure("install-preflight","MalformedResponse");
  if d.contains_key("Error")||d.contains_key("ErrorDescription"){return Err(failure("install-preflight","OperationError"));}
  if d.get("Status").is_some_and(|s|s.as_string()!=Some("Complete")) || ["CurrentList","CurrentIndex","CurrentAmount","Total"].iter().any(|k|d.contains_key(*k)){return Err(bad());}
@@ -118,16 +121,19 @@ pub fn catalog_response(d:&plist::Dictionary)->Result<plist::Dictionary,InstallF
   if id.is_empty() || id.len()>255 || !id.bytes().all(|b|b.is_ascii_alphanumeric()||b"._-".contains(&b)){return Err(bad());}
   let m=v.as_dictionary().ok_or_else(bad)?;
   if !crate::mirsa_update::candidate(id) && m.get("CFBundleIdentifier").and_then(plist::Value::as_string)!=Some(id){return Err(bad());}
-  if crate::mirsa_update::candidate(id){chosen.insert(id.clone(),v.clone());}
-  else if id.starts_with(&format!("{}.",crate::mirsa_update::BASE)) && !crate::mirsa_update::known_namespace_exclusion(id){
+  if (if setup {crate::mirsa_setup::candidate(id)} else {crate::mirsa_update::candidate(id)}){chosen.insert(id.clone(),v.clone());}
+  else if id.starts_with(&format!("{}.",crate::mirsa_update::BASE)) && !crate::mirsa_update::known_namespace_exclusion(id) && !(setup && crate::mirsa_update::candidate(id)){
    unknown=true;
   }
  }
  if unknown{if chosen.is_empty(){return Err(preflight_failure("unknown-namespace","catalog","unavailable"));}std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
- if !chosen.is_empty(){crate::mirsa_update::validate(&chosen).map_err(|e|e.downcast_ref::<InstallFailure>().cloned().unwrap_or_else(||preflight_failure("validation-internal","catalog","unavailable")))?;}
+ if !chosen.is_empty(){(if setup {crate::mirsa_setup::validate(&chosen)}else{crate::mirsa_update::validate(&chosen)}).map_err(|e|e.downcast_ref::<InstallFailure>().cloned().unwrap_or_else(||preflight_failure("validation-internal","catalog","unavailable")))?;}
  Ok(chosen)
 }
 pub async fn lookup_catalog<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S)->Result<plist::Dictionary,InstallFailure>{
+ lookup_catalog_target(s,false).await
+}
+pub async fn lookup_catalog_target<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S,setup:bool)->Result<plist::Dictionary,InstallFailure>{
  let mut opts=plist::Dictionary::new();opts.insert("ApplicationType".into(),"User".into());
  let mut d=plist::Dictionary::new();d.insert("Command".into(),"Lookup".into());d.insert("ClientOptions".into(),opts.into());
  let mut b=vec![];plist::to_writer_xml(&mut b,&d).map_err(|_|failure("install-preflight","MalformedResponse"))?;
@@ -137,7 +143,7 @@ pub async fn lookup_catalog<S:AsyncRead+AsyncWrite+Unpin+?Sized>(s:&mut S)->Resu
   if n==0 || n>16*1024*1024{return Err(failure("install-preflight","ResponseLimit"));}
   let mut b=vec![0;n];s.read_exact(&mut b).await.map_err(io_failure)?;
   let d:plist::Dictionary=plist::from_bytes(&b).map_err(|_|failure("install-preflight","MalformedResponse"))?;
-  catalog_response(&d)
+  catalog_response_target(&d,setup)
  };
  tokio::time::timeout(Duration::from_secs(45),read).await.map_err(|_|failure("install-preflight","TimeoutError"))?
 }

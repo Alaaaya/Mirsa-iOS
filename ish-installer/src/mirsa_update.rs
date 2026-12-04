@@ -48,13 +48,16 @@ pub fn lookup_failure(e:crate::install_protocol::InstallFailure)->crate::install
  crate::install_protocol::preflight_failure(reason,"catalog","unavailable")
 }
 pub async fn lookup(rsd:&RsdHandshake,provider:&mut impl RsdProvider)->Result<plist::Dictionary>{
+ lookup_target(rsd,provider,false).await
+}
+pub async fn lookup_target(rsd:&RsdHandshake,provider:&mut impl RsdProvider,setup:bool)->Result<plist::Dictionary>{
  use idevice::{RsdService,installation_proxy::InstallationProxyClient};
  let service=rsd.services.get("com.apple.mobile.installation_proxy.shim.remote").ok_or_else(||failure("install-service","MissingService"))?;
  if service.port==0 || service.uses_remote_xpc{return Err(failure("install-service","UnsupportedService").into());}
  let stream=step("install-proxy-connect",provider.connect_to_service_port(service.port)).await?;
  let mut p=step("install-proxy-checkin",<InstallationProxyClient as RsdService>::from_stream(stream)).await?;
  let s=idevice::IdeviceService::get_socket(&mut p).ok_or_else(||failure("install-preflight","TransportError"))?;
- Ok(crate::install_protocol::lookup_catalog(s.as_mut()).await.map_err(lookup_failure)?)
+ Ok(crate::install_protocol::lookup_catalog_target(s.as_mut(),setup).await.map_err(lookup_failure)?)
 }
 // Keep only identity hints consumed by update.py. Catalog paths, icons,
 // containers and unrelated entitlement payloads are not signing authority.
