@@ -201,6 +201,11 @@ jobs:
             build/Mirsa.ipa
             build/device.sha256
             build/source-revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-device-debug-symbols
+          path: build/debug-symbols
+          if-no-files-found: error
           if-no-files-found: error
 
   simulator:
@@ -460,3 +465,44 @@ jobs:
             build/launch-proof
             ios-app/RuntimeTranslationAssets/provenance.json
           if-no-files-found: warn
+
+  setup-strip:
+    if: ${{ inputs.test_build_only == true && inputs.exact_launch_diagnostic != true }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Strip existing Setup main executable without publishing
+        run: |
+          mkdir -p build/setup/original build/setup/unpacked build/setup/debug
+          curl -fL --retry 3 https://github.com/Alaaaya/Mirsa/releases/download/setup/Mirsa-Setup.ipa -o build/setup/original/Mirsa-Setup.ipa
+          shasum -a 256 build/setup/original/Mirsa-Setup.ipa > build/setup/source.sha256
+          unzip -q build/setup/original/Mirsa-Setup.ipa -d build/setup/unpacked
+          APP=$(find build/setup/unpacked/Payload -maxdepth 1 -name '*.app' -type d)
+          test -n "$APP"
+          codesign -d --entitlements :- "$APP" > build/setup/entitlements.plist
+          bash scripts/strip-app-symbols.sh "$APP" build/setup/debug
+          if [ -s build/setup/entitlements.plist ]; then
+            plutil -lint build/setup/entitlements.plist
+            codesign --force --sign - --entitlements build/setup/entitlements.plist "$APP"
+          else
+            codesign --force --sign - "$APP"
+          fi
+          codesign --verify --strict "$APP"
+          (cd build/setup/unpacked && zip -q -r ../Mirsa-Setup.ipa Payload)
+          python3 scripts/verify-setup-strip.py build/setup
+          shasum -a 256 build/setup/Mirsa-Setup.ipa > build/setup/optimized.sha256
+          git rev-parse HEAD > build/setup/revision.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-Setup-stripped-test
+          path: |
+            build/setup/Mirsa-Setup.ipa
+            build/setup/*.json
+            build/setup/*.sha256
+            build/setup/revision.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-Setup-debug-symbols
+          path: build/setup/debug
+          if-no-files-found: error

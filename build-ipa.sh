@@ -40,6 +40,12 @@ if [ -n "${GITHUB_RUN_NUMBER:-}" ]; then
     python3 scripts/stamp_ci_build.py build/Mirsa.app
 fi
 
+# Strip only Release main executable before the existing final ad-hoc signature.
+# Do not alter injected dylibs, extension code or load command ordering.
+if [ "$CONFIG" = "Release" ]; then
+    bash scripts/strip-app-symbols.sh build/Mirsa.app build/debug-symbols/Mirsa
+fi
+
 # Clean any existing signature
 rm -rf build/Mirsa.app/_CodeSignature
 rm -rf build/Mirsa.app/embedded.mobileprovision
