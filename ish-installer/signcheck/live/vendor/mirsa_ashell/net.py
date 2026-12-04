@@ -1,8 +1,12 @@
 """HTTPS only. Redirects never carry authentication to another authority."""
 import json
+import io
 import re
 import ssl
 import socket
+import signal
+import threading
+import time
 from pathlib import Path
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -77,6 +81,8 @@ SUBSTAGES = frozenset({"update-input", "device-snapshot-read", "device-identifie
     "developer-list-certificates", "developer-submit-csr", "developer-revoke-certificate", "developer-device",
     "developer-list-devices", "developer-add-device", "developer-appids",
     "developer-list-appids", "developer-add-appid", "developer-profile",
+    "developer-list-app-groups", "developer-add-app-group",
+    "developer-enable-app-group", "developer-assign-app-group",
     "developer-download-profile", "developer-request", "developer-request-body",
     "developer-headers", "developer-response-parse", "developer-response-status"})
 _SUBSTAGE = ContextVar("signcheck_substage", default=None)
@@ -274,6 +280,35 @@ class RestrictedRedirect(HTTPRedirectHandler):
 class ResponseBytes(bytes):
     pass
 
+REQUEST_BUDGET = 60.0
+
+@contextmanager
+def request_deadline(seconds):
+    """Main-thread POSIX deadline spans connect, TLS, headers and full read.
+    No worker threads survive a timeout and no request is retried.
+    """
+    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
+        # Do not silently provide only an idle socket timeout.
+        raise BoundaryError("Total request deadline unavailable")
+    previous_handler = signal.getsignal(signal.SIGALRM)
+    previous_timer = signal.getitimer(signal.ITIMER_REAL)
+    started = time.monotonic()
+    def expired(signum, frame):
+        raise TimeoutError("Request total budget exceeded")
+    signal.signal(signal.SIGALRM, expired)
+    budget = min(seconds, previous_timer[0]) if previous_timer[0] > 0 else seconds
+    signal.setitimer(signal.ITIMER_REAL, budget)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+        if previous_timer[0] > 0:
+            signal.setitimer(signal.ITIMER_REAL,
+                            max(0.000001, previous_timer[0] - (time.monotonic() - started)),
+                            previous_timer[1])
+
+
 def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, method=None):
     require_https(url, hosts)
     # The public catalog blocks Python-urllib's default UA with HTTP 403.
@@ -281,20 +316,35 @@ def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, met
     request_headers = {"User-Agent": PUBLIC_USER_AGENT}
     request_headers.update(headers or {})
     req = Request(url, data=data, headers=request_headers, method=method)
+    if _STAGE.get() == "developer-provisioning":
+        operation = _SUBSTAGE.get()
+        if operation in SUBSTAGES:
+            print("Signing request " + operation + " (total limit 60s).", flush=True)
     try:
         op = build_opener(HTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
-        with op.open(req, timeout=30) as r:
-            blob = ResponseBytes(r.read(maximum + 1))
-            blob.http_status = getattr(r, "status", None)
-            # Preserve only encoding metadata. Decoding is developer-only;
-            # working SRP/2FA/app-token/public response bytes stay unchanged.
-            response_headers = getattr(r, "headers", None)
-            if response_headers is None:
-                blob.content_encoding = ""
-            elif hasattr(response_headers, "get_all"):
-                blob.content_encoding = ",".join(response_headers.get_all("Content-Encoding", []))
-            else:
-                blob.content_encoding = response_headers.get("Content-Encoding", "")
+        with request_deadline(REQUEST_BUDGET):
+            try:
+                response = op.open(req, timeout=30)
+            except HTTPError as error:
+                try:
+                    error_body = error.read(min(maximum, 65536) + 1)
+                finally:
+                    error.close()
+                # Reconstruct because tempfile caches bound methods on 3.12.
+                raise HTTPError(error.url, error.code, error.msg, error.headers,
+                                io.BytesIO(error_body)) from None
+            with response as r:
+                blob = ResponseBytes(r.read(maximum + 1))
+                blob.http_status = getattr(r, "status", None)
+                # Preserve only encoding metadata. Decoding is developer-only;
+                # working SRP/2FA/app-token/public response bytes stay unchanged.
+                response_headers = getattr(r, "headers", None)
+                if response_headers is None:
+                    blob.content_encoding = ""
+                elif hasattr(response_headers, "get_all"):
+                    blob.content_encoding = ",".join(response_headers.get_all("Content-Encoding", []))
+                else:
+                    blob.content_encoding = response_headers.get("Content-Encoding", "")
     except Exception as exc:
         exc._mirsa_stage = _STAGE.get()
         exc._mirsa_endpoint = safe_endpoint(url)

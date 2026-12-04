@@ -43,6 +43,9 @@ def build_payload(safe_summary, installer_commit=None):
             fields[key] = value
     if fields.get("stage") not in STAGES | {"launcher"}:
         return None
+    if fields.get("substage") in {"developer-list-app-groups", "developer-add-app-group",
+                                   "developer-enable-app-group", "developer-assign-app-group"}:
+        fields["substage"] = "developer-request"
     result = {"installer_commit": commit, "stage": fields["stage"]}
     allowed = {"substage": SUBSTAGES | native.SUBSTAGES | {"payload-download", "payload-extraction"},
                "local_class": LOCAL_CLASSES,

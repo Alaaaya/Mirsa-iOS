@@ -147,7 +147,7 @@
     {
       "path": "vendor/mirsa_ashell/devsession.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "f3d77d4273c7adf032b9db4ce1f286ec2f3e05a85272885e4f34603bd86ee8d2"
+      "sha256": "35da87d5bc40aee20397d581a7b1796fa943a41642c72288da2804b9de65dc17"
     },
     {
       "path": "vendor/mirsa_ashell/errors.py",
@@ -173,7 +173,7 @@
     {
       "path": "vendor/mirsa_ashell/installer_report.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "2b8f3c99f8703bd0232698cdab2daa113b97d18ff10bbeee9ca4266bcd602871"
+      "sha256": "9b2ac8d0e399b2d4c1252edc35ed29e9d92e4ccceed881a05bc1d5bd46ddd3c1"
     },
     {
       "path": "vendor/mirsa_ashell/integrity.py",
@@ -189,7 +189,7 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "d1479980de510ab633fa8f798648b7e5e218b1b2a38ceb8e1158fb8d5085aad0",
+      "sha256": "cffcdecbb3927e00b1975fd8775f90bbd73245db62e54bfe9cb86d23a95279da",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },

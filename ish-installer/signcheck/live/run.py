@@ -406,6 +406,7 @@ def main():
                         key = p.generate_private_key()
                         private_write(key_file, p.private_key_to_der(key))
                 progress('Preparing exact Mirsa app and extension signing profiles. Revocation requires separate confirmation.' if UPDATE_MODE else 'Preparing the test app signing profile. Revocation requires your separate confirmation.')
+                progress("Checking reusable signing certificate.")
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
                     cert, key = retrieve(session, team, key, Path.home(), choice_prompt)
@@ -413,11 +414,14 @@ def main():
                     # under its public-key fingerprint before any profile request.
                     from mirsa_ashell.provision_resume import preserve_key
                     preserve_key(private, key)
+                progress("Checking registered device.")
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
+                progress("Checking existing app identifiers.")
                 with diagnostic_substage("developer-appids"):
                     identifiers={update.profile_bundle(update_plan,b):'Mirsa' for b in update_plan['components']} if UPDATE_MODE else {bundle:'Mirsa Signcheck Test'}
                     app_ids = p.register_app_ids(session, team, identifiers)
+                progress("Validating cached profiles or downloading missing profiles.")
                 with diagnostic_substage("developer-profile"):
                     if UPDATE_MODE:
                         if UPDATE_MODE:

@@ -170,6 +170,10 @@ class DeveloperSession:
             "addDevice": "developer-add-device",
             "listAppIds": "developer-list-appids",
             "addAppId": "developer-add-appid",
+            "listApplicationGroups": "developer-list-app-groups",
+            "addApplicationGroup": "developer-add-app-group",
+            "updateAppId": "developer-enable-app-group",
+            "assignApplicationGroupToAppId": "developer-assign-app-group",
             "downloadTeamProvisioningProfile": "developer-download-profile",
         }
         operation = substages.get(endpoint, "developer-request")
