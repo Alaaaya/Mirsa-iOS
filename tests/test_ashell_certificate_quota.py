@@ -259,6 +259,13 @@ class Quota(unittest.TestCase):
         self.flow(lists=[[self.a, self.b]] * 3 + [[self.a], [self.a]])
         self.assertIsInstance(self.error, BoundaryError)
         self.assertEqual(self.submit.call_count, 2); self.revoke.assert_called_once()
+        self.assertIn("developer_code=7460", error_summary(self.error))
+
+    def test_readback_network_failure_retains7460_without_retry(self):
+        self.flow(lists=[[self.a, self.b]] * 3 + [[self.a], TimeoutError()])
+        self.assertIsInstance(self.error, TimeoutError)
+        self.assertEqual(self.submit.call_count, 2); self.revoke.assert_called_once()
+        self.assertIn("developer_code=7460", error_summary(self.error))
 
     def test_real_portal_parser_malformed_postrevoke_never_authorizes_new_csr(self):
         def portal_cert(cert):

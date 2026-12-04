@@ -240,11 +240,13 @@ def retrieve(session, team, key, home, choose):
     else:
         emit("Certificate: none found. Requesting a new certificate.")
     csr = p.build_csr(key)
+    quota_context = None
     try:
         request_id = p.submit_development_csr(session, team, csr)
     except DeveloperError as quota:
         if quota.code != 7460:
             raise
+        quota_context = quota
         emit("خطأ أبل 7460: لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك الكتابي.")
         # Refresh quota state and try existing-key reuse again before any prompt.
         certs = certificates(session, team)
@@ -269,8 +271,14 @@ def retrieve(session, team, key, home, choose):
         # Exactly one post-confirmation CSR. Any error propagates with quota context.
         request_id = p.submit_development_csr(session, team, csr)
     emit("Certificate: requested. Reading it back.")
-    for cert in certificates(session, team):
-        if cert.certificate_id == request_id and valid_match(cert, key):
-            emit("Certificate: new certificate ready.")
-            return cert, key
-    raise BoundaryError("New certificate not available; stopped without another CSR")
+    try:
+        for cert in certificates(session, team):
+            if cert.certificate_id == request_id and valid_match(cert, key):
+                emit("Certificate: new certificate ready.")
+                return cert, key
+        raise BoundaryError("New certificate not available; stopped without another CSR")
+    except (Exception, KeyboardInterrupt) as exc:
+        # Recovery may have left the 7460 handler before readback fails.
+        if quota_context is not None:
+            raise exc from quota_context
+        raise
