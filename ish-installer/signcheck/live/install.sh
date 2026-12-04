@@ -2,7 +2,20 @@
 set -eu
 umask 077
 # A download or an old standalone invocation is not permission to update Mirsa.
-if [ "$#" -ne 1 ] || [ "$1" != '--mirsa-update' ]; then
+mode=''
+if [ "$#" -eq 1 ] && [ "$1" = '--mirsa-update' ]; then
+  mode=mirsa
+elif [ "$#" -eq 3 ] && [ "$1" = '--setup-secure' ] && [ "$2" = '--approved-attempt' ]; then
+  case "$3" in
+    approved-once-*) attempt_id=${3#approved-once-} ;;
+    *) echo 'Setup requires a separately approved attempt'; exit 1 ;;
+  esac
+  case "$attempt_id" in *[!A-Za-z0-9-]*) echo 'Invalid approval identifier'; exit 1 ;; esac
+  if [ "${#attempt_id}" -lt 4 ] || [ "${#attempt_id}" -gt 100 ]; then
+    echo 'Invalid approval identifier'; exit 1
+  fi
+  mode=setup
+else
   printf '%s\n' 'Downloaded only. Mirsa update requires a separately approved explicit invocation.'
   exit 0
 fi
@@ -37,16 +50,24 @@ if [ -e /dev/location ]; then
   location_pid=$!
 fi
 # END LOCATION KEEPALIVE
-curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/a834485242ee526d888578b0a3520a4cf532aff1/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
-printf '%s  %s\n' '4867a79c933ebb2981006297466a297561054d861ddd11b10d3f7558f1341ca6' "$work/payload.tgz" | sha256sum -c -
+curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/12315108a4cd29cd1693bea10fb7b1b543437a1d/ish-installer/signcheck/live/MirsaSigncheck-iSH.tar.gz'
+printf '%s  %s\n' '24b0dd45e970400e21e7cb896fcc4dc8cc413646e97915db43d297e74200d591' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
 # BEGIN CHILD STATUS
 child_status=0
-MIRSA_INSTALLER_COMMIT=a834485242ee526d888578b0a3520a4cf532aff1 python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
+if [ "$mode" = setup ]; then
+  MIRSA_INSTALLER_COMMIT=12315108a4cd29cd1693bea10fb7b1b543437a1d python3 "$work/run_setup.py" \
+    --setup-ipa "$work/Mirsa-Setup.ipa" \
+    --setup-ipa-sha256 c35274150a981641257f404d48457d2b28202e8c52f90b4af24dee52b7908e06 \
+    --setup-metadata "$work/setup-source-376f723.json" \
+    --approved-attempt "$3" </dev/tty || child_status=$?
+else
+  MIRSA_INSTALLER_COMMIT=12315108a4cd29cd1693bea10fb7b1b543437a1d python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
+fi
 if [ "$child_status" -eq 159 ]; then
   # Fixed vocabulary only. Never capture child output or exception details.
-  diagnostic='{ "installer_commit":"a834485242ee526d888578b0a3520a4cf532aff1","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
+  diagnostic='{ "installer_commit":"12315108a4cd29cd1693bea10fb7b1b543437a1d","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
   curl -fsS --connect-timeout 5 --max-time 8 --max-redirs 0 --noproxy '*' \
     -H 'Content-Type: application/json' -H 'User-Agent: Mirsa-Installer-Diagnostic/1' \
     --data-binary "$diagnostic" -o /dev/null \
