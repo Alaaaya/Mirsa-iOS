@@ -13,8 +13,27 @@ final class Pairing {
     static var filePath: String {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("aircard_pairing.plist").path
     }
+    private static func nonEmpty(_ p: String) -> Bool {
+        ((try? FileManager.default.attributesOfItem(atPath: p)[.size] as? Int) ?? 0) > 0
+    }
+    /// Same order as the full app: aircard_pairing.plist, else airlift_pairing.plist (copied to the canonical path).
     static var hasFile: Bool {
-        ((try? FileManager.default.attributesOfItem(atPath: filePath)[.size] as? Int) ?? 0) > 0
+        if nonEmpty(filePath) { return true }
+        let alt = (filePath as NSString).deletingLastPathComponent + "/airlift_pairing.plist"
+        guard nonEmpty(alt), let d = FileManager.default.contents(atPath: alt) else { return false }
+        return (try? d.write(to: URL(fileURLWithPath: filePath), options: [.atomic, .completeFileProtection])) != nil
+    }
+
+    /// Imports an existing pairing file (same targets as the full app: aircard_pairing.plist + airlift_pairing.plist).
+    static func importFile(_ url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try Data(contentsOf: url)
+        guard !data.isEmpty, data.count <= 1 << 20,
+              (try? PropertyListSerialization.propertyList(from: data, format: nil)) != nil else { throw SetupError.msg("ملف الربط غير صالح") }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        try data.write(to: docs.appendingPathComponent("aircard_pairing.plist"), options: [.atomic, .completeFileProtection])
+        try data.write(to: docs.appendingPathComponent("airlift_pairing.plist"), options: [.atomic, .completeFileProtection])
     }
 
     func run(onPin: @escaping (String) -> Void) async throws -> String {
@@ -72,7 +91,7 @@ enum LocalNetwork {
     /// Triggers the Local Network prompt; throws if denied.
     static func request() async throws {
         let b = NWBrowser(for: .bonjour(type: "_remotepairing._tcp", domain: nil), using: .tcp)
-        let service = NetService(domain: "local.", type: "_remotepairing._tcp.", name: "mirsa-lite-probe", port: 9)
+        let service = NetService(domain: "local.", type: "_remotepairing._tcp.", name: "mirsa-setup-probe", port: 9)
         service.publish()
         defer { service.stop(); b.cancel() }
         try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in

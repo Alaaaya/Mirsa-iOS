@@ -1,4 +1,4 @@
-name: Mirsa Setup Lite private compile
+name: Mirsa Setup minimal private compile
 on:
   workflow_dispatch:
   push:
@@ -50,7 +50,7 @@ jobs:
           LIB=$(find rust-lite/target/aarch64-apple-ios/release -maxdepth 1 -name 'lib*.a' -print -quit)
           test -n "$LIB"
           xcodebuild -create-xcframework -library "$LIB" -headers rust-lite/include -output AirliftFFI.xcframework
-      - name: Compile separate Lite target and package unsigned test IPA
+      - name: Compile minimal existing Setup target and package test IPA
         run: |
           set -euo pipefail
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
@@ -59,9 +59,9 @@ jobs:
       - name: Upload private test artifact only
         uses: actions/upload-artifact@v4
         with:
-          name: Mirsa-Setup-Lite-test
+          name: Mirsa-Setup-test
           path: |
-            build/setup-lite/Mirsa-Setup-Lite.ipa
+            build/setup-lite/Mirsa-Setup.ipa
             build/setup-lite/size-report.json
             build/setup-lite/device.sha256
             build/setup-lite/source-revision.txt

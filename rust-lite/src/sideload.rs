@@ -259,7 +259,7 @@ async fn login(
     let team = teams
         .into_iter()
         .find(|t| t.team_id == own_team)
-        .ok_or_else(|| "Apple ID does not contain the Lite provisioning team".to_string())?;
+        .ok_or_else(|| "Apple ID does not contain the Setup provisioning team".to_string())?;
 
     persist_session(&account, &email, &team.team_id, store)?;
     let sideloader = build_sideloader(dev_session, &email, store, prompt, ctx);
@@ -393,7 +393,7 @@ async fn install(
     let mut guard = session_lock().lock().await;
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
     let team = s.team.clone();
-    if team.team_id != own.team { return Err("Session team does not match Lite".into()); }
+    if team.team_id != own.team { return Err("Session team does not match Setup".into()); }
     progress(0.08, "Registering device");
     s.sideloader
         .get_dev_session()
@@ -582,7 +582,7 @@ fn decode_session(json:&str,team:&str)->Result<(SavedSession,plist::Dictionary),
  if json.len()>1024*1024{return Err("Session too large".into())}
  let saved:SavedSession=serde_json::from_str(json).map_err(|_|"Malformed session schema")?;
  if saved.schema!=1 || saved.team!=team || saved.email.is_empty() || saved.email.len()>320 || saved.created_at>now()+300 || now().saturating_sub(saved.created_at)>3600 {return Err("Session schema, team or age invalid".into())}
- if let Some(b)=&saved.bundle { if b!="com.alaa.mirsa" && b!=&format!("com.alaa.mirsa.{team}") && b!=&format!("com.alaa.mirsa.setup.{team}") && b!="com.alaa.mirsa.lite" && b!=&format!("com.alaa.mirsa.lite.{team}") {return Err("Session bundle mismatch".into())}}
+ if let Some(b)=&saved.bundle { if b!="com.alaa.mirsa" && b!=&format!("com.alaa.mirsa.{team}") && b!=&format!("com.alaa.mirsa.setup.{team}") && b!="com.alaa.mirsa.setup" {return Err("Session bundle mismatch".into())}}
  let bytes=base64::engine::general_purpose::STANDARD.decode(&saved.spd).map_err(|_|"Invalid session encoding")?;
  let spd=plist::Value::from_reader(std::io::Cursor::new(bytes)).map_err(|_|"Invalid session plist")?.into_dictionary().ok_or("Session must contain a dictionary")?;
  for key in ["adsid","GsIdmsToken"] {if spd.get(key).and_then(plist::Value::as_string).is_none(){return Err("No reusable Apple session in handoff; sign in required".into())}}

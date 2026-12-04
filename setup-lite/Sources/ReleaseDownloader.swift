@@ -44,6 +44,7 @@ enum ReleaseDownloader {
         var hasher = SHA256(), buf = Data(), got: Int64 = 0
         do {
             for try await b in bytes {
+                try Task.checkCancellation()
                 buf.append(b); got += 1
                 if got > maxBytes { throw SetupError.msg("الملف أكبر من المسموح") }
                 if buf.count >= 1 << 18 {

@@ -5,11 +5,11 @@ pub(crate) struct Plan {pub bundle:String,pub groups:Vec<String>,pub extensions:
 fn string<'a>(d:&'a Dictionary,k:&str)->Option<&'a str>{d.get(k)?.as_string()}
 pub(crate) fn own_identity()->Result<OwnIdentity,String>{
  let exe=std::env::current_exe().map_err(|e|e.to_string())?;
- let bytes=std::fs::read(exe.parent().ok_or("No app directory")?.join("embedded.mobileprovision")).map_err(|e|format!("Lite profile missing: {e}"))?;
+ let bytes=std::fs::read(exe.parent().ok_or("No app directory")?.join("embedded.mobileprovision")).map_err(|e|format!("Setup profile missing: {e}"))?;
  let profile=apple_codesign_quick::ProvisioningProfile::parse(&bytes).map_err(|e|e.to_string())?;
  let ent=profile.entitlements();
- let team=string(ent,"com.apple.developer.team-identifier").ok_or("Lite profile missing team")?.to_owned();
- let prefix=profile.plist().get("ApplicationIdentifierPrefix").and_then(Value::as_array).and_then(|a|a.first()).and_then(Value::as_string).ok_or("Lite profile missing App ID prefix")?.to_owned();
+ let team=string(ent,"com.apple.developer.team-identifier").ok_or("Setup profile missing team")?.to_owned();
+ let prefix=profile.plist().get("ApplicationIdentifierPrefix").and_then(Value::as_array).and_then(|a|a.first()).and_then(Value::as_string).ok_or("Setup profile missing App ID prefix")?.to_owned();
  Ok(OwnIdentity{team,prefix})
 }
 pub(crate) fn installed_plan(apps:&HashMap<String,Value>,own:&OwnIdentity)->Result<Plan,String>{

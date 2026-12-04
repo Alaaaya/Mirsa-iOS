@@ -20,8 +20,8 @@ def analyze(ipa, load_commands=None):
         info = plistlib.loads(archive.read(manifests[0]))
         root = manifests[0].filename.removesuffix("Info.plist")
         executable = root + info["CFBundleExecutable"]
-        if info["CFBundleIdentifier"] != "com.alaa.mirsa.lite":
-            raise ValueError("Lite bundle identifier changed or original Setup packaged")
+        if info["CFBundleIdentifier"] != "com.alaa.mirsa.setup":
+            raise ValueError("Existing Setup bundle identity changed")
         groups = {name: {"uncompressed_bytes": 0, "compressed_bytes": 0, "files": 0}
                   for name in ("executable", "assets", "plists", "signature", "other")}
         for entry in infos:
@@ -42,9 +42,9 @@ def analyze(ipa, load_commands=None):
         forbidden = ("PlugIns/", "RuntimeTranslationAssets/", "BackgroundNotificationAssets/",
                      "VideoCAML/", "Frameworks/CydiaSubstrate")
         if any(any(part in item.filename for part in forbidden) for item in infos):
-            raise ValueError("Full Mirsa features accidentally included in Lite")
+            raise ValueError("Unused full Mirsa features accidentally included in Setup")
         if groups["executable"]["files"] != 1:
-            raise ValueError("Missing Lite executable")
+            raise ValueError("Missing Setup executable")
         report = {
             "artifact": ipa.name,
             "bytes": len(data),
@@ -53,7 +53,8 @@ def analyze(ipa, load_commands=None):
             "payload": groups,
             "zip_metadata_bytes": len(data) - sum(i.compress_size for i in infos),
             "uncompressed_payload_bytes": sum(i.file_size for i in infos),
-            "target_max_bytes": 5_000_000,
+            "target_max_bytes": 2_000_000,
+            "meets_2mb_target": len(data) <= 2_000_000,
             "meets_5mb_target": len(data) <= 5_000_000,
             "signing": "Ad hoc test package, not provisioned for a device",
             "untested": [

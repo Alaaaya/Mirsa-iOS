@@ -26,6 +26,7 @@ final class SetupModel: ObservableObject {
         case .failed: return "صار خطأ"
         }
     }
+    var canCancel: Bool { phase == .installing && (progress ?? 0) < 0.3 }
     var buttonTitle: String {
         switch phase {
         case .checking: return "…"
@@ -46,7 +47,6 @@ final class SetupModel: ObservableObject {
     func start() async {
         phase = .checking
         SideloadLite.configure()
-        do { try SessionStore.verifyGroup() } catch { fail(error); return }
         // iSH handoff (no password): restore Apple session if present
         do {
             let imported = try await Task.detached(priority: .userInitiated) {
@@ -75,9 +75,35 @@ final class SetupModel: ObservableObject {
         case .pairing: startPairing()
         case .ready: install()
         case .failed: Task { await start() }
-        case .done: if let u = URL(string: "mirsa://"), UIApplication.shared.canOpenURL(u) { UIApplication.shared.open(u) }
+        case .done: openMirsa()
         default: break
         }
+    }
+
+    private func openMirsa() {
+        if Self.openInstalled("com.alaa.mirsa") { return }
+        if let u = URL(string: "mirsa-container://"), UIApplication.shared.canOpenURL(u) { UIApplication.shared.open(u) }
+    }
+    static func openInstalled(_ bid: String) -> Bool {
+        guard let cls: AnyObject = NSClassFromString("LSApplicationWorkspace"),
+              let ws = cls.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject else { return false }
+        let sel = NSSelectorFromString("openApplicationWithBundleID:")
+        guard ws.responds(to: sel) else { return false }
+        return ws.perform(sel, with: bid) != nil
+    }
+    func openLocalDevVPN() {
+        if let u = URL(string: "localdevvpn://enable?scheme=mirsa") { UIApplication.shared.open(u) }
+    }
+    func openSettings() {
+        if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+    }
+    func importPairing(_ url: URL) {
+        do { try Pairing.importFile(url); error = nil; advance() } catch { self.error = error.localizedDescription }
+    }
+    func recheck() { advance() }
+    private var installTask: Task<Void, Never>?
+    func cancelDownload() {
+        installTask?.cancel()
     }
 
     private func startPairing() {
@@ -120,18 +146,26 @@ final class SetupModel: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true
         let path = pairingPath
         let box = self
-        Task.detached {
+        installTask = Task.detached {
             do {
                 let ipa = try await ReleaseDownloader.fetchLatest { f, s in
                     DispatchQueue.main.async { box.progress = f * 0.3; box.detail = s }
                 }
                 defer { try? FileManager.default.removeItem(atPath: ipa) }
+                try Task.checkCancellation()
                 _ = try SideloadLite.install(ipaPath: ipa, pairingPath: path) { f, s in
                     DispatchQueue.main.async { box.progress = 0.3 + f * 0.7; box.detail = s }
                 }
                 await MainActor.run { UIApplication.shared.isIdleTimerDisabled = false; box.phase = .done; box.busy = false; box.progress = 1; box.detail = nil }
-            } catch { await MainActor.run { box.fail(error) } }
+            } catch is CancellationError { await MainActor.run { box.cancelled() } }
+            catch let e as URLError where e.code == .cancelled { await MainActor.run { box.cancelled() } }
+            catch { await MainActor.run { box.fail(error) } }
         }
+    }
+
+    private func cancelled() {
+        UIApplication.shared.isIdleTimerDisabled = false
+        busy = false; progress = nil; detail = nil; phase = .ready
     }
 
     func fail(_ e: Error) {

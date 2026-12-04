@@ -95,7 +95,7 @@ pub unsafe fn run_host(
     let cbs = Cbs { ready: ready_cb, pin: pin_cb, ctx };
 
     let res = crate::ffi_util::run_with_large_stack("al_pairing_run_host", move || {
-        idevice_ffi::run_sync_local(async_run_host(
+        crate::minimal_tunnel::run_sync_local(async_run_host(
             bind_addr, port, name, model, out_path, saved_alt_irk, cbs,
         ))
     });

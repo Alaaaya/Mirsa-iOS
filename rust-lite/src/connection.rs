@@ -287,7 +287,7 @@ async fn try_rsd(
         logger.log(format!("airlift: trying RSD tunnel on {ip_str}:{RSD_PORT} via RemoteXPC..."));
         match tokio::time::timeout(
             crate::connection_route::ATTEMPT_LIMIT,
-            idevice_ffi::tunnel_provider::tunnel_create_remotexpc_multihost_async(
+            crate::minimal_tunnel::tunnel_create_remotexpc_multihost_async(
                 socket_addr,
                 "Airlift",
                 &mut rpf,
@@ -307,11 +307,11 @@ async fn try_rsd(
                 logger.log(format!("airlift: RemoteXPC on {ip_str}:{RSD_PORT} failed: {err_msg}"));
                 *last_err = err_msg;
 
-                if failure.kind != idevice_ffi::tunnel_provider::TunnelFailureKind::TunnelFailureRsdUnreachable {
+                if failure.kind != crate::minimal_tunnel::TunnelFailureKind::TunnelFailureRsdUnreachable {
                     logger.log(format!("airlift: fallback trying raw RPPairing on {ip_str}:{RSD_PORT}..."));
                     match tokio::time::timeout(
                         crate::connection_route::ATTEMPT_LIMIT,
-                        idevice_ffi::tunnel_provider::tunnel_create_rppairing_multihost_async(
+                        crate::minimal_tunnel::tunnel_create_rppairing_multihost_async(
                             socket_addr,
                             "Airlift",
                             &mut rpf,
@@ -327,7 +327,7 @@ async fn try_rsd(
                             return Some(AppDeviceTunnel::Rsd { adapter, handshake });
                         }
                         Ok(Err(raw_failure)) => {
-                            let is_pair_verify = raw_failure.kind == idevice_ffi::tunnel_provider::TunnelFailureKind::TunnelFailurePairVerify;
+                            let is_pair_verify = raw_failure.kind == crate::minimal_tunnel::TunnelFailureKind::TunnelFailurePairVerify;
                             let extra_hint = if is_pair_verify {
                                 " (iPhone rejected pairing keys — re-pair in Settings › Privacy & Security › Developer Mode)"
                             } else {
@@ -391,7 +391,7 @@ async fn connect_tunnel_inner(pairing_bytes: &[u8], logger: &Logger) -> Result<A
                         logger.log(format!("airlift: fast-reconnecting to RSD on {}:{RSD_PORT} (raw RPPairing)...", cached.host));
                         if let Ok(Ok((adapter, handshake))) = tokio::time::timeout(
                             crate::connection_route::ATTEMPT_LIMIT,
-                            idevice_ffi::tunnel_provider::tunnel_create_rppairing_multihost_async(
+                            crate::minimal_tunnel::tunnel_create_rppairing_multihost_async(
                                 socket_addr,
                                 "Airlift",
                                 &mut rpf,
@@ -408,7 +408,7 @@ async fn connect_tunnel_inner(pairing_bytes: &[u8], logger: &Logger) -> Result<A
                         logger.log(format!("airlift: fast-reconnecting to RSD on {}:{RSD_PORT} (RemoteXPC)...", cached.host));
                         if let Ok(Ok((adapter, handshake))) = tokio::time::timeout(
                             crate::connection_route::ATTEMPT_LIMIT,
-                            idevice_ffi::tunnel_provider::tunnel_create_remotexpc_multihost_async(
+                            crate::minimal_tunnel::tunnel_create_remotexpc_multihost_async(
                                 socket_addr,
                                 "Airlift",
                                 &mut rpf,

@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Keychain access in the shared group (TEAM.com.alaa.mirsa.shared). No silent fallback.
+/// Keychain access in the authorized shared group, with existing Setup storage preserved.
 enum SessionStore {
     static let service = "com.aircard.sideloader"
     static let sessionKey = "kv.mirsa.session.v1"
@@ -21,44 +21,60 @@ enum SessionStore {
     static var prefix: String? { (profileEntitlements?["ApplicationIdentifierPrefix"] as? [String])?.first }
     static var group: String? { prefix.map { $0 + ".com.alaa.mirsa.shared" } }
 
-    static func verifyGroup() throws {
-        guard let g = group else { throw SetupError.msg("ما لقينا Team ID في ملف التوقيع") }
+    /// Shared group is optional: used only when the signing profile actually grants it.
+    /// Old Setup sessions live in the app's default group (no explicit access group); those stay readable.
+    static let sharedUsable: Bool = {
+        guard let g = group else { return false }
         let probe: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-            kSecAttrAccount as String: "kv.lite.probe", kSecAttrAccessGroup as String: g,
+            kSecAttrAccount as String: "kv.setup.probe", kSecAttrAccessGroup as String: g,
             kSecValueData as String: Data("1".utf8),
         ]
         SecItemDelete(probe as CFDictionary)
         let st = SecItemAdd(probe as CFDictionary, nil)
         SecItemDelete(probe as CFDictionary)
-        guard st == errSecSuccess else { throw SetupError.msg("مجموعة Keychain المشتركة غير متاحة (\(st))") }
+        return st == errSecSuccess
+    }()
+
+    private static func query(_ key: String, shared: Bool) -> [String: Any]? {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]
+        if shared { guard sharedUsable, let g = group else { return nil }; q[kSecAttrAccessGroup as String] = g }
+        return q
     }
 
-    static func get(_ key: String) -> String? {
-        guard let g = group else { return nil }
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-            kSecAttrAccount as String: key, kSecAttrAccessGroup as String: g,
-            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
+    private static func read(_ key: String, shared: Bool) -> String? {
+        guard var q = query(key, shared: shared) else { return nil }
+        q[kSecReturnData as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
         return String(data: d, encoding: .utf8)
     }
 
-    @discardableResult
-    static func set(_ key: String, _ value: String?) -> Bool {
-        guard let g = group else { return false }
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-            kSecAttrAccount as String: key, kSecAttrAccessGroup as String: g,
-        ]
+    private static func write(_ key: String, _ value: String?, shared: Bool) -> Bool {
+        guard let base = query(key, shared: shared) else { return false }
         SecItemDelete(base as CFDictionary)
         guard let v = value, !v.isEmpty else { return true }
         var add = base
         add[kSecValueData as String] = Data(v.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    /// Shared first, then the old default group. A value found only in the old group is copied
+    /// into the shared one (old copy is kept, so nothing is lost if the copy fails).
+    static func get(_ key: String) -> String? {
+        if let v = read(key, shared: true) { return v }
+        guard let old = read(key, shared: false) else { return nil }
+        if sharedUsable { _ = write(key, old, shared: true) }
+        return old
+    }
+
+    /// Writes to the shared group when available (and mirrors to the default group so old reads keep working); else default only.
+    @discardableResult
+    static func set(_ key: String, _ value: String?) -> Bool {
+        let d = write(key, value, shared: false)
+        if sharedUsable { return write(key, value, shared: true) || d }
+        return d
     }
 
     // MARK: iSH handoff (schema 1)

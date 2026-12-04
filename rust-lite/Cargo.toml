@@ -6,8 +6,7 @@ edition = "2021"
 name = "airlift_ffi"
 crate-type = ["staticlib"]
 [dependencies]
-idevice = { path = "../rust-core/vendor/idevice", default-features = false, features = ["ring", "remote_pairing", "tunnel_tcp_stack", "rsd", "tcp", "xpc", "core_device_proxy", "afc", "pair", "usbmuxd", "installation_proxy"] }
-idevice-ffi = { path = "../rust-core/vendor/idevice-ffi", default-features = false, features = ["ring", "remote_pairing", "tunnel_tcp_stack", "rsd", "tcp", "xpc", "core_device_proxy", "afc", "pair", "usbmuxd", "installation_proxy"] }
+idevice = { path = "../rust-core/vendor/idevice", default-features = false, features = ["ring", "remote_pairing", "tunnel_tcp_stack", "rsd", "tcp", "xpc", "afc", "installation_proxy"] }
 isideload = { path = "vendor/isideload", default-features = false, features = ["install","tokio-mt"] }
 tokio = { version = "1", features = ["rt-multi-thread","net","macros","fs","time"] }
 serde = { version = "1", features = ["derive"] }

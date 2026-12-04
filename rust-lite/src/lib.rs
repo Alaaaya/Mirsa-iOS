@@ -1,6 +1,7 @@
 //! Minimal Mirsa Setup native core.
 use std::ffi::{c_char,c_void};
 mod connection;
+mod minimal_tunnel;
 mod connection_route;
 mod connection_failure;
 mod ffi_util;

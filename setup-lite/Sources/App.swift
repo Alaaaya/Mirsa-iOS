@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct MirsaSetupLiteApp: App {
+struct MirsaSetupApp: App {
     var body: some Scene {
         WindowGroup {
             SetupView().preferredColorScheme(.dark)

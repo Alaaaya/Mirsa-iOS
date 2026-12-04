@@ -17,14 +17,14 @@ spec.loader.exec_module(size_report)
 
 
 class ContractTests(unittest.TestCase):
-    def fixture(self, path, bundle="com.alaa.mirsa.lite", extra=None):
+    def fixture(self, path, bundle="com.alaa.mirsa.setup", extra=None):
         with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            root = "Payload/MirsaSetupLite.app/"
+            root = "Payload/MirsaSetup.app/"
             z.writestr(root + "Info.plist", plistlib.dumps({
                 "CFBundleIdentifier": bundle,
-                "CFBundleExecutable": "MirsaSetupLite",
+                "CFBundleExecutable": "MirsaSetup",
             }))
-            z.writestr(root + "MirsaSetupLite", b"test-only-not-MachO")
+            z.writestr(root + "MirsaSetup", b"test-only-not-MachO")
             for name, data in (extra or {}).items():
                 z.writestr(root + name, data)
 
@@ -41,10 +41,10 @@ class ContractTests(unittest.TestCase):
                 sum(v["compressed_bytes"] for v in r["payload"].values())
                 + r["zip_metadata_bytes"], r["bytes"])
 
-    def test_full_setup_cannot_be_reported_as_lite(self):
+    def test_unrelated_app_cannot_be_reported_as_setup(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / "Setup.ipa"
-            self.fixture(p, bundle="com.alaa.mirsa.setup")
+            self.fixture(p, bundle="com.alaa.mirsa.lite")
             with self.assertRaises(ValueError):
                 size_report.analyze(p)
 
@@ -57,7 +57,7 @@ class ContractTests(unittest.TestCase):
 
     def test_separate_target(self):
         spec = (HERE / "project.yml").read_text()
-        self.assertIn("com.alaa.mirsa.lite", spec)
+        self.assertIn("com.alaa.mirsa.setup", spec)
         self.assertNotIn("path: ios-app", spec)
         self.assertNotIn("packages:", spec)
         self.assertNotIn("MirsaLiveActivity", spec)

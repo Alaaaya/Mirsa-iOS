@@ -1,6 +1,9 @@
-# Setup Lite session contract (pending)
+# Mirsa Setup session contract
 
-- Lite stores Rust session under Keychain service com.aircard.sideloader, account kv.<key> (key mirsa.session.v1), access group <ApplicationIdentifierPrefix>.com.alaa.mirsa.shared, prefix read from Lite's embedded profile.
-- Full Mirsa currently has NO SPD session reader. Sharing the keychain group alone does not make Mirsa read it; a separate integration patch in Mirsa is required.
-- iSH handoff schema 1 (Documents/.mirsa-handoff-<16hex>.plist) is validated and imported. The current parent writer replaces SPD with an EMPTY dict and drops the certificate, so only the email is prefilled; Lite never claims a login without a restored session. Lite must not enable UIFileSharing if secrets are ever allowed (note: house_arrest VendDocuments needs file sharing enabled on the target, a design conflict to resolve).
-- al_sl_restore_session is imported from the dedicated rust-lite header. Certificate-limit handling stops with an error and never revokes a certificate or retains a UI prompt context after login.
+- Setup keeps its identity (com.alaa.mirsa.setup, "Mirsa Setup", MirsaSetupMode true, 2.5 build 6.1.1). The full Mirsa IPA is downloaded only at install time (latest GitHub release, host allowlist, sha256, 2GB cap, cancellable).
+- Keychain service com.aircard.sideloader, account kv.<key>. Reads: shared group (<ApplicationIdentifierPrefix>.com.alaa.mirsa.shared) first if the profile actually grants it, then the old default group. A value found only in the old group is copied to shared; the old copy is never deleted. Writes go to shared when usable and are mirrored to the default group. A missing shared group never blocks sign-in or install.
+- No password or full-keychain export into the IPA or Documents. Apple password is never stored.
+- iSH handoff schema 1 (.mirsa-handoff-<16hex>.plist, legacy session-for-mirsa.plist): validated, deleted after read. Empty SPD means only the email is prefilled. No re-login-free claim: without a shared SPD reader in full Mirsa, Mirsa may ask for Apple ID again.
+- File sharing stays OFF (house_arrest VendDocuments needs it; secrets must not use that route).
+- Pairing: aircard_pairing.plist, falling back to airlift_pairing.plist (copied to canonical), plus manual import (written to both names).
+- al_sl_restore_session is a guessed declaration until the Rust header lands. Certificate-limit handling errors out and never revokes.
