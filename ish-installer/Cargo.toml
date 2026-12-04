@@ -9,6 +9,10 @@ default = ["readonly"]
 readonly = ["idevice/readonly_probe"]
 
 [dependencies]
+mirsa-setup-transfer = { path = "../setup-transfer" }
+zeroize = "1"
+serde_json = "1"
+base64 = "0.22"
 idevice = { path = "vendor/idevice", default-features = false, features = ["remote_pairing", "tcp", "rustcrypto", "rsd", "tunnel_tcp_stack", "afc", "installation_proxy", "house_arrest"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "signal", "sync"] }
 simple-dns = "0.13"
@@ -26,5 +30,3 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
-base64 = "0.22"
-serde_json = "1"

@@ -20,11 +20,19 @@ pub async fn install(rsd: &RsdHandshake, provider: &mut impl RsdProvider, ipa: &
 pub async fn install_core(_: &RsdHandshake, _: &mut impl RsdProvider, _: &str, _: &str, _:Option<&plist::Dictionary>,_:Option<&str>,_:Option<&str>) -> Result<()> {Err("read-only build cannot install".into())}
 #[cfg(not(feature="readonly"))]
 pub async fn install_core(rsd: &RsdHandshake, provider: &mut impl RsdProvider, ipa: &str, bundle: &str, expected:Option<&plist::Dictionary>,verification_snapshot:Option<&str>,handoff:Option<&str>) -> Result<()> {
+    install_scoped(rsd,provider,ipa,bundle,expected,verification_snapshot,handoff,false).await
+}
+#[cfg(not(feature="readonly"))]
+pub async fn install_setup_core(rsd:&RsdHandshake,provider:&mut impl RsdProvider,ipa:&str)->Result<()> {
+    install_scoped(rsd,provider,ipa,"com.alaa.mirsa.setup",None,None,None,true).await
+}
+#[cfg(not(feature="readonly"))]
+async fn install_scoped(rsd:&RsdHandshake,provider:&mut impl RsdProvider,ipa:&str,bundle:&str,expected:Option<&plist::Dictionary>,verification_snapshot:Option<&str>,handoff:Option<&str>,setup_only:bool)->Result<()> {
     use idevice::{RsdService, afc::{AfcClient, opcode::AfcFopenMode}, installation_proxy::InstallationProxyClient};
     use crate::install_protocol::{step,afc_step,failure};
-    if expected.is_none() && !allowed(bundle) { return Err(failure("install-validate","LocalValidationError").into()); }
+    if expected.is_none() && !allowed(bundle) && !(setup_only && bundle=="com.alaa.mirsa.setup") { return Err(failure("install-validate","LocalValidationError").into()); }
     let m = std::fs::symlink_metadata(ipa).map_err(|_|failure("install-validate","LocalValidationError"))?;
-    if !m.is_file() || m.len()>if expected.is_some(){64*1024*1024}else{4*1024*1024} || m.len()<1024 { return Err(failure("install-validate","LocalValidationError").into()); }
+    if !m.is_file() || m.len()>if expected.is_some(){64*1024*1024}else if setup_only{8*1024*1024}else{4*1024*1024} || m.len()<1024 { return Err(failure("install-validate","LocalValidationError").into()); }
     let checked = std::process::Command::new("python3").args(["-c", r#"import sys,zipfile,plistlib
 with zipfile.ZipFile(sys.argv[1]) as z:
  infos=[i for i in z.infolist() if i.filename.startswith('Payload/') and i.filename.count('/')==2 and i.filename.endswith('.app/Info.plist')]
@@ -54,7 +62,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
         let state:plist::Dictionary=plist::from_bytes(&std::fs::read(verification_snapshot.ok_or_else(||failure("install-validate","LocalValidationError"))?)?)?;
         let current=crate::mirsa_update::select_target(&state,&all)?;
         if &all!=expected || current!=bundle {std::eprintln!("MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable");}
-    } else if apps.keys().any(|k|k!=bundle) || apps.contains_key(bundle) {return Err(failure("install-preflight","IsolationError").into());}
+    } else if apps.keys().any(|k|k!=bundle) || (!setup_only && apps.contains_key(bundle)) {return Err(failure("install-preflight","IsolationError").into());}
     let stream=step("afc-connect",provider.connect_to_service_port(port("com.apple.afc.shim.remote")?)).await?;
     let mut afc=step("afc-checkin",<AfcClient as RsdService>::from_stream(stream)).await?;
     let root=step("afc-staging",afc.list_dir("/")).await?;

@@ -183,7 +183,7 @@
     {
       "path": "vendor/mirsa_ashell/mobileprovision.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "06016c1248983d55441bd9aeeb07b1cb0c69a6c254620ce5fd7a8a3cfe3b1955"
+      "sha256": "0b6ab470cee4759e5dea44abfbe8a2772bbfd43625610fb8748858313380c9b8"
     },
     {
       "path": "vendor/mirsa_ashell/net.py",
@@ -211,7 +211,7 @@
     {
       "path": "vendor/mirsa_ashell/sign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "c93725828a478bf11739293d920d958f59c10761a69f929a8e79c3538288ad40"
+      "sha256": "8e9173b3ed57e484e2a8dd5ce5950ab089257b26f7aa12377fa1d4069ba338c9"
     },
     {
       "path": "vendor/mirsa_ashell/update.py",

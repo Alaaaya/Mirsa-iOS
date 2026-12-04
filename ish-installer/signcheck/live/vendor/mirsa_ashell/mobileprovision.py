@@ -366,7 +366,7 @@ def _chain_builds_to_pinned(certs):
 
 
 def verify_mobileprovision(provision, *, team_id, bundle_id, udid,
-                           our_cert_der, expected_app_groups=()):
+                           our_cert_der, expected_app_groups=(), application_prefix=None):
     """Verify a parsed profile against the must-checks (and the
     should-checks: CMS digest, signature, chain).
 
@@ -386,7 +386,7 @@ def verify_mobileprovision(provision, *, team_id, bundle_id, udid,
     if udid not in provision.provisioned_devices:
         raise BoundaryError("Profile does not contain this device")
     app_id = provision.entitlements.get("application-identifier")
-    if app_id != "%s.%s" % (team_id, bundle_id):
+    if app_id != "%s.%s" % (application_prefix if application_prefix is not None else team_id, bundle_id):
         raise BoundaryError("Profile application-identifier does not match")
     if provision.entitlements.get("com.apple.developer.team-identifier") != team_id:
         raise BoundaryError("Profile entitlement team does not match")

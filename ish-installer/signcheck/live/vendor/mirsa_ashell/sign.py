@@ -384,6 +384,14 @@ def constrain_with_groups(request, allowed, prefix, ident, team, mapping,
     out["get-task-allow"] = allowed.get("get-task-allow") is True
     out["application-identifier"] = "%s.%s" % (prefix, ident)
     out["com.apple.developer.team-identifier"] = team
+    if ident == "com.alaa.mirsa.setup":
+        # Setup receiver secrets default to its app-private keychain group.
+        # Preserve other authorized existing groups AFTER it. Full Mirsa unchanged.
+        private_group = "%s.%s" % (prefix, ident)
+        if not _intersection([private_group], allowed.get("keychain-access-groups", [])):
+            raise BoundaryError("Setup private keychain group not authorized")
+        existing = out.get("keychain-access-groups", [])
+        out["keychain-access-groups"] = [private_group] + [g for g in existing if g != private_group]
     return out, dropped
 
 
@@ -407,6 +415,27 @@ def validate_key_certificate(key_der, cert_der):
         raise signing_refusal("Private key does not match the certificate", "key-cert-mismatch")
 
 
+def setup_profile_prefix(parsed):
+    prefixes=parsed.plist.get("ApplicationIdentifierPrefix")
+    if (not isinstance(prefixes,list) or len(prefixes)!=1 or
+        not isinstance(prefixes[0],str) or len(prefixes[0])!=10 or
+        any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" for c in prefixes[0]) or
+        parsed.entitlements.get("application-identifier")!=prefixes[0]+".com.alaa.mirsa.setup"):
+        raise BoundaryError("Setup profile application prefix invalid")
+    return prefixes[0]
+
+
+def setup_existing_groups(parsed, groups):
+    prefix=setup_profile_prefix(parsed)
+    allowed=parsed.entitlements
+    if (not isinstance(groups,list) or not groups or len(groups)>32 or
+        len(set(g for g in groups if isinstance(g,str)))!=len(groups) or
+        any(not isinstance(g,str) or not g.startswith(prefix+".") for g in groups) or
+        _intersection(groups,allowed.get("keychain-access-groups",[]))!=groups):
+        raise BoundaryError("Existing Setup keychain groups not authorized")
+    return list(groups)
+
+
 def validate_profile(profile_bytes, cert_der, udid, team_id, bundle_id,
                      expected_groups=None):
     """Expiry, UDID, certificate-in-profile and team checks (Part 3 rules)."""
@@ -416,16 +445,17 @@ def validate_profile(profile_bytes, cert_der, udid, team_id, bundle_id,
     # Fail clearly rather than attempting an unproved data/keychain migration.
     appid=parsed.entitlements.get("application-identifier")
     suffix="."+bundle_id
-    if type(appid) is str and appid.endswith(suffix):
+    if bundle_id!="com.alaa.mirsa.setup" and type(appid) is str and appid.endswith(suffix):
         prefix=appid[:-len(suffix)]
         if prefix!=team_id and parsed.team_identifier==team_id and parsed.entitlements.get("com.apple.developer.team-identifier")==team_id:
             from . import update
             update.require(not update.valid_team(prefix),'unsupported-app-id-prefix')
     with signing_reason_scope("profile-invalid"):
+        extra=({"application_prefix":setup_profile_prefix(parsed)} if bundle_id=="com.alaa.mirsa.setup" else {})
         verify_mobileprovision(parsed, team_id=team_id, udid=udid,
                                bundle_id=bundle_id,
                                expected_app_groups=expected_groups or (),
-                               our_cert_der=cert_der)
+                               our_cert_der=cert_der, **extra)
     return parsed
 
 
@@ -582,7 +612,7 @@ class SigningIdentity:
 
 
 def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
-             progress=None, update_plan=None):
+             progress=None, update_plan=None, setup_identity=False, setup_keychain_groups=None):
     """Sign an IPA with a free Apple ID identity.
 
     profiles: dict[mapped_bundle_id, profile_bytes] — one per non-framework
@@ -635,10 +665,16 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             update.selected_team(update_plan,team_id)
             update.require(old_main_id==update.SOURCE)
             new_main_id=update_plan['bundle']
+        elif setup_identity:
+            if old_main_id != "com.alaa.mirsa.setup":
+                raise BoundaryError("Setup signing requires exact Setup bundle")
+            new_main_id = old_main_id
         else:
             new_main_id = "%s.%s" % (old_main_id, team_id)
 
         nodes = inventory(app_root)
+        if setup_identity and (len(nodes) != 1 or nodes[0].framework):
+            raise BoundaryError("Setup signing requires one standalone bundle")
         mapping = (update.mapping(update_plan, [n.id for n in nodes])
                    if update_plan is not None else id_map(nodes, old_main_id, new_main_id))
 
@@ -682,6 +718,8 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             parsed_profiles[mapped_id] = parsed
             requested = codesign.read_entitlements(node.executable().read_bytes())
             allowed = parsed.plist.get("Entitlements", {})
+            if setup_identity and setup_keychain_groups is not None:
+                requested["keychain-access-groups"]=setup_existing_groups(parsed,setup_keychain_groups)
             if not isinstance(allowed, dict):
                 allowed = {}
             if update_plan is not None:
@@ -699,6 +737,8 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             parsed = parsed_profiles[mapped_id]
             requested = codesign.read_entitlements(node.executable().read_bytes())
             allowed = parsed.plist.get("Entitlements", {})
+            if setup_identity and setup_keychain_groups is not None:
+                requested["keychain-access-groups"]=setup_existing_groups(parsed,setup_keychain_groups)
             if update_plan is not None:
                 requested=update.requested(update_plan,mapped_id,allowed)
             if update_plan is not None:
@@ -709,7 +749,7 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
             else:
                 prepare_app_groups(requested, allowed)
                 entitlements, dropped = constrain_with_groups(
-                    requested, allowed, team_id, mapped_id, team_id, mapping,
+                    requested, allowed, setup_profile_prefix(parsed) if setup_identity else team_id, mapped_id, team_id, mapping,
                     groups_plan)
             if dropped:
                 warnings.append({"bundle": mapped_id, "dropped_entitlements": dropped})
@@ -1008,7 +1048,7 @@ def verify_signed_ipa(ipa_path, expected_bundle, identity, profiles, update_plan
                             raise BoundaryError("Final update entitlements differ from selected signing identity")
                         from .update import requested
                         requested(update_plan,node.id,parsed.entitlements)
-                    expected_appid = team_id+"."+node.id
+                    expected_appid = (setup_profile_prefix(parsed) if node.id=="com.alaa.mirsa.setup" else team_id)+"."+node.id
                     if update_plan is not None:
                         expected_appid = expected_component['entitlements'].get("application-identifier")
                         update.require(expected_appid == team_id+"."+profile_id)

@@ -594,6 +594,20 @@ async fn run_mode(dir: &Path, check_services: bool, find_mirsa: bool, wifi_only:
                 }
             }
         }
+        if let Some(index)=std::env::args().position(|a|a=="--install-setup-verified") {
+            let ipa=std::env::args().nth(index+1).ok_or("missing Setup IPA")?;
+            let snapshot=std::env::args().nth(index+2).ok_or("missing Setup snapshot")?;
+            return crate::setup_install::install(&rsd,&mut adapter,actual,&ipa,&snapshot).await;
+        }
+        if let Some(index)=std::env::args().position(|a|a=="--setup-info") {
+            let output=std::env::args().nth(index+1).ok_or("missing Setup output")?;
+            return crate::setup_install::info(&rsd,&mut adapter,actual,&output).await;
+        }
+        if let Some(index)=std::env::args().position(|a|a=="--setup-secure-transfer") {
+            let input=std::env::args().nth(index+1).ok_or("missing protected Setup input")?;
+            crate::setup_transfer::write(&rsd,&mut adapter,actual,&input,dir).await?;
+            return Ok(());
+        }
         if let Some(index)=std::env::args().position(|a|a=="--mirsa-update-info") {
             let output=std::env::args().nth(index+1).ok_or("missing private output")?;
             crate::mirsa_update::preflight(&rsd,&mut adapter,actual,&output).await?;

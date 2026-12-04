@@ -25,6 +25,8 @@ mod test_install;
 mod install_protocol;
 mod mirsa_update;
 mod handoff;
+mod setup_transfer;
+mod setup_install;
 use advertise::Advertisement;
 use rand::RngExt;
 use std::{
@@ -125,6 +127,21 @@ async fn main() {
 
 async fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a|a=="--setup-secure-transfer" || a=="--install-setup-verified" || a=="--setup-info") {
+        if !valid_signcheck_args(&args) {return Err("Setup transfer accepts one protected input".into())}
+        #[cfg(feature="readonly")]
+        if args[0]!="--setup-info" {return Err("Setup write unavailable in readonly mode".into())}
+        #[cfg(feature="readonly")]
+        {
+            let dir=Path::new(&std::env::var("HOME")?).join(".mirsa");
+            return tokio::time::timeout(Duration::from_secs(160),auth_read::run_wifi(&dir)).await?;
+        }
+        #[cfg(not(feature="readonly"))]
+        {
+            let dir=Path::new(&std::env::var("HOME")?).join(".mirsa");
+            return tokio::time::timeout(Duration::from_secs(160),auth_read::run_wifi(&dir)).await?;
+        }
+    }
     // Standalone read-only diagnostic. No mixing with write/account modes.
     if args.iter().any(|a| a == "--diagnose-device") {
         if args.len() != 1 {
@@ -462,6 +479,9 @@ mod tests {
 
 fn valid_signcheck_args(args: &[String]) -> bool {
     match args {
+        [flag,path,snapshot] if flag == "--install-setup-verified" => [path,snapshot].iter().all(|v|!v.is_empty() && !v.starts_with("--")),
+        [flag,path] if flag == "--setup-info" => !path.is_empty() && !path.starts_with("--"),
+        [flag,path] if flag == "--setup-secure-transfer" => !path.is_empty() && !path.starts_with("--"),
         [flag,path] if flag == "--mirsa-update-info" => !path.is_empty() && !path.starts_with("--"),
         [flag,path,snapshot] if flag == "--install-mirsa-update" => !path.is_empty() && !path.starts_with("--") && !snapshot.is_empty() && !snapshot.starts_with("--"),
         [flag,path,snapshot,h,session] if flag == "--install-mirsa-update" && h == "--handoff" => [path,snapshot,session].iter().all(|v|!v.is_empty() && !v.starts_with("--")),
@@ -474,11 +494,11 @@ fn valid_signcheck_args(args: &[String]) -> bool {
 mod wifi_cli_tests {
     #[test]
     fn exact_standalone_operations_only() {
-        for args in [vec!["--test-info","/tmp/private.plist"],vec!["--install-test","/tmp/test.ipa","com.alaa.mirsa.signcheck.ABCDE12345"]] {
+        for args in [vec!["--setup-info","/tmp/private.plist"],vec!["--install-setup-verified","/tmp/setup.ipa","/tmp/snapshot.plist"],vec!["--setup-secure-transfer","/tmp/private.json"],vec!["--test-info","/tmp/private.plist"],vec!["--install-test","/tmp/test.ipa","com.alaa.mirsa.signcheck.ABCDE12345"]] {
             assert!(super::valid_signcheck_args(&args.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
         }
         assert!(super::valid_signcheck_args(&["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff","/tmp/h.plist"].iter().map(|s|s.to_string()).collect::<Vec<_>>()));
-        for bad in [vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--other","/tmp/h"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff","--debug"]] {
+        for bad in [vec!["--setup-info","x","--setup-secure-transfer","y"],vec!["--setup-secure-transfer","x","--handoff","y"],vec!["--install-setup-verified","x"],vec!["--install-setup-verified","x","y","--handoff","z"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--other","/tmp/h"],vec!["--install-mirsa-update","/tmp/a.ipa","/tmp/s.plist","--handoff","--debug"]] {
             assert!(!super::valid_signcheck_args(&bad.iter().map(|s|s.to_string()).collect::<Vec<_>>()));
         }
         for args in [vec!["--test-info"],vec!["--test-info","--re-pair-secure"],vec!["--test-info","x","--read-device"],vec!["--install-test","x","com.alaa.mirsa.S72V3W2Y49"],vec!["--install-test","x","com.alaa.mirsa.signcheck.ABCDE12345","--pair-secure"]] {
