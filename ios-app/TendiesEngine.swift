@@ -425,16 +425,16 @@ public final class TendiesEngine {
                                 let wanted = all.filter { $0.title == title }.count
                                 var proven = records.count >= wanted
                                 if proven {
-                                    for record in records where !(try MirsaWallpaperJournal.confirmedInstalled(record, lease: lease)) {
+                                    for record in records where !(try MirsaWallpaperJournal.confirmedCoherentInstalled(record, lease: lease)) {
                                         proven = false
                                         break
                                     }
                                 }
                                 guard proven else {
-                                    throw PosterBoardStore.failure("This wallpaper already has a Mirsa installation journal. Review or remove that exact installation first.")
+                                    throw PosterBoardStore.failure("This wallpaper already has a Mirsa installation journal. Exact installation needs repair. Review that installation and explicitly approve repair first; nothing overwritten or deleted.")
                                 }
                                 skipped.append(title)
-                                log("INSTALL SKIP already installed and verified: " + MirsaWallpaperDiagnostics.quoted(title))
+                                log("INSTALL SKIP coherent owned copy; gallery registration unverified: " + MirsaWallpaperDiagnostics.quoted(title))
                             }
                             skipped.sort()
                             all = all.filter { !skipped.contains($0.title) }
@@ -473,7 +473,7 @@ public final class TendiesEngine {
                             }
                             try lease.close()
                             if all.isEmpty {
-                                log("INSTALL NOTHING NEW all selected wallpapers were already installed; lease closed.")
+                                log("INSTALL NOTHING NEW all selected wallpapers already have coherent owned copies; gallery registration unverified; lease closed.")
                             } else {
                                 log("COPY READY lease closed. Confirm Respring to refresh the wallpaper picker.")
                             }

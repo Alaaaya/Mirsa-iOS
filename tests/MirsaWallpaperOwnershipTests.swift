@@ -140,8 +140,6 @@ final class MirsaWallpaperOwnershipTests: XCTestCase {
                    "wallpaperRepresentingFileName": "7400.DYNAMIC"], at: source.appendingPathComponent(user))
         try plist(["identifier": 7400, "nested": ["identifier": 7400], "asset": "7400.DYNAMIC"],
                   at: source.appendingPathComponent(wallpaper))
-        let suggestion = source.appendingPathComponent("com.apple.posterkit.provider.identifierURL.suggestionMetadata.plist")
-        try plist(["identifier": 7400, "nested": ["id": "7400"]], at: suggestion)
         let asset = source.appendingPathComponent("versions/1/contents/7400.DYNAMIC/asset.bin")
         try Data([0, 255, 1, 128]).write(to: asset)
         let expectedChanges: Set<String> = [raw, user, wallpaper]
@@ -151,7 +149,6 @@ final class MirsaWallpaperOwnershipTests: XCTestCase {
                                  ofItemAtPath: source.appendingPathComponent(path).path)
         }
         let before = try PosterBoardStore.manifest(source)
-        let suggestionBytes = try Data(contentsOf: suggestion)
         let changed = try MirsaPosterNormalize.normalize(source: source, packageRoot: package, identifier: 50757)
         XCTAssertEqual(changed, expectedChanges)
         let after = try PosterBoardStore.manifest(source)
@@ -165,7 +162,6 @@ final class MirsaWallpaperOwnershipTests: XCTestCase {
         XCTAssertEqual((wall["nested"] as? [String: Int])?["identifier"], 7400)
         XCTAssertEqual(info["wallpaperRepresentingFileName"] as? String, "7400.DYNAMIC")
         XCTAssertEqual(wall["asset"] as? String, "7400.DYNAMIC")
-        XCTAssertEqual(try Data(contentsOf: suggestion), suggestionBytes)
         XCTAssertEqual(try Data(contentsOf: asset), Data([0, 255, 1, 128]))
         for path in before.keys {
             let attributes = try fm.attributesOfItem(atPath: source.appendingPathComponent(path).path)
@@ -175,6 +171,37 @@ final class MirsaWallpaperOwnershipTests: XCTestCase {
             else { XCTAssertEqual(modified.timeIntervalSince1970, old.timeIntervalSince1970, accuracy: 0.001) }
         }
     }
+    func testActualNormalizerPreservesLinkedPackageAndRejectsBrokenOwnedIdentity() throws {
+        let root = try temporaryRoot(), source = root.appendingPathComponent("descriptor")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let raw = source.appendingPathComponent(MirsaPosterNormalize.rawName)
+        let info = source.appendingPathComponent(MirsaPosterNormalize.userInfoName)
+        let wallpaper = source.appendingPathComponent("versions/1/contents/7400.wallpaper/Wallpaper.plist")
+        try Data("7400".utf8).write(to: raw)
+        try plist(["wallpaperRepresentingIdentifier": "7400", "wallpaperRepresentingFileName": "7400.wallpaper"], at: info)
+        try plist(["identifier": 7400, "assets": ["lockAndHome": ["default": ["identifier": 7400]]]], at: wallpaper)
+        let metadata: [String: Any] = [
+            "$archiver": "NSKeyedArchiver", "$version": 100000,
+            "$top": ["root": ["CF$UID": 1]],
+            "$objects": ["$null", ["suggestedGalleryItem": ["CF$UID": 2]],
+                         ["descriptorIdentifier": ["CF$UID": 3], "extensionBundleIdentifier": ["CF$UID": 4]],
+                         "7400.DYNAMIC", "com.apple.WallpaperKit.CollectionsPoster"]
+        ]
+        try plist(metadata, at: source.appendingPathComponent(MirsaPosterNormalize.suggestionName))
+        let before = try PosterBoardStore.manifest(source)
+        XCTAssertEqual(try MirsaPosterNormalize.normalize(source: source, packageRoot: root, identifier: 50757), [])
+        XCTAssertEqual(try PosterBoardStore.manifest(source), before)
+        XCTAssertNoThrow(try MirsaPosterNormalize.validateCoherence(source: source))
+        // Reproduce the previous partial normalization, leaving linked references at 7400.
+        try Data("50757".utf8).write(to: raw)
+        try plist(["wallpaperRepresentingIdentifier": 50757, "wallpaperRepresentingFileName": "7400.wallpaper"], at: info)
+        try plist(["identifier": 50757, "assets": ["lockAndHome": ["default": ["identifier": 7400]]]], at: wallpaper)
+        let broken = try PosterBoardStore.manifest(source)
+        XCTAssertThrowsError(try MirsaPosterNormalize.validateCoherence(source: source))
+        XCTAssertThrowsError(try MirsaPosterNormalize.normalize(source: source, packageRoot: root, identifier: 60527))
+        XCTAssertEqual(try PosterBoardStore.manifest(source), broken)
+    }
+
     func testNormalizeAcceptsArbitraryAgreedNumericIdentityAndRejectsContradictionsBeforeWrites() throws {
         let root = try temporaryRoot(), source = root.appendingPathComponent("descriptor")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)

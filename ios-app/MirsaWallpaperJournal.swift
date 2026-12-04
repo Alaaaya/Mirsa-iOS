@@ -328,6 +328,21 @@ enum MirsaWallpaperJournal {
             return isConfirmedInstalled(record, node: second)
         }
     }
+    /// Exact ownership AND coherent metadata, not gallery-registration evidence.
+    static func confirmedCoherentInstalled(_ requested: Record, lease: PosterBoardLease) throws -> Bool {
+        try exclusive {
+            let record = try current(requested)
+            try PosterBoardStore.validateIdentity(lease.effectiveURL, lease: lease)
+            let target = try grantTree(record, lease: lease)
+            var first = stat()
+            guard lstat(target.path, &first) == 0, isConfirmedInstalled(record, node: first) else { return false }
+            do { try MirsaPosterNormalize.validateCoherence(source: target) }
+            catch { throw PosterBoardStore.failure("Exact owned installation needs repair. Review and separately approve repair; nothing overwritten or deleted. " + error.localizedDescription) }
+            var second = stat()
+            return lstat(target.path, &second) == 0 && isConfirmedInstalled(record, node: second)
+        }
+    }
+
     /// Called only from the per-item destructive confirmation, never on launch.
     static func delete(_ requested: Record, log: @escaping (String) -> Void) throws {
         try exclusive {
