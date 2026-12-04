@@ -28,7 +28,7 @@ static CFMutableDictionaryRef query(const char *group,const char *name) {
     CFRelease(g);if(n)CFRelease(n);return q;
 }
 int32_t mirsa_retained_add(const char *group,const char *key,const uint8_t *bytes,size_t size){
-    if(!bytes||size>LIMIT)return errSecParam;
+    if(!key||!*key||!bytes||size>LIMIT)return errSecParam;
     CFMutableDictionaryRef q=query(group,key);if(!q)return errSecParam;
     CFDataRef data=CFDataCreate(NULL,bytes,(CFIndex)size);
     if(!data){CFRelease(q);return errSecAllocate;}
@@ -38,6 +38,7 @@ int32_t mirsa_retained_add(const char *group,const char *key,const uint8_t *byte
 }
 int32_t mirsa_retained_read(const char *group,const char *key,uint8_t **out,size_t *size){
     if(!out||!size)return errSecParam;*out=NULL;*size=0;
+    if(!key||!*key)return errSecParam;
     CFMutableDictionaryRef q=query(group,key);if(!q)return errSecParam;
     CFDictionarySetValue(q,kSecReturnData,kCFBooleanTrue);
     CFDictionarySetValue(q,kSecReturnAttributes,kCFBooleanTrue);
@@ -58,6 +59,7 @@ int32_t mirsa_retained_read(const char *group,const char *key,uint8_t **out,size
     CFRelease(result);return errSecSuccess;
 }
 int32_t mirsa_retained_delete(const char *group,const char *key){
+    if(!key||!*key)return errSecParam;
     CFMutableDictionaryRef q=query(group,key);if(!q)return errSecParam;
     OSStatus status=SecItemDelete(q);CFRelease(q);return status;
 }

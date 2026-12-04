@@ -51,7 +51,7 @@ impl Anchor {
 #[derive(Clone)]
 pub struct Signed { pub bytes: Vec<u8>, pub signature: [u8;64] }
 fn verify(key: &VerifyingKey, bytes: &[u8], signed: &Signed) -> Result<()> {
-    if signed.bytes != bytes || bytes.len() > 4096 { return Err(Error::Untrusted); }
+    if signed.bytes != bytes || bytes.len() > 8192 { return Err(Error::Untrusted); }
     key.verify_strict(bytes, &Signature::from_bytes(&signed.signature)).map_err(|_|Error::Untrusted)
 }
 // Fresh externally authenticated fence, not "max record wins". No default root.
@@ -78,7 +78,9 @@ pub struct Credential { pub bytes: Vec<u8>, pub fingerprint: Hash, pub session: 
 impl Credential {
     pub fn canonical(&self) -> Result<Vec<u8>> {
         if self.bytes.is_empty() || self.bytes.len()>262144 { return Err(Error::Invalid); }
-        Ok(frame(b"MirsaNativeRefresh/retained/v1/credential", &[&self.bytes,&self.fingerprint,&self.session]))
+        let encoded=frame(b"MirsaNativeRefresh/retained/v1/credential", &[&self.bytes,&self.fingerprint,&self.session]);
+        if encoded.len()>262144 {return Err(Error::Invalid);}
+        Ok(encoded)
     }
     pub fn verified(&self, context: &Context) -> Result<Hash> {
         Ok(hash(&frame(b"MirsaNativeRefresh/retained/v1/verified",&[

@@ -176,3 +176,26 @@ fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_k
         }
     }}
 }
+
+#[test] fn exact_encoded_limits(){
+    let (_,mut f,k,_)=fixture();
+    f.revoked_fingerprints=(0u8..128).map(|n|[n;32]).collect();
+    let encoded=f.canonical().unwrap();
+    assert_eq!(encoded.len(),4396);
+    assert!(verify(&k.verifying_key(),&encoded,&sign(&k,encoded.clone())).is_ok());
+    f.revoked_fingerprints.push([128;32]);assert_eq!(f.canonical(),Err(Error::Invalid));
+    let overhead=frame(b"MirsaNativeRefresh/retained/v1/credential",&[&[],&[1;32],&[2;32]]).len();
+    let mut c=Credential{bytes:vec![1;262144-overhead],fingerprint:[1;32],session:[2;32]};
+    assert_eq!(c.canonical().unwrap().len(),262144);
+    c.bytes.push(1);assert_eq!(c.canonical(),Err(Error::Invalid));
+    c.bytes=vec![1;262144];assert_eq!(c.canonical(),Err(Error::Invalid));
+    assert_eq!(verify(&k.verifying_key(),&vec![0;8193],&sign(&k,vec![0;8193])),Err(Error::Untrusted));
+}
+#[test] fn c_item_query_guards_are_explicit_source_only(){
+    let c=include_str!("../platform/keychain.c");
+    for function in ["mirsa_retained_add","mirsa_retained_read","mirsa_retained_delete"] {
+        let body=c.split(&format!("int32_t {function}(")).nth(1).unwrap().split("\n}").next().unwrap();
+        assert!(body.find("!key||!*key").unwrap()<body.find("query(group,key)").unwrap());
+    }
+    assert!(c.contains("query(group,NULL)"));
+}
