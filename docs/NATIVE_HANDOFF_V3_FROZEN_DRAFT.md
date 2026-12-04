@@ -147,6 +147,7 @@ host_alt_irk16bytes. Derive Ed25519 host public from seed and require equality.
 Peer public must be valid, nonweak and different from host public.
 Optional peer_alt_irk when present is16bytes, otherwise OMITTED, never empty/null.
 Both sides reject invalid producer optional IRK, do not silently discard it.
+The strict legacy-input policy below rejects even persisted empty peer_alt_irk.
 All binary fields canonical Base64. Identifiers obey grammar above.
 
 Mapping into strict native memory-only adapter is
@@ -313,3 +314,116 @@ until implemented and tested; CandidateArtifact stays noninstallable.
 Additional required vectors: device-hash substitution, payload/live-peer mismatch,
 all v2/v3 mixing cases, malformed optional IRK, request rotation during
 verification, lock/background cancellation, restart and commit failure.
+
+
+Producer residual review resolution, superseding fd912323
+
+This is still a frozen review candidate, not implementation clearance.
+Conditional availability of cryptographic primitives is not capability or
+end-to-end clearance. Producer sender and native feature remain disabled.
+No source/runtime/device/auth changes accompany this contract amendment.
+
+Raw legacy record inspection is mandatory BEFORE HostIdentity.from_dict,
+from_bytes or any other permissive conversion/coercion. Read the original
+private plist with a strict size bound, duplicate and type checks, inspect raw
+values, and reject malformed input. Do not generate missing host_alt_irk, use
+random defaults, coerce strings/data, auto-repair, re-pair or regenerate keys.
+A valid strict raw record may then be mapped into the typed v3 representation.
+
+Explicit conservative optional-IRK decision: if peer_alt_irk is absent in the
+raw original plist, OMIT it from v3. If present it must be raw data of exactly
+16bytes. Persisted empty data b'' REJECTS with incompatibility, rather than being
+treated as proven absence. The legacy path may have collapsed malformed and
+absent values to b''; neither this contract nor a later conversion can recover
+that provenance. Other malformed present values reject without repair.
+This strict choice may exclude otherwise functioning legacy records. Do not
+silently relax it for compatibility. Native v3 still accepts omission or16bytes
+only; never null or empty Base64.
+
+Live identity evidence is specifically the properties result from the SAME
+pinned peer-authenticated Session being used for this handoff. Before request
+use and before response publication require Session.properties['UniqueDeviceID']
+to exist, be a nonempty string and equal raw validated record.peer.udid exactly.
+Derive hash from that live value, never from saved peer_udid alone.
+Session.udid and TransportSnapshot are NOT identity evidence: existing paths
+can substitute saved metadata when live identity is missing. Missing, wrong
+type, empty or mismatching live properties block handoff, without fallback.
+
+Capability ownership and currently unresolved transport
+
+The file ownership/nlink/fstat/no-follow/protection/backup checks above are
+consumer-local requirements enforced through native protected-container APIs.
+They are NOT assertions that AFC can perform those local operations.
+Producer has separate requirements: authenticated exact VendContainer selection,
+strict response validation, root-confined safe paths, request bounds and stable
+identity, encrypted-only bounded writes, quota, exclusive no-replace atomic
+publication, and evidence that the selected destination has the required
+protection/backup policy. Consumer-local checks cannot be impersonated by a
+producer-written marker or treated as proof of producer-side atomicity.
+
+Current Python transport has NO implemented HouseArrest VendContainer client.
+Current AFC exposes no established fstat/owner/nlink/no-follow/protection/backup
+verification or exclusive atomic no-replace publication capability.
+None of those properties is waived or deemed satisfied by ordinary rename,
+path metadata, container possession or successful read/write. Every retained
+producer property needs concrete documented platform capability and executable
+offline tests plus later separately authorized compatibility evidence.
+Until a reviewed channel establishes ALL required producer properties, transfer
+remains unavailable. Do not substitute VendDocuments or plaintext staging.
+Consumer-local enforcement alone does not clear producer-channel requirements.
+
+Every strict bounded read obtains at most limit+1 bytes, rejects overflow and
+proves end of input at or below the bound. Returning exactly limit bytes from
+a helper that might truncate is NOT proof of a bounded complete object.
+Enforce this for raw private plist, request, envelope and other bounded inputs.
+Parsers must separately reject duplicate keys and trailing/malformed material.
+
+Signed installed identity remains an explicit unsatisfied authorization gate.
+No accepted cryptographic installed-main/extensions/groups authority is
+established by this draft. A future evidence-source proposal must bind actual
+installed executable signature/entitlements to main and complete extension
+inventory, developer team, application identifiers and authorized groups, with
+trust chain and signer checks independently reviewed. Lookup metadata,
+request-declared bundle/team, snapshot plist, get-task-allow or VendContainer
+possession cannot supply that authority. Both peers remain blocked on this gate.
+The parked Python CMS route is NOT revived or accepted; encryption compatibility
+with old cryptography does not establish certificate/profile-chain validity.
+Native exact signer/output-verification gates remain independently unresolved.
+
+Primitive implementation and validation capability
+
+If separately authorized later, Python must use maintained cryptography APIs,
+specifically cryptography.hazmat.primitives.kdf.hkdf.HKDF with hashes.SHA256,
+not handwritten device_transport.crypto.hkdf. cryptography3.4.8 supplies the
+X25519, Ed25519 derive/verify, AESGCM and HKDF/SHA256 primitives needed for
+conditional framing feasibility; that is not trust-validation clearance.
+Python AESGCM produces ciphertext||tag; split the final16bytes as tag and
+rejoin identically for decryption. No alternative tag representation.
+Valid nonweak Ed25519 peer-point policy requires an established maintained
+validation capability and negative fixtures. Ed25519PublicKey.from_public_bytes
+length acceptance alone is NOT clearance. If equivalent strict point validation
+cannot be established on either peer, handoff stays disabled; no weak downgrade
+and no custom point math.
+
+Fixture exactness and display bytes
+
+Freeze literal plaintext UTF8 bytes, not only a parsed JSON object or serializer
+settings. Production authenticates actual plaintext bytes; never normalize
+ciphertext to compare equivalent JSON. Independent Python and Swift tests must
+match frozen expected AAD, shared secret, HKDF info, derived key, ciphertext,
+tag and full digest separately. A shared generator or successful roundtrip is
+insufficient; no fixture execution or implementation is claimed by this draft.
+Comparison display is exactly16groups of4 lowercase hex characters separated
+by ONE ASCII space, no leading/trailing space. Grouping is display only.
+Hashing uses the raw domain/frame bytes specified above, never formatted text.
+
+Outstanding blocking register
+
+Producer raw strict importer/checks are not implemented. Exact live properties
+check is not established in the sender. Private channel and exclusive bounded
+publication protections are not established. Cryptographic installed identity
+authority and nonweak-point validation are not established. Independent literal
+Python/Swift vectors are not executed. Native consumer, signer and output gates
+are not cleared. Therefore source secret-transfer implementation is on HOLD,
+feature remains NOT_CONFIGURED, and this document grants no device/run/auth/
+CSR/revocation/CI/merge/publish permission.
