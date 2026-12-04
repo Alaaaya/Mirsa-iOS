@@ -10,8 +10,8 @@ from .net import STAGES, SUBSTAGES, LOCAL_CLASSES as _NET_CLASSES, SIGNING_CLASS
 from .errors import SIGNING_REASONS
 
 ENDPOINT = "https://stupendously-permissively-tender-binturong.kitten.space/public/installer-diagnostic"
-SUCCESS_MESSAGE = "تم إرسال الخطأ لكات"
-UNAVAILABLE_MESSAGE = "تعذّر إرسال الخطأ لكات تلقائياً، ابعت التشخيص الظاهر هون."
+SUCCESS_MESSAGE = "Diagnostic report delivered."
+UNAVAILABLE_MESSAGE = "Diagnostic report could not be delivered automatically."
 LOCAL_CLASSES = native.CLASSES | frozenset((
     "InvalidFileException", "ExpatError", "JSONDecodeError", "UnicodeDecodeError",
     "ValueError", "TypeError", "OverflowError", "UnsupportedAlgorithm",

@@ -30,7 +30,8 @@ def source_files(root=ROOT):
             if path.suffix == ".py":
                 ast.parse(blob, filename=rel.as_posix())
             files[rel.as_posix()] = blob
-    for required in ("app/run.py", "device_transport/__init__.py", "device_transport/LICENSE.BariStore"):
+    for required in ("app/run.py", "device_transport/__init__.py", "device_transport/LICENSE.BariStore",
+                     "app/vendor/six.py", "app/vendor/six-LICENSE"):
         if required not in files:
             raise ValueError("Required source missing")
     if any(b"PRIVATE KEY-----" in blob for name, blob in files.items()

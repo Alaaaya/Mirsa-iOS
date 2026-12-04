@@ -148,7 +148,7 @@
     },
     "vendor/mirsa_ashell/installer_report.py": {
       "baseline_sha256": "1dfcec7abc6512f33844f5f76b6bcee9f15ff9ec9290ed6535ab2d18bfd32e4d",
-      "modified": false
+      "modified": true
     },
     "vendor/mirsa_ashell/security.py": {
       "baseline_sha256": "e20324611a37277450869f91929163c32d2e40516805c501fc732d3a973ff994",
@@ -764,6 +764,14 @@
     },
     "vendor/wcwidth-LICENSE": {
       "baseline_sha256": "70b98a95a2144eb70af8017fa8c6d95ce247e40867436e8bc649e137fe13d21a",
+      "modified": false
+    },
+    "vendor/six.py": {
+      "baseline_sha256": "c51c91f703d3d4b3696c923cb5fec213e05e75d9215393befac7f2fa6a3904df",
+      "modified": false
+    },
+    "vendor/six-LICENSE": {
+      "baseline_sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
       "modified": false
     }
   }

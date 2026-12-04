@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import socket
 import stat
+import types
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -178,6 +179,73 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(args.install)
         self.assertIsNone(args.attempt_id)
 
+    def pair_flow(self, attempt=None, pair_error=None, install=False):
+        docs = self.root / "Documents"
+        docs.mkdir(exist_ok=True)
+        release = {"source_commit": "a"*40, "package_url": URL,
+                   "package_sha256": "1"*64, "ipa_url": URL, "ipa_sha256": "2"*64}
+        adapter = types.ModuleType("device_transport")
+        def pair(*args, **kwargs):
+            marker = docs / ".mirsa-ashell-port/attempts" / (attempt + ".bootstrap")
+            self.assertTrue(marker.is_file())
+            self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
+            if pair_error:
+                raise pair_error
+        adapter.pair = unittest.mock.Mock(side_effect=pair)
+        def extracted(*args):
+            runtime = self.root / "synthetic-code"
+            runtime.mkdir(exist_ok=True)
+            return runtime
+        argv = ["--release", "x", "--release-sha256", "1"*64,
+                "--install" if install else "--pair"]
+        if attempt is not None:
+            argv.extend(["--attempt-id", attempt])
+        with patch.object(b, "load_release", return_value=release),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}),              patch.object(b, "dependency_check"), patch.object(Path, "home", return_value=self.root),              patch.object(b, "download", return_value=self.root/"mock.zip") as download,              patch.object(b, "extract", side_effect=extracted),              patch.dict(b.sys.modules, {"device_transport": adapter}),              patch.object(b, "report_bootstrap", return_value=False), patch.object(b, "line") as output,              patch.object(b.sys, "path", list(b.sys.path)), patch.object(b.sys, "dont_write_bytecode"):
+            result = b.main(argv)
+        return result, adapter.pair, download, output
+
+    def test_pair_requires_explicit_valid_attempt_before_download_or_connection(self):
+        for attempt in (None, "", "../escape", "x"*97):
+            result, pair, download, _ = self.pair_flow(attempt)
+            self.assertEqual(result, 1)
+            pair.assert_not_called()
+            download.assert_not_called()
+        self.assertFalse((self.root/"Documents/.mirsa-ashell-port/attempts").exists())
+
+    def test_pair_consumes_grant_before_connection_and_rejects_replay(self):
+        result, pair, download, output = self.pair_flow("test-pair-approved")
+        self.assertEqual(result, 0)
+        pair.assert_called_once()
+        self.assertEqual(download.call_count, 1)
+        self.assertNotIn("test-pair-approved", str(output.call_args_list))
+        result, pair, download, _ = self.pair_flow("test-pair-approved")
+        self.assertEqual(result, 1)
+        pair.assert_not_called()
+        download.assert_not_called()
+        result, pair, download, _ = self.pair_flow("test-pair-approved", install=True)
+        self.assertEqual(result, 1)
+        pair.assert_not_called()
+        download.assert_not_called()
+
+    def test_failed_or_cancelled_pair_consumes_grant_without_retry(self):
+        for name, failure, status in (("test-failed-pair", ConnectionError(), 1),
+                                      ("test-cancelled-pair", KeyboardInterrupt(), 130)):
+            result, pair, _, _ = self.pair_flow(name, pair_error=failure)
+            self.assertEqual(result, status)
+            pair.assert_called_once()
+            result, pair, download, _ = self.pair_flow(name)
+            self.assertEqual(result, 1)
+            pair.assert_not_called()
+            download.assert_not_called()
+
+    def test_prepare_rejects_device_attempt_token(self):
+        result, pair, download, _ = self.pair_flow("test-prepare")
+        self.assertEqual(result, 0)
+        with patch.object(b, "load_release", return_value={"source_commit": "a"*40}),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}), patch.object(b, "dependency_check"),              patch.object(b, "download") as download, patch.object(b, "report_bootstrap"), patch.object(b, "line"):
+            self.assertEqual(b.main(["--release", "x", "--release-sha256", "1"*64,
+                                     "--prepare", "--attempt-id", "test-prepare"]), 1)
+            download.assert_not_called()
+
     def test_report_uses_fixed_schema_never_raw_exception(self):
         with patch.object(b, "opener") as op:
             def post(request, timeout):
@@ -194,7 +262,8 @@ class BootstrapTests(unittest.TestCase):
     def test_reproducible_package_and_manifest(self):
         source = self.root/"src"
         for name, blob in {"app/run.py": b"# python\n", "device_transport/__init__.py": b"",
-                           "device_transport/LICENSE.BariStore": b"MIT"}.items():
+                           "device_transport/LICENSE.BariStore": b"MIT",
+                           "app/vendor/six.py": b"# offline fixture\n", "app/vendor/six-LICENSE": b"MIT"}.items():
             path = source/name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(blob)

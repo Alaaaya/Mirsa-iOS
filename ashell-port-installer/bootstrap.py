@@ -325,17 +325,17 @@ def main(argv=None):
         if os.environ.get("TERM_PROGRAM") != "a-Shell":
             raise BootstrapError("Open a-Shell for this installer")
         dependency_check()
-        if args.install and not ATTEMPT.fullmatch(args.attempt_id or ""):
+        if (args.pair or args.install) and not ATTEMPT.fullmatch(args.attempt_id or ""):
             raise BootstrapError("An explicitly approved attempt identifier is required")
-        if not args.install and args.attempt_id:
-            raise BootstrapError("Attempt identifier is valid only for an approved install")
+        if not (args.pair or args.install) and args.attempt_id:
+            raise BootstrapError("Attempt identifier is valid only for an approved pair or install")
         docs = Path.home().resolve(strict=True) / "Documents"
         if docs.is_symlink() or not docs.is_dir():
             raise BootstrapError("Local a-Shell Documents directory unavailable")
         root = private_dir(docs / ".mirsa-ashell-port")
         line("a-Shell native Python")
         with locked(root):
-            if args.install:
+            if args.pair or args.install:
                 attempts = private_dir(root / "attempts")
                 private_create(attempts / (args.attempt_id + ".bootstrap"),
                                b"Attempt consumed. No automatic retry. Outcome may be unknown.\n")
@@ -383,7 +383,7 @@ def main(argv=None):
         # Preparation errors are reported too, but never invent an acknowledged delivery.
         if release:
             accepted = report_bootstrap(release["source_commit"], phase)
-            line("تم إرسال الخطأ لكات" if accepted else "تعذّر إرسال الخطأ تلقائياً. ابعت التشخيص الظاهر هون.")
+            line("Diagnostic report delivered." if accepted else "Diagnostic report could not be delivered automatically.")
         return 130 if isinstance(exc, KeyboardInterrupt) else 1
     finally:
         if code is not None:
