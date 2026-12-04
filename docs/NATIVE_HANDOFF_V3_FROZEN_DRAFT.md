@@ -126,6 +126,11 @@ HKDF-SHA256 output32bytes, info UTF8 "MirsaNativeRefresh/v3/key" + one NUL byte
 AES256-GCM seals plaintext with that key, nonce and AAD. Use established
 CryptoKit/Python crypto implementations, not handwritten cryptographic math.
 Envelope v/request ID must exactly match pending state.
+After decrypt and strict typed parse, require plaintext.request_id == protected
+pending.request_id == envelope.request_id BEFORE fingerprint display or verifier
+construction. Any mismatch rejects, preserves active state and permits no
+activation. This is a required independent mutation fixture, not merely an
+AEAD authenticity inference.
 
 Typed plaintext
 
@@ -427,3 +432,55 @@ Python/Swift vectors are not executed. Native consumer, signer and output gates
 are not cleared. Therefore source secret-transfer implementation is on HOLD,
 feature remains NOT_CONFIGURED, and this document grants no device/run/auth/
 CSR/revocation/CI/merge/publish permission.
+
+
+Smallest next feasible offline work, not a claim that blockers are solved
+
+The conservative legacy empty-IRK rejection above is a final explicit policy
+choice for this candidate, not a recovered absence claim.
+
+Only offline literal-vector work and capability research are currently feasible.
+Keep three blockers distinct from that work: private-channel guarantees,
+installed signed identity/cert authorization, and native interoperability.
+None is solved by this appendix or by architectural conditional clearance.
+
+Smallest private-channel candidate remains authenticated HouseArrest
+VendContainer, with a new minimal scoped client rather than a general file
+transfer facility. That is only a candidate: existing AFC primitives do not
+satisfy retained protections. Before any secret-transfer implementation, a
+read-only capability evidence proposal must identify actual supported protocol
+operations for request complete reads and exclusive atomic publication, and how
+producer verifies consumer-owned protected destination policy. If those cannot
+be established, this channel is rejected; changing them needs an explicitly
+reviewed contract revision, not an implementation shortcut. No smaller safe
+channel is currently established.
+
+Smallest signed-identity candidate is a native-produced platform-verified
+running-code main/complete-extension entitlement snapshot cryptographically
+bound into the request and full approved transcript, with a separately reviewed
+authority binding it to the installed recipient. It is NOT accepted as evidence
+yet: self-declared native bytes, possession of recipient key, or the same
+untrusted container cannot bootstrap that binding. Need a concrete platform
+code-signature/trust evidence source and verification route first. Until that
+exists the sender cannot claim exact installed code identity. This draft does
+not name an invented supported API or claim that human comparison verifies
+code signature authorization.
+
+Certificate authorization is separately blocked. A concrete accepted source
+would have to validate the actual developer signer and Apple-authorized team/
+profile entitlements against that verified installed identity, with valid
+certificate/private-key match and chain/usage/time checks. No such producer
+authority is approved here. The parked CMS implementation stays parked.
+
+Thus the smallest feasible next deliverable is synthetic independent
+cross-language literal crypto/schema fixtures, with positive crypto cases
+explicitly NOT positive Apple trust or transfer authorization, plus a read-only
+capability evidence table. It is not an executable sender or a staged secret
+transfer. If evidence remains unavailable, remain disabled and report precisely
+which requirement cannot be met instead of producing more nominally resolved
+drafts.
+
+Security reviewer a5524e63 grants architectural conditional clearance only
+after the three-way request-ID equality above. Add mutation tests changing only
+plaintext.request_id while AEAD remains valid; reject before display/verifier.
+No secret-transfer implementation or enablement clearance follows.
