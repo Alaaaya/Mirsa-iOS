@@ -167,6 +167,13 @@ def secret_prompt(prompt):
 
 
 def text_prompt(prompt, timeout=None):
+    if isinstance(prompt, Prompt) and prompt.kind == "certificate-confirm":
+        form = Form("مرسى | تأكيد الشهادة", prompt.message,
+                    [("اكتب نص التأكيد كما هو", False)], "تأكيد",
+                    allow_empty=True, actions=(("إلغاء بدون إلغاء شهادة", ""),),
+                    note="الحقل فارغ افتراضياً. انتهاء المهلة يلغي العملية.")
+        result = form.run(timeout=timeout, default="")
+        return result[0] if isinstance(result, tuple) else result
     if not isinstance(prompt, Prompt) or prompt.kind != "choice":
         raise ValueError("An explicit button selection is required")
     if timeout:

@@ -1,4 +1,4 @@
-"""Bounded certificate recovery, reached only inside an approved attempt.
+"""Explicit named certificate recovery, reached only inside an approved attempt.
 
 No automatic revocation. Metadata is untrusted terminal input. Private keys
 are read locally, never uploaded or printed. Existing auth code stays untouched.
@@ -59,13 +59,17 @@ def metadata(cert):
     if not name and parsed is not None:
         attrs = parsed.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
         name = attrs[0].value if attrs else ""
-    expiry = cert.expiration_date
-    if parsed is not None:
-        expiry = parsed.not_valid_after.isoformat() + "Z"
-    elif isinstance(expiry, datetime):
-        expiry = expiry.isoformat()
-    return ("Name " + safe_text(name) + " | Machine " + safe_text(cert.machine_name)
-            + " | Serial " + safe_text(cert.serial_number) + " | Expiry " + safe_text(expiry))
+    # Show portal creation when available, with explicit X.509 fallback.
+    created = getattr(cert, "creation_date", None)
+    if isinstance(created, datetime):
+        created = created.isoformat()
+    if not isinstance(created, str) or not created:
+        created = ("X509 " + parsed.not_valid_before.isoformat() + "Z") if parsed else ""
+    expiry = parsed.not_valid_after.isoformat() + "Z" if parsed else ""
+    return ("الاسم " + safe_text(name) + " | الإنشاء (X509 = بداية الصلاحية) " + safe_text(created)
+            + " | الجهاز " + safe_text(getattr(cert, "machine_name", ""))
+            + " | الرقم التسلسلي " + safe_text(getattr(cert, "serial_number", ""))
+            + " | الانتهاء " + safe_text(expiry))
 
 
 def serial_identity(cert):
@@ -159,37 +163,66 @@ def emit(text):
     p.emit(text)
 
 
-def choose_one(certs, choose):
+def eligible(cert, team):
+    """Mutation requires a real DER identity, exact serial and one matching OU."""
+    team_id = getattr(team, "team_id", None)
+    if not isinstance(team_id, str) or not re.fullmatch(r"[A-Z0-9]{10}", team_id):
+        return False
+    parsed = parsed_certificate(cert)
+    serial = serial_identity(cert)
+    if parsed is None or serial is None or int(serial, 16) != parsed.serial_number:
+        return False
+    ous = parsed.subject.get_attributes_for_oid(NameOID.ORGANIZATIONAL_UNIT_NAME)
+    return len(ous) == 1 and ous[0].value == team_id
+
+
+def choose_one(certs, choose, team):
     from mirsa_tui import Prompt
-    # Plain scrollback line first, so the reason stays visible even if the
-    # full-screen choice is not drawn. Unanswered screens cancel, never revoke.
-    emit("Certificate limit reached. A choice screen opens now. Default and timeout: cancel, nothing revoked.")
+    if not callable(choose):
+        raise BoundaryError("لم يتم التأكيد. لم تُلغَ أي شهادة.")
+    emit("خطأ أبل 7460: وصلت لحد شهادات التطوير. لا يتم إلغاء أي شهادة تلقائياً.")
     counts = Counter(serial_identity(c) for c in certs)
-    options = [("Cancel without revoking", "")]
+    options = [("إلغاء العملية بدون إلغاء شهادات", "")]
     available = {}
-    lines = ["Certificate limit reached. Revoking a Mirsa or SideStore certificate",
-             "may stop those apps and any other apps signed with it.",
-             "Choose exactly ONE by name and full serial, or cancel."]
+    lines = ["اختر شهادة واحدة بالاسم والجهاز والرقم التسلسلي الكامل.",
+             "تحذير: التطبيقات الموقعة بالشهادة المختارة قد تتوقف، ومنها مرسى أو SideStore.",
+             "عدم الاختيار أو انتهاء المهلة يلغي العملية بدون إلغاء أي شهادة."]
     for i, cert in enumerate(certs):
         label = metadata(cert)
-        lines.append(label)
         identity = serial_identity(cert)
-        if identity is not None and counts[identity] == 1:
+        allowed = eligible(cert, team) and counts[identity] == 1
+        lines.append(label + ("" if allowed else " | غير قابلة للاختيار: هوية غير مؤكدة"))
+        if allowed:
             token = "certificate-" + str(i)
             options.append((label, token))
             available[token] = cert
     selection = choose(Prompt("\n".join(lines), kind="choice", options=tuple(options)))
     selected = available.get(selection) if isinstance(selection, str) else None
     if selected is None:
-        raise BoundaryError("Certificate limit reached; nothing revoked")
+        raise BoundaryError("لم يتم الاختيار. لم تُلغَ أي شهادة.")
+    phrase = "REVOKE " + selected.serial_number
+    # A separate editable text field, never a yes button or prefilled value.
     confirm = choose(Prompt(
-        "FINAL CONFIRMATION\n" + metadata(selected) +
-        "\nRevoking this certificate may stop Mirsa, SideStore and other signed apps."
-        "\nRevoke exactly this ONE certificate?",
-        kind="choice", options=(("No, keep certificate", ""), ("Yes, revoke this one certificate", "revoke-one"))))
-    if confirm != "revoke-one":
-        raise BoundaryError("Certificate revocation declined; nothing revoked")
+        "تأكيد إلغاء هذه الشهادة فقط\n" + metadata(selected)
+        + "\nتحذير: كل تطبيق يستخدم هذه الشهادة قد يتوقف."
+        + "\nللتأكيد اكتب النص التالي حرفياً، أو اتركه فارغاً للإلغاء\n" + phrase,
+        kind="certificate-confirm"))
+    if not isinstance(confirm, str) or confirm != phrase:
+        raise BoundaryError("التأكيد غير مطابق. لم تُلغَ أي شهادة.")
     return selected
+
+
+def revalidate_selected(session, team, selected):
+    certs = certificates(session, team)
+    identity = serial_identity(selected)
+    matches = [cert for cert in certs if serial_identity(cert) == identity]
+    if (len(matches) != 1 or not eligible(matches[0], team)
+            or matches[0].serial_number != selected.serial_number
+            or matches[0].cert_der != selected.cert_der
+            or matches[0].certificate_id != selected.certificate_id
+            or metadata(matches[0]) != metadata(selected)):
+        raise BoundaryError("تغيرت الشهادة المختارة أو اختفت. توقفت العملية بدون إلغاء.")
+    return matches[0]
 
 
 def retrieve(session, team, key, home, choose):
@@ -209,9 +242,30 @@ def retrieve(session, team, key, home, choose):
     csr = p.build_csr(key)
     try:
         request_id = p.submit_development_csr(session, team, csr)
-    except DeveloperError:
-        # No revocation and no second CSR, even if the portal reports quota.
-        raise
+    except DeveloperError as quota:
+        if quota.code != 7460:
+            raise
+        emit("خطأ أبل 7460: لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك الكتابي.")
+        # Refresh quota state and try existing-key reuse again before any prompt.
+        certs = certificates(session, team)
+        found = matching_key(certs, key, home)
+        if found is not None:
+            return found
+        selected = choose_one(certs, choose, team)
+        current = revalidate_selected(session, team, selected)
+        emit("سيتم إلغاء الشهادة التي أكّدتها فقط. لا توجد إعادة تلقائية.")
+        # A failed/uncertain mutation stops here. Never choose another certificate.
+        p.revoke_development_cert(session, team, current.serial_number)
+        # A success response alone is not sufficient for a new CSR.
+        remaining = certificates(session, team)
+        if any(serial_identity(cert) == serial_identity(current)
+               or cert.cert_der == current.cert_der
+               or (current.certificate_id and cert.certificate_id == current.certificate_id)
+               for cert in remaining):
+            raise BoundaryError("لم يتأكد اختفاء الشهادة الملغاة. لا يوجد طلب جديد أو إعادة.")
+        emit("تم التأكد من إلغاء الشهادة المختارة. طلب شهادة جديدة مرة واحدة فقط.")
+        # Exactly one post-confirmation CSR. Any error propagates with quota context.
+        request_id = p.submit_development_csr(session, team, csr)
     emit("Certificate: requested. Reading it back.")
     for cert in certificates(session, team):
         if cert.certificate_id == request_id and valid_match(cert, key):

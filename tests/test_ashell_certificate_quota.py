@@ -1,0 +1,314 @@
+"""Synthetic certificates and mocked portal only. No account or device access."""
+import contextlib
+import copy
+from datetime import datetime, timedelta
+import importlib.util
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1] / "ashell-port-installer"
+sys.path[:0] = [str(ROOT / "app"), str(ROOT / "app/vendor"), str(ROOT)]
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.x509.oid import NameOID
+from mirsa_ashell import certificate_choice as c, provisioning as p
+from mirsa_ashell.devsession import DeveloperError
+from mirsa_ashell.errors import BoundaryError
+from mirsa_ashell.net import error_summary, exception_chain
+import mirsa_tui as tui
+
+TEAM = NS(team_id="A1B2C3D4E5")
+
+
+def make_cert(key, serial, team=TEAM.team_id, expired=False):
+    now = datetime.utcnow()
+    names = [x509.NameAttribute(NameOID.COMMON_NAME, "Fixture")]
+    if team:
+        names.append(x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, team))
+    subject = x509.Name(names)
+    der = (x509.CertificateBuilder().subject_name(subject).issuer_name(subject)
+           .public_key(key.public_key()).serial_number(serial)
+           .not_valid_before(now - timedelta(days=10))
+           .not_valid_after(now + timedelta(days=-1 if expired else 10))
+           .sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER))
+    return p.DevelopmentCertificate("id-" + str(serial), format(serial, "X"),
+                                    "machine-id", "My machine", der, name="My certificate")
+
+
+class Quota(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.key = p.generate_private_key()
+        cls.other = p.generate_private_key()
+        cls.a = make_cert(cls.other, 0xAA)
+        cls.b = make_cert(cls.other, 0xBB)
+        cls.new = make_cert(cls.key, 0xCC)
+        cls.new.certificate_id = "new-id"
+
+    def setUp(self):
+        self.net = patch.object(socket, "create_connection", side_effect=AssertionError("No network"))
+        self.net.start()
+        self.addCleanup(self.net.stop)
+
+    def flow(self, answers=("certificate-1", "REVOKE BB"), lists=None,
+             errors=None, revoke_error=None):
+        self.prompts = []
+        answer = iter(answers)
+        def choose(prompt):
+            self.prompts.append(prompt)
+            value = next(answer, "")
+            if isinstance(value, BaseException):
+                raise value
+            return value
+        if lists is None:
+            lists = [[self.a, self.b], [self.a, self.b], [self.a, self.b], [self.a], [self.a, self.new]]
+        if errors is None:
+            errors = [DeveloperError(7460), "new-id"]
+        with contextlib.ExitStack() as stack:
+            self.listing = stack.enter_context(patch.object(p, "list_development_certs", side_effect=lists))
+            self.submit = stack.enter_context(patch.object(p, "submit_development_csr", side_effect=errors))
+            self.revoke = stack.enter_context(patch.object(p, "revoke_development_cert", side_effect=revoke_error))
+            self.emit = stack.enter_context(patch.object(c, "emit"))
+            try:
+                self.result = c.retrieve(None, TEAM, self.key, None, choose)
+                self.error = None
+            except (Exception, KeyboardInterrupt) as exc:
+                self.result = None
+                self.error = exc
+
+    def unchanged(self):
+        self.revoke.assert_not_called()
+        self.assertEqual(self.submit.call_count, 1)
+
+    def test_named_selection_then_typed_confirm_one_revoke_one_new_csr(self):
+        self.flow()
+        self.assertIsNone(self.error)
+        self.assertIs(self.result[0], self.new)
+        self.revoke.assert_called_once_with(None, TEAM, "BB")
+        self.assertEqual(self.submit.call_count, 2)
+        self.assertEqual(self.listing.call_count, 5)
+        self.assertEqual([q.kind for q in self.prompts], ["choice", "certificate-confirm"])
+        self.assertFalse(self.prompts[1].options)
+        self.assertIn("REVOKE BB", self.prompts[1].message)
+        self.assertIn("قد تتوقف", self.prompts[0].message)
+        self.assertIn("الإنشاء", self.prompts[0].message)
+        self.assertIn("الجهاز", self.prompts[0].message)
+        self.assertIn("الانتهاء", self.prompts[0].message)
+
+    def test_cancel_empty_invalid_and_multiselect_never_revoke(self):
+        for answers in [("",), (None,), ("cancel",), ("certificate-9",),
+                        ("certificate-0,certificate-1",), ([],),
+                        ("certificate-1", ""), ("certificate-1", "yes"),
+                        ("certificate-1", "revoke-one"), ("certificate-1", "REVOKE AA"),
+                        ("certificate-1", "REVOKE BB "), ("certificate-1", True)]:
+            with self.subTest(answers=answers):
+                self.flow(answers=answers)
+                self.assertIsInstance(self.error, BoundaryError)
+                self.unchanged()
+                self.assertIn("developer_code=7460", error_summary(self.error))
+
+    def test_timeout_eof_keyboardinterrupt_both_screens_stop(self):
+        for answer in (TimeoutError(), EOFError(), KeyboardInterrupt()):
+            for answers in ((answer,), ("certificate-1", answer)):
+                self.flow(answers=answers)
+                self.assertIsNotNone(self.error)
+                self.unchanged()
+
+    def test_non7460_errors_do_not_offer_choice(self):
+        for code in (35, 9999, 0, None):
+            self.flow(errors=[DeveloperError(code)])
+            self.assertIsInstance(self.error, DeveloperError)
+            self.assertFalse(self.prompts)
+            self.unchanged()
+
+    def test_other_exception_no_choice_or_revoke(self):
+        self.flow(errors=[TimeoutError("secret upstream")])
+        self.assertIsInstance(self.error, TimeoutError)
+        self.assertFalse(self.prompts)
+        self.unchanged()
+
+    def test_existing_key_reused_before_any_csr(self):
+        self.flow(lists=[[self.new]])
+        self.assertIsNone(self.error)
+        self.submit.assert_not_called()
+        self.revoke.assert_not_called()
+        self.assertFalse(self.prompts)
+
+    def test_refresh_after7460_reuses_key_without_prompt(self):
+        self.flow(lists=[[self.a], [self.a, self.new]])
+        self.assertIsNone(self.error)
+        self.unchanged()
+        self.assertFalse(self.prompts)
+
+    def test_local_saved_key_reuse_preserved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder); root.chmod(0o700)
+            keys = root / "keys"; keys.mkdir(mode=0o700)
+            keyfile = keys / "saved.der"
+            keyfile.write_bytes(p.private_key_to_der(self.other)); keyfile.chmod(0o600)
+            with patch.object(p, "list_development_certs", return_value=[self.a]), patch.object(p, "submit_development_csr") as submit, patch.object(p, "revoke_development_cert") as revoke:
+                result = c.retrieve(None, TEAM, self.key, root, lambda _: self.fail("No prompt"))
+            self.assertIs(result[0], self.a)
+            submit.assert_not_called(); revoke.assert_not_called()
+
+    def test_ambiguous_and_malformed_serial_no_mutation(self):
+        for serial in ("00aa", "AA", "", "\x1bBB", "not-hex"):
+            duplicate = copy.copy(self.a); duplicate.serial_number = serial
+            items = [self.a, duplicate] if serial in ("00aa", "AA") else [duplicate]
+            self.flow(answers=("certificate-0", "REVOKE AA"), lists=[items, items])
+            self.assertIsInstance(self.error, BoundaryError)
+            self.unchanged()
+
+    def test_real_der_serial_must_match_portal(self):
+        cert = copy.copy(self.b); cert.serial_number = "DD"
+        self.flow(answers=("certificate-0", "REVOKE DD"), lists=[[cert], [cert]])
+        self.assertIsInstance(self.error, BoundaryError); self.unchanged()
+
+    def test_missing_der_or_ou_not_mutation_candidates(self):
+        for cert in (p.DevelopmentCertificate("id", "AA", "", "", b"bad"),
+                     make_cert(self.other, 0xAA, team="")):
+            self.flow(answers=("certificate-0", "REVOKE AA"), lists=[[cert], [cert]])
+            self.assertIsInstance(self.error, BoundaryError); self.unchanged()
+
+    def test_team_mismatch_stops_even_before_csr(self):
+        cert = make_cert(self.other, 0xAA, team="Z9Y8X7W6V5")
+        self.flow(lists=[[cert]])
+        self.assertIsInstance(self.error, BoundaryError)
+        self.revoke.assert_not_called(); self.submit.assert_not_called()
+
+    def test_invalid_team_never_mutates(self):
+        for team in (None, NS(team_id=""), NS(team_id="bad\x1b")):
+            with patch.object(p, "list_development_certs", return_value=[self.a]), patch.object(p, "submit_development_csr", side_effect=DeveloperError(7460)), patch.object(p, "revoke_development_cert") as revoke, patch.object(c, "emit"):
+                with self.assertRaises(BoundaryError):
+                    c.retrieve(None, team, self.key, None, lambda _: "certificate-0")
+            revoke.assert_not_called()
+
+    def test_metadata_sanitized_names_dates_machine_terminal_and_bidi(self):
+        cert = copy.copy(self.b)
+        cert.name = "N\x1b[2J\n\u202e"
+        cert.machine_name = "M\x07\x1b]0;pwn\x00"
+        cert.creation_date = "D\x1b[3J\r\u2066"
+        prompts = []
+        with self.assertRaises(BoundaryError):
+            c.choose_one([cert], lambda q: prompts.append(q) or "", TEAM)
+        text = prompts[0].message + str(prompts[0].options)
+        for char in ("\x1b", "\x07", "\u202e", "\u2066", "\r", "\x00"):
+            self.assertNotIn(char, text)
+        self.assertIn("N?", text)
+        self.assertIn("D?", text)
+
+    def test_missing_or_nonstring_metadata_safe(self):
+        cert = copy.copy(self.b)
+        cert.name = ["not a string"]; cert.machine_name = {}; cert.creation_date = object()
+        self.assertIn("(unavailable)", c.metadata(cert))
+        self.assertTrue(c.eligible(cert, TEAM))
+
+    def test_revalidation_missing_changed_duplicate_or_mismatch_never_revokes(self):
+        changed = copy.copy(self.b); changed.machine_name = "Changed"
+        otherid = copy.copy(self.b); otherid.certificate_id = "other"
+        forged = copy.copy(self.b); forged.cert_der = self.a.cert_der
+        mismatch = make_cert(self.other, 0xBB, team="Z9Y8X7W6V5")
+        for current in ([self.a], [self.a, changed], [self.a, otherid], [self.a, forged],
+                        [self.a, self.b, self.b], [self.a, mismatch]):
+            self.flow(lists=[[self.a, self.b], [self.a, self.b], current])
+            self.assertIsInstance(self.error, BoundaryError)
+            self.unchanged()
+
+    def test_revalidation_network_failure_no_revoke(self):
+        self.flow(lists=[[self.a, self.b], [self.a, self.b], TimeoutError()])
+        self.assertIsInstance(self.error, TimeoutError); self.unchanged()
+
+    def test_revoke_api_error_or_uncertain_outcome_no_new_csr(self):
+        for error in (DeveloperError(77), TimeoutError(), ConnectionError()):
+            self.flow(revoke_error=error)
+            self.assertIs(self.error, error)
+            self.revoke.assert_called_once_with(None, TEAM, "BB")
+            self.assertEqual(self.submit.call_count, 1)
+            self.assertEqual(self.listing.call_count, 3)
+            chain = exception_chain(self.error)
+            self.assertTrue(any(isinstance(e, DeveloperError) and e.code == 7460 for e in chain))
+            self.assertIn("developer_code=7460", error_summary(self.error))
+
+    def test_success_response_but_cert_still_listed_no_new_csr(self):
+        self.flow(lists=[[self.a, self.b]] * 4)
+        self.assertIsInstance(self.error, BoundaryError)
+        self.assertEqual(self.submit.call_count, 1)
+        self.revoke.assert_called_once()
+
+    def test_verify_absence_network_failure_no_new_csr(self):
+        self.flow(lists=[[self.a, self.b]] * 3 + [TimeoutError()])
+        self.assertIsInstance(self.error, TimeoutError)
+        self.assertEqual(self.submit.call_count, 1)
+        self.revoke.assert_called_once()
+
+    def test_second_csr_errors_no_loop_second_choice_or_revoke(self):
+        for error in (DeveloperError(7460), DeveloperError(99), TimeoutError()):
+            self.flow(errors=[DeveloperError(7460), error])
+            self.assertIs(self.error, error)
+            self.assertEqual(self.submit.call_count, 2)
+            self.revoke.assert_called_once()
+            self.assertEqual(len(self.prompts), 2)
+            self.assertTrue(any(isinstance(e, DeveloperError) and e.code == 7460 for e in exception_chain(error)))
+
+    def test_new_certificate_not_yet_listed_stops_no_retry(self):
+        self.flow(lists=[[self.a, self.b]] * 3 + [[self.a], [self.a]])
+        self.assertIsInstance(self.error, BoundaryError)
+        self.assertEqual(self.submit.call_count, 2); self.revoke.assert_called_once()
+
+    def test_list_bound(self):
+        with patch.object(p, "list_development_certs", return_value=[self.a] * 101):
+            with self.assertRaises(BoundaryError):
+                c.certificates(None, TEAM)
+
+
+class TypedConfirmationUI(unittest.TestCase):
+    def test_text_form_empty_initial_safe_default_and_typed_result(self):
+        prompt = tui.Prompt("Type REVOKE BB", kind="certificate-confirm")
+        for result, expected in (("", ""), (("REVOKE BB",), "REVOKE BB"), (("",), "")):
+            with patch.object(tui, "Form") as form:
+                form.return_value.run.return_value = result
+                self.assertEqual(tui.text_prompt(prompt, timeout=180), expected)
+            args, kwargs = form.call_args
+            self.assertEqual(args[2], [("اكتب نص التأكيد كما هو", False)])
+            self.assertEqual(kwargs["actions"], (("إلغاء بدون إلغاء شهادة", ""),))
+            self.assertTrue(kwargs["allow_empty"])
+            form.return_value.run.assert_called_once_with(timeout=180, default="")
+
+    def test_typed_confirmation_real_terminal_input(self):
+        from prompt_toolkit.input.defaults import create_pipe_input
+        from prompt_toolkit.output import DummyOutput
+        original = tui.Form
+        def factory(*args, **kwargs):
+            return original(*args, input=pipe, output=DummyOutput(), **kwargs)
+        with create_pipe_input() as pipe:
+            pipe.send_text("REVOKE BB\t\r")
+            with patch.object(tui, "Form", side_effect=factory):
+                self.assertEqual(tui.text_prompt(tui.Prompt("Type", kind="certificate-confirm"), timeout=2), "REVOKE BB")
+
+    def test_no_input_real_timer_returns_empty_not_confirmation(self):
+        from prompt_toolkit.input.defaults import create_pipe_input
+        from prompt_toolkit.output import DummyOutput
+        original = tui.Form
+        with create_pipe_input() as pipe:
+            def factory(*args, **kwargs):
+                return original(*args, input=pipe, output=DummyOutput(), **kwargs)
+            with patch.object(tui, "Form", side_effect=factory):
+                self.assertEqual(tui.text_prompt(tui.Prompt("Type", kind="certificate-confirm"), timeout=.02), "")
+
+    def test_installer_passes_timeout_for_both_kinds(self):
+        spec = importlib.util.spec_from_file_location("quota_app", ROOT / "app/run.py")
+        app = importlib.util.module_from_spec(spec); spec.loader.exec_module(app)
+        for kind in ("choice", "certificate-confirm"):
+            prompt = tui.Prompt("test", kind=kind, options=(("Cancel", ""),) if kind == "choice" else ())
+            with patch.object(tui, "text_prompt", return_value="") as ui_prompt, patch.object(app, "choice_prompt", ui_prompt):
+                app.timed_choice_prompt(prompt)
+            ui_prompt.assert_called_once_with(prompt, timeout=180)
+
+
+if __name__ == "__main__":
+    unittest.main()
