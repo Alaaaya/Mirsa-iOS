@@ -24,7 +24,7 @@ def source_files(root=ROOT):
                 raise ValueError("Symlink rejected from source package")
             if not path.is_file():
                 continue
-            if path.suffix not in ALLOWED_SUFFIXES and path.name not in ALLOWED_NAMES:
+            if path.suffix not in ALLOWED_SUFFIXES and path.name not in ALLOWED_NAMES and not path.name.endswith("-LICENSE"):
                 raise ValueError("Unexpected file type in source package")
             blob = path.read_bytes()
             if path.suffix == ".py":

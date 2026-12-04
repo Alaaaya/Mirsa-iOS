@@ -1,0 +1,1 @@
+Selected protocol source from barismd/BariStore, MIT, copyright 2026 BariStore contributors. Revision c0b19f9c6820eceaa6242dafcbfd4b9f8a790764. Local modifications add strict persistent peer authentication, finite deadlines, private injected state, single-attempt pairing/install and bounded parsing. No upstream UI/account code included. See LICENSE.BariStore.
