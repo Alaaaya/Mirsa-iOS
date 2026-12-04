@@ -1,0 +1,45 @@
+name: MirsaSetupLite
+options:
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_COMPILATION_MODE: wholemodule
+    SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+    GCC_OPTIMIZATION_LEVEL: s
+    DEAD_CODE_STRIPPING: YES
+    STRIP_INSTALLED_PRODUCT: YES
+    STRIP_STYLE: all
+    COPY_PHASE_STRIP: YES
+    DEPLOYMENT_POSTPROCESSING: YES
+    ENABLE_BITCODE: NO
+    DEBUG_INFORMATION_FORMAT: dwarf
+targets:
+  MirsaSetupLite:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+    info:
+      path: Info.plist
+    entitlements:
+      path: MirsaSetupLite.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.alaa.mirsa.shared
+    dependencies:
+      - framework: ../AirliftFFI.xcframework
+        embed: false
+        link: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.alaa.mirsa.lite
+        PRODUCT_NAME: MirsaSetupLite
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: ["-lc++"]
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGN_IDENTITY: ""

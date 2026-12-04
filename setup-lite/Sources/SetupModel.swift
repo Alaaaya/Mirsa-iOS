@@ -1,0 +1,142 @@
+import SwiftUI
+import UIKit
+
+@MainActor
+final class SetupModel: ObservableObject {
+    enum Phase { case checking, network, pairing, login, twoFactor, ready, installing, done, failed }
+
+    @Published var phase: Phase = .checking
+    @Published var progress: Double?
+    @Published var detail: String?
+    @Published var error: String?
+    @Published var busy = false
+    @Published var handoffEmail: String?
+    private var handoffError: String?
+
+    var title: String {
+        switch phase {
+        case .checking: return "نفحص الجهاز…"
+        case .network: return "فعّل LocalDevVPN"
+        case .pairing: return "اربط الجهاز"
+        case .login: return "سجّل دخول Apple ID"
+        case .twoFactor: return "رمز التحقق"
+        case .ready: return "جاهز لتثبيت مرسى"
+        case .installing: return "عم نثبّت مرسى"
+        case .done: return "تم التثبيت ✓"
+        case .failed: return "صار خطأ"
+        }
+    }
+    var buttonTitle: String {
+        switch phase {
+        case .checking: return "…"
+        case .network: return "فعّلته، كمّل"
+        case .pairing: return busy ? "بانتظار الموافقة…" : "ابدأ الربط"
+        case .login: return busy ? "…" : "دخول"
+        case .twoFactor: return "تأكيد"
+        case .ready: return "ثبّت مرسى"
+        case .installing: return "…"
+        case .done: return "افتح مرسى"
+        case .failed: return "جرّب مرة ثانية"
+        }
+    }
+
+    private var pairingPath: String { Pairing.filePath }
+    private var twoFactorReply: ((String?) -> Void)?
+
+    func start() async {
+        phase = .checking
+        SideloadLite.configure()
+        do { try SessionStore.verifyGroup() } catch { fail(error); return }
+        // iSH handoff (no password): restore Apple session if present
+        do {
+            let imported = try await Task.detached(priority: .userInitiated) {
+                let handoff = try SessionStore.importHandoff()
+                if !SideloadLite.isLoggedIn, let saved = SessionStore.get(SessionStore.sessionKey) {
+                    try? SideloadLite.restoreSession(json: saved)
+                }
+                return handoff
+            }.value
+            handoffEmail = imported?.email
+        } catch { handoffError = error.localizedDescription }
+        advance()
+    }
+
+    private func advance() {
+        error = handoffError; handoffError = nil; busy = false; progress = nil; detail = nil
+        if !NetworkCheck.tunnelActive() { phase = .network; detail = "شغّل LocalDevVPN ثم ارجع هون"; return }
+        if !Pairing.hasFile { phase = .pairing; detail = "رح تنفتح الإعدادات لإدخال الرمز"; return }
+        if !SideloadLite.isLoggedIn { phase = .login; return }
+        phase = .ready
+    }
+
+    func primary() {
+        switch phase {
+        case .network: advance()
+        case .pairing: startPairing()
+        case .ready: install()
+        case .failed: Task { await start() }
+        case .done: if let u = URL(string: "mirsa://"), UIApplication.shared.canOpenURL(u) { UIApplication.shared.open(u) }
+        default: break
+        }
+    }
+
+    private func startPairing() {
+        busy = true; error = nil
+        Task {
+            do { _ = try await Pairing.shared.run { [weak self] pin in Task { @MainActor in self?.detail = "الرمز: \(pin)" } }; advance() }
+            catch { fail(error) }
+        }
+    }
+
+    func login(email: String, password: String) {
+        guard !email.isEmpty, !password.isEmpty else { return }
+        busy = true; error = nil
+        let box = self
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                _ = try SideloadLite.login(email: email, password: password) { json in
+                    DispatchQueue.main.async { box.phase = .twoFactor; box.busy = false; box.detail = "أدخل الرمز اللي وصلك" }
+                    return box.waitTwoFactor()
+                }
+                DispatchQueue.main.async { box.advance() }
+            } catch { DispatchQueue.main.async { box.fail(error) } }
+        }
+    }
+
+    private let sema = DispatchSemaphore(value: 0)
+    private var answer: String?
+    nonisolated private func waitTwoFactor() -> String? {
+        DispatchQueue.main.sync { self.answer = nil }
+        sema.wait()
+        return DispatchQueue.main.sync { self.answer }
+    }
+    func answerTwoFactor(_ c: String) {
+        guard !c.isEmpty else { return }
+        answer = "code:" + c; busy = true; phase = .login; sema.signal()
+    }
+
+    private func install() {
+        phase = .installing; busy = true; error = nil; progress = 0
+        UIApplication.shared.isIdleTimerDisabled = true
+        let path = pairingPath
+        let box = self
+        Task.detached {
+            do {
+                let ipa = try await ReleaseDownloader.fetchLatest { f, s in
+                    DispatchQueue.main.async { box.progress = f * 0.3; box.detail = s }
+                }
+                defer { try? FileManager.default.removeItem(atPath: ipa) }
+                _ = try SideloadLite.install(ipaPath: ipa, pairingPath: path) { f, s in
+                    DispatchQueue.main.async { box.progress = 0.3 + f * 0.7; box.detail = s }
+                }
+                await MainActor.run { UIApplication.shared.isIdleTimerDisabled = false; box.phase = .done; box.busy = false; box.progress = 1; box.detail = nil }
+            } catch { await MainActor.run { box.fail(error) } }
+        }
+    }
+
+    func fail(_ e: Error) {
+        UIApplication.shared.isIdleTimerDisabled = false
+        busy = false; progress = nil; phase = phase == .installing ? .failed : (phase == .checking ? .failed : phase)
+        error = e.localizedDescription
+    }
+}

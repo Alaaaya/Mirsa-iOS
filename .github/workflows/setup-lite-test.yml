@@ -1,0 +1,70 @@
+name: Mirsa Setup Lite private compile
+on:
+  workflow_dispatch:
+  push:
+    branches: [mirsa/setup-lite]
+    paths:
+      - 'setup-lite/**'
+      - 'rust-lite/**'
+      - '.github/workflows/setup-lite-test.yml'
+permissions:
+  contents: read
+concurrency:
+  group: mirsa-setup-lite-test-${{ github.ref }}
+  cancel-in-progress: false
+defaults:
+  run:
+    shell: bash
+jobs:
+  compile-only:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-lite
+          key: setup-lite-size-v1
+      - name: Test native validation without accounts or devices
+        run: |
+          set -euo pipefail
+          python3 setup-lite/test_contract.py
+          cargo test --locked --manifest-path rust-lite/Cargo.toml --lib
+      - name: Build only the minimal native device library
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path rust-lite/Cargo.toml --release --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          LIB=$(find rust-lite/target/aarch64-apple-ios/release -maxdepth 1 -name 'lib*.a' -print -quit)
+          test -n "$LIB"
+          xcodebuild -create-xcframework -library "$LIB" -headers rust-lite/include -output AirliftFFI.xcframework
+      - name: Compile separate Lite target and package unsigned test IPA
+        run: |
+          set -euo pipefail
+          brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodegen generate --spec setup-lite/project.yml --project setup-lite
+          bash setup-lite/build-test.sh
+      - name: Upload private test artifact only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-Setup-Lite-test
+          path: |
+            build/setup-lite/Mirsa-Setup-Lite.ipa
+            build/setup-lite/size-report.json
+            build/setup-lite/device.sha256
+            build/setup-lite/source-revision.txt
+            build/setup-lite/link-map.txt
+          if-no-files-found: error
+          retention-days: 7
