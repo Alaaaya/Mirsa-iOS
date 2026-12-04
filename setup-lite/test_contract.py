@@ -62,6 +62,13 @@ class ContractTests(unittest.TestCase):
         self.assertNotIn("packages:", spec)
         self.assertNotIn("MirsaLiveActivity", spec)
 
+    def test_private_setup_group_precedes_shared(self):
+        spec = (HERE / "project.yml").read_text()
+        own = "$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER)"
+        shared = "$(AppIdentifierPrefix)com.alaa.mirsa.shared"
+        self.assertIn(own, spec)
+        self.assertLess(spec.index(own), spec.index(shared))
+
     def test_no_file_sharing_or_audio_background(self):
         info = plistlib.loads((HERE / "Info.plist").read_bytes())
         self.assertFalse(info.get("UIFileSharingEnabled", False))

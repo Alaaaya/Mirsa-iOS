@@ -1,10 +1,15 @@
-# Mirsa Setup session contract
+Mirsa Setup retains com.alaa.mirsa.setup, display name Mirsa Setup, MirsaSetupMode true, version 2.5 build 6.1.1. The full Mirsa IPA downloads only when installing, through the existing trusted-host, SHA256, exact-size and cancellation checks.
 
-- Setup keeps its identity (com.alaa.mirsa.setup, "Mirsa Setup", MirsaSetupMode true, 2.5 build 6.1.1). The full Mirsa IPA is downloaded only at install time (latest GitHub release, host allowlist, sha256, 2GB cap, cancellable).
-- Keychain service com.aircard.sideloader, account kv.<key>. Reads: shared group (<ApplicationIdentifierPrefix>.com.alaa.mirsa.shared) first if the profile actually grants it, then the old default group. A value found only in the old group is copied to shared; the old copy is never deleted. Writes go to shared when usable and are mirrored to the default group. A missing shared group never blocks sign-in or install.
-- No password or full-keychain export into the IPA or Documents. Apple password is never stored.
-- iSH handoff schema 1 (.mirsa-handoff-<16hex>.plist, legacy session-for-mirsa.plist): validated, deleted after read. Empty SPD means only the email is prefilled. No re-login-free claim: without a shared SPD reader in full Mirsa, Mirsa may ask for Apple ID again.
-- File sharing stays OFF (house_arrest VendDocuments needs it; secrets must not use that route).
-- Pairing: aircard_pairing.plist, falling back to airlift_pairing.plist (copied to canonical), receipt check only, with no manual import or pairing creation UI.
-- Pairing receipt expects iSH delivery; Setup creates no pairing. Current schema-1 session handoff does NOT transfer a signing identity (certificate plus private key plus profiles). Secure certificate transfer remains unimplemented. A separate authenticated one-time encrypted receiver/importer must be integrated with iSH before claiming the complete handoff flow.
-- Sign-in + 2FA stays for the 7-day renewal; 2FA has an explicit cancel; non-2FA prompts (max_certs) are never auto-answered.
+Apple sign-in and 2FA remain available for renewal. No Apple password is stored. Existing Keychain session storage remains compatible, but this does not add a session reader to full Mirsa or promise login carryover.
+
+Legacy Documents session handoff accepts email prefill only, with exact schema-1 fields, an empty SPD dictionary and no certificate field. Nonempty SPD and certificate-bearing plaintext handoffs are rejected. The old plaintext session-restore fallback is removed.
+
+The new Setup-only transfer uses the separately specified HPKE receiver in SECURE_TRANSFER.md. It carries only a certificate, its RSA private key and pairing. No password, Apple token, SPD or provisioning profile crosses this channel. File sharing stays disabled. The trusted paired-device sender uses HouseArrest VendContainer, with no VendDocuments, HTTP or plaintext fallback. Actual development-profile access remains a device-test gate.
+
+Setup must be opened first to publish its short-lived receiver challenge. The sender then transfers ciphertext, and Setup imports it on foreground or recheck. Imported secrets and replay state are committed atomically to a private default-group, non-synchronizing, WhenUnlockedThisDeviceOnly Keychain item. Neither the private receiver key nor imported signing identity enters shared keychain storage or Documents.
+
+The imported certificate must exactly match a DeveloperCertificates entry in Setup's installed provisioning profile. Its private key, team, lifetime and provisioned device must match. Native install revalidates the current profile and compares the actual connected device UDID, account and team before permitting private-key lookup. Existing Mirsa bundle, data and keychain preservation rules and the never-uninstall policy remain unchanged.
+
+Pairing is extracted only for an active install into a protected, backup-excluded Library runtime file, then removed on success, cancellation or failure and at next startup. Known legacy Documents pairing names are removed only after a valid secure replacement has committed. Setup creates no pairing and has no manual pairing-import UI.
+
+Offline validation and CryptoKit interop do not establish real-device HouseArrest, Keychain or Apple service behavior. This branch remains test-build only and must not publish, merge, run on a device or issue an installer command without the separate required approval.

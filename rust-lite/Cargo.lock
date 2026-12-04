@@ -1739,13 +1739,17 @@ dependencies = [
  "isideload",
  "libc",
  "plist",
+ "rcgen",
  "rootcause",
+ "rsa",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "x509-cert 0.2.5",
+ "zeroize",
  "zip 2.4.2",
 ]
 

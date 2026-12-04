@@ -17,3 +17,7 @@ AirliftFFI.xcframework/
 *.ipa
 DerivedData/
 .serena/
+
+# Isolated Setup and secure-transfer test build caches
+rust-lite/target/
+setup-transfer/target/

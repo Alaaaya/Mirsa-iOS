@@ -6,11 +6,14 @@ enum SideloadLite {
         let store = ALKeyValueStore(
             ctx: nil,
             get: { _, key in
-                guard let key, let v = SessionStore.get("kv." + String(cString: key)) else { return nil }
+                guard let key else { return nil }
+                let name = String(cString: key)
+                let value = name == "setup.secure-transfer.v1" ? SecureTransfer.storageValue(name) : SessionStore.get("kv." + name)
+                guard let v = value else { return nil }
                 return strdup(v)
             },
             set: { _, key, value in
-                guard let key else { return }
+                guard let key, String(cString: key) != "setup.secure-transfer.v1" else { return }
                 SessionStore.set("kv." + String(cString: key), value.map { String(cString: $0) })
             })
         _ = al_sl_set_storage(store)
@@ -51,6 +54,15 @@ enum SideloadLite {
         let rc = al_sl_restore_session(json, { _, _ in nil }, nil, &out, &err)
         _ = take(out); let e = take(err)
         if rc != 0 { throw SetupError.msg(e ?? "فشل استعادة الجلسة") }
+    }
+
+    /// Native validates cert/key/device/profile and returns a canonical payload JSON string.
+    static func validateTransfer(json: String, profilePath: String) throws -> String {
+        var out: UnsafeMutablePointer<CChar>?, err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_validate_setup_transfer(json, profilePath, &out, &err)
+        let result = take(out); _ = take(err)
+        guard rc == 0, let result else { throw SetupError.msg("بيانات الربط الآمن غير صالحة") }
+        return result
     }
 
     /// Blocking. Signs with the session and installs; the Rust side keeps bundle/data/keychain.

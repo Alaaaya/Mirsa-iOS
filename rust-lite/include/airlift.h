@@ -12,6 +12,7 @@ typedef void (*ALProgressCb)(void *,double,const char *);
 /* Store get and prompt return malloc-owned strings. Store set is read back.
    All blocking operations must run off the main thread. Free outputs below.
    Session JSON contains credentials and must only be kept in Keychain. */
+int32_t al_sl_validate_setup_transfer(const char *,const char *,char **,char **);
 int32_t al_sl_set_storage(ALKeyValueStore);
 int32_t al_sl_login(const char *,const char *,const char *,ALPromptCb,void *,char **,char **);
 int32_t al_sl_restore_session(const char *,ALPromptCb,void *,char **,char **);

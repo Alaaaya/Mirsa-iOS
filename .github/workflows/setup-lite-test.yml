@@ -6,6 +6,7 @@ on:
     paths:
       - 'setup-lite/**'
       - 'rust-lite/**'
+      - 'setup-transfer/**'
       - '.github/workflows/setup-lite-test.yml'
 permissions:
   contents: read
@@ -32,13 +33,24 @@ jobs:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: rust-lite
+          workspaces: |
+            rust-lite
+            setup-transfer
           key: setup-lite-size-v1
       - name: Test native validation without accounts or devices
         run: |
           set -euo pipefail
           python3 setup-lite/test_contract.py
+          python3 setup-lite/Tests/test_session_handoff_contract.py
           cargo test --locked --manifest-path rust-lite/Cargo.toml --lib
+      - name: Test encrypted transfer and Rust to CryptoKit interoperability
+        run: |
+          set -euo pipefail
+          cargo test --locked --manifest-path setup-transfer/Cargo.toml
+          cargo run --locked --manifest-path setup-transfer/Cargo.toml --bin transfer-fixture -- "$RUNNER_TEMP/setup-transfer-fixture.json"
+          swiftc setup-lite/Sources/TransferCrypto.swift setup-lite/Tests/TransferInterop.swift -o "$RUNNER_TEMP/setup-transfer-interop"
+          "$RUNNER_TEMP/setup-transfer-interop" "$RUNNER_TEMP/setup-transfer-fixture.json"
+          rm -f "$RUNNER_TEMP/setup-transfer-fixture.json" "$RUNNER_TEMP/setup-transfer-interop"
       - name: Build only the minimal native device library
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"

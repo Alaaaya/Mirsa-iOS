@@ -18,6 +18,9 @@ libc = "0.2"
 hex = "0.4"
 base64 = "0.22"
 rootcause = "0.12"
+rsa = "0.9.10"
+sha2 = "0.10"
+zeroize = { version = "1", features = ["derive"] }
 x509-cert = "0.2.5"
 apple-codesign-quick = "0.1.0"
 rustls = { version = "0.23", default-features = false, features = ["ring","tls12","std"] }
@@ -32,3 +35,5 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+[dev-dependencies]
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring"] }

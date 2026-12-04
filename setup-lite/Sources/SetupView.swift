@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SetupView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var m = SetupModel()
     @State private var email = ""
     @State private var password = ""
@@ -51,6 +52,7 @@ struct SetupView: View {
         }
         .environment(\.layoutDirection, .leftToRight)
         .task { await m.start() }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { m.recheck() } }
         .onChange(of: m.handoffEmail) { _, e in if let e, email.isEmpty { email = e } }
     }
 

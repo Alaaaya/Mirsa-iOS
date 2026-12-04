@@ -44,19 +44,24 @@ final class SetupModel: ObservableObject {
     private var pairingPath: String { Pairing.filePath }
     private var twoFactorReply: ((String?) -> Void)?
 
+    private var refreshing = false
     func start() async {
+        guard phase != .installing, activeAttempt == nil, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
         phase = .checking
         SideloadLite.configure()
         // iSH handoff (no password): restore Apple session if present
         do {
             let imported = try await Task.detached(priority: .userInitiated) {
+                try SecureTransfer.refresh(startup: true)
                 let handoff = try SessionStore.importHandoff()
                 if !SideloadLite.isLoggedIn, let saved = SessionStore.get(SessionStore.sessionKey) {
                     try? SideloadLite.restoreSession(json: saved)
                 }
                 return handoff
             }.value
-            handoffEmail = imported?.email
+            handoffEmail = SecureTransfer.email ?? imported?.email
         } catch { handoffError = error.localizedDescription }
         advance()
     }
@@ -70,9 +75,9 @@ final class SetupModel: ObservableObject {
     }
 
     func primary() {
+        guard !refreshing else { return }
         switch phase {
-        case .network: advance()
-        case .waitingPair: advance()
+        case .network, .waitingPair: recheck()
         case .ready: install()
         case .failed: Task { await start() }
         case .done: openMirsa()
@@ -97,7 +102,18 @@ final class SetupModel: ObservableObject {
     func openSettings() {
         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
     }
-    func recheck() { advance() }
+    func recheck() {
+        guard phase != .installing, phase != .done, activeAttempt == nil, !busy, !refreshing else { return }
+        refreshing = true
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try SecureTransfer.refresh() }.value
+                handoffEmail = SecureTransfer.email ?? handoffEmail
+            } catch { handoffError = error.localizedDescription }
+            refreshing = false
+            advance()
+        }
+    }
     private var installTask: Task<Void, Never>?
     func cancelDownload() {
         installTask?.cancel()
@@ -115,7 +131,7 @@ final class SetupModel: ObservableObject {
     private var channel: PromptChannel?
 
     func login(email: String, password: String) {
-        guard !email.isEmpty, !password.isEmpty, activeAttempt == nil else { return }
+        guard !email.isEmpty, !password.isEmpty, activeAttempt == nil, !refreshing else { return }
         let attempt = UUID()
         activeAttempt = attempt; busy = true; error = nil
         let box = self
@@ -163,10 +179,11 @@ final class SetupModel: ObservableObject {
     private func install() {
         phase = .installing; busy = true; error = nil; progress = 0
         UIApplication.shared.isIdleTimerDisabled = true
-        let path = pairingPath
         let box = self
         installTask = Task.detached {
             do {
+                let path = try SecureTransfer.beginInstall()
+                defer { SecureTransfer.endInstall() }
                 let ipa = try await ReleaseDownloader.fetchLatest { f, s in
                     DispatchQueue.main.async { box.progress = f * 0.3; box.detail = s }
                 }

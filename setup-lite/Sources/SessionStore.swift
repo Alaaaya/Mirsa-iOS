@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import CoreFoundation
 
 /// Keychain access in the authorized shared group, with existing Setup storage preserved.
 enum SessionStore {
@@ -112,12 +113,13 @@ enum SessionStore {
         return d
     }
 
-    // MARK: iSH handoff (schema 1)
+    // MARK: Legacy email-only iSH prefill (schema 1)
 
     struct HandoffResult { var email: String; var sessionRestored: Bool }
 
     /// Scans Documents for .mirsa-handoff-<16hex>.plist. Validates schema, team, bundle, TTL <=1h (small future tolerance).
-    /// Empty SPD => only the email is returned (never claims a login). Files are always deleted after reading.
+    /// Requires an empty SPD map and no certificate field. Never restores plaintext session material.
+    /// Files are always deleted after reading; existing secure Keychain sessions are handled separately.
     static func importHandoff() throws -> HandoffResult? {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -147,22 +149,19 @@ enum SessionStore {
               let size = attrs?[.size] as? Int, size > 0, size <= 256 * 1024 else { throw bad }
         let data = try Data(contentsOf: url)
         guard let o = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { throw bad }
-        let allowed: Set<String> = ["schema", "email", "spd", "team", "bundle", "created_at", "certificate"]
-        guard Set(o.keys).isSubset(of: allowed), (o["schema"] as? Int) == 1,
+        let allowed: Set<String> = ["schema", "email", "spd", "team", "bundle", "created_at"]
+        guard Set(o.keys) == allowed, !o.keys.contains("certificate"),
+              let schema = o["schema"] as? NSNumber,
+              CFGetTypeID(schema) != CFBooleanGetTypeID(), schema.doubleValue == 1,
               let team = o["team"] as? String, team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
               let bundle = o["bundle"] as? String, bundle == Bundle.main.bundleIdentifier,
               let created = o["created_at"] as? Date,
               let email = o["email"] as? String, email.count <= 254, email.contains("@"),
               !email.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-              let spd = o["spd"] as? [String: Any] else { throw bad }
+              let spd = o["spd"] as? [String: Any], spd.isEmpty else { throw bad }
         let age = Date().timeIntervalSince(created)
         guard age <= 3600, age >= -300 else { throw SetupError.msg("جلسة التثبيت انتهت") }
         if let mine = teamID, mine != team { throw SetupError.msg("الجلسة لا تطابق الحساب") }
-        if spd.isEmpty { return HandoffResult(email: email, sessionRestored: false) } // email prefill only
-        let payload: [String: Any] = ["schema": 1, "email": email, "team": team, "created_at": Int(created.timeIntervalSince1970),
-                                      "spd": try PropertyListSerialization.data(fromPropertyList: spd, format: .binary, options: 0).base64EncodedString()]
-        let json = String(data: try JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
-        try SideloadLite.restoreSession(json: json)
-        return HandoffResult(email: email, sessionRestored: true)
+        return HandoffResult(email: email, sessionRestored: false)
     }
 }

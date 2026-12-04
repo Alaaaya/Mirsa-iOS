@@ -86,8 +86,21 @@ unsafe impl Sync for SendPtr {}
 #[derive(Clone, Copy)]
 struct SwiftStorage(ALKeyValueStore);
 
+impl SwiftStorage {
+ fn raw(&self,key:&str)->Result<Option<String>,Report>{
+  let get=self.0.get.ok_or_else(||report!("storage not configured"))?;
+  let k=CString::new(key).map_err(|_|report!("bad storage key"))?;
+  let p=get(self.0.ctx,k.as_ptr());if p.is_null(){return Ok(None)}
+  let s=unsafe{CStr::from_ptr(p)}.to_str().map(str::to_owned);
+  unsafe{libc::free(p as *mut c_void)};
+  let s=s.map_err(|_|report!("Invalid storage encoding"))?;
+  Ok(if s.is_empty(){None}else{Some(s)})
+ }
+}
 impl SideloadingStorage for SwiftStorage {
     fn store(&self, key: &str, value: &str) -> Result<(), Report> {
+        let committed=self.raw(crate::secure_transfer::STORAGE_KEY)?;
+        if crate::secure_transfer::reserved_key(key,committed.as_deref()).map_err(|_|report!("Invalid imported identity"))? {return Err(report!("Imported key cannot be overwritten"))}
         let set = self.0.set.ok_or_else(|| report!("storage not configured"))?;
         let k = CString::new(key).map_err(|e| report!("bad key: {e}"))?;
         let v = CString::new(value).map_err(|e| report!("bad value: {e}"))?;
@@ -98,15 +111,11 @@ impl SideloadingStorage for SwiftStorage {
     }
 
     fn retrieve(&self, key: &str) -> Result<Option<String>, Report> {
-        let get = self.0.get.ok_or_else(|| report!("storage not configured"))?;
-        let k = CString::new(key).map_err(|e| report!("bad key: {e}"))?;
-        let p = get(self.0.ctx, k.as_ptr());
-        if p.is_null() {
-            return Ok(None);
+        if key!=crate::secure_transfer::STORAGE_KEY {
+            let committed=self.raw(crate::secure_transfer::STORAGE_KEY)?;
+            if let Some(k)=crate::secure_transfer::imported_key(key,committed.as_deref()).map_err(|_|report!("Imported key use denied"))?{return Ok(Some(k))}
         }
-        let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
-        unsafe { libc::free(p as *mut c_void) };
-        Ok(if s.is_empty() { None } else { Some(s) })
+        self.raw(key)
     }
 
     fn delete(&self, key: &str) -> Result<(), Report> {
@@ -394,6 +403,14 @@ async fn install(
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
     let team = s.team.clone();
     if team.team_id != own.team { return Err("Session team does not match Setup".into()); }
+    // Validate again at use time against the CURRENT installed profile and clock.
+    // UDID is obtained from the authenticated tunnel above, never the pairing blob.
+    let committed=storage()?.raw(crate::secure_transfer::STORAGE_KEY).map_err(|_|"Import storage unavailable")?;
+    let _import_guard=if let Some(json)=committed {
+        let p=crate::secure_transfer::validate(&json,&crate::secure_transfer::own_profile()?)?;
+        crate::secure_transfer::binding(&p,&s.email,&team.team_id,&udid)?;
+        Some(crate::secure_transfer::authorize(p)?)
+    }else{None};
     progress(0.08, "Registering device");
     s.sideloader
         .get_dev_session()
