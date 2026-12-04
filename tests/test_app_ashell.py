@@ -18,7 +18,7 @@ def snapshot():
     return {'udid':'0'*40,'apps':{update.SOURCE:main},'catalog_complete':True}
 
 class AppWiring(unittest.TestCase):
- def flow(self, value=None, failure=None, confirmed=True, warning=None, state=None, attempt='approved-once-test', concrete=False):
+ def flow(self, value=None, failure=None, confirmed=True, warning=None, state=None, attempt='approved-once-test', concrete=False, background_check=None):
     calls=[]; device=snapshot() if value is None else value
     transport=NS(snapshot=Mock(side_effect=lambda:(calls.append('snapshot'),copy.deepcopy(device))[1]))
     def install(ipa,snap,on_progress=None):
@@ -68,7 +68,7 @@ class AppWiring(unittest.TestCase):
         patches=[patch.object(app,'validate_manifest'),patch.object(app.sys.stdin,'isatty',return_value=True),patch.object(app,'servers',return_value=[{'kind':2,'url':'https://example.invalid'}]),patch.object(app,'NoResyncProvider',return_value=provider),patch.object(app,'NoRetryGrandSlam'),patch.object(app,'credential_form',return_value=('test@example.invalid','PRIVATE_PASSWORD')),patch.object(app,'AppleAccount',return_value=account),patch.object(app,'login_once',side_effect=lambda *a:calls.append('login')),patch.object(app,'DeveloperSession'),patch.object(app.p,'list_teams',return_value=[NS(team_id=TEAM)]),patch.object(app.p,'generate_private_key',return_value=NS()),patch.object(app.p,'private_key_to_der',return_value=b'PRIVATE_KEY'),patch.object(certificate_choice,'retrieve',return_value=(NS(cert_der=b'certificate'),NS())),patch.object(provision_resume,'preserve_key'),patch.object(app.p,'ensure_device_registered'),patch.object(app.p,'register_app_ids',side_effect=lambda s,t,ids:{b:NS(features={app.p.APP_GROUP_FEATURE:True}) for b in ids}),patch.object(app.p,'ensure_app_group',return_value={'identifier':'group.'+update.SOURCE,'applicationGroup':'GROUP1'}),patch.object(app.p,'assign_app_group'),patch.object(provision_resume,'profile_for',return_value=b'profile'),patch.object(app.sign,'SigningIdentity'),patch.object(app.sign,'sign_ipa',side_effect=signing),patch.object(app.sign,'verify_signed_ipa'),patch.object(update,'verify_input'),patch('verify_update_artifact.verify'),patch.object(adapter,'open_transport',side_effect=opened),patch.object(app,'_check_pairing'),patch.object(real_adapter.ServiceConn,'open',side_effect=lambda *a,timeout=None:Service()),patch.object(real_adapter.Afc,'open',side_effect=lambda *a,timeout=None:AFC()),patch.object(real_adapter,'_verify_artifact'),patch.object(app,'progress'),patch.object(app.ui,'start'),patch.object(app.ui,'begin'),patch.object(app.ui,'end'),patch.object(app.ui,'styled'),patch.object(app.ui,'active',return_value=None),patch.object(app,'_safe_failure',return_value='stage=startup local_class=BoundaryError')]
         with contextlib.ExitStack() as stack:
             for p in patches:stack.enter_context(p)
-            try:result=app.run_installer(ipa,private,attempt);error=None
+            try:result=app.run_installer(ipa,private,attempt,background_check=background_check);error=None
             except app.InstallerStopped as exc:result=None;error=exc
         yield result,error,private
     if state is not None:
@@ -81,6 +81,14 @@ class AppWiring(unittest.TestCase):
     result,calls,adapter,transport,account=self.flow()
     self.assertIsNone(result[1]);self.assertTrue(result[0]['confirmed']);self.assertEqual(calls,['open','snapshot','login','sign','bind','install','close']);account.drop.assert_called_once()
     self.assertTrue(any(x.startswith('attempt-') for x in result[2]));self.assertFalse(any('handoff' in x or 'session-for' in x for x in result[2]))
+ def test_background_lost_after_signing_stops_before_bind_or_install(self):
+    checks=[]
+    def check():
+        checks.append(1)
+        if len(checks)==5:raise RuntimeError("background no longer active")
+    result,calls,*_=self.flow(background_check=check)
+    self.assertIsNotNone(result[1]);self.assertIn('sign',calls)
+    self.assertNotIn('bind',calls);self.assertNotIn('install',calls)
  def test_confirmed_install_cleanup_warning_is_success(self):
     result,calls,*_=self.flow(warning='already-removed');self.assertTrue(result[0]['confirmed']);self.assertEqual(calls.count('install'),1)
  def test_mid_install_disconnect_never_retries(self):

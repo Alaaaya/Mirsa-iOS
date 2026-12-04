@@ -320,7 +320,9 @@ def _report_text(text):
     return {installer_report.SUCCESS_MESSAGE: 'Report sent to Kat.',
             installer_report.UNAVAILABLE_MESSAGE: 'Could not send the report to Kat automatically; send the details shown here.'}.get(text, text)
 
-def _run_pipeline(ipa_path, state_dir, attempt_id):
+def _run_pipeline(ipa_path, state_dir, attempt_id, background_check=None):
+    background_check = background_check or (lambda: None)
+    background_check()
     os.umask(0o077)
     with diagnostic_stage("startup"):
         from mirsa_ashell.net import diagnostic_substage
@@ -380,6 +382,7 @@ def _run_pipeline(ipa_path, state_dir, attempt_id):
         with diagnostic_stage("anisette-headers"):
             provider.get_anisette_data()
         with diagnostic_stage("credentials-prompt"):
+            background_check()
             email, password = credential_form()
             email = email.strip()
             if "@" not in email or len(email) > 254:
@@ -391,6 +394,7 @@ def _run_pipeline(ipa_path, state_dir, attempt_id):
         try:
             progress('Signing in once...')
             with diagnostic_stage("apple-account-auth"):
+                background_check()
                 login_once(account, password)
             with diagnostic_stage("apple-account-token"):
                 token = account.get_app_token()
@@ -433,6 +437,7 @@ def _run_pipeline(ipa_path, state_dir, attempt_id):
                 progress("Checking reusable signing certificate.")
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
+                    background_check()
                     cert, key = retrieve(session, team, key, Path(state_dir), timed_choice_prompt)
                     # Recovery may select another existing local key. Preserve it
                     # under its public-key fingerprint before any profile request.
@@ -517,6 +522,7 @@ def _run_pipeline(ipa_path, state_dir, attempt_id):
                 # Repeat the full signed-artifact boundary in process before transport upload.
                 from verify_update_artifact import verify
                 verify(signed, verified_update)
+                background_check()
                 transport.bind_artifact(signed, device)
                 result = transport.install(signed, device, on_progress=transport_progress)
                 if not result.confirmed:
@@ -661,7 +667,7 @@ class InstallerStopped(BoundaryError):
         self.safe_summary = summary
 
 
-def run_installer(ipa_path, state_dir, attempt_id):
+def run_installer(ipa_path, state_dir, attempt_id, background_check=None):
     """One explicitly authorized attempt. Pairing is a separate explicit action.
 
     state_dir is an injected private Documents directory, never HOME.
@@ -681,7 +687,7 @@ def run_installer(ipa_path, state_dir, attempt_id):
         with state.locked():
             marker = state.path / ('attempt-' + attempt_id)
             private_write(marker, b'Attempt consumed. Outcome may be unknown; no automatic retry.\n')
-            _run_pipeline(ipa, state.path, attempt_id)
+            _run_pipeline(ipa, state.path, attempt_id, background_check=background_check)
         return {'confirmed': True, 'handoff': 'skipped'}
     except (Exception, KeyboardInterrupt) as exc:
         summary = _safe_failure(exc)

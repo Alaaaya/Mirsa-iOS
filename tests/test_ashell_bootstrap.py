@@ -179,13 +179,54 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(args.install)
         self.assertIsNone(args.attempt_id)
 
-    def pair_flow(self, attempt=None, pair_error=None, install=False):
+    def pair_flow(self, attempt=None, pair_error=None, install=False, background_error=None, network_error=None):
         docs = self.root / "Documents"
         docs.mkdir(exist_ok=True)
         release = {"source_commit": "a"*40, "package_url": URL,
                    "package_sha256": "1"*64, "ipa_url": URL, "ipa_sha256": "2"*64}
         adapter = types.ModuleType("device_transport")
+        adapter.__path__ = []
+        background = types.ModuleType("device_transport.keepalive")
+        local_network = types.ModuleType("device_transport.local_network")
+        class SafeError(RuntimeError):
+            user_message = "إعداد الخلفية أو الشبكة غير جاهز."
+        background.BackgroundError = SafeError
+        local_network.LocalNetworkError = SafeError
+        session = MockSession = unittest.mock.Mock()
+        session.wait_ready.side_effect = SafeError() if background_error else None
+        background.BackgroundSession = unittest.mock.Mock(return_value=session)
+        events = []
+        network = {"wifi": {"addr": "192.168.1.23", "iface": "en0"}}
+        def permission(**kwargs):
+            events.append("network")
+            if network_error:
+                raise SafeError()
+            return network
+        local_network.prepare_local_network = unittest.mock.Mock(side_effect=permission)
+        session.start.side_effect = lambda: events.append("start")
+        def ready():
+            events.append("ready")
+            if background_error:
+                raise SafeError()
+        session.wait_ready.side_effect = ready
+        session.close.side_effect = lambda: events.append("close")
+        app = types.ModuleType("app")
+        app.__path__ = []
+        app_run = types.ModuleType("app.run")
+        def install_call(*args, **kwargs):
+            events.append("install")
+            if pair_error:
+                raise pair_error
+        app_run.run_installer = unittest.mock.Mock(side_effect=install_call)
+        self.last_session = session
+        self.last_events = events
+        self.last_installer = app_run.run_installer
         def pair(*args, **kwargs):
+            events.append("pair")
+            self.assertEqual(events[:3], ["network", "start", "ready"])
+            self.assertIs(kwargs["net_info"], network)
+            kwargs["emit_code"]("123456")
+            session.set_pin.assert_called_once_with("123456")
             marker = docs / ".mirsa-ashell-port/attempts" / (attempt + ".bootstrap")
             self.assertTrue(marker.is_file())
             self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
@@ -200,8 +241,9 @@ class BootstrapTests(unittest.TestCase):
                 "--install" if install else "--pair"]
         if attempt is not None:
             argv.extend(["--attempt-id", attempt])
-        with patch.object(b, "load_release", return_value=release),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}),              patch.object(b, "dependency_check"), patch.object(Path, "home", return_value=self.root),              patch.object(b, "download", return_value=self.root/"mock.zip") as download,              patch.object(b, "extract", side_effect=extracted),              patch.dict(b.sys.modules, {"device_transport": adapter}),              patch.object(b, "report_bootstrap", return_value=False), patch.object(b, "line") as output,              patch.object(b.sys, "path", list(b.sys.path)), patch.object(b.sys, "dont_write_bytecode"):
+        with patch.object(b, "load_release", return_value=release),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}),              patch.object(b, "dependency_check"), patch.object(Path, "home", return_value=self.root),              patch.object(b, "download", return_value=self.root/"mock.zip") as download,              patch.object(b, "extract", side_effect=extracted),              patch.dict(b.sys.modules, {"device_transport": adapter, "device_transport.keepalive": background, "device_transport.local_network": local_network, "app": app, "app.run": app_run}),              patch.object(b, "report_bootstrap", return_value=False), patch.object(b, "launch_pairing_page") as launch, patch.object(b, "line") as output,              patch.object(b.sys, "path", list(b.sys.path)), patch.object(b.sys, "dont_write_bytecode"):
             result = b.main(argv)
+        self.last_launch = launch
         return result, adapter.pair, download, output
 
     def test_pair_requires_explicit_valid_attempt_before_download_or_connection(self):
@@ -238,6 +280,69 @@ class BootstrapTests(unittest.TestCase):
             pair.assert_not_called()
             download.assert_not_called()
 
+    def test_keepalive_unready_blocks_pair_and_closes_without_retry(self):
+        result, pair, _, output = self.pair_flow("test-background-fail", background_error=True)
+        self.assertEqual(result, 1)
+        pair.assert_not_called()
+        self.assertEqual(self.last_events, ["network", "start", "ready", "close"])
+        self.assertIn("إعداد الخلفية", str(output.call_args_list))
+        result, pair, download, _ = self.pair_flow("test-background-fail")
+        self.assertEqual(result, 1)
+        pair.assert_not_called()
+        download.assert_not_called()
+
+    def test_local_network_denied_blocks_session_pair_and_install(self):
+        for install in (False, True):
+            result, pair, _, _ = self.pair_flow(
+                "test-net-fail-" + str(install), network_error=True, install=install)
+            self.assertEqual(result, 1)
+            pair.assert_not_called()
+            self.last_installer.assert_not_called()
+            self.assertEqual(self.last_events, ["network"])
+
+    def test_pair_pin_not_printed_and_session_closes_after_success(self):
+        result, pair, _, output = self.pair_flow("test-pin-private")
+        self.assertEqual(result, 0)
+        self.assertEqual(self.last_events, ["network", "start", "ready", "pair", "close"])
+        self.assertNotIn("123456", str(output.call_args_list))
+
+    def test_install_keeper_ready_before_cli_signin_and_teardown(self):
+        result, pair, download, _ = self.pair_flow("test-install-keeper", install=True)
+        self.assertEqual(result, 0)
+        pair.assert_not_called()
+        self.last_installer.assert_called_once()
+        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
+        self.assertEqual(download.call_count, 2)
+
+    def test_install_cancel_closes_keeper_and_no_retry(self):
+        result, pair, _, _ = self.pair_flow("test-install-cancel", install=True,
+                                          pair_error=KeyboardInterrupt())
+        self.assertEqual(result, 130)
+        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
+
+    def test_browser_launcher_only_used_for_pair(self):
+        self.pair_flow("test-launch-pair")
+        self.last_launch.assert_called_once_with(self.last_session)
+        self.pair_flow("test-launch-install", install=True)
+        self.last_launch.assert_not_called()
+        self.last_session.launch_url.assert_not_called()
+
+    def test_browser_bridge_is_fixed_bounded_and_no_shell(self):
+        session = unittest.mock.Mock()
+        session.launch_url.return_value = "http://127.0.0.1:49155/k/" + "c"*32 + "/"
+        with patch.object(b.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
+            b.launch_pairing_page(session)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv, ["internalbrowser", session.launch_url.return_value])
+        self.assertEqual(run.call_args.kwargs["timeout"], 10)
+        self.assertNotIn("shell", run.call_args.kwargs)
+        for invalid in ("https://evil.invalid", "http://127.0.0.1:12/"):
+            session.launch_url.return_value = invalid
+            with patch.object(b.subprocess, "run") as run:
+                with self.assertRaises(b.BootstrapError):
+                    b.launch_pairing_page(session)
+                run.assert_not_called()
+
     def test_prepare_rejects_device_attempt_token(self):
         result, pair, download, _ = self.pair_flow("test-prepare")
         self.assertEqual(result, 0)
@@ -263,6 +368,8 @@ class BootstrapTests(unittest.TestCase):
         source = self.root/"src"
         for name, blob in {"app/run.py": b"# python\n", "device_transport/__init__.py": b"",
                            "device_transport/LICENSE.BariStore": b"MIT",
+                           "device_transport/keepalive.py": b"# offline fixture\n",
+                           "device_transport/local_network.py": b"# offline fixture\n",
                            "app/vendor/six.py": b"# offline fixture\n", "app/vendor/six-LICENSE": b"MIT"}.items():
             path = source/name
             path.parent.mkdir(parents=True, exist_ok=True)

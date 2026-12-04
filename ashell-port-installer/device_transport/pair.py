@@ -21,7 +21,9 @@ def private_dir(state_dir):
         raise ValueError('state directory must be private')
     return path
 
-def pair(state_dir,emit_code,on_event=None,net_info=None,timeout=600):
+def pair(state_dir,emit_code,on_event=None,net_info=None,timeout=600,check_active=None):
+    check_active=check_active or (lambda: None)
+    check_active()
     path=private_dir(state_dir)
     deadline=Deadline(timeout)
     on_event=on_event or (lambda kind,value=None:None)
@@ -43,19 +45,23 @@ def pair(state_dir,emit_code,on_event=None,net_info=None,timeout=600):
             'mirsa-'+ident.identifier.lower()+'.local',[net.ip],listener.getsockname()[1],ident.txt('Mirsa'))
         on_event('waiting',None)
         while True:
+            check_active()
             for way in opened: way.send(announcement.packet(120));way.drain()
             if select.select([listener],[],[],min(1,deadline.remaining()))[0]: break
+        check_active()
         conn,_=listener.accept()
         listener.close()
         try:
             bounded=DeadlineSocket(conn,deadline)
             def issue():
+                check_active()
                 code='%06d'%secrets.randbelow(1000000)
                 emit_code(code)
                 return code
             peer=host.PairableHost(bounded,ident,'Mirsa').accept(issue)
             record=identity.PairingRecord(ident,peer).validate()
         finally: conn.close()
+        check_active()
         target=path/'pairing.plist'; temp=path/('.pairing-'+secrets.token_hex(8))
         fd=os.open(str(temp),os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
         try:
