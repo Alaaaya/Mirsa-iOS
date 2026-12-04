@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import unicodedata
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
@@ -25,8 +26,15 @@ MAX_KEY_BYTES = 32768
 def safe_text(value):
     if not isinstance(value, str):
         return "(unavailable)"
-    # ASCII only prevents CSI/OSC/newlines, bidi, invisible and confusable labels.
-    value = "".join(c if 32 <= ord(c) <= 126 else "?" for c in value[:160])
+    # Preserve visible user names, including Arabic. Never emit terminal controls,
+    # explicit bidi formatting, format/invisible characters or variation selectors.
+    invisible = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0}
+    def visible(c):
+        n = ord(c)
+        return (c.isprintable() and not unicodedata.category(c).startswith("C")
+                and n not in invisible and not 0xFE00 <= n <= 0xFE0F
+                and not 0xE0100 <= n <= 0xE01EF)
+    value = "".join(c if visible(c) else "?" for c in value[:160])
     return value or "(unavailable)"
 
 

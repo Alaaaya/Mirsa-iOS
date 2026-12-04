@@ -193,16 +193,26 @@ class Quota(unittest.TestCase):
     def test_metadata_sanitized_names_dates_machine_terminal_and_bidi(self):
         cert = copy.copy(self.b)
         cert.name = "N\x1b[2J\n\u202e"
-        cert.machine_name = "M\x07\x1b]0;pwn\x00"
+        cert.machine_name = "M\x07\x1b]0;pwn\x00\u200b\u200d\u034f\ufe0f"
         cert.creation_date = "D\x1b[3J\r\u2066"
         prompts = []
         with self.assertRaises(BoundaryError):
             c.choose_one([cert], lambda q: prompts.append(q) or "", TEAM)
         text = prompts[0].message + str(prompts[0].options)
-        for char in ("\x1b", "\x07", "\u202e", "\u2066", "\r", "\x00"):
+        for char in ("\x1b", "\x07", "\u202e", "\u2066", "\r", "\x00", "\u200b", "\u200d", "\u034f", "\ufe0f"):
             self.assertNotIn(char, text)
         self.assertIn("N?", text)
         self.assertIn("D?", text)
+
+    def test_arabic_unicode_names_preserved_and_bounded(self):
+        cert = copy.copy(self.b)
+        cert.name = "شهادة علاء"
+        cert.machine_name = "آيفون علاء München 日本語"
+        text = c.metadata(cert)
+        self.assertIn(cert.name, text)
+        self.assertIn(cert.machine_name, text)
+        self.assertEqual(c.safe_text("آ" * 1000), "آ" * 160)
+        self.assertEqual(c.safe_text("جهاز\u202e\u2066\x1b\x00"), "جهاز????")
 
     def test_missing_or_nonstring_metadata_safe(self):
         cert = copy.copy(self.b)
