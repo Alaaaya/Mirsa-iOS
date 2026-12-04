@@ -334,7 +334,7 @@ def run_device_action(args, release, root, cache):
         session.require_active()
         if args.pair:
             from device_transport import pair
-            line("إذا ما ظهر Pair with Mirsa، خلّي النافذة العائمة شغّالة وطفّي الـWi-Fi وشغّله، "
+            line("خطوة أساسية لظهور Pair with Mirsa، خلّي النافذة العائمة شغّالة وطفّي الـWi-Fi وشغّله، "
                  "واستنى يرجع يتصل. إذا بيانات الهاتف شغّالة، فعّل وضع الطيران واطفيه بدل هالخطوة، "
                  "وتأكد رجع اتصال الـWi-Fi وLocalDevVPN. "
                  "بعدين افتح الإعدادات ثم الخصوصية والأمان ثم وضع المطوّر، واضغط Pair with Mirsa. "
