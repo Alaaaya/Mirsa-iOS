@@ -30,6 +30,13 @@ struct RefreshAppsIntent: AppIntent {
 struct MirsaAppShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
+            intent: RenewMirsaIntent(),
+            phrases: ["Renew \(.applicationName)"],
+            shortTitle: "جدّد مرسى",
+            systemImageName: "arrow.clockwise"
+        )
+
+        AppShortcut(
             intent: RefreshAppsIntent(),
             phrases: [
                 "Renew apps in \(.applicationName)",
@@ -105,5 +112,25 @@ struct OpenAppInMirsaIntent: AppIntent {
         }
         AppsStore.shared.launch(app)
         return .result(dialog: IntentDialog(stringLiteral: app.name))
+    }
+}
+
+
+// Foreground-only self-renewal entry. A shortcut never imports credentials or
+// dispatches the legacy all-app refresh while native setup is unavailable.
+struct RenewMirsaIntent: AppIntent {
+    static var title: LocalizedStringResource = "جدّد مرسى"
+    static var description = IntentDescription("Renew only Mirsa using its verified native setup. Requires foreground setup.")
+    static var openAppWhenRun = true
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        do {
+            try await MirsaNativeRefresh.shared.refresh()
+            // No success claim without a separately verified next-launch receipt.
+            return .result(value: false, dialog: IntentDialog(stringLiteral: MirsaNativeRefresh.statusMessage))
+        } catch {
+            return .result(value: false, dialog: IntentDialog(stringLiteral: error.localizedDescription))
+        }
     }
 }

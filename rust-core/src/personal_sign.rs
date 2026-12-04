@@ -9,6 +9,8 @@ mod nested;
 pub(crate) mod incoming_ipa;
 #[path = "personal_cms.rs"]
 mod cms_verify;
+#[path = "native_exact_refresh.rs"]
+pub(crate) mod exact_refresh;
 fn err(e: impl std::fmt::Display) -> String { e.to_string() }
 pub fn matches_id(pattern: &str, id: &str) -> bool {
     if let Some(prefix) = pattern.strip_suffix('*') {

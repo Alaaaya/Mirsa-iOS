@@ -1286,6 +1286,20 @@ struct AppsSettingsSheet: View {
                     }
                     .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
                 } footer: { Text(L.t("settings.selfInstallFoot")) }
+                Section {
+                    Button {
+                        Task {
+                            do { try await MirsaNativeRefresh.shared.refresh() }
+                            catch { store.error = error.localizedDescription }
+                        }
+                    } label: {
+                        Label(tr5("Renew Mirsa", "جدّد مرسى", de: "Mirsa erneuern",
+                                  ckb: "نوێکردنەوەی مرسى", kmr: "Mirsa nû bike"),
+                              systemImage: "arrow.clockwise")
+                    }
+                    .disabled(!MirsaNativeRefresh.isReady || store.busy != nil)
+                } footer: { Text(MirsaNativeRefresh.statusMessage) }
+
 
                 MirsaNotificationSettings()
 
