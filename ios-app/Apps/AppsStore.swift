@@ -962,7 +962,7 @@ final class AppsStore: ObservableObject {
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
     /// last failure's reason (nil when everything renewed), like before.
-    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil) async -> RefreshReport {
+    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = true) async -> RefreshReport {
         var report = RefreshReport()
         let due = { (exp: Date?) -> Bool in
             guard let w = withinDays, let exp else { return true }
@@ -979,7 +979,7 @@ final class AppsStore: ObservableObject {
         error = report.failed.last?.reason
         await resignContainerIfCertChanged()
         if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
-        if withinDays != nil, let own = ownExpiry, due(own) {
+        if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()
             await installSelf(vm: vm, feedback: false)
         }

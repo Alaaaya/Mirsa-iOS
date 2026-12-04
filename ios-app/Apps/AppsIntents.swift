@@ -1,29 +1,21 @@
 import AppIntents
 import UserNotifications
 
-/// "Renew Apps" — for a Shortcuts personal automation (e.g. daily, or when
-/// joining home Wi-Fi) so sideloaded real apps never hit their 7-day expiry.
+/// Existing renewal action, now explicitly foreground and honest about self-renewal.
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew Mirsa Apps" }
-    static var description = IntentDescription("Re-signs and reinstalls every app Mirsa installed as a real app, and re-signs Container apps when the certificate changed.")
-    static var openAppWhenRun: Bool = false
+    static var description = IntentDescription("Foreground renewal of managed apps and Mirsa. Reports unavailable self-renewal explicitly.")
+    static var openAppWhenRun: Bool = true
 
     @Parameter(title: "Only when expiring within (days, 0 = all)", default: 2) var withinDays: Int
 
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let store = AppsStore.shared
-        guard await store.ensureSession() else {
-            return .result(dialog: IntentDialog(stringLiteral: L.t("err.notSignedIn")))
-        }
-        await store.refreshAccount()
-        let n = await store.refreshAll(vm: AppViewModel.shared, withinDays: withinDays > 0 ? withinDays : nil)
-        if let e = store.error, n == 0, !store.realApps.isEmpty {
-            store.error = nil
-            return .result(dialog: IntentDialog(stringLiteral: e))
-        }
-        return .result(dialog: IntentDialog(stringLiteral: L.f("toast.refreshed", n)))
+    func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        let result = await MirsaRenewalCoordinator.run(
+            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(),
+            withinDays: withinDays > 0 ? withinDays : nil)
+        return .result(value: result.succeeded, dialog: IntentDialog(stringLiteral: result.message))
     }
 }
 
@@ -36,6 +28,7 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                 "Renew \(.applicationName) apps",
                 "جدد التطبيقات في \(.applicationName)",
                 "جدد تطبيقات \(.applicationName)",
+                "جدّد \(.applicationName)",
             ],
             shortTitle: "Renew Apps",
             systemImageName: "arrow.clockwise.circle"
@@ -144,43 +137,15 @@ struct RefreshAppIntent: AppIntent {
 
 struct RefreshAllAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew all installed apps. Connect LocalDevVPN first.")
-    static var openAppWhenRun = false
+    static var description = IntentDescription("Renew installed apps and Mirsa in the foreground. Connect LocalDevVPN first. Self-renewal may be unavailable.")
+    static var openAppWhenRun = true
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
-        let store = AppsStore.shared
-        let vm = AppViewModel.shared ?? AppViewModel()
-        vm.refreshNetworkStatus()
-        var succeeded = false
-        var message = tr("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من صحة ملف الاقتران.")
-        if vm.vpnUp {
-            if store.busy != nil {
-                message = tr("Mirsa is busy. Try again later.", "Mirsa مشغول. جرّب بعد شوي.")
-            } else if await store.ensureSession() {
-                store.error = nil
-                await store.refreshAccount()
-                let report = await store.refreshAllDetailed(vm: vm, withinDays: nil)
-                var containerError: String?
-                for app in store.apps where app.location == .container {
-                    store.error = nil
-                    await store.resign(app)
-                    if let e = store.error { containerError = e; break }
-                }
-                if report.attempted == 0 && containerError == nil {
-                    message = tr("No installed apps to renew.", "ما في تطبيقات مثبّتة للتجديد.")
-                    succeeded = true
-                } else {
-                    var lines = [L.f("refresh.report.ok", report.renewed.count, report.attempted)]
-                    for f in report.failed { lines.append("• \(f.name): \(f.reason)") }
-                    if let e = containerError { lines.append("• \(tr("Container apps", "تطبيقات الكونتينر")): \(e)") }
-                    message = lines.joined(separator: "\n")
-                    succeeded = report.failed.isEmpty && containerError == nil
-                }
-            } else {
-                message = tr("Sign in to Mirsa first.", "سجّل دخولك بـMirsa أولاً.")
-            }
-        }
+        let result = await MirsaRenewalCoordinator.run(
+            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel())
+        let succeeded = result.succeeded
+        let message = result.message
         let center = UNUserNotificationCenter.current()
         _ = try? await center.requestAuthorization(options: [.alert, .sound])
         let content = UNMutableNotificationContent()

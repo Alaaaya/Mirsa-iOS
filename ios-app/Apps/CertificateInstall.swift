@@ -174,18 +174,6 @@ struct CertificateInstallSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(personalText("Install with certificate", "تثبيت عبر الشهادة")).font(.title3.bold())
-                    if let udid = storedUDID {
-                        HStack {
-                            Text(personalText("✓ Device UDID saved.", "✓ UDID جهازك محفوظ.")).font(.footnote).foregroundStyle(.green)
-                            Spacer()
-                            Text(udid).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-                            Button(personalText("Clear", "مسح")) { OwnCertificateDevice.clear(); storedUDID = nil }.font(.caption)
-                        }
-                    } else {
-                        Text(personalText("Device inclusion is not verified. iOS decides whether this profile permits installation.", "شمول هالجهاز بالبروفايل مو متحقق منه. iOS بيقرر قبول التثبيت."))
-                            .font(.footnote).foregroundStyle(.orange)
-                        OwnCertificateDeviceSetup(onStored: { storedUDID = try? OwnCertificateDevice.require() })
-                    }
                     Text(personalText("Works only while your certificate and profile are valid and include this device.",
                                       "بيشتغل بس لما تكون الشهادة والبروفايل صالحين وبيشملوا هالجهاز."))
                         .font(.footnote).foregroundStyle(.secondary)

@@ -636,62 +636,6 @@ private final class UDIDProfileConnection {
     }
 }
 
-import SwiftUI
-struct OwnCertificateDeviceSetup: View {
-    /// Called after a UDID is stored through any of the three sources, so a
-    /// hosting sheet can refresh its per-profile check.
-    var onStored: (() -> Void)? = nil
-    @State private var status = OwnCertificateDevice.message
-    @State private var busy = false
-    @State private var manualUDID = ""
-    @State private var capturingProfile = false
-    var body: some View {
-        VStack(alignment: .leading) {
-            Text(status).font(.caption)
-            Button("قراءة الجهاز مرة واحدة / إعادة المحاولة") {
-                busy = true
-                Task {
-                    do {
-                        try await OwnCertificateDevice.setup()
-                        status = "تم حفظ الجهاز بأمان. فيك تطفي VPN وتثبّت بشهادتك."
-                        onStored?()
-                    } catch { status = error.localizedDescription }
-                    busy = false
-                }
-            }.disabled(busy)
-            Button("قراءة UDID ببروفايل مؤقت") {
-                capturingProfile = true
-                Task {
-                    do {
-                        _ = try await OwnCertificateDevice.captureViaProfile()
-                        status = "تم حفظ UDID جهازك. فيك تحذف البروفايل من الإعدادات."
-                        onStored?()
-                    } catch { status = error.localizedDescription }
-                    capturingProfile = false
-                }
-            }.disabled(busy || capturingProfile)
-            Text("بيفتح بروفايل بالإعدادات — ثبّتو خلال 3 دقايق من الإعدادات ← عام ← VPN وإدارة الأجهزة، وبعدها فيك تحذفو.").font(.caption2).foregroundStyle(.secondary)
-            HStack {
-                TextField("UDID يدوياً", text: $manualUDID).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    .font(.system(.caption, design: .monospaced))
-                Button("حفظ") {
-                    do {
-                        _ = try OwnCertificateDevice.storeManual(manualUDID)
-                        status = "تم حفظ UDID جهازك."
-                        manualUDID = ""
-                        onStored?()
-                    } catch { status = error.localizedDescription }
-                }.disabled(manualUDID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            Button("مسح بيانات الجهاز المحفوظة", role: .destructive) {
-                OwnCertificateDevice.clear()
-                status = OwnCertificateDevice.message
-                onStored?()
-            }.disabled(busy)
-        }
-    }
-}
-
 /// Ends a UIKit background task exactly once from any thread.
 final class OTABackgroundBox: @unchecked Sendable {
     private let lock = NSLock(); private var id: UIBackgroundTaskIdentifier
