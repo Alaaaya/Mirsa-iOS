@@ -216,11 +216,16 @@ class UpdateMainBoundary(unittest.TestCase):
     self.main_flow(False,account_team='B2C3D4E5F6')
  def test_missing_plugins_full_flow_reaches_mock_account_signs_and_installs_once(self):
     self.main_flow(False,missing_plugins=True,account_team='B2C3D4E5F6')
- def main_flow(self,fresh,server_group='SyntheticGroup001',setup_layout=False,account_team=TEST_TEAM,missing_plugins=False):
+ def test_setup_route_fresh_mock_flow(self):self.main_flow(True,setup_route=True)
+ def test_setup_route_update_mock_flow(self):self.main_flow(False,setup_route=True)
+ def main_flow(self,fresh,server_group='SyntheticGroup001',setup_layout=False,account_team=TEST_TEAM,missing_plugins=False,setup_route=False):
     import verify_update_artifact
     key,cert=_make_key_cert();cert_der=cert.public_bytes(serialization.Encoding.DER)
     snapshot={'udid':UDID,'catalog_complete':True,'apps':{}} if fresh else (reuse_metadata(update.SOURCE+'.'+TEST_TEAM,TEST_TEAM,True) if setup_layout else metadata())
     if missing_plugins:snapshot['apps'][update.SOURCE].pop('PlugIns')
+    if setup_route:
+     if not fresh:snapshot=metadata(update.SETUP_SOURCE+'.'+TEST_TEAM,TEST_TEAM)
+     snapshot['target_kind']='setup'
     plan=update.plan(snapshot);update.selected_team(plan,account_team);profiles={}
     for ident,c in plan['components'].items():
      if c.get('profile_bundle',ident)!=ident:continue
@@ -235,14 +240,21 @@ class UpdateMainBoundary(unittest.TestCase):
      def get_client_info(self):return {'client_info':'fixture','user_agent':'fixture'}
      def get_anisette_data(self):return {}
     class Account:
-     spd={'adsid':'synthetic'}
+     spd={'adsid':'synthetic','GsIdmsToken':'synthetic','sk':b'synthetic','c':b'synthetic'}
      def __init__(self,*a):pass
      def get_app_token(self):return SimpleNamespace(token='synthetic')
      def drop(self):self.spd=None
     def device(args):
      calls.append(args[1]);path=Path(args[2])
-     if args[1]=='--mirsa-update-info':path.write_bytes(plistlib.dumps(snapshot));return
-     self.assertEqual(args[1],'--install-mirsa-update');state=Path(args[3]);self.assertEqual(state.name,'verified-update.plist')
+     if args[1]==('--mirsa-setup-info' if setup_route else '--mirsa-update-info'):path.write_bytes(plistlib.dumps(snapshot));return
+     self.assertEqual(args[1],'--install-mirsa-setup' if setup_route else '--install-mirsa-update')
+     if setup_route:
+      session_file=Path(args[4]);handoff=plistlib.loads(session_file.read_bytes())
+      self.assertEqual(handoff['recipient_bundle'],plan['bundle'])
+      self.assertEqual(handoff['expires_at']-handoff['created_at'],3600)
+      self.assertNotIn('password',repr(handoff))
+      self.assertEqual(session_file.stat().st_mode&0o777,0o600)
+     state=Path(args[3]);self.assertEqual(state.name,'verified-update.plist')
      self.assertEqual(state.stat().st_mode&0o077,0);self.assertTrue(verify_update_artifact.verify(path,state)['verified'])
      raise diag.InstallError('install-status','DeviceInstallError','ApplicationVerificationFailed')
     def register(session,team,ids):
@@ -257,7 +269,7 @@ class UpdateMainBoundary(unittest.TestCase):
      setup.append(('profile',ident.identifier));return SimpleNamespace(encoded_profile=profiles[ident.identifier])
     with tempfile.TemporaryDirectory() as t:
      home=Path(t)
-     patches=[patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:home),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic-password')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:issued.append(1)),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:[SimpleNamespace(team_id=account_team)]),patch.object(run.p,'generate_private_key',lambda:key),patch('mirsa_ashell.certificate_choice.retrieve',lambda session,team,k,*a:(SimpleNamespace(cert_der=cert_der),k)),patch.object(run.p,'ensure_device_registered',lambda *a:None),patch.object(run.p,'register_app_ids',register),patch.object(run.p,'ensure_app_group',ensure_group),patch.object(run.p,'enable_app_group_feature',feature),patch.object(run.p,'assign_app_group',assign),patch.object(run.p,'download_team_provisioning_profile',profile),patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True),patch('builtins.print')]
+     patches=[patch.object(run,'SETUP_MODE',setup_route),patch.object(run,'UPDATE_MODE',True),patch.object(run.Path,'home',lambda:home),patch.object(run.sys.stdin,'isatty',lambda:True),patch.object(run,'servers',lambda:[{'kind':2,'url':'https://synthetic.invalid'}]),patch.object(run,'NoResyncProvider',Provider),patch.object(run,'NoRetryGrandSlam',lambda **kw:object()),patch.object(run,'credential_form',lambda:('synthetic@example.invalid','synthetic-password')),patch.object(run,'AppleAccount',Account),patch.object(run,'login_once',lambda *a:issued.append(1)),patch.object(run,'DeveloperSession',lambda *a:SimpleNamespace()),patch.object(run,'device_command',device),patch.object(run.p,'list_teams',lambda *a:[SimpleNamespace(team_id=account_team)]),patch.object(run.p,'generate_private_key',lambda:key),patch('mirsa_ashell.certificate_choice.retrieve',lambda session,team,k,*a:(SimpleNamespace(cert_der=cert_der),k)),patch.object(run.p,'ensure_device_registered',lambda *a:None),patch.object(run.p,'register_app_ids',register),patch.object(run.p,'ensure_app_group',ensure_group),patch.object(run.p,'enable_app_group_feature',feature),patch.object(run.p,'assign_app_group',assign),patch.object(run.p,'download_team_provisioning_profile',profile),patch('mirsa_ashell.mobileprovision._chain_builds_to_pinned',return_value=True),patch('builtins.print')]
      import contextlib
      with contextlib.ExitStack()as stack:
       for p in patches:stack.enter_context(p)
@@ -267,7 +279,7 @@ class UpdateMainBoundary(unittest.TestCase):
        self.assertEqual(calls,['--mirsa-update-info'])
        return
       with self.assertRaises(diag.InstallError)as e:run.main()
-      self.assertEqual(e.exception.protocol,'ApplicationVerificationFailed');self.assertEqual(calls,['--mirsa-update-info','--install-mirsa-update']);self.assertEqual(issued,[1])
+      self.assertEqual(e.exception.protocol,'ApplicationVerificationFailed');self.assertEqual(calls,['--mirsa-setup-info','--install-mirsa-setup'] if setup_route else ['--mirsa-update-info','--install-mirsa-update']);self.assertEqual(issued,[1])
       expected=[('register',)]
       expected.append(('group','group.'+plan['bundle']))
       for ident in sorted(provisioned):expected.extend([('feature',ident),('assign',ident)])

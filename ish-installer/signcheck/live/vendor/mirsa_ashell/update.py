@@ -4,7 +4,19 @@ from pathlib import Path
 from .errors import BoundaryError
 SOURCE='com.alaa.mirsa'
 INPUT_SHA='2231f9bcfc6d2d2e7c34629dc51137071fce2cc7cc9582f0dff25d2f5c0ccf1b'
+SETUP_SOURCE='com.alaa.mirsa.setup'
+SETUP_INPUT_SHA='b8e62e615d211f2c00ead129a18afeff0bfa604370cad800de1cb726de4a2fe7'
+SETUP_INPUT_SIZE=22918037
 FRAMEWORK='wiki.qaq.openssl-spm.libssl'
+def source_for(plan):
+    require(type(plan) is dict and plan.get('target_kind','mirsa') in ('mirsa','setup'),'invalid-snapshot')
+    return SETUP_SOURCE if plan.get('target_kind')=='setup' else SOURCE
+def source_components(plan):
+    base=source_for(plan)
+    return (base,base+'.liveactivity')
+def source_ids(plan):
+    return source_components(plan)+(FRAMEWORK,)
+
 # This catalog is verified against the exact SHA-pinned input by verify_input().
 # Counts below are artifact mapping requirements, never installed identity gates.
 SOURCE_COMPONENTS=(SOURCE,SOURCE+'.liveactivity')
@@ -71,10 +83,11 @@ def strings(v,reason='incompatible-metadata'):
 def valid_team(value):
     return type(value) is str and re.fullmatch(r'[A-Za-z0-9]{10}',value) is not None
 
-def candidate(bundle):
+def candidate(bundle,target_kind='mirsa'):
+    base=SETUP_SOURCE if target_kind=='setup' else SOURCE
     # Exact source identity or the Setup library's single selected-team segment.
-    return type(bundle) is str and (bundle==SOURCE or
-        bundle.startswith(SOURCE+'.') and valid_team(bundle[len(SOURCE)+1:]))
+    return type(bundle) is str and (bundle==base or
+        bundle.startswith(base+'.') and valid_team(bundle[len(base)+1:]))
 
 def safe_bundle(value):
     return type(value) is str and len(value)<=255 and re.fullmatch(r'[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+',value) is not None
@@ -83,13 +96,13 @@ def canonical(team,bundle,profile):
     return {TEAM_KEY:team,'application-identifier':team+'.'+profile,
             'get-task-allow':True,'keychain-access-groups':[team+'.'+profile],GROUP:['group.'+bundle]}
 
-def component(meta,bundle,team=None,main_bundle=None,main=None):
+def component(meta,bundle,team=None,main_bundle=None,main=None,source=SOURCE):
     require(type(meta) is dict,'missing-component')
     require(safe_bundle(bundle),'bundle-mismatch')
     ent=meta.get('Entitlements');ent=ent if type(ent) is dict else {}
     main_bundle=main_bundle or bundle
     actual=ent.get(TEAM_KEY)
-    hint=actual if valid_team(actual) else (bundle[len(SOURCE)+1:] if candidate(bundle) and bundle!=SOURCE else team)
+    hint=actual if valid_team(actual) else (bundle[len(source)+1:] if bundle.startswith(source+'.') and valid_team(bundle[len(source)+1:]) else team)
     role='main' if main is None else ('setup-liveactivity' if bundle==main_bundle+'.setup.liveactivity' else ('liveactivity' if bundle==main_bundle+'.liveactivity' else 'extension'))
     equality=meta.get('_mirsa_entitlements_equal_main')
     same_entitlements=equality if type(equality) is bool else (not ent or ent==main.get('installed_entitlements')) if main is not None else False
@@ -97,42 +110,46 @@ def component(meta,bundle,team=None,main_bundle=None,main=None):
     profile=main_bundle if main is None or shared else bundle
     return {'bundle':bundle,'entitlements':canonical(hint,main_bundle,profile) if valid_team(hint) else {},
             'groups':['group.'+main_bundle],'keychain':[hint+'.'+profile] if valid_team(hint) else [],
-            'profile_bundle':profile,'source_bundle':SOURCE if main is None else SOURCE+'.liveactivity','role':role,
+            'profile_bundle':profile,'source_bundle':source if main is None else source+'.liveactivity','role':role,
             'installed_entitlements':dict(ent)}
 
 def profile_bundle(plan,bundle):
     require(type(plan) is dict and valid_team(plan.get('team')))
-    main=plan.get('bundle');require(candidate(main))
-    components=plan.get('components');require(type(components) is dict and len(components)==len(SOURCE_COMPONENTS),'unmappable-artifact-components')
+    source=source_for(plan)
+    main=plan.get('bundle');require(candidate(main,plan.get('target_kind','mirsa')))
+    components=plan.get('components');require(type(components) is dict and len(components)==len(source_components(plan)),'unmappable-artifact-components')
     c=components.get(bundle);require(type(c) is dict and c.get('bundle')==bundle and safe_bundle(bundle),'missing-component')
-    require(c.get('source_bundle')==(SOURCE if bundle==main else SOURCE+'.liveactivity'),'bundle-mismatch')
+    require(c.get('source_bundle')==(source if bundle==main else source+'.liveactivity'),'bundle-mismatch')
     pb=c.get('profile_bundle');require(pb in ({main} if bundle==main else {main,bundle}),'profile-identity-mismatch')
     require(c.get('entitlements')==canonical(plan['team'],main,pb),'profile-identity-mismatch')
     return pb
 
-def mapping(plan,source_ids):
-    require(type(source_ids) is list and set(source_ids)==set(SOURCE_IDS) and len(source_ids)==len(SOURCE_IDS),'unmappable-artifact-components')
+def mapping(plan,artifact_ids):
+    require(type(artifact_ids) is list and set(artifact_ids)==set(source_ids(plan)) and len(artifact_ids)==len(source_ids(plan)),'unmappable-artifact-components')
     result={FRAMEWORK:FRAMEWORK}
     for bundle,c in plan['components'].items():
         profile_bundle(plan,bundle)
         source=c['source_bundle'];require(source not in result,'bundle-mismatch');result[source]=bundle
-    require(set(result)==set(source_ids),'bundle-mismatch')
+    require(set(result)==set(artifact_ids),'bundle-mismatch')
     return result
 
 def plan(snapshot):
     from .net import diagnostic_substage
     with diagnostic_substage('update-snapshot'):
         require(type(snapshot) is dict,'invalid-snapshot')
+        target_kind=snapshot.get('target_kind','mirsa')
+        require(target_kind in ('mirsa','setup'),'invalid-snapshot')
+        source=source_for(snapshot)
         udid=snapshot.get('udid')
         require(type(udid) is str and re.fullmatch(r'[A-Fa-f0-9-]{20,64}',udid) is not None,'missing-device-identifier')
         apps=snapshot.get('apps');require(type(apps) is dict,'missing-app-catalog')
         require(snapshot.get('catalog_complete') is True,'incomplete-app-catalog')
         require(len(apps)<=1,'ambiguous-installed-app')
-        if not apps:return {'mode':'fresh','team':None,'bundle':None,'udid':udid,'components':{}}
-        bundle=next(iter(apps));require(candidate(bundle),'unexpected-installed-app')
+        if not apps:return {'mode':'fresh','team':None,'bundle':None,'udid':udid,'components':{},'target_kind':target_kind}
+        bundle=next(iter(apps));require(candidate(bundle,target_kind),'unexpected-installed-app')
         meta=apps[bundle]
     with diagnostic_substage('update-main-identity'):
-        main=component(meta,bundle)
+        main=component(meta,bundle,source=source)
         team=main['entitlements'].get(TEAM_KEY)
 
     with diagnostic_substage('update-extension-identity'):
@@ -154,34 +171,35 @@ def plan(snapshot):
         warnings=['installed-identity-unverified']
         components={bundle:main}
         if len(matches)==1 and len(next(iter(matches.values())))==1:
-            ext_id=next(iter(matches));ext=component(matches[ext_id][0],ext_id,team,bundle,main)
+            ext_id=next(iter(matches));ext=component(matches[ext_id][0],ext_id,team,bundle,main,source=source)
             components[ext_id]=ext
         else:
             warnings.append('extension-mapping-derived')
         if len(plugins)!=len(components)-1:warnings.append('installed-plugins-ignored')
-    return {'mode':'update','team':team,'installed_team':team,'bundle':bundle,'udid':udid,'warnings':warnings,'components':components}
+    return {'mode':'update','team':team,'installed_team':team,'bundle':bundle,'udid':udid,'warnings':warnings,'components':components,'target_kind':target_kind}
 
 def selected_team(plan,team):
+    source=source_for(plan)
     require(valid_team(team),'team-mismatch')
     require(type(plan) is dict and plan.get('mode') in ('fresh','update'))
     if plan['mode']=='fresh':
-        bundle=SOURCE+'.'+team
+        bundle=source+'.'+team
         ent=canonical(team,bundle,bundle)
         components={}
         for b in (bundle,bundle+'.liveactivity'):
             components[b]={'bundle':b,'entitlements':dict(ent),'groups':['group.'+bundle],
                 'keychain':[team+'.'+bundle],'profile_bundle':bundle,
-                'source_bundle':SOURCE if b==bundle else SOURCE+'.liveactivity',
+                'source_bundle':source if b==bundle else source+'.liveactivity',
                 'role':'main' if b==bundle else 'liveactivity'}
         plan.update(bundle=bundle,components=components)
     else:
-        require(candidate(plan.get('bundle')),'bundle-mismatch')
+        require(candidate(plan.get('bundle'),plan.get('target_kind','mirsa')),'bundle-mismatch')
         require(type(plan.get('components')) is dict and plan['bundle'] in plan['components'],'missing-component')
         if len(plan['components'])==1:
             # Resolve only after account selection. Never invent an installed identity.
-            main=plan['bundle'];derived=SOURCE+'.'+team+'.liveactivity'
+            main=plan['bundle'];derived=source+'.'+team+'.liveactivity'
             require(safe_bundle(derived) and derived!=main,'bundle-mismatch')
-            c=component({},derived,team,main,plan['components'][main])
+            c=component({},derived,team,main,plan['components'][main],source=source)
             c['profile_bundle']=main
             plan['components'][derived]=c
         if plan.get('installed_team')!=team:
@@ -192,20 +210,23 @@ def selected_team(plan,team):
         c.update(entitlements=canonical(team,plan['bundle'],pb),groups=['group.'+plan['bundle']],keychain=[team+'.'+pb])
         profile_bundle(plan,b)
 
-def verify_input(path):
-    p=Path(path);require(p.is_file() and not p.is_symlink() and p.stat().st_size==33228879)
+def verify_input(path,target_kind='mirsa'):
+    source=source_for({'target_kind':target_kind})
+    expected_size=SETUP_INPUT_SIZE if target_kind=='setup' else 33228879
+    expected_sha=SETUP_INPUT_SHA if target_kind=='setup' else INPUT_SHA
+    p=Path(path);require(p.is_file() and not p.is_symlink() and p.stat().st_size==expected_size)
     h=hashlib.sha256()
     with p.open('rb') as f:
         for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
-    require(h.hexdigest()==INPUT_SHA)
+    require(h.hexdigest()==expected_sha)
     from .archive import inspect_ipa
-    inspect_ipa(p,SOURCE,download_only=True)
+    inspect_ipa(p,source,download_only=True)
     with zipfile.ZipFile(p) as z:
         ids=[]
         for i in z.infolist():
             if i.filename.endswith(('.app/Info.plist','.appex/Info.plist','.framework/Info.plist')):
                 require(i.file_size<=1024*1024);ids.append(plistlib.loads(z.read(i))['CFBundleIdentifier'])
-        require(sorted(ids)==sorted(SOURCE_IDS),'unmappable-artifact-components')
+        require(sorted(ids)==sorted(source_ids({'target_kind':target_kind})),'unmappable-artifact-components')
         require([n for n in z.namelist() if n.endswith('.appex/Info.plist')]==['Payload/Mirsa.app/PlugIns/MirsaLiveActivity.appex/Info.plist'],'unmappable-artifact-components')
 def requested(plan,bundle,allowed):
     from .sign import _authorized

@@ -633,7 +633,7 @@ def sign_ipa(ipa_path, identity, profiles, team_id, udid, work_dir,
         if update_plan is not None:
             from . import update
             update.selected_team(update_plan,team_id)
-            update.require(old_main_id==update.SOURCE)
+            update.require(old_main_id==update.source_for(update_plan))
             new_main_id=update_plan['bundle']
         else:
             new_main_id = "%s.%s" % (old_main_id, team_id)

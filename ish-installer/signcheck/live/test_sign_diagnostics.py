@@ -1,7 +1,7 @@
 """Offline tests for local-signing diagnostics only (substage, class, reason,
 bundle position, progress lines, preflight note, report forwarding).
 
-Signing behaviour and the session refusal are unchanged; these tests only
+Signing behaviour is unchanged; session handoffs now replace stale state atomically. these tests only
 check what is printed and forwarded when something fails.
 """
 import contextlib
@@ -176,18 +176,16 @@ class SessionHandoff(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertTrue(run.session_handoff_preflight(path))
-            self.assertIn("Note: an earlier session handoff file exists;", out.getvalue())
+            self.assertIn(run.SESSION_PREFLIGHT_NOTE, out.getvalue())
             self.assertEqual(path.read_bytes(), b"old")  # never removed or replaced
 
-    def test_existing_session_still_refused_with_reason(self):
+    def test_existing_session_replaced_atomically(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "session-for-mirsa.plist"
             path.write_bytes(b"old")
-            encoded = []
-            s = summary_of(lambda: run.write_session_handoff(path, lambda: encoded.append(1) or b"new"))
-            self.assertEqual(s, "stage=local-signing substage=signing-session-write local_class=BoundaryError reason=session-exists")
-            self.assertEqual(path.read_bytes(), b"old")
-            self.assertEqual(encoded, [])
+            run.write_session_handoff(path, lambda: b"new")
+            self.assertEqual(path.read_bytes(), b"new")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_new_session_written_once(self):
         with tempfile.TemporaryDirectory() as d:

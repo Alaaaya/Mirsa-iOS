@@ -17,6 +17,7 @@ from mirsa_ashell.devsession import DeveloperSession
 from mirsa_ashell.security import StateStore
 from mirsa_ashell.net import diagnostic_stage, diagnostic_substage, error_summary
 UPDATE_MODE=False
+SETUP_MODE=False
 BASE = "com.alaa.mirsa.signcheck"
 PROTECTED = {"com.alaa.mirsa", "app.mirsa.katvoice", "com.alaa.mirsa.setup"}
 
@@ -224,10 +225,10 @@ def private_write(path, data):
         f.flush()
         os.fsync(f.fileno())
 
-SESSION_PREFLIGHT_NOTE = "Note: an earlier session handoff file exists; signing will stop at the end if it is not replaced."
+SESSION_PREFLIGHT_NOTE = "Earlier private session handoff will be replaced after signing."
 
 def session_handoff_preflight(session_file):
-    # Diagnostic only: report, never remove or fail. The refusal stays at the end.
+    # Diagnostic only. Never delete previous state before the new handoff is complete.
     with diagnostic_substage("signing-preflight"):
         if os.path.lexists(str(session_file)):
             progress(SESSION_PREFLIGHT_NOTE)
@@ -236,9 +237,49 @@ def session_handoff_preflight(session_file):
 
 def write_session_handoff(session_file, encode):
     with diagnostic_substage("signing-session-write"):
-        if session_file.exists():
-            raise signing_refusal("Refuse replacing existing session", "session-exists")
-        private_write(session_file, encode())
+        # Encode first and replace one exact private file atomically. Never follow
+        # a stale symlink or truncate the previous session on an encoding failure.
+        data = encode()
+        if session_file.is_symlink():
+            raise BoundaryError("Unsafe session handoff path")
+        fd, name = tempfile.mkstemp(prefix=".session-", dir=str(session_file.parent))
+        try:
+            with os.fdopen(fd, "wb") as output:
+                os.fchmod(output.fileno(), 0o600)
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(name, str(session_file))
+        finally:
+            if os.path.lexists(name):
+                os.unlink(name)
+
+
+def setup_session_handoff(email, spd, token, team, bundle, certificate, now=None):
+    from mirsa_ashell import update
+    if (not isinstance(email,str) or "@" not in email or len(email)>254
+            or type(spd) is not dict or not isinstance(token,str) or not token
+            or not update.valid_team(team) or not update.candidate(bundle,'setup')
+            or not isinstance(certificate,bytes)):
+        raise BoundaryError("Invalid private Setup session")
+    # Only the GrandSlam session fields required to resume authentication.
+    # Neither raw upstream objects nor any password-shaped field are copied.
+    session_spd = {k:spd[k] for k in ("adsid","GsIdmsToken","sk","c")
+                   if k in spd and isinstance(spd[k],(str,bytes,int))}
+    if not all(k in session_spd for k in ("adsid","GsIdmsToken","sk","c")):
+        raise BoundaryError("Incomplete private Setup session")
+    created = int(time.time() if now is None else now)
+    return {"schema":1, "recipient_bundle":bundle, "created_at":created,
+            "expires_at":created+3600,
+            "apple_session":{"email":email,"spd":session_spd,"token":token,
+                             "team":team,"certificate":certificate}}
+
+def selected_input():
+    return ROOT / ("mirsa-setup-unsigned.ipa" if SETUP_MODE else "mirsa-update-unsigned.ipa")
+
+def verify_selected_payload():
+    if not SETUP_MODE:
+        verify_payload()
 
 def verify_payload():
     import zipfile
@@ -263,15 +304,15 @@ def device_command(args):
         result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=510)
     except subprocess.CalledProcessError as exc:
-        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
+        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info','--install-mirsa-setup','--mirsa-setup-info'):
             error=from_stderr(exc.stderr)
-            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+            if args[1] in ('--mirsa-update-info','--mirsa-setup-info'):error._mirsa_stage='device-connection'
             raise error from None
         raise
     except subprocess.TimeoutExpired:
-        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
+        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info','--install-mirsa-setup','--mirsa-setup-info'):
             error=InstallError('install-total','TimeoutError')
-            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+            if args[1] in ('--mirsa-update-info','--mirsa-setup-info'):error._mirsa_stage='device-connection'
             raise error from None
         raise
     # Native success text has a fixed grammar. Drop unknown output rather than
@@ -293,6 +334,8 @@ def device_command(args):
 
 # Exact native phrases are input matching only, never displayed as labels.
 _DEVICE_PROGRESS = {
+    "MIRSA_INSTALL_WARN_V1 reason=post-install-cleanup": "Installed successfully. Temporary staging cleanup was not needed or could not complete.",
+    "MIRSA_SETUP_INSTALL_V1 status=installed-only handoff=unavailable": "Setup is installed. Secure session handoff is unavailable; no session or pairing secrets were transferred.",
     "Installing verified Mirsa update. No uninstall; iOS decides compatibility.": "Installing the verified Mirsa update. No uninstall.",
     "Mirsa installation completed and identity was found. Device launch is not tested.": "Mirsa installation completed. Device launch is not tested.",
     "مرسى، اختبار اتصال فقط": "Mirsa connection check only",
@@ -337,7 +380,7 @@ def main():
         with diagnostic_substage("dependency-preflight"):
             from mirsa_ashell.auth import _srp
             _srp()
-    verify_payload()
+    verify_selected_payload()
     if not sys.stdin.isatty():
         raise BoundaryError("Run inside your local interactive iSH terminal")
     private = Path.home() / ".mirsa" / "signcheck"
@@ -351,9 +394,9 @@ def main():
         if UPDATE_MODE:
             from mirsa_ashell import update
             with diagnostic_stage('startup'), diagnostic_substage('update-input'):
-                update.verify_input(ROOT/'mirsa-update-unsigned.ipa')
+                update.verify_input(selected_input(),'setup' if SETUP_MODE else 'mirsa')
         with diagnostic_stage("device-connection"):
-            device_command([str(binary), "--mirsa-update-info" if UPDATE_MODE else "--test-info", str(device_info)])
+            device_command([str(binary), ("--mirsa-setup-info" if SETUP_MODE else "--mirsa-update-info") if UPDATE_MODE else "--test-info", str(device_info)])
         with diagnostic_stage('device-metadata'):
             with diagnostic_substage('device-snapshot-read'):
                 # Bound the local helper output before parsing. Never print it.
@@ -361,6 +404,11 @@ def main():
                     raise BoundaryError('Invalid private device metadata file')
                 device = plistlib.loads(device_info.read_bytes())
             if UPDATE_MODE:
+                if SETUP_MODE:
+                    if device.get('target_kind')!='setup':
+                        raise BoundaryError('Setup snapshot target mismatch')
+                elif device.get('target_kind','mirsa')!='mirsa':
+                    raise BoundaryError('Mirsa snapshot target mismatch')
                 update_plan=update_snapshot_plan(device)  # Select one usable target before any account submission; installed identity hints do not gate signing.
                 progress('One installed Mirsa selected. Installed identity differences are warnings only. iOS decides whether the update is allowed. No uninstall.' if update_plan['mode']=='update' else 'No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.')
             with diagnostic_substage('device-identifier'):
@@ -496,7 +544,7 @@ def main():
                 with diagnostic_substage("signing-identity"):
                     identity = sign.SigningIdentity(p.private_key_to_der(key), cert.cert_der)
                 if UPDATE_MODE:
-                    signed,report=sign.sign_ipa(ROOT/'mirsa-update-unsigned.ipa',identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan,progress=steps)
+                    signed,report=sign.sign_ipa(selected_input(),identity,profiles,team.team_id,udid,tmp/'signed',update_plan=update_plan,progress=steps)
                 else:
                     signed, report = sign.sign_ipa(ROOT / "testapp-unsigned.ipa", identity, profiles, team.team_id, udid, tmp / "signed", progress=steps)
                 with diagnostic_substage("signing-bundle-check"):
@@ -516,28 +564,34 @@ def main():
                         device['certificate_der']=cert.cert_der
                         verified_update=tmp/"verified-update.plist"
                         private_write(verified_update,plistlib.dumps(device))
-                # Private local session and key, never in the test app or uploaded.
-                # Future real Mirsa handoff uses the approved Setup schema.
+                # Setup receives only the bounded private session handoff after
+                # confirmed installation. Full Mirsa mode retains local-only state.
                 steps.say("saving private session handoff")
-                write_session_handoff(session_file, lambda: plistlib.dumps({"email": email, "spd": account.spd,
-                    "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
+                write_session_handoff(session_file, lambda: plistlib.dumps(
+                    setup_session_handoff(email,account.spd,token.token,team.team_id,bundle,cert.cert_der)
+                    if SETUP_MODE else {"email":email,"spd":account.spd,
+                        "certificate":cert.cert_der,"team":team.team_id,"bundle":bundle}))
                 steps.say("local signing finished")
             progress('Signature consistency verified. Checking that Mirsa can still be selected before upload. iOS decides update compatibility.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
             with diagnostic_stage("device-install"):
                 if UPDATE_MODE:
-                    device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)])
+                    if SETUP_MODE:
+                        device_command([str(binary),'--install-mirsa-setup',str(signed),str(verified_update),str(session_file)])
+                    else:
+                        device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)])
                 else:
                     device_command([str(binary), "--install-test", str(signed), bundle])
-            progress('Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.')
+            progress('Mirsa Setup installation completed. Secure session handoff is unavailable in this branch; no session or pairing secrets were transferred.' if SETUP_MODE else 'Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.')
         finally:
             password = None
             account.drop()
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] != ['--mirsa-update']:
+        if sys.argv[1:] not in (['--mirsa-update'],['--mirsa-setup']):
             raise BoundaryError('Download only. A new approved attempt is required; no automatic sign-in or install.')
         UPDATE_MODE=True
+        SETUP_MODE=sys.argv[1:] == ['--mirsa-setup']
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.

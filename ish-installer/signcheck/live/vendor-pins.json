@@ -211,12 +211,12 @@
     {
       "path": "vendor/mirsa_ashell/sign.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "c93725828a478bf11739293d920d958f59c10761a69f929a8e79c3538288ad40"
+      "sha256": "8bc9c8761654a68ddfeb96cf9b6ef89754414bb2be5080c183fc6e6502af1813"
     },
     {
       "path": "vendor/mirsa_ashell/update.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "4ba2ac438b461239c0d7f87d8f86d715471112a806c87f063cd52176ecaa6b91"
+      "sha256": "ae135b7d85f3c2348867a32e989fe7607409340ea77eb8746676342363bf56fe"
     },
     {
       "path": "vendor/mirsa_ashell/websocket.py",
@@ -1111,7 +1111,7 @@
     {
       "path": "mirsa-test-install-i386",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "69fe30db53ae4ee34427a256eefcda42ca1802b11e6457a2037143eb05b4f532"
+      "sha256": "9075028285893d25411959182ada867e7b77e3cc61b042fc7d05d2ed4a097762"
     },
     {
       "path": "mirsa_tui.py",
@@ -1122,6 +1122,11 @@
       "path": "mirsa_progress.py",
       "upstream": "Mirsa Wi-Fi schema2 standalone test",
       "sha256": "e6e7d9fb8c65b3ade4ed34c71d221abdd35372707f5ccf3ec5a5cb4a54bfebbb"
+    },
+    {
+      "path": "mirsa-setup-unsigned.ipa",
+      "upstream": "stripped Setup test artifact 47247511418",
+      "sha256": "b8e62e615d211f2c00ead129a18afeff0bfa604370cad800de1cb726de4a2fe7"
     }
   ],
   "dependencies": {

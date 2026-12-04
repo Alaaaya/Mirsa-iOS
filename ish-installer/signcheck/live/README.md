@@ -33,3 +33,61 @@ The launcher starts cat /dev/location only when that device exists, records only
 December 4 SIGSYS compatibility correction. The previous timeout added signal.getsignal, then signal.getitimer, then signal.signal and signal.setitimer on the first request. The physical iSH syscall is unproven; getitimer is the first newly executed timer syscall inferred from source order. All signal timers are removed. Synchronous HTTPS transport now applies the remaining 60 second budget to connect, TLS, send, and every underlying response read (headers and body including HTTP errors and trickles). Native DNS cannot be interrupted by this implementation and may exceed 60 seconds; immediately after DNS returns the deadline is checked before any connection or mutation is sent. No worker exists to outlive a timeout, no next operation proceeds, and no request or alternate address is retried. A timed-out remote request may already have been accepted remotely, so existing validated certificate/profile reuse remains essential. Fixed safe operation progress and the existing strict redacted relay are retained. The shell wrapper sends one fixed minimal launcher/dependency-preflight/OSError diagnostic via curl on child exit159, never through the failing Python transport, never captures child output, preserves159 even if reporting fails, and cleans up the tracked location child and workdir. No relay POST is performed in offline tests. Auth flow, reuse policy, native helper, update identity, no uninstall and best-effort location lifecycle are unchanged. Physical iSH compatibility remains unverified until separately approved user testing.
 
 December 4 profile-stage visibility (mirsa/ish-profile-hang-fix). Builds on the signal-free socket-budget transport. Every profile sub-step prints a fixed English line: certificate list/reuse/new request, device check, App ID reuse/registration per role (main app / extension), app group reuse/registration, capability enable/skip, group assignment, and per-role profile cache reuse or download. No identifiers, serials, paths or response values are printed. Read-only developer lookups (listAllDevelopmentCerts, listDevices, listAppIds, listApplicationGroups, downloadTeamProvisioningProfile) get exactly one extra attempt after a timeout, reset or HTTP 502/503/504, with a capped 2 s backoff; account-changing requests (CSR, add, revoke, update, assign) are never resent, and a lost addAppId/addApplicationGroup response is resolved by re-reading the list, not by resubmitting. Existing App IDs and groups are reused as-is; the app-group capability update is skipped when the listed App ID already has it. A certificate whose private key is not on this device is reported and never revoked implicitly; the certificate-limit screen prints a plain scrollback line first and cancels without revoking when unanswered for 180 s. test_ish_syscall_guard.py statically rejects timer signals, itimers, alarm, thread spawning and ctypes in shipped installer Python, because App Store iSH answers unimplemented syscalls such as getitimer with SIGSYS. Logs remain English-only like the existing progress output. Not device-tested.
+
+## Setup route (offline integration, secure transfer blocked)
+
+`run.py --mirsa-setup` selects the stripped Setup input rather than the full
+Mirsa input. The source SHA256 is
+`b8e62e615d211f2c00ead129a18afeff0bfa604370cad800de1cb726de4a2fe7`.
+The base source bundle is `com.alaa.mirsa.setup`; an existing exact base or
+base plus a valid account-team suffix is updated without uninstalling. A new
+team-suffixed Setup identity is created only after a successful, complete
+catalog confirms no Setup app. Full Mirsa catalog and source verification
+remain separate. A failed catalog is not evidence of absence.
+
+Installation confirmation is authoritative. A subsequent AFC staging-file
+cleanup error is a warning, not an installation failure. Never retry an install
+solely because cleanup failed.
+
+### Private handoff schema
+
+The proposed final file is Setup `Documents/mirsa-setup-handoff.plist`.
+The schema is a plist dictionary with the following exact root fields.
+
+* `schema`: integer 1.
+* `recipient_bundle`: exact installed Setup bundle identifier.
+* `created_at`: integer Unix seconds.
+* `expires_at`: integer Unix seconds, later than creation and no more than
+  3600 seconds after creation. Import must reject expired/future-created input.
+* `apple_session`: dictionary with `email` (string), `spd` (dictionary limited
+  to `adsid`, `GsIdmsToken`, `sk`, `c`), `token` (app-token string), `team`
+  (selected account-team string), and `certificate` (public certificate DER).
+* `pairing_record`: dictionary loaded only by the native helper from the
+  existing local pairing store, not from user arguments or application input.
+
+No password, signing private key, raw account object, or arbitrary upstream
+SPD fields are part of this schema. Never log this file or its values, include
+it in diagnostics, or send it to a remote server. The local session input is
+atomically replaced with mode 0600 only after a new signing pass succeeds;
+encoding failures preserve the previous file. Symlink targets are rejected.
+
+Setup must match its own bundle and selected team, enforce schema/types/size
+and expiry, import the session and pairing record into its protected keychain,
+then delete the source file, including invalid or expired inputs. Imported
+values must not be copied to unprotected preferences or crash reporting.
+The 1-hour expiry is an import restriction, not a claim of automatic remote
+file deletion or token revocation.
+
+**BLOCKER:** House Arrest provides an AFC Documents stream, but the vendored
+AFC API and upstream protocol do not expose chmod/set-file-permissions or a
+reliable POSIX-mode verification operation. We cannot honestly guarantee 0600
+on a newly uploaded device file. Therefore this branch does NOT upload any
+session or pairing secrets and must NOT be described as a working handoff.
+A local 0600 file does not guarantee a remote 0600 file. Setup-side import and
+secure-transfer cooperation are prerequisites for enabling the transfer.
+Do not work around this by writing plaintext first and chmodding later, by
+inventing AFC opcodes, or by relaxing the requirement silently.
+
+No real-device install, Apple sign-in, retry grant, merge or release was run
+for this integration. Setup app import is not implemented by these installer
+changes. The existing stripped IPA has not been rebuilt with an importer.

@@ -21,7 +21,7 @@ def verify(ipa,snapshot):
     profiles={}
     with zipfile.ZipFile(ipa)as z:
         info=[x for x in z.infolist()if x.filename.endswith(('.app/Info.plist','.appex/Info.plist'))]
-        update.require(len(info)==len(update.SOURCE_COMPONENTS),'unmappable-artifact-components')
+        update.require(len(info)==len(update.source_components(plan)),'unmappable-artifact-components')
         for x in info:
             update.require(x.file_size<=65536)
             bundle=plistlib.loads(z.read(x))['CFBundleIdentifier'];update.require(bundle in plan['components'] and bundle not in profiles)
