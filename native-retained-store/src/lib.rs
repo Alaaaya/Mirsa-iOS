@@ -60,6 +60,8 @@ fn verify(key: &VerifyingKey, bytes: &[u8], signed: &Signed) -> Result<()> {
 pub struct Fence {
     pub epoch: u64, pub generation: u64, pub commit: Hash, pub anchor: Hash,
     pub revoke_through: u64, pub revoked_fingerprints: Vec<Hash>,
+    // Explicit authenticated last-established OLD, never guessed from max(g-1).
+    pub established_generation:u64, pub established_commit:Hash, pub established_anchor:Hash,
     pub context: Context, pub signed: Signed,
 }
 impl Fence {
@@ -70,7 +72,8 @@ impl Fence {
         Ok(frame(b"MirsaNativeRefresh/retained/v1/fence", &[
             &self.epoch.to_be_bytes(),&self.generation.to_be_bytes(),&self.commit,&self.anchor,
             &self.revoke_through.to_be_bytes(),&revoked,&self.context.relationship,
-            &self.context.identity,&self.context.policy]))
+            &self.context.identity,&self.context.policy,
+            &self.established_generation.to_be_bytes(),&self.established_commit,&self.established_anchor]))
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +114,22 @@ fn authorize(s:&Snapshot, f:&Fence, root:&VerifyingKey, floor:u64) -> Result<Aut
     // A missing/failed current anchor NEVER rolls back valid commit selection.
     // Its digest is only a cleanup authorization commitment, checked separately.
     Ok(Authorized{generation:c.generation,old:c.prior})
+}
+fn established_old(s:&Snapshot,f:&Fence,root:&VerifyingKey)->Result<Authorized>{
+    let g=f.established_generation;
+    if g==0||g>=f.generation{return Err(Error::Invalid);}
+    validate_generation(s,g,root)?;
+    let (c,_)=s.commits.get(&g).ok_or(Error::Invalid)?;
+    let (a,p)=s.anchors.get(&g).ok_or(Error::Invalid)?;
+    verify(root,&a.canonical(),p)?;
+    if hash(&c.canonical())!=f.established_commit || hash(&a.canonical())!=f.established_anchor
+        || c.context!=f.context || a.context!=f.context || a.generation!=g || a.commit!=f.established_commit
+        || a.session!=c.session || a.predecessor_generation!=c.prior || a.predecessor_commit!=c.predecessor {
+        return Err(Error::Invalid);
+    }
+    let credential=&s.credentials[&g];
+    if g<=f.revoke_through||f.revoked_fingerprints.contains(&credential.fingerprint){return Err(Error::Revoked);}
+    Ok(Authorized{generation:g,old:c.prior})
 }
 fn validate_generation(s:&Snapshot,g:u64,root:&VerifyingKey)->Result<()> {
     let (c,p)=s.commits.get(&g).ok_or(Error::Invalid)?;
@@ -265,9 +284,27 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
     // currently fenced, exact persisted committed outcome. It still bars mutation.
     pub fn selected_generation(&mut self,s:&Snapshot)->Result<u64> {
         let f=self.source.current()?;
-        let a=authorize(s,&f,&self.source.root(),self.source.minimum_epoch())?;
-        self.persisted(s,a.generation)?;
-        Ok(a.generation)
+        let root=self.source.root();
+        // Fence authentication/rollback/conflicts are not candidate failures and
+        // may NEVER trigger fallback to an older credential.
+        if f.epoch<self.source.minimum_epoch(){return Err(Error::Rollback);}
+        verify(&root,&f.canonical()?,&f.signed)?;
+        if s.commits.keys().chain(s.anchors.keys()).any(|g|*g>f.generation){return Err(Error::Conflict);}
+        match authorize(s,&f,&root,self.source.minimum_epoch()) {
+            Ok(a)=>match self.persisted(s,a.generation) {
+                Ok(())=>return Ok(a.generation),
+                Err(Error::Invalid)=>{},
+                Err(e)=>return Err(e),
+            },
+            Err(Error::Invalid|Error::Untrusted|Error::Revoked)=>{},
+            Err(e)=>return Err(e),
+        }
+        let old=established_old(s,&f,&root)?;
+        self.persisted(s,old.generation)?;
+        let (anchor,proof)=s.anchors.get(&old.generation).ok_or(Error::Invalid)?;
+        if self.storage.read(&RecordKey::new(Kind::Anchor,old.generation).name())?.as_deref()
+            !=Some(stored_signed(&anchor.canonical(),proof).as_slice()){return Err(Error::Invalid);}
+        Ok(old.generation)
     }
     // Actual signing/use is deliberately unavailable until an owner-confined
     // concrete synchronous signing operation exists. No arbitrary callback can

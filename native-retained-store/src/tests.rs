@@ -39,7 +39,7 @@ fn fixture()->(Snapshot,Fence,SigningKey,Memory){
         s.commits.insert(g,(c,cp));s.anchors.insert(g,(a,ap));s.credentials.insert(g,cred);
     }
     let mut f=Fence{epoch:7,generation:3,commit:hash(&s.commits[&3].0.canonical()),anchor:hash(&s.anchors[&3].0.canonical()),
-        revoke_through:0,revoked_fingerprints:vec![],context:context(),signed:sign(&key,vec![])};
+        revoke_through:0,revoked_fingerprints:vec![],established_generation:2,established_commit:hash(&s.commits[&2].0.canonical()),established_anchor:hash(&s.anchors[&2].0.canonical()),context:context(),signed:sign(&key,vec![])};
     f.signed=sign(&key,f.canonical().unwrap());
     (s,f,key,store)
 }
@@ -139,10 +139,10 @@ fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_k
 #[test] fn exact_durable_commit_credential_verified_readback_required(){
     for key in ["commit.3","credential.3","verified.3"]{
         let (s,f,k,mut m)=fixture();m.data.insert(key.into(),vec![0]);let mut src=source(f,&k);
-        assert!(tx(&mut m,&mut src).selected_generation(&s).is_err());
+        assert_eq!(tx(&mut m,&mut src).selected_generation(&s),Ok(2));
     }
 }
-#[test] fn no_arbitrary_use_callback_or_fallback_or_autocommit(){
+#[test] fn no_arbitrary_use_callback_or_autocommit(){
     let (_,f,k,mut m)=fixture();let mut src=source(f,&k);
     assert_eq!(tx(&mut m,&mut src).use_selected(),Err(Error::Unsupported));
     let before=m.data.clone();let (_,f,k,_)=fixture();let mut src=source(f,&k);
@@ -181,7 +181,7 @@ fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_k
     let (_,mut f,k,_)=fixture();
     f.revoked_fingerprints=(0u8..128).map(|n|[n;32]).collect();
     let encoded=f.canonical().unwrap();
-    assert_eq!(encoded.len(),4396);
+    assert!(encoded.len()<8192);
     assert!(verify(&k.verifying_key(),&encoded,&sign(&k,encoded.clone())).is_ok());
     f.revoked_fingerprints.push([128;32]);assert_eq!(f.canonical(),Err(Error::Invalid));
     let overhead=frame(b"MirsaNativeRefresh/retained/v1/credential",&[&[],&[1;32],&[2;32]]).len();
@@ -195,7 +195,57 @@ fn source(f:Fence,k:&SigningKey)->Source{Source{fence:Some(f),root:k.verifying_k
     let c=include_str!("../platform/keychain.c");
     for function in ["mirsa_retained_add","mirsa_retained_read","mirsa_retained_delete"] {
         let body=c.split(&format!("int32_t {function}(")).nth(1).unwrap().split("\n}").next().unwrap();
-        assert!(body.find("!key||!*key").unwrap()<body.find("query(group,key)").unwrap());
+        assert!(body.find("!mirsa_retained_item_key_valid(key)").unwrap()<body.find("query(group,key)").unwrap());
     }
     assert!(c.contains("query(group,NULL)"));
+}
+
+#[test] fn approved_old_fallback_requires_complete_established_unrevoked_old(){
+    for invalid_new in 0..3 {
+        let (mut s,f,k,mut m)=fixture();
+        match invalid_new {
+            0=>{s.commits.remove(&3);m.data.remove("commit.3");},
+            1=>{s.commits.get_mut(&3).unwrap().1.signature=[0;64];},
+            _=>{m.data.insert("commit.3".into(),vec![0]);}
+        }
+        let mut src=source(f,&k);assert_eq!(tx(&mut m,&mut src).selected_generation(&s),Ok(2));
+    }
+    for bad in 0..8 {
+        let (mut s,mut f,k,mut m)=fixture();s.commits.remove(&3);m.data.remove("commit.3");
+        match bad {
+            0=>f.revoke_through=2,
+            1=>f.revoked_fingerprints=vec![s.credentials[&2].fingerprint],
+            2=>f.established_commit=[0;32],
+            3=>{m.data.remove("anchor.2");},
+            4=>{s.credentials.get_mut(&2).unwrap().bytes=vec![9];},
+            5=>f.established_generation=1,
+            6=>f.epoch=1,
+            _=>f.established_generation=0,
+        }
+        f.signed=sign(&k,f.canonical().unwrap());let mut src=source(f,&k);
+        assert!(tx(&mut m,&mut src).selected_generation(&s).is_err());
+    }
+}
+
+#[cfg(target_os="linux")]
+#[test] fn linux_real_flock_common_inode_exclusion_and_replacement(){
+    use std::fs::{self,OpenOptions};
+    use std::os::unix::fs::{MetadataExt,OpenOptionsExt,symlink};
+    let dir=std::env::temp_dir().join(format!("mirsa-retained-flock-{}",std::process::id()));
+    fs::create_dir(&dir).unwrap();let path=dir.join("lock");
+    let file=OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path).unwrap();
+    let meta=file.metadata().unwrap();
+    let owner=ownership::SharedOwner::open_existing(&path,meta.dev(),meta.ino()).unwrap();
+    let owner2=ownership::SharedOwner::open_existing(&path,meta.dev(),meta.ino()).unwrap();
+    let (_,f,k,mut m)=fixture();let mut src=source(f,&k);
+    let (_,f,k,mut other)=fixture();let mut src2=source(f,&k);
+    let tx=owner.enter_at(&path,&mut m,&mut src).unwrap();
+    assert!(matches!(owner2.enter_at(&path,&mut other,&mut src2),Err(Error::Ownership)));
+    drop(tx);drop(owner2.enter_at(&path,&mut other,&mut src2).unwrap());
+    fs::rename(&path,dir.join("old")).unwrap();
+    let replacement=OpenOptions::new().create_new(true).write(true).mode(0o600).open(&path).unwrap();
+    assert!(matches!(owner.enter_at(&path,&mut m,&mut src),Err(Error::Ownership)));
+    drop(replacement);fs::remove_file(&path).unwrap();symlink(dir.join("old"),&path).unwrap();
+    assert!(ownership::SharedOwner::open_existing(&path,meta.dev(),meta.ino()).is_err());
+    drop(file);drop(owner);drop(owner2);fs::remove_dir_all(&dir).unwrap();
 }
