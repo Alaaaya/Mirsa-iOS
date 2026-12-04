@@ -36,6 +36,23 @@ jobs:
           if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1); fi
           if [ -z "$XC" ]; then XC=$(xcode-select -p | sed 's#/Contents/Developer##'); fi
           sudo xcode-select -s "$XC"
+      - name: Offline independent Swift v3 synthetic crypto fixture
+        if: ${{ inputs.compile_only == true }}
+        run: |
+          set -euo pipefail
+          swift --version
+          # Import fails honestly if system CryptoKit is unavailable. No fetch/install.
+          swift scripts/tests/native-handoff-v3/verify.swift > "$RUNNER_TEMP/mirsa-v3-swift-output.json"
+          chmod 400 "$RUNNER_TEMP/mirsa-v3-swift-output.json"
+          shasum -a 256 "$RUNNER_TEMP/mirsa-v3-swift-output.json"
+          python3 scripts/tests/native-handoff-v3/compare.py "$RUNNER_TEMP/mirsa-v3-swift-output.json"
+      - name: Preserve independent synthetic fixture output
+        if: ${{ always() && inputs.compile_only == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-v3-synthetic-offline-vector
+          path: ${{ runner.temp }}/mirsa-v3-swift-output.json
+          if-no-files-found: warn
       - name: Synthetic purchase history parser and account-switch regression tests
         if: ${{ inputs.compile_only != true }}
         run: |
