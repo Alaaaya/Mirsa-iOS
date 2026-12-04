@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "source_commit": "d6aa8871ad8b712a645ed326f4bca31eba67ff5e",
-  "package_url": "https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/55048a0e71944333dc0c279a4bd3b8fe8910c1ae/ashell-port-installer/payload/Mirsa-aShell-port.zip",
-  "package_sha256": "17b1f871771afaa421e7f751d9924bf6fedcc94be41bb9651b39f0088118d3dc",
+  "source_commit": "0f1e65774e9a457fe5f97ca3316654705c0fd6b9",
+  "package_url": "https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/aa0421a856da38d348fbf14e939822371a5f8eff/ashell-port-installer/payload/Mirsa-aShell-port.zip",
+  "package_sha256": "394f4820be58fec6734c8dd3f77ce144d6ac3a7cfe8048437e0524f83ddede50",
   "ipa_url": "https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/80abb292bce562e5c01d659c8d6a791538a7ae32/ish-installer/signcheck/live/mirsa-update-unsigned.ipa",
   "ipa_sha256": "2231f9bcfc6d2d2e7c34629dc51137071fce2cc7cc9582f0dff25d2f5c0ccf1b"
 }
