@@ -64,6 +64,10 @@ def preserve_key(private, key):
     else:
         write_private(path, encoded)
 
+def emit(text):
+    p.emit(text)
+
+
 def profile_for(private, session, team, app_id, cert, udid, bundle):
     # Full context binds selection; validation is still mandatory on every use.
     context = "\0".join((team.team_id, app_id.app_id_id, udid, bundle,
@@ -78,7 +82,11 @@ def profile_for(private, session, team, app_id, cert, udid, bundle):
             # exists. Never use an invalid profile and never revoke anything.
             pass
         else:
+            emit("Profile: reusing validated cached profile.")
             return old
+        emit("Profile: cached profile no longer valid. Downloading a fresh one.")
+    else:
+        emit("Profile: no cached profile. Downloading.")
     encoded = p.download_team_provisioning_profile(session, team, app_id).encoded_profile
     if not isinstance(encoded, bytes) or len(encoded) > MAX_PROFILE:
         raise BoundaryError("Invalid downloaded signing profile")

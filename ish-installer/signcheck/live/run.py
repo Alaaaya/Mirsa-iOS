@@ -31,6 +31,15 @@ class NoResyncProvider(RemoteV3AnisetteProvider):
 from mirsa_tui import Prompt, secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
 from mirsa_progress import progress
 
+# Certificate revocation screens cancel without revoking when unanswered.
+CERT_PROMPT_TIMEOUT = 180
+
+def timed_choice_prompt(prompt):
+    from mirsa_tui import text_prompt as tui_prompt
+    if choice_prompt is tui_prompt:
+        return choice_prompt(prompt, timeout=CERT_PROMPT_TIMEOUT)
+    return choice_prompt(prompt)  # offline test adapters
+
 def password_prompt(label):
     if not sys.stdin.isatty():
         raise BoundaryError("A local interactive iSH terminal is required")
@@ -403,13 +412,21 @@ def main():
                             raise BoundaryError("Unsafe signing key storage")
                         key = p.load_private_key(key_file.read_bytes())
                     else:
+                        # OpenSSL RSA-2048 via py3-cryptography (already the fast
+                        # native path). Emulated i386 iSH can still take a while.
+                        progress("Creating a new local signing key. This can take a few minutes in iSH.")
+                        started = time.monotonic()
                         key = p.generate_private_key()
                         private_write(key_file, p.private_key_to_der(key))
+                        progress("Local signing key created in %ds." % int(time.monotonic() - started))
                 progress('Preparing exact Mirsa app and extension signing profiles. Revocation requires separate confirmation.' if UPDATE_MODE else 'Preparing the test app signing profile. Revocation requires your separate confirmation.')
+                # Sub-step progress from the provisioning modules (fixed labels).
+                p.progress_sink = progress
+                p.role_label = lambda b: 'main app' if b == bundle else 'extension'
                 progress("Checking reusable signing certificate.")
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
-                    cert, key = retrieve(session, team, key, Path.home(), choice_prompt)
+                    cert, key = retrieve(session, team, key, Path.home(), timed_choice_prompt)
                     # Recovery may select another existing local key. Preserve it
                     # under its public-key fingerprint before any profile request.
                     from mirsa_ashell.provision_resume import preserve_key
@@ -426,17 +443,29 @@ def main():
                     if UPDATE_MODE:
                         if UPDATE_MODE:
                             group='group.'+bundle
+                            progress('App group: checking existing group.')
                             group_obj=p.ensure_app_group(session,team,'Mirsa',group)
                             update.require(type(group_obj) is dict and group_obj.get('identifier')==group,'invalid-app-groups')
                             group_id=group_obj.get('applicationGroup')
                             update.require(type(group_id) is str and re.fullmatch(r'[A-Za-z0-9]{1,128}',group_id) is not None,'invalid-app-groups')
-                            for app_id in app_ids.values():
-                                p.enable_app_group_feature(session,team,app_id)
+                            for b,app_id in app_ids.items():
+                                role='main app' if b==bundle else 'extension'
+                                if p.app_group_feature_enabled(app_id):
+                                    progress('App group capability already enabled ('+role+').')
+                                else:
+                                    progress('App group capability: enabling ('+role+').')
+                                    p.enable_app_group_feature(session,team,app_id)
+                                progress('App group: assigning to App ID ('+role+').')
                                 p.assign_app_group(session,team,app_id,group_id)
                         # Provision each distinct validated profile identity once. Setup
                         # ReuseMain shares the exact encoded main profile with its extension.
                         from mirsa_ashell.provision_resume import profile_for
-                        selected_profiles={b:profile_for(private,session,team,app_ids[b],cert,udid,b) for b in identifiers}
+                        selected_profiles={}
+                        for b in identifiers:
+                            role='main app' if b==bundle else 'extension'
+                            progress('Profile ('+role+'): checking cached profile, else downloading.')
+                            selected_profiles[b]=profile_for(private,session,team,app_ids[b],cert,udid,b)
+                            progress('Profile ('+role+'): ready.')
                         profiles={b:selected_profiles[update.profile_bundle(update_plan,b)] for b in update_plan['components']}
                     else:
                         from mirsa_ashell.provision_resume import profile_for

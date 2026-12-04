@@ -122,7 +122,7 @@
     {
       "path": "vendor/mirsa_ashell/certificate_choice.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "4a11c457563873800e3c806e6f4ba2e3975807394d1d45e7aaa5bc842829694e"
+      "sha256": "1effcae6076e7fa3e22984540ad1c7f8f37c13b51724c5776ca67d9caf59e314"
     },
     {
       "path": "vendor/mirsa_ashell/cms.py",
@@ -147,7 +147,7 @@
     {
       "path": "vendor/mirsa_ashell/devsession.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "35da87d5bc40aee20397d581a7b1796fa943a41642c72288da2804b9de65dc17"
+      "sha256": "1cc14b61c65fc8457398ebb199532b0bdffa9465aabef039bcde4630b2624ca7"
     },
     {
       "path": "vendor/mirsa_ashell/errors.py",
@@ -189,19 +189,19 @@
       "path": "vendor/mirsa_ashell/net.py",
       "upstream": "ashell-installer/mirsa_ashell/net.py",
       "commit": "8ff8ee7d5157544e5a1677e47a43739ea243d0ba",
-      "sha256": "cffcdecbb3927e00b1975fd8775f90bbd73245db62e54bfe9cb86d23a95279da",
+      "sha256": "ec2c9630133fcb334f0974005b25986c8714933788fb2135275cf0ab9f093bd3",
       "same_snapshot": false,
       "local_patch": "existing safe diagnostics plus Python 3.9 closed HTTPError metadata access without tempfile delegation"
     },
     {
       "path": "vendor/mirsa_ashell/provision_resume.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "4e3299904834421af6e39b997a2500877c48b857e4d36067073abc0f8d244468"
+      "sha256": "f269923f3470816735f29180b71443dc6a8527405ad35039a8c2f5e84e6474c1"
     },
     {
       "path": "vendor/mirsa_ashell/provisioning.py",
       "upstream": "bundled offline terminal dependency",
-      "sha256": "e1b47ec2768ba25e59d2bfd8744a1dabf7e6b3f1aae194f9def459e091934a85"
+      "sha256": "238f80c523608bada964e19842c86a5fb03f5474d91e2014d93653cdfb22bc8d"
     },
     {
       "path": "vendor/mirsa_ashell/security.py",
@@ -1116,7 +1116,7 @@
     {
       "path": "mirsa_tui.py",
       "upstream": "mirsa/ish-installer Wi-Fi schema2 build",
-      "sha256": "4b220e875e2eebed6b6c5989836fb52ce6a0ee493ae1972dcb4cb8ca3ba43db8"
+      "sha256": "e2dc70924c17f4f4ee9d81e4983e184de48acca53ba486fc6446def9541aff43"
     },
     {
       "path": "mirsa_progress.py",

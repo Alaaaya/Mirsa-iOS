@@ -295,18 +295,56 @@ def add_app_id(session, team, identifier, name):
                  name=a.get("name", ""), features=a.get("features") or {})
 
 
+def _quiet(_text):
+    pass
+
+
+# run.py installs its plain-terminal progress printer here. Fixed English
+# labels only; never identifiers, serials, paths or response values.
+progress_sink = _quiet
+# Optional: identifier -> "main app"/"extension" label (set by run.py).
+role_label = None
+
+
+def emit(text):
+    try:
+        progress_sink(text)
+    except Exception:
+        pass
+
+
+TRANSPORT_ERRORS = (TimeoutError, ConnectionError, OSError)
+
+
 def register_app_ids(session, team, identifiers):
     """Register the missing App IDs. `identifiers` maps registered
     (team-suffixed) identifier -> display name. Returns {identifier: AppId}.
-    Checks availableQuantity first (App IDs stay burnt even if deleted)."""
+    Checks availableQuantity first (App IDs stay burnt even if deleted).
+    Existing App IDs are reused as-is (name/capabilities are not rewritten).
+    An add whose response was lost is never blindly resubmitted: the list
+    is re-read and an App ID that now exists is reused."""
+    label = role_label or (lambda _identifier: "app")
+    emit("App IDs: listing existing App IDs.")
     existing, _max_q, available = list_app_ids(session, team)
     by_identifier = {a.identifier: a for a in existing}
+    for identifier in identifiers:
+        if identifier in by_identifier:
+            emit("App ID (" + label(identifier) + "): reusing existing App ID.")
     missing = [i for i in identifiers if i not in by_identifier]
     if missing:
         if available is not None and len(missing) > available:
             raise BoundaryError("Not enough App IDs left this week")
         for identifier in missing:
-            add_app_id(session, team, identifier, identifiers[identifier])
+            emit("App ID (" + label(identifier) + "): registering new App ID.")
+            try:
+                add_app_id(session, team, identifier, identifiers[identifier])
+            except DeveloperError:
+                raise
+            except TRANSPORT_ERRORS:
+                emit("App ID (" + label(identifier) + "): response lost. Re-reading the list once, no resubmit.")
+                again, _, _ = list_app_ids(session, team)
+                if not any(a.identifier == identifier for a in again):
+                    raise
         existing, _, _ = list_app_ids(session, team)
         by_identifier = {a.identifier: a for a in existing}
     out = {}
@@ -332,8 +370,28 @@ def add_application_group(session, team, name, identifier):
 def ensure_app_group(session, team, name, identifier):
     for group in list_application_groups(session, team):
         if group.get("identifier") == identifier:
+            emit("App group: reusing existing group.")
             return group
-    return add_application_group(session, team, name, identifier)
+    emit("App group: registering new group.")
+    try:
+        return add_application_group(session, team, name, identifier)
+    except DeveloperError:
+        raise
+    except TRANSPORT_ERRORS:
+        # Never blindly re-add; reuse it if the lost add did create it.
+        emit("App group: response lost. Re-reading the list once, no resubmit.")
+        for group in list_application_groups(session, team):
+            if group.get("identifier") == identifier:
+                return group
+        raise
+
+
+APP_GROUP_FEATURE = "APG3427HIY"
+
+
+def app_group_feature_enabled(app_id):
+    features = getattr(app_id, "features", None)
+    return type(features) is dict and features.get(APP_GROUP_FEATURE) is True
 
 
 def enable_app_group_feature(session, team, app_id):

@@ -41,4 +41,16 @@ curl -fsSL --connect-timeout 15 --max-time 120 -o "$work/payload.tgz" 'https://r
 printf '%s  %s\n' '1002e003d513cc9689b7870d03c186b781e9e736091230184638ec55532576d2' "$work/payload.tgz" | sha256sum -c -
 tar -xzf "$work/payload.tgz" -C "$work"
 chmod 700 "$work/mirsa-test-install-i386"
-MIRSA_INSTALLER_COMMIT=b54bbf7ee63b4bb39a1003505ab93b904cfe7ceb python3 "$work/run.py" --mirsa-update </dev/tty
+# BEGIN CHILD STATUS
+child_status=0
+MIRSA_INSTALLER_COMMIT=b54bbf7ee63b4bb39a1003505ab93b904cfe7ceb python3 "$work/run.py" --mirsa-update </dev/tty || child_status=$?
+if [ "$child_status" -eq 159 ]; then
+  # Fixed vocabulary only. Never capture child output or exception details.
+  diagnostic='{ "installer_commit":"b54bbf7ee63b4bb39a1003505ab93b904cfe7ceb","stage":"launcher","substage":"dependency-preflight","local_class":"OSError" }'
+  curl -fsS --connect-timeout 5 --max-time 8 --max-redirs 0 --noproxy '*' \
+    -H 'Content-Type: application/json' -H 'User-Agent: Mirsa-Installer-Diagnostic/1' \
+    --data-binary "$diagnostic" -o /dev/null \
+    'https://stupendously-permissively-tender-binturong.kitten.space/public/installer-diagnostic' >/dev/null 2>&1 || :
+fi
+exit "$child_status"
+# END CHILD STATUS

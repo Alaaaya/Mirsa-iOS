@@ -9,6 +9,7 @@ The `ios/` path segment is present for every endpoint EXCEPT listTeams.
 import json
 import plistlib
 import re
+import time
 import uuid
 import zlib
 
@@ -18,6 +19,31 @@ from .net import DEV_HOSTS, require_https, diagnostic_substage, annotate_http_er
 CLIENT_ID = "XABBG36SBA"
 PROTOCOL_VERSION = "QH65B2"
 BASE = "https://developerservices2.apple.com/services/QH65B2/"
+
+
+READ_ONLY_ENDPOINTS = frozenset({"listAllDevelopmentCerts", "listDevices", "listAppIds",
+                                 "listApplicationGroups", "downloadTeamProvisioningProfile"})
+MAX_ATTEMPTS = 2
+RETRY_BACKOFF = 2.0
+RETRY_BACKOFF_CAP = 5.0
+
+
+def retryable_transport_error(exc):
+    """Timeouts, resets and gateway errors only. Never TLS verification,
+    Apple result codes, auth (401/403) or rate limits (429)."""
+    from urllib.error import HTTPError, URLError
+    import ssl
+    if isinstance(exc, BoundaryError):
+        return False
+    if isinstance(exc, HTTPError):
+        return exc.code in (502, 503, 504)
+    if isinstance(exc, URLError):
+        exc = exc.reason
+    if isinstance(exc, ssl.SSLError):
+        return False
+    import socket
+    # Python 3.9 (iSH Alpine): socket.timeout is not yet TimeoutError.
+    return isinstance(exc, (TimeoutError, socket.timeout, ConnectionError))
 
 
 class DeveloperError(BoundaryError):
@@ -177,12 +203,23 @@ class DeveloperSession:
             "downloadTeamProvisioningProfile": "developer-download-profile",
         }
         operation = substages.get(endpoint, "developer-request")
-        with diagnostic_substage(operation):
-            try:
-                return self._request(endpoint, body, ios)
-            except Exception as exc:
-                exc._mirsa_developer_operation = operation
-                raise
+        attempt = 1
+        while True:
+            with diagnostic_substage(operation):
+                try:
+                    return self._request(endpoint, body, ios)
+                except Exception as exc:
+                    exc._mirsa_developer_operation = operation
+                    if not (endpoint in READ_ONLY_ENDPOINTS and attempt < MAX_ATTEMPTS
+                            and retryable_transport_error(exc)):
+                        raise
+            # Bounded: read-only lookups only, one extra attempt, capped
+            # backoff. Account-changing requests (CSR, add/revoke, update,
+            # assign) are never resent.
+            delay = min(RETRY_BACKOFF * attempt, RETRY_BACKOFF_CAP)
+            print("Network problem during " + operation + ". Retrying this read-only request once in %ds." % delay, flush=True)
+            time.sleep(delay)
+            attempt += 1
 
     def _request(self, endpoint, body, ios):
         from .net import request as net_request

@@ -117,9 +117,20 @@ class Form:
                                mouse_support=False, clipboard=DummyClipboard(), style=STYLE,
                                input=input, output=output, erase_when_done=True)
         self.app.ttimeoutlen = 0.05
-    def run(self):
+    def run(self, timeout=None, default=None):
+        def pre_run():
+            # Event-loop timer only (no signals/itimers, iSH-safe). An unanswered
+            # screen returns the safe default, which is always cancel/no.
+            if timeout:
+                import asyncio
+                def expire():
+                    try:
+                        self.app.exit(result=default)
+                    except Exception:
+                        pass
+                asyncio.get_event_loop().call_later(timeout, expire)
         try:
-            return self.app.run()
+            return self.app.run(pre_run=pre_run)
         finally:
             # Drop edit/undo histories on success, cancellation and terminal failure.
             for b in self.buffers:
@@ -155,7 +166,12 @@ def secret_prompt(prompt):
     return result[0] if isinstance(result, tuple) else result
 
 
-def text_prompt(prompt):
+def text_prompt(prompt, timeout=None):
     if not isinstance(prompt, Prompt) or prompt.kind != "choice":
         raise ValueError("An explicit button selection is required")
+    if timeout:
+        # The first option of every timed screen must be the safe "" choice.
+        if not prompt.options or prompt.options[0][1] != "":
+            raise ValueError("Timed screens need a safe default first option")
+        return choice_form(prompt).run(timeout=timeout, default="")
     return choice_form(prompt).run()

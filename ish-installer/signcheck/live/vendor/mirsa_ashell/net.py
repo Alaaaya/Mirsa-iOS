@@ -4,8 +4,7 @@ import io
 import re
 import ssl
 import socket
-import signal
-import threading
+import http.client
 import time
 from pathlib import Path
 from contextlib import contextmanager
@@ -282,31 +281,108 @@ class ResponseBytes(bytes):
 
 REQUEST_BUDGET = 60.0
 
+_DEADLINE = ContextVar("request_deadline", default=None)
+
+def remaining():
+    end = _DEADLINE.get()
+    budget = REQUEST_BUDGET if end is None else end - time.monotonic()
+    if budget <= 0:
+        raise TimeoutError("Request total budget exceeded")
+    return budget
+
 @contextmanager
 def request_deadline(seconds):
-    """Main-thread POSIX deadline spans connect, TLS, headers and full read.
-    No worker threads survive a timeout and no request is retried.
+    """Synchronous socket budget. No signal timers, workers or retries.
+    Native DNS is not interruptible here; check immediately after it returns,
+    before connecting/sending. TLS and each socket I/O use remaining budget.
     """
-    if threading.current_thread() is not threading.main_thread() or not hasattr(signal, "setitimer"):
-        # Do not silently provide only an idle socket timeout.
-        raise BoundaryError("Total request deadline unavailable")
-    previous_handler = signal.getsignal(signal.SIGALRM)
-    previous_timer = signal.getitimer(signal.ITIMER_REAL)
-    started = time.monotonic()
-    def expired(signum, frame):
-        raise TimeoutError("Request total budget exceeded")
-    signal.signal(signal.SIGALRM, expired)
-    budget = min(seconds, previous_timer[0]) if previous_timer[0] > 0 else seconds
-    signal.setitimer(signal.ITIMER_REAL, budget)
+    outer = _DEADLINE.get()
+    end = time.monotonic() + seconds
+    token = _DEADLINE.set(min(outer, end) if outer is not None else end)
     try:
         yield
+        remaining()
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_handler)
-        if previous_timer[0] > 0:
-            signal.setitimer(signal.ITIMER_REAL,
-                            max(0.000001, previous_timer[0] - (time.monotonic() - started)),
-                            previous_timer[1])
+        _DEADLINE.reset(token)
+
+class _DeadlineReader(io.RawIOBase):
+    def __init__(self, sock):
+        self.sock = sock
+        self.stream = sock.makefile("rb", buffering=0)
+    def close(self):
+        try:
+            self.stream.close()
+        finally:
+            super().close()
+    def readable(self):
+        return True
+    def readinto(self, buffer):
+        self.sock.settimeout(remaining())
+        count = self.stream.readinto(buffer)
+        remaining()
+        return count
+
+class _DeadlineSocket:
+    def __init__(self, sock):
+        self.sock = sock
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+    def sendall(self, data, *args):
+        self.sock.settimeout(remaining())
+        self.sock.sendall(data, *args)
+        remaining()
+    def makefile(self, mode, buffering=None):
+        if mode != "rb":
+            raise BoundaryError("Unexpected HTTP socket stream")
+        return io.BufferedReader(_DeadlineReader(self.sock))
+
+class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        # Do not retry another address after any failure. Native DNS may exceed
+        # the budget but cannot leave a live mutation worker behind.
+        def connect_once(address, timeout=None, source_address=None):
+            host, port = address
+            addresses = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+            remaining()
+            if not addresses:
+                raise OSError("No address")
+            # Nothing is sent before a connection exists, so trying the next
+            # resolved address (e.g. IPv4 after an unroutable IPv6 address on
+            # iSH Wi-Fi) is not a request retry. Each try uses the remaining
+            # budget; the shared deadline still bounds the whole sequence.
+            last = None
+            for af, kind, proto, _, target in addresses[:8]:
+                remaining()
+                sock = socket.socket(af, kind, proto)
+                try:
+                    sock.settimeout(remaining())
+                    if source_address:
+                        sock.bind(source_address)
+                    sock.connect(target)
+                    sock.settimeout(remaining())
+                    return sock
+                except (TimeoutError, socket.timeout):
+                    sock.close()
+                    raise
+                except OSError as exc:
+                    sock.close()
+                    last = exc
+                except BaseException:
+                    sock.close()
+                    raise
+            raise last
+        self._create_connection = connect_once
+        try:
+            super().connect()
+            remaining()
+            self.sock = _DeadlineSocket(self.sock)
+        except BaseException:
+            self.close()
+            raise
+
+class _DeadlineHTTPSHandler(HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_DeadlineHTTPSConnection, req, context=self._context)
 
 
 def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, method=None):
@@ -319,9 +395,9 @@ def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, met
     if _STAGE.get() == "developer-provisioning":
         operation = _SUBSTAGE.get()
         if operation in SUBSTAGES:
-            print("Signing request " + operation + " (total limit 60s).", flush=True)
+            print("Signing request " + operation + " (socket budget 60s; native DNS may take longer).", flush=True)
     try:
-        op = build_opener(HTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
+        op = build_opener(_DeadlineHTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
         with request_deadline(REQUEST_BUDGET):
             try:
                 response = op.open(req, timeout=30)

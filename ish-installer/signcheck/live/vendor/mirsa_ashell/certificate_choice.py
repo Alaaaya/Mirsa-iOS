@@ -153,8 +153,15 @@ def matching_key(certs, key, home):
     return None
 
 
+def emit(text):
+    p.emit(text)
+
+
 def choose_one(certs, choose):
     from mirsa_tui import Prompt
+    # Plain scrollback line first, so the reason stays visible even if the
+    # full-screen choice is not drawn. Unanswered screens cancel, never revoke.
+    emit("Certificate limit reached. A choice screen opens now. Default and timeout: cancel, nothing revoked.")
     counts = Counter(serial_identity(c) for c in certs)
     options = [("Cancel without revoking", "")]
     available = {}
@@ -184,10 +191,19 @@ def choose_one(certs, choose):
 
 
 def retrieve(session, team, key, home, choose):
+    emit("Certificate: listing existing development certificates.")
     certs = certificates(session, team)
     found = matching_key(certs, key, home)
     if found is not None:
+        emit("Certificate: reusing a valid existing certificate with a local key.")
         return found
+    if certs:
+        # A certificate whose private key is not on this device cannot sign.
+        # Never revoke it implicitly; request an additional one instead.
+        emit("Certificate: %d existing certificate(s), none matches a private key on this device. "
+             "Requesting a new certificate; nothing is revoked." % min(len(certs), MAX_CERTS))
+    else:
+        emit("Certificate: none found. Requesting a new certificate.")
     csr = p.build_csr(key)
     try:
         request_id = p.submit_development_csr(session, team, csr)
@@ -203,7 +219,9 @@ def retrieve(session, team, key, home, choose):
         # Exactly one destructive request. Errors stop immediately, no fallback.
         p.revoke_development_cert(session, team, selected.serial_number)
         request_id = p.submit_development_csr(session, team, csr)
+    emit("Certificate: requested. Reading it back.")
     for cert in certificates(session, team):
         if cert.certificate_id == request_id and valid_match(cert, key):
+            emit("Certificate: new certificate ready.")
             return cert, key
     raise BoundaryError("New certificate not available; stopped without another CSR")
