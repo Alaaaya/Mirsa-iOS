@@ -390,7 +390,12 @@ class CmsTests(unittest.TestCase):
     def test_issuer_name_der_fallback(self):
         _, cert = _make_key_cert()
         der = cms.issuer_name_der(cert)
-        self.assertEqual(der, cert.issuer.public_bytes(serialization.Encoding.DER))
+        # cryptography 3.4.8 takes a backend here, newer versions accept DER.
+        try:
+            expected = cert.issuer.public_bytes(serialization.Encoding.DER)
+        except (TypeError, AttributeError):
+            expected = cert.issuer.public_bytes()
+        self.assertEqual(der, expected)
 
 
 # ---------------------------------------------------------------------------

@@ -1,17 +1,8 @@
-"""Terminal presentation only. No account, protocol or persistence code.
+"""Mirsa terminal presentation. Measured progress only, no background work.
 
-Plain mode (pipes, logs, tests): English labels and word wrapping only, exactly as
-before. Never shape or reorder text. User values remain on their own lines.
-
-Dashboard mode (an interactive terminal, after start()): a Mirsa logo, one bordered
-box of steps redrawn in place with plain ANSI cursor movement (no curses), green
-done / purple current / dim pending / yellow warning / red failed marks, a purple
-percentage bar with elapsed time and an overall bar. Redraws happen only when the
-installer calls in (no signals, timers or threads). 256-colour by default,
-truecolor when COLORTERM says so, 16 colours otherwise, no colour with NO_COLOR.
-MIRSA_ASCII=1 (or a non-UTF-8 terminal) uses ASCII marks, borders and logo.
-Machine-readable lines (error summary) stay contiguous: colour codes wrap whole
-lines only.
+Arabic stays in logical Unicode order for a-Shell to shape. Every untrusted
+value is stripped of terminal and bidi controls before styling. Prompts retain
+exclusive ownership of their alternate screen. No signing/protocol imports.
 """
 import os
 import re
@@ -20,18 +11,28 @@ import sys
 import time
 import unicodedata
 from wcwidth import wcswidth
+from terminal_locale import tr, language
 
 _ARABIC = re.compile(r'[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]')
 _LATIN_VALUE = re.compile(r'[A-Za-z0-9]')
-_ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|$))')
+_ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\](?:(?!\x07|\x1b\\)[\s\S])*(?:\x07|\x1b\\))')
 
 def _clean(text):
     # Suppress ANSI, CR, directional overrides and other terminal controls.
     text = _ANSI.sub('', str(text).replace('\t', ' '))
     return ''.join(c for c in text if c == '\n' or not unicodedata.category(c).startswith('C'))
 
+def safe_output(text, stream):
+    # ASCII-only/legacy terminal encodings must not abort an installation.
+    encoding = getattr(stream, 'encoding', None) or 'utf-8'
+    try:
+        return str(text).encode(encoding, errors='replace').decode(encoding)
+    except LookupError:
+        return str(text).encode('ascii', errors='replace').decode('ascii')
+
+
 def _visual(text):
-    # Preserve user-provided values exactly; labels are English at their source.
+    # Keep logical Unicode order; never reverse Arabic or Latin identifiers.
     return text
 
 def _fit_word(word, width):
@@ -47,7 +48,7 @@ def _fit_word(word, width):
     return prefix + '…' if prefix else '…'
 
 def lines(text, columns=None):
-    # Reserve one cell to avoid autowrap-on-last-column across iSH/PTY variants.
+    # Reserve one cell to avoid autowrap-on-last-column across a-Shell mini/PTY variants.
     columns = shutil.get_terminal_size(fallback=(80, 24)).columns if columns is None else columns
     width = max(1, columns - 1)
     result = []
@@ -106,7 +107,7 @@ def unicode_ok(stream=None, env=None):
 
 def paint(text, role, mode, bold=False):
     if not mode or mode == 'mono' or role not in PALETTE:
-        return ('\x1b[1m' + text + '\x1b[0m') if bold and mode else text
+        return text
     rgb, index, basic = PALETTE[role]
     if mode == 'true':
         code = '38;2;%d;%d;%d' % rgb
@@ -140,18 +141,22 @@ def duration(seconds):
     hours, rest = divmod(seconds, 3600)
     return '%dh%02dm' % (hours, rest // 60)
 
-LOGO_UNICODE = ('╔╦╗ ╦ ╦═╗ ╔═╗ ╔═╗', '║║║ ║ ╠╦╝ ╚═╗ ╠═╣', '╩ ╩ ╩ ╩╚═ ╚═╝ ╩ ╩')
-LOGO_ASCII = (' __  __ ___ ___  ___   _', '|  \\/  |_ _| _ \\/ __| /_\\', '| |\\/| || ||   /\\__ \\/ _ \\', '|_|  |_|___|_|_\\|___/_/ \\_\\')
-GLYPHS_UNICODE = {'done': '✓', 'current': '●', 'pending': '○', 'warn': '!', 'failed': '✗',
+# Five-cell block letters. Every row shares one origin, never centered alone.
+LOGO_ASCII = ('#   # ##### ####   ####  ### ',
+              '## ##   #   #   # #     #   #',
+              '# # #   #   ####   ###  #####',
+              '#   #   #   #  #      # #   #',
+              '#   # ##### #   # ####  #   #')
+GLYPHS_UNICODE = {'done': '✓', 'current': '●', 'pending': '·', 'warn': '!', 'failed': '✗',
                   'skipped': '–', 'fill': '█', 'empty': '░', 'h': '─', 'v': '│',
-                  'tl': '┌', 'tr': '┐', 'bl': '└', 'br': '┘', 'dot': '·', 'more': '…'}
+                  'tl': '╭', 'tr': '╮', 'bl': '╰', 'br': '╯', 'dot': '·', 'more': '…'}
 GLYPHS_ASCII = {'done': '+', 'current': '*', 'pending': 'o', 'warn': '!', 'failed': 'x',
                 'skipped': '-', 'fill': '#', 'empty': '.', 'h': '-', 'v': '|',
                 'tl': '+', 'tr': '+', 'bl': '+', 'br': '+', 'dot': '-', 'more': '...'}
 MARK_ROLE = {'done': 'green', 'current': 'purple', 'pending': 'dim', 'warn': 'yellow',
              'failed': 'red', 'skipped': 'dim'}
 
-# Update-flow steps with rough typical durations (seconds) for the overall bar.
+# Step weights retained for API compatibility, never used for invented progress.
 UPDATE_STEPS = (
     ('device', 'Device & pairing', 10), ('signin', 'Apple sign-in', 25),
     ('certificate', 'Certificate', 8), ('appid', 'App ID & group', 10),
@@ -183,14 +188,15 @@ class Dashboard:
     def __init__(self, steps=UPDATE_STEPS, out=None, commit='', clock=time.monotonic,
                  mode=None, unicode=None, size=None, arabic=None):
         self.out = sys.stdout if out is None else out
+        self.lang = language()
         self.clock = clock
         self.mode = color_mode(self.out) if mode is None else mode
         self.glyph = GLYPHS_UNICODE if (unicode_ok(self.out) if unicode is None else unicode) else GLYPHS_ASCII
         self.size = size or (lambda: shutil.get_terminal_size(fallback=(80, 24)))
         self.steps = [Step(k, label, w) for k, label, w in steps]
         self.commit = commit if re.fullmatch(r'[0-9a-f]{7,40}', commit or '') else 'local'
-        # iSH does not shape Arabic reliably and installer logs are English-only,
-        # so the Arabic wordmark is opt-in (MIRSA_ARABIC_LOGO=1).
+        # Keep logical Arabic ordering; a-Shell mini owns shaping and bidi.
+        # Wordmark remains a compatibility option.
         self.arabic = (os.environ.get('MIRSA_ARABIC_LOGO') == '1') if arabic is None else arabic
         self.started = clock()
         self.drawn = 0
@@ -268,92 +274,106 @@ class Dashboard:
     # -- rendering -----------------------------------------------------------
     def width(self):
         cols = self.size().columns
-        return max(24, min(cols - 1, 64))
+        return max(1, min(cols - 1, 64))
 
     def overall(self):
-        total = sum(s.weight for s in self.steps if s.key not in HIDDEN_UNLESS_USED)
-        done = 0.0
-        for s in self.steps:
-            if s.key in HIDDEN_UNLESS_USED:
-                continue
-            if s.state in ('done', 'warn', 'failed', 'skipped'):
-                done += s.weight
-            elif s.state == 'current':
-                done += s.weight * (s.fraction if s.fraction is not None else
-                                    min(.9, (self.clock() - s.started) / max(1, s.weight)))
-        return max(0.0, min(1.0, done / total)) if total else 0.0
+        # A count of finished stages is not a time or byte estimate.
+        visible = [s for s in self.steps if s.key not in HIDDEN_UNLESS_USED]
+        return sum(s.state == 'done' for s in visible), len(visible)
 
     def bar(self, fraction, length, estimated=False):
         g = self.glyph
         filled = int(round(length * fraction))
         pct = ('~' if estimated else '') + '%d%%' % int(fraction * 100)
-        fill = paint(g['fill'] * filled, 'purple', self.mode) if filled else ''
+        fill = self.gradient(g['fill'] * filled) if filled else ''
         empty = paint(g['empty'] * (length - filled), 'track', self.mode) if length > filled else ''
         return fill + empty, pct
 
+    def gradient(self, text, first='purple', last='purple2'):
+        text = _clean(text)
+        if self.mode != 'true':
+            middle = len(text) // 2
+            return paint(text[:middle], first, self.mode) + paint(text[middle:], last, self.mode)
+        start, end = PALETTE[first][0], PALETTE[last][0]
+        result = []
+        for i, ch in enumerate(text):
+            ratio = i / max(1, len(text) - 1)
+            rgb = tuple(round(a + (b-a)*ratio) for a,b in zip(start,end))
+            result.append('\x1b[38;2;%d;%d;%dm' % rgb + ch)
+        return ''.join(result) + '\x1b[0m'
+
     def logo(self):
-        g = self.glyph
-        art = LOGO_UNICODE if g is GLYPHS_UNICODE else LOGO_ASCII
-        rows = [paint('  ' + line, 'purple' if i < len(art) - 1 else 'purple2', self.mode, bold=True)
-                for i, line in enumerate(art)]
-        if self.arabic and g is GLYPHS_UNICODE:
-            rows[-1] += '   ' + paint('مرسى', 'text', self.mode)
-        rows.append(paint('  Mirsa installer ' + g['dot'] + ' ' + self.commit[:8], 'dim', self.mode))
-        rows.append('')
-        return rows
+        width = self.width()
+        # Always use letter-shaped ASCII art, including Unicode terminals.
+        art = LOGO_ASCII if width >= max(map(visible_width, LOGO_ASCII)) else ('MIRSA',)
+        sparkle = '✦' if self.glyph is GLYPHS_UNICODE else '*'
+        rule = self.glyph['h'] * max(0, (width - 3) // 2)
+        ornament = clip(rule + ' ' + sparkle + ' ' + rule, width)
+        rows = [self.gradient(ornament)]
+        origin = max(0, (width-max(map(visible_width, art)))//2)
+        for line in art:
+            line = clip(line, width)
+            if self.glyph is GLYPHS_UNICODE:
+                line = line.replace('#', '█')
+            rows.append(' ' * origin + self.gradient(line))
+        rows.append(self.gradient(ornament))
+        for line in lines(tr('Fast. Private. Yours.', self.lang), width+1):
+            rows.append(' ' * max(0, (width-visible_width(line))//2) + paint(line, 'cyan', self.mode))
+        rows.append(paint(clip('a-Shell mini  ·  ' + self.commit[:8], width), 'dim', self.mode))
+        return rows + ['']
 
     def _row(self, inner, body, right='', right_role='dim'):
-        v = paint(self.glyph['v'], 'dim', self.mode)
+        v = paint(self.glyph['v'], 'purple2', self.mode)
         pad = inner - visible_width(body) - visible_width(right)
-        return v + ' ' + body + ' ' * max(1, pad) + (paint(right, right_role, self.mode) if right else '') + ' ' + v
+        return v + ' ' + body + ' ' * max(0, pad) + paint(right, right_role, self.mode) + ' ' + v
 
     def box(self):
-        g, mode = self.glyph, self.mode
-        width = self.width()
-        inner = width - 4
-        now = self.clock()
-        rows = [paint(g['tl'] + g['h'] * (width - 2) + g['tr'], 'dim', mode)]
+        g, mode, width = self.glyph, self.mode, self.width()
         visible = [s for s in self.steps if not (s.key in HIDDEN_UNLESS_USED and s.state == 'pending')]
+        if width < 18:
+            # Tiny windows use wrapped plain labels, never over-wide boxes/ANSI.
+            return [line for s in visible for line in lines(tr(s.label, self.lang), width+1)]
+        inner = width - 4
+        def edge(left, right):
+            return paint(g[left] + g['h'] * (width-2) + g[right], 'purple2', mode)
+        rows = [edge('tl', 'tr')]
         for s in visible:
-            mark = paint(g[s.state], MARK_ROLE[s.state], mode, bold=s.state != 'pending')
+            role = MARK_ROLE[s.state]
+            marker = g[s.state]
+            status = '[ ' + (marker if s.state != 'pending' else '...') + ' ]'
+            # Leave one cell between label and right-aligned status.
+            available = max(0, inner - 2 - visible_width(status) - 1)
+            label = clip(tr(s.label, self.lang), available)
+            body = paint(marker, role, mode) + ' ' + paint(label, 'dim' if s.state == 'pending' else 'text', mode)
+            rows.append(self._row(inner, body, status, role))
             if s.state == 'current':
-                right, role = g['more'], 'purple'
-            elif s.state in ('warn', 'failed', 'skipped'):
-                right = s.status_text or {'warn': 'warn', 'failed': 'failed', 'skipped': 'skipped'}[s.state]
-                role = MARK_ROLE[s.state] if s.state != 'skipped' else 'dim'
-            elif s.state == 'done' and s.started is not None and s.ended is not None:
-                right, role = duration(s.ended - s.started), 'dim'
-            else:
-                right, role = '', 'dim'
-            label = s.label + ('  ' + s.suffix if s.suffix else '')
-            label = clip(label, max(4, inner - 3 - visible_width(right) - 1))
-            label_role = 'dim' if s.state == 'pending' else 'text'
-            rows.append(self._row(inner, mark + ' ' + paint(label, label_role, mode), right, role))
-            if s.state == 'current':
-                bar_len = max(6, min(24, inner - 18))
-                fraction = s.fraction
-                estimated = s.estimated
-                if fraction is None:
-                    fraction, estimated = min(.95, (now - s.started) / max(1, s.weight)), True
-                drawn, pct = self.bar(fraction, bar_len, estimated)
-                tail = paint(' ' + pct, 'purple', mode, bold=True) + paint('  ' + duration(now - s.started), 'dim', mode)
-                rows.append(self._row(inner, '  ' + drawn + tail))
-                if s.info:
-                    rows.append(self._row(inner, '  ' + paint(clip(s.info, inner - 3), 'cyan', mode)))
-                if s.note:
-                    rows.append(self._row(inner, '  ' + paint(clip(s.note, inner - 3), 'dim', mode)))
+                if s.fraction is not None and not s.estimated:
+                    length = max(1, inner - 7)
+                    drawn, pct = self.bar(s.fraction, length)
+                    rows.append(self._row(inner, drawn, pct, 'purple'))
+                else:
+                    rows.append(self._row(inner, paint(clip(tr('Working, please wait', self.lang), inner), 'purple', mode)))
+                for text, color in ((s.suffix, 'dim'), (s.info, 'cyan'), (s.note, 'dim')):
+                    if text:
+                        for line in lines(tr(_clean(text), self.lang), inner+1):
+                            rows.append(self._row(inner, paint(line, color, mode)))
             elif s.state in ('failed', 'warn'):
-                for i, detail in enumerate(s.details):
-                    role = 'red' if (s.state == 'failed' and i == 0) else ('yellow' if (s.state == 'warn' and i == 0) else 'dim')
-                    rows.append(self._row(inner, '  ' + paint(clip(detail, inner - 3), role, mode)))
-        rows.append(paint(g['bl'] + g['h'] * (width - 2) + g['br'], 'dim', mode))
+                for detail in s.details:
+                    for line in lines(tr(_clean(detail), self.lang), inner+1):
+                        rows.append(self._row(inner, paint(line, role, mode)))
+        rows.append(edge('bl', 'br'))
         rows.append('')
-        bar_len = max(6, min(24, width - 22))
-        drawn, pct = self.bar(self.overall(), bar_len)
-        rows.append(paint('Overall ', 'dim', mode) + drawn + paint(' ' + pct, 'purple', mode, bold=True)
-                    + paint('  ' + duration(now - self.started), 'dim', mode))
-        if g is GLYPHS_ASCII:
-            rows = [r.replace('…', '~') for r in rows]
+        # Bottom status frame: cyan to purple, no invented overall percentage.
+        completed, total = self.overall()
+        status = tr('Stages completed', self.lang) + '  %d/%d' % (completed, total)
+        if any(s.state == 'failed' for s in self.steps):
+            status = tr('Stopped. No automatic retry.', self.lang)
+        elif self.current is not None:
+            status = tr(self.current.label, self.lang)
+        rows.append(self.gradient(g['tl'] + g['h']*(width-2) + g['tr'], 'cyan', 'purple'))
+        for line in lines(status, inner+1):
+            rows.append(self._row(inner, paint(line, 'cyan', mode)))
+        rows.append(self.gradient(g['bl'] + g['h']*(width-2) + g['br'], 'cyan', 'purple'))
         return rows
 
     def _compact(self, rows):
@@ -374,12 +394,18 @@ class Dashboard:
             return
         self.last_draw = now
         rows = self._compact(self.box())
+        if not self.mode:
+            rows = [_ANSI.sub('', row) for row in rows]
+            self.out.write(safe_output('\n'.join(rows) + '\n', self.out))
+            self.out.flush()
+            self.drawn = 0
+            return
         text = ''
         if self.drawn:
             text += '\r\x1b[%dA\x1b[J' % self.drawn
         text += '\n'.join(rows) + '\n'
         try:
-            self.out.write(text)
+            self.out.write(safe_output(text, self.out))
             self.out.flush()
         except (OSError, ValueError):
             return
@@ -395,9 +421,9 @@ class Dashboard:
                 self.drawn = 0
             # One colour span per message (terminal width, like plain mode), so a
             # wrapped machine-readable line never has escape codes between words.
-            block = '\n'.join(lines(text))
+            block = '\n'.join(lines(tr(_clean(text))))
             if block:
-                target.write(paint(block, role, self.mode) + '\n')
+                target.write(safe_output(paint(block, role, self.mode) + '\n', target))
             target.flush()
         except (OSError, ValueError):
             pass
@@ -406,7 +432,7 @@ class Dashboard:
 
     def start(self):
         try:
-            self.out.write('\n'.join(self.logo()) + '\n')
+            self.out.write(safe_output('\n'.join(self.logo()) + '\n', self.out))
             self.out.flush()
         except (OSError, ValueError):
             pass
@@ -479,10 +505,10 @@ def styled(text, role='text', *, file=None, bold=False, mark=None):
     if active() and _DASHBOARD.drawn and file in (sys.stdout, sys.stderr):
         _DASHBOARD.close()
     prefix = (glyphs[mark] + ' ') if mode and mark in glyphs else ''
-    for i, line in enumerate(lines(text)):
+    for i, line in enumerate(lines(tr(_clean(text)))):
         if mode:
             line = paint((prefix if i == 0 else ' ' * len(prefix)) + line, role, mode, bold=bold)
-        print(line, file=file, flush=True)
+        print(safe_output(line, file), file=file, flush=True)
 
 _SIGNING_BUNDLE = re.compile(r'bundle ([0-9]{1,4})/([0-9]{1,4})')
 
@@ -503,7 +529,7 @@ def progress(text, *, file=None, keep=False):
                 # Bundles are signed innermost first (2/3, 3/3, 1/3): count distinct ones.
                 seen = vars(board).setdefault('bundles_seen', set())
                 seen.add(i)
-                board.current.suffix = '%d/%d bundles' % (min(len(seen), n), n)
+                board.current.suffix = '%d/%d' % (min(len(seen), n), n)
                 board.current.fraction = min(1.0, (len(seen) - 1) / float(n))
                 board.current.estimated = False
         board.note(text)
@@ -514,9 +540,9 @@ def progress(text, *, file=None, keep=False):
     # Query width on every message, so a resize affects the next progress line.
     mode = color_mode(file) if _STYLED else None
     if mode:
-        block = '\n'.join(lines(text))
+        block = '\n'.join(lines(tr(_clean(text))))
         if block:
-            print(paint(block, 'red' if file is sys.stderr else 'dim', mode), file=file, flush=True)
+            print(safe_output(paint(block, 'red' if file is sys.stderr else 'dim', mode), file), file=file, flush=True)
         return
-    for line in lines(text):
-        print(line, file=file, flush=True)
+    for line in lines(tr(_clean(text))):
+        print(safe_output(line, file), file=file, flush=True)

@@ -4,7 +4,11 @@ prompt_toolkit owns raw mode, alternate screen, cursor and resize cleanup.
 Mouse reporting is intentionally off because iSH taps are not verified.
 """
 from dataclasses import dataclass
+from terminal_locale import tr
+from mirsa_progress import _clean
 import re
+import os
+from prompt_toolkit.output import ColorDepth
 from prompt_toolkit import Application
 from prompt_toolkit.application import get_app
 from prompt_toolkit.buffer import Buffer
@@ -49,7 +53,7 @@ class Form:
         self.allow_empty = allow_empty
         self.validator = validator
         def line(text, style="class:dim", height=1):
-            return Window(FormattedTextControl(lambda: text() if callable(text) else text), style=style, height=height, wrap_lines=True, dont_extend_height=True)
+            return Window(FormattedTextControl(lambda: tr(_clean(text() if callable(text) else text))), style=style, height=height, wrap_lines=True, dont_extend_height=True)
         body = [line(title, "class:title"), Window(height=1, char="━", style="class:accent"),
                 Window(height=1), line(subtitle, "", height=None)]
         for (label, secret), buffer in zip(fields, self.buffers):
@@ -58,17 +62,17 @@ class Form:
             def active(c=control):
                 return get_app().layout.has_focus(c)
             # Full-width 3-row gray input block, left accent for the active field.
-            label_window = Window(FormattedTextControl(label), height=1,
+            label_window = Window(FormattedTextControl(tr(_clean(label))), height=1,
                                   style=lambda a=active: "class:active" if a() else "class:label")
             inner = HSplit([label_window, Window(control, height=1, wrap_lines=False, style="class:field"),
                             Window(height=1, style="class:field")])
             bar = Window(FormattedTextControl(lambda a=active: "▌\n▌\n▌" if a() else " \n \n "), width=1, style="class:edge")
             body.extend([VSplit([bar, Window(width=1, style="class:field"), inner]), Window(height=1)])
-        self.submit = FormattedTextControl("\n" + button + "\n", focusable=True) if button else None
+        self.submit = FormattedTextControl("\n" + tr(_clean(button)) + "\n", focusable=True) if button else None
         self.action_controls = {}
         buttons = ([(self.submit, None)] if self.submit else [])
         for label, value in actions:
-            control = FormattedTextControl("\n" + label + "\n", focusable=True)
+            control = FormattedTextControl("\n" + tr(_clean(label)) + "\n", focusable=True)
             self.action_controls[control] = value
             buttons.append((control, value))
         for control, _ in buttons:
@@ -115,7 +119,8 @@ class Form:
             event.app.exit(exception=KeyboardInterrupt())
         self.app = Application(layout=layout, key_bindings=keys, full_screen=True,
                                mouse_support=False, clipboard=DummyClipboard(), style=STYLE,
-                               input=input, output=output, erase_when_done=True)
+                               input=input, output=output, erase_when_done=True,
+                               color_depth=ColorDepth.DEPTH_1_BIT if 'NO_COLOR' in os.environ or os.environ.get('TERM') == 'dumb' else None)
         self.app.ttimeoutlen = 0.05
     def run(self, timeout=None, default=None):
         def pre_run():
@@ -138,7 +143,7 @@ class Form:
 
 
 def sign_in():
-    return Form("Mirsa | Sign in", "One approved sign-in. Standalone test app only.",
+    return Form("Mirsa | Sign in", "One approved sign-in. No automatic retry.",
                 [("Apple ID", False), ("Password", True)], "Sign in",
                 note="Password goes to Apple only. No automatic retry.").run()
 
@@ -146,7 +151,7 @@ def sign_in():
 def choice_form(prompt, **kwargs):
     return Form("Mirsa | Verification", prompt.message, [], None,
                 actions=prompt.options,
-                note="Keep iSH open and the screen awake. Background survival is not guaranteed.", **kwargs)
+                note="Keep a-Shell mini open and the screen awake. Background survival is not guaranteed.", **kwargs)
 
 
 def code_form(prompt, **kwargs):

@@ -1,0 +1,2588 @@
+{
+  "Tab/Arrows move   Enter select   Esc back   Ctrl+C cancel": {
+    "ar": "Tab/الأسهم للتنقّل   Enter للاختيار   Esc للرجوع   Ctrl+C للإلغاء",
+    "de": "Tab/Pfeile navigieren   Enter auswählen   Esc zurück   Ctrl+C abbrechen",
+    "ku": "Tab/Tîr ji bo gerê   Enter hilbijêre   Esc vegere   Ctrl+C betal bike",
+    "ckb": "Tab/تیرەکان بۆ گەڕان   Enter هەڵبژاردن   Esc گەڕانەوە   Ctrl+C هەڵوەشاندنەوە"
+  },
+  "Fill required fields first": {
+    "ar": "عبّي الحقول المطلوبة أولاً",
+    "de": "Zuerst Pflichtfelder ausfüllen",
+    "ku": "Pêşî qadên pêwîst dagire",
+    "ckb": "سەرەتا خانە پێویستەکان پڕ بکەرەوە"
+  },
+  "Enter six ASCII digits": {
+    "ar": "أدخل ستة أرقام إنكليزية من 0 إلى 9",
+    "de": "Sechs ASCII-Ziffern eingeben",
+    "ku": "Şeş reqemên ASCII ji 0 heta 9 binivîse",
+    "ckb": "شەش ژمارەی ASCII لە 0 تا 9 بنووسە"
+  },
+  "Mirsa | Sign in": {
+    "ar": "مرسى | تسجيل الدخول",
+    "de": "Mirsa | Anmelden",
+    "ku": "Mirsa | Têketin",
+    "ckb": "میرسا | چوونەژوورەوە"
+  },
+  "One approved sign-in. Standalone test app only.": {
+    "ar": "محاولة دخول واحدة مصرح بها. لتطبيق الاختبار المستقل فقط.",
+    "de": "Eine genehmigte Anmeldung. Nur für die eigenständige Test-App.",
+    "ku": "Tenê têketineke destûrdayî. Tenê ji bo sepana ceribandinê ya serbixwe.",
+    "ckb": "تەنها یەک چوونەژوورەوەی ڕێگەپێدراو. تەنها بۆ ئەپی تاقیکردنەوەی سەربەخۆ."
+  },
+  "Apple ID": {
+    "ar": "حساب Apple ID",
+    "de": "Apple ID",
+    "ku": "Apple ID",
+    "ckb": "Apple ID"
+  },
+  "Password": {
+    "ar": "كلمة السر",
+    "de": "Passwort",
+    "ku": "Şîfre",
+    "ckb": "وشەی نهێنی"
+  },
+  "Sign in": {
+    "ar": "تسجيل الدخول",
+    "de": "Anmelden",
+    "ku": "Têkeve",
+    "ckb": "بچۆ ژوورەوە"
+  },
+  "Password goes to Apple only. No automatic retry.": {
+    "ar": "كلمة السر تُرسل إلى Apple فقط. لا توجد إعادة تلقائية.",
+    "de": "Das Passwort geht nur an Apple. Kein automatischer Neuversuch.",
+    "ku": "Şîfre tenê ji Apple re tê şandin. Dubarekirina xweber tune ye.",
+    "ckb": "وشەی نهێنی تەنها بۆ Apple دەنێردرێت. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Mirsa | Verification": {
+    "ar": "مرسى | التحقّق",
+    "de": "Mirsa | Bestätigung",
+    "ku": "Mirsa | Piştrastkirin",
+    "ckb": "میرسا | پشتڕاستکردنەوە"
+  },
+  "Keep iSH open and the screen awake. Background survival is not guaranteed.": {
+    "ar": "خلّي iSH مفتوح والشاشة شغّالة. استمرار العمل بالخلفية مو مضمون.",
+    "de": "iSH offen und den Bildschirm wach halten. Der Hintergrundbetrieb ist nicht garantiert.",
+    "ku": "iSH vekirî û ekranê hişyar bihêle. Xebata li paşperdeyê ne garantî ye.",
+    "ckb": "iSH کراوە و شاشەکە چالاک بهێڵەوە. بەردەوامبوون لە پاشبنەما مسۆگەر نییە."
+  },
+  "Verification code (6 digits)": {
+    "ar": "رمز التحقّق (6 أرقام)",
+    "de": "Bestätigungscode (6 Ziffern)",
+    "ku": "Koda piştrastkirinê (6 reqem)",
+    "ckb": "کۆدی پشتڕاستکردنەوە (6 ژمارە)"
+  },
+  "Verify code": {
+    "ar": "تأكيد الرمز",
+    "de": "Code bestätigen",
+    "ku": "Kodê piştrast bike",
+    "ckb": "کۆدەکە پشتڕاست بکەرەوە"
+  },
+  "Tab to delivery actions. Resend requires confirmation. Code is not saved.": {
+    "ar": "استخدم Tab للوصول لخيارات الإرسال. إعادة الإرسال تحتاج تأكيداً. الرمز لا يُحفظ.",
+    "de": "Mit Tab zu den Sendeaktionen. Erneutes Senden erfordert Bestätigung. Der Code wird nicht gespeichert.",
+    "ku": "Bi Tab bigihîje vebijarkên şandinê. Ji nû ve şandin piştrastkirinê dixwaze. Kod nayê tomarkirin.",
+    "ckb": "بە Tab بڕۆ بۆ هەڵبژاردەکانی ناردن. ناردنەوە پشتڕاستکردنەوەی دەوێت. کۆد هەڵناگیرێت."
+  },
+  "An explicit button selection is required": {
+    "ar": "لازم تختار زر بشكل واضح",
+    "de": "Eine ausdrückliche Schaltflächenauswahl ist erforderlich",
+    "ku": "Divê bi eşkere bişkokek were hilbijartin",
+    "ckb": "پێویستە دوگمەیەک بە ڕوونی هەڵبژێردرێت"
+  },
+  "Timed screens need a safe default first option": {
+    "ar": "الشاشات المحددة بمهلة تحتاج خياراً أول آمناً وافتراضياً",
+    "de": "Zeitbegrenzte Dialoge benötigen zuerst eine sichere Standardoption",
+    "ku": "Diyalogên bi dem divê vebijarka yekem a ewle ya standard hebin",
+    "ckb": "پەنجەرە کاتدارەکان پێویستیان بە هەڵبژاردەی یەکەمی سەلامەتی بنەڕەتی هەیە"
+  },
+  "Choose a trusted Apple phone": {
+    "ar": "اختار رقم هاتف موثوق بحساب Apple",
+    "de": "Vertrauenswürdige Apple-Telefonnummer wählen",
+    "ku": "Hejmareke telefona Apple ya pêbawer hilbijêre",
+    "ckb": "ژمارەیەکی تەلەفۆنی متمانەپێکراوی Apple هەڵبژێرە"
+  },
+  "Push requested. Delivery is not confirmed.": {
+    "ar": "تم طلب إشعار. وصوله غير مؤكّد.",
+    "de": "Push-Mitteilung angefordert. Zustellung nicht bestätigt.",
+    "ku": "Daxwaza agahdariya push hat kirin. Gihîştin nehat piştrastkirin.",
+    "ckb": "داوای ئاگادارکردنەوەی push کرا. گەیشتن پشتڕاست نەکراوەتەوە."
+  },
+  "Push not confirmed. Enter a code or choose SMS.": {
+    "ar": "الإشعار غير مؤكّد. أدخل رمزاً أو اختار SMS.",
+    "de": "Push nicht bestätigt. Code eingeben oder SMS wählen.",
+    "ku": "Push nehat piştrastkirin. Kodek binivîse an SMS hilbijêre.",
+    "ckb": "push پشتڕاست نەکراوەتەوە. کۆدێک بنووسە یان SMS هەڵبژێرە."
+  },
+  "Stay in a-Shell with the screen awake. Delivery is not guaranteed.": {
+    "ar": "ابقَ داخل a-Shell وخلّي الشاشة شغّالة. وصول الرمز مو مضمون.",
+    "de": "In a-Shell bleiben und den Bildschirm wach halten. Zustellung nicht garantiert.",
+    "ku": "Di a-Shell de bimîne û ekranê hişyar bihêle. Gihîştin ne garantî ye.",
+    "ckb": "لە a-Shell بمێنەوە و شاشەکە چالاک بهێڵەوە. گەیشتن مسۆگەر نییە."
+  },
+  "Send SMS": {
+    "ar": "إرسال SMS",
+    "de": "SMS senden",
+    "ku": "SMS bişîne",
+    "ckb": "SMS بنێرە"
+  },
+  "I have a code": {
+    "ar": "عندي رمز",
+    "de": "Ich habe einen Code",
+    "ku": "Kodeke min heye",
+    "ckb": "کۆدم هەیە"
+  },
+  "Send push": {
+    "ar": "إرسال إشعار",
+    "de": "Push senden",
+    "ku": "Push bişîne",
+    "ckb": "push بنێرە"
+  },
+  "Choose verification method": {
+    "ar": "اختار طريقة التحقّق",
+    "de": "Bestätigungsmethode wählen",
+    "ku": "Rêbaza piştrastkirinê hilbijêre",
+    "ckb": "شێوازی پشتڕاستکردنەوە هەڵبژێرە"
+  },
+  "Enter a code from your trusted Apple device.": {
+    "ar": "أدخل رمزاً من جهاز Apple الموثوق عندك.",
+    "de": "Code von deinem vertrauenswürdigen Apple-Gerät eingeben.",
+    "ku": "Kodek ji amûra xwe ya Apple ya pêbawer binivîse.",
+    "ckb": "کۆدێک لە ئامێری متمانەپێکراوی Apple ـەکەت بنووسە."
+  },
+  "Delivery limit reached. Enter a code or cancel.": {
+    "ar": "وصلت لحد طلبات الإرسال. أدخل رمزاً أو ألغِ العملية.",
+    "de": "Sendelimit erreicht. Code eingeben oder abbrechen.",
+    "ku": "Sînorê şandinê hat gihîştin. Kodek binivîse an betal bike.",
+    "ckb": "گەیشتیتە سنووری ناردن. کۆدێک بنووسە یان هەڵبوەشێنەوە."
+  },
+  "Wait %ss before requesting another code.": {
+    "ar": "استنّى %s ثانية قبل طلب رمز جديد.",
+    "de": "Vor der nächsten Codeanforderung %s s warten.",
+    "ku": "Berî daxwaza kodeke din %s çirke bisekine.",
+    "ckb": "پێش داواکردنی کۆدێکی تر %s چرکە چاوەڕێ بکە."
+  },
+  "Request another code? Delivery is not guaranteed.": {
+    "ar": "بدك تطلب رمزاً جديداً؟ وصوله مو مضمون.",
+    "de": "Weiteren Code anfordern? Zustellung nicht garantiert.",
+    "ku": "Kodeke din bixwazî? Gihîştin ne garantî ye.",
+    "ckb": "داوای کۆدێکی تر دەکەیت؟ گەیشتن مسۆگەر نییە."
+  },
+  "Back to code": {
+    "ar": "الرجوع للرمز",
+    "de": "Zurück zum Code",
+    "ku": "Vegere kodê",
+    "ckb": "بگەڕێوە بۆ کۆد"
+  },
+  "Confirm %s": {
+    "ar": "تأكيد %s",
+    "de": "%s bestätigen",
+    "ku": "%s piştrast bike",
+    "ckb": "%s پشتڕاست بکەرەوە"
+  },
+  "SMS requested. Delivery is not confirmed.": {
+    "ar": "تم طلب SMS. وصولها غير مؤكّد.",
+    "de": "SMS angefordert. Zustellung nicht bestätigt.",
+    "ku": "Daxwaza SMS hat kirin. Gihîştin nehat piştrastkirin.",
+    "ckb": "داوای SMS کرا. گەیشتن پشتڕاست نەکراوەتەوە."
+  },
+  "Push again": {
+    "ar": "إرسال الإشعار مجدداً",
+    "de": "Push erneut senden",
+    "ku": "Push dîsa bişîne",
+    "ckb": "push دووبارە بنێرە"
+  },
+  "Switch to push": {
+    "ar": "التبديل للإشعار",
+    "de": "Zu Push wechseln",
+    "ku": "Derbasî push bibe",
+    "ckb": "بگۆڕە بۆ push"
+  },
+  "Resend SMS": {
+    "ar": "إعادة إرسال SMS",
+    "de": "SMS erneut senden",
+    "ku": "SMS dîsa bişîne",
+    "ckb": "SMS دووبارە بنێرە"
+  },
+  " Wait %ss to resend.": {
+    "ar": " استنّى %s ثانية لإعادة الإرسال.",
+    "de": " Vor erneutem Senden %s s warten.",
+    "ku": " Ji bo dîsa şandinê %s çirke bisekine.",
+    "ckb": " بۆ ناردنەوە %s چرکە چاوەڕێ بکە."
+  },
+  "chunk %d/%d %s %.1f / %.1f MB": {
+    "ar": "جزء %d/%d %s %.1f / %.1f MB",
+    "de": "Teil %d/%d %s %.1f / %.1f MB",
+    "ku": "Parçe %d/%d %s %.1f / %.1f MB",
+    "ckb": "بەش %d/%d %s %.1f / %.1f MB"
+  },
+  "Upload: %d%% (chunk %d/%d, %.1f of %.1f MB).": {
+    "ar": "الرفع %d%% (جزء %d/%d، %.1f من %.1f MB).",
+    "de": "Hochladen: %d%% (Teil %d/%d, %.1f von %.1f MB).",
+    "ku": "Barkirin: %d%% (parçe %d/%d, %.1f ji %.1f MB).",
+    "ckb": "بارکردن %d%% (بەش %d/%d، %.1f لە %.1f MB)."
+  },
+  "Working": {
+    "ar": "قيد العمل",
+    "de": "In Arbeit",
+    "ku": "Dixebite",
+    "ckb": "لە کاردایە"
+  },
+  "iOS: %s": {
+    "ar": "iOS %s",
+    "de": "iOS: %s",
+    "ku": "iOS: %s",
+    "ckb": "iOS %s"
+  },
+  "Installing: %d%% (%s).": {
+    "ar": "التثبيت %d%% (%s).",
+    "de": "Installieren: %d%% (%s).",
+    "ku": "Sazkirin: %d%% (%s).",
+    "ckb": "دامەزراندن %d%% (%s)."
+  },
+  "Device step still running (%ds elapsed).": {
+    "ar": "خطوة الجهاز بعدها شغّالة (مرّ %d ثانية).",
+    "de": "Geräteschritt läuft noch (%d s vergangen).",
+    "ku": "Gava amûrê hê jî dixebite (%d çirke derbas bûn).",
+    "ckb": "هەنگاوی ئامێر هێشتا بەردەوامە (%d چرکە تێپەڕیوە)."
+  },
+  "application identifier": {
+    "ar": "معرّف التطبيق",
+    "de": "App-Kennung",
+    "ku": "nasnameya sepanê",
+    "ckb": "ناسنامەی ئەپ"
+  },
+  "team identifier": {
+    "ar": "معرّف الفريق",
+    "de": "Teamkennung",
+    "ku": "nasnameya tîmê",
+    "ckb": "ناسنامەی تیم"
+  },
+  "keychain groups": {
+    "ar": "مجموعات سلسلة المفاتيح",
+    "de": "Schlüsselbundgruppen",
+    "ku": "komên keychain",
+    "ckb": "گرووپەکانی keychain"
+  },
+  "app groups": {
+    "ar": "مجموعات التطبيقات",
+    "de": "App-Gruppen",
+    "ku": "komên sepanan",
+    "ckb": "گرووپەکانی ئەپ"
+  },
+  "Warning: the selected Apple account team differs from the team of the installed Mirsa. Keychain items are team-prefixed, so the updated Mirsa can never read the old saved sign-in. Sign in once in Mirsa after the update. Continuing; no uninstall.": {
+    "ar": "تحذير، فريق حساب Apple المختار مختلف عن فريق مرسى المثبّت. عناصر سلسلة المفاتيح مرتبطة بالفريق، لذلك مرسى المحدّث لن يقدر يقرأ تسجيل الدخول القديم المحفوظ. سجّل دخولك مرة داخل مرسى بعد التحديث. سنكمل بدون إزالة التطبيق.",
+    "de": "Warnung: Das Team des gewählten Apple-Kontos unterscheidet sich vom Team des installierten Mirsa. Schlüsselbundobjekte sind teamgebunden, daher kann das aktualisierte Mirsa die bisher gespeicherte Anmeldung nie lesen. Nach dem Update einmal in Mirsa anmelden. Fortsetzung ohne Deinstallation.",
+    "ku": "Hişyarî: Tîma hesabê Apple yê hilbijartî ji tîma Mirsa ya sazkirî cuda ye. Tiştên keychain bi pêşgira tîmê ne, ji ber vê Mirsa ya nûkirî nikare têketina kevn a tomarkirî bixwîne. Piştî nûkirinê carekê di Mirsa de têkeve. Berdewam dikin; jêbirin tune ye.",
+    "ckb": "ئاگاداری، تیمی هەژماری Apple ـی هەڵبژێردراو لە تیمی میرسای دامەزراو جیاوازە. دانەکانی keychain بە تیمەوە بەستراون، بۆیە میرسای نوێکراوە هەرگیز ناتوانێت چوونەژوورەوە کۆنە هەڵگیراوەکە بخوێنێتەوە. دوای نوێکردنەوە جارێک لە میرسا بچۆ ژوورەوە. بەردەوام دەبین، ئەپ لانا‌برێت."
+  },
+  "Mirsa will ask for your Apple ID once: the signing team changed.": {
+    "ar": "مرسى رح يطلب Apple ID مرة واحدة لأن فريق التوقيع تغيّر.",
+    "de": "Mirsa fragt einmal nach deiner Apple ID: Das Signierteam hat sich geändert.",
+    "ku": "Mirsa dê carekê Apple ID ya te bixwaze: tîma îmzekirinê guherî.",
+    "ckb": "میرسا جارێک داوای Apple ID ـەکەت دەکات، تیمی واژۆکردن گۆڕاوە."
+  },
+  "Same as the installed Mirsa: %s.": {
+    "ar": "مطابق لمرسى المثبّت، %s.",
+    "de": "Wie beim installierten Mirsa: %s.",
+    "ku": "Wek Mirsa ya sazkirî ye: %s.",
+    "ckb": "وەک میرسای دامەزراوە، %s."
+  },
+  "Differs from the installed Mirsa: %s. Mirsa may not see its saved sign-in. Continuing; no uninstall.": {
+    "ar": "مختلف عن مرسى المثبّت، %s. ممكن مرسى ما يقدر يشوف تسجيل دخوله المحفوظ. سنكمل بدون إزالة التطبيق.",
+    "de": "Abweichend vom installierten Mirsa: %s. Mirsa erkennt möglicherweise die gespeicherte Anmeldung nicht. Fortsetzung ohne Deinstallation.",
+    "ku": "Ji Mirsa ya sazkirî cuda ye: %s. Dibe ku Mirsa têketina xwe ya tomarkirî nebîne. Berdewam dikin; jêbirin tune ye.",
+    "ckb": "لە میرسای دامەزراو جیاوازە، %s. لەوانەیە میرسا چوونەژوورەوە هەڵگیراوەکەی نەبینێت. بەردەوام دەبین، ئەپ لانا‌برێت."
+  },
+  "If Mirsa asks for your Apple ID, sign in once in Mirsa.": {
+    "ar": "إذا مرسى طلب Apple ID، سجّل دخولك مرة داخله.",
+    "de": "Falls Mirsa nach deiner Apple ID fragt, melde dich einmal in Mirsa an.",
+    "ku": "Heke Mirsa Apple ID ya te bixwaze, carekê di Mirsa de têkeve.",
+    "ckb": "ئەگەر میرسا داوای Apple ID ـەکەت کرد، جارێک لە میرسا بچۆ ژوورەوە."
+  },
+  "The device did not report the installed %s; using the selected profile values. Mirsa may ask for sign-in once.": {
+    "ar": "الجهاز لم يبلّغ عن %s للتطبيق المثبّت، لذلك سنستخدم قيم ملف التعريف المختار. ممكن مرسى يطلب تسجيل الدخول مرة.",
+    "de": "Das Gerät hat %s der installierten App nicht gemeldet; die Werte des gewählten Profils werden verwendet. Mirsa fordert möglicherweise einmal zur Anmeldung auf.",
+    "ku": "Amûrê %s ya sepana sazkirî ragihandî nîne; nirxên profîla hilbijartî tên bikaranîn. Dibe ku Mirsa carekê têketinê bixwaze.",
+    "ckb": "ئامێرەکە %s ـی ئەپی دامەزراوی ڕانەگەیاند، بەهاکانی پڕۆفایلی هەڵبژێردراو بەکاردەهێنرێن. لەوانەیە میرسا جارێک داوای چوونەژوورەوە بکات."
+  },
+  "The new profile does not allow the installed %s; the profile values were used instead.": {
+    "ar": "ملف التعريف الجديد لا يسمح بـ %s للتطبيق المثبّت، فاستُخدمت قيم الملف بدلاً منها.",
+    "de": "Das neue Profil erlaubt %s der installierten App nicht; stattdessen wurden die Profilwerte verwendet.",
+    "ku": "Profîla nû destûrê nade %s ya sazkirî; li şûna wan nirxên profîlê hatin bikaranîn.",
+    "ckb": "پڕۆفایلی نوێ ڕێگە بە %s ـی دامەزراو نادات، لە جیاتی ئەوە بەهاکانی پڕۆفایل بەکارهاتن."
+  },
+  "Report sent to Kat.": {
+    "ar": "تم إرسال التقرير لكات.",
+    "de": "Bericht an Kat gesendet.",
+    "ku": "Rapor ji Kat re hat şandin.",
+    "ckb": "ڕاپۆرت بۆ Kat نێردرا."
+  },
+  "Could not send the report to Kat automatically; send the details shown here.": {
+    "ar": "تعذّر إرسال التقرير لكات تلقائياً، ابعت التفاصيل الظاهرة هون.",
+    "de": "Der Bericht konnte nicht automatisch an Kat gesendet werden; sende die hier angezeigten Details.",
+    "ku": "Rapor bi xweberî ji Kat re nehat şandin; hûrguliyên li vir xuya bişîne.",
+    "ckb": "نەتوانرا ڕاپۆرت خۆکارانە بۆ Kat بنێردرێت، وردەکارییە پیشاندراوەکانی لێرە بنێرە."
+  },
+  "Connect Wi-Fi and enable LocalDevVPN. Keep a-Shell open.\nChecking secure pairing before sign-in.": {
+    "ar": "اتصل بالـWi-Fi وفعّل LocalDevVPN. خلّي a-Shell مفتوح.\nعم نتحقّق من الاقتران الآمن قبل تسجيل الدخول.",
+    "de": "Mit WLAN verbinden und LocalDevVPN aktivieren. a-Shell offen lassen.\nSichere Kopplung wird vor der Anmeldung geprüft.",
+    "ku": "Bi Wi-Fi ve girêde û LocalDevVPN çalak bike. a-Shell vekirî bihêle.\nBerî têketinê cotkirina ewle tê kontrolkirin.",
+    "ckb": "بە Wi-Fi پەیوەست بە و LocalDevVPN چالاک بکە. a-Shell کراوە بهێڵەوە.\nپێش چوونەژوورەوە جووتکردنی پارێزراو پشکنین دەکرێت."
+  },
+  "One installed Mirsa selected. Installed identity differences are warnings only. iOS decides whether the update is allowed. No uninstall.": {
+    "ar": "تم اختيار نسخة مرسى المثبّتة. اختلافات الهوية المثبّتة تحذيرات فقط. iOS يقرر إذا التحديث مسموح. لن يُزال التطبيق.",
+    "de": "Eine installierte Mirsa-App ausgewählt. Identitätsabweichungen sind nur Warnungen. iOS entscheidet, ob das Update erlaubt ist. Keine Deinstallation.",
+    "ku": "Mirsa ya sazkirî hat hilbijartin. Cudahiya nasnameyê tenê hişyarî ne. iOS biryar dide ka nûkirin destûrdayî ye. Jêbirin tune ye.",
+    "ckb": "یەک میرسای دامەزراو هەڵبژێردرا. جیاوازییەکانی ناسنامە تەنها ئاگادارین. iOS بڕیار دەدات نوێکردنەوە ڕێگەپێدراوە یان نا. ئەپ لانا‌برێت."
+  },
+  "No installed Mirsa found in the complete catalog. Fresh identity will use the selected account team.": {
+    "ar": "ما لقينا مرسى مثبّت ضمن القائمة الكاملة. الهوية الجديدة رح تستخدم فريق الحساب المختار.",
+    "de": "Im vollständigen Katalog wurde kein installiertes Mirsa gefunden. Die neue Identität verwendet das Team des gewählten Kontos.",
+    "ku": "Di kataloga tevahî de Mirsa ya sazkirî nehat dîtin. Nasnameya nû dê tîma hesabê hilbijartî bi kar bîne.",
+    "ckb": "لە لیستی تەواودا میرسای دامەزراو نەدۆزرایەوە. ناسنامەی نوێ تیمی هەژماری هەڵبژێردراو بەکاردەهێنێت."
+  },
+  "External attestation service": {
+    "ar": "خدمة تصديق خارجية",
+    "de": "Externer Attestierungsdienst",
+    "ku": "Xizmeta pejirandinê ya derveyî",
+    "ckb": "خزمەتگوزاریی پشتڕاستکردنەوەی دەرەکی"
+  },
+  "This service sees your IP and device attestation, not your password, token or verification code.": {
+    "ar": "هالخدمة بتشوف عنوان IP وتصديق جهازك، مو كلمة السر أو رمز الجلسة أو رمز التحقّق.",
+    "de": "Dieser Dienst sieht deine IP-Adresse und Geräteattestierung, nicht dein Passwort, Token oder deinen Bestätigungscode.",
+    "ku": "Ev xizmet IP û pejirandina amûra te dibîne, ne şîfre, token an koda piştrastkirina te.",
+    "ckb": "ئەم خزمەتگوزارییە IP و پشتڕاستکردنەوەی ئامێرەکەت دەبینێت، نەک وشەی نهێنی، تۆکن یان کۆدی پشتڕاستکردنەوەت."
+  },
+  "Signing in once...": {
+    "ar": "جارٍ تسجيل الدخول مرة واحدة...",
+    "de": "Einmalige Anmeldung...",
+    "ku": "Carekê tê dikeve...",
+    "ckb": "یەک جار دەچێتە ژوورەوە..."
+  },
+  "Installed signing metadata differs or is incomplete. Continuing with the selected account team and coherent new profiles. iOS may reject the update; no uninstall or retry.": {
+    "ar": "بيانات توقيع النسخة المثبّتة مختلفة أو ناقصة. سنكمل بفريق الحساب المختار وملفات تعريف جديدة متناسقة. ممكن iOS يرفض التحديث، بدون إزالة التطبيق أو إعادة المحاولة.",
+    "de": "Die Signaturmetadaten der installierten App weichen ab oder sind unvollständig. Fortsetzung mit dem gewählten Kontoteam und stimmigen neuen Profilen. iOS kann das Update ablehnen; keine Deinstallation oder Wiederholung.",
+    "ku": "Daneyên îmzeya sazkirî cuda an kêm in. Bi tîma hesabê hilbijartî û profîlên nû yên lihevhatî berdewam dikin. Dibe ku iOS nûkirinê red bike; jêbirin an dubarekirin tune ye.",
+    "ckb": "زانیارییەکانی واژۆی ئەپی دامەزراو جیاوازن یان ناتەواون. بە تیمی هەژماری هەڵبژێردراو و پڕۆفایلە نوێ هاوگونجاوەکان بەردەوام دەبین. لەوانەیە iOS نوێکردنەوە ڕەت بکاتەوە، ئەپ لانا‌برێت و هەوڵ نادرێتەوە."
+  },
+  "Creating a new local signing key.": {
+    "ar": "عم ننشئ مفتاح توقيع محلي جديد.",
+    "de": "Neuer lokaler Signierschlüssel wird erstellt.",
+    "ku": "Mifteyeke nû ya îmzekirina herêmî tê çêkirin.",
+    "ckb": "کلیلێکی نوێی ناوخۆیی بۆ واژۆکردن دروست دەکرێت."
+  },
+  "Local signing key created in %ds.": {
+    "ar": "تم إنشاء مفتاح التوقيع المحلي خلال %d ثانية.",
+    "de": "Lokaler Signierschlüssel in %d s erstellt.",
+    "ku": "Mifteya îmzekirina herêmî di %d çirkeyan de hat çêkirin.",
+    "ckb": "کلیلی واژۆکردنی ناوخۆیی لە %d چرکەدا دروست کرا."
+  },
+  "Preparing exact Mirsa app and extension signing profiles. No automatic revocation.": {
+    "ar": "عم نجهّز ملفات توقيع مرسى وإضافاته المطابقة تماماً. لا يوجد إلغاء تلقائي للشهادات.",
+    "de": "Exakte Signierprofile für Mirsa und Erweiterungen werden vorbereitet. Kein automatischer Widerruf.",
+    "ku": "Profîlên îmzekirinê yên rast ji bo Mirsa û pêvekên wê tên amadekirin. Betalkirina xweber tune ye.",
+    "ckb": "پڕۆفایلە وردەکانی واژۆکردنی میرسا و پاشکۆکانی ئامادە دەکرێن. هەڵوەشاندنەوەی خۆکاری بڕوانامە نییە."
+  },
+  "Preparing the test app signing profile. Revocation requires your separate confirmation.": {
+    "ar": "عم نجهّز ملف توقيع تطبيق الاختبار. إلغاء الشهادة يحتاج تأكيداً منفصلاً منك.",
+    "de": "Signierprofil der Test-App wird vorbereitet. Widerruf erfordert deine gesonderte Bestätigung.",
+    "ku": "Profîla îmzekirina sepana ceribandinê tê amadekirin. Betalkirin piştrastkirina te ya cuda dixwaze.",
+    "ckb": "پڕۆفایلی واژۆکردنی ئەپی تاقیکردنەوە ئامادە دەکرێت. هەڵوەشاندنەوە پێویستی بە پشتڕاستکردنەوەی جیاوازی تۆ هەیە."
+  },
+  "main app": {
+    "ar": "التطبيق الرئيسي",
+    "de": "Haupt-App",
+    "ku": "sepana sereke",
+    "ckb": "ئەپی سەرەکی"
+  },
+  "extension": {
+    "ar": "الإضافة",
+    "de": "Erweiterung",
+    "ku": "pêvek",
+    "ckb": "پاشکۆ"
+  },
+  "Checking reusable signing certificate.": {
+    "ar": "عم نتحقّق من شهادة توقيع قابلة لإعادة الاستخدام.",
+    "de": "Wiederverwendbares Signierzertifikat wird geprüft.",
+    "ku": "Sertîfîkaya îmzekirinê ya ji nû ve bikaranînê tê kontrolkirin.",
+    "ckb": "بڕوانامەی واژۆکردنی دووبارە بەکارهێنراو دەپشکنرێت."
+  },
+  "Checking registered device.": {
+    "ar": "عم نتحقّق من الجهاز المسجّل.",
+    "de": "Registriertes Gerät wird geprüft.",
+    "ku": "Amûra tomarkirî tê kontrolkirin.",
+    "ckb": "ئامێری تۆمارکراو دەپشکنرێت."
+  },
+  "Checking existing app identifiers.": {
+    "ar": "عم نتحقّق من معرّفات التطبيقات الموجودة.",
+    "de": "Vorhandene App-Kennungen werden geprüft.",
+    "ku": "Nasnameyên sepanên heyî tên kontrolkirin.",
+    "ckb": "ناسنامەکانی ئەپە هەبووەکان دەپشکنرێن."
+  },
+  "Validating cached profiles or downloading missing profiles.": {
+    "ar": "عم نتحقّق من ملفات التعريف المحفوظة أو ننزّل الناقص منها.",
+    "de": "Gespeicherte Profile werden geprüft oder fehlende heruntergeladen.",
+    "ku": "Profîlên tomarkirî tên kontrolkirin an yên kêm tên daxistin.",
+    "ckb": "پڕۆفایلە هەڵگیراوەکان دەپشکنرێن یان ئەوانەی کەمن دادەگیرێن."
+  },
+  "App group: checking existing group.": {
+    "ar": "مجموعة التطبيقات، عم نتحقّق من المجموعة الموجودة.",
+    "de": "App-Gruppe: Vorhandene Gruppe wird geprüft.",
+    "ku": "Koma sepanan: Koma heyî tê kontrolkirin.",
+    "ckb": "گرووپی ئەپ، گرووپی هەبوو دەپشکنرێت."
+  },
+  "App group capability already enabled (%s).": {
+    "ar": "صلاحية مجموعة التطبيقات مفعّلة أصلاً (%s).",
+    "de": "App-Gruppenfunktion bereits aktiviert (%s).",
+    "ku": "Taybetmendiya koma sepanan jixwe çalak e (%s).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ پێشتر چالاک کراوە (%s)."
+  },
+  "App group capability: enabling (%s).": {
+    "ar": "عم نفعّل صلاحية مجموعة التطبيقات (%s).",
+    "de": "App-Gruppenfunktion wird aktiviert (%s).",
+    "ku": "Taybetmendiya koma sepanan tê çalakkirin (%s).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ چالاک دەکرێت (%s)."
+  },
+  "App group: assigning to App ID (%s).": {
+    "ar": "عم نربط مجموعة التطبيقات بمعرّف التطبيق (%s).",
+    "de": "App-Gruppe wird der App-ID zugewiesen (%s).",
+    "ku": "Koma sepanan bi App ID ve tê girêdan (%s).",
+    "ckb": "گرووپی ئەپ بە App ID دەبەسترێتەوە (%s)."
+  },
+  "Profile (%s): checking cached profile, else downloading.": {
+    "ar": "ملف التعريف (%s)، عم نتحقّق من النسخة المحفوظة أو ننزّله.",
+    "de": "Profil (%s): Gespeichertes Profil prüfen, andernfalls herunterladen.",
+    "ku": "Profîl (%s): Profîla tomarkirî tê kontrolkirin, yan tê daxistin.",
+    "ckb": "پڕۆفایل (%s)، پڕۆفایلی هەڵگیراو دەپشکنرێت، ئەگەر نەبوو دادەگیرێت."
+  },
+  "Profile (%s): ready.": {
+    "ar": "ملف التعريف (%s) جاهز.",
+    "de": "Profil (%s): bereit.",
+    "ku": "Profîl (%s): amade ye.",
+    "ckb": "پڕۆفایل (%s) ئامادەیە."
+  },
+  "Signature consistency verified. Checking that Mirsa can still be selected before upload. iOS decides update compatibility.": {
+    "ar": "تم التأكد من تناسق التوقيع. عم نتحقّق إن مرسى بعدها قابلة للاختيار قبل الرفع. iOS يقرر توافق التحديث.",
+    "de": "Signaturkonsistenz bestätigt. Vor dem Hochladen wird geprüft, ob Mirsa noch auswählbar ist. iOS entscheidet über die Update-Kompatibilität.",
+    "ku": "Lihevhatina îmzeyê hat piştrastkirin. Berî barkirinê tê kontrolkirin ka Mirsa hê jî tê hilbijartin. iOS li ser lihevhatina nûkirinê biryar dide.",
+    "ckb": "هاوگونجانی واژۆ پشتڕاست کرایەوە. پێش بارکردن دەپشکنرێت کە میرسا هێشتا دەکرێت هەڵبژێردرێت. iOS هاوگونجانی نوێکردنەوە دیاری دەکات."
+  },
+  "Signature verified. Installing the standalone test app...": {
+    "ar": "تم التحقّق من التوقيع. عم نثبّت تطبيق الاختبار المستقل...",
+    "de": "Signatur geprüft. Eigenständige Test-App wird installiert...",
+    "ku": "Îmze hat piştrastkirin. Sepana ceribandinê ya serbixwe tê sazkirin...",
+    "ckb": "واژۆ پشتڕاست کرایەوە. ئەپی تاقیکردنەوەی سەربەخۆ دادەمەزرێت..."
+  },
+  "Warning only: staging cleanup failed after confirmed installation. The update is installed.": {
+    "ar": "تحذير فقط، فشل تنظيف ملفات التجهيز بعد تأكيد التثبيت. التحديث مثبّت.",
+    "de": "Nur eine Warnung: Bereinigung der Staging-Dateien nach bestätigter Installation fehlgeschlagen. Das Update ist installiert.",
+    "ku": "Tenê hişyarî: Piştî sazkirina piştrastkirî paqijkirina pelên amadekirinê bi ser neket. Nûkirin hat sazkirin.",
+    "ckb": "تەنها ئاگاداری، دوای پشتڕاستکردنەوەی دامەزراندن پاککردنەوەی فایلە کاتییەکان سەرکەوتوو نەبوو. نوێکردنەوە دامەزراوە."
+  },
+  "Warning only: staging cleanup failed after confirmed installation.": {
+    "ar": "تحذير فقط، فشل تنظيف ملفات التجهيز بعد تأكيد التثبيت.",
+    "de": "Nur eine Warnung: Bereinigung der Staging-Dateien nach bestätigter Installation fehlgeschlagen.",
+    "ku": "Tenê hişyarî: Piştî sazkirina piştrastkirî paqijkirina pelên amadekirinê bi ser neket.",
+    "ckb": "تەنها ئاگاداری، دوای پشتڕاستکردنەوەی دامەزراندن پاککردنەوەی فایلە کاتییەکان سەرکەوتوو نەبوو."
+  },
+  "Session handoff skipped: Mirsa has no compatible consumer. No session handoff file was created.": {
+    "ar": "تم تخطّي نقل الجلسة لأن مرسى ما فيه مستقبِل متوافق. لم يُنشأ أي ملف لنقل الجلسة.",
+    "de": "Sitzungsübergabe übersprungen: Mirsa hat keinen kompatiblen Empfänger. Es wurde keine Übergabedatei erstellt.",
+    "ku": "Veguhastina danişînê hat derbaskirin: Mirsa wergirekî lihevhatî nîne. Pela veguhastinê nehat çêkirin.",
+    "ckb": "گواستنەوەی دانیشتن تێپەڕێندرا، میرسا وەرگرێکی هاوگونجاوی نییە. هیچ فایلێکی گواستنەوەی دانیشتن دروست نەکرا."
+  },
+  "Mirsa installation completed. Launch has not been tested.": {
+    "ar": "اكتمل تثبيت مرسى. فتح التطبيق لم يُختبر.",
+    "de": "Mirsa-Installation abgeschlossen. Der Start wurde nicht getestet.",
+    "ku": "Sazkirina Mirsa qediya. Vekirina sepanê nehat ceribandin.",
+    "ckb": "دامەزراندنی میرسا تەواو بوو. کردنەوەی ئەپ تاقی نەکراوەتەوە."
+  },
+  "Installed. This signature test app closes when opened. It contains no account data.": {
+    "ar": "تم التثبيت. تطبيق اختبار التوقيع هاد بيسكّر عند فتحه. ما فيه أي بيانات حساب.",
+    "de": "Installiert. Diese Signaturtest-App schließt sich beim Öffnen. Sie enthält keine Kontodaten.",
+    "ku": "Hat sazkirin. Ev sepana ceribandina îmzeyê dema tê vekirin digire. Daneyên hesabê tê de tune ne.",
+    "ckb": "دامەزرا. ئەم ئەپی تاقیکردنەوەی واژۆیە لە کاتی کردنەوەدا دادەخرێت. هیچ زانیارییەکی هەژماری تێدا نییە."
+  },
+  "Stopped. No automatic retry. No apps deleted.": {
+    "ar": "توقّفنا. لا توجد إعادة تلقائية. لم يُحذف أي تطبيق.",
+    "de": "Gestoppt. Kein automatischer Neuversuch. Keine Apps gelöscht.",
+    "ku": "Hat rawestandin. Dubarekirina xweber tune ye. Tu sepan nehat jêbirin.",
+    "ckb": "وەستا. هەوڵدانەوەی خۆکار نییە. هیچ ئەپێک نەسڕایەوە."
+  },
+  "Saved pairing is missing, incomplete or no longer trusted. Explicitly re-pair this iPhone before approving a new install attempt. No automatic pairing or retry.": {
+    "ar": "الاقتران المحفوظ مفقود أو ناقص أو لم يعد موثوقاً. أعد اقتران هالـiPhone بشكل صريح قبل الموافقة على محاولة تثبيت جديدة. لا اقتران ولا إعادة محاولة تلقائية.",
+    "de": "Die gespeicherte Kopplung fehlt, ist unvollständig oder nicht mehr vertrauenswürdig. Dieses iPhone ausdrücklich neu koppeln, bevor ein neuer Installationsversuch genehmigt wird. Keine automatische Kopplung oder Wiederholung.",
+    "ku": "Cotkirina tomarkirî tune, kêm an êdî ne pêbawer e. Berî pejirandina ceribandineke nû ya sazkirinê, vê iPhone bi eşkere ji nû ve cot bike. Cotkirin an dubarekirina xweber tune ye.",
+    "ckb": "جووتکردنی هەڵگیراو ونە، ناتەواوە یان چیتر متمانەپێکراو نییە. پێش ڕێگەدان بە هەوڵێکی نوێی دامەزراندن، ئەم iPhone ـە بە ڕوونی دووبارە جووت بکەرەوە. جووتکردن یان هەوڵدانەوەی خۆکار نییە."
+  },
+  "Keep a-Shell mini open and the screen awake. Background survival is not guaranteed.": {
+    "ar": "خلّي a-Shell mini مفتوح والشاشة شغّالة. استمرار العمل بالخلفية مو مضمون.",
+    "de": "a-Shell mini offen und den Bildschirm wach halten. Der Hintergrundbetrieb ist nicht garantiert.",
+    "ku": "a-Shell mini vekirî û ekranê hişyar bihêle. Xebata li paşperdeyê ne garantî ye.",
+    "ckb": "a-Shell mini کراوە و شاشەکە چالاک بهێڵەوە. بەردەوامبوون لە پاشبنەما مسۆگەر نییە."
+  },
+  "One approved sign-in. No automatic retry.": {
+    "ar": "محاولة دخول واحدة مصرح بها. لا توجد إعادة تلقائية.",
+    "de": "Eine genehmigte Anmeldung. Kein automatischer Neuversuch.",
+    "ku": "Tenê têketineke destûrdayî. Dubarekirina xweber tune ye.",
+    "ckb": "یەک چوونەژوورەوەی ڕێگەپێدراو. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Fast. Private. Yours.": {
+    "ar": "سريع. خاص. إلك.",
+    "de": "Schnell. Privat. Deins.",
+    "ku": "Bilez. Taybet. Ya te.",
+    "ckb": "خێرا. تایبەت. هی تۆ."
+  },
+  "Python 3.9 or newer required. Stopped before any connection or sign-in.": {
+    "ar": "يلزم Python 3.9 أو أحدث. توقّفنا قبل أي اتصال أو تسجيل دخول.",
+    "de": "Python 3.9 oder neuer erforderlich. Vor jeder Verbindung oder Anmeldung gestoppt.",
+    "ku": "Python 3.9 an nûtir pêwîst e. Berî her girêdan an têketinê hat rawestandin.",
+    "ckb": "Python 3.9 یان نوێتر پێویستە. پێش هەر پەیوەندی یان چوونەژوورەوەیەک وەستا."
+  },
+  "Python 3.9 or newer required": {
+    "ar": "يلزم Python 3.9 أو أحدث",
+    "de": "Python 3.9 oder neuer erforderlich",
+    "ku": "Python 3.9 an nûtir pêwîst e",
+    "ckb": "Python 3.9 یان نوێتر پێویستە"
+  },
+  "Local action limit reached; stopped without another request": {
+    "ar": "وصلنا لحد الإجراءات المحلية، توقّفنا بدون طلب إضافي",
+    "de": "Limit lokaler Aktionen erreicht; ohne weitere Anfrage gestoppt",
+    "ku": "Sînorê kiryarên herêmî hat gihîştin; bê daxwazeke din hat rawestandin",
+    "ckb": "گەیشتینە سنووری کردارە ناوخۆییەکان، بەبێ داواکارییەکی تر وەستا"
+  },
+  "New certificate not available; stopped without retry or revocation": {
+    "ar": "الشهادة الجديدة غير متاحة، توقّفنا بدون إعادة المحاولة أو إلغاء شهادات",
+    "de": "Neues Zertifikat nicht verfügbar; ohne Neuversuch oder Widerruf gestoppt",
+    "ku": "Sertîfîkaya nû tune ye; bê dubarekirin an betalkirinê hat rawestandin",
+    "ckb": "بڕوانامەی نوێ بەردەست نییە، بەبێ هەوڵدانەوە یان هەڵوەشاندنەوەی بڕوانامە وەستا"
+  },
+  "No native Mac anisette service listed": {
+    "ar": "لا توجد خدمة anisette أصلية على Mac ضمن القائمة",
+    "de": "Kein nativer Mac-Anisette-Dienst aufgelistet",
+    "ku": "Di lîsteyê de xizmeta anisette ya xwecihî ya Mac tune ye",
+    "ckb": "هیچ خزمەتگوزارییەکی ڕەسەنی anisette ـی Mac لە لیستەکەدا نییە"
+  },
+  "Apple requested anisette resync; stopped without another login": {
+    "ar": "طلبت Apple إعادة مزامنة anisette، توقّفنا بدون تسجيل دخول إضافي",
+    "de": "Apple hat eine Anisette-Neusynchronisierung angefordert; ohne weitere Anmeldung gestoppt",
+    "ku": "Apple daxwaza hevdengkirina nû ya anisette kir; bê têketineke din hat rawestandin",
+    "ckb": "Apple داوای هاوکاتکردنەوەی anisette کرد، بەبێ چوونەژوورەوەیەکی تر وەستا"
+  },
+  "A local interactive a-Shell terminal is required": {
+    "ar": "يلزم استخدام طرفية a-Shell تفاعلية محلية",
+    "de": "Ein lokales interaktives a-Shell-Terminal ist erforderlich",
+    "ku": "Termînaleke a-Shell ya herêmî û înteraktîf pêwîst e",
+    "ckb": "تێرمیناڵێکی ناوخۆیی کارلێکەری a-Shell پێویستە"
+  },
+  "No trusted SMS number available": {
+    "ar": "لا يوجد رقم موثوق لاستقبال SMS",
+    "de": "Keine vertrauenswürdige SMS-Nummer verfügbar",
+    "ku": "Hejmareke SMS ya pêbawer tune ye",
+    "ckb": "هیچ ژمارەیەکی متمانەپێکراوی SMS بەردەست نییە"
+  },
+  "Trusted SMS number not selected": {
+    "ar": "لم يتم اختيار رقم SMS الموثوق",
+    "de": "Keine vertrauenswürdige SMS-Nummer ausgewählt",
+    "ku": "Hejmara SMS ya pêbawer nehat hilbijartin",
+    "ckb": "ژمارەی متمانەپێکراوی SMS هەڵنەبژێردرا"
+  },
+  "Unsupported required verification; stopped without retries": {
+    "ar": "طريقة التحقّق المطلوبة غير مدعومة، توقّفنا بدون إعادة المحاولة",
+    "de": "Erforderliche Bestätigung nicht unterstützt; ohne Neuversuche gestoppt",
+    "ku": "Piştrastkirina pêwîst nayê piştgirîkirin; bê dubarekirinê hat rawestandin",
+    "ckb": "پشتڕاستکردنەوەی پێویست پشتگیری ناکرێت، بەبێ هەوڵدانەوە وەستا"
+  },
+  "Run inside your local interactive a-Shell terminal": {
+    "ar": "شغّله داخل طرفية a-Shell التفاعلية على جهازك",
+    "de": "Im lokalen interaktiven a-Shell-Terminal ausführen",
+    "ku": "Di termînala xwe ya a-Shell ya herêmî û înteraktîf de bixebitîne",
+    "ckb": "لە تێرمیناڵی ناوخۆیی کارلێکەری a-Shell ـەکەت بیخەرە کار"
+  },
+  "Missing package integrity manifest": {
+    "ar": "ملف التحقّق من سلامة الحزمة مفقود",
+    "de": "Integritätsmanifest des Pakets fehlt",
+    "ku": "Manifestoya yekparebûna pakêtê tune ye",
+    "ckb": "پەڕگەی پشکنینی یەکپارچەیی پاکێج ونە"
+  },
+  "Invalid package integrity manifest": {
+    "ar": "ملف التحقّق من سلامة الحزمة غير صالح",
+    "de": "Ungültiges Integritätsmanifest des Pakets",
+    "ku": "Manifestoya yekparebûna pakêtê nederbasdar e",
+    "ckb": "پەڕگەی پشکنینی یەکپارچەیی پاکێج نادروستە"
+  },
+  "Package integrity inventory mismatch": {
+    "ar": "قائمة ملفات الحزمة لا تطابق سجل سلامتها",
+    "de": "Paketdateiliste stimmt nicht mit dem Integritätsmanifest überein",
+    "ku": "Lîsteya pelên pakêtê bi manifestoya yekparebûnê re lihev nayê",
+    "ckb": "لیستی فایلەکانی پاکێج لەگەڵ پەڕگەی یەکپارچەیی ناگونجێت"
+  },
+  "Delivery limit reached; stopped without another request": {
+    "ar": "وصلنا لحد طلبات الإرسال، توقّفنا بدون طلب إضافي",
+    "de": "Sendelimit erreicht; ohne weitere Anfrage gestoppt",
+    "ku": "Sînorê şandinê hat gihîştin; bê daxwazeke din hat rawestandin",
+    "ckb": "گەیشتینە سنووری ناردن، بەبێ داواکارییەکی تر وەستا"
+  },
+  "Unsupported verification response; stopped": {
+    "ar": "استجابة التحقّق غير مدعومة، توقّفنا",
+    "de": "Nicht unterstützte Bestätigungsantwort; gestoppt",
+    "ku": "Bersiva piştrastkirinê nayê piştgirîkirin; hat rawestandin",
+    "ckb": "وەڵامی پشتڕاستکردنەوە پشتگیری ناکرێت، وەستا"
+  },
+  "Invalid verification code; stopped": {
+    "ar": "رمز التحقّق غير صالح، توقّفنا",
+    "de": "Ungültiger Bestätigungscode; gestoppt",
+    "ku": "Koda piştrastkirinê nederbasdar e; hat rawestandin",
+    "ckb": "کۆدی پشتڕاستکردنەوە نادروستە، وەستا"
+  },
+  "Apple verification rejected; stopped": {
+    "ar": "رفضت Apple التحقّق، توقّفنا",
+    "de": "Apple hat die Bestätigung abgelehnt; gestoppt",
+    "ku": "Apple piştrastkirin red kir; hat rawestandin",
+    "ckb": "Apple پشتڕاستکردنەوەی ڕەت کردەوە، وەستا"
+  },
+  "Apple did not finish the verified login; stopped": {
+    "ar": "لم تُكمل Apple تسجيل الدخول بعد التحقّق، توقّفنا",
+    "de": "Apple hat die bestätigte Anmeldung nicht abgeschlossen; gestoppt",
+    "ku": "Apple têketina piştrastkirî neqedand; hat rawestandin",
+    "ckb": "Apple چوونەژوورەوەی پشتڕاستکراوی تەواو نەکرد، وەستا"
+  },
+  "The approved Apple sign-in attempt was already used; no retry": {
+    "ar": "محاولة تسجيل الدخول المصرح بها إلى Apple استُخدمت سابقاً، لا إعادة للمحاولة",
+    "de": "Der genehmigte Apple-Anmeldeversuch wurde bereits verwendet; kein Neuversuch",
+    "ku": "Ceribandina têketina Apple ya destûrdayî berê hat bikaranîn; dubarekirin tune ye",
+    "ckb": "هەوڵی ڕێگەپێدراوی چوونەژوورەوەی Apple پێشتر بەکارهاتووە، هەوڵ نادرێتەوە"
+  },
+  "Symlink in package": {
+    "ar": "توجد وصلة رمزية داخل الحزمة",
+    "de": "Symbolischer Link im Paket",
+    "ku": "Girêdana sembolîk di pakêtê de heye",
+    "ckb": "بەستەری هێمایی لە پاکێجدا هەیە"
+  },
+  "Invalid package integrity path": {
+    "ar": "مسار غير صالح في سجل سلامة الحزمة",
+    "de": "Ungültiger Pfad im Integritätsmanifest",
+    "ku": "Riya yekparebûna pakêtê nederbasdar e",
+    "ckb": "ڕێڕەوی یەکپارچەیی پاکێج نادروستە"
+  },
+  "Package source integrity mismatch": {
+    "ar": "مصدر الحزمة لا يجتاز فحص السلامة",
+    "de": "Integritätsabweichung im Paketquellcode",
+    "ku": "Yekparebûna çavkaniya pakêtê lihev nayê",
+    "ckb": "یەکپارچەیی سەرچاوەی پاکێج ناگونجێت"
+  },
+  "Invalid approved attempt identifier": {
+    "ar": "معرّف المحاولة المصرح بها غير صالح",
+    "de": "Ungültige Kennung des genehmigten Versuchs",
+    "ku": "Nasnameya ceribandina destûrdayî nederbasdar e",
+    "ckb": "ناسنامەی هەوڵی ڕێگەپێدراو نادروستە"
+  },
+  "Missing verified runtime IPA": {
+    "ar": "ملف IPA المتحقّق منه للتشغيل مفقود",
+    "de": "Geprüfte Laufzeit-IPA fehlt",
+    "ku": "IPA ya xebitandinê ya piştrastkirî tune ye",
+    "ckb": "IPA ـی پشتڕاستکراوی جێبەجێکردن ونە"
+  },
+  "Invalid private device metadata": {
+    "ar": "بيانات الجهاز الخاصة غير صالحة",
+    "de": "Ungültige private Gerätemetadaten",
+    "ku": "Daneyên taybet ên amûrê nederbasdar in",
+    "ckb": "زانیارییە تایبەتەکانی ئامێر نادروستن"
+  },
+  "Invalid Apple ID": {
+    "ar": "حساب Apple ID غير صالح",
+    "de": "Ungültige Apple ID",
+    "ku": "Apple ID nederbasdar e",
+    "ckb": "Apple ID نادروستە"
+  },
+  "Empty password": {
+    "ar": "كلمة السر فارغة",
+    "de": "Leeres Passwort",
+    "ku": "Şîfre vala ye",
+    "ckb": "وشەی نهێنی بەتاڵە"
+  },
+  "Verification choice cancelled or invalid; stopped": {
+    "ar": "اختيار التحقّق ملغى أو غير صالح، توقّفنا",
+    "de": "Bestätigungsauswahl abgebrochen oder ungültig; gestoppt",
+    "ku": "Hilbijartina piştrastkirinê hat betalkirin an nederbasdar e; hat rawestandin",
+    "ckb": "هەڵبژاردەی پشتڕاستکردنەوە هەڵوەشاوەتەوە یان نادروستە، وەستا"
+  },
+  "Invalid device identifier": {
+    "ar": "معرّف الجهاز غير صالح",
+    "de": "Ungültige Gerätekennung",
+    "ku": "Nasnameya amûrê nederbasdar e",
+    "ckb": "ناسنامەی ئامێر نادروستە"
+  },
+  "Cannot safely choose one signing team": {
+    "ar": "لا يمكن اختيار فريق توقيع واحد بأمان",
+    "de": "Ein Signierteam kann nicht sicher ausgewählt werden",
+    "ku": "Tîmeke îmzekirinê bi ewlehî nayê hilbijartin",
+    "ckb": "ناتوانرێت یەک تیمی واژۆکردن بە سەلامەتی هەڵبژێردرێت"
+  },
+  "Unexpected standalone bundle identity": {
+    "ar": "هوية حزمة التطبيق المستقل غير متوقعة",
+    "de": "Unerwartete Bundle-Identität der eigenständigen App",
+    "ku": "Nasnameya bundle ya sepana serbixwe ne li bendê ye",
+    "ckb": "ناسنامەی گورزەی ئەپی سەربەخۆ چاوەڕواننەکراوە"
+  },
+  "Signed bundle mismatch": {
+    "ar": "الحزمة الموقّعة غير مطابقة",
+    "de": "Signiertes Bundle stimmt nicht überein",
+    "ku": "Bundle ya îmzekirî lihev nayê",
+    "ckb": "گورزەی واژۆکراو ناگونجێت"
+  },
+  "Unexpected delivery confirmation": {
+    "ar": "تأكيد إرسال غير متوقع",
+    "de": "Unerwartete Sendebestätigung",
+    "ku": "Piştrastkirina şandinê ne li bendê ye",
+    "ckb": "پشتڕاستکردنەوەی ناردن چاوەڕواننەکراوە"
+  },
+  "Delivery cooldown changed; no request sent": {
+    "ar": "تغيّرت مهلة الانتظار بين الإرسالات، لم يُرسل أي طلب",
+    "de": "Sendeabstand hat sich geändert; keine Anfrage gesendet",
+    "ku": "Dema bendê ya şandinê guherî; tu daxwaz nehat şandin",
+    "ckb": "ماوەی چاوەڕوانیی ناردن گۆڕا، هیچ داواکارییەک نەنێردرا"
+  },
+  "Unsafe signing key storage": {
+    "ar": "تخزين مفتاح التوقيع غير آمن",
+    "de": "Unsichere Speicherung des Signierschlüssels",
+    "ku": "Tomarkirina mifteya îmzekirinê ne ewle ye",
+    "ckb": "هەڵگرتنی کلیلی واژۆکردن پارێزراو نییە"
+  },
+  "Unexpected SMS challenge; stopped": {
+    "ar": "طلب تحقّق SMS غير متوقع، توقّفنا",
+    "de": "Unerwartete SMS-Abfrage; gestoppt",
+    "ku": "Daxwaza piştrastkirina SMS ne li bendê ye; hat rawestandin",
+    "ckb": "داواکاریی پشتڕاستکردنەوەی SMS چاوەڕواننەکراوە، وەستا"
+  },
+  "Installer stopped without retry": {
+    "ar": "توقّف المثبّت بدون إعادة المحاولة",
+    "de": "Installer ohne Neuversuch gestoppt",
+    "ku": "Sazker bê dubarekirinê hat rawestandin",
+    "ckb": "دامەزرێنەر بەبێ هەوڵدانەوە وەستا"
+  },
+  "Private directory permissions must be 0700": {
+    "ar": "صلاحيات المجلد الخاص لازم تكون 0700",
+    "de": "Berechtigungen des privaten Ordners müssen 0700 sein",
+    "ku": "Destûrên peldanka taybet divê 0700 bin",
+    "ckb": "ڕێگەپێدانەکانی بوخچەی تایبەت دەبێت 0700 بن"
+  },
+  "Symlink rejected": {
+    "ar": "رُفضت الوصلة الرمزية",
+    "de": "Symbolischer Link abgelehnt",
+    "ku": "Girêdana sembolîk hat redkirin",
+    "ckb": "بەستەری هێمایی ڕەت کرایەوە"
+  },
+  "Expected immutable Mirsa download URL": {
+    "ar": "يلزم رابط تنزيل مرسى مثبّت على إصدار غير قابل للتغيير",
+    "de": "Unveränderliche Mirsa-Download-URL erwartet",
+    "ku": "Girêdana daxistina Mirsa ya neguherbar pêwîst e",
+    "ckb": "بەستەری داگرتنی نەگۆڕی میرسا پێویستە"
+  },
+  "Invalid download digest": {
+    "ar": "بصمة التنزيل غير صالحة",
+    "de": "Ungültiger Download-Prüfwert",
+    "ku": "Hesaba kontrolê ya daxistinê nederbasdar e",
+    "ckb": "پەنجەمۆری داگرتن نادروستە"
+  },
+  "Cached file does not match pinned digest": {
+    "ar": "الملف المحفوظ لا يطابق البصمة المثبّتة",
+    "de": "Gespeicherte Datei stimmt nicht mit dem festgelegten Prüfwert überein",
+    "ku": "Pela tomarkirî bi hesaba kontrolê ya sabît re lihev nayê",
+    "ckb": "فایلی هەڵگیراو لەگەڵ پەنجەمۆری دیاریکراو ناگونجێت"
+  },
+  "Release descriptor digest mismatch": {
+    "ar": "بصمة ملف وصف الإصدار غير مطابقة",
+    "de": "Prüfwert des Freigabedeskriptors stimmt nicht überein",
+    "ku": "Hesaba kontrolê ya danasîna weşanê lihev nayê",
+    "ckb": "پەنجەمۆری پەڕگەی وەسفی وەشان ناگونجێت"
+  },
+  "Invalid release descriptor": {
+    "ar": "ملف وصف الإصدار غير صالح",
+    "de": "Ungültiger Freigabedeskriptor",
+    "ku": "Danasîna weşanê nederbasdar e",
+    "ckb": "پەڕگەی وەسفی وەشان نادروستە"
+  },
+  "Invalid source revision": {
+    "ar": "إصدار المصدر غير صالح",
+    "de": "Ungültige Quellcoderevision",
+    "ku": "Guhertoya çavkaniyê nederbasdar e",
+    "ckb": "پێداچوونەوەی سەرچاوە نادروستە"
+  },
+  "Invalid package manifest": {
+    "ar": "سجل الحزمة غير صالح",
+    "de": "Ungültiges Paketmanifest",
+    "ku": "Manifestoya pakêtê nederbasdar e",
+    "ckb": "پەڕگەی پاکێج نادروستە"
+  },
+  "Invalid package inventory": {
+    "ar": "قائمة ملفات الحزمة غير صالحة",
+    "de": "Ungültige Paketdateiliste",
+    "ku": "Lîsteya pelên pakêtê nederbasdar e",
+    "ckb": "لیستی فایلەکانی پاکێج نادروستە"
+  },
+  "Package inventory mismatch": {
+    "ar": "قائمة ملفات الحزمة غير مطابقة",
+    "de": "Paketdateiliste stimmt nicht überein",
+    "ku": "Lîsteya pelên pakêtê lihev nayê",
+    "ckb": "لیستی فایلەکانی پاکێج ناگونجێت"
+  },
+  "Invalid local pairing page": {
+    "ar": "صفحة الاقتران المحلية غير صالحة",
+    "de": "Ungültige lokale Kopplungsseite",
+    "ku": "Rûpela cotkirina herêmî nederbasdar e",
+    "ckb": "پەڕەی جووتکردنی ناوخۆیی نادروستە"
+  },
+  "Could not open the local pairing page": {
+    "ar": "تعذّر فتح صفحة الاقتران المحلية",
+    "de": "Lokale Kopplungsseite konnte nicht geöffnet werden",
+    "ku": "Rûpela cotkirina herêmî nehat vekirin",
+    "ckb": "نەتوانرا پەڕەی جووتکردنی ناوخۆیی بکرێتەوە"
+  },
+  "Unsafe private directory": {
+    "ar": "المجلد الخاص غير آمن",
+    "de": "Unsicherer privater Ordner",
+    "ku": "Peldanka taybet ne ewle ye",
+    "ckb": "بوخچەی تایبەت پارێزراو نییە"
+  },
+  "Unsafe bootstrap lock": {
+    "ar": "قفل مشغّل التهيئة غير آمن",
+    "de": "Unsichere Bootstrap-Sperre",
+    "ku": "Kilîta destpêkerê ne ewle ye",
+    "ckb": "قفڵی دەستپێکەر پارێزراو نییە"
+  },
+  "Expected regular file": {
+    "ar": "يلزم ملف عادي",
+    "de": "Reguläre Datei erwartet",
+    "ku": "Peleke asayî pêwîst e",
+    "ckb": "فایلێکی ئاسایی پێویستە"
+  },
+  "Invalid release file digest": {
+    "ar": "بصمة ملف الإصدار غير صالحة",
+    "de": "Ungültiger Prüfwert der Freigabedatei",
+    "ku": "Hesaba kontrolê ya pela weşanê nederbasdar e",
+    "ckb": "پەنجەمۆری فایلی وەشان نادروستە"
+  },
+  "Invalid package path": {
+    "ar": "مسار الحزمة غير صالح",
+    "de": "Ungültiger Paketpfad",
+    "ku": "Riya pakêtê nederbasdar e",
+    "ckb": "ڕێڕەوی پاکێج نادروستە"
+  },
+  "Package file digest mismatch": {
+    "ar": "بصمة ملف الحزمة غير مطابقة",
+    "de": "Prüfwert einer Paketdatei stimmt nicht überein",
+    "ku": "Hesaba kontrolê ya pela pakêtê lihev nayê",
+    "ckb": "پەنجەمۆری فایلی پاکێج ناگونجێت"
+  },
+  "Missing required package source": {
+    "ar": "ملف مصدر مطلوب للحزمة مفقود",
+    "de": "Erforderlicher Paketquellcode fehlt",
+    "ku": "Pela çavkaniya pakêtê ya pêwîst tune ye",
+    "ckb": "سەرچاوەی پێویستی پاکێج ونە"
+  },
+  "Background or local-network preparation stopped. No automatic retry.": {
+    "ar": "توقّفت تهيئة العمل بالخلفية أو الشبكة المحلية. لا توجد إعادة تلقائية.",
+    "de": "Vorbereitung von Hintergrundbetrieb oder lokalem Netzwerk gestoppt. Kein automatischer Neuversuch.",
+    "ku": "Amadekirina paşperdeyê an tora herêmî hat rawestandin. Dubarekirina xweber tune ye.",
+    "ckb": "ئامادەکردنی پاشبنەما یان تۆڕی ناوخۆیی وەستا. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Open a-Shell for this installer": {
+    "ar": "افتح a-Shell لاستخدام هالمثبّت",
+    "de": "a-Shell für diesen Installer öffnen",
+    "ku": "Ji bo vî sazkerî a-Shell veke",
+    "ckb": "بۆ ئەم دامەزرێنەرە a-Shell بکەرەوە"
+  },
+  "An explicitly approved attempt identifier is required": {
+    "ar": "يلزم معرّف محاولة مصرح بها بشكل صريح",
+    "de": "Eine ausdrücklich genehmigte Versuchskennung ist erforderlich",
+    "ku": "Nasnameya ceribandineke bi eşkere destûrdayî pêwîst e",
+    "ckb": "ناسنامەی هەوڵێکی بە ڕوونی ڕێگەپێدراو پێویستە"
+  },
+  "Attempt identifier is valid only for an approved pair or install": {
+    "ar": "معرّف المحاولة صالح فقط لاقتران أو تثبيت مصرح به",
+    "de": "Versuchskennung gilt nur für genehmigte Kopplung oder Installation",
+    "ku": "Nasnameya ceribandinê tenê ji bo cotkirin an sazkirina destûrdayî derbasdar e",
+    "ckb": "ناسنامەی هەوڵ تەنها بۆ جووتکردن یان دامەزراندنی ڕێگەپێدراو دروستە"
+  },
+  "Local a-Shell Documents directory unavailable": {
+    "ar": "مجلد Documents المحلي لـa-Shell غير متاح",
+    "de": "Lokaler Documents-Ordner von a-Shell nicht verfügbar",
+    "ku": "Peldanka Documents ya herêmî ya a-Shell tune ye",
+    "ckb": "بوخچەی ناوخۆیی Documents ـی a-Shell بەردەست نییە"
+  },
+  "Another Mirsa installer is active": {
+    "ar": "مثبّت مرسى آخر شغّال حالياً",
+    "de": "Ein anderer Mirsa-Installer ist aktiv",
+    "ku": "Sazkereke din a Mirsa çalak e",
+    "ckb": "دامەزرێنەرێکی تری میرسا چالاکە"
+  },
+  "File exceeds size limit": {
+    "ar": "حجم الملف يتجاوز الحد المسموح",
+    "de": "Datei überschreitet die Größenbegrenzung",
+    "ku": "Pel ji sînorê mezinahiyê derbas dibe",
+    "ckb": "فایل لە سنووری قەبارە تێدەپەڕێت"
+  },
+  "Download did not return a complete file": {
+    "ar": "التنزيل لم يُرجع ملفاً كاملاً",
+    "de": "Download hat keine vollständige Datei geliefert",
+    "ku": "Daxistinê peleke tam neanî",
+    "ckb": "داگرتن فایلێکی تەواوی نەگەڕاندەوە"
+  },
+  "Unexpected download encoding": {
+    "ar": "ترميز التنزيل غير متوقع",
+    "de": "Unerwartete Download-Kodierung",
+    "ku": "Kodkirina daxistinê ne li bendê ye",
+    "ckb": "کۆدکردنی داگرتن چاوەڕواننەکراوە"
+  },
+  "Download exceeds size limit": {
+    "ar": "التنزيل يتجاوز حد الحجم المسموح",
+    "de": "Download überschreitet die Größenbegrenzung",
+    "ku": "Daxistin ji sînorê mezinahiyê derbas dibe",
+    "ckb": "داگرتن لە سنووری قەبارە تێدەپەڕێت"
+  },
+  "Download length mismatch": {
+    "ar": "حجم التنزيل غير مطابق",
+    "de": "Download-Länge stimmt nicht überein",
+    "ku": "Dirêjahiya daxistinê lihev nayê",
+    "ckb": "درێژیی داگرتن ناگونجێت"
+  },
+  "Download digest mismatch": {
+    "ar": "بصمة التنزيل غير مطابقة",
+    "de": "Download-Prüfwert stimmt nicht überein",
+    "ku": "Hesaba kontrolê ya daxistinê lihev nayê",
+    "ckb": "پەنجەمۆری داگرتن ناگونجێت"
+  },
+  "Too many package entries": {
+    "ar": "عدد عناصر الحزمة أكبر من المسموح",
+    "de": "Zu viele Paketeinträge",
+    "ku": "Hêmanên pakêtê pir in",
+    "ckb": "دانەکانی پاکێج زۆرتر لە سنوورن"
+  },
+  "Download deadline exceeded": {
+    "ar": "انتهت مهلة التنزيل",
+    "de": "Download-Zeitlimit überschritten",
+    "ku": "Dema daxistinê qediya",
+    "ckb": "کاتی دیاریکراوی داگرتن تێپەڕی"
+  },
+  "Unsafe package archive": {
+    "ar": "أرشيف الحزمة غير آمن",
+    "de": "Unsicheres Paketarchiv",
+    "ku": "Arşîva pakêtê ne ewle ye",
+    "ckb": "ئەرشیفی پاکێج پارێزراو نییە"
+  },
+  "Invalid local pairing code": {
+    "ar": "رمز الاقتران المحلي غير صالح",
+    "de": "Ungültiger lokaler Kopplungscode",
+    "ku": "Koda cotkirina herêmî nederbasdar e",
+    "ckb": "کۆدی جووتکردنی ناوخۆیی نادروستە"
+  },
+  "%s verified from cache": {
+    "ar": "تم التحقّق من %s من النسخة المحفوظة",
+    "de": "%s aus dem Cache geprüft",
+    "ku": "%s ji depoya demkî hat piştrastkirin",
+    "ckb": "%s لە هەڵگیراوەکە پشتڕاست کرایەوە"
+  },
+  "%s downloading": {
+    "ar": "عم ننزّل %s",
+    "de": "%s wird heruntergeladen",
+    "ku": "%s tê daxistin",
+    "ckb": "%s دادەگیرێت"
+  },
+  "%s verified": {
+    "ar": "تم التحقّق من %s",
+    "de": "%s geprüft",
+    "ku": "%s hat piştrastkirin",
+    "ckb": "%s پشتڕاست کرایەوە"
+  },
+  "Mirsa app": {
+    "ar": "تطبيق مرسى",
+    "de": "Mirsa-App",
+    "ku": "Sepana Mirsa",
+    "ckb": "ئەپی میرسا"
+  },
+  "Installer package": {
+    "ar": "حزمة المثبّت",
+    "de": "Installer-Paket",
+    "ku": "Pakêta sazkerê",
+    "ckb": "پاکێجی دامەزرێنەر"
+  },
+  "Authenticated pairing saved privately. No install was started.": {
+    "ar": "تم حفظ الاقتران المتحقّق منه بشكل خاص. لم يبدأ أي تثبيت.",
+    "de": "Authentifizierte Kopplung privat gespeichert. Keine Installation gestartet.",
+    "ku": "Cotkirina piştrastkirî bi taybetî hat tomarkirin. Tu sazkirin nehat destpêkirin.",
+    "ckb": "جووتکردنی پشتڕاستکراو بە تایبەتی هەڵگیرا. هیچ دامەزراندنێک دەستی پێ نەکرد."
+  },
+  "Finished": {
+    "ar": "انتهى",
+    "de": "Fertig",
+    "ku": "Qediya",
+    "ckb": "تەواو بوو"
+  },
+  "Mirsa a-Shell preparation. Device actions require explicit approval.": {
+    "ar": "تهيئة مرسى على a-Shell. إجراءات الجهاز تحتاج موافقة صريحة.",
+    "de": "Mirsa-Vorbereitung für a-Shell. Geräteaktionen erfordern ausdrückliche Genehmigung.",
+    "ku": "Amadekirina Mirsa ji bo a-Shell. Kiryarên amûrê destûra eşkere dixwazin.",
+    "ckb": "ئامادەکردنی میرسا بۆ a-Shell. کردارەکانی ئامێر ڕێگەدانی ڕوونیان دەوێت."
+  },
+  "a-Shell native Python": {
+    "ar": "Python الأصلي في a-Shell",
+    "de": "Natives Python in a-Shell",
+    "ku": "Python ya xwecihî ya a-Shell",
+    "ckb": "Python ـی ڕەسەنی a-Shell"
+  },
+  "Download and integrity checks finished. No device connection or sign-in.": {
+    "ar": "اكتمل التنزيل وفحص السلامة. لا اتصال بالجهاز ولا تسجيل دخول.",
+    "de": "Download und Integritätsprüfungen abgeschlossen. Keine Geräteverbindung oder Anmeldung.",
+    "ku": "Daxistin û kontrolên yekparebûnê qediyan. Ne girêdana amûrê ne jî têketin hat kirin.",
+    "ckb": "داگرتن و پشکنینەکانی یەکپارچەیی تەواو بوون. هیچ پەیوەندییەکی ئامێر یان چوونەژوورەوەیەک نەکرا."
+  },
+  "Installer stopped safely": {
+    "ar": "توقّف المثبّت بأمان",
+    "de": "Installer sicher gestoppt",
+    "ku": "Sazker bi ewlehî hat rawestandin",
+    "ckb": "دامەزرێنەر بە سەلامەتی وەستا"
+  },
+  "Saved device identity is missing. Explicit re-pairing is required. No automatic retry.": {
+    "ar": "هوية الجهاز المحفوظة مفقودة. يلزم إعادة اقتران صريحة. لا توجد إعادة تلقائية.",
+    "de": "Gespeicherte Geräteidentität fehlt. Ausdrückliche Neukopplung erforderlich. Kein automatischer Neuversuch.",
+    "ku": "Nasnameya amûrê ya tomarkirî tune ye. Cotkirina nû ya eşkere pêwîst e. Dubarekirina xweber tune ye.",
+    "ckb": "ناسنامەی هەڵگیراوی ئامێر ونە. جووتکردنەوەی ڕوون پێویستە. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Stopped. No apps deleted. No automatic retry.": {
+    "ar": "توقّفنا. لم يُحذف أي تطبيق. لا توجد إعادة تلقائية.",
+    "de": "Gestoppt. Keine Apps gelöscht. Kein automatischer Neuversuch.",
+    "ku": "Hat rawestandin. Tu sepan nehat jêbirin. Dubarekirina xweber tune ye.",
+    "ckb": "وەستا. هیچ ئەپێک نەسڕایەوە. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Diagnostic report delivered.": {
+    "ar": "تم تسليم تقرير التشخيص.",
+    "de": "Diagnosebericht zugestellt.",
+    "ku": "Rapora teşxîsê hat gihandin.",
+    "ckb": "ڕاپۆرتی دەستنیشانکردن گەیەندرا."
+  },
+  "Diagnostic report could not be delivered automatically.": {
+    "ar": "تعذّر تسليم تقرير التشخيص تلقائياً.",
+    "de": "Diagnosebericht konnte nicht automatisch zugestellt werden.",
+    "ku": "Rapora teşxîsê bi xweberî nehat gihandin.",
+    "ckb": "نەتوانرا ڕاپۆرتی دەستنیشانکردن خۆکارانە بگەیەندرێت."
+  },
+  "Temporary program cleanup was not completed. Private signing state was kept.": {
+    "ar": "لم يكتمل تنظيف ملفات البرنامج المؤقتة. تم الاحتفاظ بحالة التوقيع الخاصة.",
+    "de": "Bereinigung temporärer Programmdateien nicht abgeschlossen. Privater Signierstatus wurde beibehalten.",
+    "ku": "Paqijkirina pelên demkî yên bernameyê neqediya. Rewşa taybet a îmzekirinê hat parastin.",
+    "ckb": "پاککردنەوەی فایلە کاتییەکانی بەرنامە تەواو نەبوو. دۆخی تایبەتی واژۆکردن پارێزرا."
+  },
+  "(unavailable)": {
+    "ar": "(غير متاح)",
+    "de": "(nicht verfügbar)",
+    "ku": "(tune ye)",
+    "ckb": "(بەردەست نییە)"
+  },
+  "Name": {
+    "ar": "الاسم",
+    "de": "Name",
+    "ku": "Nav",
+    "ckb": "ناو"
+  },
+  "Created (X509 = validity start)": {
+    "ar": "الإنشاء (X509 = بداية الصلاحية)",
+    "de": "Erstellt (X509 = Gültigkeitsbeginn)",
+    "ku": "Çêkirin (X509 = destpêka derbasdariyê)",
+    "ckb": "دروستکراو (X509 = دەستپێکی کارپێکراوی)"
+  },
+  "Device": {
+    "ar": "الجهاز",
+    "de": "Gerät",
+    "ku": "Amûr",
+    "ckb": "ئامێر"
+  },
+  "Serial number": {
+    "ar": "الرقم التسلسلي",
+    "de": "Seriennummer",
+    "ku": "Hejmara rêzê",
+    "ckb": "ژمارەی زنجیرەیی"
+  },
+  "Expires": {
+    "ar": "الانتهاء",
+    "de": "Ablauf",
+    "ku": "Dema qedandinê",
+    "ckb": "بەسەرچوون"
+  },
+  "Too many certificate entries; nothing selected": {
+    "ar": "عدد الشهادات أكبر من المسموح، لم يتم اختيار شيء",
+    "de": "Zu viele Zertifikateinträge; nichts ausgewählt",
+    "ku": "Sertîfîka pir in; tiştek nehat hilbijartin",
+    "ckb": "بڕوانامەکان زۆرتر لە سنوورن، هیچ هەڵنەبژێردرا"
+  },
+  "Certificate team does not match selected team": {
+    "ar": "فريق الشهادة لا يطابق الفريق المختار",
+    "de": "Zertifikatsteam stimmt nicht mit dem gewählten Team überein",
+    "ku": "Tîma sertîfîkayê bi tîma hilbijartî re lihev nayê",
+    "ckb": "تیمی بڕوانامە لەگەڵ تیمی هەڵبژێردراو ناگونجێت"
+  },
+  "Not confirmed. No certificate was revoked.": {
+    "ar": "لم يتم التأكيد. لم تُلغَ أي شهادة.",
+    "de": "Nicht bestätigt. Kein Zertifikat widerrufen.",
+    "ku": "Nehat piştrastkirin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "پشتڕاست نەکرایەوە. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "Apple error 7460: the development certificate limit has been reached. No certificate is revoked automatically.": {
+    "ar": "خطأ أبل 7460، وصلت لحد شهادات التطوير. لا يتم إلغاء أي شهادة تلقائياً.",
+    "de": "Apple-Fehler 7460: Das Limit für Entwicklungszertifikate ist erreicht. Kein Zertifikat wird automatisch widerrufen.",
+    "ku": "Çewtiya Apple 7460: Sînorê sertîfîkayên pêşxistinê hat gihîştin. Tu sertîfîka bi xweberî nayê betalkirin.",
+    "ckb": "هەڵەی Apple 7460، گەیشتیتە سنووری بڕوانامەکانی گەشەپێدان. هیچ بڕوانامەیەک خۆکارانە هەڵناوەشێندرێتەوە."
+  },
+  "Cancel without revoking certificates": {
+    "ar": "إلغاء العملية بدون إلغاء شهادات",
+    "de": "Ohne Zertifikatswiderruf abbrechen",
+    "ku": "Bê betalkirina sertîfîkayan betal bike",
+    "ckb": "بەبێ هەڵوەشاندنەوەی بڕوانامەکان هەڵبوەشێنەوە"
+  },
+  "Choose one certificate by name, device and full serial number.": {
+    "ar": "اختر شهادة واحدة بالاسم والجهاز والرقم التسلسلي الكامل.",
+    "de": "Ein Zertifikat anhand von Name, Gerät und vollständiger Seriennummer wählen.",
+    "ku": "Sertîfîkayekê li gor nav, amûr û hejmara rêzê ya tam hilbijêre.",
+    "ckb": "یەک بڕوانامە بە ناو، ئامێر و ژمارەی زنجیرەیی تەواو هەڵبژێرە."
+  },
+  "Warning: apps signed with the selected certificate may stop working, including Mirsa or SideStore.": {
+    "ar": "تحذير، التطبيقات الموقّعة بالشهادة المختارة قد تتوقف، ومنها مرسى أو SideStore.",
+    "de": "Warnung: Mit dem gewählten Zertifikat signierte Apps können nicht mehr funktionieren, auch Mirsa oder SideStore.",
+    "ku": "Hişyarî: Dibe ku sepanên bi sertîfîkaya hilbijartî îmzekirî nexebitin, di nav de Mirsa an SideStore.",
+    "ckb": "ئاگاداری، ئەپە واژۆکراوەکان بە بڕوانامەی هەڵبژێردراو لەوانەیە لە کار بکەون، لەوانە میرسا یان SideStore."
+  },
+  "No selection or a timeout cancels without revoking any certificate.": {
+    "ar": "عدم الاختيار أو انتهاء المهلة يلغي العملية بدون إلغاء أي شهادة.",
+    "de": "Ohne Auswahl oder bei Zeitablauf wird ohne Zertifikatswiderruf abgebrochen.",
+    "ku": "Bê hilbijartin an bi qedandina demê, bê betalkirina sertîfîkayekê tê rawestandin.",
+    "ckb": "هەڵنەبژاردن یان تەواوبوونی کات کردارەکە بەبێ هەڵوەشاندنەوەی هیچ بڕوانامەیەک هەڵدەوەشێنێتەوە."
+  },
+  "Not selectable: unverified identity": {
+    "ar": "غير قابلة للاختيار، هوية غير مؤكدة",
+    "de": "Nicht auswählbar: unbestätigte Identität",
+    "ku": "Nayê hilbijartin: nasnameya nepiştrastkirî",
+    "ckb": "هەڵنابژێردرێت، ناسنامە پشتڕاست نەکراوەتەوە"
+  },
+  "Nothing selected. No certificate was revoked.": {
+    "ar": "لم يتم الاختيار. لم تُلغَ أي شهادة.",
+    "de": "Nichts ausgewählt. Kein Zertifikat widerrufen.",
+    "ku": "Tiştek nehat hilbijartin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "هیچ هەڵنەبژێردرا. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "Confirm revoking only this certificate": {
+    "ar": "تأكيد إلغاء هذه الشهادة فقط",
+    "de": "Widerruf nur dieses Zertifikats bestätigen",
+    "ku": "Tenê betalkirina vê sertîfîkayê piştrast bike",
+    "ckb": "هەڵوەشاندنەوەی تەنها ئەم بڕوانامەیە پشتڕاست بکەرەوە"
+  },
+  "Warning: every app using this certificate may stop working, including Mirsa or SideStore.": {
+    "ar": "تحذير، كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.",
+    "de": "Warnung: Jede App mit diesem Zertifikat kann nicht mehr funktionieren, auch Mirsa oder SideStore.",
+    "ku": "Hişyarî: Her sepaneke ku vê sertîfîkayê bi kar tîne dikare nexebite, di nav de Mirsa an SideStore.",
+    "ckb": "ئاگاداری، هەر ئەپێک ئەم بڕوانامەیە بەکاربهێنێت لەوانەیە لە کار بکەوێت، لەوانە میرسا یان SideStore."
+  },
+  "If you are not sure, choose cancel. Only this certificate will be revoked.": {
+    "ar": "إذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.",
+    "de": "Wenn du unsicher bist, brich ab. Nur dieses Zertifikat wird widerrufen.",
+    "ku": "Heke ne bawer î, betal bike. Tenê ev sertîfîka dê were betalkirin.",
+    "ckb": "ئەگەر دڵنیا نیت، هەڵوەشاندنەوە هەڵبژێرە. تەنها ئەم بڕوانامەیە هەڵدەوەشێندرێتەوە."
+  },
+  "Revoke this certificate": {
+    "ar": "إلغاء هالشهادة",
+    "de": "Dieses Zertifikat widerrufen",
+    "ku": "Vê sertîfîkayê betal bike",
+    "ckb": "ئەم بڕوانامەیە هەڵبوەشێنەوە"
+  },
+  "Revocation not confirmed. No certificate was revoked.": {
+    "ar": "لم يتم تأكيد الإلغاء. لم تُلغَ أي شهادة.",
+    "de": "Widerruf nicht bestätigt. Kein Zertifikat widerrufen.",
+    "ku": "Betalkirin nehat piştrastkirin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "هەڵوەشاندنەوە پشتڕاست نەکرایەوە. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "The selected certificate changed or disappeared. Stopped without revoking it.": {
+    "ar": "تغيرت الشهادة المختارة أو اختفت. توقّفنا بدون إلغاء.",
+    "de": "Das gewählte Zertifikat wurde geändert oder ist verschwunden. Ohne Widerruf gestoppt.",
+    "ku": "Sertîfîkaya hilbijartî guherî an winda bû. Bê betalkirinê hat rawestandin.",
+    "ckb": "بڕوانامەی هەڵبژێردراو گۆڕا یان ون بوو. بەبێ هەڵوەشاندنەوە وەستا."
+  },
+  "Certificate: listing existing development certificates.": {
+    "ar": "الشهادة، عم نعرض شهادات التطوير الموجودة.",
+    "de": "Zertifikat: Vorhandene Entwicklungszertifikate werden aufgelistet.",
+    "ku": "Sertîfîka: Sertîfîkayên pêşxistinê yên heyî tên lîstekirin.",
+    "ckb": "بڕوانامە، بڕوانامەکانی گەشەپێدانی هەبوو لیست دەکرێن."
+  },
+  "Certificate: reusing a valid existing certificate with a local key.": {
+    "ar": "الشهادة، عم نعيد استخدام شهادة موجودة وصالحة مع مفتاح محلي.",
+    "de": "Zertifikat: Gültiges vorhandenes Zertifikat mit lokalem Schlüssel wird wiederverwendet.",
+    "ku": "Sertîfîka: Sertîfîkaya heyî û derbasdar bi mifteyeke herêmî ji nû ve tê bikaranîn.",
+    "ckb": "بڕوانامە، بڕوانامەیەکی هەبوو و دروست بە کلیلێکی ناوخۆیی دووبارە بەکاردەهێنرێت."
+  },
+  "Certificate: %d existing certificate(s), none matches a private key on this device. Requesting a new certificate; nothing is revoked.": {
+    "ar": "الشهادة، توجد %d شهادة، ولا واحدة تطابق مفتاحاً خاصاً على هالجهاز. عم نطلب شهادة جديدة، ما رح تُلغى أي شهادة.",
+    "de": "Zertifikat: %d vorhanden, keines passt zu einem privaten Schlüssel auf diesem Gerät. Neues Zertifikat wird angefordert; nichts wird widerrufen.",
+    "ku": "Sertîfîka: %d sertîfîka hene, tu yek bi mifteyeke taybet a li ser vê amûrê re lihev nayê. Sertîfîkayeke nû tê xwestin; tiştek nayê betalkirin.",
+    "ckb": "بڕوانامە، %d بڕوانامە هەیە، هیچ کامیان لەگەڵ کلیلی تایبەتی ئەم ئامێرە ناگونجێت. داوای بڕوانامەیەکی نوێ دەکرێت، هیچ هەڵناوەشێندرێتەوە."
+  },
+  "Certificate: none found. Requesting a new certificate.": {
+    "ar": "الشهادة، لم نعثر على شهادة. عم نطلب شهادة جديدة.",
+    "de": "Zertifikat: Keines gefunden. Neues Zertifikat wird angefordert.",
+    "ku": "Sertîfîka: Tu yek nehat dîtin. Sertîfîkayeke nû tê xwestin.",
+    "ckb": "بڕوانامە، هیچ نەدۆزرایەوە. داوای بڕوانامەیەکی نوێ دەکرێت."
+  },
+  "Apple error 7460: no room for a new certificate. Nothing will be revoked without your selection and confirmation.": {
+    "ar": "خطأ أبل 7460، لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك.",
+    "de": "Apple-Fehler 7460: Kein Platz für ein neues Zertifikat. Ohne deine Auswahl und Bestätigung wird nichts widerrufen.",
+    "ku": "Çewtiya Apple 7460: Ji bo sertîfîkayeke nû cih tune ye. Bê hilbijartin û piştrastkirina te tiştek nayê betalkirin.",
+    "ckb": "هەڵەی Apple 7460، شوێن بۆ بڕوانامەی نوێ نییە. بەبێ هەڵبژاردن و پشتڕاستکردنەوەی تۆ هیچ هەڵناوەشێندرێتەوە."
+  },
+  "Only the certificate you confirmed will be revoked. No automatic retry.": {
+    "ar": "سيتم إلغاء الشهادة التي أكّدتها فقط. لا توجد إعادة تلقائية.",
+    "de": "Nur das von dir bestätigte Zertifikat wird widerrufen. Kein automatischer Neuversuch.",
+    "ku": "Tenê sertîfîkaya ku te piştrast kiriye dê were betalkirin. Dubarekirina xweber tune ye.",
+    "ckb": "تەنها ئەو بڕوانامەیەی پشتڕاستت کردەوە هەڵدەوەشێندرێتەوە. هەوڵدانەوەی خۆکار نییە."
+  },
+  "Could not verify the certificate list after revocation. No new request.": {
+    "ar": "تعذّر التحقّق من قائمة الشهادات بعد الإلغاء. لا يوجد طلب جديد.",
+    "de": "Zertifikatsliste nach Widerruf nicht prüfbar. Keine neue Anfrage.",
+    "ku": "Piştî betalkirinê lîsteya sertîfîkayan nehat piştrastkirin. Daxwaza nû tune ye.",
+    "ckb": "نەتوانرا لیستی بڕوانامەکان دوای هەڵوەشاندنەوە پشتڕاست بکرێتەوە. داواکاریی نوێ نییە."
+  },
+  "The revoked certificate's removal was not confirmed. No new request or retry.": {
+    "ar": "لم يتأكد اختفاء الشهادة الملغاة. لا يوجد طلب جديد أو إعادة.",
+    "de": "Entfernung des widerrufenen Zertifikats nicht bestätigt. Keine neue Anfrage oder Wiederholung.",
+    "ku": "Rakirina sertîfîkaya betalkirî nehat piştrastkirin. Daxwaza nû an dubarekirin tune ye.",
+    "ckb": "لابردنی بڕوانامە هەڵوەشاوەکە پشتڕاست نەکرایەوە. داواکاریی نوێ یان هەوڵدانەوە نییە."
+  },
+  "Selected certificate revocation confirmed. Requesting a new certificate exactly once.": {
+    "ar": "تم التأكد من إلغاء الشهادة المختارة. طلب شهادة جديدة مرة واحدة فقط.",
+    "de": "Widerruf des gewählten Zertifikats bestätigt. Ein neues Zertifikat wird genau einmal angefordert.",
+    "ku": "Betalkirina sertîfîkaya hilbijartî hat piştrastkirin. Sertîfîkayeke nû tenê carekê tê xwestin.",
+    "ckb": "هەڵوەشاندنەوەی بڕوانامەی هەڵبژێردراو پشتڕاست کرایەوە. تەنها یەک جار داوای بڕوانامەی نوێ دەکرێت."
+  },
+  "Certificate: requested. Reading it back.": {
+    "ar": "الشهادة، تم طلبها. عم نقرأها مجدداً.",
+    "de": "Zertifikat: Angefordert. Wird zurückgelesen.",
+    "ku": "Sertîfîka: Hat xwestin. Ji nû ve tê xwendin.",
+    "ckb": "بڕوانامە، داوا کرا. دووبارە دەخوێندرێتەوە."
+  },
+  "Certificate: new certificate ready.": {
+    "ar": "الشهادة، الشهادة الجديدة جاهزة.",
+    "de": "Zertifikat: Neues Zertifikat bereit.",
+    "ku": "Sertîfîka: Sertîfîkaya nû amade ye.",
+    "ckb": "بڕوانامە، بڕوانامەی نوێ ئامادەیە."
+  },
+  "New certificate not available; stopped without another CSR": {
+    "ar": "الشهادة الجديدة غير متاحة، توقّفنا بدون طلب توقيع شهادة إضافي",
+    "de": "Neues Zertifikat nicht verfügbar; ohne weitere CSR gestoppt",
+    "ku": "Sertîfîkaya nû tune ye; bê daxwazeke din a CSR hat rawestandin",
+    "ckb": "بڕوانامەی نوێ بەردەست نییە، بەبێ داواکارییەکی تری CSR وەستا"
+  },
+  "App IDs: listing existing App IDs.": {
+    "ar": "معرّفات التطبيقات، عم نعرض المعرّفات الموجودة.",
+    "de": "App-IDs: Vorhandene App-IDs werden aufgelistet.",
+    "ku": "App ID: Nasnameyên sepanan ên heyî tên lîstekirin.",
+    "ckb": "App ID، ناسنامەکانی ئەپی هەبوو لیست دەکرێن."
+  },
+  "App ID (%s): reusing existing App ID.": {
+    "ar": "معرّف التطبيق (%s)، عم نعيد استخدام المعرّف الموجود.",
+    "de": "App-ID (%s): Vorhandene App-ID wird wiederverwendet.",
+    "ku": "App ID (%s): Nasnameya heyî ji nû ve tê bikaranîn.",
+    "ckb": "App ID (%s)، ناسنامەی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App ID (%s): registering new App ID.": {
+    "ar": "معرّف التطبيق (%s)، عم نسجّل معرّفاً جديداً.",
+    "de": "App-ID (%s): Neue App-ID wird registriert.",
+    "ku": "App ID (%s): Nasnameyeke nû tê tomarkirin.",
+    "ckb": "App ID (%s)، ناسنامەیەکی نوێ تۆمار دەکرێت."
+  },
+  "App group: reusing existing group.": {
+    "ar": "مجموعة التطبيقات، عم نعيد استخدام المجموعة الموجودة.",
+    "de": "App-Gruppe: Vorhandene Gruppe wird wiederverwendet.",
+    "ku": "Koma sepanan: Koma heyî ji nû ve tê bikaranîn.",
+    "ckb": "گرووپی ئەپ، گرووپی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App group: registering new group.": {
+    "ar": "مجموعة التطبيقات، عم نسجّل مجموعة جديدة.",
+    "de": "App-Gruppe: Neue Gruppe wird registriert.",
+    "ku": "Koma sepanan: Komeke nû tê tomarkirin.",
+    "ckb": "گرووپی ئەپ، گرووپێکی نوێ تۆمار دەکرێت."
+  },
+  "starting local signing": {
+    "ar": "بدء التوقيع المحلي",
+    "de": "Lokales Signieren wird gestartet",
+    "ku": "îmzekirina herêmî dest pê dike",
+    "ckb": "واژۆکردنی ناوخۆیی دەست پێ دەکات"
+  },
+  "verifying signed IPA again": {
+    "ar": "إعادة التحقّق من ملف IPA الموقّع",
+    "de": "Signierte IPA erneut prüfen",
+    "ku": "IPA ya îmzekirî dîsa tê kontrolkirin",
+    "ckb": "IPA ـی واژۆکراو دووبارە دەپشکنرێت"
+  },
+  "hashing signed IPA": {
+    "ar": "حساب بصمة ملف IPA الموقّع",
+    "de": "Prüfwert der signierten IPA berechnen",
+    "ku": "hesaba kontrolê ya IPA ya îmzekirî tê çêkirin",
+    "ckb": "پەنجەمۆری IPA ـی واژۆکراو هەژمار دەکرێت"
+  },
+  "local signing finished": {
+    "ar": "اكتمل التوقيع المحلي",
+    "de": "Lokales Signieren abgeschlossen",
+    "ku": "îmzekirina herêmî qediya",
+    "ckb": "واژۆکردنی ناوخۆیی تەواو بوو"
+  },
+  "Signing: %s (%ds elapsed).": {
+    "ar": "التوقيع، %s (مرّ %d ثانية).",
+    "de": "Signieren: %s (%d s vergangen).",
+    "ku": "Îmzekirin: %s (%d çirke derbas bûn).",
+    "ckb": "واژۆکردن، %s (%d چرکە تێپەڕیوە)."
+  },
+  "bundle %d/%d (%s)": {
+    "ar": "حزمة %d/%d (%s)",
+    "de": "Bundle %d/%d (%s)",
+    "ku": "bundle %d/%d (%s)",
+    "ckb": "گورزە %d/%d (%s)"
+  },
+  "bundle (%s)": {
+    "ar": "حزمة (%s)",
+    "de": "Bundle (%s)",
+    "ku": "bundle (%s)",
+    "ckb": "گورزە (%s)"
+  },
+  "signing %s": {
+    "ar": "توقيع %s",
+    "de": "%s signieren",
+    "ku": "%s tê îmzekirin",
+    "ckb": "%s واژۆ دەکرێت"
+  },
+  "CodeResources for %s": {
+    "ar": "موارد CodeResources لـ %s",
+    "de": "CodeResources für %s",
+    "ku": "CodeResources ji bo %s",
+    "ckb": "CodeResources بۆ %s"
+  },
+  "code signature for %s": {
+    "ar": "توقيع الكود لـ %s",
+    "de": "Codesignatur für %s",
+    "ku": "îmzeya kodê ji bo %s",
+    "ckb": "واژۆی کۆد بۆ %s"
+  },
+  "%s, loose library %d/%d": {
+    "ar": "%s، مكتبة منفصلة %d/%d",
+    "de": "%s, eigenständige Bibliothek %d/%d",
+    "ku": "%s, pirtûkxaneya serbixwe %d/%d",
+    "ckb": "%s، کتێبخانەی سەربەخۆ %d/%d"
+  },
+  "CodeResources for %s, file %d/%d": {
+    "ar": "موارد CodeResources لـ %s، ملف %d/%d",
+    "de": "CodeResources für %s, Datei %d/%d",
+    "ku": "CodeResources ji bo %s, pel %d/%d",
+    "ckb": "CodeResources بۆ %s، فایل %d/%d"
+  },
+  "checking signing key and certificate": {
+    "ar": "التحقّق من مفتاح التوقيع والشهادة",
+    "de": "Signierschlüssel und Zertifikat prüfen",
+    "ku": "mifteya îmzekirinê û sertîfîka tên kontrolkirin",
+    "ckb": "کلیلی واژۆکردن و بڕوانامە دەپشکنرێن"
+  },
+  "extracting IPA": {
+    "ar": "فك ضغط ملف IPA",
+    "de": "IPA entpacken",
+    "ku": "IPA tê vekirin",
+    "ckb": "IPA دەکرێتەوە"
+  },
+  "extracting IPA, file %d/%d": {
+    "ar": "فك ضغط IPA، ملف %d/%d",
+    "de": "IPA entpacken, Datei %d/%d",
+    "ku": "IPA tê vekirin, pel %d/%d",
+    "ckb": "IPA دەکرێتەوە، فایل %d/%d"
+  },
+  "checking %d bundle executables": {
+    "ar": "التحقّق من %d ملف تنفيذي للحزم",
+    "de": "%d ausführbare Bundle-Dateien prüfen",
+    "ku": "%d pelên xebitandinê yên bundle tên kontrolkirin",
+    "ckb": "%d فایلی جێبەجێکراوی گورزە دەپشکنرێن"
+  },
+  "checking provisioning profiles": {
+    "ar": "التحقّق من ملفات تعريف التوقيع",
+    "de": "Bereitstellungsprofile prüfen",
+    "ku": "profîlên dabînkirinê tên kontrolkirin",
+    "ckb": "پڕۆفایلەکانی دابینکردن دەپشکنرێن"
+  },
+  "writing signed IPA": {
+    "ar": "كتابة ملف IPA الموقّع",
+    "de": "Signierte IPA schreiben",
+    "ku": "IPA ya îmzekirî tê nivîsandin",
+    "ckb": "IPA ـی واژۆکراو دەنووسرێت"
+  },
+  "writing signed IPA, entry %d/%d": {
+    "ar": "كتابة IPA الموقّع، عنصر %d/%d",
+    "de": "Signierte IPA schreiben, Eintrag %d/%d",
+    "ku": "IPA ya îmzekirî tê nivîsandin, hêman %d/%d",
+    "ckb": "IPA ـی واژۆکراو دەنووسرێت، دانە %d/%d"
+  },
+  "verifying signed IPA": {
+    "ar": "التحقّق من ملف IPA الموقّع",
+    "de": "Signierte IPA prüfen",
+    "ku": "IPA ya îmzekirî tê kontrolkirin",
+    "ckb": "IPA ـی واژۆکراو دەپشکنرێت"
+  },
+  "verifying, extracting file %d/%d": {
+    "ar": "التحقّق وفك ضغط ملف %d/%d",
+    "de": "Prüfen, Datei %d/%d entpacken",
+    "ku": "kontrolkirin, pel %d/%d tê vekirin",
+    "ckb": "پشکنین، فایلی %d/%d دەکرێتەوە"
+  },
+  "verifying bundle %d/%d (%s)": {
+    "ar": "التحقّق من الحزمة %d/%d (%s)",
+    "de": "Bundle %d/%d (%s) prüfen",
+    "ku": "bundle %d/%d (%s) tê kontrolkirin",
+    "ckb": "گورزەی %d/%d (%s) دەپشکنرێت"
+  },
+  "verifying bundle %d/%d (%s) resources": {
+    "ar": "التحقّق من موارد الحزمة %d/%d (%s)",
+    "de": "Ressourcen von Bundle %d/%d (%s) prüfen",
+    "ku": "çavkaniyên bundle %d/%d (%s) tên kontrolkirin",
+    "ckb": "سەرچاوەکانی گورزەی %d/%d (%s) دەپشکنرێن"
+  },
+  "verifying loose library %d/%d": {
+    "ar": "التحقّق من المكتبة المنفصلة %d/%d",
+    "de": "Eigenständige Bibliothek %d/%d prüfen",
+    "ku": "pirtûkxaneya serbixwe %d/%d tê kontrolkirin",
+    "ckb": "کتێبخانەی سەربەخۆی %d/%d دەپشکنرێت"
+  },
+  "main": {
+    "ar": "الرئيسي",
+    "de": "Haupt-App",
+    "ku": "sereke",
+    "ckb": "سەرەکی"
+  },
+  "framework": {
+    "ar": "إطار العمل",
+    "de": "Framework",
+    "ku": "çarçove",
+    "ckb": "چوارچێوە"
+  },
+  "bundle": {
+    "ar": "حزمة",
+    "de": "Bundle",
+    "ku": "bundle",
+    "ckb": "گورزە"
+  },
+  "Tap once to enable Picture in Picture (PiP), keep the floating window open, then open Settings.": {
+    "ar": "اضغط الزر مرة وحدة لتفعيل صورة داخل صورة (PiP)، خلّي النافذة العائمة مفتوحة، وافتح الإعدادات.",
+    "de": "Einmal tippen, um Bild-in-Bild (PiP) zu aktivieren. Das schwebende Fenster offen lassen und Einstellungen öffnen.",
+    "ku": "Carekê bitikîne da Wêne di Wêneyê de (PiP) çalak bibe, paceya herikbar vekirî bihêle û Mîhengan veke.",
+    "ckb": "جارێک دوگمەکە دابگرە بۆ چالاککردنی وێنە لەناو وێنە (PiP)، پەنجەرەی بچووک کراوە بهێڵەوە و ڕێکخستنەکان بکەرەوە."
+  },
+  "Picture in Picture is unavailable here. Stopped because the app may otherwise be suspended in the background.": {
+    "ar": "صورة داخل صورة مو متاحة هون. ما رح نكمل لأن التطبيق ممكن يتوقف بالخلفية بدونها.",
+    "de": "Bild-in-Bild ist hier nicht verfügbar. Gestoppt, da die App sonst im Hintergrund angehalten werden könnte.",
+    "ku": "Wêne di Wêneyê de li vir tune ye. Hat rawestandin ji ber ku bê wê sepan dikare li paşperdeyê were rawestandin.",
+    "ckb": "وێنە لەناو وێنە لێرە بەردەست نییە. وەستا چونکە ئەگەرنا ئەپەکە لە پاشبنەمادا ڕادەگیرێت."
+  },
+  "The system denied Picture in Picture. Tap again or reopen the page.": {
+    "ar": "رفض النظام صورة داخل صورة. اضغط الزر مرة ثانية أو افتح الصفحة من جديد.",
+    "de": "Das System hat Bild-in-Bild abgelehnt. Erneut tippen oder die Seite neu öffnen.",
+    "ku": "Pergalê Wêne di Wêneyê de red kir. Dîsa bitikîne an rûpelê ji nû ve veke.",
+    "ckb": "سیستەم وێنە لەناو وێنەی ڕەت کردەوە. دووبارە دابگرە یان پەڕەکە بکەرەوە."
+  },
+  "The button was not tapped in time. Stopped before any device action.": {
+    "ar": "ما انضغط الزر بالوقت المحدد. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Die Schaltfläche wurde nicht rechtzeitig gedrückt. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Bişkok di dema diyarkirî de nehat tikandin. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "دوگمەکە لە کاتی دیاریکراودا دانەگیرا. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "Picture in Picture is not active. Stopped before any device action.": {
+    "ar": "صورة داخل صورة مو شغّالة. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Bild-in-Bild ist nicht aktiv. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Wêne di Wêneyê de ne çalak e. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "وێنە لەناو وێنە چالاک نییە. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "The session is closed. Stopped before any device action.": {
+    "ar": "الجلسة مسكّرة. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Die Sitzung ist geschlossen. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Danişîn girtî ye. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "دانیشتنەکە داخراوە. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "Background keepalive is already active.": {
+    "ar": "الإبقاء بالخلفية شغّال من قبل.",
+    "de": "Hintergrundaktivhaltung ist bereits aktiv.",
+    "ku": "Çalakkirina paşperdeyê jixwe çalak e.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما پێشتر چالاکە."
+  },
+  "Background keepalive is not active.": {
+    "ar": "الإبقاء بالخلفية مو شغّال.",
+    "de": "Hintergrundaktivhaltung ist nicht aktiv.",
+    "ku": "Çalakkirina paşperdeyê ne çalak e.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما چالاک نییە."
+  },
+  "Could not start background keepalive (silent audio). Stopped before any device action.": {
+    "ar": "ما قدرنا نشغّل الإبقاء بالخلفية (صوت صامت). توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Hintergrundaktivhaltung mit lautlosem Audio konnte nicht gestartet werden. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Çalakkirina paşperdeyê bi dengê bêdeng dest pê nekir. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "نەتوانرا بەچالاکهێشتنەوەی پاشبنەما (دەنگی بێدەنگ) دەست پێ بکات. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "Background keepalive is running with silent audio. It is not guaranteed; stay near the screen.": {
+    "ar": "الإبقاء بالخلفية شغّال بصوت صامت. لا ضمان مطلق، ابقَ قريب من الشاشة.",
+    "de": "Hintergrundaktivhaltung läuft mit lautlosem Audio. Keine Garantie; bleib in Bildschirmnähe.",
+    "ku": "Çalakkirina paşperdeyê bi dengê bêdeng dixebite. Garantî tune ye; nêzî ekranê bimîne.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما بە دەنگی بێدەنگ کار دەکات. مسۆگەر نییە، نزیکی شاشەکە بمێنەوە."
+  },
+  "If a-Shell requests Local Network access, tap Allow. If no prompt appears, open Settings, Privacy & Security, Local Network and enable a-Shell. Wi-Fi and LocalDevVPN must be connected.": {
+    "ar": "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
+    "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
+    "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
+  },
+  "Network request sent. We cannot read iOS permission directly; sending alone does not confirm permission is enabled.": {
+    "ar": "تم إرسال طلب الشبكة. ما فينا نقرأ إذن iOS مباشرة، نجاح الإرسال وحده مو تأكيد إن الإذن مفعّل.",
+    "de": "Netzwerkanfrage gesendet. Die iOS-Berechtigung kann nicht direkt ausgelesen werden; erfolgreiches Senden bestätigt sie nicht.",
+    "ku": "Daxwaza torê hat şandin. Em nikarin destûra iOS rasterast bixwînin; şandin bi tenê çalakbûna destûrê piştrast nake.",
+    "ckb": "داواکاریی تۆڕ نێردرا. ناتوانین ڕێگەپێدانی iOS ڕاستەوخۆ بخوێنینەوە، تەنها ناردن پشتڕاستی ناکاتەوە کە ڕێگەپێدان چالاکە."
+  },
+  "Open the installer in a-Shell.": {
+    "ar": "افتح المثبّت من a-Shell.",
+    "de": "Installer in a-Shell öffnen.",
+    "ku": "Sazkerê di a-Shell de veke.",
+    "ckb": "دامەزرێنەر لە a-Shell بکەرەوە."
+  },
+  "Connect to Wi-Fi. Mobile data alone is not enough for pairing.": {
+    "ar": "اتصل بشبكة Wi-Fi، بيانات الهاتف لحالها ما بتكفي للاقتران.",
+    "de": "Mit WLAN verbinden. Mobile Daten allein reichen zur Kopplung nicht aus.",
+    "ku": "Bi Wi-Fi ve girêde. Daneyên mobîl bi tenê ji bo cotkirinê ne bes in.",
+    "ckb": "بە Wi-Fi پەیوەست بە. تەنها داتای مۆبایل بۆ جووتکردن بەس نییە."
+  },
+  "Local Network access denied. %s": {
+    "ar": "الوصول للشبكة المحلية مرفوض. %s",
+    "de": "Zugriff auf lokales Netzwerk verweigert. %s",
+    "ku": "Destûra tora herêmî hat redkirin. %s",
+    "ckb": "دەستگەیشتن بە تۆڕی ناوخۆیی ڕەت کرایەوە. %s"
+  },
+  "Could not send the Local Network request. %s": {
+    "ar": "ما قدرنا نرسل طلب الشبكة المحلية. %s",
+    "de": "Anfrage an das lokale Netzwerk konnte nicht gesendet werden. %s",
+    "ku": "Daxwaza tora herêmî nehat şandin. %s",
+    "ckb": "نەتوانرا داواکاریی تۆڕی ناوخۆیی بنێردرێت. %s"
+  },
+  "To make Pair with Mirsa appear, keep the floating window active, turn Wi-Fi off and on, and wait for reconnection. If mobile data is on, toggle Airplane Mode instead. Check Wi-Fi and LocalDevVPN are connected. Then open Settings, Privacy & Security, Developer Mode and tap Pair with Mirsa. The code appears in the floating window after tapping, not before.": {
+    "ar": "خطوة أساسية لظهور Pair with Mirsa، خلّي النافذة العائمة شغّالة وطفّي الـWi-Fi وشغّله، واستنّى يرجع يتصل. إذا بيانات الهاتف شغّالة، فعّل وضع الطيران واطفيه بدل هالخطوة، وتأكّد رجع اتصال الـWi-Fi وLocalDevVPN. بعدين افتح الإعدادات ثم الخصوصية والأمان ثم وضع المطوّر، واضغط Pair with Mirsa. الكود بيظهر بالنافذة العائمة بعد الضغط، مو قبل.",
+    "de": "Damit Pair with Mirsa erscheint, das schwebende Fenster aktiv lassen, WLAN aus- und einschalten und auf die Verbindung warten. Bei aktiven mobilen Daten stattdessen den Flugmodus ein- und ausschalten. WLAN und LocalDevVPN prüfen. Dann Einstellungen, Datenschutz & Sicherheit, Entwicklermodus öffnen und Pair with Mirsa antippen. Der Code erscheint erst danach im schwebenden Fenster.",
+    "ku": "Da Pair with Mirsa xuya bibe, paceya herikbar çalak bihêle, Wi-Fi bigire û veke û li benda girêdanê bimîne. Heke daneyên mobîl çalak in, li şûna vê Moda Balafirê çalak û neçalak bike. Girêdana Wi-Fi û LocalDevVPN kontrol bike. Piştre Mîheng, Nepenî û Ewlehî, Moda Pêşdebir veke û Pair with Mirsa bitikîne. Kod piştî tikandinê di paceya herikbar de xuya dibe, ne berî wê.",
+    "ckb": "بۆ دەرکەوتنی Pair with Mirsa پەنجەرەی بچووک چالاک بهێڵەوە، Wi-Fi بکوژێنەوە و دایگیرسێنەوە و چاوەڕێی پەیوەستبوونەوە بکە. ئەگەر داتای مۆبایل چالاکە، لە جیاتی ئەوە دۆخی فڕین چالاک و ناچالاک بکە. دڵنیا بە Wi-Fi و LocalDevVPN پەیوەستن. پاشان ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر بکەرەوە و Pair with Mirsa دابگرە. کۆدەکە دوای داگرتن لە پەنجەرەی بچووک دەردەکەوێت، نەک پێشتر."
+  },
+  "app": {
+    "ar": "التطبيق",
+    "de": "App",
+    "ku": "sepan",
+    "ckb": "ئەپ"
+  },
+  "push": {
+    "ar": "الإشعار",
+    "de": "Push",
+    "ku": "push",
+    "ckb": "push"
+  },
+  "sms": {
+    "ar": "SMS",
+    "de": "SMS",
+    "ku": "SMS",
+    "ckb": "SMS"
+  },
+  " or ": {
+    "ar": " أو ",
+    "de": " oder ",
+    "ku": " an ",
+    "ckb": " یان "
+  },
+  ", ": {
+    "ar": "، ",
+    "de": ", ",
+    "ku": ", ",
+    "ckb": "، "
+  },
+  "Device & pairing": {
+    "ar": "الجهاز والاقتران",
+    "de": "Gerät und Kopplung",
+    "ku": "Amûr û cotkirin",
+    "ckb": "ئامێر و جووتکردن"
+  },
+  "Apple sign-in": {
+    "ar": "تسجيل الدخول إلى Apple",
+    "de": "Apple-Anmeldung",
+    "ku": "Têketina Apple",
+    "ckb": "چوونەژوورەوەی Apple"
+  },
+  "Certificate": {
+    "ar": "الشهادة",
+    "de": "Zertifikat",
+    "ku": "Sertîfîka",
+    "ckb": "بڕوانامە"
+  },
+  "App ID & group": {
+    "ar": "معرّف التطبيق والمجموعة",
+    "de": "App-ID und Gruppe",
+    "ku": "Nasname û koma sepanê",
+    "ckb": "ناسنامە و گرووپی ئەپ"
+  },
+  "Profiles": {
+    "ar": "ملفات التوقيع",
+    "de": "Profile",
+    "ku": "Profîl",
+    "ckb": "پرۆفایلەکان"
+  },
+  "Local signing": {
+    "ar": "التوقيع على الجهاز",
+    "de": "Lokales Signieren",
+    "ku": "Îmzekirina herêmî",
+    "ckb": "واژۆکردنی ناوخۆیی"
+  },
+  "Upload": {
+    "ar": "الرفع",
+    "de": "Hochladen",
+    "ku": "Barkirin",
+    "ckb": "بارکردن"
+  },
+  "Install": {
+    "ar": "التثبيت",
+    "de": "Installieren",
+    "ku": "Sazkirin",
+    "ckb": "دامەزراندن"
+  },
+  "Cleanup": {
+    "ar": "التنظيف",
+    "de": "Bereinigung",
+    "ku": "Paqijkirin",
+    "ckb": "پاککردنەوە"
+  },
+  "Session handoff": {
+    "ar": "نقل الجلسة",
+    "de": "Sitzungsübergabe",
+    "ku": "Veguhestina rûniştinê",
+    "ckb": "گواستنەوەی دانیشتن"
+  },
+  "done": {
+    "ar": "مكتمل",
+    "de": "fertig",
+    "ku": "qediya",
+    "ckb": "تەواو"
+  },
+  "warn": {
+    "ar": "تحذير",
+    "de": "Warnung",
+    "ku": "hişyarî",
+    "ckb": "ئاگاداری"
+  },
+  "failed": {
+    "ar": "فشل",
+    "de": "fehlgeschlagen",
+    "ku": "bi ser neket",
+    "ckb": "سەرکەوتوو نەبوو"
+  },
+  "skipped": {
+    "ar": "متخطّى",
+    "de": "übersprungen",
+    "ku": "hat derbaskirin",
+    "ckb": "تێپەڕێندرا"
+  },
+  "pending": {
+    "ar": "بالانتظار",
+    "de": "ausstehend",
+    "ku": "li bendê",
+    "ckb": "چاوەڕوان"
+  },
+  "running": {
+    "ar": "قيد التشغيل",
+    "de": "läuft",
+    "ku": "dixebite",
+    "ckb": "بەردەوامە"
+  },
+  "Wait {value0}s before requesting another code.": {
+    "ar": "استنّى {value0} ثانية قبل طلب رمز جديد.",
+    "de": "Vor der nächsten Codeanforderung {value0} s warten.",
+    "ku": "Berî daxwaza kodeke din {value0} çirke bisekine.",
+    "ckb": "پێش داواکردنی کۆدێکی تر {value0} چرکە چاوەڕێ بکە."
+  },
+  "Confirm {value0}": {
+    "ar": "تأكيد {value0}",
+    "de": "{value0} bestätigen",
+    "ku": "{value0} piştrast bike",
+    "ckb": "{value0} پشتڕاست بکەرەوە"
+  },
+  " Wait {value0}s to resend.": {
+    "ar": " استنّى {value0} ثانية لإعادة الإرسال.",
+    "de": " Vor erneutem Senden {value0} s warten.",
+    "ku": " Ji bo dîsa şandinê {value0} çirke bisekine.",
+    "ckb": " بۆ ناردنەوە {value0} چرکە چاوەڕێ بکە."
+  },
+  "chunk {value0}/{value1} {value2} {value3} / {value4} MB": {
+    "ar": "جزء {value0}/{value1} {value2} {value3} / {value4} MB",
+    "de": "Teil {value0}/{value1} {value2} {value3} / {value4} MB",
+    "ku": "Parçe {value0}/{value1} {value2} {value3} / {value4} MB",
+    "ckb": "بەش {value0}/{value1} {value2} {value3} / {value4} MB"
+  },
+  "Upload: {value0}% (chunk {value1}/{value2}, {value3} of {value4} MB).": {
+    "ar": "الرفع {value0}% (جزء {value1}/{value2}، {value3} من {value4} MB).",
+    "de": "Hochladen: {value0}% (Teil {value1}/{value2}, {value3} von {value4} MB).",
+    "ku": "Barkirin: {value0}% (parçe {value1}/{value2}, {value3} ji {value4} MB).",
+    "ckb": "بارکردن {value0}% (بەش {value1}/{value2}، {value3} لە {value4} MB)."
+  },
+  "iOS: {value0}": {
+    "ar": "iOS {value0}",
+    "de": "iOS: {value0}",
+    "ku": "iOS: {value0}",
+    "ckb": "iOS {value0}"
+  },
+  "Installing: {value0}% ({value1}).": {
+    "ar": "التثبيت {value0}% ({value1}).",
+    "de": "Installieren: {value0}% ({value1}).",
+    "ku": "Sazkirin: {value0}% ({value1}).",
+    "ckb": "دامەزراندن {value0}% ({value1})."
+  },
+  "Device step still running ({value0}s elapsed).": {
+    "ar": "خطوة الجهاز بعدها شغّالة (مرّ {value0} ثانية).",
+    "de": "Geräteschritt läuft noch ({value0} s vergangen).",
+    "ku": "Gava amûrê hê jî dixebite ({value0} çirke derbas bûn).",
+    "ckb": "هەنگاوی ئامێر هێشتا بەردەوامە ({value0} چرکە تێپەڕیوە)."
+  },
+  "Same as the installed Mirsa: {value0}.": {
+    "ar": "مطابق لمرسى المثبّت، {value0}.",
+    "de": "Wie beim installierten Mirsa: {value0}.",
+    "ku": "Wek Mirsa ya sazkirî ye: {value0}.",
+    "ckb": "وەک میرسای دامەزراوە، {value0}."
+  },
+  "Differs from the installed Mirsa: {value0}. Mirsa may not see its saved sign-in. Continuing; no uninstall.": {
+    "ar": "مختلف عن مرسى المثبّت، {value0}. ممكن مرسى ما يقدر يشوف تسجيل دخوله المحفوظ. سنكمل بدون إزالة التطبيق.",
+    "de": "Abweichend vom installierten Mirsa: {value0}. Mirsa erkennt möglicherweise die gespeicherte Anmeldung nicht. Fortsetzung ohne Deinstallation.",
+    "ku": "Ji Mirsa ya sazkirî cuda ye: {value0}. Dibe ku Mirsa têketina xwe ya tomarkirî nebîne. Berdewam dikin; jêbirin tune ye.",
+    "ckb": "لە میرسای دامەزراو جیاوازە، {value0}. لەوانەیە میرسا چوونەژوورەوە هەڵگیراوەکەی نەبینێت. بەردەوام دەبین، ئەپ لانا‌برێت."
+  },
+  "The device did not report the installed {value0}; using the selected profile values. Mirsa may ask for sign-in once.": {
+    "ar": "الجهاز لم يبلّغ عن {value0} للتطبيق المثبّت، لذلك سنستخدم قيم ملف التعريف المختار. ممكن مرسى يطلب تسجيل الدخول مرة.",
+    "de": "Das Gerät hat {value0} der installierten App nicht gemeldet; die Werte des gewählten Profils werden verwendet. Mirsa fordert möglicherweise einmal zur Anmeldung auf.",
+    "ku": "Amûrê {value0} ya sepana sazkirî ragihandî nîne; nirxên profîla hilbijartî tên bikaranîn. Dibe ku Mirsa carekê têketinê bixwaze.",
+    "ckb": "ئامێرەکە {value0} ـی ئەپی دامەزراوی ڕانەگەیاند، بەهاکانی پڕۆفایلی هەڵبژێردراو بەکاردەهێنرێن. لەوانەیە میرسا جارێک داوای چوونەژوورەوە بکات."
+  },
+  "The new profile does not allow the installed {value0}; the profile values were used instead.": {
+    "ar": "ملف التعريف الجديد لا يسمح بـ {value0} للتطبيق المثبّت، فاستُخدمت قيم الملف بدلاً منها.",
+    "de": "Das neue Profil erlaubt {value0} der installierten App nicht; stattdessen wurden die Profilwerte verwendet.",
+    "ku": "Profîla nû destûrê nade {value0} ya sazkirî; li şûna wan nirxên profîlê hatin bikaranîn.",
+    "ckb": "پڕۆفایلی نوێ ڕێگە بە {value0} ـی دامەزراو نادات، لە جیاتی ئەوە بەهاکانی پڕۆفایل بەکارهاتن."
+  },
+  "Local signing key created in {value0}s.": {
+    "ar": "تم إنشاء مفتاح التوقيع المحلي خلال {value0} ثانية.",
+    "de": "Lokaler Signierschlüssel in {value0} s erstellt.",
+    "ku": "Mifteya îmzekirina herêmî di {value0} çirkeyan de hat çêkirin.",
+    "ckb": "کلیلی واژۆکردنی ناوخۆیی لە {value0} چرکەدا دروست کرا."
+  },
+  "App group capability already enabled ({value0}).": {
+    "ar": "صلاحية مجموعة التطبيقات مفعّلة أصلاً ({value0}).",
+    "de": "App-Gruppenfunktion bereits aktiviert ({value0}).",
+    "ku": "Taybetmendiya koma sepanan jixwe çalak e ({value0}).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ پێشتر چالاک کراوە ({value0})."
+  },
+  "App group capability: enabling ({value0}).": {
+    "ar": "عم نفعّل صلاحية مجموعة التطبيقات ({value0}).",
+    "de": "App-Gruppenfunktion wird aktiviert ({value0}).",
+    "ku": "Taybetmendiya koma sepanan tê çalakkirin ({value0}).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ چالاک دەکرێت ({value0})."
+  },
+  "App group: assigning to App ID ({value0}).": {
+    "ar": "عم نربط مجموعة التطبيقات بمعرّف التطبيق ({value0}).",
+    "de": "App-Gruppe wird der App-ID zugewiesen ({value0}).",
+    "ku": "Koma sepanan bi App ID ve tê girêdan ({value0}).",
+    "ckb": "گرووپی ئەپ بە App ID دەبەسترێتەوە ({value0})."
+  },
+  "Profile ({value0}): checking cached profile, else downloading.": {
+    "ar": "ملف التعريف ({value0})، عم نتحقّق من النسخة المحفوظة أو ننزّله.",
+    "de": "Profil ({value0}): Gespeichertes Profil prüfen, andernfalls herunterladen.",
+    "ku": "Profîl ({value0}): Profîla tomarkirî tê kontrolkirin, yan tê daxistin.",
+    "ckb": "پڕۆفایل ({value0})، پڕۆفایلی هەڵگیراو دەپشکنرێت، ئەگەر نەبوو دادەگیرێت."
+  },
+  "Profile ({value0}): ready.": {
+    "ar": "ملف التعريف ({value0}) جاهز.",
+    "de": "Profil ({value0}): bereit.",
+    "ku": "Profîl ({value0}): amade ye.",
+    "ckb": "پڕۆفایل ({value0}) ئامادەیە."
+  },
+  "{value0} verified from cache": {
+    "ar": "تم التحقّق من {value0} من النسخة المحفوظة",
+    "de": "{value0} aus dem Cache geprüft",
+    "ku": "{value0} ji depoya demkî hat piştrastkirin",
+    "ckb": "{value0} لە هەڵگیراوەکە پشتڕاست کرایەوە"
+  },
+  "{value0} downloading": {
+    "ar": "عم ننزّل {value0}",
+    "de": "{value0} wird heruntergeladen",
+    "ku": "{value0} tê daxistin",
+    "ckb": "{value0} دادەگیرێت"
+  },
+  "{value0} verified": {
+    "ar": "تم التحقّق من {value0}",
+    "de": "{value0} geprüft",
+    "ku": "{value0} hat piştrastkirin",
+    "ckb": "{value0} پشتڕاست کرایەوە"
+  },
+  "Certificate: {value0} existing certificate(s), none matches a private key on this device. Requesting a new certificate; nothing is revoked.": {
+    "ar": "الشهادة، توجد {value0} شهادة، ولا واحدة تطابق مفتاحاً خاصاً على هالجهاز. عم نطلب شهادة جديدة، ما رح تُلغى أي شهادة.",
+    "de": "Zertifikat: {value0} vorhanden, keines passt zu einem privaten Schlüssel auf diesem Gerät. Neues Zertifikat wird angefordert; nichts wird widerrufen.",
+    "ku": "Sertîfîka: {value0} sertîfîka hene, tu yek bi mifteyeke taybet a li ser vê amûrê re lihev nayê. Sertîfîkayeke nû tê xwestin; tiştek nayê betalkirin.",
+    "ckb": "بڕوانامە، {value0} بڕوانامە هەیە، هیچ کامیان لەگەڵ کلیلی تایبەتی ئەم ئامێرە ناگونجێت. داوای بڕوانامەیەکی نوێ دەکرێت، هیچ هەڵناوەشێندرێتەوە."
+  },
+  "App ID ({value0}): reusing existing App ID.": {
+    "ar": "معرّف التطبيق ({value0})، عم نعيد استخدام المعرّف الموجود.",
+    "de": "App-ID ({value0}): Vorhandene App-ID wird wiederverwendet.",
+    "ku": "App ID ({value0}): Nasnameya heyî ji nû ve tê bikaranîn.",
+    "ckb": "App ID ({value0})، ناسنامەی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App ID ({value0}): registering new App ID.": {
+    "ar": "معرّف التطبيق ({value0})، عم نسجّل معرّفاً جديداً.",
+    "de": "App-ID ({value0}): Neue App-ID wird registriert.",
+    "ku": "App ID ({value0}): Nasnameyeke nû tê tomarkirin.",
+    "ckb": "App ID ({value0})، ناسنامەیەکی نوێ تۆمار دەکرێت."
+  },
+  "Signing: {value0} ({value1}s elapsed).": {
+    "ar": "التوقيع، {value0} (مرّ {value1} ثانية).",
+    "de": "Signieren: {value0} ({value1} s vergangen).",
+    "ku": "Îmzekirin: {value0} ({value1} çirke derbas bûn).",
+    "ckb": "واژۆکردن، {value0} ({value1} چرکە تێپەڕیوە)."
+  },
+  "bundle {value0}/{value1} ({value2})": {
+    "ar": "حزمة {value0}/{value1} ({value2})",
+    "de": "Bundle {value0}/{value1} ({value2})",
+    "ku": "bundle {value0}/{value1} ({value2})",
+    "ckb": "گورزە {value0}/{value1} ({value2})"
+  },
+  "bundle ({value0})": {
+    "ar": "حزمة ({value0})",
+    "de": "Bundle ({value0})",
+    "ku": "bundle ({value0})",
+    "ckb": "گورزە ({value0})"
+  },
+  "signing {value0}": {
+    "ar": "توقيع {value0}",
+    "de": "{value0} signieren",
+    "ku": "{value0} tê îmzekirin",
+    "ckb": "{value0} واژۆ دەکرێت"
+  },
+  "CodeResources for {value0}": {
+    "ar": "موارد CodeResources لـ {value0}",
+    "de": "CodeResources für {value0}",
+    "ku": "CodeResources ji bo {value0}",
+    "ckb": "CodeResources بۆ {value0}"
+  },
+  "code signature for {value0}": {
+    "ar": "توقيع الكود لـ {value0}",
+    "de": "Codesignatur für {value0}",
+    "ku": "îmzeya kodê ji bo {value0}",
+    "ckb": "واژۆی کۆد بۆ {value0}"
+  },
+  "{value0}, loose library {value1}/{value2}": {
+    "ar": "{value0}، مكتبة منفصلة {value1}/{value2}",
+    "de": "{value0}, eigenständige Bibliothek {value1}/{value2}",
+    "ku": "{value0}, pirtûkxaneya serbixwe {value1}/{value2}",
+    "ckb": "{value0}، کتێبخانەی سەربەخۆ {value1}/{value2}"
+  },
+  "CodeResources for {value0}, file {value1}/{value2}": {
+    "ar": "موارد CodeResources لـ {value0}، ملف {value1}/{value2}",
+    "de": "CodeResources für {value0}, Datei {value1}/{value2}",
+    "ku": "CodeResources ji bo {value0}, pel {value1}/{value2}",
+    "ckb": "CodeResources بۆ {value0}، فایل {value1}/{value2}"
+  },
+  "extracting IPA, file {value0}/{value1}": {
+    "ar": "فك ضغط IPA، ملف {value0}/{value1}",
+    "de": "IPA entpacken, Datei {value0}/{value1}",
+    "ku": "IPA tê vekirin, pel {value0}/{value1}",
+    "ckb": "IPA دەکرێتەوە، فایل {value0}/{value1}"
+  },
+  "checking {value0} bundle executables": {
+    "ar": "التحقّق من {value0} ملف تنفيذي للحزم",
+    "de": "{value0} ausführbare Bundle-Dateien prüfen",
+    "ku": "{value0} pelên xebitandinê yên bundle tên kontrolkirin",
+    "ckb": "{value0} فایلی جێبەجێکراوی گورزە دەپشکنرێن"
+  },
+  "writing signed IPA, entry {value0}/{value1}": {
+    "ar": "كتابة IPA الموقّع، عنصر {value0}/{value1}",
+    "de": "Signierte IPA schreiben, Eintrag {value0}/{value1}",
+    "ku": "IPA ya îmzekirî tê nivîsandin, hêman {value0}/{value1}",
+    "ckb": "IPA ـی واژۆکراو دەنووسرێت، دانە {value0}/{value1}"
+  },
+  "verifying, extracting file {value0}/{value1}": {
+    "ar": "التحقّق وفك ضغط ملف {value0}/{value1}",
+    "de": "Prüfen, Datei {value0}/{value1} entpacken",
+    "ku": "kontrolkirin, pel {value0}/{value1} tê vekirin",
+    "ckb": "پشکنین، فایلی {value0}/{value1} دەکرێتەوە"
+  },
+  "verifying bundle {value0}/{value1} ({value2})": {
+    "ar": "التحقّق من الحزمة {value0}/{value1} ({value2})",
+    "de": "Bundle {value0}/{value1} ({value2}) prüfen",
+    "ku": "bundle {value0}/{value1} ({value2}) tê kontrolkirin",
+    "ckb": "گورزەی {value0}/{value1} ({value2}) دەپشکنرێت"
+  },
+  "verifying bundle {value0}/{value1} ({value2}) resources": {
+    "ar": "التحقّق من موارد الحزمة {value0}/{value1} ({value2})",
+    "de": "Ressourcen von Bundle {value0}/{value1} ({value2}) prüfen",
+    "ku": "çavkaniyên bundle {value0}/{value1} ({value2}) tên kontrolkirin",
+    "ckb": "سەرچاوەکانی گورزەی {value0}/{value1} ({value2}) دەپشکنرێن"
+  },
+  "verifying loose library {value0}/{value1}": {
+    "ar": "التحقّق من المكتبة المنفصلة {value0}/{value1}",
+    "de": "Eigenständige Bibliothek {value0}/{value1} prüfen",
+    "ku": "pirtûkxaneya serbixwe {value0}/{value1} tê kontrolkirin",
+    "ckb": "کتێبخانەی سەربەخۆی {value0}/{value1} دەپشکنرێت"
+  },
+  "Local Network access denied. {value0}": {
+    "ar": "الوصول للشبكة المحلية مرفوض. {value0}",
+    "de": "Zugriff auf lokales Netzwerk verweigert. {value0}",
+    "ku": "Destûra tora herêmî hat redkirin. {value0}",
+    "ckb": "دەستگەیشتن بە تۆڕی ناوخۆیی ڕەت کرایەوە. {value0}"
+  },
+  "Could not send the Local Network request. {value0}": {
+    "ar": "ما قدرنا نرسل طلب الشبكة المحلية. {value0}",
+    "de": "Anfrage an das lokale Netzwerk konnte nicht gesendet werden. {value0}",
+    "ku": "Daxwaza tora herêmî nehat şandin. {value0}",
+    "ckb": "نەتوانرا داواکاریی تۆڕی ناوخۆیی بنێردرێت. {value0}"
+  },
+  "لم يتم التأكيد. لم تُلغَ أي شهادة.": {
+    "ar": "لم يتم التأكيد. لم تُلغَ أي شهادة.",
+    "de": "Nicht bestätigt. Kein Zertifikat widerrufen.",
+    "ku": "Nehat piştrastkirin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "پشتڕاست نەکرایەوە. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "خطأ أبل 7460: وصلت لحد شهادات التطوير. لا يتم إلغاء أي شهادة تلقائياً.": {
+    "ar": "خطأ أبل 7460، وصلت لحد شهادات التطوير. لا يتم إلغاء أي شهادة تلقائياً.",
+    "de": "Apple-Fehler 7460: Das Limit für Entwicklungszertifikate ist erreicht. Kein Zertifikat wird automatisch widerrufen.",
+    "ku": "Çewtiya Apple 7460: Sînorê sertîfîkayên pêşxistinê hat gihîştin. Tu sertîfîka bi xweberî nayê betalkirin.",
+    "ckb": "هەڵەی Apple 7460، گەیشتیتە سنووری بڕوانامەکانی گەشەپێدان. هیچ بڕوانامەیەک خۆکارانە هەڵناوەشێندرێتەوە."
+  },
+  "إلغاء العملية بدون إلغاء شهادات": {
+    "ar": "إلغاء العملية بدون إلغاء شهادات",
+    "de": "Ohne Zertifikatswiderruf abbrechen",
+    "ku": "Bê betalkirina sertîfîkayan betal bike",
+    "ckb": "بەبێ هەڵوەشاندنەوەی بڕوانامەکان هەڵبوەشێنەوە"
+  },
+  "اختر شهادة واحدة بالاسم والجهاز والرقم التسلسلي الكامل.": {
+    "ar": "اختر شهادة واحدة بالاسم والجهاز والرقم التسلسلي الكامل.",
+    "de": "Ein Zertifikat anhand von Name, Gerät und vollständiger Seriennummer wählen.",
+    "ku": "Sertîfîkayekê li gor nav, amûr û hejmara rêzê ya tam hilbijêre.",
+    "ckb": "یەک بڕوانامە بە ناو، ئامێر و ژمارەی زنجیرەیی تەواو هەڵبژێرە."
+  },
+  "تحذير: التطبيقات الموقعة بالشهادة المختارة قد تتوقف، ومنها مرسى أو SideStore.": {
+    "ar": "تحذير، التطبيقات الموقّعة بالشهادة المختارة قد تتوقف، ومنها مرسى أو SideStore.",
+    "de": "Warnung: Mit dem gewählten Zertifikat signierte Apps können nicht mehr funktionieren, auch Mirsa oder SideStore.",
+    "ku": "Hişyarî: Dibe ku sepanên bi sertîfîkaya hilbijartî îmzekirî nexebitin, di nav de Mirsa an SideStore.",
+    "ckb": "ئاگاداری، ئەپە واژۆکراوەکان بە بڕوانامەی هەڵبژێردراو لەوانەیە لە کار بکەون، لەوانە میرسا یان SideStore."
+  },
+  "عدم الاختيار أو انتهاء المهلة يلغي العملية بدون إلغاء أي شهادة.": {
+    "ar": "عدم الاختيار أو انتهاء المهلة يلغي العملية بدون إلغاء أي شهادة.",
+    "de": "Ohne Auswahl oder bei Zeitablauf wird ohne Zertifikatswiderruf abgebrochen.",
+    "ku": "Bê hilbijartin an bi qedandina demê, bê betalkirina sertîfîkayekê tê rawestandin.",
+    "ckb": "هەڵنەبژاردن یان تەواوبوونی کات کردارەکە بەبێ هەڵوەشاندنەوەی هیچ بڕوانامەیەک هەڵدەوەشێنێتەوە."
+  },
+  "لم يتم الاختيار. لم تُلغَ أي شهادة.": {
+    "ar": "لم يتم الاختيار. لم تُلغَ أي شهادة.",
+    "de": "Nichts ausgewählt. Kein Zertifikat widerrufen.",
+    "ku": "Tiştek nehat hilbijartin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "هیچ هەڵنەبژێردرا. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "لم يتم تأكيد الإلغاء. لم تُلغَ أي شهادة.": {
+    "ar": "لم يتم تأكيد الإلغاء. لم تُلغَ أي شهادة.",
+    "de": "Widerruf nicht bestätigt. Kein Zertifikat widerrufen.",
+    "ku": "Betalkirin nehat piştrastkirin. Tu sertîfîka nehat betalkirin.",
+    "ckb": "هەڵوەشاندنەوە پشتڕاست نەکرایەوە. هیچ بڕوانامەیەک هەڵنەوەشایەوە."
+  },
+  "تغيرت الشهادة المختارة أو اختفت. توقفت العملية بدون إلغاء.": {
+    "ar": "تغيرت الشهادة المختارة أو اختفت. توقّفنا بدون إلغاء.",
+    "de": "Das gewählte Zertifikat wurde geändert oder ist verschwunden. Ohne Widerruf gestoppt.",
+    "ku": "Sertîfîkaya hilbijartî guherî an winda bû. Bê betalkirinê hat rawestandin.",
+    "ckb": "بڕوانامەی هەڵبژێردراو گۆڕا یان ون بوو. بەبێ هەڵوەشاندنەوە وەستا."
+  },
+  "خطأ أبل 7460: لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك.": {
+    "ar": "خطأ أبل 7460، لا يوجد مكان لشهادة جديدة. لن نلغي شيئاً بدون اختيارك وتأكيدك.",
+    "de": "Apple-Fehler 7460: Kein Platz für ein neues Zertifikat. Ohne deine Auswahl und Bestätigung wird nichts widerrufen.",
+    "ku": "Çewtiya Apple 7460: Ji bo sertîfîkayeke nû cih tune ye. Bê hilbijartin û piştrastkirina te tiştek nayê betalkirin.",
+    "ckb": "هەڵەی Apple 7460، شوێن بۆ بڕوانامەی نوێ نییە. بەبێ هەڵبژاردن و پشتڕاستکردنەوەی تۆ هیچ هەڵناوەشێندرێتەوە."
+  },
+  "سيتم إلغاء الشهادة التي أكّدتها فقط. لا توجد إعادة تلقائية.": {
+    "ar": "سيتم إلغاء الشهادة التي أكّدتها فقط. لا توجد إعادة تلقائية.",
+    "de": "Nur das von dir bestätigte Zertifikat wird widerrufen. Kein automatischer Neuversuch.",
+    "ku": "Tenê sertîfîkaya ku te piştrast kiriye dê were betalkirin. Dubarekirina xweber tune ye.",
+    "ckb": "تەنها ئەو بڕوانامەیەی پشتڕاستت کردەوە هەڵدەوەشێندرێتەوە. هەوڵدانەوەی خۆکار نییە."
+  },
+  "تعذر التحقق من قائمة الشهادات بعد الإلغاء. لا يوجد طلب جديد.": {
+    "ar": "تعذّر التحقّق من قائمة الشهادات بعد الإلغاء. لا يوجد طلب جديد.",
+    "de": "Zertifikatsliste nach Widerruf nicht prüfbar. Keine neue Anfrage.",
+    "ku": "Piştî betalkirinê lîsteya sertîfîkayan nehat piştrastkirin. Daxwaza nû tune ye.",
+    "ckb": "نەتوانرا لیستی بڕوانامەکان دوای هەڵوەشاندنەوە پشتڕاست بکرێتەوە. داواکاریی نوێ نییە."
+  },
+  "لم يتأكد اختفاء الشهادة الملغاة. لا يوجد طلب جديد أو إعادة.": {
+    "ar": "لم يتأكد اختفاء الشهادة الملغاة. لا يوجد طلب جديد أو إعادة.",
+    "de": "Entfernung des widerrufenen Zertifikats nicht bestätigt. Keine neue Anfrage oder Wiederholung.",
+    "ku": "Rakirina sertîfîkaya betalkirî nehat piştrastkirin. Daxwaza nû an dubarekirin tune ye.",
+    "ckb": "لابردنی بڕوانامە هەڵوەشاوەکە پشتڕاست نەکرایەوە. داواکاریی نوێ یان هەوڵدانەوە نییە."
+  },
+  "تم التأكد من إلغاء الشهادة المختارة. طلب شهادة جديدة مرة واحدة فقط.": {
+    "ar": "تم التأكد من إلغاء الشهادة المختارة. طلب شهادة جديدة مرة واحدة فقط.",
+    "de": "Widerruf des gewählten Zertifikats bestätigt. Ein neues Zertifikat wird genau einmal angefordert.",
+    "ku": "Betalkirina sertîfîkaya hilbijartî hat piştrastkirin. Sertîfîkayeke nû tenê carekê tê xwestin.",
+    "ckb": "هەڵوەشاندنەوەی بڕوانامەی هەڵبژێردراو پشتڕاست کرایەوە. تەنها یەک جار داوای بڕوانامەی نوێ دەکرێت."
+  },
+  "إلغاء هالشهادة": {
+    "ar": "إلغاء هالشهادة",
+    "de": "Dieses Zertifikat widerrufen",
+    "ku": "Vê sertîfîkayê betal bike",
+    "ckb": "ئەم بڕوانامەیە هەڵبوەشێنەوە"
+  },
+  "الاسم ": {
+    "ar": "الاسم ",
+    "de": "Name ",
+    "ku": "Nav ",
+    "ckb": "ناو "
+  },
+  " | الإنشاء (X509 = بداية الصلاحية) ": {
+    "ar": " | الإنشاء (X509 = بداية الصلاحية) ",
+    "de": " | Erstellt (X509 = Gültigkeitsbeginn) ",
+    "ku": " | Çêkirin (X509 = destpêka derbasdariyê) ",
+    "ckb": " | دروستکراو (X509 = دەستپێکی کارپێکراوی) "
+  },
+  " | الجهاز ": {
+    "ar": " | الجهاز ",
+    "de": " | Gerät ",
+    "ku": " | Amûr ",
+    "ckb": " | ئامێر "
+  },
+  " | الرقم التسلسلي ": {
+    "ar": " | الرقم التسلسلي ",
+    "de": " | Seriennummer ",
+    "ku": " | Hejmara rêzê ",
+    "ckb": " | ژمارەی زنجیرەیی "
+  },
+  " | الانتهاء ": {
+    "ar": " | الانتهاء ",
+    "de": " | Ablauf ",
+    "ku": " | Dema qedandinê ",
+    "ckb": " | بەسەرچوون "
+  },
+  " | غير قابلة للاختيار: هوية غير مؤكدة": {
+    "ar": " | غير قابلة للاختيار، هوية غير مؤكدة",
+    "de": " | Nicht auswählbar: unbestätigte Identität",
+    "ku": " | Nayê hilbijartin: nasnameya nepiştrastkirî",
+    "ckb": " | هەڵنابژێردرێت، ناسنامە پشتڕاست نەکراوەتەوە"
+  },
+  "تأكيد إلغاء هذه الشهادة فقط\n": {
+    "ar": "تأكيد إلغاء هذه الشهادة فقط\n",
+    "de": "Widerruf nur dieses Zertifikats bestätigen\n",
+    "ku": "Tenê betalkirina vê sertîfîkayê piştrast bike\n",
+    "ckb": "هەڵوەشاندنەوەی تەنها ئەم بڕوانامەیە پشتڕاست بکەرەوە\n"
+  },
+  "\nتحذير: كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.": {
+    "ar": "\nتحذير، كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.",
+    "de": "\nWarnung: Jede App mit diesem Zertifikat kann nicht mehr funktionieren, auch Mirsa oder SideStore.",
+    "ku": "\nHişyarî: Her sepaneke ku vê sertîfîkayê bi kar tîne dikare nexebite, di nav de Mirsa an SideStore.",
+    "ckb": "\nئاگاداری، هەر ئەپێک ئەم بڕوانامەیە بەکاربهێنێت لەوانەیە لە کار بکەوێت، لەوانە میرسا یان SideStore."
+  },
+  "\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.": {
+    "ar": "\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.",
+    "de": "\nWenn du unsicher bist, brich ab. Nur dieses Zertifikat wird widerrufen.",
+    "ku": "\nHeke ne bawer î, betal bike. Tenê ev sertîfîka dê were betalkirin.",
+    "ckb": "\nئەگەر دڵنیا نیت، هەڵوەشاندنەوە هەڵبژێرە. تەنها ئەم بڕوانامەیە هەڵدەوەشێندرێتەوە."
+  },
+  "اضغط الزر مرة وحدة لتفعيل صورة داخل صورة (PiP)، خلي النافذة العائمة مفتوحة، وافتح الإعدادات.": {
+    "ar": "اضغط الزر مرة وحدة لتفعيل صورة داخل صورة (PiP)، خلّي النافذة العائمة مفتوحة، وافتح الإعدادات.",
+    "de": "Einmal tippen, um Bild-in-Bild (PiP) zu aktivieren. Das schwebende Fenster offen lassen und Einstellungen öffnen.",
+    "ku": "Carekê bitikîne da Wêne di Wêneyê de (PiP) çalak bibe, paceya herikbar vekirî bihêle û Mîhengan veke.",
+    "ckb": "جارێک دوگمەکە دابگرە بۆ چالاککردنی وێنە لەناو وێنە (PiP)، پەنجەرەی بچووک کراوە بهێڵەوە و ڕێکخستنەکان بکەرەوە."
+  },
+  "صورة داخل صورة مو متاحة هون. ما رح كمل لأنه بدونها التطبيق ممكن يتوقف بالخلفية.": {
+    "ar": "صورة داخل صورة مو متاحة هون. ما رح نكمل لأن التطبيق ممكن يتوقف بالخلفية بدونها.",
+    "de": "Bild-in-Bild ist hier nicht verfügbar. Gestoppt, da die App sonst im Hintergrund angehalten werden könnte.",
+    "ku": "Wêne di Wêneyê de li vir tune ye. Hat rawestandin ji ber ku bê wê sepan dikare li paşperdeyê were rawestandin.",
+    "ckb": "وێنە لەناو وێنە لێرە بەردەست نییە. وەستا چونکە ئەگەرنا ئەپەکە لە پاشبنەمادا ڕادەگیرێت."
+  },
+  "رفض النظام صورة داخل صورة. اضغط الزر مرة ثانية أو افتح الصفحة من جديد.": {
+    "ar": "رفض النظام صورة داخل صورة. اضغط الزر مرة ثانية أو افتح الصفحة من جديد.",
+    "de": "Das System hat Bild-in-Bild abgelehnt. Erneut tippen oder die Seite neu öffnen.",
+    "ku": "Pergalê Wêne di Wêneyê de red kir. Dîsa bitikîne an rûpelê ji nû ve veke.",
+    "ckb": "سیستەم وێنە لەناو وێنەی ڕەت کردەوە. دووبارە دابگرە یان پەڕەکە بکەرەوە."
+  },
+  "ما انضغط الزر بالوقت المحدد، توقفت قبل أي شي على الجهاز.": {
+    "ar": "ما انضغط الزر بالوقت المحدد. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Die Schaltfläche wurde nicht rechtzeitig gedrückt. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Bişkok di dema diyarkirî de nehat tikandin. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "دوگمەکە لە کاتی دیاریکراودا دانەگیرا. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "صورة داخل صورة مو شغالة. وقفت قبل أي إجراء على الجهاز.": {
+    "ar": "صورة داخل صورة مو شغّالة. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Bild-in-Bild ist nicht aktiv. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Wêne di Wêneyê de ne çalak e. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "وێنە لەناو وێنە چالاک نییە. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "الجلسة مسكرة. وقفت قبل أي إجراء على الجهاز.": {
+    "ar": "الجلسة مسكّرة. توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Die Sitzung ist geschlossen. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Danişîn girtî ye. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "دانیشتنەکە داخراوە. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "الإبقاء بالخلفية شغال من قبل.": {
+    "ar": "الإبقاء بالخلفية شغّال من قبل.",
+    "de": "Hintergrundaktivhaltung ist bereits aktiv.",
+    "ku": "Çalakkirina paşperdeyê jixwe çalak e.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما پێشتر چالاکە."
+  },
+  "الإبقاء بالخلفية مو شغال.": {
+    "ar": "الإبقاء بالخلفية مو شغّال.",
+    "de": "Hintergrundaktivhaltung ist nicht aktiv.",
+    "ku": "Çalakkirina paşperdeyê ne çalak e.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما چالاک نییە."
+  },
+  "ما قدرت أشغل الإبقاء بالخلفية (صوت صامت). وقفت قبل أي إجراء على الجهاز.": {
+    "ar": "ما قدرنا نشغّل الإبقاء بالخلفية (صوت صامت). توقّفنا قبل أي إجراء على الجهاز.",
+    "de": "Hintergrundaktivhaltung mit lautlosem Audio konnte nicht gestartet werden. Vor jeder Geräteaktion gestoppt.",
+    "ku": "Çalakkirina paşperdeyê bi dengê bêdeng dest pê nekir. Berî her kiryara amûrê hat rawestandin.",
+    "ckb": "نەتوانرا بەچالاکهێشتنەوەی پاشبنەما (دەنگی بێدەنگ) دەست پێ بکات. پێش هەر کردارێکی ئامێر وەستا."
+  },
+  "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
+    "ar": "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
+    "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
+    "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
+  },
+  "تم إرسال طلب الشبكة. ما فينا نقرأ إذن iOS مباشرة، نجاح الإرسال وحده مو تأكيد إن الإذن مفعّل.": {
+    "ar": "تم إرسال طلب الشبكة. ما فينا نقرأ إذن iOS مباشرة، نجاح الإرسال وحده مو تأكيد إن الإذن مفعّل.",
+    "de": "Netzwerkanfrage gesendet. Die iOS-Berechtigung kann nicht direkt ausgelesen werden; erfolgreiches Senden bestätigt sie nicht.",
+    "ku": "Daxwaza torê hat şandin. Em nikarin destûra iOS rasterast bixwînin; şandin bi tenê çalakbûna destûrê piştrast nake.",
+    "ckb": "داواکاریی تۆڕ نێردرا. ناتوانین ڕێگەپێدانی iOS ڕاستەوخۆ بخوێنینەوە، تەنها ناردن پشتڕاستی ناکاتەوە کە ڕێگەپێدان چالاکە."
+  },
+  "الإبقاء بالخلفية شغال بصوت صامت. لا ضمان مطلق، ابقَ قريب من الشاشة.": {
+    "ar": "الإبقاء بالخلفية شغّال بصوت صامت. لا ضمان مطلق، ابقَ قريب من الشاشة.",
+    "de": "Hintergrundaktivhaltung läuft mit lautlosem Audio. Keine Garantie; bleib in Bildschirmnähe.",
+    "ku": "Çalakkirina paşperdeyê bi dengê bêdeng dixebite. Garantî tune ye; nêzî ekranê bimîne.",
+    "ckb": "بەچالاکهێشتنەوەی پاشبنەما بە دەنگی بێدەنگ کار دەکات. مسۆگەر نییە، نزیکی شاشەکە بمێنەوە."
+  },
+  "افتح المثبّت من a-Shell.": {
+    "ar": "افتح المثبّت من a-Shell.",
+    "de": "Installer in a-Shell öffnen.",
+    "ku": "Sazkerê di a-Shell de veke.",
+    "ckb": "دامەزرێنەر لە a-Shell بکەرەوە."
+  },
+  "اتصل بشبكة Wi-Fi، بيانات الهاتف لحالها ما بتكفي للاقتران.": {
+    "ar": "اتصل بشبكة Wi-Fi، بيانات الهاتف لحالها ما بتكفي للاقتران.",
+    "de": "Mit WLAN verbinden. Mobile Daten allein reichen zur Kopplung nicht aus.",
+    "ku": "Bi Wi-Fi ve girêde. Daneyên mobîl bi tenê ji bo cotkirinê ne bes in.",
+    "ckb": "بە Wi-Fi پەیوەست بە. تەنها داتای مۆبایل بۆ جووتکردن بەس نییە."
+  },
+  "خطوة أساسية لظهور Pair with Mirsa، خلّي النافذة العائمة شغّالة وطفّي الـWi-Fi وشغّله، واستنى يرجع يتصل. إذا بيانات الهاتف شغّالة، فعّل وضع الطيران واطفيه بدل هالخطوة، وتأكد رجع اتصال الـWi-Fi وLocalDevVPN. بعدين افتح الإعدادات ثم الخصوصية والأمان ثم وضع المطوّر، واضغط Pair with Mirsa. الكود بيظهر بالنافذة العائمة بعد الضغط، مو قبل.": {
+    "ar": "خطوة أساسية لظهور Pair with Mirsa، خلّي النافذة العائمة شغّالة وطفّي الـWi-Fi وشغّله، واستنّى يرجع يتصل. إذا بيانات الهاتف شغّالة، فعّل وضع الطيران واطفيه بدل هالخطوة، وتأكّد رجع اتصال الـWi-Fi وLocalDevVPN. بعدين افتح الإعدادات ثم الخصوصية والأمان ثم وضع المطوّر، واضغط Pair with Mirsa. الكود بيظهر بالنافذة العائمة بعد الضغط، مو قبل.",
+    "de": "Damit Pair with Mirsa erscheint, das schwebende Fenster aktiv lassen, WLAN aus- und einschalten und auf die Verbindung warten. Bei aktiven mobilen Daten stattdessen den Flugmodus ein- und ausschalten. WLAN und LocalDevVPN prüfen. Dann Einstellungen, Datenschutz & Sicherheit, Entwicklermodus öffnen und Pair with Mirsa antippen. Der Code erscheint erst danach im schwebenden Fenster.",
+    "ku": "Da Pair with Mirsa xuya bibe, paceya herikbar çalak bihêle, Wi-Fi bigire û veke û li benda girêdanê bimîne. Heke daneyên mobîl çalak in, li şûna vê Moda Balafirê çalak û neçalak bike. Girêdana Wi-Fi û LocalDevVPN kontrol bike. Piştre Mîheng, Nepenî û Ewlehî, Moda Pêşdebir veke û Pair with Mirsa bitikîne. Kod piştî tikandinê di paceya herikbar de xuya dibe, ne berî wê.",
+    "ckb": "بۆ دەرکەوتنی Pair with Mirsa پەنجەرەی بچووک چالاک بهێڵەوە، Wi-Fi بکوژێنەوە و دایگیرسێنەوە و چاوەڕێی پەیوەستبوونەوە بکە. ئەگەر داتای مۆبایل چالاکە، لە جیاتی ئەوە دۆخی فڕین چالاک و ناچالاک بکە. دڵنیا بە Wi-Fi و LocalDevVPN پەیوەستن. پاشان ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر بکەرەوە و Pair with Mirsa دابگرە. کۆدەکە دوای داگرتن لە پەنجەرەی بچووک دەردەکەوێت، نەک پێشتر."
+  },
+  "الوصول للشبكة المحلية مرفوض. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
+    "ar": "الوصول للشبكة المحلية مرفوض. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "de": "Zugriff auf lokales Netzwerk verweigert. Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
+    "ku": "Destûra tora herêmî hat redkirin. Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
+    "ckb": "دەستگەیشتن بە تۆڕی ناوخۆیی ڕەت کرایەوە. ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
+  },
+  "ما قدرنا نرسل طلب الشبكة المحلية. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
+    "ar": "ما قدرنا نرسل طلب الشبكة المحلية. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "de": "Anfrage an das lokale Netzwerk konnte nicht gesendet werden. Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
+    "ku": "Daxwaza tora herêmî nehat şandin. Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
+    "ckb": "نەتوانرا داواکاریی تۆڕی ناوخۆیی بنێردرێت. ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
+  },
+  "Name {value0} | Created (X509 = validity start) {value1} | Device {value2} | Serial number {value3} | Expires {value4}": {
+    "ar": "الاسم {value0} | الإنشاء (X509 = بداية الصلاحية) {value1} | الجهاز {value2} | الرقم التسلسلي {value3} | الانتهاء {value4}",
+    "de": "Name {value0} | Erstellt (X509 = Gültigkeitsbeginn) {value1} | Gerät {value2} | Seriennummer {value3} | Ablauf {value4}",
+    "ku": "Nav {value0} | Çêkirin (X509 = destpêka derbasdariyê) {value1} | Amûr {value2} | Hejmara rêzê {value3} | Dema qedandinê {value4}",
+    "ckb": "ناو {value0} | دروستکراو (X509 = دەستپێکی کارپێکراوی) {value1} | ئامێر {value2} | ژمارەی زنجیرەیی {value3} | بەسەرچوون {value4}"
+  },
+  "الاسم {value0} | الإنشاء (X509 = بداية الصلاحية) {value1} | الجهاز {value2} | الرقم التسلسلي {value3} | الانتهاء {value4}": {
+    "ar": "الاسم {value0} | الإنشاء (X509 = بداية الصلاحية) {value1} | الجهاز {value2} | الرقم التسلسلي {value3} | الانتهاء {value4}",
+    "de": "Name {value0} | Erstellt (X509 = Gültigkeitsbeginn) {value1} | Gerät {value2} | Seriennummer {value3} | Ablauf {value4}",
+    "ku": "Nav {value0} | Çêkirin (X509 = destpêka derbasdariyê) {value1} | Amûr {value2} | Hejmara rêzê {value3} | Dema qedandinê {value4}",
+    "ckb": "ناو {value0} | دروستکراو (X509 = دەستپێکی کارپێکراوی) {value1} | ئامێر {value2} | ژمارەی زنجیرەیی {value3} | بەسەرچوون {value4}"
+  },
+  "Confirm revoking only this certificate\n{value0}\nWarning: every app using this certificate may stop working, including Mirsa or SideStore.\nIf you are not sure, choose cancel. Only this certificate will be revoked.": {
+    "ar": "تأكيد إلغاء هذه الشهادة فقط\n{value0}\nتحذير، كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.",
+    "de": "Widerruf nur dieses Zertifikats bestätigen\n{value0}\nWarnung: Jede App mit diesem Zertifikat kann nicht mehr funktionieren, auch Mirsa oder SideStore.\nWenn du unsicher bist, brich ab. Nur dieses Zertifikat wird widerrufen.",
+    "ku": "Tenê betalkirina vê sertîfîkayê piştrast bike\n{value0}\nHişyarî: Her sepaneke ku vê sertîfîkayê bi kar tîne dikare nexebite, di nav de Mirsa an SideStore.\nHeke ne bawer î, betal bike. Tenê ev sertîfîka dê were betalkirin.",
+    "ckb": "هەڵوەشاندنەوەی تەنها ئەم بڕوانامەیە پشتڕاست بکەرەوە\n{value0}\nئاگاداری، هەر ئەپێک ئەم بڕوانامەیە بەکاربهێنێت لەوانەیە لە کار بکەوێت، لەوانە میرسا یان SideStore.\nئەگەر دڵنیا نیت، هەڵوەشاندنەوە هەڵبژێرە. تەنها ئەم بڕوانامەیە هەڵدەوەشێندرێتەوە."
+  },
+  "تأكيد إلغاء هذه الشهادة فقط\n{value0}\nتحذير: كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.": {
+    "ar": "تأكيد إلغاء هذه الشهادة فقط\n{value0}\nتحذير، كل تطبيق يستخدم هالشهادة ممكن يتوقف، ومنها مرسى أو SideStore.\nإذا مو متأكد، اختار إلغاء العملية. ما رح نلغي غير هالشهادة.",
+    "de": "Widerruf nur dieses Zertifikats bestätigen\n{value0}\nWarnung: Jede App mit diesem Zertifikat kann nicht mehr funktionieren, auch Mirsa oder SideStore.\nWenn du unsicher bist, brich ab. Nur dieses Zertifikat wird widerrufen.",
+    "ku": "Tenê betalkirina vê sertîfîkayê piştrast bike\n{value0}\nHişyarî: Her sepaneke ku vê sertîfîkayê bi kar tîne dikare nexebite, di nav de Mirsa an SideStore.\nHeke ne bawer î, betal bike. Tenê ev sertîfîka dê were betalkirin.",
+    "ckb": "هەڵوەشاندنەوەی تەنها ئەم بڕوانامەیە پشتڕاست بکەرەوە\n{value0}\nئاگاداری، هەر ئەپێک ئەم بڕوانامەیە بەکاربهێنێت لەوانەیە لە کار بکەوێت، لەوانە میرسا یان SideStore.\nئەگەر دڵنیا نیت، هەڵوەشاندنەوە هەڵبژێرە. تەنها ئەم بڕوانامەیە هەڵدەوەشێندرێتەوە."
+  },
+  "App group capability already enabled (main app).": {
+    "ar": "صلاحية مجموعة التطبيقات مفعّلة أصلاً (التطبيق الرئيسي).",
+    "de": "App-Gruppenfunktion bereits aktiviert (Haupt-App).",
+    "ku": "Taybetmendiya koma sepanan jixwe çalak e (sepana sereke).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ پێشتر چالاک کراوە (ئەپی سەرەکی)."
+  },
+  "App group capability already enabled (extension).": {
+    "ar": "صلاحية مجموعة التطبيقات مفعّلة أصلاً (الإضافة).",
+    "de": "App-Gruppenfunktion bereits aktiviert (Erweiterung).",
+    "ku": "Taybetmendiya koma sepanan jixwe çalak e (pêvek).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ پێشتر چالاک کراوە (پاشکۆ)."
+  },
+  "App group capability already enabled (app).": {
+    "ar": "صلاحية مجموعة التطبيقات مفعّلة أصلاً (التطبيق).",
+    "de": "App-Gruppenfunktion bereits aktiviert (App).",
+    "ku": "Taybetmendiya koma sepanan jixwe çalak e (sepan).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ پێشتر چالاک کراوە (ئەپ)."
+  },
+  "App group capability: enabling (main app).": {
+    "ar": "عم نفعّل صلاحية مجموعة التطبيقات (التطبيق الرئيسي).",
+    "de": "App-Gruppenfunktion wird aktiviert (Haupt-App).",
+    "ku": "Taybetmendiya koma sepanan tê çalakkirin (sepana sereke).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ چالاک دەکرێت (ئەپی سەرەکی)."
+  },
+  "App group capability: enabling (extension).": {
+    "ar": "عم نفعّل صلاحية مجموعة التطبيقات (الإضافة).",
+    "de": "App-Gruppenfunktion wird aktiviert (Erweiterung).",
+    "ku": "Taybetmendiya koma sepanan tê çalakkirin (pêvek).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ چالاک دەکرێت (پاشکۆ)."
+  },
+  "App group capability: enabling (app).": {
+    "ar": "عم نفعّل صلاحية مجموعة التطبيقات (التطبيق).",
+    "de": "App-Gruppenfunktion wird aktiviert (App).",
+    "ku": "Taybetmendiya koma sepanan tê çalakkirin (sepan).",
+    "ckb": "تایبەتمەندیی گرووپی ئەپ چالاک دەکرێت (ئەپ)."
+  },
+  "App group: assigning to App ID (main app).": {
+    "ar": "عم نربط مجموعة التطبيقات بمعرّف التطبيق (التطبيق الرئيسي).",
+    "de": "App-Gruppe wird der App-ID zugewiesen (Haupt-App).",
+    "ku": "Koma sepanan bi App ID ve tê girêdan (sepana sereke).",
+    "ckb": "گرووپی ئەپ بە App ID دەبەسترێتەوە (ئەپی سەرەکی)."
+  },
+  "App group: assigning to App ID (extension).": {
+    "ar": "عم نربط مجموعة التطبيقات بمعرّف التطبيق (الإضافة).",
+    "de": "App-Gruppe wird der App-ID zugewiesen (Erweiterung).",
+    "ku": "Koma sepanan bi App ID ve tê girêdan (pêvek).",
+    "ckb": "گرووپی ئەپ بە App ID دەبەسترێتەوە (پاشکۆ)."
+  },
+  "App group: assigning to App ID (app).": {
+    "ar": "عم نربط مجموعة التطبيقات بمعرّف التطبيق (التطبيق).",
+    "de": "App-Gruppe wird der App-ID zugewiesen (App).",
+    "ku": "Koma sepanan bi App ID ve tê girêdan (sepan).",
+    "ckb": "گرووپی ئەپ بە App ID دەبەسترێتەوە (ئەپ)."
+  },
+  "Profile (main app): checking cached profile, else downloading.": {
+    "ar": "ملف التعريف (التطبيق الرئيسي)، عم نتحقّق من النسخة المحفوظة أو ننزّله.",
+    "de": "Profil (Haupt-App): Gespeichertes Profil prüfen, andernfalls herunterladen.",
+    "ku": "Profîl (sepana sereke): Profîla tomarkirî tê kontrolkirin, yan tê daxistin.",
+    "ckb": "پڕۆفایل (ئەپی سەرەکی)، پڕۆفایلی هەڵگیراو دەپشکنرێت، ئەگەر نەبوو دادەگیرێت."
+  },
+  "Profile (extension): checking cached profile, else downloading.": {
+    "ar": "ملف التعريف (الإضافة)، عم نتحقّق من النسخة المحفوظة أو ننزّله.",
+    "de": "Profil (Erweiterung): Gespeichertes Profil prüfen, andernfalls herunterladen.",
+    "ku": "Profîl (pêvek): Profîla tomarkirî tê kontrolkirin, yan tê daxistin.",
+    "ckb": "پڕۆفایل (پاشکۆ)، پڕۆفایلی هەڵگیراو دەپشکنرێت، ئەگەر نەبوو دادەگیرێت."
+  },
+  "Profile (app): checking cached profile, else downloading.": {
+    "ar": "ملف التعريف (التطبيق)، عم نتحقّق من النسخة المحفوظة أو ننزّله.",
+    "de": "Profil (App): Gespeichertes Profil prüfen, andernfalls herunterladen.",
+    "ku": "Profîl (sepan): Profîla tomarkirî tê kontrolkirin, yan tê daxistin.",
+    "ckb": "پڕۆفایل (ئەپ)، پڕۆفایلی هەڵگیراو دەپشکنرێت، ئەگەر نەبوو دادەگیرێت."
+  },
+  "Profile (main app): ready.": {
+    "ar": "ملف التعريف (التطبيق الرئيسي) جاهز.",
+    "de": "Profil (Haupt-App): bereit.",
+    "ku": "Profîl (sepana sereke): amade ye.",
+    "ckb": "پڕۆفایل (ئەپی سەرەکی) ئامادەیە."
+  },
+  "Profile (extension): ready.": {
+    "ar": "ملف التعريف (الإضافة) جاهز.",
+    "de": "Profil (Erweiterung): bereit.",
+    "ku": "Profîl (pêvek): amade ye.",
+    "ckb": "پڕۆفایل (پاشکۆ) ئامادەیە."
+  },
+  "Profile (app): ready.": {
+    "ar": "ملف التعريف (التطبيق) جاهز.",
+    "de": "Profil (App): bereit.",
+    "ku": "Profîl (sepan): amade ye.",
+    "ckb": "پڕۆفایل (ئەپ) ئامادەیە."
+  },
+  "App ID (main app): reusing existing App ID.": {
+    "ar": "معرّف التطبيق (التطبيق الرئيسي)، عم نعيد استخدام المعرّف الموجود.",
+    "de": "App-ID (Haupt-App): Vorhandene App-ID wird wiederverwendet.",
+    "ku": "App ID (sepana sereke): Nasnameya heyî ji nû ve tê bikaranîn.",
+    "ckb": "App ID (ئەپی سەرەکی)، ناسنامەی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App ID (extension): reusing existing App ID.": {
+    "ar": "معرّف التطبيق (الإضافة)، عم نعيد استخدام المعرّف الموجود.",
+    "de": "App-ID (Erweiterung): Vorhandene App-ID wird wiederverwendet.",
+    "ku": "App ID (pêvek): Nasnameya heyî ji nû ve tê bikaranîn.",
+    "ckb": "App ID (پاشکۆ)، ناسنامەی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App ID (app): reusing existing App ID.": {
+    "ar": "معرّف التطبيق (التطبيق)، عم نعيد استخدام المعرّف الموجود.",
+    "de": "App-ID (App): Vorhandene App-ID wird wiederverwendet.",
+    "ku": "App ID (sepan): Nasnameya heyî ji nû ve tê bikaranîn.",
+    "ckb": "App ID (ئەپ)، ناسنامەی هەبوو دووبارە بەکاردەهێنرێت."
+  },
+  "App ID (main app): registering new App ID.": {
+    "ar": "معرّف التطبيق (التطبيق الرئيسي)، عم نسجّل معرّفاً جديداً.",
+    "de": "App-ID (Haupt-App): Neue App-ID wird registriert.",
+    "ku": "App ID (sepana sereke): Nasnameyeke nû tê tomarkirin.",
+    "ckb": "App ID (ئەپی سەرەکی)، ناسنامەیەکی نوێ تۆمار دەکرێت."
+  },
+  "App ID (extension): registering new App ID.": {
+    "ar": "معرّف التطبيق (الإضافة)، عم نسجّل معرّفاً جديداً.",
+    "de": "App-ID (Erweiterung): Neue App-ID wird registriert.",
+    "ku": "App ID (pêvek): Nasnameyeke nû tê tomarkirin.",
+    "ckb": "App ID (پاشکۆ)، ناسنامەیەکی نوێ تۆمار دەکرێت."
+  },
+  "App ID (app): registering new App ID.": {
+    "ar": "معرّف التطبيق (التطبيق)، عم نسجّل معرّفاً جديداً.",
+    "de": "App-ID (App): Neue App-ID wird registriert.",
+    "ku": "App ID (sepan): Nasnameyeke nû tê tomarkirin.",
+    "ckb": "App ID (ئەپ)، ناسنامەیەکی نوێ تۆمار دەکرێت."
+  },
+  "Creating staging directory": {
+    "ar": "إنشاء مجلد التجهيز",
+    "de": "Staging-Ordner erstellen",
+    "ku": "Peldanka amadekirinê tê çêkirin",
+    "ckb": "بوخچەی ئامادەکردن دروست دەکرێت"
+  },
+  "Extracting package": {
+    "ar": "فك ضغط الحزمة",
+    "de": "Paket entpacken",
+    "ku": "Pakêt tê vekirin",
+    "ckb": "پاکێج دەکرێتەوە"
+  },
+  "Inspecting package": {
+    "ar": "فحص الحزمة",
+    "de": "Paket untersuchen",
+    "ku": "Pakêt tê kontrolkirin",
+    "ckb": "پاکێج دەپشکنرێت"
+  },
+  "Taking install lock": {
+    "ar": "حجز قفل التثبيت",
+    "de": "Installationssperre anfordern",
+    "ku": "Kilîta sazkirinê tê girtin",
+    "ckb": "قفڵی دامەزراندن وەردەگیرێت"
+  },
+  "Preflighting application": {
+    "ar": "الفحص الأولي للتطبيق",
+    "de": "App vorab prüfen",
+    "ku": "Kontrola destpêkê ya sepanê",
+    "ckb": "پشکنینی سەرەتایی ئەپ"
+  },
+  "Installing embedded profile": {
+    "ar": "تثبيت ملف التعريف المضمّن",
+    "de": "Eingebettetes Profil installieren",
+    "ku": "Profîla hundirîn tê sazkirin",
+    "ckb": "پڕۆفایلی ناوەکی دادەمەزرێت"
+  },
+  "Verifying application": {
+    "ar": "التحقّق من التطبيق",
+    "de": "App prüfen",
+    "ku": "Sepan tê piştrastkirin",
+    "ckb": "ئەپ پشتڕاست دەکرێتەوە"
+  },
+  "Creating container": {
+    "ar": "إنشاء حاوية التطبيق",
+    "de": "App-Container erstellen",
+    "ku": "Konteynera sepanê tê çêkirin",
+    "ckb": "کۆنتەینەری ئەپ دروست دەکرێت"
+  },
+  "Installing application": {
+    "ar": "تثبيت التطبيق",
+    "de": "App installieren",
+    "ku": "Sepan tê sazkirin",
+    "ckb": "ئەپ دادەمەزرێت"
+  },
+  "Postflighting application": {
+    "ar": "فحص التطبيق بعد التثبيت",
+    "de": "App nach der Installation prüfen",
+    "ku": "Sepan piştî sazkirinê tê kontrolkirin",
+    "ckb": "ئەپ دوای دامەزراندن دەپشکنرێت"
+  },
+  "Sandboxing application": {
+    "ar": "عزل التطبيق ببيئته المحمية",
+    "de": "App-Sandbox einrichten",
+    "ku": "Sepan di hawîrdora parastî de tê veqetandin",
+    "ckb": "ئەپ لە ژینگەی پارێزراودا دادەنرێت"
+  },
+  "Generating application map": {
+    "ar": "إنشاء خريطة التطبيقات",
+    "de": "App-Zuordnung erstellen",
+    "ku": "Nexşeya sepanan tê çêkirin",
+    "ckb": "نەخشەی ئەپەکان دروست دەکرێت"
+  },
+  "Updating application map": {
+    "ar": "تحديث خريطة التطبيقات",
+    "de": "App-Zuordnung aktualisieren",
+    "ku": "Nexşeya sepanan tê nûkirin",
+    "ckb": "نەخشەی ئەپەکان نوێ دەکرێتەوە"
+  },
+  "Creating placeholder": {
+    "ar": "إنشاء عنصر مؤقت",
+    "de": "Platzhalter erstellen",
+    "ku": "Cihgirek tê çêkirin",
+    "ckb": "جێگرەوە دروست دەکرێت"
+  },
+  "Copying files": {
+    "ar": "نسخ الملفات",
+    "de": "Dateien kopieren",
+    "ku": "Pel tên kopîkirin",
+    "ckb": "فایلەکان کۆپی دەکرێن"
+  },
+  "Downloading application": {
+    "ar": "تنزيل التطبيق",
+    "de": "App herunterladen",
+    "ku": "Sepan tê daxistin",
+    "ckb": "ئەپ دادەگیرێت"
+  },
+  "Complete": {
+    "ar": "مكتمل",
+    "de": "Abgeschlossen",
+    "ku": "Qediya",
+    "ckb": "تەواو"
+  },
+  "Other": {
+    "ar": "قيد العمل",
+    "de": "In Arbeit",
+    "ku": "Dixebite",
+    "ckb": "لە کاردایە"
+  },
+  "CreatingStagingDirectory": {
+    "ar": "إنشاء مجلد التجهيز",
+    "de": "Staging-Ordner erstellen",
+    "ku": "Peldanka amadekirinê tê çêkirin",
+    "ckb": "بوخچەی ئامادەکردن دروست دەکرێت"
+  },
+  "ExtractingPackage": {
+    "ar": "فك ضغط الحزمة",
+    "de": "Paket entpacken",
+    "ku": "Pakêt tê vekirin",
+    "ckb": "پاکێج دەکرێتەوە"
+  },
+  "InspectingPackage": {
+    "ar": "فحص الحزمة",
+    "de": "Paket untersuchen",
+    "ku": "Pakêt tê kontrolkirin",
+    "ckb": "پاکێج دەپشکنرێت"
+  },
+  "TakingInstallLock": {
+    "ar": "حجز قفل التثبيت",
+    "de": "Installationssperre anfordern",
+    "ku": "Kilîta sazkirinê tê girtin",
+    "ckb": "قفڵی دامەزراندن وەردەگیرێت"
+  },
+  "PreflightingApplication": {
+    "ar": "الفحص الأولي للتطبيق",
+    "de": "App vorab prüfen",
+    "ku": "Kontrola destpêkê ya sepanê",
+    "ckb": "پشکنینی سەرەتایی ئەپ"
+  },
+  "InstallingEmbeddedProfile": {
+    "ar": "تثبيت ملف التعريف المضمّن",
+    "de": "Eingebettetes Profil installieren",
+    "ku": "Profîla hundirîn tê sazkirin",
+    "ckb": "پڕۆفایلی ناوەکی دادەمەزرێت"
+  },
+  "VerifyingApplication": {
+    "ar": "التحقّق من التطبيق",
+    "de": "App prüfen",
+    "ku": "Sepan tê piştrastkirin",
+    "ckb": "ئەپ پشتڕاست دەکرێتەوە"
+  },
+  "CreatingContainer": {
+    "ar": "إنشاء حاوية التطبيق",
+    "de": "App-Container erstellen",
+    "ku": "Konteynera sepanê tê çêkirin",
+    "ckb": "کۆنتەینەری ئەپ دروست دەکرێت"
+  },
+  "InstallingApplication": {
+    "ar": "تثبيت التطبيق",
+    "de": "App installieren",
+    "ku": "Sepan tê sazkirin",
+    "ckb": "ئەپ دادەمەزرێت"
+  },
+  "PostflightingApplication": {
+    "ar": "فحص التطبيق بعد التثبيت",
+    "de": "App nach der Installation prüfen",
+    "ku": "Sepan piştî sazkirinê tê kontrolkirin",
+    "ckb": "ئەپ دوای دامەزراندن دەپشکنرێت"
+  },
+  "SandboxingApplication": {
+    "ar": "عزل التطبيق ببيئته المحمية",
+    "de": "App-Sandbox einrichten",
+    "ku": "Sepan di hawîrdora parastî de tê veqetandin",
+    "ckb": "ئەپ لە ژینگەی پارێزراودا دادەنرێت"
+  },
+  "GeneratingApplicationMap": {
+    "ar": "إنشاء خريطة التطبيقات",
+    "de": "App-Zuordnung erstellen",
+    "ku": "Nexşeya sepanan tê çêkirin",
+    "ckb": "نەخشەی ئەپەکان دروست دەکرێت"
+  },
+  "UpdatingApplicationMap": {
+    "ar": "تحديث خريطة التطبيقات",
+    "de": "App-Zuordnung aktualisieren",
+    "ku": "Nexşeya sepanan tê nûkirin",
+    "ckb": "نەخشەی ئەپەکان نوێ دەکرێتەوە"
+  },
+  "CreatingPlaceholder": {
+    "ar": "إنشاء عنصر مؤقت",
+    "de": "Platzhalter erstellen",
+    "ku": "Cihgirek tê çêkirin",
+    "ckb": "جێگرەوە دروست دەکرێت"
+  },
+  "CopyingFiles": {
+    "ar": "نسخ الملفات",
+    "de": "Dateien kopieren",
+    "ku": "Pel tên kopîkirin",
+    "ckb": "فایلەکان کۆپی دەکرێن"
+  },
+  "DownloadingApplication": {
+    "ar": "تنزيل التطبيق",
+    "de": "App herunterladen",
+    "ku": "Sepan tê daxistin",
+    "ckb": "ئەپ دادەگیرێت"
+  },
+  "Uploading to iPhone": {
+    "ar": "الرفع إلى iPhone",
+    "de": "Auf iPhone übertragen",
+    "ku": "Barkirina li iPhone",
+    "ckb": "بارکردن بۆ iPhone"
+  },
+  "Installing": {
+    "ar": "التثبيت",
+    "de": "Installieren",
+    "ku": "Sazkirin",
+    "ckb": "دامەزراندن"
+  },
+  "Staging cleanup": {
+    "ar": "تنظيف الملفات المؤقتة",
+    "de": "Temporäre Dateien löschen",
+    "ku": "Paqijkirina demkî",
+    "ckb": "پاککردنەوەی کاتی"
+  },
+  "Your iPhone. Your Mirsa.": {
+    "ar": "آيفونك، مرسى إلك.",
+    "de": "Dein iPhone. Dein Mirsa.",
+    "ku": "iPhone ya te. Mirsa ya te.",
+    "ckb": "iPhoneی تۆ. میرسای تۆ."
+  },
+  "Working, please wait": {
+    "ar": "عم نشتغل، لحظة لو سمحت",
+    "de": "Wird bearbeitet, bitte warten",
+    "ku": "Tê xebitandin, ji kerema xwe bisekine",
+    "ckb": "کار دەکرێت، تکایە چاوەڕوان بە"
+  },
+  "Stages completed": {
+    "ar": "المراحل المكتملة",
+    "de": "Abgeschlossene Schritte",
+    "ku": "Gavên qediyayî",
+    "ckb": "هەنگاوە تەواوبووەکان"
+  },
+  "Stopped. No automatic retry.": {
+    "ar": "توقف. ما في إعادة محاولة تلقائية.",
+    "de": "Gestoppt. Kein automatischer Neuversuch.",
+    "ku": "Rawestiya. Dîsa ceribandina bixweber tune.",
+    "ckb": "وەستا. هەوڵدانەوەی خۆکار نییە."
+  }
+}
