@@ -209,7 +209,7 @@ class T(unittest.TestCase):
 const vm=require("vm"),assert=require("assert");
 const fn=JSON.parse(process.argv[1]);
 for(const failure of ["http","json","shape","network"]){
- const c={dead:false,lost:0,D:{pin:"123456"},AUTH:"dummy",err:"",wanted:false,
+ const c={dead:false,lost:0,D:{pin:"123456"},AUTH:"dummy",rendered:"",renderedAt:0,draw:()=>{},err:"",wanted:false,
           requests:[],seq:0,busy:false,queued:false,inPip:()=>true,say:()=>{}};
  c.cleanup=()=>{c.dead=true;c.D={pin:""}};
  c.XMLHttpRequest=function(){this.open=()=>{};this.setRequestHeader=()=>{};
@@ -270,7 +270,7 @@ for(const failure of ["http","json","shape","network"]){
         fixture = """
 const vm=require("vm"),assert=require("assert"),fn=JSON.parse(process.argv[1]);
 function make(){
- const c={dead:false,lost:0,D:{pin:""},AUTH:"dummy",err:"",wanted:true,
+ const c={dead:false,lost:0,D:{pin:""},AUTH:"dummy",rendered:"",renderedAt:0,draw:()=>{},err:"",wanted:true,
  seq:0,busy:false,queued:false,pip:true,requests:[],says:[],inPip:()=>c.pip,
  say:(text,cls)=>c.says.push(cls||"")};
  c.cleanup=()=>{c.dead=true;c.D={pin:""}};
@@ -296,6 +296,54 @@ c=make();c.send();c.ack(c.requests[0],"armed",0);assert(!c.says.includes("on"));
 """
         result = subprocess.run([node, "-e", fixture, json.dumps(function)], capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_canvas_instruction_cards_pin_and_saved(self):
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node host canvas regression")
+        draw = "function draw(){" + K.PAGE.split("function draw(){", 1)[1].split("function cleanup(){", 1)[0]
+        fixture = r"""
+const vm=require('vm'),assert=require('assert'),fn=JSON.parse(process.argv[1]);
+let now=0,text=[];
+const ctx={createLinearGradient:()=>({addColorStop:()=>{}}),fillRect:()=>{},fillText:t=>text.push(t)};
+const x={c:ctx,cv:{width:640,height:352},D:{state:'armed',pin:'',progress:-1},
+ queued:false,cardStarted:0,rendered:'',renderedAt:0,Date:{now:()=>now},inPip:()=>true};
+vm.createContext(x);vm.runInContext(fn,x);
+function draw(){text=[];vm.runInContext('draw()',x);return text.join('|')}
+assert(draw().includes('Wi-Fi'));now=6500;assert(draw().includes('الخصوصية والأمان'));
+assert(draw().includes('Pair with Mirsa'));now=13000;assert(draw().includes('الرمز بيظهر'));
+x.D.pin='123456';assert(draw().includes('123456'));assert(!draw().includes('تم الاقتران'));
+x.D.saved='authenticated-nonce';assert(draw().includes('تم الاقتران ✓'));
+assert(!draw().includes('123456'));assert.equal(x.rendered,'authenticated-nonce');
+for(const state of ['failed','waiting','finished']){x.D.state=state;assert(!draw().includes('123456'));assert(!draw().includes('تم الاقتران'));assert.equal(x.rendered,'')}
+"""
+        result = subprocess.run([node, "-e", fixture, json.dumps(draw)], capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+
+    def test_saved_ack_order_auth_and_bounded_wait(self):
+        s = self.mk().start(); beat(s, True, seq=1); s.set_pin("123456")
+        self.assertEqual(s._public_state()["saved"], "")
+        result = []
+        worker = threading.Thread(target=lambda: result.append(s.pairing_saved(2)))
+        worker.start()
+        end = time.monotonic()+1
+        while not s._saved and time.monotonic()<end:
+            time.sleep(.005)
+        state = s._public_state()
+        self.assertEqual(state["pin"], "")
+        self.assertTrue(state["saved"])
+        s._beat(True, "", 1, state["saved"])  # stale cannot ack
+        self.assertFalse(s._saved_seen)
+        h = {"Origin": s._origin, "X-Auth": "bad", "Content-Type": "application/json"}
+        body = json.dumps({"seq":2,"pip":True,"err":"","rendered":state["saved"]}).encode()
+        self.assertEqual(req(s, "/beat", "POST", body, h)[0],403)
+        self.assertFalse(s._saved_seen)
+        h["X-Auth"] = s._auth
+        self.assertEqual(req(s, "/beat", "POST", body, h)[0],200)
+        worker.join(2); self.assertEqual(result,[True])
+        t = time.monotonic(); self.assertFalse(s.pairing_saved(.03))
+        self.assertLess(time.monotonic()-t,.5)
 
     def test_slowloris_bounded(self):
         import socket

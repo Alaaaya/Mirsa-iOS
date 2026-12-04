@@ -101,7 +101,7 @@ small{display:block;margin-top:16px;color:#8e84b3}
 var AUTH="__AUTH__",TAP="__TAP__",D={pin:"",status:"",progress:-1,state:"waiting",msg:""};
 var cv=document.getElementById("cv"),c=cv.getContext("2d"),vid=document.getElementById("vid");
 var m=document.getElementById("m"),tx=document.getElementById("tx"),go=document.getElementById("go");
-var wanted=false,err="",lost=0,dead=false,timers=[],seq=0,busy=false,queued=false,pipShown=false;
+var wanted=false,err="",lost=0,dead=false,timers=[],seq=0,busy=false,queued=false,pipShown=false,cardStarted=Date.now(),rendered="",renderedAt=0;
 vid.srcObject=cv.captureStream(8);
 function inPip(){return pipShown||vid.webkitPresentationMode==="picture-in-picture"||document.pictureInPictureElement===vid}
 function say(t,cls){tx.textContent=t;m.className=cls||""}
@@ -111,10 +111,26 @@ function draw(){
  c.fillStyle=g;c.fillRect(0,0,W,H);c.textAlign="center";c.direction="ltr";
  c.fillStyle="#a78bfa";c.font="700 28px -apple-system,system-ui,sans-serif";c.fillText("Mirsa",W/2,48);
  c.fillStyle="#fff";
- if(D.pin){c.font="800 120px ui-monospace,Menlo,monospace";c.fillText(D.pin,W/2,190)}
- else{c.font="700 48px -apple-system,system-ui,sans-serif";c.fillText(D.state==="failed"?"Stopped":D.state==="armed"&&inPip()&&!queued?"Running":"Waiting",W/2,180)}
- c.font="600 26px -apple-system,system-ui,sans-serif";c.fillStyle=D.state==="failed"?"#ff9a8f":"#e5dcff";
- c.fillText((D.status||"").slice(0,48),W/2,250);
+ var active=D.state==="armed"&&inPip()&&!queued;
+ var saved=active&&typeof D.saved==="string"&&D.saved.length>0;
+ function text(t,y,size,color){c.direction="rtl";c.fillStyle=color||"#fff";c.font="700 "+size+"px -apple-system,system-ui,sans-serif";c.fillText(t,W/2,y,W-64)}
+ if(saved){
+  text("تم الاقتران ✓",180,58,"#7ce3a1");text("انحفظ الاتصال بأمان",245,28);
+  if(rendered!==D.saved){rendered=D.saved;renderedAt=Date.now()}
+ }else if(!active){
+  rendered="";renderedAt=0;
+  text(D.state==="failed"?"توقّف الاتصال":"بانتظار تأكيد الاتصال",180,40);
+  text("خلّي النافذة العائمة مفتوحة",245,28,"#e5dcff");
+ }else if(D.pin){
+  c.direction="ltr";c.font="800 120px ui-monospace,Menlo,monospace";c.fillText(D.pin,W/2,195);
+  text("اكتب هالرمز بالإعدادات",265,30,"#e5dcff");
+ }else{
+  var card=Math.floor((Date.now()-cardStarted)/6500)%3;
+  if(card===0){text("طفّي الـ Wi-Fi وشغّله",140,42);text("استنى يرجع يتصل، وتأكد الـ VPN شغّال",205,27);text("مع بيانات الهاتف، فعّل وضع الطيران واطفيه",260,25,"#e5dcff")}
+  else if(card===1){text("افتح الإعدادات",125,42);text("الخصوصية والأمان ثم وضع المطوّر",190,32);c.direction="ltr";c.font="700 36px -apple-system,system-ui,sans-serif";c.fillText("Pair with Mirsa",W/2,250)}
+  else{text("اضغط Pair with Mirsa",145,40);text("الرمز بيظهر هون بعد الضغط",215,32,"#e5dcff")}
+ }
+
  if(D.progress>=0){c.fillStyle="rgba(255,255,255,.15)";c.fillRect(60,290,W-120,12);
   c.fillStyle="#7ce3a1";c.fillRect(60,290,(W-120)*Math.min(1,D.progress),12)}
 }
@@ -139,13 +155,13 @@ function beat(){
   var next;try{next=JSON.parse(x.responseText)}catch(e){failed();return}
   if(!next||typeof next!=="object"||Array.isArray(next)||typeof next.state!=="string"||typeof next.pin!=="string"){failed();return}
   if(next.seq!==sent){failed();return}
-  D=next;lost=0;
+  D=next;lost=0;draw();
   if(D.state==="finished"){cleanup();return}
   if(D.state==="failed"){say(D.msg,"err")}
   else if(D.state==="armed"&&inPip()&&!queued){say("صورة داخل صورة شغالة. خلي النافذة العائمة مفتوحة، وافتح الإعدادات.","on")}
   else{say(D.msg||"عم ننتظر تأكيد الاتصال بالجلسة.","")}
   done()};
- x.send(JSON.stringify({seq:sent,pip:inPip(),err:err}));
+ x.send(JSON.stringify({seq:sent,pip:inPip(),err:err,rendered:rendered&&Date.now()-renderedAt>=1500?rendered:""}));
 }
 function enter(){
  err="";wanted=true;
@@ -453,7 +469,10 @@ class _Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if type(data.get("pip")) is not bool or data.get("err") not in ("", "unsupported", "denied"):
                 raise ValueError
-            o._beat(data["pip"], data["err"], seq)
+            rendered = data.get("rendered", "")
+            if type(rendered) is not str or len(rendered) > 64:
+                raise ValueError
+            o._beat(data["pip"], data["err"], seq, rendered)
             self._send(200, json.dumps(o._public_state()).encode("utf-8"), "application/json")
         except (ValueError, UnicodeDecodeError):
             try:
@@ -491,6 +510,8 @@ class BackgroundSession:
         self._failed = ""
         self._finished = False
         self._finish_seen = False
+        self._saved = ""
+        self._saved_seen = False
         self._socks = {}
         self._conn_slots = threading.BoundedSemaphore(MAX_CONNS)
         self._cap = secrets.token_urlsafe(24)
@@ -552,7 +573,7 @@ class BackgroundSession:
             html = PAGE.replace("__AUTH__", self._auth).replace("__NONCE__", self._nonce).replace("__TAP__", "")
             return html, self._nonce
 
-    def _beat(self, pip, err, seq):
+    def _beat(self, pip, err, seq, rendered=""):
         with self._cond:
             if self._closed or seq <= self._last_seq:
                 return
@@ -565,13 +586,15 @@ class BackgroundSession:
                 self._failed = ""
             else:
                 self._last_pip = None   # PiP closed (e.g. terminal): not live at once, no stale window
+            if pip and not err and self._saved and hmac.compare_digest(rendered, self._saved):
+                self._saved_seen = True
             self._cond.notify_all()
 
     def _public_state(self):
         with self._lock:
             if self._finished:
                 self._finish_seen = True
-            return {"seq": self._last_seq, "pin": "" if self._finished else self._pin, "status": self._status, "progress": self._progress,
+            return {"seq": self._last_seq, "saved": self._saved if not self._finished else "", "pin": "" if self._finished or self._saved or not self._active_locked() else self._pin, "status": self._status, "progress": self._progress,
                     "state": "finished" if self._finished else "failed" if self._failed else ("armed" if self._active_locked() else "waiting"),
                     "msg": self._failed or ""}
 
@@ -626,6 +649,25 @@ class BackgroundSession:
             self._status = _clean(text, 80)
             if progress is not None:
                 self._progress = max(0.0, min(1.0, float(progress)))
+
+    def pairing_saved(self, timeout=6.0):
+        """Call only AFTER authenticated pair() returns with the record saved.
+
+        Wait boundedly for an authenticated ordered heartbeat acknowledging
+        that the canvas drew success. A throttled/closed page may never ack;
+        that does not undo the saved pairing or authorize another attempt.
+        """
+        with self._cond:
+            self._pin = ""
+            self._saved = secrets.token_urlsafe(24)
+            self._saved_seen = False
+            end = time.monotonic() + max(0.0, min(float(timeout), 10.0))
+            while not self._closed and not self._saved_seen:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return False
+                self._cond.wait(min(left, 0.25))
+            return self._saved_seen
 
     def finish(self, grace=2.5):
         """Clears the PIN, tells the page to stop its timers, video and PiP,

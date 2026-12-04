@@ -179,6 +179,16 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(args.install)
         self.assertIsNone(args.attempt_id)
 
+    def test_success_only_after_pair_return_and_never_after_error(self):
+        self.assertEqual(self.pair_flow("approved-canvas-success")[0], 0)
+        self.last_session.pairing_saved.assert_called_once_with()
+        events = self.last_events
+        self.assertLess(events.index("pair"), events.index("saved"))
+        self.assertLess(events.index("saved"), events.index("finish"))
+        self.assertEqual(self.pair_flow("approved-canvas-failure", pair_error=RuntimeError())[0], 1)
+        self.last_session.pairing_saved.assert_not_called()
+        self.last_session.finish.assert_not_called()
+
     def pair_flow(self, attempt=None, pair_error=None, install=False, background_error=None, network_error=None):
         docs = self.root / "Documents"
         docs.mkdir(exist_ok=True)
@@ -210,6 +220,8 @@ class BootstrapTests(unittest.TestCase):
                 raise SafeError()
         session.wait_ready.side_effect = ready
         session.close.side_effect = lambda: events.append("close")
+        session.pairing_saved.side_effect = lambda: events.append("saved")
+        session.finish.side_effect = lambda: events.append("finish")
         app = types.ModuleType("app")
         app.__path__ = []
         app_run = types.ModuleType("app.run")
@@ -222,6 +234,7 @@ class BootstrapTests(unittest.TestCase):
         self.last_events = events
         self.last_installer = app_run.run_installer
         def pair(*args, **kwargs):
+            session.pairing_saved.assert_not_called()
             events.append("pair")
             self.assertEqual(events[:3], ["network", "start", "ready"])
             self.assertIs(kwargs["net_info"], network)
@@ -303,7 +316,7 @@ class BootstrapTests(unittest.TestCase):
     def test_pair_pin_not_printed_and_session_closes_after_success(self):
         result, pair, _, output = self.pair_flow("test-pin-private")
         self.assertEqual(result, 0)
-        self.assertEqual(self.last_events, ["network", "start", "ready", "pair", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "pair", "saved", "finish", "close"])
         self.assertNotIn("123456", str(output.call_args_list))
 
     def test_install_keeper_ready_before_cli_signin_and_teardown(self):
@@ -311,14 +324,14 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result, 0)
         pair.assert_not_called()
         self.last_installer.assert_called_once()
-        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "finish", "close"])
         self.assertEqual(download.call_count, 2)
 
     def test_install_cancel_closes_keeper_and_no_retry(self):
         result, pair, _, _ = self.pair_flow("test-install-cancel", install=True,
                                           pair_error=KeyboardInterrupt())
         self.assertEqual(result, 130)
-        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "finish", "close"])
 
     def test_browser_launcher_only_used_for_pair(self):
         self.pair_flow("test-launch-pair")

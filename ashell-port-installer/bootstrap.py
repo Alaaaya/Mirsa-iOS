@@ -346,7 +346,7 @@ def run_device_action(args, release, root, cache):
                 session.set_pin(pin)
             pair(root, emit_code=emit_code, on_event=lambda kind, value: None,
                  net_info=network, check_active=session.require_active)
-            session.set_status("Paired")
+            session.pairing_saved()
             line("Authenticated pairing saved privately. No install was started.")
         else:
             ipa = download(release["ipa_url"], cache / (release["ipa_sha256"] + ".ipa"),
