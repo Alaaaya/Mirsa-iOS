@@ -1,0 +1,7 @@
+Offline composition contract, schema76651611
+
+Bootstrap.decode, request and response are STRUCTURAL decoders and binding comparators, NOT complete time-aware validators. They check encoded lifetime shape and request containment, NOT current wall time. Public context comparison establishes no actual authority.
+
+validate_offline_response is the single wall-time-aware offline composition. It decodes exact B, compares the exact retained PUBLIC context, checks B wall time, validates exact retained response/request bindings and independently checks embedded REQUEST wall time. A live B is insufficient: if B expires500 and request expires490, now490 rejects even though B remains live. The dedicated regression executes that case.
+
+This function is NOT a complete enrollment validator. Fixed process-local monotonic deadline, its nonextension across rereads/wall rollback, one-shot replay consumption, real session continuity, immutable genuine completed journal, private carrier routing/stable snapshot, validated receiver key exchange, consent and lifecycle checks are NOT implemented. No public arguments provide those capabilities. A future runtime composition must separately implement and review every such gate and recheck both wall lifetimes at every applicable boundary. No decoded object is authorization or a real authority token. No connection/import/signing/Keychain API exists in this prototype. This is Python/Python encoding and offline semantics, not Swift or native-runtime proof.

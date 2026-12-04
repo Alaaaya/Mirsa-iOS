@@ -128,3 +128,21 @@ def response(raw, bootstrap, exact_retained_request):
     if integer(r[6]) < bootstrap.created or integer(r[7]) > bootstrap.expires:
         raise ValueError('nested lifetime')
     return r
+
+
+def validate_offline_response(raw_bootstrap, raw_response, exact_retained_request,
+                              expected_public_fields, *, utc_now):
+    """Complete WALL-TIME composition of the structural decoders, OFFLINE ONLY.
+
+    Both the enclosing bootstrap AND embedded request must be live at utc_now.
+    Context is a PUBLIC SYNTHETIC equality context, not an authority interface.
+    Does NOT implement fixed monotonic deadlines, replay/session continuity,
+    authenticated origin, journal completion, curve exchange or runtime consent.
+    Those still need separate reviewed gates before any integration.
+    """
+    bootstrap = Bootstrap.decode(raw_bootstrap)
+    bootstrap.compare_public_context(expected_public_fields)
+    wall(bootstrap.created, bootstrap.expires, utc_now)
+    r = response(raw_response, bootstrap, exact_retained_request)
+    wall(integer(r[6]), integer(r[7]), utc_now)
+    return bootstrap, r

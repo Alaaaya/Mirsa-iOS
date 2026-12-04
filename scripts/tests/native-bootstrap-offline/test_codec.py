@@ -77,4 +77,24 @@ class Offline(unittest.TestCase):
         self.assertNotEqual(label,session_label(b'a'*32,b'd'*32,b'c'*32))
         with self.assertRaises(ValueError):session_label(bytes(32),b'b'*32,b'c'*32)
 
+    def test_expired_request_inside_live_bootstrap(self):
+        x=list(self.x);x[12]=u(500);b=Bootstrap.decode(f(*x))
+        r=list(self.r);r[4]=b.challenge;r[7]=u(490)
+        raw=f(*r);outer=f(DOMAIN+b'install-bootstrap-response',u(4),b.digest,raw)
+        # Structural parse accepts; bootstrap wall check alone ALSO accepts.
+        response(outer,b,raw)
+        wall(b.created,b.expires,490)
+        with self.assertRaises(ValueError):
+            validate_offline_response(b.raw,outer,raw,x,utc_now=490)
+        validate_offline_response(b.raw,outer,raw,x,utc_now=489)
+
+    def test_composition_checks_both_lifetimes_and_exact_context(self):
+        validate_offline_response(self.b.raw,self.outer,self.raw,self.x,utc_now=101)
+        for now in (0,590,600):
+            with self.assertRaises(ValueError):
+                validate_offline_response(self.b.raw,self.outer,self.raw,self.x,utc_now=now)
+        wrong=list(self.x);wrong[8]=b'Z'*32
+        with self.assertRaises(ValueError):
+            validate_offline_response(self.b.raw,self.outer,self.raw,wrong,utc_now=101)
+
 if __name__=='__main__':unittest.main()
