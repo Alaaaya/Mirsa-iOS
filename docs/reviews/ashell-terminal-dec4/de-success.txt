@@ -1,0 +1,26 @@
+───────────────── ✦ ─────────────────
+    █   █ █████ ████   ████  ███ 
+    ██ ██   █   █   █ █     █   █
+    █ █ █   █   ████   ███  █████
+    █   █   █   █  █      █ █   █
+    █   █ █████ █   █ ████  █   █
+───────────────── ✦ ─────────────────
+       Schnell. Privat. Deins.
+a-Shell mini  ·  local
+
+╭────────────────────────────────────╮
+│ ✓ Gerät und Kopplung         [ ✓ ] │
+│ ✓ Apple-Anmeldung            [ ✓ ] │
+│ ✓ Zertifikat                 [ ✓ ] │
+│ ✓ App-ID und Gruppe          [ ✓ ] │
+│ ✓ Profile                    [ ✓ ] │
+│ ✓ Lokales Signieren          [ ✓ ] │
+│ ✓ Auf iPhone übertragen      [ ✓ ] │
+│ ✓ Installieren               [ ✓ ] │
+│ ✓ Temporäre Dateien löschen  [ ✓ ] │
+│ ✓ Sitzungsübergabe           [ ✓ ] │
+╰────────────────────────────────────╯
+
+╭────────────────────────────────────╮
+│ Abgeschlossene Schritte 9/9        │
+╰────────────────────────────────────╯

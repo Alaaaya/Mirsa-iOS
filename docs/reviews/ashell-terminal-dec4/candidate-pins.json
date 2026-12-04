@@ -1,0 +1,13 @@
+{
+  "baseline": "37e543b5f13779c15bd8b777cfc7b300fb164a6d",
+  "status": "local-review-only-no-device-command",
+  "package_path": "/tmp/Mirsa-aShell-terminal-candidate.zip",
+  "package_sha256": "86c7eeb22b11f9c58d573adb80eced4ba49caee5afc2b2932be6320a5274737c",
+  "package_bytes": 692805,
+  "bootstrap_sha256": "53670dd6188beee25dfd5492e5cdd8d80ead14ff917d0c82303aa765cb5b04a6",
+  "baseline_package_sha256": "0fc5fccab25f5bdc998b57bc367211bf092d9eb7319282a9299c3312202fc4f2",
+  "baseline_review_release_sha256": "5df83692105dd0c893647db2d49863548a9cd79202e0f703fba5f7fd7db7233c",
+  "new_runtime_dependencies": [],
+  "payload_crypto_changed": false,
+  "published": false
+}

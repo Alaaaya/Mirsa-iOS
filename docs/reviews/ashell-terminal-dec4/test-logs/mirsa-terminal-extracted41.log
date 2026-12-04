@@ -1,0 +1,20 @@
+.........................................................................................................................................----------------------------------------
+Exception occurred during processing of request from ('127.0.0.1', 39160)
+Traceback (most recent call last):
+  File "/usr/lib/python3.12/socketserver.py", line 692, in process_request_thread
+    self.finish_request(request, client_address)
+  File "/usr/lib/python3.12/socketserver.py", line 362, in finish_request
+    self.RequestHandlerClass(request, client_address, self)
+  File "/usr/lib/python3.12/socketserver.py", line 759, in __init__
+    self.setup()
+  File "/usr/lib/python3.12/socketserver.py", line 807, in setup
+    self.connection.settimeout(self.timeout)
+OSError: [Errno 9] Bad file descriptor
+----------------------------------------
+.............................................
+----------------------------------------------------------------------
+Ran 182 tests in 13.758s
+
+OK
+crypto 41.0.7
+OFFLINE 182 failed 0 errors 0
