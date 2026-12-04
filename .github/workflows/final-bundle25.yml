@@ -206,7 +206,6 @@ jobs:
           name: Mirsa-device-debug-symbols
           path: build/debug-symbols
           if-no-files-found: error
-          if-no-files-found: error
 
   simulator:
     if: ${{ inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
