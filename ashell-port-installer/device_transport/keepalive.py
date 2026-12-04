@@ -486,7 +486,6 @@ class BackgroundSession:
         self._status = ""
         self._progress = -1.0
         self._last_seq = 0
-        self._last_seq = 0
         self._last_pip = None
         self._ever_pip = False
         self._failed = ""
