@@ -85,13 +85,25 @@ class ContractTests(unittest.TestCase):
         self.assertIn('codegen-units = 1', cargo)
         self.assertNotIn('features = ["full"]', cargo)
 
-    def test_only_one_official_icon(self):
+    def test_only_official_device_icons(self):
         contents = json.loads((HERE / "Assets.xcassets/AppIcon.appiconset/Contents.json").read_text())
-        files = [item["filename"] for item in contents["images"] if "filename" in item]
-        self.assertEqual(files, ["AppIcon.png"])
-        self.assertEqual(
-            (HERE / "Assets.xcassets/AppIcon.appiconset/AppIcon.png").read_bytes(),
-            (ROOT / "ios-app/Assets.xcassets/AppIcon.appiconset/AppIcon.png").read_bytes())
+        files = [item["filename"] for item in contents["images"]]
+        self.assertEqual(files, ["AppIcon-60@2x.png", "AppIcon-60@3x.png"])
+        for name in files:
+            self.assertEqual(
+                (HERE / "Assets.xcassets/AppIcon.appiconset" / name).read_bytes(),
+                (ROOT / "ios-app/Assets.xcassets/AppIcon.appiconset" / name).read_bytes())
+
+    def test_no_pairing_creation_or_unnecessary_ffi(self):
+        native = (ROOT / "rust-lite/Cargo.toml").read_text()
+        self.assertNotIn("idevice-ffi", native)
+        ffi = (ROOT / "rust-lite/src/lib.rs").read_text()
+        self.assertNotIn("al_pairing_run_host", ffi)
+        view = (HERE / "Sources/SetupView.swift").read_text()
+        self.assertNotIn("fileImporter", view)
+        info = plistlib.loads((HERE / "Info.plist").read_bytes())
+        self.assertTrue(info["NSLocalNetworkUsageDescription"])
+        self.assertNotIn("NSBonjourServices", info)
 
 
 if __name__ == "__main__":

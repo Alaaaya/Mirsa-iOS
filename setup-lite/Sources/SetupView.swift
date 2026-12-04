@@ -1,12 +1,10 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SetupView: View {
     @StateObject private var m = SetupModel()
     @State private var email = ""
     @State private var password = ""
     @State private var code = ""
-    @State private var picking = false
 
     var body: some View {
         ZStack {
@@ -39,7 +37,7 @@ struct SetupView: View {
                         sec("الإعدادات") { m.openSettings() }
                     }
                 }
-                if m.phase == .pairing && !m.busy { sec("استيراد ملف الربط") { picking = true } }
+                if m.phase == .twoFactor { sec("إلغاء") { m.cancelTwoFactor() } }
                 if m.canCancel { sec("إلغاء التنزيل") { m.cancelDownload() } }
                 Spacer()
                 Button(action: act) {
@@ -52,9 +50,6 @@ struct SetupView: View {
             .padding(24)
         }
         .environment(\.layoutDirection, .leftToRight)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "mobiledevicepairing") ?? .data, UTType(filenameExtension: "mobilepair") ?? .data, .propertyList, .data]) { r in
-            if case .success(let u) = r { m.importPairing(u) }
-        }
         .task { await m.start() }
         .onChange(of: m.handoffEmail) { _, e in if let e, email.isEmpty { email = e } }
     }

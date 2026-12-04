@@ -3,7 +3,7 @@ import UIKit
 
 @MainActor
 final class SetupModel: ObservableObject {
-    enum Phase { case checking, network, pairing, login, twoFactor, ready, installing, done, failed }
+    enum Phase { case checking, network, waitingPair, login, twoFactor, ready, installing, done, failed }
 
     @Published var phase: Phase = .checking
     @Published var progress: Double?
@@ -17,7 +17,7 @@ final class SetupModel: ObservableObject {
         switch phase {
         case .checking: return "نفحص الجهاز…"
         case .network: return "فعّل LocalDevVPN"
-        case .pairing: return "اربط الجهاز"
+        case .waitingPair: return "بانتظار iSH"
         case .login: return "سجّل دخول Apple ID"
         case .twoFactor: return "رمز التحقق"
         case .ready: return "جاهز لتثبيت مرسى"
@@ -31,7 +31,7 @@ final class SetupModel: ObservableObject {
         switch phase {
         case .checking: return "…"
         case .network: return "فعّلته، كمّل"
-        case .pairing: return busy ? "بانتظار الموافقة…" : "ابدأ الربط"
+        case .waitingPair: return "تحقق من جديد"
         case .login: return busy ? "…" : "دخول"
         case .twoFactor: return "تأكيد"
         case .ready: return "ثبّت مرسى"
@@ -64,7 +64,7 @@ final class SetupModel: ObservableObject {
     private func advance() {
         error = handoffError; handoffError = nil; busy = false; progress = nil; detail = nil
         if !NetworkCheck.tunnelActive() { phase = .network; detail = "شغّل LocalDevVPN ثم ارجع هون"; return }
-        if !Pairing.hasFile { phase = .pairing; detail = "رح تنفتح الإعدادات لإدخال الرمز"; return }
+        if !Pairing.hasFile { phase = .waitingPair; detail = "بانتظار ملف الربط من iSH. شغّل أمر التثبيت بـ iSH ثم اضغط تحقق"; return }
         if !SideloadLite.isLoggedIn { phase = .login; return }
         phase = .ready
     }
@@ -72,7 +72,7 @@ final class SetupModel: ObservableObject {
     func primary() {
         switch phase {
         case .network: advance()
-        case .pairing: startPairing()
+        case .waitingPair: advance()
         case .ready: install()
         case .failed: Task { await start() }
         case .done: openMirsa()
@@ -97,21 +97,10 @@ final class SetupModel: ObservableObject {
     func openSettings() {
         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
     }
-    func importPairing(_ url: URL) {
-        do { try Pairing.importFile(url); error = nil; advance() } catch { self.error = error.localizedDescription }
-    }
     func recheck() { advance() }
     private var installTask: Task<Void, Never>?
     func cancelDownload() {
         installTask?.cancel()
-    }
-
-    private func startPairing() {
-        busy = true; error = nil
-        Task {
-            do { _ = try await Pairing.shared.run { [weak self] pin in Task { @MainActor in self?.detail = "الرمز: \(pin)" } }; advance() }
-            catch { fail(error) }
-        }
     }
 
     func login(email: String, password: String) {
@@ -121,6 +110,8 @@ final class SetupModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 _ = try SideloadLite.login(email: email, password: password) { json in
+                let kind = (try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])?["kind"] as? String
+                guard kind == nil || kind == "2fa" || kind == "two_factor" || kind == "twoFactor" else { return nil } // e.g. max_certs: never answered, login fails safely
                     DispatchQueue.main.async { box.phase = .twoFactor; box.busy = false; box.detail = "أدخل الرمز اللي وصلك" }
                     return box.waitTwoFactor()
                 }
@@ -135,6 +126,10 @@ final class SetupModel: ObservableObject {
         DispatchQueue.main.sync { self.answer = nil }
         sema.wait()
         return DispatchQueue.main.sync { self.answer }
+    }
+    func cancelTwoFactor() {
+        guard phase == .twoFactor else { return }
+        answer = nil; busy = false; phase = .login; error = "تم إلغاء التحقق"; sema.signal()
     }
     func answerTwoFactor(_ c: String) {
         guard !c.isEmpty else { return }

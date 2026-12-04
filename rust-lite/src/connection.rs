@@ -2,8 +2,6 @@
 use std::ffi::{c_char, c_void, CString};
 
 
-use idevice::afc::opcode::AfcFopenMode;
-use idevice::afc::AfcClient;
 use idevice::pairing_file::PairingFile;
 use idevice::provider::{IdeviceProvider, TcpProvider};
 use idevice::remote_pairing::RpPairingFile;
@@ -61,22 +59,6 @@ pub(crate) enum AppDeviceTunnel {
 }
 
 impl AppDeviceTunnel {
-    async fn connect_afc(&mut self, logger: &Logger) -> Result<AfcClient, String> {
-        match self {
-            AppDeviceTunnel::Rsd { adapter, handshake } => {
-                handshake
-                    .connect::<AfcClient>(adapter)
-                    .await
-                    .map_err(|e| format!("AFC connect over RSD failed: {e:?}"))
-            }
-            AppDeviceTunnel::Lockdown { provider, pairing_file, legacy } => {
-                let stream = connect_service_lockdown(provider, pairing_file, *legacy, "com.apple.afc", logger).await?;
-                let idevice = Idevice::new(stream, "Airlift");
-                Ok(AfcClient::new(idevice))
-            }
-        }
-    }
-
     pub(crate) async fn connect_installation_proxy(&mut self, logger: &Logger) -> Result<InstallationProxyClient, String> {
         match self {
             AppDeviceTunnel::Rsd { adapter, handshake } => {
@@ -93,16 +75,7 @@ impl AppDeviceTunnel {
         }
     }
 
-    async fn connect_service(&mut self, service_base: &str, logger: &Logger) -> Result<Box<dyn ReadWrite>, String> {
-        match self {
-            AppDeviceTunnel::Rsd { adapter, handshake } => {
-                connect_service_rsd(adapter, handshake, service_base, logger).await
-            }
-            AppDeviceTunnel::Lockdown { provider, pairing_file, legacy } => {
-                connect_service_lockdown(provider, pairing_file, *legacy, service_base, logger).await
-            }
-        }
-    }
+
 }
 
 async fn connect_service_lockdown(
