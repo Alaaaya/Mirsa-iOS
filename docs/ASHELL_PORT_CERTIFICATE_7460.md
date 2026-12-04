@@ -18,11 +18,11 @@ The original 7460 exception remains in the exception context through failed reco
 
 Independent read-only review found a malformed-list verification blocker in the first source commit. That was fixed by requiring the portal list schema and checking all remaining certificate identities before accepting absence. The reviewer confirmed that the fix closes the issue at code level and reported no additional blockers.
 
-Source commit 727a910601151e2032fafe9530f766156774141a.
-Package commit 04c8d161a9d56ae83ca136b64cd2a7bd31c2f821.
-Package SHA256 b60ad5f256ec758a30daec27b7fcfb689952b3aec4d173c31a162a1ad7b1f7f0.
+Source commit 6feedaf51667a71a9c32b3e1ba0f1168a6711264.
+Package commit 7ae9bc82124df0da65bb44b06e575f68e1740d2d.
+Package SHA256 0fc5fccab25f5bdc998b57bc367211bf092d9eb7319282a9299c3312202fc4f2.
 Bootstrap SHA256 e18f92bd7b5272cb86c0332ccc14db11e2f16b9c6fb56ac4f680d64757f99277.
-Review release SHA256 126222fb7e689d0749fa46c02ba9bbb97eeffa5a8e5d0404c0dc1af5359c443f.
+Review release SHA256 5df83692105dd0c893647db2d49863548a9cd79202e0f703fba5f7fd7db7233c.
 
 The new offline suite covers synthetic certificate matching, existing local-key reuse, both cancellation paths, timeout and interruption, duplicate and malformed identities, metadata sanitation, team mismatch, fresh target changes, API and uncertain mutation failures, malformed post-revoke lists through the real portal parser, post-revoke absence confirmation, second-CSR failures and no-loop behavior. Real prompt-toolkit pipe-input tests verify that initial Enter cancels, explicitly moving to the destructive button and pressing Enter returns its action token, and an unanswered event-loop timeout cancels. These are simulated terminal tests, not physical a-Shell tests.
 
