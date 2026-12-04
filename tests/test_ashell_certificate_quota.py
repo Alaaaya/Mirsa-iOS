@@ -260,6 +260,41 @@ class Quota(unittest.TestCase):
         self.assertIsInstance(self.error, BoundaryError)
         self.assertEqual(self.submit.call_count, 2); self.revoke.assert_called_once()
 
+    def test_real_portal_parser_malformed_postrevoke_never_authorizes_new_csr(self):
+        def portal_cert(cert):
+            return {"certificateId": cert.certificate_id, "serialNumber": cert.serial_number,
+                    "machineName": cert.machine_name, "certContent": cert.cert_der,
+                    "creationDate": "2026-12-01", "name": cert.name}
+        initial = {"certificates": [portal_cert(self.a), portal_cert(self.b)]}
+        malformed = [{}, None, [], {"certificates": None}, {"certificates": ""},
+                     {"certificates": {}}, {"certificates": [None]},
+                     {"certificates": [{}]}, {"certificates": [{"serialNumber": "junk"}]}]
+        for response in malformed:
+            with self.subTest(response=response):
+                class Portal:
+                    def __init__(self):
+                        self.calls = []; self.revoked = False
+                    def get(inner, endpoint, body):
+                        inner.calls.append((endpoint, body))
+                        if endpoint == "listAllDevelopmentCerts":
+                            return response if inner.revoked else initial
+                        if endpoint == "submitDevelopmentCSR":
+                            raise DeveloperError(7460)
+                        if endpoint == "revokeDevelopmentCert":
+                            inner.revoked = True
+                            return {"resultCode": 0}
+                        raise AssertionError("Unexpected API operation")
+                portal = Portal()
+                answers = iter(("certificate-1", "REVOKE BB"))
+                with patch.object(c, "emit"):
+                    with self.assertRaises((BoundaryError, ValueError, TypeError)):
+                        c.retrieve(portal, TEAM, self.key, None, lambda _: next(answers))
+                endpoints = [entry[0] for entry in portal.calls]
+                self.assertEqual(endpoints.count("submitDevelopmentCSR"), 1)
+                self.assertEqual(endpoints.count("revokeDevelopmentCert"), 1)
+                selected = next(body for endpoint, body in portal.calls if endpoint == "revokeDevelopmentCert")
+                self.assertEqual(selected, {"teamId": TEAM.team_id, "serialNumber": "BB"})
+
     def test_list_bound(self):
         with patch.object(p, "list_development_certs", return_value=[self.a] * 101):
             with self.assertRaises(BoundaryError):

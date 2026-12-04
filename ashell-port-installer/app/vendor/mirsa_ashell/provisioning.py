@@ -169,8 +169,13 @@ def list_teams(session):
 
 def list_development_certs(session, team):
     value = session.get("listAllDevelopmentCerts", {"teamId": team.team_id})
+    entries = value.get("certificates") if isinstance(value, dict) else None
+    if not isinstance(entries, list) or len(entries) > 100:
+        raise BoundaryError("Invalid certificate list response")
     certs = []
-    for c in value.get("certificates") or []:
+    for c in entries:
+        if not isinstance(c, dict):
+            raise BoundaryError("Invalid certificate list entry")
         content = c.get("certContent")
         # JSON carries the DER as base64; plist <data> already yields bytes.
         # Decode once, strictly. Never treat arbitrary text as a certificate.

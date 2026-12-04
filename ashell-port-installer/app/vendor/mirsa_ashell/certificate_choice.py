@@ -258,6 +258,8 @@ def retrieve(session, team, key, home, choose):
         p.revoke_development_cert(session, team, current.serial_number)
         # A success response alone is not sufficient for a new CSR.
         remaining = certificates(session, team)
+        if any(not eligible(cert, team) for cert in remaining):
+            raise BoundaryError("تعذر التحقق من قائمة الشهادات بعد الإلغاء. لا يوجد طلب جديد.")
         if any(serial_identity(cert) == serial_identity(current)
                or cert.cert_der == current.cert_der
                or (current.certificate_id and cert.certificate_id == current.certificate_id)

@@ -59,12 +59,13 @@ _srp()
 import device_transport.keepalive, device_transport.local_network
 assert pathlib.Path(device_transport.keepalive.__file__).resolve().is_relative_to(code)
 assert pathlib.Path(device_transport.local_network.__file__).resolve().is_relative_to(code)
-if mode == "application-suite":
-    spec = importlib.util.spec_from_file_location("isolated_app_tests", root / "tests/test_app_ashell.py")
+if mode in ("application-suite", "certificate-suite"):
+    filename = "test_app_ashell.py" if mode == "application-suite" else "test_ashell_certificate_quota.py"
+    spec = importlib.util.spec_from_file_location("isolated_app_tests", root / "tests" / filename)
     tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tests)
     suite = unittest.defaultTestLoader.loadTestsFromModule(tests)
-    assert suite.countTestCases() == 27
+    assert suite.countTestCases() == (27 if mode == "application-suite" else 28)
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if not result.wasSuccessful():
         raise SystemExit(1)
@@ -92,6 +93,8 @@ class CleanPackageTests(unittest.TestCase):
         extracted.rename(self.code)
         (self.root / "tests").mkdir()
         shutil.copyfile(ROOT / "tests/test_app_ashell.py", self.root / "tests/test_app_ashell.py")
+        shutil.copyfile(ROOT / "tests/test_ashell_certificate_quota.py",
+                        self.root / "tests/test_ashell_certificate_quota.py")
 
     def tearDown(self):
         self.temp.cleanup()
@@ -113,6 +116,9 @@ class CleanPackageTests(unittest.TestCase):
 
     def test_extracted_package_all_26_app_tests_without_ambient_six(self):
         self.assertIn("six resolved only from payload", self.isolated("application-suite"))
+
+    def test_quota_flow_and_typed_ui_without_ambient_packages(self):
+        self.assertIn("six resolved only from payload", self.isolated("certificate-suite"))
 
     def test_missing_six_is_detected_without_site_packages_fallback(self):
         six = self.code / "app/vendor/six.py"

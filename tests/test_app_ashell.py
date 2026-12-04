@@ -201,7 +201,9 @@ class IntegrityAndPolicy(unittest.TestCase):
     from mirsa_ashell.devsession import DeveloperError
     error=DeveloperError(7460,'quota')
     with patch.object(certificate_choice,'certificates',return_value=[]),patch.object(certificate_choice,'matching_key',return_value=None),patch.object(provisioning,'build_csr',return_value=b'csr'),patch.object(provisioning,'submit_development_csr',side_effect=error) as csr,patch.object(provisioning,'revoke_development_cert') as revoke:
-        with self.assertRaises(DeveloperError):certificate_choice.retrieve(None,None,None,None,None)
+        with self.assertRaises(app.BoundaryError) as stopped:certificate_choice.retrieve(None,None,None,None,None)
+        from mirsa_ashell.net import error_summary
+        self.assertIn("developer_code=7460",error_summary(stopped.exception))
         csr.assert_called_once();revoke.assert_not_called()
  def test_grandslam_http429_no_retry_even_if_argument_requests_it(self):
     from urllib.error import HTTPError
