@@ -27,6 +27,7 @@ mod responder;
 mod rp_pairing_file;
 pub mod pinned_record;
 pub mod pinned_connection;
+mod pinned_listener;
 mod verified_peer;
 mod socket;
 pub mod tls_psk;

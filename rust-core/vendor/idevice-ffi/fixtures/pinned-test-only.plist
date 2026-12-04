@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>alt_irk</key>
+	<data>
+	AwMDAwMDAwMDAwMDAwMDAw==
+	</data>
+	<key>identifier</key>
+	<string>host-uuid</string>
+	<key>peer_identifier</key>
+	<string>peer-uuid</string>
+	<key>peer_public_key</key>
+	<data>
+	Zs1gi5KLiOUODv6qM/rxxDzv4HKUsLh+n+CrpqPPdjM=
+	</data>
+	<key>peer_udid</key>
+	<string>00008120-DEADBEEF00000000</string>
+	<key>private_key</key>
+	<data>
+	ERERERERERERERERERERERERERERERERERERERERERE=
+	</data>
+	<key>public_key</key>
+	<data>
+	0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc=
+	</data>
+</dict>
+</plist>

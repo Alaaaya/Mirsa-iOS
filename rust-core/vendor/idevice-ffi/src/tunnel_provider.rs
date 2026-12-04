@@ -308,8 +308,22 @@ async fn adapter_over_tunnel<S: ReadWrite + 'static>(
 /// tunnel handshake on top of it. Breadth-first reaches a live listener inside
 /// the first round, while still giving a listener that isn't accepting yet the
 /// same number of attempts it had before.
+// Only the listener/key interface is shared. Pinned sessions never convert to
+// legacy clients and cannot invoke automatic pairing or file-based loaders.
+trait TunnelSession {
+    async fn create_tcp_listener(&mut self)->Result<u16,IdeviceError>;
+    fn tunnel_key(&self)->Result<&[u8],IdeviceError>;
+}
+impl<R:RpPairingSocketProvider> TunnelSession for RemotePairingClient<R> {
+    async fn create_tcp_listener(&mut self)->Result<u16,IdeviceError> {RemotePairingClient::create_tcp_listener(self).await}
+    fn tunnel_key(&self)->Result<&[u8],IdeviceError> {Ok(self.encryption_key())}
+}
+impl<R:RpPairingSocketProvider> TunnelSession for idevice::remote_pairing::pinned_connection::PinnedRemoteSession<R> {
+    async fn create_tcp_listener(&mut self)->Result<u16,IdeviceError> {Self::create_tcp_listener(self).await}
+    fn tunnel_key(&self)->Result<&[u8],IdeviceError> {self.tunnel_psk()}
+}
 async fn finish_tunnel(
-    rpc: &mut RemotePairingClient<impl RpPairingSocketProvider>,
+    rpc: &mut impl TunnelSession,
     connect_addr: SocketAddr,
     extra_hosts: &[IpAddr],
 ) -> Result<(TcpAdapterHandle, RsdHandshake), TunnelFailure> {
@@ -400,7 +414,7 @@ async fn finish_tunnel(
             }
 
             handshakes += 1;
-            match connect_tls_psk_tunnel_native(stream, rpc.encryption_key()).await {
+            match connect_tls_psk_tunnel_native(stream, rpc.tunnel_key().map_err(TunnelFailure::other)?).await {
                 Ok(tunnel) => {
                     info!(
                         "tunnel dial: TLS-PSK + CDTunnel handshake succeeded over {addr} — \
@@ -1023,4 +1037,97 @@ fn get_pin(cb: Option<extern "C" fn(*mut c_void) -> *const c_char>, ctx: &PinCtx
         }
     }
     "000000".to_string()
+}
+
+/// Explicitly selected transport; never try the other mode or legacy pairing.
+pub enum PinnedTransport { RemoteXpc, RawPairing }
+
+fn require_pinned_device(
+    record:&idevice::remote_pairing::pinned_record::PinnedPairingRecord,
+    properties:&std::collections::HashMap<String,plist::Value>,
+)->Result<(),IdeviceError> {
+    let actual=properties.get("UniqueDeviceID").and_then(plist::Value::as_string)
+        .filter(|id|!id.is_empty()).ok_or_else(||IdeviceError::UnexpectedResponse("Authenticated device identity missing".into()))?;
+    if !record.matches_authenticated_udid(actual) {
+        return Err(IdeviceError::UnexpectedResponse("Authenticated device identity mismatch".into()));
+    }
+    Ok(())
+}
+
+/// A device adapter is only constructed after proof and authenticated UDID
+/// binding. No public fields or legacy conversion allow bypassing this gate.
+pub struct PinnedDeviceTunnel {
+    adapter:TcpAdapterHandle,
+    handshake:RsdHandshake,
+    authenticated_udid:String,
+}
+impl PinnedDeviceTunnel {
+    pub fn authenticated_udid(&self)->&str {&self.authenticated_udid}
+    pub async fn connect<T:idevice::RsdService>(&mut self)->Result<T,IdeviceError> {
+        self.handshake.connect::<T>(&mut self.adapter).await
+    }
+}
+
+/// Memory-only, pinned transport entry for native self-refresh. The first RSD
+/// advertisement is discovery ONLY. Device identity is checked again inside the
+/// peer-authenticated TLS tunnel before returning any service-capable adapter.
+/// No pairing file, PIN callback, key learning, account or signing operation.
+pub async fn tunnel_create_pinned_memory_async(
+    socket_addr:SocketAddr,
+    record:&idevice::remote_pairing::pinned_record::PinnedPairingRecord,
+    transport:PinnedTransport,
+)->Result<PinnedDeviceTunnel,TunnelFailure> {
+    tokio::time::timeout(Duration::from_secs(45),tunnel_create_pinned_inner(socket_addr,record,transport)).await
+        .map_err(|_|TunnelFailure::other(IdeviceError::UnexpectedResponse("Pinned tunnel timed out".into())))?
+}
+
+async fn tunnel_create_pinned_inner(
+    socket_addr:SocketAddr,
+    record:&idevice::remote_pairing::pinned_record::PinnedPairingRecord,
+    transport:PinnedTransport,
+)->Result<PinnedDeviceTunnel,TunnelFailure> {
+    use idevice::remote_pairing::pinned_connection::PinnedRemoteSession;
+    let (adapter,handshake)=match transport {
+        PinnedTransport::RawPairing=>{
+            let stream=TcpStream::connect(socket_addr).await.map_err(|e|TunnelFailure::other(IdeviceError::InternalError(e.to_string())))?;
+            let mut session=PinnedRemoteSession::connect(RpPairingSocket::new(stream),record).await.map_err(|e|TunnelFailure::new(TunnelFailureKind::TunnelFailurePairVerify,e))?;
+            finish_tunnel(&mut session,socket_addr,&[]).await?
+        },
+        PinnedTransport::RemoteXpc=>{
+            let discovery=TcpStream::connect(socket_addr).await.map_err(|e|TunnelFailure::other(IdeviceError::InternalError(e.to_string())))?;
+            let discovery=RsdHandshake::new(discovery).await.map_err(TunnelFailure::other)?;
+            let port=discovery.services.get("com.apple.internal.dt.coredevice.untrusted.tunnelservice")
+                .ok_or_else(||TunnelFailure::other(IdeviceError::ServiceNotFound))?.port;
+            if port==0 {return Err(TunnelFailure::other(IdeviceError::ServiceNotFound));}
+            let stream=TcpStream::connect(SocketAddr::new(socket_addr.ip(),port)).await.map_err(|e|TunnelFailure::other(IdeviceError::InternalError(e.to_string())))?;
+            let mut xpc=RemoteXpcClient::new(stream).await.map_err(TunnelFailure::other)?;
+            xpc.do_handshake().await.map_err(TunnelFailure::other)?;
+            let _=xpc.recv_root().await.map_err(TunnelFailure::other)?;
+            let mut session=PinnedRemoteSession::connect(xpc,record).await.map_err(|e|TunnelFailure::new(TunnelFailureKind::TunnelFailurePairVerify,e))?;
+            finish_tunnel(&mut session,socket_addr,&[]).await?
+        }
+    };
+    require_pinned_device(record,&handshake.properties).map_err(TunnelFailure::other)?;
+    let authenticated_udid=handshake.properties.get("UniqueDeviceID").and_then(plist::Value::as_string)
+        .ok_or_else(||TunnelFailure::other(IdeviceError::UnexpectedResponse("Missing device identity".into())))?.to_owned();
+    Ok(PinnedDeviceTunnel{adapter,handshake,authenticated_udid})
+}
+
+#[cfg(test)]
+mod pinned_device_binding_tests {
+    use super::*;
+    #[test] fn authenticated_udid_must_exist_and_match_exactly() {
+        // Synthetic fixed seeds only, never device or account credentials.
+        let record=idevice::remote_pairing::pinned_record::PinnedPairingRecord::from_import_bytes(
+            include_bytes!("../fixtures/pinned-test-only.plist")).unwrap();
+        let mut properties=std::collections::HashMap::new();
+        assert!(require_pinned_device(&record,&properties).is_err());
+        for value in [plist::Value::Boolean(true),plist::Value::String(String::new()),
+            plist::Value::String("different-device".into()),plist::Value::String("00008120-deadbeef00000000".into())] {
+            properties.insert("UniqueDeviceID".into(),value);
+            assert!(require_pinned_device(&record,&properties).is_err());
+        }
+        properties.insert("UniqueDeviceID".into(),"00008120-DEADBEEF00000000".into());
+        assert!(require_pinned_device(&record,&properties).is_ok());
+    }
 }

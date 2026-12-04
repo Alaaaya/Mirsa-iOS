@@ -89,3 +89,44 @@ The owner's standalone vendored lock is restored after testing; only the named
 audit snapshot is versioned with this revision. No runtime secrets or real-device
 fixtures are part of these tests. Remove only the isolated build target after
 review to keep the host below its storage cap, not referenced frozen harnesses.
+
+## Memory-only tunnel checkpoint
+
+New `tunnel_create_pinned_memory_async` accepts ONLY a `PinnedPairingRecord`
+and explicit RawPairing or RemoteXpc selection, not a filename, PIN callback or
+legacy record. It has a total 45-second timeout. Its only pairing path is
+`PinnedRemoteSession::connect`; there is no pairing setup, key learning, identity
+fallback, or automatic transport downgrade. RemoteXpc's outer RSD discovery is
+untrusted discovery, never device identity authorization.
+
+The existing listener/TLS-PSK/CDTunnel/adapter path is shared through a private
+minimal `TunnelSession` trait. Legacy behavior is preserved. The pinned listener
+uses the poisoned-on-failure typed RPC and validates a nonzero u16 port without
+truncation. Inside the authenticated tunnel, RSD `UniqueDeviceID` MUST exist as
+a nonempty string and match the pinned UDID exactly. Missing or mismatched identity
+fails closed. Only then is private-field `PinnedDeviceTunnel` constructed. It
+exposes service connection through the authenticated adapter and the authenticated
+UDID; no legacy-client or raw-adapter conversion is exported.
+
+Structural peer fields are still NOT import provenance. Until foreground
+handoff confirmation and producer authenticated-setup provenance are wired and
+audited, no application caller may activate this transport. TLS/RPPairing/iOS
+physical compatibility remains untested. Native Swift integration, encrypted
+handoff consumer, exact identity signing and AppIntent remain UNIMPLEMENTED.
+
+Compile and synthetic tests ran in an isolated build-only copy on web-build
+(`/tmp/mirsa-ffi-native-build`) because web's ordinary build targets exceeded
+its storage cap. No other worker checkout was edited. FFI cargo check succeeded;
+FFI `pinned_device_binding_tests` passed 1 test covering missing/wrong-type/empty/
+mismatched/case-changed and exact UDID. Narrow idevice suite passed 27 tests,
+including nonzero/u16 listener bounds and malformed listener responses. Existing
+nonce-audited core files were not changed. Source fixture
+`idevice-ffi/fixtures/pinned-test-only.plist` is generated entirely from declared
+fixed synthetic Ed25519 seeds 17 and 19, not device credentials.
+
+The standalone FFI test needs these features due to existing library feature
+couplings, not because native self-refresh uses USB, app icons or DVT:
+`remote_pairing,ring,tcp,core_device_proxy,xpc,rsd,tunnel_tcp_stack,usbmuxd,core_device,dvt`.
+Point the git idevice dependency patch at the matching vendored idevice directory.
+The graph for this broader compile is not the previously audited narrow graph;
+no claim that the prior independent audit covers the new tunnel integration.
