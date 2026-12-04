@@ -1,0 +1,345 @@
+{
+  "notice": "synthetic framing constants ONLY, not validated identity/curve points/authority or passed parser tests",
+  "B_hex": "000000274d697273614e6174697665526566726573682f76342f696e7374616c6c2d626f6f74737472617000000008000000000000000400000020010101010101010101010101010101010101010101010101010101010101010100000020020202020202020202020202020202020202020202020202020202020202020200000020030303030303030303030303030303030303030303030303030303030303030300000020040404040404040404040404040404040404040404040404040404040404040400000020050505050505050505050505050505050505050505050505050505050505050500000020060606060606060606060606060606060606060606060606060606060606060600000020583fd07e1ecd2de9e720c05ae0ca7265b6c2ea75ea879a7a869690cad42c8f630000000e636f6d2e616c61612e6d69727361000000064142433132330000000800000000000000640000000800000000000001f4",
+  "B_sha256": "11a26f08f91aa7fab6b7bac7765b2f8a13e2181cb084d40e7e7149328e31ffc2",
+  "Q_hex": "e74417c070d2eebac0ca65c39d3437a4371a5db273fee732a6c6f70447331a01",
+  "R_hex": "000000304d697273614e6174697665526566726573682f76342f696e7374616c6c2d626f6f7473747261702d726573706f6e73650000000800000000000000040000002011a26f08f91aa7fab6b7bac7765b2f8a13e2181cb084d40e7e7149328e31ffc2000001050000001d4d697273614e6174697665526566726573682f76342f7265717565737400000008000000000000000400000020070707070707070707070707070707070707070707070707070707070707070700000008000000000000000100000020e74417c070d2eebac0ca65c39d3437a4371a5db273fee732a6c6f70447331a0100000020080808080808080808080808080808080808080808080808080808080808080800000008000000000000006e0000000800000000000001ea000000200505050505050505050505050505050505050505050505050505050505050505000000200404040404040404040404040404040404040404040404040404040404040404",
+  "R_sha256": "097cc9b3c5446693426297d3e46c1d8a39c66fec97535c4c93952ca2333a78ee",
+  "request_hex": "0000001d4d697273614e6174697665526566726573682f76342f7265717565737400000008000000000000000400000020070707070707070707070707070707070707070707070707070707070707070700000008000000000000000100000020e74417c070d2eebac0ca65c39d3437a4371a5db273fee732a6c6f70447331a0100000020080808080808080808080808080808080808080808080808080808080808080800000008000000000000006e0000000800000000000001ea000000200505050505050505050505050505050505050505050505050505050505050505000000200404040404040404040404040404040404040404040404040404040404040404",
+  "request_sha256": "5255c3f98c83d2845faf7bb0c4fef3e85d25a1a7f0f5fc767b96e43bfc54e17a",
+  "session_hex": "583fd07e1ecd2de9e720c05ae0ca7265b6c2ea75ea879a7a869690cad42c8f63",
+  "producer_process_nonce_hex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+  "authenticated_session_nonce_hex": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+  "negative_case_descriptors": [
+    {
+      "carrier": "B",
+      "mutation": "all_shorter_prefixes",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "all_shorter_prefixes",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "all_shorter_prefixes",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 0,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 1,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 2,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 3,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 4,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 5,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 6,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 7,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 8,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 9,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 10,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 11,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 12,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 0,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 1,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 2,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 3,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 0,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 1,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 2,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 3,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 4,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 5,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 6,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 7,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 8,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "replace_field_with_single_zero_byte",
+      "field": 9,
+      "expected": "wire_or_exact_context_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "trailing_byte",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "trailing_byte",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "trailing_byte",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "oversized_carrier",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "oversized_carrier",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "oversized_carrier",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "B",
+      "mutation": "u32_length_overflow",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "R",
+      "mutation": "u32_length_overflow",
+      "expected": "wire_reject"
+    },
+    {
+      "carrier": "request",
+      "mutation": "u32_length_overflow",
+      "expected": "wire_reject"
+    },
+    {
+      "mutation": "wrong_transaction",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "old_challenge",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_artifact",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_target",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_authority",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_policy",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_session_label",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "replaced_recipient",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "changed_exact_request",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_D",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "wrong_Q",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "another_pending_attempt",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "already_consumed",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "absent_journal",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "interrupted_journal",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "nonterminal_install",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "Error_install",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "session_lost",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "process_restarted",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "expired",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "future_over_skew",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "clock_overflow",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "request_outlives_bootstrap",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "zero_nonce",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "invalid_bundle_empty_component",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "team_over_32",
+      "expected": "reject_before_encryption_or_import"
+    },
+    {
+      "mutation": "identifier_non_ascii",
+      "expected": "reject_before_encryption_or_import"
+    }
+  ]
+}
