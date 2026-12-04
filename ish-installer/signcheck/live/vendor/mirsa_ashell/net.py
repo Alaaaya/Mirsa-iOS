@@ -23,7 +23,7 @@ _STAGE = ContextVar("signcheck_stage", default="startup")
 STAGES = frozenset({"startup", "device-connection", "device-metadata", "anisette-catalog", "anisette-client-info",
     "anisette-provisioning", "apple-service-lookup", "anisette-headers", "credentials-prompt",
     "apple-account-auth", "apple-account-token", "developer-provisioning", "local-signing",
-    "device-install"})
+    "device-install", "session-handoff"})
 SAFE_PATHS = frozenset({"/servers.json", "/v3/client_info", "/v3/get_headers",
     "/v3/provisioning_session", "/grandslam/GsService2/lookup",
     "/grandslam/GsService2", "/grandslam/GsService2/", "/grandslam/GsService2/validate", "/auth",

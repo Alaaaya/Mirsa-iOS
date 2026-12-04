@@ -358,6 +358,7 @@ final class AppsStore: ObservableObject {
             _ = try await Task.detached { try SideloadService.login(email: email, password: password) }.value
             Keychain.set("appleid.email", email)
             Keychain.set("appleid.password", password)
+            IshSessionHandoff.clearNotice()
             await refreshAccount()
             scheduleBackgroundRefresh()
         } catch {
@@ -413,6 +414,7 @@ final class AppsStore: ObservableObject {
     func signOut() {
         SideloadService.logout()
         Keychain.wipe()
+        IshSessionHandoff.clearNotice()
         account = nil
     }
 

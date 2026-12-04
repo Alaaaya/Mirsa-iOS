@@ -3,13 +3,14 @@ import sys
 if sys.version_info < (3, 9):
     raise SystemExit("Python 3.9 or newer required. Stopped before any connection or sign-in.")
 
-import getpass, hashlib, json, os, plistlib, re, ssl, subprocess, tempfile, time
+import datetime, getpass, hashlib, json, os, plistlib, re, selectors, ssl, subprocess, tempfile, time
 from urllib.error import HTTPError, URLError
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "vendor"))
 from mirsa_ashell.errors import BoundaryError, AppleStatusError, signing_refusal
 from mirsa_ashell.install_diagnostics import InstallError, from_stderr
+from mirsa_ashell import install_diagnostics as native_diag
 from mirsa_ashell import provisioning as p, sign
 from mirsa_ashell.grandslam import AppleAccount, GrandSlam
 from mirsa_ashell.anisette import RemoteV3AnisetteProvider, DirectoryKV, servers
@@ -30,6 +31,7 @@ class NoResyncProvider(RemoteV3AnisetteProvider):
 
 from mirsa_tui import Prompt, secret_prompt, sign_in as credential_form, text_prompt as choice_prompt
 from mirsa_progress import progress
+import mirsa_progress as ui
 
 # Certificate revocation screens cancel without revoking when unanswered.
 CERT_PROMPT_TIMEOUT = 180
@@ -224,7 +226,7 @@ def private_write(path, data):
         f.flush()
         os.fsync(f.fileno())
 
-SESSION_PREFLIGHT_NOTE = "Note: an earlier session handoff file exists; signing will stop at the end if it is not replaced."
+SESSION_PREFLIGHT_NOTE = "Note: an earlier session handoff file exists; it will be replaced (0600) at the end of signing."
 
 def session_handoff_preflight(session_file):
     # Diagnostic only: report, never remove or fail. The refusal stays at the end.
@@ -234,11 +236,47 @@ def session_handoff_preflight(session_file):
             return True
     return False
 
+def replace_private(path, data):
+    """Atomic 0600 replace: new file (O_EXCL|O_NOFOLLOW), fsync, rename over the
+    old name, fsync the directory. A symlink at the name is replaced, never followed."""
+    path = Path(path)
+    if path.is_dir() and not path.is_symlink():
+        raise signing_refusal("Session handoff path is a directory", "session-exists")
+    tmp = path.with_name(".%s.%d.tmp" % (path.name, os.getpid()))
+    if os.path.lexists(str(tmp)):
+        os.unlink(str(tmp))
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(str(tmp), 0o600)
+        os.replace(str(tmp), str(path))
+    except BaseException:
+        if os.path.lexists(str(tmp)):
+            os.unlink(str(tmp))
+        raise
+    try:
+        dfd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+def session_payload(email, spd, certificate, team, bundle, now=None):
+    """Private handoff for Mirsa: account email and session (spd) only, never the password."""
+    now = datetime.datetime.now(datetime.timezone.utc) if now is None else now
+    return plistlib.dumps({"schema": 1, "email": email, "spd": spd, "certificate": certificate,
+                           "team": team, "bundle": bundle,
+                           "created_at": now.replace(tzinfo=None, microsecond=0)})
+
 def write_session_handoff(session_file, encode):
     with diagnostic_substage("signing-session-write"):
-        if session_file.exists():
-            raise signing_refusal("Refuse replacing existing session", "session-exists")
-        private_write(session_file, encode())
+        # wifi-24 stopped here on a stale file; replace it atomically instead.
+        replace_private(session_file, encode())
 
 def verify_payload():
     import zipfile
@@ -255,41 +293,216 @@ def verify_payload():
         if len(exe) < 32 or exe[:8] != bytes.fromhex("cffaedfe0c000001"):
             raise BoundaryError("Not an arm64 test executable")
 
-def device_command(args):
-    # Native helper output is captured and translated to fixed English. Buffer
-    # only this fixed local helper's output; its protocol and arguments stay the
-    # same. Never relay arbitrary native errors or raw server responses.
+HELPER_TIMEOUT = 510
+_NATIVE_MODES = ('--install-test', '--install-mirsa-update', '--mirsa-update-info')
+_CONFIRM_MODE = {'--install-mirsa-update': 'update', '--install-test': 'standalone'}
+_OUTPUT_LIMIT = 1024 * 1024
+
+def _real_subprocess_run():
+    # Offline tests replace subprocess.run with adapters; production streams.
+    run = subprocess.run
+    return getattr(run, '__module__', None) == 'subprocess' and getattr(run, '__name__', '') == 'run'
+
+def stream_helper(args, on_line, timeout=HELPER_TIMEOUT, clock=time.monotonic, on_tick=None):
+    """Run the fixed local helper and hand each complete output line to on_line as it
+    arrives. Unbuffered pipe reads with poll() (1 s timeout) and time.monotonic() only:
+    no signals, timers or threads. Returns a CompletedProcess like subprocess.run."""
+    proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    deadline = clock() + timeout
+    names = {proc.stdout.fileno(): 'stdout', proc.stderr.fileno(): 'stderr'}
+    pending = {'stdout': b'', 'stderr': b''}
+    collected = {'stdout': [], 'stderr': []}
+    size = 0
+    def emit(name, raw):
+        text = raw.decode('utf-8', 'replace').rstrip('\r')
+        collected[name].append(text)
+        on_line(name, text)
+    selector = getattr(selectors, 'PollSelector', selectors.SelectSelector)()
     try:
-        result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=510)
+        for fileobj in (proc.stdout, proc.stderr):
+            selector.register(fileobj, selectors.EVENT_READ)
+        while selector.get_map():
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(args, timeout)
+            for key, _ in selector.select(min(1.0, remaining)):
+                name = names[key.fd]
+                chunk = os.read(key.fd, 65536)
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    if pending[name]:
+                        emit(name, pending[name])
+                        pending[name] = b''
+                    continue
+                size += len(chunk)
+                if size > _OUTPUT_LIMIT:
+                    raise InstallError('install-helper', 'ResponseLimit')
+                data = pending[name] + chunk
+                *complete, pending[name] = data.split(b'\n')
+                for raw in complete:
+                    emit(name, raw)
+            if on_tick is not None:
+                on_tick()
+        while proc.poll() is None:
+            if clock() >= deadline:
+                raise subprocess.TimeoutExpired(args, timeout)
+            time.sleep(0.05)
+    finally:
+        selector.close()
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        for pipe in (proc.stdout, proc.stderr):
+            pipe.close()
+    return subprocess.CompletedProcess(args, proc.returncode, '\n'.join(collected['stdout']) + '\n',
+                                       '\n'.join(collected['stderr']) + '\n')
+
+def helper_capabilities(binary):
+    """Fixed capability words a helper declares in its own binary (read, never run)."""
+    try:
+        data = Path(binary).read_bytes()
+    except OSError:
+        return frozenset()
+    match = re.search(rb'MIRSA_HELPER_CAPS_V1((?: [a-z][a-z-]{1,24}){1,16});', data)
+    return frozenset(match.group(1).decode('ascii').split()) if match else frozenset()
+
+HANDOFF_CONSUMER_MARKER = b'MIRSA_ISH_HANDOFF_CONSUMER_V1'
+
+def mirsa_consumes_handoff(ipa):
+    """True only when the Mirsa build being installed contains the Swift handoff reader."""
+    import zipfile
+    try:
+        with zipfile.ZipFile(ipa) as z:
+            info = z.getinfo('Payload/Mirsa.app/Mirsa')
+            if info.file_size > 256 * 1024 * 1024:
+                return False
+            tail = b''
+            with z.open(info) as f:
+                for block in iter(lambda: f.read(1024 * 1024), b''):
+                    if HANDOFF_CONSUMER_MARKER in tail + block:
+                        return True
+                    tail = block[-len(HANDOFF_CONSUMER_MARKER):]
+    except (OSError, KeyError, ValueError, RuntimeError):
+        return False
+    except Exception:
+        return False
+    return False
+
+class NativeResult:
+    __slots__ = ('cleanup_warning', 'handoff', 'afc')
+    def __init__(self, cleanup_warning=None, handoff=None, afc=()):
+        self.cleanup_warning, self.handoff, self.afc = cleanup_warning, handoff, tuple(afc)
+
+class _Live:
+    """Live translation of fixed native lines into progress, step marks and bars."""
+    def __init__(self, mode):
+        self.mode = mode
+        self.last_plain = -1
+        self.last_heartbeat = time.monotonic()
+        self.started = time.monotonic()
+    def line(self, _name, line):
+        event = native_diag.progress_event(line)
+        if event is not None:
+            self.progress_event(event)
+            return
+        if line.startswith(('MIRSA_INSTALL_', 'MIRSA_AFC_V1', 'MIRSA_HANDOFF_V1', 'MIRSA_PREFLIGHT_V1')):
+            return
+        _translate_native_line(line)
+        if line == 'Installing verified Mirsa update. No uninstall; iOS decides compatibility.':
+            ui.begin('install', 'Upload finished. iOS is installing the update.')
+    def progress_event(self, event):
+        board = ui.active()
+        if event[0] == 'upload':
+            _, pct, chunk, chunks, done, total = event
+            info = 'chunk %d/%d %s %.1f / %.1f MB' % (chunk, chunks, '·' if board and board.glyph['dot'] == '·' else '-', done / 1e6, total / 1e6)
+            if board is not None:
+                if board.current is None or board.current.key != 'upload':
+                    ui.begin('upload')
+                ui.step_progress(pct / 100.0, info)
+            elif pct // 10 != self.last_plain // 10 or pct == 100 and self.last_plain != 100:
+                self.last_plain = pct
+                progress('Upload: %d%% (chunk %d/%d, %.1f of %.1f MB).' % (pct, chunk, chunks, done / 1e6, total / 1e6))
+        else:
+            _, pct, status = event
+            words = re.sub(r'(?<!^)(?=[A-Z])', ' ', status).capitalize() if status != 'Other' else 'Working'
+            if board is not None:
+                if board.current is None or board.current.key != 'install':
+                    ui.begin('install')
+                ui.step_progress(None if pct is None else pct / 100.0, 'iOS: ' + words)
+            elif pct is not None and pct // 10 != self.last_plain // 10:
+                self.last_plain = pct
+                progress('Installing: %d%% (%s).' % (pct, words))
+    def tick(self):
+        if ui.active():
+            ui.tick()
+        elif self.mode and time.monotonic() - self.last_heartbeat >= 30:
+            self.last_heartbeat = time.monotonic()
+            progress('Device step still running (%ds elapsed).' % int(time.monotonic() - self.started))
+
+def _translate_native_line(line):
+    if line=='MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable':
+        progress('Installed signing metadata is advisory. Continuing without identity rejection; iOS decides compatibility. No uninstall or retry.')
+    elif line in _DEVICE_PROGRESS:
+        progress(_DEVICE_PROGRESS[line])
+    else:
+        for label, english in _DEVICE_LABELS.items():
+            prefix = label + "  "
+            if line.startswith(prefix):
+                progress(english)
+                progress(line[len(prefix):][:120])
+                break
+
+def device_command(args):
+    # Native helper output is translated to fixed English. Never relay arbitrary
+    # native errors or raw server responses. Install output streams live.
+    mode = args[1] if len(args) > 1 else None
+    live = _Live(mode in _CONFIRM_MODE)
+    streamed = _real_subprocess_run() and mode in _CONFIRM_MODE
+    try:
+        if streamed:
+            result = stream_helper(args, live.line, on_tick=live.tick)
+            if result.returncode != 0:
+                raise subprocess.CalledProcessError(result.returncode, args, output=result.stdout, stderr=result.stderr)
+        else:
+            result = subprocess.run(args, check=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", timeout=HELPER_TIMEOUT)
     except subprocess.CalledProcessError as exc:
-        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
-            error=from_stderr(exc.stderr)
-            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+        if mode in _NATIVE_MODES:
+            stdout = exc.stdout if isinstance(exc.stdout, str) else ''
+            stderr = exc.stderr if isinstance(exc.stderr, str) else ''
+            warning = native_diag.cleanup_warning(exc.returncode, stdout, stderr, _CONFIRM_MODE.get(mode))
+            if warning is not None:
+                # installd already consumed the package: the update is installed.
+                if not streamed:
+                    for line in stdout.splitlines():
+                        live.line('stdout', line)
+                return NativeResult(warning, native_diag.handoff_result(stdout),
+                                    [d for d in native_diag.afc_details(stderr) if d[0] == 'afc-cleanup'])
+            error=from_stderr(stderr)
+            if mode=='--mirsa-update-info':error._mirsa_stage='device-connection'
             raise error from None
         raise
     except subprocess.TimeoutExpired:
-        if len(args)>1 and args[1] in ('--install-test','--install-mirsa-update','--mirsa-update-info'):
+        if mode in _NATIVE_MODES:
             error=InstallError('install-total','TimeoutError')
-            if args[1]=='--mirsa-update-info':error._mirsa_stage='device-connection'
+            if mode=='--mirsa-update-info':error._mirsa_stage='device-connection'
             raise error from None
         raise
-    # Native success text has a fixed grammar. Drop unknown output rather than
-    # accidentally displaying a future upstream payload/traceback/credential.
-    native = "\n".join(value for value in (getattr(result,"stdout",""),getattr(result,"stderr","")) if isinstance(value,str))
-    if isinstance(native, str):
+    stdout = getattr(result, "stdout", "")
+    stderr = getattr(result, "stderr", "")
+    stdout = stdout if isinstance(stdout, str) else ''
+    stderr = stderr if isinstance(stderr, str) else ''
+    if not streamed:
+        # Native success text has a fixed grammar. Drop unknown output rather than
+        # accidentally displaying a future upstream payload/traceback/credential.
+        native = "\n".join(value for value in (stdout, stderr) if value)
         for line in native.splitlines():
-            if line=='MIRSA_PREFLIGHT_WARN_V1 reason=identity-policy-relaxed component=main team=unavailable':
-                progress('Installed signing metadata is advisory. Continuing without identity rejection; iOS decides compatibility. No uninstall or retry.')
-            elif line in _DEVICE_PROGRESS:
-                progress(_DEVICE_PROGRESS[line])
-            else:
-                for label, english in _DEVICE_LABELS.items():
-                    prefix = label + "  "
-                    if line.startswith(prefix):
-                        progress(english)
-                        progress(line[len(prefix):][:120])
-                        break
+            live.line('stdout', line)
+    if mode not in _CONFIRM_MODE:
+        return None
+    warning = native_diag.cleanup_warning(0, stdout, stderr, _CONFIRM_MODE.get(mode))
+    return NativeResult(warning, native_diag.handoff_result(stdout),
+                        [d for d in native_diag.afc_details(stderr) if d[0] == 'afc-cleanup'])
 
 # Exact native phrases are input matching only, never displayed as labels.
 _DEVICE_PROGRESS = {
@@ -322,6 +535,96 @@ def update_snapshot_plan(device):
         error.preflight=(reasons.get(getattr(exc,'update_reason',None),'validation-internal'),'catalog','unavailable')
         raise error from None
 
+SIGN_IN_HINT = ['']
+
+def report_identity(plan):
+    """Plain, stop-free notes: signed identity entitlements vs the installed signature."""
+    from mirsa_ashell import update
+    rows = update.identity_report(plan)
+    labels = {'application-identifier': 'application identifier', update.TEAM_KEY: 'team identifier',
+              update.KEYCHAIN: 'keychain groups', update.GROUP: 'app groups'}
+    main_rows = {key: state for role, key, state in rows if role == 'main'}
+    if not main_rows or all(state == 'not-installed' for state in main_rows.values()):
+        return
+    if any(state == 'team-differs' for state in main_rows.values()):
+        progress('Warning: the selected Apple account team differs from the team of the installed Mirsa. '
+                 'Keychain items are team-prefixed, so the updated Mirsa can never read the old saved sign-in. '
+                 'Sign in once in Mirsa after the update. Continuing; no uninstall.', keep=True)
+        SIGN_IN_HINT[0] = 'Mirsa will ask for your Apple ID once: the signing team changed.'
+        return
+    same = [labels[k] for k, v in main_rows.items() if v == 'same']
+    differs = [labels[k] for k, v in main_rows.items() if v == 'differs']
+    unknown = [labels[k] for k, v in main_rows.items() if v == 'not-reported']
+    if same:
+        progress('Same as the installed Mirsa: ' + ', '.join(same) + '.')
+    if differs:
+        progress('Differs from the installed Mirsa: ' + ', '.join(differs) +
+                 '. Mirsa may not see its saved sign-in. Continuing; no uninstall.', keep=True)
+        SIGN_IN_HINT[0] = 'If Mirsa asks for your Apple ID, sign in once in Mirsa.'
+    if unknown:
+        progress('The device helper did not report the installed ' + ' or '.join(unknown) +
+                 '; using the selected profile values. Mirsa may ask for sign-in once.', keep=True)
+        SIGN_IN_HINT[0] = 'If Mirsa asks for your Apple ID, sign in once in Mirsa.'
+    notes = [k for c in plan.get('components', {}).values() for k in c.get('identity_notes', [])]
+    if notes:
+        progress('The new profile does not allow the installed ' + ', '.join(sorted(set(labels.get(n, n) for n in notes))) +
+                 '; the profile values were used instead.', keep=True)
+
+def report_cleanup_warning(native):
+    detail = native.afc[0] if native.afc else None
+    details = ['afc_code=%d %s' % (detail[1], detail[2]), 'path=' + detail[3]] if detail else ['afc_code=unreported']
+    reason = {'already-removed': 'iOS had already removed the uploaded package.',
+              'after-confirm': 'Removing the uploaded package failed after iOS confirmed the install (iOS usually removes it itself).',
+              'cleanup-failed': 'Removing the uploaded package failed after iOS confirmed the install.'}.get(native.cleanup_warning, '')
+    if ui.active():
+        ui.end('cleanup', 'warn', note='', details=details, status_text='warn')
+        board = ui.active()
+        if board is not None:
+            board.find('cleanup').label = 'Staging cleanup (iOS did it)' if native.cleanup_warning != 'cleanup-failed' else 'Staging cleanup'
+            board.draw(force=True)
+    progress('Warning only: staging cleanup. ' + reason + ' The update is installed; nothing else was changed.')
+
+def handoff_supported(binary, ipa):
+    if 'handoff' not in helper_capabilities(binary):
+        return False
+    return mirsa_consumes_handoff(ipa)
+
+HANDOFF_SKIPPED = ('Session handoff skipped: this device helper or Mirsa build cannot take it yet. '
+                   'The private session file stays in ~/.mirsa (0600) and is replaced on the next run.')
+
+def finish_handoff(native, attempted, session_file):
+    result = native.handoff if native is not None else None
+    if not attempted:
+        ui.end('handoff', 'skipped', status_text='skipped')
+        progress(HANDOFF_SKIPPED)
+        return
+    if result == ('ok',):
+        try:
+            os.unlink(str(session_file))  # Mirsa now holds the only copy; it deletes it on read.
+        except FileNotFoundError:
+            pass
+        ui.end('handoff', 'done')
+        progress('Session handed to Mirsa. Local copy deleted.')
+        return
+    substage, cls = (result[1], result[2]) if result and result[0] == 'failed' else ('handoff-write', 'HelperExit')
+    summary = 'stage=session-handoff substage=%s local_class=%s' % (substage, cls)
+    ui.end('handoff', 'failed', details=[summary.split(' ', 1)[1]], status_text='failed')
+    progress('Session handoff failed; the update itself is installed. The private session file stays in ~/.mirsa (0600).', file=sys.stderr)
+    progress(summary, file=sys.stderr)
+    SIGN_IN_HINT[0] = 'Sign in once in Mirsa.'
+    try:
+        from mirsa_ashell.installer_report import report_once
+        report_once(summary, emit=lambda text: progress(_report_text(text), file=sys.stderr))
+    except (Exception, KeyboardInterrupt):
+        pass
+
+def _report_text(text):
+    from mirsa_ashell import installer_report
+    if not ui.started():
+        return text
+    return {installer_report.SUCCESS_MESSAGE: 'Report sent to Kat.',
+            installer_report.UNAVAILABLE_MESSAGE: 'Could not send the report to Kat automatically; send the details shown here.'}.get(text, text)
+
 def main():
     os.umask(0o077)
     pins = json.loads((ROOT / "vendor-pins.json").read_text())
@@ -340,12 +643,16 @@ def main():
     verify_payload()
     if not sys.stdin.isatty():
         raise BoundaryError("Run inside your local interactive iSH terminal")
+    SIGN_IN_HINT[0] = ''
+    if UPDATE_MODE:
+        ui.start()
     private = Path.home() / ".mirsa" / "signcheck"
     store = StateStore(private)
     binary = ROOT / "mirsa-test-install-i386"
     with store.locked(), tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
         tmp = Path(tmp)
         device_info = tmp / "device.plist"
+        ui.begin('device')
         progress("Connect Wi-Fi and enable LocalDevVPN. Keep iSH open.\nChecking secure pairing before sign-in.")
         update_plan=None
         if UPDATE_MODE:
@@ -370,12 +677,14 @@ def main():
         marker = private / "apple-login-attempted"
         if marker.exists():
             raise BoundaryError("The approved Apple sign-in attempt was already used; no retry")
+        ui.begin('signin')
         with diagnostic_stage("anisette-catalog"):
             choices = servers()
         server = select_anisette_server(choices)
-        progress("External attestation service")
-        progress(server)
-        progress("This service sees your IP and device attestation, not your password, token or verification code.")
+        # Disclosure stays visible above the live step box.
+        progress("External attestation service", keep=True)
+        progress(server, keep=True)
+        progress("This service sees your IP and device attestation, not your password, token or verification code.", keep=True)
         # Owner approved automatic continuation after this disclosure.
         # Account submission and the one-use attempt boundary stay unchanged.
         provider = NoResyncProvider(server, DirectoryKV(private / "anisette" / hashlib.sha256(server.encode("utf-8")).hexdigest()))
@@ -439,6 +748,7 @@ def main():
                 # Sub-step progress from the provisioning modules (fixed labels).
                 p.progress_sink = progress
                 p.role_label = lambda b: 'main app' if b == bundle else 'extension'
+                ui.begin('certificate')
                 progress("Checking reusable signing certificate.")
                 with diagnostic_substage("developer-certificate"):
                     from mirsa_ashell.certificate_choice import retrieve
@@ -447,6 +757,7 @@ def main():
                     # under its public-key fingerprint before any profile request.
                     from mirsa_ashell.provision_resume import preserve_key
                     preserve_key(private, key)
+                ui.begin('appid')
                 progress("Checking registered device.")
                 with diagnostic_substage("developer-device"):
                     p.ensure_device_registered(session, team, "Mirsa Signcheck iPhone", udid)
@@ -454,6 +765,7 @@ def main():
                 with diagnostic_substage("developer-appids"):
                     identifiers={update.profile_bundle(update_plan,b):'Mirsa' for b in update_plan['components']} if UPDATE_MODE else {bundle:'Mirsa Signcheck Test'}
                     app_ids = p.register_app_ids(session, team, identifiers)
+                ui.begin('profiles')
                 progress("Validating cached profiles or downloading missing profiles.")
                 with diagnostic_substage("developer-profile"):
                     if UPDATE_MODE:
@@ -486,6 +798,7 @@ def main():
                     else:
                         from mirsa_ashell.provision_resume import profile_for
                         profiles={bundle:profile_for(private,session,team,app_ids[bundle],cert,udid,bundle)}
+            ui.begin('signing')
             with diagnostic_stage("local-signing"):
                 # Diagnostics only: fixed step labels, elapsed-second progress and
                 # one preflight note. Signing and session refusal are unchanged.
@@ -519,16 +832,28 @@ def main():
                 # Private local session and key, never in the test app or uploaded.
                 # Future real Mirsa handoff uses the approved Setup schema.
                 steps.say("saving private session handoff")
-                write_session_handoff(session_file, lambda: plistlib.dumps({"email": email, "spd": account.spd,
-                    "certificate": cert.cert_der, "team": team.team_id, "bundle": bundle}))
+                write_session_handoff(session_file, lambda: session_payload(email, account.spd,
+                    cert.cert_der, team.team_id, bundle))
                 steps.say("local signing finished")
+            if UPDATE_MODE:
+                report_identity(update_plan)
             progress('Signature consistency verified. Checking that Mirsa can still be selected before upload. iOS decides update compatibility.' if UPDATE_MODE else 'Signature verified. Installing the standalone test app...')
+            handoff = UPDATE_MODE and handoff_supported(binary, ROOT / 'mirsa-update-unsigned.ipa')
+            ui.begin('upload')
             with diagnostic_stage("device-install"):
                 if UPDATE_MODE:
-                    device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)])
+                    native = device_command([str(binary),'--install-mirsa-update',str(signed),str(verified_update)]
+                                            + (['--handoff', str(session_file)] if handoff else []))
                 else:
-                    device_command([str(binary), "--install-test", str(signed), bundle])
-            progress('Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.')
+                    native = device_command([str(binary), "--install-test", str(signed), bundle])
+            ui.end('install')
+            if isinstance(native, NativeResult) and native.cleanup_warning:
+                report_cleanup_warning(native)
+            if UPDATE_MODE:
+                finish_handoff(native if isinstance(native, NativeResult) else None, handoff, session_file)
+            ui.styled('Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.', 'green', bold=True, mark='done')
+            if UPDATE_MODE and SIGN_IN_HINT[0]:
+                ui.styled(SIGN_IN_HINT[0], 'dim')
         finally:
             password = None
             account.drop()
@@ -541,13 +866,28 @@ if __name__ == "__main__":
         main()
     except (Exception, KeyboardInterrupt) as exc:
         # Never reflect upstream HTTP bodies, passwords, tokens, account or UDID.
-        progress("Stopped without another sign-in. No apps deleted. Any confirmed revocation is not undone.", file=sys.stderr)
-        progress("Error details", file=sys.stderr)
         safe_summary=error_summary(exc)
+        board=ui.active()
+        if board is not None:
+            failed=board.current.key if board.current is not None else None
+            if failed:
+                fields=dict(t.partition('=')[::2] for t in safe_summary.split() if '=' in t)
+                details=[' '.join(x for x in (fields.get('substage',''),fields.get('local_class','')) if x)]
+                if 'afc_code' in fields:
+                    details.append(('afc_code='+fields['afc_code']+' '+fields.get('afc_name','')).strip())
+                if 'afc_path' in fields:
+                    details.append('path='+fields['afc_path'])
+                ui.end(failed,'failed',details=details,status_text='failed')
+            board.close()
+        progress("Stopped without another sign-in. No apps deleted. Any confirmed revocation is not undone.", file=sys.stderr)
+        if ui.started():
+            ui.styled("Error details", 'dim', file=sys.stderr)
+        else:
+            progress("Error details", file=sys.stderr)
         progress(safe_summary, file=sys.stderr)
         try:
             from mirsa_ashell.installer_report import report_once
-            report_once(safe_summary, emit=lambda text:progress(text,file=sys.stderr))
+            report_once(safe_summary, emit=lambda text:progress(_report_text(text),file=sys.stderr))
         except (Exception,KeyboardInterrupt):
             # Error reporting is best effort, never recursive and never a retry.
             pass

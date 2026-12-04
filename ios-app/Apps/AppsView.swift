@@ -1035,6 +1035,11 @@ struct LoginSheet: View {
                 Text(L.t("login.sub"))
                     .font(.subheadline).multilineTextAlignment(.center)
                     .foregroundStyle(.white.opacity(0.7))
+                if IshSessionHandoff.showsNotice {
+                    Text(L.t("login.ishHandoff"))
+                        .font(.footnote).multilineTextAlignment(.center)
+                        .foregroundStyle(.white.opacity(0.7))
+                }
 
                 VStack(spacing: 0) {
                     TextField(L.t("login.email"), text: $email)

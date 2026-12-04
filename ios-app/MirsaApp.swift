@@ -34,6 +34,8 @@ struct MirsaApp: App {
         MirsaNotifications.register()
         StoreWishlistNotifications.register()
         StoreWishlistNotifications.schedule()
+        // iSH installer handoff: read, delete immediately, validate (team, bundle, <= 1 h).
+        IshSessionHandoff.runAtLaunch()
         AppsStore.importHandoffIfNeeded()
         MirsaChrome.apply()
         Task { @MainActor in

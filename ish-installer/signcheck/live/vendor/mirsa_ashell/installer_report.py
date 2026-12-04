@@ -23,6 +23,18 @@ LOCAL_CLASSES = native.CLASSES | frozenset((
 # Local-signing diagnostics (fixed vocabulary). Set False if the intake rejects
 # unknown keys; stage/substage/local_class are still sent either way.
 FORWARD_SIGNING_FIELDS = True
+# AFC detail for device-install/session-handoff (fixed vocabulary). Set False if
+# the intake rejects unknown keys; stage/substage/local_class are still sent.
+FORWARD_AFC_FIELDS = True
+AFC_PATH_CLASSES = {"staging-ipa", "handoff-file", "redacted"}
+
+def afc_path_class(path):
+    """Never forward the path itself, only which of our own files it was."""
+    if re.fullmatch(r"PublicStaging/MirsaSigncheck-[0-9a-f]{16}\.ipa", path or ""):
+        return "staging-ipa"
+    if re.fullmatch(r"\.mirsa-handoff-[0-9a-f]{16}\.(?:plist|partial)", path or ""):
+        return "handoff-file"
+    return "redacted" if path == "redacted" else None
 _LOCK = threading.Lock()
 _attempted = False
 
@@ -39,7 +51,7 @@ def build_payload(safe_summary, installer_commit=None):
     keys = {"stage", "substage", "local_class", "protocol_error",
             "team_source", "team_entitlement", "team_metadata",
             "preflight_reason", "preflight_component", "preflight_team",
-            "reason", "bundle", "role"}
+            "reason", "bundle", "role", "afc_code", "afc_name", "afc_path"}
     for token in safe_summary.split():
         key, sep, value = token.partition("=")
         if sep and key in keys:
@@ -84,6 +96,19 @@ def build_payload(safe_summary, installer_commit=None):
         if "bundle" in signing:
             result["signing_bundle"] = signing["bundle"]
             result["signing_role"] = signing["role"]
+    afc = {key: fields[key] for key in ("afc_code", "afc_name", "afc_path") if key in fields}
+    if afc and FORWARD_AFC_FIELDS and result["stage"] in {"device-install", "session-handoff"}:
+        code = afc.get("afc_code")
+        if code == "unreported" and set(afc) == {"afc_code"}:
+            result["afc_code"] = "unreported"
+        elif (set(afc) == {"afc_code", "afc_name", "afc_path"} and code is not None
+              and re.fullmatch(r"-?[0-9]{1,3}", code) and -1 <= int(code) <= 255
+              and afc["afc_name"] in native.AFC_NAMES and afc_path_class(afc["afc_path"]) is not None):
+            result["afc_code"] = str(int(code))
+            result["afc_name"] = afc["afc_name"]
+            result["afc_path"] = afc_path_class(afc["afc_path"])
+        else:
+            return None
     protocol = result.get("protocol_error")
     if result.get("local_class") == "DeviceInstallError" and protocol in native.IOS_MESSAGES:
         result["ios_message"] = native.IOS_MESSAGES[protocol]

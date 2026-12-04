@@ -83,6 +83,65 @@ def canonical(team,bundle,profile):
     return {TEAM_KEY:team,'application-identifier':team+'.'+profile,
             'get-task-allow':True,'keychain-access-groups':[team+'.'+profile],GROUP:['group.'+bundle]}
 
+KEYCHAIN='keychain-access-groups'
+# Keychain items live in the app's keychain-access-groups (first entry is the default
+# group for new items). Free-account profiles allow TEAM.*, and Setup-signed Mirsa may
+# carry that wildcard. Preserve the installed value exactly so the update can read the
+# saved sign-in; groups are always team-prefixed, so another team can never read them.
+_KEYCHAIN_GROUP=r'[A-Za-z0-9]{10}\.(?:\*|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*(?:\.\*)?)'
+_APP_GROUP=r'group\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*'
+PRESERVED_KEYS=(KEYCHAIN,GROUP)
+IDENTITY_KEYS=('application-identifier',TEAM_KEY,KEYCHAIN,GROUP)
+IDENTITY_STATES=frozenset(('same','differs','not-installed','not-reported','team-differs'))
+
+def _installed_list(installed,key,team):
+    v=installed.get(key) if type(installed) is dict else None
+    pattern=_KEYCHAIN_GROUP if key==KEYCHAIN else _APP_GROUP
+    if not(type(v) is list and 0<len(v)<=32 and len(set(v))==len(v)
+           and all(type(x) is str and len(x)<=255 and re.fullmatch(pattern,x) for x in v)):
+        return None
+    if key==KEYCHAIN and not all(x.startswith(team+'.') for x in v):
+        return None
+    return list(v)  # exact installed order: the first group is the default group
+
+def preserved(team,bundle,profile,installed):
+    """Canonical entitlements with installed keychain/app groups copied exactly.
+
+    application-identifier and team-identifier stay bound to the selected profile;
+    identity_report() states plainly whether they equal the installed signature."""
+    ent=canonical(team,bundle,profile)
+    if type(installed) is dict and installed.get(TEAM_KEY)==team:
+        for key in PRESERVED_KEYS:
+            value=_installed_list(installed,key,team)
+            if value is not None:
+                ent[key]=value
+    return ent
+
+def coherent(ent,team,bundle,profile,installed):
+    base=canonical(team,bundle,profile)
+    if type(ent) is not dict or set(ent)!=set(base):return False
+    for key,value in base.items():
+        if ent[key]==value:continue
+        if (key in PRESERVED_KEYS and type(installed) is dict and installed.get(TEAM_KEY)==team
+                and ent[key]==_installed_list(installed,key,team)):continue
+        return False
+    return True
+
+def identity_report(plan):
+    """Fixed (role, key, state) rows: signed entitlements vs the installed signature."""
+    rows=[]
+    for b,c in plan.get('components',{}).items():
+        installed=c.get('installed_entitlements') or {}
+        ent=c.get('entitlements') or {}
+        role=c.get('role','main')
+        for key in IDENTITY_KEYS:
+            if not installed:state='not-installed'
+            elif installed.get(TEAM_KEY)!=plan.get('team'):state='team-differs'
+            elif key not in installed:state='not-reported'  # the shipped helper omits groups
+            else:state='same' if ent.get(key)==installed.get(key) else 'differs'
+            rows.append((role,key,state))
+    return rows
+
 def component(meta,bundle,team=None,main_bundle=None,main=None):
     require(type(meta) is dict,'missing-component')
     require(safe_bundle(bundle),'bundle-mismatch')
@@ -107,7 +166,7 @@ def profile_bundle(plan,bundle):
     c=components.get(bundle);require(type(c) is dict and c.get('bundle')==bundle and safe_bundle(bundle),'missing-component')
     require(c.get('source_bundle')==(SOURCE if bundle==main else SOURCE+'.liveactivity'),'bundle-mismatch')
     pb=c.get('profile_bundle');require(pb in ({main} if bundle==main else {main,bundle}),'profile-identity-mismatch')
-    require(c.get('entitlements')==canonical(plan['team'],main,pb),'profile-identity-mismatch')
+    require(coherent(c.get('entitlements'),plan['team'],main,pb,c.get('installed_entitlements')),'profile-identity-mismatch')
     return pb
 
 def mapping(plan,source_ids):
@@ -189,7 +248,8 @@ def selected_team(plan,team):
     plan['team']=team
     for b,c in plan['components'].items():
         pb=c['profile_bundle']
-        c.update(entitlements=canonical(team,plan['bundle'],pb),groups=['group.'+plan['bundle']],keychain=[team+'.'+pb])
+        ent=preserved(team,plan['bundle'],pb,c.get('installed_entitlements'))
+        c.update(entitlements=ent,groups=list(ent[GROUP]),keychain=list(ent[KEYCHAIN]))
         profile_bundle(plan,b)
 
 def verify_input(path):
@@ -209,7 +269,16 @@ def verify_input(path):
         require([n for n in z.namelist() if n.endswith('.appex/Info.plist')]==['Payload/Mirsa.app/PlugIns/MirsaLiveActivity.appex/Info.plist'],'unmappable-artifact-components')
 def requested(plan,bundle,allowed):
     from .sign import _authorized
-    ent=plan['components'][bundle]['entitlements']
+    c=plan['components'][bundle]
+    ent=c['entitlements']
+    # A preserved installed group the selected profile does not allow falls back to
+    # the canonical value (noted, never fatal); the profile is the authority.
+    for key in PRESERVED_KEYS:
+        base=canonical(plan.get('team'),plan.get('bundle'),c.get('profile_bundle'))[key]
+        if key in ent and ent[key]!=base and not(key in allowed and _authorized(ent[key],allowed[key])):
+            ent[key]=base
+            c.setdefault('identity_notes',[])
+            if key not in c['identity_notes']:c['identity_notes'].append(key)
     require(all(k in allowed and _authorized(v,allowed[k]) for k,v in ent.items()))
     team=plan.get('team');require(valid_team(team),'team-mismatch')
     pb=profile_bundle(plan,bundle)

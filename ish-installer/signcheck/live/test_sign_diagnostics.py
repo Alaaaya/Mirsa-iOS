@@ -7,6 +7,7 @@ check what is printed and forwarded when something fails.
 import contextlib
 import errno
 import io
+import os
 import re
 import sys
 import tempfile
@@ -177,17 +178,34 @@ class SessionHandoff(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 self.assertTrue(run.session_handoff_preflight(path))
             self.assertIn("Note: an earlier session handoff file exists;", out.getvalue())
-            self.assertEqual(path.read_bytes(), b"old")  # never removed or replaced
+            self.assertEqual(path.read_bytes(), b"old")  # preflight never removes it
 
-    def test_existing_session_still_refused_with_reason(self):
+    def test_existing_session_is_replaced_atomically_0600(self):
+        # wifi-24 stopped on a stale file; it is now replaced, never refused.
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "session-for-mirsa.plist"
             path.write_bytes(b"old")
-            encoded = []
-            s = summary_of(lambda: run.write_session_handoff(path, lambda: encoded.append(1) or b"new"))
+            os.chmod(str(path), 0o644)
+            run.write_session_handoff(path, lambda: b"new")
+            self.assertEqual((path.read_bytes(), path.stat().st_mode & 0o777), (b"new", 0o600))
+            self.assertEqual(sorted(p.name for p in Path(d).iterdir()), ["session-for-mirsa.plist"])
+
+    def test_symlink_at_session_path_is_replaced_not_followed(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d) / "elsewhere"
+            target.write_bytes(b"keep")
+            path = Path(d) / "session-for-mirsa.plist"
+            path.symlink_to(target)
+            run.write_session_handoff(path, lambda: b"new")
+            self.assertFalse(path.is_symlink())
+            self.assertEqual((path.read_bytes(), target.read_bytes()), (b"new", b"keep"))
+
+    def test_directory_at_session_path_refused_with_reason(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "session-for-mirsa.plist"
+            path.mkdir()
+            s = summary_of(lambda: run.write_session_handoff(path, lambda: b"new"))
             self.assertEqual(s, "stage=local-signing substage=signing-session-write local_class=BoundaryError reason=session-exists")
-            self.assertEqual(path.read_bytes(), b"old")
-            self.assertEqual(encoded, [])
 
     def test_new_session_written_once(self):
         with tempfile.TemporaryDirectory() as d:
