@@ -30,7 +30,7 @@ class InstalledSourceChecks(unittest.TestCase):
     def test_existing_entries_shared(self):
         self.assertEqual(read("ios-app/Apps/AppsIntents.swift").count("await MirsaRenewalCoordinator.run("),2)
         self.assertIn("await MirsaRenewalCoordinator.run(",read("ios-app/Apps/AppsView.swift"))
-        self.assertIn("await MirsaRenewalCoordinator.run(",read("ios-app/Apps/DailyRefreshShortcutView.swift"))
+        self.assertNotIn("MirsaRenewalCoordinator.run(",read("ios-app/Apps/DailyRefreshShortcutView.swift"))
     def test_foreground_intents(self):
         s=read("ios-app/Apps/AppsIntents.swift")
         self.assertIn("openAppWhenRun: Bool = true",section(s,"struct RefreshAppsIntent","struct MirsaAppShortcuts"))
@@ -51,14 +51,31 @@ class InstalledSourceChecks(unittest.TestCase):
     def test_five_language_guide(self):
         s=read("ios-app/Apps/DailyRefreshShortcutView.swift")
         rows=[l for l in s.splitlines() if "static var " in l and "tr5(" in l]
-        self.assertEqual(len(rows),16)
+        self.assertEqual(len(rows),6)
         for l in rows:
             for language in ["de:", "ckb:", "kmr:"]: self.assertIn(language,l)
-    def test_copy_uses_same_steps(self):
+    def test_shared_shortcuts_replace_manual_steps(self):
         s=read("ios-app/Apps/DailyRefreshShortcutView.swift")
-        self.assertIn("DailyRenewalCopy.steps.enumerated().map",s)
-        self.assertIn("ForEach(Array(DailyRenewalCopy.steps.enumerated())",s)
-        for false_promise in ["without opening Mirsa", "turn “Show When Run” off", "runs on its own"]: self.assertNotIn(false_promise,s)
+        base="Link(destination: DailyRenewalCopy.baseURL)"
+        automation="Link(destination: DailyRenewalCopy.automationURL)"
+        self.assertIn(base,s)
+        self.assertIn(automation,s)
+        self.assertLess(s.index(base),s.index(automation))
+        self.assertIn("https://www.icloud.com/shortcuts/9969c57fc21f44edbe8de4f7f630424b",s)
+        self.assertIn("https://www.icloud.com/shortcuts/c1c2ad3bca324d69a47ab65fc51d365d",s)
+        self.assertIn("١. ضيف شورتكت التجديد",s)
+        self.assertIn("٢. ضيف أتمتة الشروق",s)
+        self.assertIn("select your LocalDevVPN and Mirsa actions if asked",s)
+        self.assertIn("Then add the sunrise automation",s)
+        self.assertIn("Automatic VPN disconnection is not guaranteed.",s)
+        self.assertNotIn("recipeText",s)
+        self.assertNotIn("UIPasteboard",s)
+        self.assertNotIn("Try renewing now",s)
+        self.assertEqual(s.count("Link(destination:"),2)
+        self.assertIn("DailyRefreshShortcutSheet()",read("ios-app/Apps/AppsView.swift"))
+        for false_promise in ["without opening Mirsa", "turn “Show When Run” off", "runs on its own"]:
+            self.assertNotIn(false_promise,s)
+
     def test_installed_signing_implementation_preserved(self):
         p="rust-core/src/personal_sign.rs"
         s=read(p)

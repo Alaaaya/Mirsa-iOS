@@ -1458,7 +1458,7 @@ struct AppsSettingsSheet: View {
                 }
             }.listRowBackground(MirsaPalette.row) }
             .mirsaScreen()
-            .sheet(isPresented: $showDailyShortcut) { DailyRefreshShortcutSheet(store: store) }
+            .sheet(isPresented: $showDailyShortcut) { DailyRefreshShortcutSheet() }
             .onChange(of: store.pending?.id) { _, new in if new != nil { dismiss() } }
             .navigationTitle(L.t("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
