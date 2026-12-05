@@ -33,7 +33,7 @@ impl LocalAuthority {
         let f=OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY|libc::O_NOFOLLOW|libc::O_CLOEXEC)
             .open(&self.path).map_err(|_|Error::Ownership)?;
         let m=f.metadata().map_err(|_|Error::Storage)?;
-        if !self.directory.matches(&m)||!m.is_dir()||m.mode()&0o777!=0o700
+        if !self.directory.matches(&m)||!m.is_dir()||m.mode()&0o7777!=0o700
             ||m.uid()!=unsafe{libc::geteuid()}||m.nlink()<2{return Err(Error::Ownership);}
         Ok(f)
     }
@@ -48,7 +48,7 @@ impl LocalAuthority {
         }
         let file=unsafe{File::from_raw_fd(fd)};
         let m=file.metadata().map_err(|_|Error::Storage)?;
-        if !m.is_file()||m.nlink()!=1||m.mode()&0o777!=0o600
+        if !m.is_file()||m.nlink()!=1||m.mode()&0o7777!=0o600
             ||m.uid()!=unsafe{libc::geteuid()}{return Err(Error::Ownership);}
         Ok(Some(file))
     }
@@ -89,6 +89,9 @@ impl LocalAuthority {
     }
     fn read_fence(&self)->Result<Fence>{
         let dir=self.checked_live(None)?;
+        self.read_accepted(&dir)
+    }
+    fn read_accepted(&self,dir:&File)->Result<Fence>{
         let file=Self::leaf(&dir,"accepted",false)?.ok_or(Error::Untrusted)?;
         if !self.fence_pin.matches(&file.metadata().map_err(|_|Error::Storage)?){return Err(Error::Untrusted);}
         let data=Self::bytes(file,8256)?;
@@ -109,9 +112,12 @@ impl FenceSource for LocalAuthority {
         if !self.owner.matches(&m)||m.nlink()!=1 {return Err(Error::Ownership);}Ok(())
     }
     fn live(&mut self,g:u64,_fingerprint:Hash)->Result<()>{self.checked_live(Some(g)).map(|_|())}
-    fn writable(&mut self,g:u64)->Result<()>{self.checked_live(Some(g)).map(|_|())}
+    fn writable(&mut self,g:u64)->Result<()>{
+        let dir=self.checked_live(Some(g))?;self.read_accepted(&dir).map(|_|())
+    }
     fn revoke(&mut self,scope:&Revocation)->Result<()>{
         let dir=self.checked_root()?;
+        self.read_accepted(&dir)?;
         let (name,payload)=self.tombstone(scope)?;
         match self.absent(&dir,scope){
             Err(Error::Revoked)=>{

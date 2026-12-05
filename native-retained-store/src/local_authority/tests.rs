@@ -43,7 +43,10 @@ impl Shared {
 impl ImmutableStorage for Shared{
     fn read(&mut self,k:&str)->Result<Option<Vec<u8>>>{self.0.borrow_mut().read(k)}
     fn keys(&mut self)->Result<Vec<String>>{self.0.borrow_mut().keys()}
-    fn add(&mut self,k:&str,b:&[u8])->Result<()>{self.0.borrow_mut().add(k,b)}
+    fn add(&mut self,k:&str,b:&[u8])->Result<()>{
+        if *self.1.borrow()&&k=="reserve.44"{return Err(Error::Storage);}
+        self.0.borrow_mut().add(k,b)
+    }
     fn delete(&mut self,k:&str)->Result<()>{
         if *self.1.borrow()&&k=="credential.2"{return Err(Error::Storage);}
         self.0.borrow_mut().delete(k)
@@ -126,7 +129,8 @@ impl ImmutableStorage for Shared{
             1=>std::fs::write(files.path.join("root"),[7;32]).unwrap(),
             2=>{
                 std::fs::rename(files.path.join("root"),files.path.join("oldroot")).unwrap();
-                std::fs::write(files.path.join("root"),fixture().2.verifying_key().as_bytes()).unwrap();
+                let mut f=OpenOptions::new().write(true).create_new(true).mode(0o600).open(files.path.join("root")).unwrap();
+                f.write_all(fixture().2.verifying_key().as_bytes()).unwrap();
             },
             3=>{source.context.identity=[8;32];},
             4=>{use std::os::unix::fs::PermissionsExt;std::fs::set_permissions(&files.path,std::fs::Permissions::from_mode(0o755)).unwrap();},
@@ -134,6 +138,7 @@ impl ImmutableStorage for Shared{
         }
         let mut store=files.issued(fixture().3);
         assert!(store.transaction(&mut source).selected_generation(&fixture().0).is_err());
+        drop(store);
         if mode==0 {assert!(!files.path.join("root").exists());assert!(files.source().is_err());}
     }
 }
@@ -157,4 +162,37 @@ impl ImmutableStorage for Shared{
     let a=Files::new();let b=Files::new();let mut source=a.source().unwrap();let mut store=b.issued(fixture().3);
     assert_eq!(store.transaction(&mut source).selected_generation(&fixture().0),Err(Error::Ownership));
     assert_eq!(store.transaction(&mut source).revoke_local(Revocation::Relationship),Err(Error::Ownership));
+}
+
+#[test] fn outstanding_issued_call_prevents_first_tombstone_on_restart(){
+    let files=Files::new();let mut source=files.source().unwrap();
+    let mem=Shared::new();*mem.1.borrow_mut()=true;
+    let mut store=files.issued(mem.clone());
+    assert_eq!(store.transaction(&mut source).reserve_and_add(44,RecordKey::new(Kind::Credential,4),&[1]),Err(Error::Storage));
+    drop(store);
+    let mut source=files.source().unwrap();let mut store=files.issued(mem.clone());
+    assert_eq!(store.transaction(&mut source).revoke_local(Revocation::Relationship),Err(Error::UnresolvedWriter));
+    assert!(!files.path.join("revoke.t").exists());assert!(mem.0.borrow().deletes.is_empty());
+    assert_eq!(store.transaction(&mut source).selected_generation(&fixture().0),Ok(3));
+}
+#[test] fn wrong_scope_or_tampered_accepted_authority_cannot_write_or_revoke(){
+    for scope in [false,true] {
+        let files=Files::new();let mut source=files.source().unwrap();
+        if scope {source.context.relationship=[9;32];}
+        else {std::fs::write(files.path.join("accepted"),[0;100]).unwrap();}
+        let mem=Shared::new();let before=mem.0.borrow().data.clone();let mut store=files.issued(mem.clone());
+        assert!(store.transaction(&mut source).revoke_local(Revocation::Relationship).is_err());
+        assert!(store.transaction(&mut source).reserve_and_add(44,RecordKey::new(Kind::Credential,4),&[1]).is_err());
+        assert!(!files.path.join("revoke.t").exists());assert_eq!(mem.0.borrow().data,before);
+    }
+}
+#[test] fn namespace_replacement_invalidates_live_source_without_adopting_new_directory(){
+    let files=Files::new();let mut source=files.source().unwrap();let mut store=files.issued(fixture().3);
+    let old=files.path.with_extension("old");
+    std::fs::rename(&files.path,&old).unwrap();
+    std::fs::create_dir(&files.path).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&files.path,std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(store.transaction(&mut source).selected_generation(&fixture().0),Err(Error::Ownership));
+    drop(store);std::fs::remove_dir_all(&old).unwrap();
 }
