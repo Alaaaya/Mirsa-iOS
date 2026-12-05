@@ -3,7 +3,6 @@ import UIKit
 
 /// Uses the actual bundled Home Screen renditions, without a duplicate preview image.
 struct MirsaAppIconPickerSection: View {
-    private static let alternateName = "MirsaIconCrescent"
     @Environment(\.scenePhase) private var scenePhase
     @State private var selected = UIApplication.shared.alternateIconName
     @State private var changing = false
@@ -12,7 +11,10 @@ struct MirsaAppIconPickerSection: View {
     var body: some View {
         Section(tr("App icon", "أيقونة التطبيق", ckb: "ئایکۆنی ئەپ", kmr: "Îkona sepanê")) {
             choice(nil, title: tr("Default", "الافتراضية", ckb: "بنەڕەتی", kmr: "Bingehîn"))
-            choice(Self.alternateName, title: tr("Crescent", "الهلال", ckb: "مانگی نوێ", kmr: "Heyva nû"))
+            choice("MirsaIconCrescent", title: tr("Crescent", "الهلال", ckb: "مانگی نوێ", kmr: "Heyva nû"))
+            choice("MirsaIconDark", title: tr("Midnight", "الليل", ckb: "نیوەشەو", kmr: "Nîvê şevê"))
+            choice("MirsaIconYellow", title: tr("Sunshine", "الشمس", ckb: "تیشکی خۆر", kmr: "Tîrêjên rojê"))
+            choice("MirsaIconOrange", title: tr("Sunset", "الغروب", ckb: "خۆرئاوابوون", kmr: "Rojava"))
         }
         .disabled(changing || !UIApplication.shared.supportsAlternateIcons)
         .onAppear { selected = UIApplication.shared.alternateIconName }

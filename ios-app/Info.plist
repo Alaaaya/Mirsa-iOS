@@ -17,6 +17,33 @@
 				<key>UIPrerenderedIcon</key>
 				<false/>
 			</dict>
+			<key>MirsaIconDark</key>
+			<dict>
+				<key>CFBundleIconName</key>
+				<string>MirsaIconDark</string>
+				<key>CFBundleIconFiles</key>
+				<array><string>MirsaIconDark60x60</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>MirsaIconYellow</key>
+			<dict>
+				<key>CFBundleIconName</key>
+				<string>MirsaIconYellow</string>
+				<key>CFBundleIconFiles</key>
+				<array><string>MirsaIconYellow60x60</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>MirsaIconOrange</key>
+			<dict>
+				<key>CFBundleIconName</key>
+				<string>MirsaIconOrange</string>
+				<key>CFBundleIconFiles</key>
+				<array><string>MirsaIconOrange60x60</string></array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
 		</dict>
 	</dict>
 	<key>CFBundleDevelopmentRegion</key>

@@ -5,6 +5,8 @@ import plistlib
 import sys
 import zipfile
 
+ALTERNATE_ICONS = {"MirsaIconCrescent", "MirsaIconDark", "MirsaIconYellow", "MirsaIconOrange"}
+
 def inspect(path):
     with zipfile.ZipFile(path) as z:
         plists = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/") == 2 and n.endswith(".app/Info.plist")]
@@ -16,12 +18,12 @@ def inspect(path):
                 if "CFBundleAlternateIcons" in value:
                     alternates = value["CFBundleAlternateIcons"]
                     assert isinstance(alternates, dict), "Invalid alternate icon registry"
-                    assert set(alternates) <= {"MirsaIconCrescent"}, alternates
-                    for entry in alternates.values():
+                    assert set(alternates) <= ALTERNATE_ICONS, alternates
+                    for icon_name, entry in alternates.items():
                         assert isinstance(entry, dict), entry
-                        assert entry.get("CFBundleIconName") == "MirsaIconCrescent", entry
+                        assert entry.get("CFBundleIconName") == icon_name, entry
                         files = entry.get("CFBundleIconFiles", [])
-                        assert files and all(f in {"MirsaIconCrescent20x20", "MirsaIconCrescent29x29", "MirsaIconCrescent40x40", "MirsaIconCrescent60x60"} for f in files), entry
+                        assert files and all(f in {icon_name + size for size in ("20x20", "29x29", "40x40", "60x60")} for f in files), entry
                 for child in value.values():
                     scoped_icons(child)
             elif isinstance(value, list):
@@ -29,7 +31,7 @@ def inspect(path):
                     scoped_icons(child)
         scoped_icons(info)
         import re
-        allowed_icon_file = re.compile(r"MirsaIconCrescent(?:20x20|29x29|40x40|60x60)(?:@[23]x)?(?:~iphone)?\.png")
+        allowed_icon_file = re.compile(r"MirsaIcon(?:Crescent|Dark|Yellow|Orange)(?:20x20|29x29|40x40|60x60)(?:@[23]x)?(?:~iphone)?\.png")
         for member in z.namelist():
             filename = member.rsplit("/", 1)[-1]
             if filename.startswith("MirsaIcon"):
@@ -42,7 +44,7 @@ def inspect(path):
 
 if __name__ == "__main__":
     current, executable = inspect(sys.argv[1])
-    assert set(current.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})) == {"MirsaIconCrescent"}, "Requested alternate icon missing"
+    assert set(current.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})) == ALTERNATE_ICONS, "Requested alternate icon missing"
     assert current["CFBundleExecutable"] == "Mirsa", current["CFBundleExecutable"]
     assert executable == "Payload/Mirsa.app/Mirsa", executable
     assert current["CFBundleIdentifier"] == "com.alaa.mirsa"
