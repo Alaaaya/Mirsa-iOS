@@ -54,9 +54,9 @@ fn verify(key: &VerifyingKey, bytes: &[u8], signed: &Signed) -> Result<()> {
     if signed.bytes != bytes || bytes.len() > 8192 { return Err(Error::Untrusted); }
     key.verify_strict(bytes, &Signature::from_bytes(&signed.signature)).map_err(|_|Error::Untrusted)
 }
-// Fresh externally authenticated fence, not "max record wins". No default root.
-// Exact accepted digests bind a conflict-free snapshot. Provider must furnish a
-// nonrollbackable, current fence under the SAME ownership, otherwise unavailable.
+// Authenticated accepted-state fence, never "max record wins". No default root.
+// The disconnected local provider uses the approved private-namespace trust
+// boundary. It does NOT promise survival of arbitrary local snapshot rollback.
 pub struct Fence {
     pub epoch: u64, pub generation: u64, pub commit: Hash, pub anchor: Hash,
     pub revoke_through: u64, pub revoked_fingerprints: Vec<Hash>,
@@ -206,6 +206,10 @@ pub trait FenceSource {
     // Must check protected current epoch, snapshot provenance and outstanding
     // process reservations, never reconstruct trust from user-supplied max g.
     fn current(&mut self)->Result<Fence>;
+    fn owner_matches(&self,_guard:&ownership::Guard)->Result<()> {Ok(())}
+    fn live(&mut self,_generation:u64,_fingerprint:Hash)->Result<()> {Ok(())}
+    fn writable(&mut self,_generation:u64)->Result<()> {Ok(())}
+    fn revoke(&mut self,_scope:&Revocation)->Result<()> {Err(Error::Unsupported)}
     fn root(&self)->VerifyingKey;
     fn minimum_epoch(&self)->u64;
 }
@@ -217,7 +221,34 @@ pub struct Transaction<'a,S:ImmutableStorage,F:FenceSource>{
     storage:&'a mut S, source:&'a mut F, _guard:HeldOwner<'a>,
     poisoned:bool,
 }
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub enum Revocation { Relationship, Generation(u64) }
 impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
+    fn source_owner(&self)->Result<()> {
+        let guard=match &self._guard {HeldOwner::Owned(g)=>g,HeldOwner::Journal(g)=>g};
+        self.source.owner_matches(guard)
+    }
+    // One owner covers durable/read-back tombstone BEFORE any secret deletion.
+    // No unresolved service writer may race the tombstone or late-recreate data.
+    pub fn revoke_local(&mut self,scope:Revocation)->Result<()> {
+        if self.poisoned {return Err(Error::UnresolvedWriter);}
+        self.source_owner()?;
+        self.no_unresolved()?;
+        self.source.revoke(&scope)?;
+        // Scope affects authorization first. Delete every retained secret for a
+        // relationship revoke, or just target g.
+        let mut removals=Vec::new();
+        for key in self.storage.keys()? {
+            if key.starts_with("credential.") {
+                let parsed=RecordKey::parse(&key)?;
+                if !matches!(scope,Revocation::Generation(g) if g!=parsed.generation) {
+                    removals.push(key);
+                }
+            }
+        }
+        for key in removals {self.journaled_delete(&key)?;}
+        Ok(())
+    }
     fn no_unresolved(&mut self)->Result<()> {
         self.storage.mutation_ready()?;
         for key in self.storage.keys()? {
@@ -241,7 +272,9 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
     // malformed/outstanding IDs block all new writes and pending/history deletion.
     pub fn reserve_and_add(&mut self,operation:u64,key:RecordKey,value:&[u8])->Result<()> {
         if self.poisoned || operation==0 || key.generation==0 || value.len()>262144 {return Err(Error::Invalid);}
+        self.source_owner()?;
         self.no_unresolved()?;
+        self.source.writable(key.generation)?;
         let name=key.name();
         let reserve=format!("reserve.{operation}");
         let payload=hash(&frame(b"MirsaNativeRefresh/retained/v1/reservation", &[name.as_bytes(),value]));
@@ -295,6 +328,7 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
     // capability. Outstanding mutation does not suppress an independently signed,
     // currently fenced, exact persisted committed outcome. It still bars mutation.
     pub fn selected_generation(&mut self,s:&Snapshot)->Result<u64> {
+        self.source_owner()?;
         let f=self.source.current()?;
         let root=self.source.root();
         // Fence authentication/rollback/conflicts are not candidate failures and
@@ -304,7 +338,11 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
         if s.commits.keys().chain(s.anchors.keys()).any(|g|*g>f.generation){return Err(Error::Conflict);}
         match authorize(s,&f,&root,self.source.minimum_epoch()) {
             Ok(a)=>match self.persisted(s,a.generation) {
-                Ok(())=>return Ok(a.generation),
+                Ok(())=>match self.source.live(a.generation,s.credentials[&a.generation].fingerprint) {
+                    Ok(())=>return Ok(a.generation),
+                    Err(Error::Revoked)=>{},
+                    Err(e)=>return Err(e),
+                },
                 Err(Error::Invalid)=>{},
                 Err(e)=>return Err(e),
             },
@@ -312,6 +350,7 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
             Err(e)=>return Err(e),
         }
         let old=established_old(s,&f,&root)?;
+        self.source.live(old.generation,s.credentials[&old.generation].fingerprint)?;
         self.persisted(s,old.generation)?;
         let (anchor,proof)=s.anchors.get(&old.generation).ok_or(Error::Invalid)?;
         if self.storage.read(&RecordKey::new(Kind::Anchor,old.generation).name())?.as_deref()
@@ -325,6 +364,7 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
     pub fn cleanup(&mut self,s:&Snapshot)->Result<()> {
         if self.poisoned {return Err(Error::UnresolvedWriter);}
         self.no_unresolved()?;
+        self.source_owner()?;
         let f=self.source.current()?; let root=self.source.root();
         let a=authorize(s,&f,&root,self.source.minimum_epoch())?;
         cleanup_authorized(s,&f,&root,&a)?;
@@ -409,3 +449,6 @@ mod apple;
 
 #[allow(dead_code)]
 mod issued_journal;
+
+#[allow(dead_code)]
+mod local_authority;
