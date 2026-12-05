@@ -116,15 +116,27 @@ class InstalledSourceChecks(unittest.TestCase):
         menu=read("ios-app/Apps/MirsaAddMenu.swift")
         for token in ["من الملفات","من رابط","المتصفح"]: self.assertIn(token,menu)
 
-    def test_apps_quick_panel_still_opens_hidden_sheet(self):
+    def test_hidden_apps_only_title_long_press_and_existing_pin(self):
         dock=section(read("ios-app/Apps/ExpandableGlassDock.swift"),"static func actions(for tab:", "case .sources:")
-        for token in ['"apps-files"', '"apps-link"', '"apps-hidden"', 'التطبيقات المخفية']:
+        for token in ['"apps-files"', '"apps-link"']:
             self.assertIn(token,dock)
+        for token in ['"apps-hidden"', 'التطبيقات المخفية']:
+            self.assertNotIn(token,dock)
         s=read("ios-app/Apps/AppsView.swift")
-        self.assertIn('case "apps-hidden": showHidden = true',s)
+        self.assertNotIn('case "apps-hidden"',s)
+        self.assertNotIn('publisher(for: .mirsaShowHidden)',s)
+        self.assertNotIn('post(name: .mirsaShowHidden',s)
+        self.assertIn('onTitleLongPress: {\n            hiddenStore.lock()\n            showHidden = true',s)
         self.assertIn('.sheet(isPresented: $showHidden)',s)
         self.assertIn('HiddenAppsView(store: hiddenStore)',s)
-        self.assertIn('HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID)',s)
-        self.assertIn('publisher(for: .mirsaShowHidden)',s)
+        self.assertIn('onLaunch: { launchIfIdle($0) }',s)
+        gate=read("ios-app/Apps/HiddenAppsView.swift")
+        self.assertIn('HiddenPINPad(mode: .enter',gate)
+        self.assertIn('store.unlock(pin)',gate)
+        self.assertNotIn('LAContext',gate)
+        self.assertIn('Button { onLaunch?(app) }',gate)
+        self.assertIn('hidden.unhide(HiddenAppID(.main, app.id))',gate)
+        self.assertIn('.buttonStyle(.borderless)',gate)
+        self.assertIn('.onLongPressGesture { onTitleLongPress?() }',read("ios-app/Apps/MirsaDesign.swift"))
 
 if __name__=="__main__": unittest.main()
