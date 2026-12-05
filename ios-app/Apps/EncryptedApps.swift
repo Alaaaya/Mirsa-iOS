@@ -425,7 +425,7 @@ final class EncryptedAppsStore: ObservableObject {
             // The decryptor returned success — confirm the output file is
             // really on disk before telling the user it worked.
             guard FileManager.default.fileExists(atPath: report.outputURL.path) else {
-                throw FairPlayDecryptor.Error.ioError("Decrypted IPA missing at \(report.outputURL.path)")
+                throw FairPlayDecryptor.Error.missingOutput(path: report.outputURL.path)
             }
             // Decryption succeeded. Persist the decrypted IPA next to the
             // encrypted one so the card can offer Install later, then end
@@ -436,11 +436,14 @@ final class EncryptedAppsStore: ObservableObject {
             try FileManager.default.copyItem(at: report.outputURL, to: dest)
             FairPlayDecryptor.endWorkDir(report)
             guard FileManager.default.fileExists(atPath: dest.path) else {
-                throw FairPlayDecryptor.Error.ioError("Decrypted IPA missing at \(dest.path)")
+                throw FairPlayDecryptor.Error.missingOutput(path: dest.path)
             }
             decryptedIDs.insert(entry.id)
             toast = tr5("Decryption complete — \(entry.name)", "تم فك التشفير — \(entry.name)", de: "Entschlüsselung abgeschlossen — \(entry.name)", ckb: "ڕەمزکردنەوە تەواو بوو — \(entry.name)", kmr: "Vekirina şîfreyê qediya — \(entry.name)")
         } catch {
+            if let failure = error as? FairPlayDecryptor.Error, let detail = failure.diagnosticDetail {
+                NSLog("%@", detail)
+            }
             self.error = error.localizedDescription
         }
     }

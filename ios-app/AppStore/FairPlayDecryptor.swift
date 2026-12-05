@@ -46,7 +46,17 @@ enum FairPlayDecryptor {
         case noLicence(binary: String, detail: String)
         case decryptFailed(binary: String, message: String)
         case verificationFailed(binary: String)
+        case cannotListExtractedFiles
+        case oversizedArchive(total: UInt64, limit: UInt64)
+        case tooManyEntries(count: Int, limit: Int)
+        case missingOutput(path: String)
         case ioError(String)
+
+        /// Technical path retained for diagnostics, never interpolated into the alert.
+        var diagnosticDetail: String? {
+            if case .missingOutput(let path) = self { return "Decrypted IPA missing at " + path }
+            return nil
+        }
 
         var errorDescription: String? {
             switch self {
@@ -70,6 +80,20 @@ enum FairPlayDecryptor {
             case .verificationFailed(let binary):
                 return tr5("\(binary) is still encrypted after decryption.", "\(binary) لسا مشفّر بعد فك التشفير.",
                           de: "\(binary) ist nach der Entschlüsselung immer noch verschlüsselt.", ckb: "\(binary) هێشتا شفرەکراوە دوای ڕەمزکردنەوە.", kmr: "\(binary) piştî vekirina şîfreyê hêj şîfrekirî ye.")
+            case .cannotListExtractedFiles:
+                return tr5("Could not list the extracted app files. Try decrypting the IPA again.", "ما قدرنا نقرأ قائمة ملفات التطبيق بعد فك الضغط. جرّب فك تشفير الـIPA من جديد.",
+                           de: "Die entpackten App-Dateien konnten nicht aufgelistet werden. Versuche, die IPA erneut zu entschlüsseln.", ckb: "نەتوانرا لیستی فایلە دەرهێنراوەکانی ئەپ بخوێندرێتەوە. دووبارە ڕەمزی IPA بکەرەوە.", kmr: "Lîsteya pelên sepanê yên derxistî nehat xwendin. Dîsa şîfreya IPA vekin.")
+            case .oversizedArchive(let total, let limit):
+                let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: total), countStyle: .binary)
+                let maximum = ByteCountFormatter.string(fromByteCount: Int64(clamping: limit), countStyle: .binary)
+                return tr5("The extracted app is too large (\(size); limit \(maximum)). Choose a smaller IPA.", "حجم التطبيق بعد فك الضغط كبير كتير (\(size)؛ الحد \(maximum)). اختار IPA أصغر.",
+                           de: "Die entpackte App ist zu groß (\(size); Limit \(maximum)). Wähle eine kleinere IPA.", ckb: "ئەپی دەرهێنراو زۆر گەورەیە (\(size)؛ سنوور \(maximum)). IPAیەکی بچووکتر هەڵبژێرە.", kmr: "Sepana derxistî pir mezin e (\(size); sînor \(maximum)). IPAyeke biçûktir hilbijêre.")
+            case .tooManyEntries(let count, let limit):
+                return tr5("The IPA has too many entries (\(count); limit \(limit)). Choose another IPA.", "عدد الملفات والمجلدات بالـIPA كبير كتير (\(count)؛ الحد \(limit)). اختار IPA تاني.",
+                           de: "Die IPA enthält zu viele Einträge (\(count); Limit \(limit)). Wähle eine andere IPA.", ckb: "IPA زۆر بڕگەی تێدایە (\(count)؛ سنوور \(limit)). IPAیەکی تر هەڵبژێرە.", kmr: "Di IPA de pir hêman hene (\(count); sînor \(limit)). IPAyeke din hilbijêre.")
+            case .missingOutput:
+                return tr5("The decrypted IPA could not be found. Try decrypting it again.", "ما لقينا ملف الـIPA بعد فك التشفير. جرّب فك التشفير من جديد.",
+                           de: "Die entschlüsselte IPA wurde nicht gefunden. Versuche die Entschlüsselung erneut.", ckb: "IPAی ڕەمزکراوە نەدۆزرایەوە. دووبارە هەوڵی ڕەمزکردنەوە بدە.", kmr: "IPA ya şîfrevekirî nehat dîtin. Dîsa şîfreyê vekin.")
             case .ioError(let detail):
                 return tr5("Decryption failed: \(detail)", "فشل فك التشفير: \(detail)",
                           de: "Entschlüsselung fehlgeschlagen: \(detail)", ckb: "ڕەمزکردنەوە سەرکەوتوو نەبوو: \(detail)", kmr: "Vekirina şîfreyê têk çû: \(detail)")
@@ -552,7 +576,7 @@ enum FairPlayDecryptor {
     private static func rezip(tree: URL, to dest: URL, progress: (Double) -> Void) throws {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(at: tree, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .isRegularFileKey]) else {
-            throw Error.ioError("cannot list extracted files")
+            throw Error.cannotListExtractedFiles
         }
         var files: [(rel: String, url: URL, isDir: Bool)] = []
         var total: UInt64 = 0
@@ -565,11 +589,11 @@ enum FairPlayDecryptor {
                 files.append((rel, item, true))
             } else if values.isRegularFile == true {
                 total += UInt64(values.fileSize ?? 0)
-                guard total <= maxTotalUncompressed else { throw Error.ioError("IPA too large: total \(total / (1024 * 1024 * 1024)) GiB exceeds the 16 GiB limit") }
+                guard total <= maxTotalUncompressed else { throw Error.oversizedArchive(total: total, limit: maxTotalUncompressed) }
                 files.append((rel, item, false))
             }
         }
-        guard files.count <= maxEntries else { throw Error.ioError("too many files in IPA") }
+        guard files.count <= maxEntries else { throw Error.tooManyEntries(count: files.count, limit: maxEntries) }
         files.sort { $0.rel < $1.rel }
         try? fm.removeItem(at: dest)
         let archive = try Archive(url: dest, accessMode: .create)

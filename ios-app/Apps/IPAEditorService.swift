@@ -52,6 +52,7 @@ enum IPAEditorService {
     }
 
     static func editingError(_ detail: String, language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        if let message = limitError(detail, language: language) { return message }
         let lower = detail.lowercased()
         if let message = hookEngineError(detail, language: language) { return message }
         guard lower.contains("mach-o"), lower.contains("limit") || lower.contains("editing storage") || lower.contains("editing mapping") else { return detail }
@@ -61,6 +62,37 @@ enum IPAEditorService {
         case .german: return "Diese App-Datei kann nicht sicher bearbeitet werden. Unterstützt werden bis zu 1,5 GB. Sorge für genügend freien Speicher und versuche es erneut."
         case .kurmanji: return "Ev dosyeya sepanê bi ewlehî nayê guherandin. Mezinahiya piştgirîkirî heta 1.5 GB ye; cihê vala yê têr peyda bike û dîsa biceribîne."
         case .sorani: return "ناتوانرێت فایلی ئەپەکە بە سەلامەتی دەستکاری بکرێت. قەبارەی پشتگیریکراو تا 1.5 GB ـە؛ دڵنیابە شوێنی بەتاڵی پێویست هەیە و دووبارە هەوڵ بدە."
+        }
+    }
+
+    /// Extract only bounded size/unit data from Rust limit messages, never archive paths.
+    static func limitError(_ detail: String, language: AppLanguage) -> String? {
+        guard detail.lowercased().hasPrefix("limit exceeded:") else { return nil }
+        let pattern = #"^Limit exceeded: [^\r\n]{1,400}? (?:is )?([0-9]{1,20}(?:\.[0-9]{1,3})? (?:B|KiB|MiB|GiB|TiB)) (?:\(limit ([0-9]{1,20}(?:\.[0-9]{1,3})? (?:B|KiB|MiB|GiB|TiB))\)|is over the ([0-9]{1,20}(?:\.[0-9]{1,3})? (?:B|KiB|MiB|GiB|TiB)) limit)$"#
+        var sizes: (String, String)?
+        if detail.utf16.count <= 512,
+           let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: detail, range: NSRange(detail.startIndex..., in: detail)),
+           let actual = Range(match.range(at: 1), in: detail),
+           let limit = Range(match.range(at: match.range(at: 2).location == NSNotFound ? 3 : 2), in: detail) {
+            sizes = (String(detail[actual]), String(detail[limit]))
+        }
+        if let (actual, limit) = sizes {
+            switch language {
+            case .english: return "Size limit exceeded. Size: \(actual). Limit: \(limit). Choose a smaller file or reduce the app contents."
+            case .arabic: return "الحجم تجاوز الحد المسموح. الحجم: \(actual). الحد: \(limit). اختار ملف أصغر أو خفّف محتويات التطبيق."
+            case .german: return "Größenlimit überschritten. Größe: \(actual). Limit: \(limit). Wähle eine kleinere Datei oder reduziere den App-Inhalt."
+            case .kurmanji: return "Sînorê mezinahiyê derbas bû. Mezinahî: \(actual). Sînor: \(limit). Pelekî biçûktir hilbijêre an naveroka sepanê kêm bike."
+            case .sorani: return "قەبارە لە سنوور زیاترە. قەبارە: \(actual). سنوور: \(limit). فایلێکی بچووکتر هەڵبژێرە یان ناوەڕۆکی ئەپ کەم بکەرەوە."
+            }
+        }
+        // An unrecognized limit format must not expose backend prose or archive paths.
+        switch language {
+        case .english: return "Size limit exceeded. Choose a smaller file or reduce the app contents."
+        case .arabic: return "الحجم تجاوز الحد المسموح. اختار ملف أصغر أو خفّف محتويات التطبيق."
+        case .german: return "Größenlimit überschritten. Wähle eine kleinere Datei oder reduziere den App-Inhalt."
+        case .kurmanji: return "Sînorê mezinahiyê derbas bû. Pelekî biçûktir hilbijêre an naveroka sepanê kêm bike."
+        case .sorani: return "قەبارە لە سنوور زیاترە. فایلێکی بچووکتر هەڵبژێرە یان ناوەڕۆکی ئەپ کەم بکەرەوە."
         }
     }
 
@@ -127,12 +159,7 @@ enum IPAEditorService {
             }
         }
         let lower = detail.lowercased()
-        // Detailed backend limit errors ("Limit exceeded: tree total 4.6 GiB
-        // is over the 16 GiB limit") carry the actual size and the broken
-        // limit; pass them through verbatim so the numbers reach the user
-        // instead of the generic text below. Only the backend's own
-        // "Limit exceeded: " messages match this prefix.
-        if lower.hasPrefix("limit exceeded:") { return detail }
+        if let message = limitError(detail, language: language) { return message }
         if lower.contains("size limit") || lower.contains("too large") || lower.contains("exceeds") {
             return text("This IPA exceeds the safe extraction limits. Choose a smaller IPA.",
                         "حجم هالـ IPA أكبر من حد فك الضغط الآمن. اختار ملف أصغر.",

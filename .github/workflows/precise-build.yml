@@ -64,6 +64,7 @@ jobs:
           python3 scripts/tests/native_installed_refresh_source_test.py
           python3 scripts/tests/test_native_self_renew.py
           python3 scripts/tests/test_release_localization_dec5.py
+          python3 scripts/tests/test_release_error_localization_dec5.py
           python3 scripts/tests/test_primary_icon_only.py
           python3 scripts/tests/test_native_icon_decode.py
       - uses: dtolnay/rust-toolchain@stable
