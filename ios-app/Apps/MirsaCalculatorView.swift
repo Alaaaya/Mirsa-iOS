@@ -16,7 +16,7 @@ struct MirsaCalculatorView<Content: View>: View {
 
     private var setupMessage: String {
         if setupFailed {
-            return tr5("Try again with 4–6 digits, then press =.", "جرّب كمان برمز من 4 لـ 6 أرقام واكبس =",
+            return tr5("Try again with 4 to 6 digits, then press =.", "جرّب كمان برمز من 4 لـ 6 أرقام واكبس =",
                        de: "Erneut 4 bis 6 Ziffern eingeben und = drücken.",
                        ckb: "دووبارە ٤ بۆ ٦ ژمارە بنووسە و = دابگرە.",
                        kmr: "Dîsa 4 heta 6 reqeman binivîse û = bitikîne.")
