@@ -44,6 +44,7 @@ def report(ipa, destination):
         if sys.platform == 'darwin' and car.exists():
             with (destination / 'assetutil.json').open('w') as output:
                 subprocess.run(['xcrun', 'assetutil', '--info', str(car)], stdout=output, check=True)
+        assert sys.platform == 'darwin', 'Authoritative native PNG decoding requires macOS; structural-only report is not verification'
         inspect(ipa)
         assert set(result['icons']) == ALTERNATE_ICONS
         for name, bucket in result['icons'].items():
@@ -81,6 +82,7 @@ def report(ipa, destination):
                                     [str(destination / r['file']) for r in result['resources'] if r['file'].endswith('.png')],
                                     text=True, capture_output=True, check=True)
             (destination / 'native-image-pixels.txt').write_text(native.stdout + native.stderr)
+        result['native_pixel_verified'] = True
         result['static_verified'] = True
         (destination / 'report.json').write_text(json.dumps(result, indent=2) + '\n')
         print(json.dumps(result, indent=2))

@@ -64,6 +64,7 @@ jobs:
           python3 scripts/tests/native_installed_refresh_source_test.py
           python3 scripts/tests/test_native_refresh_disabled.py
           python3 scripts/tests/test_primary_icon_only.py
+          python3 scripts/tests/test_native_icon_decode.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios

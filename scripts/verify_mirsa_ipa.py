@@ -1,4 +1,9 @@
-"""Inspect actual packaged identity and compare it with a production IPA."""
+"""Inspect packaged identity and structural PNG/resource availability, not decoded pixels.
+
+The mandatory macOS report_packaged_icons.py gate performs genuine ImageIO/CoreGraphics
+pixel decoding and opacity checks, including Apple's compiled CgBI variant. Structural
+success here alone is NEVER pixel validity, icon verification, or device clearance.
+"""
 import os
 import pathlib
 import plistlib

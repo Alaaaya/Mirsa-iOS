@@ -6,7 +6,8 @@ import ImageIO
 for path in CommandLine.arguments.dropFirst() {
     let url = URL(fileURLWithPath: path)
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+          let image = CGImageSourceCreateImageAtIndex(source, 0,
+              [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
           (1...1024).contains(image.width), (1...1024).contains(image.height) else {
         fatalError("Invalid or oversized PNG resource \(url.lastPathComponent)")
     }
