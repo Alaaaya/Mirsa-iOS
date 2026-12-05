@@ -397,6 +397,7 @@ impl<'a,S:ImmutableStorage,F:FenceSource> Transaction<'a,S,F> {
         Ok(())
     }
     pub fn discard_pending(&mut self,id:u64)->Result<()> {
+        self.source_owner()?;
         if self.poisoned {return Err(Error::UnresolvedWriter);}
         self.no_unresolved()?;
         if self.storage.read(&RecordKey::new(Kind::Commit,id).name())?.is_some(){return Err(Error::Conflict);}

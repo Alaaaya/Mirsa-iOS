@@ -162,6 +162,7 @@ impl ImmutableStorage for Shared{
     let a=Files::new();let b=Files::new();let mut source=a.source().unwrap();let mut store=b.issued(fixture().3);
     assert_eq!(store.transaction(&mut source).selected_generation(&fixture().0),Err(Error::Ownership));
     assert_eq!(store.transaction(&mut source).revoke_local(Revocation::Relationship),Err(Error::Ownership));
+    assert_eq!(store.transaction(&mut source).discard_pending(9),Err(Error::Ownership));
 }
 
 #[test] fn outstanding_issued_call_prevents_first_tombstone_on_restart(){
