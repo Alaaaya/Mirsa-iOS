@@ -486,6 +486,7 @@ extension View {
 struct MirsaPageHeader<Trailing: View>: View {
     let title: String
     var subtitle: String? = nil
+    var onTitleLongPress: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         HStack(alignment: .bottom, spacing: MirsaSpacing.xs) {
@@ -501,6 +502,7 @@ struct MirsaPageHeader<Trailing: View>: View {
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
+                    .onLongPressGesture { onTitleLongPress?() }
             }
             Spacer(minLength: MirsaSpacing.xs)
             trailing()

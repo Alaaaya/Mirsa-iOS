@@ -152,13 +152,17 @@ struct HiddenAppsGrid: View {
             if items.isEmpty { Text(personalText("No hidden apps", "ما في تطبيقات مخفية")).foregroundStyle(.secondary) }
             ForEach(items) { app in
                 HStack {
-                    Text(app.name).foregroundStyle(.white)
-                    Spacer()
+                    Button { onLaunch?(app) } label: {
+                        HStack {
+                            Text(app.name).foregroundStyle(.white)
+                            Spacer()
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     Button(personalText("Unhide", "إظهار")) { _ = hidden.unhide(HiddenAppID(.main, app.id)) }
                         .buttonStyle(.borderless)
                 }
-                .contentShape(Rectangle())
-                .onTapGesture { onLaunch?(app) }
             }
         }
         .scrollContentBackground(.hidden)

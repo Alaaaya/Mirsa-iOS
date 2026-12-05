@@ -254,12 +254,10 @@ struct AppsTab: View {
                 HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID, onLaunch: { launchIfIdle($0) })
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mirsaShowHidden)) { _ in showHidden = true }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaDockAction)) { n in
             switch n.object as? String {
             case "apps-files": showPicker = true
             case "apps-link": showURLImport = true
-            case "apps-hidden": showHidden = true
             default: break
             }
         }
@@ -346,7 +344,10 @@ struct AppsTab: View {
     }
 
     private var header: some View {
-        MirsaPageHeader(title: L.t("title"), subtitle: greeting) {
+        MirsaPageHeader(title: L.t("title"), subtitle: greeting, onTitleLongPress: {
+            hiddenStore.lock()
+            showHidden = true
+        }) {
             LanguageGlobeMenu()
                 .appsGlassCapsule()
             Button { showSettings = true } label: {
@@ -1325,11 +1326,6 @@ struct AppsSettingsSheet: View {
                 }
                 Section {
                     Toggle(tr("Completion sound & haptic", "صوت واهتزاز عند الانتهاء"), isOn: $completionFeedback)
-                }
-                Section {
-                    Button { dismiss(); NotificationCenter.default.post(name: .mirsaShowHidden, object: nil) } label: {
-                        Label(tr("Privacy", "الخصوصية"), systemImage: "lock")
-                    }
                 }
                 MirsaTempCleanRow()
                 Section(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar")) {

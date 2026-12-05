@@ -247,8 +247,6 @@ struct DockAction: Identifiable {
                            title: tr5("From Files", "من الملفات", de: "Aus Dateien", ckb: "لە فایلەکانەوە", kmr: "Ji Pelan")),
                 DockAction(id: "apps-link", icon: "link",
                            title: tr5("From link", "من رابط", de: "Per Link", ckb: "لە بەستەرەوە", kmr: "Ji lînkê")),
-                DockAction(id: "apps-hidden", icon: "eye.slash",
-                           title: tr5("Hidden apps", "التطبيقات المخفية", de: "Versteckte Apps", ckb: "ئەپە شاراوەکان", kmr: "Sepanên veşartî")),
             ]
         case .sources:
             return [
