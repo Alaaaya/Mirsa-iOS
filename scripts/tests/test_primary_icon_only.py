@@ -1,6 +1,5 @@
-"""Allow exactly the requested alternate while preserving the official primary icon."""
+"""Verify all four compact alternate icons while preserving the official primary icon."""
 import hashlib
-import json
 import pathlib
 import plistlib
 import struct
@@ -36,82 +35,103 @@ class ScopedAlternateIconTests(unittest.TestCase):
 
         config = (ROOT / 'project.yml').read_text()
         self.assertIn('ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon', config)
-        self.assertIn('ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "' + ' '.join(NAMES) + '"\n', config)
-        self.assertEqual({p.name for p in (ROOT / 'ios-app/Assets.xcassets').glob('*.appiconset')}, {'AppIcon.appiconset'} | {n + '.appiconset' for n in NAMES})
+        self.assertNotIn('ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES:', config)
+        self.assertEqual({p.name for p in (ROOT / 'ios-app/Assets.xcassets').glob('*.appiconset')}, {'AppIcon.appiconset'})
 
     def test_official_primary_assets_unchanged(self):
-        for folder, revision in [('AppIcon', BASELINE), (NAME, '92e870e1cacd1cb82d2099e71a01f8b858e638a7')]:
+        for folder, revision in [('AppIcon', BASELINE)]:
             for p in (ROOT / ('ios-app/Assets.xcassets/' + folder + '.appiconset')).iterdir():
                 original = subprocess.check_output(['git', '-C', str(ROOT), 'show', revision + ':' + str(p.relative_to(ROOT))])
                 self.assertEqual(hashlib.sha256(p.read_bytes()).digest(), hashlib.sha256(original).digest())
 
     def test_exact_source_registry(self):
         info = plistlib.loads((ROOT / 'ios-app/Info.plist').read_bytes())
-        alternates = info['CFBundleIcons']['CFBundleAlternateIcons']
-        self.assertEqual(set(alternates), set(NAMES))
-        for name in NAMES:
-            self.assertEqual(alternates[name]['CFBundleIconName'], name)
-            self.assertEqual(alternates[name]['CFBundleIconFiles'], [name + '60x60'])
-        self.assertNotIn('CFBundlePrimaryIcon', info['CFBundleIcons'])
+        for scope, suffixes in [('CFBundleIcons', ['60x60']), ('CFBundleIcons~ipad', ['76x76', '83.5x83.5'])]:
+            alternates = info[scope]['CFBundleAlternateIcons']
+            self.assertEqual(set(alternates), set(NAMES))
+            for name in NAMES:
+                self.assertNotIn('CFBundleIconName', alternates[name])
+                self.assertEqual(alternates[name]['CFBundleIconFiles'], [name + suffix for suffix in suffixes])
+            self.assertNotIn('CFBundlePrimaryIcon', info[scope])
 
-    def test_phone_renditions_no_redundant_preview(self):
+    def test_phone_ipad_renditions_no_redundant_preview(self):
+        folder = ROOT / 'ios-app/AlternateAppIcons'
+        expected = set()
+        total = 0
         for name in NAMES:
-            folder = ROOT / ('ios-app/Assets.xcassets/' + name + '.appiconset')
-            manifest = json.loads((folder / 'Contents.json').read_text())
-            references = set()
-            slots = set()
-            for entry in manifest['images']:
-                file = folder / entry['filename']
+            for suffix, pixels in [('60x60@2x', 120), ('60x60@3x', 180), ('76x76@2x~ipad', 152), ('83.5x83.5@2x~ipad', 167)]:
+                file = folder / (name + suffix + '.png')
                 raw = file.read_bytes()
                 self.assertEqual(raw[:8], b'\x89PNG\r\n\x1a\n')
-                width, height = struct.unpack('>II', raw[16:24])
-                expected = round(float(entry['size'].split('x')[0]) * float(entry['scale'][:-1]))
-                self.assertEqual((width, height), (expected, expected))
-                self.assertEqual(raw[25], 2, 'RGB opaque PNG required')
-                references.add(file.name)
-                slots.add((entry['idiom'], entry['size'], entry['scale']))
-            for size in (20, 29, 40, 60):
-                for scale in (2, 3):
-                    self.assertIn(('iphone', f'{size}x{size}', f'{scale}x'), slots)
-            self.assertIn(('ios-marketing', '1024x1024', '1x'), slots)
-            self.assertEqual({p.name for p in folder.glob('*.png')}, references)
-            self.assertFalse(list((ROOT / 'ios-app/Assets.xcassets').glob('*' + name + '*.imageset')))
+                self.assertEqual(struct.unpack('>II', raw[16:24]), (pixels, pixels))
+                self.assertEqual(raw[25], 2, 'Opaque RGB PNG avoids palette gradient banding')
+                self.assertNotIn(b'tRNS', raw, 'No transparency is required')
+                self.assertLess(len(raw), 50_000)
+                total += len(raw)
+                expected.add(file.name)
+        self.assertEqual({p.name for p in folder.iterdir()}, expected)
+        self.assertLess(total, 500_000)
 
 class PackagedIconGuardTests(unittest.TestCase):
-    def package(self, alternate=NAME, resource=None, icon_file=NAME + '60x60'):
+    def package(self, mutation=None):
         import tempfile
         import zipfile
+        import zlib
         info = {'CFBundleExecutable': 'Mirsa'}
-        if alternate:
-            info['CFBundleIcons'] = {'CFBundleAlternateIcons': {alternate: {
-                'CFBundleIconName': alternate, 'CFBundleIconFiles': [icon_file]}}}
+        resources = {}
+        def png(size):
+            def chunk(name, data):
+                return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
+            return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress((b'\0' + b'\x80' * size * 3) * size)) + chunk(b'IEND', b'')
+        for scope, slots in [('CFBundleIcons', [('60x60', '@2x', 120), ('60x60', '@3x', 180)]), ('CFBundleIcons~ipad', [('76x76', '@2x~ipad', 152), ('83.5x83.5', '@2x~ipad', 167)])]:
+            info[scope] = {'CFBundleAlternateIcons': {}}
+            for name in NAMES:
+                info[scope]['CFBundleAlternateIcons'][name] = {'CFBundleIconFiles': list(dict.fromkeys(name + slot[0] for slot in slots))}
+                for suffix, scale, pixels in slots:
+                    resources[name + suffix + scale + '.png'] = png(pixels)
+        if mutation:
+            mutation(info, resources)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         file = pathlib.Path(directory.name) / 'Mirsa.ipa'
         with zipfile.ZipFile(file, 'w') as archive:
             archive.writestr('Payload/Mirsa.app/Info.plist', plistlib.dumps(info))
             archive.writestr('Payload/Mirsa.app/Mirsa', b'\xcf\xfa\xed\xfe')
-            if resource:
-                archive.writestr('Payload/Mirsa.app/' + resource, b'png')
+            for name, data in resources.items():
+                archive.writestr('Payload/Mirsa.app/' + name, data)
         return file
 
-    def test_packaged_guard_exact_allowlist(self):
+    def verifier(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location('verify_icon_package', ROOT / 'scripts/verify_mirsa_ipa.py')
         verifier = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verifier)
-        for name in NAMES:
-            verifier.inspect(self.package(alternate=name, resource=name + '60x60@3x.png', icon_file=name + '60x60'))
-        verifier.inspect(self.package(alternate=None))  # production comparison remains supported
-        for package in [
-            self.package(alternate='MirsaIconUnexpected'),
-            self.package(resource='MirsaIconUnexpected60x60@3x.png'),
-            self.package(resource=NAME + 'Preview.png'),
-            self.package(icon_file=NAME + 'Unexpected'),
-            self.package(alternate='MirsaIconDark', icon_file=NAME + '60x60'),
-        ]:
-            with self.assertRaises(AssertionError):
-                verifier.inspect(package)
+        return verifier
+
+    def test_packaged_guard_real_resources(self):
+        self.verifier().inspect(self.package())
+
+    def test_packaged_guard_missing_invalid_and_name_only(self):
+        def no_alternates(info, resources):
+            info.pop('CFBundleIcons'); info.pop('CFBundleIcons~ipad'); resources.clear()
+        self.verifier().inspect(self.package(no_alternates))  # historic production comparison
+        def name_only(info, resources):
+            info['CFBundleIcons']['CFBundleAlternateIcons'][NAME] = {'CFBundleIconName': NAME}
+        def wrong_files(info, resources):
+            info['CFBundleIcons']['CFBundleAlternateIcons'][NAME]['CFBundleIconFiles'] = [NAME + 'Fake']
+        def ipad_mismatch(info, resources):
+            info['CFBundleIcons~ipad']['CFBundleAlternateIcons'].pop(NAME)
+        def missing(info, resources): resources.pop(NAME + '60x60@3x.png')
+        def corrupt(info, resources): resources[NAME + '60x60@3x.png'] = b'not PNG'
+        def wrong_dimensions(info, resources): resources[NAME + '60x60@3x.png'] = resources[NAME + '60x60@2x.png']
+        def extra(info, resources): resources[NAME + 'Preview.png'] = b'fake'
+        def damaged_crc(info, resources):
+            key = NAME + '60x60@3x.png'; resources[key] = resources[key][:-1] + b'x'
+        def wrong_registry(info, resources):
+            info['CFBundleIcons']['CFBundleAlternateIcons']['MirsaIconUnexpected'] = {}
+        for mutation in [name_only, wrong_files, ipad_mismatch, missing, corrupt, wrong_dimensions, extra, damaged_crc, wrong_registry]:
+            with self.subTest(mutation=mutation.__name__), self.assertRaises(AssertionError):
+                self.verifier().inspect(self.package(mutation))
 
 if __name__ == '__main__':
     unittest.main()

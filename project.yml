@@ -71,7 +71,6 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.alaa.mirsa
         INFOPLIST_FILE: ios-app/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "MirsaIconCrescent MirsaIconDark MirsaIconYellow MirsaIconOrange"
         # Exposes the FairPlay decryption core (FairPlayDecrypt.h) to Swift.
         SWIFT_OBJC_BRIDGING_HEADER: ios-app/Mirsa-Bridging-Header.h
         # idevice's static lib pulls in C++ symbols (aws-lc); link libc++.

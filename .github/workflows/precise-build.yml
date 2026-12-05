@@ -30,12 +30,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Select newest Xcode
+      - name: Select exact Xcode used for icon evidence
         run: |
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1); fi
-          if [ -z "$XC" ]; then XC=$(xcode-select -p | sed 's#/Contents/Developer##'); fi
-          sudo xcode-select -s "$XC"
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version | tee xcode-version.txt
+          grep -Fx 'Xcode 26.3' xcode-version.txt
+          grep -Fx 'Build version 17C529' xcode-version.txt
       - name: Synthetic purchase history parser and account-switch regression tests
         if: ${{ inputs.compile_only != true }}
         run: |
@@ -62,6 +63,7 @@ jobs:
         run: |
           python3 scripts/tests/native_installed_refresh_source_test.py
           python3 scripts/tests/test_native_refresh_disabled.py
+          python3 scripts/tests/test_primary_icon_only.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -80,7 +82,20 @@ jobs:
       - run: brew install xcodegen && xcodegen generate
       - name: Build unsigned IPA (no publish)
         run: bash build-ipa.sh
+      - name: Retain actual compiled icon metadata and resource evidence
+        if: ${{ always() && hashFiles('build/Mirsa.ipa') != '' }}
+        run: python3 scripts/report_packaged_icons.py build/Mirsa.ipa build/icon-evidence
       - uses: actions/upload-artifact@v4
+        if: ${{ always() && hashFiles('build/Mirsa.ipa') != '' }}
         with:
           name: Mirsa-precise-unsigned
           path: build/Mirsa.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Mirsa-compiled-icon-evidence
+          path: |
+            build/icon-evidence
+            xcode-version.txt
+          if-no-files-found: warn

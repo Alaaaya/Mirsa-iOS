@@ -2,6 +2,8 @@
 import os
 import pathlib
 import plistlib
+import struct
+import zlib
 import sys
 import zipfile
 
@@ -12,31 +14,58 @@ def inspect(path):
         plists = [n for n in z.namelist() if n.startswith("Payload/") and n.count("/") == 2 and n.endswith(".app/Info.plist")]
         assert len(plists) == 1, plists
         name = plists[0]
+        assert z.testzip() is None, "IPA ZIP CRC failure"
         info = plistlib.loads(z.read(name))
-        def scoped_icons(value):
-            if isinstance(value, dict):
-                if "CFBundleAlternateIcons" in value:
-                    alternates = value["CFBundleAlternateIcons"]
-                    assert isinstance(alternates, dict), "Invalid alternate icon registry"
-                    assert set(alternates) <= ALTERNATE_ICONS, alternates
-                    for icon_name, entry in alternates.items():
-                        assert isinstance(entry, dict), entry
-                        assert entry.get("CFBundleIconName") == icon_name, entry
-                        files = entry.get("CFBundleIconFiles", [])
-                        assert files and all(f in {icon_name + size for size in ("20x20", "29x29", "40x40", "60x60")} for f in files), entry
-                for child in value.values():
-                    scoped_icons(child)
-            elif isinstance(value, list):
-                for child in value:
-                    scoped_icons(child)
-        scoped_icons(info)
-        import re
-        allowed_icon_file = re.compile(r"MirsaIcon(?:Crescent|Dark|Yellow|Orange)(?:20x20|29x29|40x40|60x60)(?:@[23]x)?(?:~iphone)?\.png")
+        # Loose alternate icons intentionally avoid multi-megabyte catalog renditions.
+        # Validate the exact scope and every real resource, never fabricate icon files.
+        base = name.rsplit("/", 1)[0] + "/"
+        expected_files = {}
+        for scope, slots in {
+            "CFBundleIcons": (("60x60", "@2x", 120), ("60x60", "@3x", 180)),
+            "CFBundleIcons~ipad": (("76x76", "@2x~ipad", 152), ("83.5x83.5", "@2x~ipad", 167)),
+        }.items():
+            alternates = info.get(scope, {}).get("CFBundleAlternateIcons", {})
+            assert isinstance(alternates, dict), "Invalid alternate icon registry"
+            assert set(alternates) <= ALTERNATE_ICONS, alternates
+            for icon_name, entry in alternates.items():
+                assert isinstance(entry, dict), entry
+                # A catalog name would falsely claim these loose PNGs are in Assets.car.
+                assert "CFBundleIconName" not in entry, entry
+                expected = list(dict.fromkeys(icon_name + slot[0] for slot in slots))
+                assert entry.get("CFBundleIconFiles") == expected, entry
+                for size_name, suffix, pixels in slots:
+                    member = base + icon_name + size_name + suffix + ".png"
+                    assert z.namelist().count(member) == 1, member
+                    raw = z.read(member)
+                    assert len(raw) <= 256_000, (member, len(raw))
+                    assert raw[:8] == b"\x89PNG\r\n\x1a\n", member
+                    # Validate the complete PNG chunk structure/CRC, not just an IHDR stub.
+                    offset, image_data, ended, header = 8, False, False, False
+                    while offset < len(raw):
+                        assert offset + 12 <= len(raw), member
+                        length = int.from_bytes(raw[offset:offset + 4], "big")
+                        kind = raw[offset + 4:offset + 8]
+                        end = offset + 8 + length
+                        assert end + 4 <= len(raw), member
+                        assert zlib.crc32(raw[offset + 4:end]) & 0xffffffff == int.from_bytes(raw[end:end + 4], "big"), member
+                        if kind == b"IHDR":
+                            assert not header and length == 13, member
+                            assert struct.unpack(">II", raw[offset + 8:offset + 16]) == (pixels, pixels), member
+                            header = True
+                        image_data |= kind == b"IDAT" and length > 0
+                        offset = end + 4
+                        if kind == b"IEND":
+                            assert length == 0 and offset == len(raw), member
+                            ended = True
+                    assert header and image_data and ended, member
+                    expected_files[member] = pixels
+        phone = info.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})
+        ipad = info.get("CFBundleIcons~ipad", {}).get("CFBundleAlternateIcons", {})
+        assert set(phone) == set(ipad), "iPhone/iPad alternate registry mismatch"
         for member in z.namelist():
             filename = member.rsplit("/", 1)[-1]
             if filename.startswith("MirsaIcon"):
-                assert member.startswith(name.rsplit("/", 1)[0] + "/"), member
-                assert allowed_icon_file.fullmatch(filename), member
+                assert member in expected_files, member
         executable = name.rsplit("/", 1)[0] + "/" + info["CFBundleExecutable"]
         magic = z.read(executable)[:4]
         assert magic in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"), magic
