@@ -14,18 +14,27 @@ assert 'vault.remove' not in a and 'try check(run)' in a
 ui=(r/'ios-app/Apps/AppStoreAccountView.swift').read_text()
 get=ui.split('    private func acquire(_ app:',1)[1].split('    private func loadVersions',1)[0]
 assert 'guard app.price == 0' in get
-assert 'let version = chosen[app.bundleID]' in get
-assert 'client.acquireFreeAppAndDownload(app, externalVersionID: version)' in get
+# Selected version: explicit choice first, then saved pin (effectiveVersion), never dropped.
+assert 'let version = effectiveVersion(app)' in get and 'try await getOperation(app, version: version)' in get
+assert 'chosen[app.bundleID] ?? StoreLibraryModel.shared.pin(' in ui
+assert get.count('client.acquireFreeAppAndDownload(app, externalVersionID: version, expectedAccountID: selectedID)') == 1
+# Same owner/session: the selected account is captured and the engine refuses a switch.
+assert 'let selectedID = try await client.selectedAccountID()' in get
 assert 'onDownloaded(url)' in get and 'operationGeneration' in get and 'Task.checkCancellation()' in get
 reauth=ui.split('if diagnostic.requiresReauthentication {',1)[1].split('let explanation',1)[0]
-for text in ['Sign out', 'سجّل خروج', 'بچۆ دەرەوە', 'derkeve']:
-    assert text in reauth
+# 9e5be76f: the client already dropped the rejected session; the view shows the sign-in
+# card with a five-language "sign in again" message. View never touches the vault itself.
+for text in ['Sign in again', 'سجّل دخول من جديد', 'Melde dich erneut an', 'دووبارە بچۆ ژوورەوە', 'Dîsa têkeve']:
+    assert text in reauth, text
+assert 'account = nil; needsCode = false' in reauth
 assert 'vault.remove' not in reauth and 'signOut()' not in reauth
 safe = client.split('    private func safe(', 1)[1]
-assert 'if diagnostic.requiresReauthentication {' in safe
-assert 'do { try signOut() }' in safe
-logout = client.split('    func signOut()', 1)[1].split('    func acquireFreeApp(', 1)[0]
+# Licence-stage password prompt keeps the session (first-time Get); only real expiry drops it.
+assert safe.index('if Self.purchaseNeedsPassword(diagnostic) { return MirsaStorePurchaseAuthorization() }') < safe.index('if diagnostic.requiresReauthentication {')
+assert 'do { try removeSession() } catch { return MirsaStoreError.serviceUnavailable }' in safe
+logout = client.split('    private func removeSession()', 1)[1].split('\n    }\n', 1)[0]
 assert 'vault.remove("account")' in logout and 'vault.remove("machine")' not in logout
+assert 'try removeSession()' in client.split('    func signOut()', 1)[1].split('\n    }\n', 1)[0]
 up=r/'vendor/ApplePackage/Sources/CStoreAMD/Upstream'
 for line in (up/'PROVENANCE.txt').read_text().splitlines():
     if '  ' in line and len(line.split('  ')[0])==64:

@@ -13,6 +13,12 @@ redactor='enum AuthenticationServiceError {\n'+redactor[redactor.index('    publ
 parser=redactor+parser
 reload=u[u.index('    @MainActor private func reload() async {'):u.index('    @MainActor private func download(')].replace('private func','func')
 client=c[c.index('    func purchaseHistory() async throws'):c.index('    private func loadAccount()')]
+# Real pure helpers the reload/history paths now call.
+lookup=u[u.index('enum StorePurchaseLookup {'):]
+lookup=lookup[:lookup.index('\n}\n')+3]
+eng=(r/'ios-app/AppStore/StoreEngine.swift').read_text()
+lease=eng[eng.index('actor MirsaStoreGUIDLease {'):eng.index('final class ApplePackageStoreEngine')]
+lease='enum Configuration { static var deviceIdentifier = "" }\n'+lease
 preamble='''import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -42,6 +48,10 @@ mocks='''
 @MainActor final class Model {
     var account: MirsaStoreAccount? = .init(email: "a@example.invalid", country: "tr", name: "A")
     var sessionRevision = 0
+    // Production model caches and de-duplicates; this harness exercises the view's reload.
+    func purchases(force: Bool = false) async throws -> [MirsaStorePurchase] {
+        try await MirsaStoreOnDeviceClient.shared.purchaseHistory()
+    }
 }
 @MainActor final class ReloadHarness {
     var model = Model()
@@ -65,12 +75,17 @@ actor FetchStub {
     func finish() { let p = pending; pending = nil; p?.resume(returning: []) }
 }
 enum MirsaStorePurchaseHistory {
-    static func fetch(owner: Account) async throws -> [MirsaStorePurchase] { try await FetchStub.shared.fetch() }
+    static func fetch(owner: Account, guid: String) async throws -> [MirsaStorePurchase] {
+        precondition(guid == "synthetic-guid" && Configuration.deviceIdentifier == guid, "history must run under its own GUID lease")
+        return try await FetchStub.shared.fetch()
+    }
 }
 actor ClientHarness {
     var busy = false
     var generation: UInt64 = 0
     var owner: Account? = Account(directoryServicesIdentifier: "synthetic")
+    var machineGUID = "synthetic-guid"
+    func finishOperation() { busy = false }
     func begin() throws -> UInt64 { guard !busy else { throw MirsaStoreError.busy }; busy = true; return generation }
     func requiredAccount() throws -> Account { guard let owner else { throw MirsaStoreError.signedOut }; return owner }
     func check(_ run: UInt64) throws {
@@ -207,6 +222,6 @@ import re
 tests=re.sub(r'        precondition\(try ([^\n]+)\)',lambda m:'        let check'+str(m.start())+' = try '+m[1]+'\n        precondition(check'+str(m.start())+')',tests)
 with tempfile.TemporaryDirectory(prefix='mirsa-history-tests-') as d:
     p=Path(d)/'history-tests.swift'
-    p.write_text(preamble+purchase+parser+mocks+reload+'\n}\n'+client_mocks+client+'\n}\n'+tests)
+    p.write_text(preamble+purchase+parser+lookup+lease+mocks+reload+'\n}\n'+client_mocks+client+'\n}\n'+tests)
     subprocess.run(['swiftc','-swift-version','5','-parse-as-library',str(p),'-o',str(Path(d)/'history-tests')],check=True)
     subprocess.run([str(Path(d)/'history-tests')],check=True,timeout=45)

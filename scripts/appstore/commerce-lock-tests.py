@@ -10,13 +10,17 @@ assert 'begin(' not in v and 'beginQueued(' not in v and 'busy' not in v
 assert 'persist(owner)' not in v and 'try check(run)' in v
 for name in ['downloadOwnedApp','acquireFreeAppAndDownload','availableVersions','acquireFreeApp']:
  body=s.split('    func '+name+'(',1)[1].split('\n    }',1)[0]
- assert 'try await beginQueued()\n        defer { busy = false }' in body
+ # finishOperation() = busy=false + wake idle waiters (owner-approved queue change).
+ assert 'try await beginQueued()\n        defer { finishOperation() }' in body
+fin=s.split('    private func finishOperation() {',1)[1].split('\n    }',1)[0]
+assert fin.strip().startswith('busy = false')
 source='''import Foundation
 enum MirsaStoreError: Error { case busy, operationCancelled }
 actor Harness {
  var busy=false
  var generation:UInt64=0
  var started=0
+ var invalidating=false
  func prepare() throws {}
  func occupy() { busy=true }
  func release() { busy=false }

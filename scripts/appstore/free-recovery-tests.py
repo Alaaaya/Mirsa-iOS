@@ -27,7 +27,9 @@ for view, method_name in [(ui,'    private func recoverDownload('),(page,'    @M
     assert 'offerRecovery(' not in retry and 'recovery = StoreFreeLicenseRecovery' not in retry
     assert 'confirmationDialog(' in view and 'role: .cancel' in view
 assert 'diagnostic.httpStatus == 403' in ui and 'diagnostic.httpStatus == 403' in page
-assert 'let version = chosen[app.bundleID]' in ui
+assert 'let version = effectiveVersion(app)' in ui.split('    private func download(',1)[1].split('\n    }\n',1)[0]
+assert 'chosen[app.bundleID] ?? StoreLibraryModel.shared.pin(' in ui
+assert 'if await offerRecovery(error, app: app, version: version) { return }' in ui
 assert 'app: fresh, externalVersionID: version' in ui
 assert 'client.freeAppForRecovery(app)' in ui and 'shared.freeAppForRecovery(item.app)' in page
 assert 'selected = app' in ui  # original details route preserved
@@ -75,6 +77,7 @@ struct Client {
  var valid=true
  func begin() throws -> UInt64 { 1 }
  func beginQueued() async throws -> UInt64 { try begin() }
+ func finishOperation() { busy=false }
  func requiredAccount() throws -> Owner { Owner(country:"tr") }
  func country(_ o: Owner) throws -> String { o.country }
  func check(_ run: UInt64) throws { if !valid { throw MirsaStoreError.operationCancelled } }

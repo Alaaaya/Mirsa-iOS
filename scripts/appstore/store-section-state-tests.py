@@ -13,7 +13,19 @@ assert 'revision == sessionRevision' in m
 assert 'let current = try?' not in m
 assert 'country ?? account.country' in c
 assert 'accountAvailable.contains(app.id)' in v
-assert 'busy != nil || !canDownload(app)' in v
+# Download button: the inline-cancel change keeps the row's OWN button live while its
+# transfer runs (it becomes Cancel). Every other row stays disabled while busy, and
+# canDownload == false always disables. A second start is impossible: both entry points
+# guard busy == nil.
+assert '.disabled((busy != nil && inlineTransferAppID != app.id) || !canDownload(app))' in v
+assert 'if inlineTransferAppID == app.id && busy != nil && !inlineIsGet { cancelInlineTransfer() }' in v
+gs=v[v.index('    private func guardedStart('):v.index('    private func acquire(')]
+assert gs.split('\n')[1].strip()=='guard busy == nil else { return }'
+rn=v[v.index('    private func run('):v.index('    private func signIn(')]
+assert rn.split('\n')[1].strip()=='guard busy == nil else { return }'
+assert 'guard canDownload(app) else { selected = app; return }' in v
+ci=v[v.index('    private func cancelInlineTransfer('):]
+assert 'guard transfer?.phase == .downloading else { return }' in ci.split('\n    }')[0]
 assert 'availableInStore(found, country: accountCountry)' in v
 assert 'local.downloadOwnedApp(app, externalVersionID: externalVersionID)' in c
 # Commerce, authentication and downloads must remain byte-identical.
@@ -39,9 +51,11 @@ print('PASS history uses signed Apple DAAP, blocks credential redirects, replace
 # Search presentation hides account-only content without replacing the session/login flow.
 tabs=(r/'ios-app/Apps/EncryptedAppsTab.swift').read_text()
 search=tabs[tabs.index('    @ViewBuilder private var searchPage:'):tabs.index('    private var filteredEntries:')]
-sheet=tabs[tabs.index('.sheet(isPresented: $showingAppStore'):tabs.index('.mirsaStatusBarScrim()')]
+_sh=tabs.index('.sheet(isPresented: $showingAppStore')
+sheet=tabs[_sh:tabs.index('\n        .', _sh+1)]  # the sheet modifier only (scrim modifier was removed)
+assert 'AppStoreAccountView(onDownloaded:' in sheet
 assert 'searchOnly: true' in search and 'searchOnly: true' not in sheet
-assert 'if !searchOnly {\n                        Text(t("My App Store"' in v
+assert 'if !searchOnly {\n                        StoreGalleryHeader(title: t("My App Store"' in v
 signed=v[v.index('    @ViewBuilder private func signedInCards('):v.index('    // MARK: result row')]
 assert signed.index('if !searchOnly {') < signed.index('confirmSignOut = true') < signed.index('searchControls(a)')
 assert 'searchControls(a)' in signed

@@ -14,6 +14,8 @@ server=s[s.index('enum MirsaStoreServerError:'):s.index('/// The server')]
 s=(r/'ios-app/AppStore/StoreOnDeviceClient.swift').read_text()
 method=s[s.index('    func purchaseHistory()'):s.index('    func acquireFreeApp(')]
 fixture='''
+// Production localisation helper lives in a SwiftUI file; English is enough here.
+func storeText(_ en: String, _ ar: String, de: String, ckb: String, kmr: String) -> String { en }
 struct MirsaStorePurchase {}
 actor Local {
  var calls = 0
@@ -23,6 +25,8 @@ actor Harness {
  let local = Local()
  var allowed = false
  func setAllowed() { allowed = true }
+ // Multi-account: resolves the selected account's local client (registry only, no network).
+ func selectedClient() throws -> Local { local }
  func historyGate() async throws {
   guard allowed else { throw MirsaStoreServerError(code: "staging_denied") }
  }

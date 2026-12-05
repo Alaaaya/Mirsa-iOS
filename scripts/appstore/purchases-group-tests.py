@@ -4,77 +4,49 @@ from pathlib import Path
 import subprocess, tempfile, sys
 r = Path(__file__).resolve().parents[2]
 ui = (r/'ios-app/Apps/AppStoreSection.swift').read_text()
-base = subprocess.check_output(['git', 'show', '6a6325f4fd3c6602c68abec959946b51b89639ea:ios-app/Apps/AppStoreSection.swift'], cwd=r, text=True)
-def visible(s):
-    return s[s.index('    private var visible: [MirsaStorePurchase]'):s.index('    var body: some View {', s.index('    private var visible: [MirsaStorePurchase]'))]
-assert visible(ui) == visible(base), "filter semantics changed"
-start = '    @MainActor private func reload() async {'
-download_start = '    @MainActor private func download('
-assert ui[ui.index(start):ui.index(download_start)].replace("model.purchases()", "MirsaStoreOnDeviceClient.shared.purchaseHistory()") == base[base.index(start):base.index(download_start)], "history loading, paging or artwork changed"
-# Authorized recovery modifies only the failed-download branch, not original import.
-old_download = base[base.index(download_start):].rsplit('\n}', 1)[0]
-new_download = ui[ui.index(download_start):ui.index('    @MainActor private func recoverDownload(')]
-assert old_download.split('        } catch is CancellationError {}')[0] in new_download
-assert 'store.add(entry)' in new_download
-for path in ['ios-app/AppStore/StorePurchaseHistory.swift', 'ios-app/AppStore/StoreSearchState.swift', 'ios-app/AppStore/StoreDiscovery.swift']:
-    old = subprocess.check_output(['git', 'show', '6a6325f4fd3c6602c68abec959946b51b89639ea:'+path], cwd=r)
-    assert old.replace(b"Identifiable, Sendable {", b"Identifiable, Sendable, Codable, Equatable {") == (r/path).read_bytes() if path.endswith("StorePurchaseHistory.swift") else old == (r/path).read_bytes(), path
-assert 'String(visible.count)' in ui and '1028' not in ui
+# The original freeze against 6a6325f4 (byte parity plus "only these files may change")
+# went stale after many reviewed commits (gallery redesign, multi-account, resume).
+# Keep the behaviour it protected as explicit invariants instead.
+def section(s, start, end):
+    a = s.index(start); return s[a:s.index(end, a + 1)]
 page = ui[ui.index('struct AppStorePurchasesPage:'):]
-assert ui[ui.index("enum AppStoreSectionTab:"):ui.index("/// Read-only view")] == base[base.index("enum AppStoreSectionTab:"):base.index("/// Read-only view")], "Store tab navigation changed"
-assert "purchases = model.cachedPurchases" in page
-assert ".onReceive(model.$cachedPurchases)" in page
-assert "if cachedPurchases != result" in ui
-assert "historyGeneration == generation" in ui and "self.account == account" in ui
-assert 'appendingPathComponent("MirsaPurchaseHistory"' in ui and "SHA256.hash" in ui
-assert ".atomic, .completeFileProtectionUntilFirstUserAuthentication" in ui
-
+visible = section(page, '    private var visible: [MirsaStorePurchase]', '    var body: some View {')
+# Filter semantics unchanged: month cutoff, then name / bundle ID / numeric ID match.
+assert 'Calendar.current.date(byAdding: .month, value: -months, to: Date()) ?? .distantPast' in visible
+assert '(months == 0 || ($0.date ?? .distantPast) >= cutoff) &&' in visible
+assert ('(appliedQuery.isEmpty || $0.name.localizedCaseInsensitiveContains(appliedQuery) ||\n'
+        '             $0.bundleID.localizedCaseInsensitiveContains(appliedQuery) || String($0.id).contains(appliedQuery))') in visible
+# Query is debounced into appliedQuery; clearing applies at once.
+assert 'if query.isEmpty { appliedQuery = ""; return }' in page and 'if !Task.isCancelled { appliedQuery = query }' in page
+for trigger in ['appliedQuery', 'months', 'purchases']:
+    assert '.onChange(of: ' + trigger + ') { refreshShownPurchases() }' in page, trigger
+assert 'shownGroups = StorePurchaseGroups.make(items)' in visible
+# History loading: shared model cache, account/generation fenced, encrypted-at-rest per account.
+assert '.onReceive(model.$cachedPurchases)' in page and 'purchases = model.cachedPurchases' in page
+assert 'if cachedPurchases != result' in ui
+assert 'historyGeneration == generation' in ui and 'self.account == account' in ui
+assert 'appendingPathComponent("MirsaPurchaseHistory"' in ui and 'SHA256.hash' in ui
+assert '.atomic, .completeFileProtectionUntilFirstUserAuthentication' in ui
+# Month list (not a grid), localized headers, month and total counts.
 assert 'LazyVGrid' not in page and 'purchaseTile(' not in page
-assert 'ForEach(StorePurchaseGroups.make(visible))' in page
-assert 'ForEach(group.items)' in page and 'purchaseRow(item)' in page
-assert 'String(group.items.count)' in page and '.isHeader' in page
-assert 'StorePurchaseGroups.title' in page and '.ultraThinMaterial' in page
-assert 'account.email' in page and 'String(visible.count)' in page
-filters = '    private var purchaseFilters: some View'
-assert page[page.index(filters):page.index('    private func purchaseGroup(')] == base[base.index(filters):base.index('    private func purchaseGroup(')]
-row = page[page.index('    private func purchaseRow('):page.index(start)]
-assert row == base[base.index('    private func purchaseRow('):base.index(start)]
-# Everything other than the one Purchases view, its tests and workflow stays exact.
-import hashlib
-changed = subprocess.check_output(['git', 'diff', '--name-only', '6a6325f'], cwd=r, text=True).splitlines()
-allowed = {'ios-app/MirsaApp.swift', 'ios-app/AppStore/StorePurchaseHistory.swift', 'ios-app/Apps/AppStoreSection.swift', 'scripts/appstore/purchases-group-tests.py', '.github/workflows/precise-build.yml',
-'ios-app/Apps/AppStoreAccountView.swift', 'ios-app/AppStore/StoreClient.swift',
-'ios-app/AppStore/StoreOnDeviceClient.swift', 'ios-app/AppStore/StoreFreeLicenseRecovery.swift',
-'vendor/ApplePackage/Sources/ApplePackage/Commands/Purchase.swift',
-'vendor/ApplePackage/Sources/ApplePackage/Commands/StoreDownloadEndpoint+Fetch.swift',
-'vendor/ApplePackage/Tests/ApplePackageTests/StoreOwnershipEvidenceTests.swift',
-'vendor/ApplePackage/Tests/ApplePackageTests/StoreDownloadRecoveryTests.swift',
-'scripts/appstore/free-recovery-tests.py', 'scripts/appstore/versions-list-tests.py',
-'scripts/tests/store_ownership_intent_test.py'}
-# Later owner-authorized native dispatch is confined to these files and pinned MIT headers.
-allowed.update({
-    'ios-app/Apps/GuestLoader.m',
-    'ios-app/Apps/EncryptedApps.swift', 'ios-app/Apps/EncryptedLocalInstall.swift',
-    'scripts/appstore/encrypted-cellular-tests.py',
-    'scripts/appstore/download-progress-tests.py', 'ios-app/AppStore/StorePackages.swift',
-    'scripts/appstore/version-name-tests.py', 'scripts/appstore/commerce-lock-tests.py', 'scripts/appstore/commerce_lock_scope.py',
-    'scripts/appstore/commerce-session-tests.py', 'vendor/ApplePackage/Package.swift',
-    'vendor/ApplePackage/Sources/ApplePackage/Models/StoreDownloadEndpoint.swift',
-    'vendor/ApplePackage/Sources/ApplePackage/SAP/StoreAMDProof.swift',
-    'vendor/ApplePackage/Sources/CStoreAMD/StoreKBSync.cpp',
-    'vendor/ApplePackage/Sources/CStoreAMD/include/CStoreAMD.h',
-})
-upstream = set()
+assert 'ForEach(shownGroups)' in page and 'purchaseGroup(group)' in page
+group = section(page, '    private func purchaseGroup(', '    private func purchaseRow(')
+assert 'ForEach(group.items)' in group and 'purchaseRow(item)' in group
+assert 'String(group.items.count)' in group and '.isHeader' in group and 'StorePurchaseGroups.title' in group
+assert 'account.email' in page and 'String(shownItems.count)' in page and '1028' not in ui
+assert 'purchaseFilter(0, title:' in page
+# Download path: imports the unmodified file; recovery only on the failed branch.
+dl = section(page, '    @MainActor private func download(', '    @MainActor private func recoverDownload(')
+assert 'store.add(entry)' in dl and 'EncryptedAppsStore.adopt(file:' in dl
+rec = page.split('    @MainActor private func recoverDownload(', 1)[1]
+assert 'StoreFreeLicenseRecovery.retryOnce(consent: true' in rec
+upstream_ok = True
 for line in (r/'vendor/ApplePackage/Sources/CStoreAMD/Upstream/PROVENANCE.txt').read_text().splitlines():
     if '  ' in line and len(line.split('  ')[0]) == 64:
+        import hashlib
         digest, path = line.split('  ', 1)
-        full = 'vendor/ApplePackage/Sources/CStoreAMD/Upstream/' + path
-        assert hashlib.sha256((r/full).read_bytes()).hexdigest() == digest
-        upstream.add(full)
-upstream.update({'vendor/ApplePackage/Sources/CStoreAMD/Upstream/PROVENANCE.txt',
-                 'vendor/ApplePackage/Sources/CStoreAMD/Upstream/LICENSE'})
-assert set(changed) <= allowed | upstream, changed
-print('PASS exact Search, filters, account history, original icon/name/date/cloud rows and download path; rounded glass month list, localized headers, month and total counts')
+        assert hashlib.sha256((r/'vendor/ApplePackage/Sources/CStoreAMD/Upstream'/path).read_bytes()).hexdigest() == digest, path
+print('PASS filter semantics, debounced query, account-fenced encrypted history cache, month list with localized headers and counts, unmodified import path, pinned MIT headers')
 if '--source-only' in sys.argv: sys.exit(0)
 # Execute the unmodified production grouping helper and original filters.
 history = (r/'ios-app/AppStore/StorePurchaseHistory.swift').read_text()
