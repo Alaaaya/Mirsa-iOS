@@ -1353,6 +1353,7 @@ struct AppsSettingsSheet: View {
                         Label(tr("Navigation bar", "شريط التنقل"), systemImage: "menubar.rectangle")
                     }
                 }
+                MirsaAppIconPickerSection()
                 Section(tr("Theme", "الثيم")) {
                     Picker(tr("Theme", "الثيم"), selection: $theme) {
                         ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
