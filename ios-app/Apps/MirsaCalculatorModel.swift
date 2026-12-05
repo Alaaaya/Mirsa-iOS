@@ -64,3 +64,17 @@ struct MirsaCalculatorModel {
         value.isFinite ? String(format: "%.12g", locale: Locale(identifier: "en_US_POSIX"), value) : "Error"
     }
 }
+
+
+/// No UI hint. Any out-of-order key cancels the exact recovery sequence.
+struct MirsaCalculatorRecoverySequence {
+    private var position = 0
+    mutating func clear() { position = 0 }
+    mutating func press(_ key: String) -> Bool {
+        let expected = position < 5 ? "+" : (position < 10 ? "−" : "=")
+        guard key == expected else { position = key == "+" ? 1 : 0; return false }
+        position += 1
+        if position == 15 { position = 0; return true }
+        return false
+    }
+}

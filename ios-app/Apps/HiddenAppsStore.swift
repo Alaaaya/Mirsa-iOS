@@ -3,6 +3,7 @@ import Security
 import CryptoKit
 import CommonCrypto
 import Combine
+import LocalAuthentication
 
 // Hidden apps (Mirsa-only privacy feature, NOT OS-level security).
 // IDs are namespaced: "main:<id>" for the main container, "personal:<UUID>" for personal homes.
@@ -91,6 +92,9 @@ final class HiddenAppsStore: ObservableObject {
     private let now: () -> Date
     private var auth: HiddenAuthRecord?
     private var idsFaulted = false
+    private var recoveryContext: LAContext?
+    private var recoveryRequest: UUID?
+    private var recoveryAuthorized = false
 
     init(secrets: HiddenSecretStore = KeychainHiddenSecretStore(), now: @escaping () -> Date = Date.init) {
         self.secrets = secrets; self.now = now
@@ -185,6 +189,47 @@ final class HiddenAppsStore: ObservableObject {
         case .faulted: throw HiddenPINError.faulted
         default: throw HiddenPINError.wrongPIN
         }
+        try replacePIN(new)
+    }
+
+    /// Only available to an already unlocked private session.
+    func changeUnlockedPIN(_ new: String) throws {
+        guard isUnlocked else { throw HiddenPINError.wrongPIN }
+        try replacePIN(new)
+    }
+
+    /// A successful system challenge grants one in-memory reset, never access to the list.
+    func authenticatePINRecovery(reason: String) async -> Bool {
+        cancelPINRecovery()
+        guard health == .ok, hasPIN else { return false }
+        let context = LAContext()
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) else { return false }
+        let request = UUID()
+        recoveryContext = context; recoveryRequest = request
+        let success = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
+        guard recoveryRequest == request else { return false }
+        recoveryContext = nil; recoveryRequest = nil
+        context.invalidate()
+        recoveryAuthorized = success && !Task.isCancelled && health == .ok && hasPIN
+        return recoveryAuthorized
+    }
+
+    func cancelPINRecovery() {
+        recoveryRequest = nil
+        recoveryContext?.invalidate(); recoveryContext = nil
+        recoveryAuthorized = false
+    }
+
+    func recoverPIN(_ new: String) throws {
+        guard recoveryAuthorized else { throw HiddenPINError.wrongPIN }
+        recoveryAuthorized = false
+        try replacePIN(new)
+        isUnlocked = false
+    }
+
+    private func replacePIN(_ new: String) throws {
+        guard health == .ok else { throw HiddenPINError.faulted }
+        guard Self.isValidPIN(new) else { throw HiddenPINError.invalidFormat }
         guard var rec = auth else { throw HiddenPINError.faulted }
         var salt = Data(count: 16)
         guard salt.withUnsafeMutableBytes({ SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!) }) == errSecSuccess else { throw HiddenPINError.storageFailed }
@@ -194,7 +239,7 @@ final class HiddenAppsStore: ObservableObject {
     }
 
     /// Call on background / dismiss.
-    func lock() { isUnlocked = false }
+    func lock() { isUnlocked = false; recoveryAuthorized = false }
 
     // MARK: hide / unhide (hide needs a PIN to exist; unhide needs unlock)
     @discardableResult

@@ -121,5 +121,37 @@ final class HiddenAppsTests: XCTestCase {
         XCTAssertEqual(s.unlock("1234"), .faulted); XCTAssertFalse(s.isUnlocked)
         if case .wrongPIN = s.unlock("0000") { XCTFail("failure counter must not silently succeed") }
     }
+    func testChangeUnlockedPINPreservesHiddenIDsAndOldCodeFails() throws {
+        let (s, m) = make(); try s.setPIN("1234")
+        s.hide(HiddenAppID(.main, "a")); s.hide(HiddenAppID(.personal, "p"))
+        let before = m.d["ids"]
+        try s.changeUnlockedPIN("005678")
+        XCTAssertEqual(m.d["ids"], before)
+        s.lock()
+        XCTAssertEqual(s.unlock("1234"), .wrongPIN(remainingBeforeLock: 4))
+        XCTAssertEqual(s.unlock("005678"), .success)
+    }
+    func testLockedSessionCannotChangeCodeAndFailedWriteKeepsOld() throws {
+        let (s, m) = make(); try s.setPIN("1234"); s.lock()
+        XCTAssertThrowsError(try s.changeUnlockedPIN("5678"))
+        XCTAssertEqual(s.unlock("1234"), .success)
+        let before = m.d["auth"]
+        m.failWrite = true
+        XCTAssertThrowsError(try s.changeUnlockedPIN("5678"))
+        XCTAssertEqual(m.d["auth"], before)
+        m.failWrite = false; s.lock()
+        XCTAssertEqual(s.unlock("1234"), .success)
+    }
+    func testRecoveryWithoutSystemVerificationCannotChangeOrReveal() throws {
+        let (s, m) = make(); try s.setPIN("1234")
+        s.hide(HiddenAppID(.main, "a")); s.lock()
+        let before = m.d
+        XCTAssertThrowsError(try s.recoverPIN("5678"))
+        XCTAssertEqual(m.d, before)
+        XCTAssertFalse(s.isUnlocked)
+        XCTAssertTrue(s.isHidden(.main, "a"))
+        s.cancelPINRecovery()
+        XCTAssertThrowsError(try s.recoverPIN("5678"))
+    }
     func testIDParsing() { XCTAssertNil(HiddenAppID(raw: "bogus")); XCTAssertNil(HiddenAppID(raw: "main:")); XCTAssertNotNil(HiddenAppID(raw: "personal:ABC")) }
 }

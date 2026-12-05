@@ -127,7 +127,8 @@ class InstalledSourceChecks(unittest.TestCase):
             self.assertNotIn(token,s)
         self.assertIn('case "apps-calculator": showCalculator = true',s)
         self.assertIn('MirsaCalculatorView(store: hiddenStore)',s)
-        self.assertIn('onLaunch: { launchIfIdle($0) }',s)
+        self.assertIn('pendingPrivateLaunch = $0',s)
+        self.assertIn('if scenePhaseForUpdates == .active { launchIfIdle(app) }',s)
         calc=read("ios-app/Apps/MirsaCalculatorView.swift")
         for token in ['store.unlock(code)', 'try store.setPIN(code)', 'first == code', 'if !store.hasPIN && store.health == .ok', 'calculatorEntry: true']:
             self.assertIn(token,calc)
@@ -138,6 +139,31 @@ class InstalledSourceChecks(unittest.TestCase):
         self.assertIn('hidden.unhide(HiddenAppID(.main, app.id))',gate)
         self.assertIn('.buttonStyle(.borderless)',gate)
         self.assertNotIn('LAContext',calc)
+
+    def test_code_recovery_and_change_are_authorized(self):
+        store=read("ios-app/Apps/HiddenAppsStore.swift")
+        auth=section(store,"    func authenticatePINRecovery(", "    func cancelPINRecovery(")
+        self.assertIn("context.canEvaluatePolicy(.deviceOwnerAuthentication",auth)
+        self.assertIn("context.evaluatePolicy(.deviceOwnerAuthentication",auth)
+        self.assertIn("guard recoveryRequest == request",auth)
+        self.assertIn("!Task.isCancelled",auth)
+        reset=section(store,"    func recoverPIN(", "    private func replacePIN(")
+        self.assertIn("guard recoveryAuthorized",reset)
+        self.assertIn("recoveryAuthorized = false",reset)
+        self.assertIn("isUnlocked = false",reset)
+        self.assertNotIn("hiddenIDs",reset)
+        change=section(store,"    func changeUnlockedPIN(", "    /// A successful system challenge")
+        self.assertIn("guard isUnlocked",change)
+        view=read("ios-app/Apps/MirsaCalculatorView.swift")
+        self.assertIn("recoverySequence.press(key)",view)
+        self.assertIn("if verified { showRecovery = true }",view)
+        self.assertIn("if p == .background { store.cancelPINRecovery()",view)
+        gate=read("ios-app/Apps/HiddenAppsView.swift")
+        self.assertIn('Button(tr5("Change code", "غيّر الرمز"',gate)
+        changeview=read("ios-app/Apps/HiddenCodeChangeView.swift")
+        self.assertIn("HiddenPINPad(mode: .create",changeview)
+        self.assertIn("try store.recoverPIN(code)",changeview)
+        self.assertIn("try store.changeUnlockedPIN(code)",changeview)
 
     def test_calculator_arithmetic_and_code_candidates(self):
         import shutil, tempfile
@@ -165,7 +191,20 @@ assert(c.display == "20")
 c.clear(); enter("1234"); c.press("AC"); assert(c.takeCodeCandidate() == nil)
 c.clear(); enter("0"); c.press("."); enter("1"); c.press("+"); enter("0"); c.press("."); enter("2"); c.press("=")
 assert(c.display == "0.3")
-print("Calculator arithmetic and standalone-code checks passed")
+var recovery = MirsaCalculatorRecoverySequence()
+let sequence = Array(repeating: "+", count: 5) + Array(repeating: "−", count: 5) + Array(repeating: "=", count: 5)
+for key in sequence.dropLast() { assert(!recovery.press(key)) }
+assert(recovery.press("="))
+assert(!recovery.press("="))
+recovery.clear()
+for key in sequence.prefix(8) { assert(!recovery.press(key)) }
+assert(!recovery.press("7"))
+for key in sequence.suffix(7) { assert(!recovery.press(key)) }
+recovery.clear()
+for key in sequence.prefix(10) { assert(!recovery.press(key)) }
+recovery.clear()
+for _ in 0..<5 { assert(!recovery.press("=")) }
+print("Calculator arithmetic, standalone-code and recovery sequence checks passed")
 """
         with tempfile.TemporaryDirectory() as d:
             path=pathlib.Path(d)/"calculator.swift"

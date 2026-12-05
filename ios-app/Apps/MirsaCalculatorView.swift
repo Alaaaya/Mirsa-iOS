@@ -9,6 +9,9 @@ struct MirsaCalculatorView<Content: View>: View {
     @State private var firstCode: String?
     @State private var showPrivateContent = false
     @State private var setupFailed = false
+    @State private var recoverySequence = MirsaCalculatorRecoverySequence()
+    @State private var authenticatingRecovery = false
+    @State private var showRecovery = false
     private let rows = [
         ["AC", "±", "%", "÷"], ["7", "8", "9", "×"],
         ["4", "5", "6", "−"], ["1", "2", "3", "+"], ["0", ".", "="]
@@ -79,16 +82,39 @@ struct MirsaCalculatorView<Content: View>: View {
         .sheet(isPresented: $showPrivateContent, onDismiss: { store.lock() }) {
             HiddenAppsView(store: store, calculatorEntry: true) { content() }
         }
+        .sheet(isPresented: $showRecovery, onDismiss: { store.cancelPINRecovery() }) {
+            HiddenCodeChangeView(store: store, recovery: true)
+        }
         .onAppear { store.lock(); store.reload() }
-        .onDisappear { firstCode = nil; calculator.clear(); store.lock() }
+        .onDisappear {
+            firstCode = nil; calculator.clear(); recoverySequence.clear()
+            store.cancelPINRecovery(); store.lock()
+        }
         .onChange(of: phase) { p in
             if p != .active {
-                firstCode = nil; calculator.clear(); store.lock(); showPrivateContent = false
+                firstCode = nil; calculator.clear(); recoverySequence.clear()
+                store.lock(); showPrivateContent = false
+                if p == .background { store.cancelPINRecovery(); showRecovery = false }
             }
         }
     }
 
     private func press(_ key: String) {
+        guard !authenticatingRecovery else { return }
+        if recoverySequence.press(key), store.hasPIN, store.health == .ok {
+            calculator.clear()
+            authenticatingRecovery = true
+            Task { @MainActor in
+                let verified = await store.authenticatePINRecovery(reason: tr5(
+                    "Verify your identity to choose a new code.", "أكّد هويتك لتختار رمز جديد.",
+                    de: "Identität bestätigen, um einen neuen Code zu wählen.",
+                    ckb: "ناسنامەت بسەلمێنە بۆ هەڵبژاردنی کۆدێکی نوێ.",
+                    kmr: "Nasnameya xwe piştrast bike da ku kodeke nû hilbijêrî."))
+                authenticatingRecovery = false
+                if verified { showRecovery = true }
+            }
+            return
+        }
         guard key == "=" else { calculator.press(key); return }
         if let code = calculator.takeCodeCandidate(), HiddenAppsStore.isValidPIN(code) {
             if !store.hasPIN && store.health == .ok {

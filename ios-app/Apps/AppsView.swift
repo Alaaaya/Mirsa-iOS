@@ -99,6 +99,7 @@ struct AppsTab: View {
     @State private var backupApp: ManagedApp?
     @State private var shortcutError: String?
     @State private var showCalculator = false
+    @State private var pendingPrivateLaunch: ManagedApp?
     @State private var pendingHideID: String?
     // Patch #64: the FAB add menu gained Browser — same full-screen browser
     // as the Projects page, closed when an IPA comes in through it.
@@ -249,9 +250,18 @@ struct AppsTab: View {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
         }
-        .sheet(isPresented: $showCalculator) {
+        .sheet(isPresented: $showCalculator, onDismiss: {
+            hiddenStore.lock()
+            if let app = pendingPrivateLaunch {
+                pendingPrivateLaunch = nil
+                if scenePhaseForUpdates == .active { launchIfIdle(app) }
+            }
+        }) {
             MirsaCalculatorView(store: hiddenStore) {
-                HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID, onLaunch: { launchIfIdle($0) })
+                HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID, onLaunch: {
+                    pendingPrivateLaunch = $0
+                    showCalculator = false
+                })
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaDockAction)) { n in

@@ -83,6 +83,7 @@ struct HiddenAppsView<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
+    @State private var changingCode = false
     @State private var message: String?
     @State private var now = Date()
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
@@ -107,6 +108,11 @@ struct HiddenAppsView<Content: View>: View {
                             .foregroundStyle(.white).accessibilityLabel(personalText("Close", "سكّر"))
                         Text(title).font(.headline).foregroundStyle(.white)
                         Spacer()
+                        Button(tr5("Change code", "غيّر الرمز", de: "Code ändern", ckb: "کۆد بگۆڕە", kmr: "Kodê biguherîne")) {
+                            changingCode = true
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.8))
                         Button(personalText("Lock", "قفل")) { store.lock(); dismiss() }.foregroundStyle(.white.opacity(0.8))
                     }.padding(.horizontal, 12)
                     content()
@@ -128,6 +134,7 @@ struct HiddenAppsView<Content: View>: View {
             }
         }
         .onChange(of: phase) { p in if p != .active { store.lock() } }
+        .sheet(isPresented: $changingCode) { HiddenCodeChangeView(store: store) }
         .onDisappear { store.lock() }
         .onReceive(ticker) { now = $0 }
     }
