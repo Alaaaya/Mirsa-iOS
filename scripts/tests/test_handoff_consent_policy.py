@@ -148,7 +148,9 @@ class ConsentPolicyTests(unittest.TestCase):
         native = (ROOT / "ios-app/Apps/MirsaNativeRefresh.swift").read_text()
         for forbidden in ["SecItem", "UserDefaults", "Keychain", "URLSession", "UIPasteboard", "Codable", "CryptoKit", "private_key"]:
             self.assertNotIn(forbidden, "\n".join(line.split("//")[0] for line in policy.splitlines()))
-        self.assertIn("static let isReady = false", native)
+        # Self-renewal uses Mirsa's own session; it must never consume the a-Shell handoff.
+        for handoff in ["MirsaNativeHandoff", "MirsaHandoffConsent", "handoffName", "Keychain."]:
+            self.assertNotIn(handoff, native)
         self.assertIn("@Published private(set) var pending", sheet)
         self.assertNotIn("pending =", sheet.replace("pending = nil", ""))
         self.assertIn(".tint(.purple).disabled(true)", sheet)

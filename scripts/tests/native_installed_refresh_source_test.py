@@ -35,13 +35,14 @@ class InstalledSourceChecks(unittest.TestCase):
         s=read("ios-app/Apps/AppsIntents.swift")
         self.assertIn("openAppWhenRun: Bool = true",section(s,"struct RefreshAppsIntent","struct MirsaAppShortcuts"))
         self.assertIn("openAppWhenRun = true",section(s,"struct RefreshAllAppsIntent","struct OpenAppInMirsaIntent"))
-    def test_no_false_success_or_legacy_self(self):
+    def test_self_renew_uses_existing_installself_without_false_success(self):
         s=read("ios-app/Apps/MirsaNativeRefresh.swift")
-        self.assertIn("static let isReady = false",s)
-        self.assertIn("includeLegacySelf: false",s)
+        self.assertIn("static let isReady = true",s)
+        self.assertIn("includeLegacySelf: false",s)          # no second, hidden self path
+        self.assertEqual(s.count("await store.installSelf(vm: vm, from: nil, feedback: false)"),1)
         self.assertNotIn("succeeded: true",s)
-        self.assertNotIn("await installSelf",s)
-        self.assertIn("throw MirsaNativeRefreshError.notConfigured",s)
+        self.assertIn("let ok = selfOK && report.failed.isEmpty",s)
+        self.assertIn("if hadInterruptedInstall && !completedUpdate && !renewed",read("ios-app/Apps/AppsStore.swift"))
         self.assertIn("if includeLegacySelf, withinDays != nil",read("ios-app/Apps/AppsStore.swift"))
     def test_detailed_app_and_container_results_preserved(self):
         s=read("ios-app/Apps/MirsaNativeRefresh.swift")

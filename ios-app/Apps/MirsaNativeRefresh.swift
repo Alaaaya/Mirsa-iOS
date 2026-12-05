@@ -1,34 +1,89 @@
 import Foundation
 
-/// Compile-only entry point. No imported record, cached UDID, account login or
-/// generic sideloader can make this build ready. Enabling requires the reviewed
-/// foreground handoff and cryptographic artifact-verification gates.
+/// Self-renewal re-signs and reinstalls the CURRENTLY INSTALLED Mirsa bundle
+/// with Mirsa's own Apple ID session and pairing record: the same existing
+/// installSelf path the in-app IPA update uses, with no downloaded IPA. Same
+/// bundle id/team/entitlements, so iOS upgrades in place and keeps data.
+/// iOS terminates Mirsa when the replacement lands, so a returned call is NOT a
+/// receipt; the receipt is checked on the next launch (MirsaSelfRenewReceipt).
 @MainActor
 final class MirsaNativeRefresh {
     static let shared = MirsaNativeRefresh()
-    static let isReady = false
+    static let isReady = true
     private init() {}
     static var statusMessage: String {
-        tr5("Renewal setup is incomplete (NOT_CONFIGURED). This test build cannot renew Mirsa.",
-            "إعداد التجديد لسا مو مكتمل (NOT_CONFIGURED). نسخة الاختبار ما بتجدّد مرسى.",
-            de: "Die Erneuerung ist nicht eingerichtet (NOT_CONFIGURED). Dieser Testbuild kann Mirsa nicht erneuern.",
-            ckb: "ڕێکخستنی نوێکردنەوە تەواو نییە (NOT_CONFIGURED). ئەم وەشانەی تاقیکردنەوەیە ناتوانێت مرسى نوێ بکاتەوە.",
-            kmr: "Mîhenga nûkirinê ne temam e (NOT_CONFIGURED). Ev guhertoya ceribandinê nikare Mirsa nû bike.")
+        tr5("Mirsa renews itself last. iOS closes Mirsa when the renewed copy is installed; reopen Mirsa to see the result.",
+            "مرسى بيجدّد حالو بالآخر. iOS بيسكّر مرسى لما تنزل النسخة المجدّدة؛ افتح مرسى من جديد لتشوف النتيجة.",
+            de: "Mirsa erneuert sich zuletzt selbst. iOS schließt Mirsa, sobald die erneuerte Kopie installiert ist; Mirsa erneut öffnen, um das Ergebnis zu sehen.",
+            ckb: "میرسا لە کۆتاییدا خۆی نوێ دەکاتەوە. iOS میرسا دادەخات کاتێک وەشانی نوێکراوە دادەمەزرێت؛ میرسا دووبارە بکەرەوە بۆ بینینی ئەنجام.",
+            kmr: "Mirsa herî dawî xwe nû dike. Dema kopiya nûkirî tê sazkirin iOS Mirsa digire; ji bo dîtina encamê Mirsa dîsa veke.")
     }
-    func refresh() async throws {
-        // Deliberately no ensureSession, installSelf, refreshAll or fallback.
-        throw MirsaNativeRefreshError.notConfigured
+    /// Re-sign + reinstall the running bundle. Throws on any recorded failure.
+    func refresh(store: AppsStore, vm: AppViewModel) async throws {
+        MirsaSelfRenewReceipt.recordPending(expiry: store.ownExpiry,
+                                            profileUUID: MirsaSelfRenewReceipt.currentProfileUUID())
+        store.error = nil
+        store.installedSelfBundleID = nil
+        await store.installSelf(vm: vm, from: nil, feedback: false)
+        if let message = store.error {
+            MirsaSelfRenewReceipt.clearPending()
+            throw MirsaNativeRefreshError.failed(message)
+        }
+        guard store.installedSelfBundleID != nil else {
+            MirsaSelfRenewReceipt.clearPending()
+            throw MirsaNativeRefreshError.failed(tr5("No installation result was reported.", "ما وصلت نتيجة تثبيت.",
+                de: "Kein Installationsergebnis gemeldet.", ckb: "هیچ ئەنجامێکی دامەزراندن نەگەیشت.", kmr: "Tu encama sazkirinê nehat ragihandin."))
+        }
+        // Pending receipt stays; the next launch confirms or reports it.
     }
 }
 
 enum MirsaNativeRefreshError: LocalizedError {
-    case notConfigured
+    case failed(String)
     var errorDescription: String? {
-        tr5("Renewal is not configured (NOT_CONFIGURED).",
-            "التجديد مو مجهّز (NOT_CONFIGURED).",
-            de: "Erneuerung nicht eingerichtet (NOT_CONFIGURED).",
-            ckb: "نوێکردنەوە ڕێکنەخراوە (NOT_CONFIGURED).",
-            kmr: "Nûkirin nehatiye mîhengkirin (NOT_CONFIGURED).")
+        switch self {
+        case .failed(let reason):
+            return tr5("Mirsa was not renewed: ", "مرسى ما تجدّد: ", de: "Mirsa wurde nicht erneuert: ",
+                       ckb: "میرسا نوێ نەکرایەوە: ", kmr: "Mirsa nehat nûkirin: ") + reason
+        }
+    }
+}
+
+/// Launch-time receipt: success only when the installed profile really changed
+/// (new UUID) AND expires later than before. Anything else is reported.
+enum MirsaSelfRenewReceipt {
+    static let key = "mirsa.selfRenew.pending"
+    static func recordPending(expiry: Date?, profileUUID: String?) {
+        var d: [String: Any] = ["at": Date().timeIntervalSince1970]
+        if let expiry { d["expiry"] = expiry.timeIntervalSince1970 }
+        if let profileUUID { d["uuid"] = profileUUID }
+        UserDefaults.standard.set(d, forKey: key)
+    }
+    static func clearPending() { UserDefaults.standard.removeObject(forKey: key) }
+
+    enum Outcome { case none, renewed(Date), notRenewed }
+    /// Pure decision, unit-testable without a device.
+    static func decide(pending: [String: Any]?, currentUUID: String?, currentExpiry: Date?) -> Outcome {
+        guard let pending else { return .none }
+        guard let uuid = currentUUID, let exp = currentExpiry else { return .notRenewed }
+        if let old = pending["uuid"] as? String, old == uuid { return .notRenewed }
+        if let oldExp = pending["expiry"] as? Double, exp.timeIntervalSince1970 <= oldExp { return .notRenewed }
+        return .renewed(exp)
+    }
+    /// Consumes the pending receipt once at launch.
+    static func consume(currentExpiry: Date?) -> Outcome {
+        let pending = UserDefaults.standard.dictionary(forKey: key)
+        clearPending()
+        return decide(pending: pending, currentUUID: currentProfileUUID(), currentExpiry: currentExpiry)
+    }
+    static func currentProfileUUID() -> String? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let s = String(data: data, encoding: .isoLatin1),
+              let a = s.range(of: "<?xml"), let b = s.range(of: "</plist>") else { return nil }
+        guard let d = String(s[a.lowerBound..<b.upperBound]).data(using: .isoLatin1),
+              let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return nil }
+        return p["UUID"] as? String
     }
 }
 
@@ -83,15 +138,26 @@ enum MirsaRenewalCoordinator {
                 lines.append(containerLine(AppsStore.ContainerResignResult(name: app.name, outcome: outcome)))
             }
         }
-        do {
-            try await MirsaNativeRefresh.shared.refresh()
-            // Even an eventual returned call is not an installation receipt.
-            lines.append(MirsaNativeRefresh.statusMessage)
-        } catch {
-            lines.append("Mirsa: \(error.localizedDescription)")
+        // Mirsa itself goes LAST: iOS terminates this process when the renewed
+        // copy replaces it. Only when due (or when no window was given).
+        let selfDue: Bool = {
+            guard let w = withinDays, let own = store.ownExpiry else { return true }
+            return own.timeIntervalSinceNow <= Double(w) * 86_400
+        }()
+        var selfOK = true
+        if selfDue {
+            do {
+                try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm)
+                // A returned call is not a receipt; the next launch confirms it.
+                lines.append(MirsaNativeRefresh.statusMessage)
+            } catch {
+                selfOK = false
+                lines.append(error.localizedDescription)
+            }
         }
-        // No successful self-renewal receipt exists. Never hide partial failure.
-        return MirsaRenewalResult(succeeded: false, message: lines.joined(separator: "\n"))
+        // Never hide partial failure: any failed app or Mirsa step is not success.
+        let ok = selfOK && report.failed.isEmpty
+        return MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
     }
 
     private static func containerLine(_ result: AppsStore.ContainerResignResult) -> String {

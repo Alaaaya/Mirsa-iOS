@@ -215,7 +215,25 @@ final class AppsStore: ObservableObject {
         ud.removeObject(forKey: "mirsa.install.selfTargetBuild")
         ud.removeObject(forKey: "mirsa.install.selfPreviousBuild")
         legacyInstallDiagnostics = MirsaDiagnosticPrivacy.migrateInstallBreadcrumbs(ud)
-        if hadInterruptedInstall && !completedUpdate {
+        // Self-renewal keeps the same build number, so its receipt is the
+        // installed profile (new UUID, later expiry), checked once here.
+        let renewal = MirsaSelfRenewReceipt.consume(currentExpiry: ownExpiry)
+        var renewed = false
+        switch renewal {
+        case .renewed(let until):
+            renewed = true
+            toast = tr5("Mirsa renewed until ", "مرسى تجدّد لحد ", de: "Mirsa erneuert bis ",
+                        ckb: "میرسا نوێکرایەوە تا ", kmr: "Mirsa hat nûkirin heta ")
+                + until.formatted(date: .abbreviated, time: .omitted)
+        case .notRenewed:
+            error = tr5("Mirsa renewal did not complete. Mirsa still runs on its old signature; renew again with LocalDevVPN on.",
+                        "تجديد مرسى ما كمل. مرسى لسا شغال بالتوقيع القديم؛ جدّد مرة تانية وLocalDevVPN شغّال.",
+                        de: "Die Erneuerung von Mirsa wurde nicht abgeschlossen. Mirsa läuft weiter mit der alten Signatur; mit aktivem LocalDevVPN erneut erneuern.",
+                        ckb: "نوێکردنەوەی میرسا تەواو نەبوو. میرسا هێشتا بە واژۆی کۆن کار دەکات؛ بە LocalDevVPNی چالاک دووبارە نوێی بکەرەوە.",
+                        kmr: "Nûkirina Mirsa temam nebû. Mirsa hîn bi îmzeya kevn dixebite; bi LocalDevVPN vekirî dîsa nû bike.")
+        case .none: break
+        }
+        if hadInterruptedInstall && !completedUpdate && !renewed {
             // Status is useful to everyone; old technical install logs are owner-only.
             error = InstallErrorText.interrupted(arabic: L.isArabic)
         }

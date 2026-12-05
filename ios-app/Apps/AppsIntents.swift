@@ -5,7 +5,7 @@ import UserNotifications
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew Mirsa Apps" }
-    static var description = IntentDescription("Foreground renewal of managed apps and Mirsa. Reports unavailable self-renewal explicitly.")
+    static var description = IntentDescription("Foreground renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands.")
     static var openAppWhenRun: Bool = true
 
     @Parameter(title: "Only when expiring within (days, 0 = all)", default: 2) var withinDays: Int
@@ -137,7 +137,7 @@ struct RefreshAppIntent: AppIntent {
 
 struct RefreshAllAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew installed apps and Mirsa in the foreground. Connect LocalDevVPN first. Self-renewal may be unavailable.")
+    static var description = IntentDescription("Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands.")
     static var openAppWhenRun = true
 
     @MainActor
