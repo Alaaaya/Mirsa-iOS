@@ -11,16 +11,30 @@ def inspect(path):
         assert len(plists) == 1, plists
         name = plists[0]
         info = plistlib.loads(z.read(name))
-        def primary_only(value):
+        def scoped_icons(value):
             if isinstance(value, dict):
-                assert "CFBundleAlternateIcons" not in value, "Alternate app icons must not ship"
+                if "CFBundleAlternateIcons" in value:
+                    alternates = value["CFBundleAlternateIcons"]
+                    assert isinstance(alternates, dict), "Invalid alternate icon registry"
+                    assert set(alternates) <= {"MirsaIconCrescent"}, alternates
+                    for entry in alternates.values():
+                        assert isinstance(entry, dict), entry
+                        assert entry.get("CFBundleIconName") == "MirsaIconCrescent", entry
+                        files = entry.get("CFBundleIconFiles", [])
+                        assert files and all(f in {"MirsaIconCrescent20x20", "MirsaIconCrescent29x29", "MirsaIconCrescent40x40", "MirsaIconCrescent60x60"} for f in files), entry
                 for child in value.values():
-                    primary_only(child)
+                    scoped_icons(child)
             elif isinstance(value, list):
                 for child in value:
-                    primary_only(child)
-        primary_only(info)
-        assert not any("/MirsaIcon" in n for n in z.namelist()), "Alternate icon resources must not ship"
+                    scoped_icons(child)
+        scoped_icons(info)
+        import re
+        allowed_icon_file = re.compile(r"MirsaIconCrescent(?:20x20|29x29|40x40|60x60)(?:@[23]x)?(?:~iphone)?\.png")
+        for member in z.namelist():
+            filename = member.rsplit("/", 1)[-1]
+            if filename.startswith("MirsaIcon"):
+                assert member.startswith(name.rsplit("/", 1)[0] + "/"), member
+                assert allowed_icon_file.fullmatch(filename), member
         executable = name.rsplit("/", 1)[0] + "/" + info["CFBundleExecutable"]
         magic = z.read(executable)[:4]
         assert magic in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"), magic
@@ -28,6 +42,7 @@ def inspect(path):
 
 if __name__ == "__main__":
     current, executable = inspect(sys.argv[1])
+    assert set(current.get("CFBundleIcons", {}).get("CFBundleAlternateIcons", {})) == {"MirsaIconCrescent"}, "Requested alternate icon missing"
     assert current["CFBundleExecutable"] == "Mirsa", current["CFBundleExecutable"]
     assert executable == "Payload/Mirsa.app/Mirsa", executable
     assert current["CFBundleIdentifier"] == "com.alaa.mirsa"
