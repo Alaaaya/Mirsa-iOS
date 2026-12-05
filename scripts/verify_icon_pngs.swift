@@ -18,7 +18,7 @@ for path in CommandLine.arguments.dropFirst() {
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: bitmap) else {
             fatalError("PNG decode context failed")
         }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
     }
     if url.lastPathComponent.hasPrefix("MirsaIcon") {
         precondition(stride(from: 3, to: pixels.count, by: 4).allSatisfy { pixels[$0] == 255 },
