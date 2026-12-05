@@ -98,7 +98,7 @@ struct AppsTab: View {
     @State private var infoApp: ManagedApp?
     @State private var backupApp: ManagedApp?
     @State private var shortcutError: String?
-    @State private var showHidden = false
+    @State private var showCalculator = false
     @State private var pendingHideID: String?
     // Patch #64: the FAB add menu gained Browser — same full-screen browser
     // as the Projects page, closed when an IPA comes in through it.
@@ -249,8 +249,8 @@ struct AppsTab: View {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
         }
-        .sheet(isPresented: $showHidden) {
-            HiddenAppsView(store: hiddenStore) {
+        .sheet(isPresented: $showCalculator) {
+            MirsaCalculatorView(store: hiddenStore) {
                 HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID, onLaunch: { launchIfIdle($0) })
             }
         }
@@ -258,6 +258,7 @@ struct AppsTab: View {
             switch n.object as? String {
             case "apps-files": showPicker = true
             case "apps-link": showURLImport = true
+            case "apps-calculator": showCalculator = true
             default: break
             }
         }
@@ -344,10 +345,7 @@ struct AppsTab: View {
     }
 
     private var header: some View {
-        MirsaPageHeader(title: L.t("title"), subtitle: greeting, onTitleLongPress: {
-            hiddenStore.lock()
-            showHidden = true
-        }) {
+        MirsaPageHeader(title: L.t("title"), subtitle: greeting) {
             LanguageGlobeMenu()
                 .appsGlassCapsule()
             Button { showSettings = true } label: {
@@ -491,7 +489,7 @@ struct AppsTab: View {
         Button {
             if !hiddenStore.hide(HiddenAppID(.main, app.id)) {
                 if hiddenStore.health == .faulted { shortcutError = personalText("Hidden apps are unavailable right now. Nothing was hidden.", "التطبيقات المخفية مو متاحة هلأ. ما انخفى شي.") }
-                else { pendingHideID = app.id; showHidden = true }
+                else { pendingHideID = app.id; showCalculator = true }
             }
         } label: { Label(tr("Hide", "إخفاء"), systemImage: "eye.slash") }
         Divider()

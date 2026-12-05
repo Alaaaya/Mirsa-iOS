@@ -243,6 +243,8 @@ struct DockAction: Identifiable {
         switch tab {
         case .apps:
             return [
+                DockAction(id: "apps-calculator", icon: "plus.forwardslash.minus",
+                           title: tr5("Calculator", "آلة حاسبة", de: "Taschenrechner", ckb: "ژمێرەر", kmr: "Hesêbker")),
                 DockAction(id: "apps-files", icon: "folder",
                            title: tr5("From Files", "من الملفات", de: "Aus Dateien", ckb: "لە فایلەکانەوە", kmr: "Ji Pelan")),
                 DockAction(id: "apps-link", icon: "link",

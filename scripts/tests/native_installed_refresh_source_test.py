@@ -116,27 +116,60 @@ class InstalledSourceChecks(unittest.TestCase):
         menu=read("ios-app/Apps/MirsaAddMenu.swift")
         for token in ["من الملفات","من رابط","المتصفح"]: self.assertIn(token,menu)
 
-    def test_hidden_apps_only_title_long_press_and_existing_pin(self):
+    def test_private_calculator_entry_keeps_existing_pin(self):
         dock=section(read("ios-app/Apps/ExpandableGlassDock.swift"),"static func actions(for tab:", "case .sources:")
-        for token in ['"apps-files"', '"apps-link"']:
+        for token in ['"apps-files"', '"apps-link"', '"apps-calculator"', '"Calculator"', '"آلة حاسبة"', '"Taschenrechner"', '"ژمێرەر"', '"Hesêbker"']:
             self.assertIn(token,dock)
         for token in ['"apps-hidden"', 'التطبيقات المخفية']:
             self.assertNotIn(token,dock)
         s=read("ios-app/Apps/AppsView.swift")
-        self.assertNotIn('case "apps-hidden"',s)
-        self.assertNotIn('publisher(for: .mirsaShowHidden)',s)
-        self.assertNotIn('post(name: .mirsaShowHidden',s)
-        self.assertIn('onTitleLongPress: {\n            hiddenStore.lock()\n            showHidden = true',s)
-        self.assertIn('.sheet(isPresented: $showHidden)',s)
-        self.assertIn('HiddenAppsView(store: hiddenStore)',s)
+        for token in ['case "apps-hidden"', 'publisher(for: .mirsaShowHidden)', 'post(name: .mirsaShowHidden', 'onTitleLongPress']:
+            self.assertNotIn(token,s)
+        self.assertIn('case "apps-calculator": showCalculator = true',s)
+        self.assertIn('MirsaCalculatorView(store: hiddenStore)',s)
         self.assertIn('onLaunch: { launchIfIdle($0) }',s)
+        calc=read("ios-app/Apps/MirsaCalculatorView.swift")
+        for token in ['store.unlock(code)', 'try store.setPIN(code)', 'first == code', 'if !store.hasPIN && store.health == .ok', 'calculatorEntry: true']:
+            self.assertIn(token,calc)
+        self.assertNotIn('HiddenPINPad',calc)
         gate=read("ios-app/Apps/HiddenAppsView.swift")
-        self.assertIn('HiddenPINPad(mode: .enter',gate)
-        self.assertIn('store.unlock(pin)',gate)
-        self.assertNotIn('LAContext',gate)
+        self.assertIn('calculatorEntry && (!store.isUnlocked || store.health != .ok)',gate)
         self.assertIn('Button { onLaunch?(app) }',gate)
         self.assertIn('hidden.unhide(HiddenAppID(.main, app.id))',gate)
         self.assertIn('.buttonStyle(.borderless)',gate)
-        self.assertIn('.onLongPressGesture { onTitleLongPress?() }',read("ios-app/Apps/MirsaDesign.swift"))
+        self.assertNotIn('LAContext',calc)
+
+    def test_calculator_arithmetic_and_code_candidates(self):
+        import shutil, tempfile
+        swift=shutil.which("swift")
+        if not swift: self.skipTest("Swift unavailable on this host; CI runs this model")
+        checks = """
+var c = MirsaCalculatorModel()
+func enter(_ text: String) { for ch in text { c.press(String(ch)) } }
+enter("12"); c.press("+"); enter("3"); c.press("=")
+assert(c.display == "15")
+assert(c.takeCodeCandidate() == nil)
+c.clear(); enter("9"); c.press("÷"); enter("0"); c.press("=")
+assert(c.display == "Error")
+c.clear(); enter("001234"); assert(c.takeCodeCandidate() == "001234")
+assert(c.takeCodeCandidate() == nil)
+c.clear(); enter("1234"); c.press("+"); enter("0")
+assert(c.takeCodeCandidate() == nil)
+c.press("="); assert(c.takeCodeCandidate() == nil)
+enter("5678"); assert(c.takeCodeCandidate() == "5678")
+c.clear(); enter("12"); c.press("."); enter("34")
+assert(c.takeCodeCandidate() == nil)
+c.clear(); enter("20"); c.press("%"); assert(c.display == "0.2")
+c.clear(); enter("2"); c.press("+"); enter("3"); c.press("×"); enter("4"); c.press("=")
+assert(c.display == "20")
+c.clear(); enter("1234"); c.press("AC"); assert(c.takeCodeCandidate() == nil)
+c.clear(); enter("0"); c.press("."); enter("1"); c.press("+"); enter("0"); c.press("."); enter("2"); c.press("=")
+assert(c.display == "0.3")
+print("Calculator arithmetic and standalone-code checks passed")
+"""
+        with tempfile.TemporaryDirectory() as d:
+            path=pathlib.Path(d)/"calculator.swift"
+            path.write_text(read("ios-app/Apps/MirsaCalculatorModel.swift")+checks)
+            subprocess.run([swift,str(path)],check=True,cwd=ROOT)
 
 if __name__=="__main__": unittest.main()

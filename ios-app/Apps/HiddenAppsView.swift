@@ -79,6 +79,7 @@ private struct Shake: GeometryEffect {
 struct HiddenAppsView<Content: View>: View {
     @ObservedObject var store: HiddenAppsStore
     var title: String = personalText("Hidden apps", "التطبيقات المخفية")
+    var calculatorEntry = false
     @ViewBuilder var content: () -> Content
     @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
@@ -89,7 +90,9 @@ struct HiddenAppsView<Content: View>: View {
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(white: 0.10), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            if store.health == .faulted {
+            if calculatorEntry && (!store.isUnlocked || store.health != .ok) {
+                Color.clear.onAppear { dismiss() }
+            } else if store.health == .faulted {
                 VStack(spacing: 12) {
                     Image(systemName: "exclamationmark.lock.fill").font(.largeTitle).foregroundStyle(.white)
                     Text(personalText("Hidden apps are unavailable", "التطبيقات المخفية مو متاحة هلأ")).font(.headline).foregroundStyle(.white)
