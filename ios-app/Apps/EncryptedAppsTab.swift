@@ -1186,7 +1186,7 @@ private struct EncryptedEntryCard: View {
             if let shareURL { PackageActivitySheet(url: shareURL) { shareSheet = false } }
         }
         .alert(StoreFeatureText.share, isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })) {
-            Button("OK") { shareError = nil }
+            Button(tr5("OK", "حسناً", de: "OK", ckb: "باشە", kmr: "Baş e")) { shareError = nil }
         } message: { Text(shareError ?? "") }
         .onChange(of: store.installingID) { _, id in installStart = id == entry.id ? Date() : nil }
         .task(id: entry.id) {

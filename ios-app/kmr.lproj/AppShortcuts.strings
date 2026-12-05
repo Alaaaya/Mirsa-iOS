@@ -1,0 +1,16 @@
+/* Every localized shortcut phrase retains the applicationName token. */
+"Renew apps in ${applicationName}" = "Sepanan di ${applicationName} de nû bike";
+"Renew ${applicationName} apps" = "Sepanan di ${applicationName} de nû bike";
+"جدد التطبيقات في ${applicationName}" = "Sepanan di ${applicationName} de nû bike";
+"جدد تطبيقات ${applicationName}" = "Sepanan di ${applicationName} de nû bike";
+"جدّد ${applicationName}" = "Sepanan di ${applicationName} de nû bike";
+"Renew all apps with ${applicationName}" = "Hemû sepanan bi ${applicationName} nû bike";
+"جدد كل التطبيقات مع ${applicationName}" = "Hemû sepanan bi ${applicationName} nû bike";
+"جدد كل التطبيقات في ${applicationName}" = "Hemû sepanan bi ${applicationName} nû bike";
+"Renew an app with ${applicationName}" = "Sepanekê bi ${applicationName} nû bike";
+"جدد تطبيق مع ${applicationName}" = "Sepanekê bi ${applicationName} nû bike";
+"جدد تطبيق في ${applicationName}" = "Sepanekê bi ${applicationName} nû bike";
+"Open an app in ${applicationName}" = "Sepanekê di ${applicationName} de veke";
+"افتح تطبيق في ${applicationName}" = "Sepanekê di ${applicationName} de veke";
+"Install IPA with ${applicationName}" = "IPA bi ${applicationName} saz bike";
+"ثبّت IPA مع ${applicationName}" = "IPA bi ${applicationName} saz bike";

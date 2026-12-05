@@ -342,8 +342,7 @@ final class EncryptedAppsStore: ObservableObject {
             entries[idx] = updated
             if let icon = result.icon { try? icon.write(to: Self.iconURL(entry.id), options: .atomic) }
             save()
-            toast = EncryptedText.t("Re-inspected \(entry.name)", "أعدنا فحص \(entry.name)",
-                                    "\(entry.name) دووبارە پشکنرا", "\(entry.name) dîsa hate kontrolkirin")
+            toast = tr5("Re-inspected \(entry.name)", "أعدنا فحص \(entry.name)", de: "\(entry.name) erneut überprüft", ckb: "\(entry.name) دووبارە پشکنرا", kmr: "\(entry.name) dîsa hate kontrolkirin")
         } catch {
             self.error = error.localizedDescription
         }
@@ -440,10 +439,7 @@ final class EncryptedAppsStore: ObservableObject {
                 throw FairPlayDecryptor.Error.ioError("Decrypted IPA missing at \(dest.path)")
             }
             decryptedIDs.insert(entry.id)
-            toast = EncryptedText.t("Decryption complete — \(entry.name)",
-                                    "تم فك التشفير — \(entry.name)",
-                                    "ڕەمزکردنەوە تەواو بوو — \(entry.name)",
-                                    "Vekirina şîfreyê qediya — \(entry.name)")
+            toast = tr5("Decryption complete — \(entry.name)", "تم فك التشفير — \(entry.name)", de: "Entschlüsselung abgeschlossen — \(entry.name)", ckb: "ڕەمزکردنەوە تەواو بوو — \(entry.name)", kmr: "Vekirina şîfreyê qediya — \(entry.name)")
         } catch {
             self.error = error.localizedDescription
         }

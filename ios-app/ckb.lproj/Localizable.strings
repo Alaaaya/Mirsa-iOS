@@ -1,0 +1,18 @@
+/* Mirsa App Intents metadata. Keep keys identical across all five languages. */
+"Renew Mirsa Apps" = "ئەپەکانی میرسا نوێ بکەرەوە";
+"Renew Apps" = "ئەپەکان نوێ بکەرەوە";
+"Renew All Apps" = "هەموو ئەپەکان نوێ بکەرەوە";
+"Renew App" = "ئەپێک نوێ بکەرەوە";
+"Open App in Mirsa" = "ئەپ لە میرسا بکەرەوە";
+"Install from Link" = "لە بەستەر دایبمەزرێنە";
+"Install IPA from Link" = "IPA لە بەستەر دابمەزرێنە";
+"Foreground renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands." = "ئەپە بەڕێوەبراوەکان لە پێشەوە نوێ دەکاتەوە، پاشان خودی میرسا لە کۆتاییدا. iOS میرسا دادەخات کاتێک وەشانی نوێکراوە دادەمەزرێت.";
+"Renew one installed app. Connect LocalDevVPN first." = "ئەپی دامەزراوێک نوێ بکەرەوە. سەرەتا LocalDevVPN پەیوەست بکە.";
+"Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands." = "ئەپە دامەزراوەکان و پاشان خودی میرسا لە پێشەوە نوێ بکەرەوە. سەرەتا LocalDevVPN پەیوەست بکە. iOS میرسا دادەخات کاتێک وەشانی نوێکراوە دادەمەزرێت.";
+"Downloads an IPA from a link, signs it and installs it with Mirsa." = "IPAیەک لە بەستەر دادەگرێت، واژۆی دەکات و بە میرسا دایدەمەزرێنێت.";
+"Only when expiring within (days, 0 = all)" = "تەنها ئەگەر لە ماوەی ئەمەدا بەسەر بچێت (ڕۆژ، 0 = هەموو)";
+"App" = "ئەپ";
+"App ID" = "ناسنامەی ئەپ";
+"Installed App" = "ئەپی دامەزراو";
+"IPA link" = "بەستەری IPA";
+"Install as real app" = "وەک ئەپی ڕاستەقینە دایبمەزرێنە";

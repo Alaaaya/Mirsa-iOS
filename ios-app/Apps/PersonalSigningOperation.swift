@@ -356,10 +356,10 @@ struct PersonalSigningProgressView: View {
 
 /// Explicit translations keep the new progress surface available in all four app languages.
 enum PersonalSigningLabels {
-    static func text(_ en: String, _ ar: String, _ ckb: String, _ kmr: String, language: AppLanguage = AppLanguageStore.snapshot) -> String {
+    static func text(_ en: String, _ ar: String, _ ckb: String, _ kmr: String, de: String? = nil, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         switch language {
         case .english: return en
-        case .german: return MirsaTr.deByEnglish[en] ?? en
+        case .german: return de ?? MirsaTr.deByEnglish[en] ?? en
         case .arabic: return ar
         case .sorani: return ckb
         case .kurmanji: return kmr
@@ -386,13 +386,13 @@ enum PersonalSigningLabels {
                                          "\(p.textsFound) نص انلقت",
                                          "\(p.textsFound) دەق دۆزرایەوە",
                                          "\(p.textsFound) nivîs hatin dîtin",
-                                         language: language)
+                                         de: "\(p.textsFound) Texte gefunden", language: language)
         }
         var line = phase + " — " + text("\(p.translated)/\(p.textsFound) translated, \(p.pending) queued",
                                      "\(p.translated)/\(p.textsFound) مترجمة، \(p.pending) بالطابور",
                                      "\(p.translated)/\(p.textsFound) وەرگێڕدراو، \(p.pending) لە ڕیز",
                                      "\(p.translated)/\(p.textsFound) hatine wergerandin, \(p.pending) di rêzê de",
-                                     language: language)
+                                     de: "\(p.translated)/\(p.textsFound) übersetzt, \(p.pending) in Warteschlange", language: language)
         if p.phase == .done, let reason = p.deferredReason {
             let why: String
             switch reason {

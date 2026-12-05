@@ -1,0 +1,16 @@
+/* Every localized shortcut phrase retains the applicationName token. */
+"Renew apps in ${applicationName}" = "Renew apps in ${applicationName}";
+"Renew ${applicationName} apps" = "Renew ${applicationName} apps";
+"جدد التطبيقات في ${applicationName}" = "Renew apps in ${applicationName}";
+"جدد تطبيقات ${applicationName}" = "Renew apps in ${applicationName}";
+"جدّد ${applicationName}" = "Renew apps in ${applicationName}";
+"Renew all apps with ${applicationName}" = "Renew all apps with ${applicationName}";
+"جدد كل التطبيقات مع ${applicationName}" = "Renew all apps with ${applicationName}";
+"جدد كل التطبيقات في ${applicationName}" = "Renew all apps with ${applicationName}";
+"Renew an app with ${applicationName}" = "Renew an app with ${applicationName}";
+"جدد تطبيق مع ${applicationName}" = "Renew an app with ${applicationName}";
+"جدد تطبيق في ${applicationName}" = "Renew an app with ${applicationName}";
+"Open an app in ${applicationName}" = "Open an app in ${applicationName}";
+"افتح تطبيق في ${applicationName}" = "Open an app in ${applicationName}";
+"Install IPA with ${applicationName}" = "Install IPA with ${applicationName}";
+"ثبّت IPA مع ${applicationName}" = "Install IPA with ${applicationName}";

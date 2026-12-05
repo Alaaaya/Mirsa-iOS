@@ -1,0 +1,18 @@
+/* Mirsa App Intents metadata. Keep keys identical across all five languages. */
+"Renew Mirsa Apps" = "Mirsa-Apps erneuern";
+"Renew Apps" = "Apps erneuern";
+"Renew All Apps" = "Alle Apps erneuern";
+"Renew App" = "App erneuern";
+"Open App in Mirsa" = "App in Mirsa öffnen";
+"Install from Link" = "Von Link installieren";
+"Install IPA from Link" = "IPA von Link installieren";
+"Foreground renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands." = "Verwaltete Apps im Vordergrund erneuern, danach Mirsa selbst. iOS schließt Mirsa, sobald die erneuerte Version installiert wird.";
+"Renew one installed app. Connect LocalDevVPN first." = "Eine installierte App erneuern. Zuerst LocalDevVPN verbinden.";
+"Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands." = "Installierte Apps und danach Mirsa selbst im Vordergrund erneuern. Zuerst LocalDevVPN verbinden. iOS schließt Mirsa, sobald die erneuerte Version installiert wird.";
+"Downloads an IPA from a link, signs it and installs it with Mirsa." = "Lädt eine IPA von einem Link, signiert und installiert sie mit Mirsa.";
+"Only when expiring within (days, 0 = all)" = "Nur bei Ablauf innerhalb von (Tagen, 0 = alle)";
+"App" = "App";
+"App ID" = "App-ID";
+"Installed App" = "Installierte App";
+"IPA link" = "IPA-Link";
+"Install as real app" = "Als echte App installieren";

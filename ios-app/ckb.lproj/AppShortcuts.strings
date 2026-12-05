@@ -1,0 +1,16 @@
+/* Every localized shortcut phrase retains the applicationName token. */
+"Renew apps in ${applicationName}" = "ئەپەکان لە ${applicationName} نوێ بکەرەوە";
+"Renew ${applicationName} apps" = "ئەپەکان لە ${applicationName} نوێ بکەرەوە";
+"جدد التطبيقات في ${applicationName}" = "ئەپەکان لە ${applicationName} نوێ بکەرەوە";
+"جدد تطبيقات ${applicationName}" = "ئەپەکان لە ${applicationName} نوێ بکەرەوە";
+"جدّد ${applicationName}" = "ئەپەکان لە ${applicationName} نوێ بکەرەوە";
+"Renew all apps with ${applicationName}" = "هەموو ئەپەکان بە ${applicationName} نوێ بکەرەوە";
+"جدد كل التطبيقات مع ${applicationName}" = "هەموو ئەپەکان بە ${applicationName} نوێ بکەرەوە";
+"جدد كل التطبيقات في ${applicationName}" = "هەموو ئەپەکان بە ${applicationName} نوێ بکەرەوە";
+"Renew an app with ${applicationName}" = "ئەپێک بە ${applicationName} نوێ بکەرەوە";
+"جدد تطبيق مع ${applicationName}" = "ئەپێک بە ${applicationName} نوێ بکەرەوە";
+"جدد تطبيق في ${applicationName}" = "ئەپێک بە ${applicationName} نوێ بکەرەوە";
+"Open an app in ${applicationName}" = "ئەپێک لە ${applicationName} بکەرەوە";
+"افتح تطبيق في ${applicationName}" = "ئەپێک لە ${applicationName} بکەرەوە";
+"Install IPA with ${applicationName}" = "IPA بە ${applicationName} دابمەزرێنە";
+"ثبّت IPA مع ${applicationName}" = "IPA بە ${applicationName} دابمەزرێنە";

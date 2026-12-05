@@ -576,9 +576,9 @@ enum PersonalCertificateSigner {
         let free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage ?? Int64.max
         if free < required {
-            throw SideloadError.message(personalText(
+            throw SideloadError.message(tr5(
                 "Not enough free storage to sign this IPA (need about \(required / 1024 / 1024) MB, have \(max(free, 0) / 1024 / 1024) MB free).",
-                "ما في مساحة كافية لتوقيع هالـ IPA (لازم تقريبًا \(required / 1024 / 1024) ميغا، والفاضي \(max(free, 0) / 1024 / 1024) ميغا)."))
+                "ما في مساحة كافية لتوقيع هالـ IPA (لازم تقريبًا \(required / 1024 / 1024) ميغا، والفاضي \(max(free, 0) / 1024 / 1024) ميغا).", de: "Nicht genügend freier Speicherplatz zum Signieren dieser IPA vorhanden (benötigt ca. \(required / 1024 / 1024) MB, verfügbar sind \(max(free, 0) / 1024 / 1024) MB).", ckb: "کۆگای بەتاڵ بەشی واژووکردنی ئەم IPAـیە ناکات (نزیکەی \(required / 1024 / 1024) مێگابایت پێویستە، \(max(free, 0) / 1024 / 1024) مێگابایتی بەتاڵ هەیە).", kmr: "Cihê vala têrê nake ku ev IPA were îmzekirin (nêzîkî \(required / 1024 / 1024) MB hewce ye, \(max(free, 0) / 1024 / 1024) MB vala heye)."))
         }
     }
     /// Extract and apply every non-signing edit. Shared by signed and configuration-only export.

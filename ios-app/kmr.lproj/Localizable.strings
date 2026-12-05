@@ -1,0 +1,18 @@
+/* Mirsa App Intents metadata. Keep keys identical across all five languages. */
+"Renew Mirsa Apps" = "Sepanên Mirsa nû bike";
+"Renew Apps" = "Sepanan nû bike";
+"Renew All Apps" = "Hemû sepanan nû bike";
+"Renew App" = "Sepanê nû bike";
+"Open App in Mirsa" = "Sepanê di Mirsa de veke";
+"Install from Link" = "Ji girêdanê saz bike";
+"Install IPA from Link" = "IPA ji girêdanê saz bike";
+"Foreground renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands." = "Sepanên rêvebirî li pêş nû dike, paşê Mirsa bi xwe di dawiyê de. Dema guhertoya nû tê sazkirin, iOS Mirsa digire.";
+"Renew one installed app. Connect LocalDevVPN first." = "Sepaneke sazkirî nû bike. Pêşî LocalDevVPN girê bide.";
+"Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands." = "Sepanên sazkirî û paşê Mirsa bi xwe li pêş nû bike. Pêşî LocalDevVPN girê bide. Dema guhertoya nû tê sazkirin, iOS Mirsa digire.";
+"Downloads an IPA from a link, signs it and installs it with Mirsa." = "IPA-yekê ji girêdanê dadixe, îmze dike û bi Mirsa saz dike.";
+"Only when expiring within (days, 0 = all)" = "Tenê heke di nav de biqede (roj, 0 = hemû)";
+"App" = "Sepan";
+"App ID" = "ID-ya sepanê";
+"Installed App" = "Sepana sazkirî";
+"IPA link" = "Girêdana IPA";
+"Install as real app" = "Wek sepaneke rastîn saz bike";

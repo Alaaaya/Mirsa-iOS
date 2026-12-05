@@ -584,9 +584,9 @@ struct MirsaStorageView: View {
             Button(tr("Delete", "حذف", ckb: "سڕینەوە", kmr: "Jê bibe"), role: .destructive) {
                 Task {
                     let (deleted, blocked, freed) = await engine.deleteSelected()
-                    var result = tr("Cleaned \(deleted) items • freed \(MirsaStorageEngine.format(freed))", "تم تنظيف \(deleted) عناصر • تحرّر \(MirsaStorageEngine.format(freed))", ckb: "\(deleted) بابەت پاککرایەوە • \(MirsaStorageEngine.format(freed)) ئازاد کرا", kmr: "\(deleted) tişt hatin paqijkirin • \(MirsaStorageEngine.format(freed)) azad bû")
+                    var result = tr5("Cleaned \(deleted) items • freed \(MirsaStorageEngine.format(freed))", "تم تنظيف \(deleted) عناصر • تحرّر \(MirsaStorageEngine.format(freed))", de: "\(deleted) Objekte bereinigt • \(MirsaStorageEngine.format(freed)) freigegeben", ckb: "\(deleted) بابەت پاککرایەوە • \(MirsaStorageEngine.format(freed)) ئازاد کرا", kmr: "\(deleted) tişt hatin paqijkirin • \(MirsaStorageEngine.format(freed)) azad bû")
                     if blocked > 0 {
-                        result += "\n" + tr("\(blocked) items skipped (in use or protected).", "\(blocked) عناصر انتركوا (قيد الاستعمال أو محميين).", ckb: "\(blocked) بابەت بازدراون (لە بەکارهێناندان یان پارێزراون).", kmr: "\(blocked) tişt hatin berdan (di bikaranînê de ne an parastî ne).")
+                        result += "\n" + tr5("\(blocked) items skipped (in use or protected).", "\(blocked) عناصر انتركوا (قيد الاستعمال أو محميين).", de: "\(blocked) Objekte übersprungen (in Verwendung oder geschützt).", ckb: "\(blocked) بابەت بازدراون (لە بەکارهێناندان یان پارێزراون).", kmr: "\(blocked) tişt hatin berdan (di bikaranînê de ne an parastî ne).")
                     }
                     engine.lastResult = result
                 }
@@ -600,7 +600,7 @@ struct MirsaStorageView: View {
     private var deleteConfirmMessage: String {
         let selected = engine.allItems.filter { engine.selection.contains($0.url) }
         let hasDangerous = selected.contains { $0.category == .projects || $0.category == .certificates }
-        let base = tr("Delete \(selected.count) selected items (\(MirsaStorageEngine.format(engine.selectedSize)))?", "تمسح \(selected.count) عناصر محددة (\(MirsaStorageEngine.format(engine.selectedSize)))؟", ckb: "\(selected.count) بابەتی هەڵبژێردراو بسڕیتەوە (\(MirsaStorageEngine.format(engine.selectedSize)))؟", kmr: "\(selected.count) tiştên hilbijartî jê bibî (\(MirsaStorageEngine.format(engine.selectedSize)))?")
+        let base = tr5("Delete \(selected.count) selected items (\(MirsaStorageEngine.format(engine.selectedSize)))?", "تمسح \(selected.count) عناصر محددة (\(MirsaStorageEngine.format(engine.selectedSize)))؟", de: "\(selected.count) ausgewählte Elemente löschen (\(MirsaStorageEngine.format(engine.selectedSize)))?", ckb: "\(selected.count) بابەتی هەڵبژێردراو بسڕیتەوە (\(MirsaStorageEngine.format(engine.selectedSize)))؟", kmr: "\(selected.count) tiştên hilbijartî jê bibî (\(MirsaStorageEngine.format(engine.selectedSize)))?")
         if hasDangerous {
             return base + "\n" + tr("Projects and certificates cannot be recovered.", "المشاريع والشهادات ما بيرجعوا.", ckb: "پڕۆژە و بڕوانامەکان ناگەڕێنەوە.", kmr: "Proje û sertîfîka venagerin.")
         }
@@ -674,7 +674,7 @@ struct MirsaStorageView: View {
                             .background(category.badge.color.opacity(0.15), in: Capsule())
                         let selectedCount = (engine.items[category] ?? []).count { engine.selection.contains($0.url) }
                         if selectedCount > 0 {
-                            Text(tr("\(selectedCount) selected", "\(selectedCount) محدد", ckb: "\(selectedCount) هەڵبژێردراو", kmr: "\(selectedCount) hilbijartî"))
+                            Text(tr5("\(selectedCount) selected", "\(selectedCount) محدد", de: "\(selectedCount) ausgewählt", ckb: "\(selectedCount) هەڵبژێردراو", kmr: "\(selectedCount) hilbijartî"))
                                 .font(.caption).foregroundStyle(MirsaPalette.accentSoft)
                         }
                         Spacer()

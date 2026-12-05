@@ -608,7 +608,7 @@ struct PersonalProjectDetailView: View {
             targetsLoading = false
             switch result {
             case .success(let loaded): targetList = loaded.0; injectionCaps = loaded.1
-            case .failure(let error): message = personalText("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)")
+            case .failure(let error): message = tr5("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)", de: "App-Targets konnten nicht gelesen werden: \(error.localizedDescription)", ckb: "نەتوانرا ئامانجەکانی بەرنامەکە بخوێندرێنەوە: \(error.localizedDescription)", kmr: "Hedefên sepanê nehatin xwendin: \(error.localizedDescription)")
             }
         }
     }
@@ -925,20 +925,20 @@ struct PersonalProjectDetailView: View {
         let name = "\(component.subtitle) (\(component.title))"
         switch error {
         case .unsupported(let m):
-            return personalText("«\(name)»: the \(m.title) method is not supported for this target. Reload targets and pick the method again.",
-                                "«\(name)»: طريقة \(m.title) مو مدعومة لهالهدف. أعد تحميل الأهداف واختار الطريقة مرة تانية.")
+            return tr5("«\(name)»: the \(m.title) method is not supported for this target. Reload targets and pick the method again.",
+                                "«\(name)»: طريقة \(m.title) مو مدعومة لهالهدف. أعد تحميل الأهداف واختار الطريقة مرة تانية.", de: "«\(name)»: Die Methode \(m.title) wird für dieses Ziel nicht unterstützt. Ziele neu laden und die Methode erneut auswählen.", ckb: "«\(name)»: ڕێگەی \(m.title) بۆ ئەم ئامانجە پشتگیری نەکراوە. ئامانجەکان باربکەرەوە و ڕێگاکە دووبارە هەڵبژێرەوە.", kmr: "«\(name)»: rêbaza \(m.title) ji bo vê armancê nayê piştgirîkirin. Armancan ji nû ve bar bike û rêbazê dîsa hilbijêre.")
         case .staleTarget(let t):
-            return personalText("«\(name)»: target \(t) is no longer available. Reload targets and pick again.",
-                                "«\(name)»: الهدف \(t) ما عاد موجود. أعد تحميل الأهداف واختار من جديد.")
+            return tr5("«\(name)»: target \(t) is no longer available. Reload targets and pick again.",
+                                "«\(name)»: الهدف \(t) ما عاد موجود. أعد تحميل الأهداف واختار من جديد.", de: "«\(name)»: Ziel \(t) ist nicht mehr verfügbar. Ziele neu laden und erneut auswählen.", ckb: "«\(name)»: ئامانجی \(t) چیتر بەردەست نییە. ئامانجەکان باربکەرەوە و دووبارە هەڵبژێرەوە.", kmr: "«\(name)»: armanca \(t) êdî ne berdest e. Armancan ji nû ve bar bike û dîsa hilbijêre.")
         case .missingSelection(let m):
-            return personalText("«\(name)\": the \(m.title) method needs a selection first.",
-                                "«\(name)»: طريقة \(m.title) بدها اختيار أولاً.")
+            return tr5("«\(name)»: the \(m.title) method needs a selection first.",
+                                "«\(name)»: طريقة \(m.title) بدها اختيار أولاً.", de: "«\(name)»: Die Methode \(m.title) erfordert zuerst eine Auswahl.", ckb: "«\(name)»: ڕێگەی \(m.title) پێویستی بە هەڵبژاردنێکە سەرەتا.", kmr: "«\(name)»: rêbaza \(m.title) pêşî hewceyî hilbijartinekê ye.")
         case .duplicateProcess(let p):
-            return personalText("«\(name)\": process \(p) is selected twice.",
-                                "«\(name)»: العملية \(p) مختارة مرتين.")
+            return tr5("«\(name)»: process \(p) is selected twice.",
+                                "«\(name)»: العملية \(p) مختارة مرتين.", de: "«\(name)»: Prozess \(p) ist doppelt ausgewählt.", ckb: "«\(name)»: پڕۆسەی \(p) دووجار هەڵبژێردراوە.", kmr: "«\(name)»: pêvajoya \(p) du caran hatiye hilbijartin.")
         case .unknownMethod(let raw):
-            return personalText("«\(name)\": unknown injection method «\(raw)». Pick the method again.",
-                                "«\(name)»: طريقة حقن مو معروفة «\(raw)». اختار الطريقة مرة تانية.")
+            return tr5("«\(name)»: unknown injection method «\(raw)». Pick the method again.",
+                                "«\(name)»: طريقة حقن مو معروفة «\(raw)». اختار الطريقة مرة تانية.", de: "«\(name)»: Unbekannte Injektionsmethode «\(raw)». Wähle die Methode erneut aus.", ckb: "«\(name)»: ڕێگەی دەرزیلێدانی نادیار «\(raw)». ڕێگاکە دووبارە هەڵبژێرەوە.", kmr: "«\(name)»: rêbaza derzîlêdanê ya nenas «\(raw)». Rêbazê dîsa hilbijêre.")
         }
     }
     private func cleanOutput() {
@@ -1081,9 +1081,9 @@ struct PersonalProjectDetailView: View {
                       ckb: "واژۆکردن سەرکەوتوو نەبوو: پێداویستییەک چارەسەر نەکرا.",
                       kmr: "Îmzekirin têk çû: girêdayîtiyek nehat çareserkirin.")
         }
-        return tr("Signing failed: unresolved dependency \(library).",
+        return tr5("Signing failed: unresolved dependency \(library).",
                   "فشل التوقيع: في اعتمادية ما انحلّت: \(library).",
-                  ckb: "واژۆکردن سەرکەوتوو نەبوو: پێداویستییەک چارەسەر نەکرا: \(library).",
+                  de: "Signieren fehlgeschlagen: ungelöste Abhängigkeit \(library).", ckb: "واژۆکردن سەرکەوتوو نەبوو: پێداویستییەک چارەسەر نەکرا: \(library).",
                   kmr: "Îmzekirin têk çû: girêdayîtiyek nehat çareserkirin: \(library).")
     }
 

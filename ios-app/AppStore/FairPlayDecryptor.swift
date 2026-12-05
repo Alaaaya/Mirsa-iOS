@@ -60,19 +60,19 @@ enum FairPlayDecryptor {
                 return tr("The app's executable could not be found.", "ما لقينا الملف التنفيذي تبع التطبيق.",
                           ckb: "فایلی جێبەجێکراوی ئەپ نەدۆزرایەوە.", kmr: "Pelê cîbicîkirî ya sepanê nehat dîtin.")
             case .noLicence(let binary, let detail):
-                return tr("No purchase licence (sinf) for \(binary). Decryption needs the Apple ID that bought the app.\n\(detail)",
+                return tr5("No purchase licence (sinf) for \(binary). Decryption needs the Apple ID that bought the app.\n\(detail)",
                           "ما في رخصة شراء (sinf) لـ\(binary). فك التشفير بدو حساب Apple يلي اشترى التطبيق.\n\(detail)",
-                          ckb: "هیچ مۆڵەتی کڕین (sinf) بۆ \(binary) نییە. ڕەمزکردنەوە پێویستی بە Apple IDی کڕیار هەیە.\n\(detail)",
+                          de: "Keine Kauflizenz (sinf) für \(binary). Die Entschlüsselung erfordert die Apple-ID, mit der die App gekauft wurde.\n\(detail)", ckb: "هیچ مۆڵەتی کڕین (sinf) بۆ \(binary) نییە. ڕەمزکردنەوە پێویستی بە Apple IDی کڕیار هەیە.\n\(detail)",
                           kmr: "Ji bo \(binary) lîsansa kirînê (sinf) tune. Vekirina şîfreyê Apple ID ya kirrîyar dixwaze.\n\(detail)")
             case .decryptFailed(let binary, let message):
-                return tr("Could not decrypt \(binary): \(message)", "ما قدرنا نفك تشفير \(binary): \(message)",
-                          ckb: "نەتوانرا \(binary) ڕەمز بکرێتەوە: \(message)", kmr: "Nehat \(binary) şîfre kirin: \(message)")
+                return tr5("Could not decrypt \(binary): \(message)", "ما قدرنا نفك تشفير \(binary): \(message)",
+                          de: "Konnte \(binary) nicht entschlüsseln: \(message)", ckb: "نەتوانرا \(binary) ڕەمز بکرێتەوە: \(message)", kmr: "Şîfreya \(binary) nehat vekirin: \(message)")
             case .verificationFailed(let binary):
-                return tr("\(binary) is still encrypted after decryption.", "\(binary) لسا مشفّر بعد فك التشفير.",
-                          ckb: "\(binary) هێشتا شفرەکراوە دوای ڕەمزکردنەوە.", kmr: "\(binary) piştî vekirina şîfreyê hêj şîfrekirî ye.")
+                return tr5("\(binary) is still encrypted after decryption.", "\(binary) لسا مشفّر بعد فك التشفير.",
+                          de: "\(binary) ist nach der Entschlüsselung immer noch verschlüsselt.", ckb: "\(binary) هێشتا شفرەکراوە دوای ڕەمزکردنەوە.", kmr: "\(binary) piştî vekirina şîfreyê hêj şîfrekirî ye.")
             case .ioError(let detail):
-                return tr("Decryption failed: \(detail)", "فشل فك التشفير: \(detail)",
-                          ckb: "ڕەمزکردنەوە سەرکەوتوو نەبوو: \(detail)", kmr: "Vekirina şîfreyê têk çû: \(detail)")
+                return tr5("Decryption failed: \(detail)", "فشل فك التشفير: \(detail)",
+                          de: "Entschlüsselung fehlgeschlagen: \(detail)", ckb: "ڕەمزکردنەوە سەرکەوتوو نەبوو: \(detail)", kmr: "Vekirina şîfreyê têk çû: \(detail)")
             }
         }
     }
