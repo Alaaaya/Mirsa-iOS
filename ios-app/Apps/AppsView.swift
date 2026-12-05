@@ -251,7 +251,7 @@ struct AppsTab: View {
         }
         .sheet(isPresented: $showHidden) {
             HiddenAppsView(store: hiddenStore) {
-                HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID)
+                HiddenAppsGrid(apps: store.apps, pendingHide: $pendingHideID, onLaunch: { launchIfIdle($0) })
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaShowHidden)) { _ in showHidden = true }

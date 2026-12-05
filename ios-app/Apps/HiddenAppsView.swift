@@ -143,6 +143,7 @@ extension Notification.Name { static let mirsaShowHidden = Notification.Name("mi
 struct HiddenAppsGrid: View {
     let apps: [ManagedApp]
     @Binding var pendingHide: String?
+    var onLaunch: ((ManagedApp) -> Void)? = nil
     @ObservedObject private var hidden = HiddenAppsStore.shared
 
     var body: some View {
@@ -154,7 +155,10 @@ struct HiddenAppsGrid: View {
                     Text(app.name).foregroundStyle(.white)
                     Spacer()
                     Button(personalText("Unhide", "إظهار")) { _ = hidden.unhide(HiddenAppID(.main, app.id)) }
+                        .buttonStyle(.borderless)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture { onLaunch?(app) }
             }
         }
         .scrollContentBackground(.hidden)
