@@ -7,7 +7,7 @@
 
 import Foundation
 
-public enum EntityType: String, Codable, CaseIterable, Hashable, Equatable, Identifiable {
+public enum EntityType: String, Codable, CaseIterable, Hashable, Equatable, Identifiable, Sendable {
     public var id: Self {
         self
     }
@@ -15,6 +15,7 @@ public enum EntityType: String, Codable, CaseIterable, Hashable, Equatable, Iden
     case iPhone
     case iPad
     case appleTV = "AppleTV"
+    case mac = "Mac"
 }
 
 extension EntityType {
@@ -26,12 +27,14 @@ extension EntityType {
             "iPadSoftware"
         case .appleTV:
             "tvSoftware"
+        case .mac:
+            "macSoftware"
         }
     }
 
     var searchEntityValue: String {
         switch self {
-        case .iPhone, .iPad:
+        case .iPhone, .iPad, .mac:
             entityValue
         case .appleTV:
             "software,tvSoftware"
@@ -44,6 +47,8 @@ extension EntityType {
             "enterprisestore"
         case .appleTV:
             "atv9"
+        case .mac:
+            "macappstore"
         }
     }
 }

@@ -23,6 +23,7 @@ public enum VersionLookup {
             app: app,
             deviceIdentifier: Configuration.deviceIdentifier,
             externalVersionID: versionID,
+            entityType: app.storeEntityType ?? .iPhone,
         )
 
         guard let items = dict["songList"] as? [[String: Any]], !items.isEmpty else {

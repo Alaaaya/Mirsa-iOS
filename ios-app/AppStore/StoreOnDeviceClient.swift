@@ -270,7 +270,7 @@ actor MirsaStoreOnDeviceClient {
         let result = try await local.verify(code: code, password: password)
         return try finishLogin(result, id: id, generation: run)
     }
-    func search(term: String, country: String? = nil, limit: Int = 25) async throws -> [MirsaStoreApp] {
+    func search(term: String, country: String? = nil, limit: Int = 25, platform: EntityType = .iPhone) async throws -> [MirsaStoreApp] {
         let local = try selectedClient()
         let run = generation
         try await authorize()
@@ -280,7 +280,7 @@ actor MirsaStoreOnDeviceClient {
         let country = try MirsaStorePolicy.country(country ?? account.country)
         switch try StoreSearchQuery.parse(term) {
         case .name(let name):
-            let result = try await local.search(term: name, country: country, limit: limit)
+            let result = try await local.search(term: name, country: country, limit: limit, platform: platform)
             try checkSelection(local, generation: run)
             return result
         case .appID(let id):
@@ -288,7 +288,7 @@ actor MirsaStoreOnDeviceClient {
             var components = URLComponents(string: "https://itunes.apple.com/lookup")!
             components.queryItems = [URLQueryItem(name: "id", value: id),
                                      URLQueryItem(name: "country", value: country),
-                                     URLQueryItem(name: "entity", value: "software")]
+                                     URLQueryItem(name: "entity", value: platform.catalogEntity)]
             var request = URLRequest(url: components.url!)
             request.timeoutInterval = 30
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -300,32 +300,30 @@ actor MirsaStoreOnDeviceClient {
                 let trackId: Int64; let bundleId: String; let trackName: String
                 let version: String; let price: Double?; let artworkUrl100: String?
             }
-            struct Reply: Decodable { let results: [Item] }
+            struct Reply: Decodable { let resultCount: Int; let results: [Item] }
             return try JSONDecoder().decode(Reply.self, from: data).results
                 .filter { String($0.trackId) == id }.map {
                     MirsaStoreApp(id: $0.trackId, bundleID: $0.bundleId, name: $0.trackName,
                                   version: $0.version, price: $0.price, artworkURL: $0.artworkUrl100 ?? "",
-                                  requestedCountry: country)
+                                  requestedCountry: country, platform: platform)
                 }
         }
     }
     /// Public lookup only. Never changes the commerce/account storefront.
-    func availableInStore(_ apps: [MirsaStoreApp], country: String) async throws -> Set<Int64> {
+    func availableInStore(_ apps: [MirsaStoreApp], country: String, platform: EntityType = .iPhone) async throws -> Set<Int64> {
         try await authorize()
         guard !apps.isEmpty else { return [] }
         var url = URLComponents(string: "https://itunes.apple.com/lookup")!
         url.queryItems = [
             URLQueryItem(name: "id", value: apps.map { String($0.id) }.joined(separator: ",")),
             URLQueryItem(name: "country", value: country),
-            URLQueryItem(name: "entity", value: "software")
+            URLQueryItem(name: "entity", value: platform.catalogEntity)
         ]
         var request = URLRequest(url: url.url!)
         request.timeoutInterval = 30
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw MirsaStoreError.invalidInput }
-        struct Item: Decodable { let trackId: Int64 }
-        struct Reply: Decodable { let results: [Item] }
-        return Set(try JSONDecoder().decode(Reply.self, from: data).results.map { $0.trackId })
+        return try StoreCatalogPresence.decode(data, requested: Set(apps.map(\.id)))
     }
 
     func purchaseHistory() async throws -> [MirsaStorePurchase] {

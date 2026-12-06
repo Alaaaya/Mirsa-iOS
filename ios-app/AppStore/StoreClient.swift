@@ -53,14 +53,14 @@ actor MirsaStoreClient {
         return try loadAccount().map(summary)
     }
 
-    func search(term: String, country: String, limit: Int = 25) async throws -> [MirsaStoreApp] {
+    func search(term: String, country: String, limit: Int = 25, platform: EntityType = .iPhone) async throws -> [MirsaStoreApp] {
         let run = try await beginQueued()
         defer { finishOperation() }
         let country = try MirsaStorePolicy.country(country)
         guard Configuration.storeId(for: country) != nil, !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               term.utf8.count <= 256 else { throw MirsaStoreError.invalidInput }
         do {
-            let apps = try await engine.search(term: term, country: country, limit: min(50, max(1, limit)))
+            let apps = try await engine.search(term: term, country: country, limit: min(50, max(1, limit)), platform: platform)
             try check(run)
             return apps.map { MirsaStoreApp($0, requestedCountry: country) }
         } catch { throw safe(error) }
@@ -179,7 +179,7 @@ actor MirsaStoreClient {
         defer { finishOperation() }
         var owner = try requiredAccount()
         do {
-            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner))
+            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner), platform: app.platform)
             try check(run)
             guard fresh.id == app.id else { throw MirsaStoreError.invalidPackage }
             try MirsaStorePolicy.requireFree(fresh.price)
@@ -199,7 +199,7 @@ actor MirsaStoreClient {
         let run = try await beginQueued()
         defer { finishOperation() }
         let owner = try requiredAccount()
-        let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner))
+        let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner), platform: app.platform)
         try check(run)
         guard fresh.id == app.id, fresh.bundleID == app.bundleID else { throw MirsaStoreError.invalidPackage }
         try MirsaStorePolicy.requireFree(fresh.price)
@@ -227,7 +227,7 @@ actor MirsaStoreClient {
     private func versionName(_ app: MirsaStoreApp, id: String, run: UInt64) async throws -> MirsaStoreServerClient.VersionMetadata {
         try check(run)
         var owner = try requiredAccount()
-        let cacheKey = String(generation) + ":" + String(app.id) + ":" + id
+        let cacheKey = String(generation) + ":" + app.platform.rawValue + ":" + String(app.id) + ":" + id
         if let cached = versionNameCache[cacheKey] { return cached }
         do {
             let name = try await engine.versionMetadata(account: &owner, app: app.software, version: id)
@@ -282,7 +282,7 @@ actor MirsaStoreClient {
         let version = try MirsaStorePolicy.version(externalVersionID)
         var completed: URL?
         do {
-            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner))
+            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner), platform: app.platform)
             try check(run)
             guard fresh.id == app.id, fresh.bundleID == app.bundleID else { throw MirsaStoreError.invalidPackage }
             try MirsaStorePolicy.requireFree(fresh.price)
@@ -315,7 +315,7 @@ actor MirsaStoreClient {
         let version = try MirsaStorePolicy.version(externalVersionID)
         var completed: URL?
         do {
-            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner))
+            let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner), platform: app.platform)
             try check(run)
             guard fresh.id == app.id else { throw MirsaStoreError.invalidPackage }
             let output = try await recoveredManifest(account: &owner, app: fresh, version: version, run: run, allowLicenseAcquisition: false)

@@ -730,3 +730,62 @@ final class StoreHistoryColdLaunchTests: XCTestCase {
         }
     }
 }
+
+final class StorePlatformSearchTests: XCTestCase {
+    private func app(_ id: Int64, name: String = "Archive", platform: EntityType = .iPhone) -> MirsaStoreApp {
+        MirsaStoreApp(id: id, bundleID: "com.example.app\(id)", name: name,
+                      version: "1.0", price: 0, artworkURL: "", platform: platform)
+    }
+    func testPlatformContextSurvivesNativeSoftwareRoundTrip() throws {
+        for platform in EntityType.allCases {
+            let original = app(42, platform: platform)
+            XCTAssertEqual(original.software.storeEntityType, platform)
+            let saved = try JSONDecoder().decode(Software.self, from: JSONEncoder().encode(original.software))
+            XCTAssertEqual(MirsaStoreApp(saved).platform, platform)
+            XCTAssertEqual(original.id, saved.id)
+        }
+    }
+    func testOlderSoftwareWithoutPlatformDefaultsToPhone() throws {
+        let data = try JSONEncoder().encode(app(42).software)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        fields.removeValue(forKey: "storeEntityType")
+        let legacy = try JSONDecoder().decode(Software.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertNil(legacy.storeEntityType)
+        XCTAssertEqual(MirsaStoreApp(legacy).platform, .iPhone)
+    }
+    func testCatalogueEntitiesAndDefaultPlatform() {
+        XCTAssertEqual(app(42).platform, .iPhone)
+        XCTAssertEqual(EntityType.iPhone.catalogEntity, "software")
+        XCTAssertEqual(EntityType.iPad.catalogEntity, "iPadSoftware")
+        XCTAssertEqual(EntityType.appleTV.catalogEntity, "tvSoftware")
+        XCTAssertEqual(EntityType.mac.catalogEntity, "macSoftware")
+        XCTAssertEqual(Set(EntityType.allCases).count, 4)
+    }
+    func testKnownMatchesAreBoundedDeduplicatedAndExcludeCurrentResults() {
+        let known = (1...300).map { app(Int64($0)) }
+        XCTAssertEqual(StoreKnownSearch.retaining([known[0]] + known).count, 200)
+        XCTAssertEqual(StoreKnownSearch.candidates(known, query: "Archive", excluding: [1, 2]).count, 20)
+        XCTAssertEqual(StoreKnownSearch.candidates(known, query: "42", excluding: []).map(\.id), [42])
+        XCTAssertEqual(StoreKnownSearch.candidates(known, query: "com.example.app42", excluding: []).map(\.id), [42])
+        XCTAssertTrue(StoreKnownSearch.candidates(known, query: "  ", excluding: []).isEmpty)
+        XCTAssertTrue(StoreKnownSearch.candidates(known, query: "42", excluding: [42]).isEmpty)
+    }
+}
+
+extension StorePlatformSearchTests {
+    func testOnlyConsistentCatalogueResponsesCanConfirmAbsence() throws {
+        let empty = Data(#"{"resultCount":0,"results":[]}"#.utf8)
+        XCTAssertTrue(try StoreCatalogPresence.decode(empty, requested: [42]).isEmpty)
+        let found = Data(#"{"resultCount":1,"results":[{"trackId":42}]}"#.utf8)
+        XCTAssertEqual(try StoreCatalogPresence.decode(found, requested: [42]), [42])
+        for invalid in [
+            #"{"resultCount":1,"results":[]}"#,
+            #"{"resultCount":1,"results":[{"trackId":99}]}"#,
+            #"{"resultCount":2,"results":[{"trackId":42},{"trackId":42}]}"#,
+            #"{"error":"unavailable"}"#,
+            "invalid JSON"
+        ] {
+            XCTAssertThrowsError(try StoreCatalogPresence.decode(Data(invalid.utf8), requested: [42]))
+        }
+    }
+}
