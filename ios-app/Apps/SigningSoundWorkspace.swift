@@ -269,6 +269,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             defer { writer.abort() }
             var written: AVAudioFramePosition = 0
             var inputError: Error?
+            var inputEnded = false
             var finished = false
             var stalls = 0
             while written < target.frames {
@@ -279,8 +280,19 @@ final class SigningSoundWorkspace: @unchecked Sendable {
                     var error: NSError?
                     let status = converter.convert(to: output, error: &error) { requested, state in
                         do {
-                            try input.read(into: incoming, frameCount: min(requested, incoming.frameCapacity))
-                            guard incoming.frameLength > 0 else { state.pointee = .endOfStream; return nil }
+                            try Task.checkCancellation()
+                            // The converter can pull again after consuming the last buffer.
+                            // Never ask AVAudioFile to read past EOF (it can throw nilError).
+                            let available = input.length - input.framePosition
+                            guard !inputEnded, available > 0 else {
+                                inputEnded = true
+                                state.pointee = .endOfStream
+                                return nil
+                            }
+                            guard requested > 0 else { state.pointee = .noDataNow; return nil }
+                            let count = min(requested, incoming.frameCapacity, AVAudioFrameCount(min(available, AVAudioFramePosition(incoming.frameCapacity))))
+                            try input.read(into: incoming, frameCount: count)
+                            guard incoming.frameLength > 0 else { throw Self.fail(.invalid) }
                             mapped.frameLength = incoming.frameLength
                             guard let src = incoming.floatChannelData, let dst = mapped.floatChannelData else { throw Self.fail(.invalid) }
                             for n in 0..<Int(incoming.frameLength) {

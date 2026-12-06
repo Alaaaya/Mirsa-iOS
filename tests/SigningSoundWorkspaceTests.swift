@@ -12,7 +12,14 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         return url
     }
     private func audio(_ url: URL, frames: AVAudioFrameCount = 8000, rate: Double = 8000, channels: AVAudioChannelCount = 1) throws {
-        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: channels, interleaved: false))
+        let format: AVAudioFormat
+        if channels == 6 {
+            // The channel-count-only initializer supports mono/stereo, not surround.
+            let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_MPEG_5_1_A))
+            format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, interleaved: false, channelLayout: layout))
+        } else {
+            format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: channels, interleaved: false))
+        }
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
         buffer.frameLength = frames
         for channel in 0..<Int(channels) {
@@ -136,6 +143,18 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         workspace.reset(entry)
         XCTAssertNil(workspace.replacement(entry))
         XCTAssertFalse(FileManager.default.fileExists(atPath: converted.path))
+    }
+    func testConverterEndsCleanlyAtSourceFrameBoundaries() throws {
+        let (root, ipa) = try fixture()
+        let workspace = try SigningSoundWorkspace.open(ipa)
+        let entry = try XCTUnwrap(workspace.entries.first)
+        for frames: AVAudioFrameCount in [1, 4096, 4097, 8000] {
+            let input = root.appendingPathComponent("boundary-\(frames).wav")
+            try audio(input, frames: frames)
+            try workspace.replace(entry, with: input)
+            let output = try XCTUnwrap(workspace.replacement(entry))
+            XCTAssertEqual(try SigningSoundWorkspace.metadata(output).frames, 8000)
+        }
     }
     func testRealContainerWinsOverFilenameSuffix() throws {
         let (root, ipa) = try fixture()
