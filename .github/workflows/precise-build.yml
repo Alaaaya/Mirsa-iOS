@@ -111,7 +111,7 @@ jobs:
       - name: Build unsigned IPA (no publish)
         env:
           # Approved rebuild only; newer than published 8.536.1 and installed 8.543.12.
-          MIRSA_RELEASE_BUILD: "8.544.3"
+          MIRSA_RELEASE_BUILD: "8.544.4"
         run: bash build-ipa.sh
       - name: Retain actual compiled icon metadata and resource evidence
         if: ${{ always() && hashFiles('build/Mirsa.ipa') != '' }}
