@@ -107,4 +107,13 @@ int MirsaAdBlockConfigure(const char *json) {
 }
 unsigned long MirsaAdBlockBlockedCount(void) { return atomic_load(&gBlocked); }
 
-__attribute__((constructor)) static void MirsaAdBlockInit(void) { Install(); }
+/* Signing-time config: optional MirsaAdBlock.json at the root of the app bundle (written when the user signs).
+   Read only from the main bundle, size capped, invalid content ignored (defaults stay). Changing it needs re-signing. */
+static void LoadBundleConfig(void) {
+    NSString *path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"MirsaAdBlock.json"];
+    NSData *d = [NSData dataWithContentsOfFile:path];
+    if (!d.length || d.length > 16384) return;
+    NSString *j = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    if (j) MirsaAdBlockConfigure(j.UTF8String);
+}
+__attribute__((constructor)) static void MirsaAdBlockInit(void) { Install(); LoadBundleConfig(); }
