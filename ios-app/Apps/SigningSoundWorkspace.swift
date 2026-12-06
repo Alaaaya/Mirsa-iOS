@@ -21,6 +21,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             case kAudioFileWAVEType: return "wav"
             case kAudioFileCAFType: return "caf"
             case kAudioFileAIFFType: return "aiff"
+            case kAudioFileMP3Type: return "mp3"
             case kAudioFileAAC_ADTSType: return "aac"
             case kAudioFileM4AType: return "m4a"
             case kAudioFileMPEG4Type: return "mp4"
@@ -34,10 +35,12 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             return (outputExtension?.uppercased() ?? fourCC(container)) + " / " + fourCC(asbd.mFormatID)
         }
         var isAAC: Bool { asbd.mFormatID == kAudioFormatMPEG4AAC }
+        var isMP3: Bool { container == kAudioFileMP3Type && asbd.mFormatID == kAudioFormatMPEGLayer3 }
         // ADTS cannot signal gapless trim. Accept at most encoder priming plus one packet.
         // Other containers should carry packet tables, but still verify decoded duration.
-        var frameTolerance: AVAudioFramePosition { isAAC ? 4096 : 0 }
+        var frameTolerance: AVAudioFramePosition { isAAC || isMP3 ? 4096 : 0 }
         var writable: Bool {
+            if isMP3 { return SigningSoundMP3.supports(rate: asbd.mSampleRate, channels: asbd.mChannelsPerFrame) }
             if isAAC {
                 return [kAudioFileAAC_ADTSType, kAudioFileM4AType,
                         kAudioFileMPEG4Type, kAudioFileCAFType].contains(container)
@@ -273,7 +276,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
               result.asbd.mSampleRate == target.asbd.mSampleRate,
               abs(result.frames - target.frames) <= target.frameTolerance,
               result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
-              target.isAAC || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
+              target.isAAC || target.isMP3 || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
                 && result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask) else { throw fail(.unsupported) }
         let player = try AVAudioPlayer(contentsOf: url)
         guard player.duration.isFinite, player.duration > 0,
@@ -379,7 +382,12 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     private final class NativeWriter {
         private var extended: ExtAudioFileRef?
         private var pcmFile: AVAudioFile?
+        private var mp3: SigningSoundMP3?
         init(_ url: URL, target: Metadata, pcm: AVAudioFormat, original: URL) throws {
+            if target.isMP3 {
+                mp3 = try SigningSoundMP3(url: url, rate: target.asbd.mSampleRate, channels: target.asbd.mChannelsPerFrame)
+                return
+            }
             if !target.isAAC {
                 let source = try AVAudioFile(forReading: original)
                 var settings = source.fileFormat.settings
@@ -420,7 +428,9 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         }
         func write(from buffer: AVAudioPCMBuffer) throws {
             try Task.checkCancellation()
-            if let extended {
+            if let mp3 {
+                try mp3.write(from: buffer)
+            } else if let extended {
                 guard ExtAudioFileWrite(extended, buffer.frameLength, buffer.audioBufferList) == noErr else {
                     throw SigningSoundWorkspace.fail(.invalid)
                 }
@@ -429,6 +439,10 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             } else { throw SigningSoundWorkspace.fail(.invalid) }
         }
         func finish() throws {
+            if let encoder = mp3 {
+                try encoder.finish()
+                mp3 = nil
+            }
             pcmFile = nil
             if let handle = extended {
                 extended = nil
@@ -436,6 +450,8 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             }
         }
         func abort() {
+            mp3?.abort()
+            mp3 = nil
             pcmFile = nil
             if let handle = extended { extended = nil; ExtAudioFileDispose(handle) }
         }

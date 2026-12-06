@@ -462,6 +462,19 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try SigningSoundStore.appliedResources(in: packedApp))
     }
 
+    func testNotificationCAFRejectsThirtySecondAndLongerResources() throws {
+        let root = try directory()
+        for frames: AVAudioFrameCount in [240000, 248000] {
+            let target = root.appendingPathComponent("notification-\(frames).caf")
+            try audio(target, frames: frames, rate: 8000)
+            XCTAssertThrowsError(try SigningSoundWorkspace.replacementMetadata(matching: target))
+        }
+        let short = root.appendingPathComponent("notification-short.caf")
+        try audio(short, frames: 239999, rate: 8000)
+        XCTAssertEqual(try SigningSoundWorkspace.replacementMetadata(matching: short).asbd.mFormatID,
+                       kAudioFormatLinearPCM)
+    }
+
     func testAppliedSoundManifestRejectsUnsafePathsAndModification() throws {
         let (root, ipa) = try fixture()
         let workspace = try SigningSoundWorkspace.open(ipa)
@@ -498,6 +511,58 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         let hashes = try SigningSoundStore.appliedResources(in: final.app)
         XCTAssertEqual(Set(hashes.keys), ["tone.wav", "second.wav"])
         XCTAssertEqual(hashes["tone.wav"], firstHashes["tone.wav"])
+    }
+
+    func testMP3ReplacementUsesRealMP3ThroughWorkspaceRecipeAndPacking() throws {
+        for channels: UInt32 in [1, 2] {
+            let root = try directory()
+            let stage = root.appendingPathComponent("archive")
+            let app = stage.appendingPathComponent("Payload/Fixture.app")
+            try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+            try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Fixture"],
+                format: .xml, options: 0).write(to: app.appendingPathComponent("Info.plist"))
+            let name = "OriginalSound.MP3"
+            let original = app.appendingPathComponent(name)
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                sampleRate: 48000, channels: channels, interleaved: false))
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000))
+            buffer.frameLength = 48000
+            for channel in 0..<Int(channels) {
+                for index in 0..<48000 { buffer.floatChannelData![channel][index] = Float(sin(Double(index) * 0.1) * 0.2) }
+            }
+            let writer = try SigningSoundMP3(url: original, rate: 48000, channels: channels)
+            try writer.write(from: buffer)
+            try writer.finish()
+            let ipa = root.appendingPathComponent("original.ipa")
+            try IPAEditorService.run("pack", input: stage, output: ipa)
+            let originalBytes = try Data(contentsOf: ipa)
+            let workspace = try SigningSoundWorkspace.open(ipa)
+            let entry = try XCTUnwrap(workspace.entries.first { $0.id == name })
+            XCTAssertTrue(entry.editable)
+            let source = root.appendingPathComponent("voice.wav")
+            try audio(source, frames: 2000, rate: 8000)
+            try workspace.replace(entry, with: source)
+            let selected = try XCTUnwrap(workspace.replacement(entry))
+            let target = try SigningSoundWorkspace.metadata(entry.original)
+            let output = try SigningSoundWorkspace.metadata(selected)
+            XCTAssertEqual(output.container, kAudioFileMP3Type)
+            XCTAssertEqual(output.asbd.mFormatID, kAudioFormatMPEGLayer3)
+            XCTAssertEqual(output.asbd.mSampleRate, 48000)
+            XCTAssertEqual(output.asbd.mChannelsPerFrame, channels)
+            XCTAssertLessThanOrEqual(abs(output.frames - target.frames), target.frameTolerance)
+            let decoded = try samples(selected)
+            XCTAssertGreaterThan(decoded.map { abs($0) }.max() ?? 0, 0.05)
+            XCTAssertLessThan(decoded.suffix(4000).map { abs($0) }.max() ?? 1, 0.005)
+            let edited = try workspace.signingInput()
+            let packed = try SigningSoundWorkspace.open(edited)
+            XCTAssertEqual(Set(try SigningSoundStore.appliedResources(in: packed.app).keys), [name])
+            try SigningSoundWorkspace.validatePlayback(packed.app.appendingPathComponent(name), matching: target)
+            let recipe = try workspace.recipe()
+            try SigningSoundStore.apply(recipe, to: app)
+            XCTAssertEqual(Set(try SigningSoundStore.appliedResources(in: app).keys), [name])
+            XCTAssertEqual(try SigningSoundWorkspace.metadata(original).asbd.mFormatID, kAudioFormatMPEGLayer3)
+            XCTAssertEqual(try Data(contentsOf: ipa), originalBytes)
+        }
     }
 
     func testEveryStringHasAllFiveLanguages() {

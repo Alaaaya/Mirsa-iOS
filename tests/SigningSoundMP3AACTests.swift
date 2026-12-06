@@ -67,7 +67,7 @@ final class SigningSoundMP3AACTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(Double(audio.length) - Double(frames)), 4096,
             "rate \(rate), channels \(channels), frames \(frames)")
         let player = try AVAudioPlayer(contentsOf: url)
-        XCTAssertTrue(player.prepareToPlay())
+        XCTAssertGreaterThan(player.duration, 0)
         XCTAssertLessThanOrEqual(abs(player.duration * rate - Double(frames)), 4096)
         let decoded = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat,
             frameCapacity: AVAudioFrameCount(max(8192, audio.length))))

@@ -65,6 +65,19 @@ class SigningSoundSourceTests(unittest.TestCase):
         store = (APPS / "SigningSoundStore.swift").read_text()
         self.assertIn('"aac", "m4a", "mp4"', store)
 
+    def test_genuine_mp3_native_writer_is_shared_and_dynamically_linked(self):
+        source = (APPS / "SigningSoundWorkspace.swift").read_text()
+        self.assertIn('kAudioFileMP3Type', source)
+        self.assertIn('kAudioFormatMPEGLayer3', source)
+        self.assertIn('SigningSoundMP3.supports(rate:', source)
+        self.assertIn('mp3 = try SigningSoundMP3(url:', source)
+        self.assertIn('try mp3.write(from: buffer)', source)
+        self.assertIn('try encoder.finish()', source)
+        package = (ROOT / "vendor/SigningMP3Codec/Package.swift").read_text()
+        self.assertIn('type: .dynamic', package)
+        self.assertIn('lame_encode_buffer_ieee_float', (APPS / "SigningSoundMP3.swift").read_text())
+        self.assertIn('SigningSoundMP3', (ROOT / "scripts/test-sound-apple.sh").read_text())
+
     def test_resource_guards_and_caps_present(self):
         source = (APPS / "SigningSoundWorkspace.swift").read_text()
         for required in [".isSymbolicLinkKey", ".referenceCount", "0o111", '"frameworks"', '"plugins"', '"_codesignature"', "maximumBytes", "maximumSeconds", "visited <= 50000", "candidates <= 250", "frames <= 120 * 96000", "seconds <= 120", "if budget.exhausted { throw error }", "Task.checkCancellation()"]:
