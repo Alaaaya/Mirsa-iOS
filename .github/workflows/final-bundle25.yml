@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.17"
+  MIRSA_RELEASE_BUILD: "8.544.18"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -132,15 +132,19 @@ jobs:
           python3 scripts/test-verify-mp3-codec-ipa.py
           python3 scripts/test-bootstrap-source.py
           python3 scripts/test-translation-nonfatal.py
+          python3 scripts/tests/test_keyboard_central_contract.py
+          python3 keyboard-bar/test_source.py
+          python3 keyboard-bar/test_settings.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
-      - name: Execute inspector UIKit fixture and require native glass SDK
+      - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
         run: |
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
           bash live-edit/simulator-tests.sh
+          bash keyboard-bar/simulator-tests.sh
           xcrun simctl shutdown "$DEVICE"
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check

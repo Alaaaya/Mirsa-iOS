@@ -1387,6 +1387,12 @@ struct AppsSettingsSheet: View {
                     .disabled(true) // No enrollment is persisted in this disabled candidate.
                 } footer: { Text(MirsaHandoffCopy.refusal) }
 
+                Section {
+                    NavigationLink { KeyboardBarSettingsView() } label: {
+                        Label(KeyboardBarSettingsView.title, systemImage: "keyboard")
+                    }
+                }
+
                 MirsaNotificationSettings()
 
                 Section(L.t("settings.anisette")) {

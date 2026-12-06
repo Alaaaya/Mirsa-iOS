@@ -3,7 +3,7 @@
 #import <math.h>
 
 // Mirsa keyboard bar. Original code. Main-thread UIKit only. No network, no selectors from data,
-// no automatic pasteboard reads. Paste is the system paste action, run only from a user tap.
+// no automatic pasteboard content reads. Paste goes directly to the native field via UIPasteControl.
 
 NSString * const MirsaKeyboardBarConfigDidChange = @"MirsaKeyboardBarConfigDidChange";
 static NSString * const KBDefaultsKey = @"MirsaKeyboardBar.prefs.v1";
@@ -56,6 +56,14 @@ static NSString *KBLang(void){
 static NSString *KT(NSString *key){
     static NSDictionary *t;static dispatch_once_t once;
     dispatch_once(&once,^{t=@{
+        @"start":@[@"Document start",@"بداية النص",@"Textanfang",@"Destpêka nivîsê",@"سەرەتای دەق"],
+        @"end":@[@"Document end",@"نهاية النص",@"Textende",@"Dawiya nivîsê",@"کۆتایی دەق"],
+        @"haptics":@[@"Light haptics",@"اهتزاز خفيف",@"Leichte Haptik",@"Lerzîna sivik",@"لەرینەوەی سووک"],
+        @"snippets":@[@"Quick text",@"نصوص سريعة",@"Schnelltexte",@"Nivîsên bilez",@"دەقی خێرا"],
+        @"email":@[@"Email",@"الإيميل",@"E-Mail",@"E-name",@"ئیمەیڵ"],
+        @"phone":@[@"Phone",@"رقم الهاتف",@"Telefon",@"Telefon",@"تەلەفۆن"],
+        @"address":@[@"Address",@"العنوان",@"Adresse",@"Navnîşan",@"ناونیشان"],
+        @"allowEngines":@[@"Enable in detected game or custom engines",@"تفعيل بمحركات الألعاب والواجهات المخصصة المكتشفة",@"In erkannten Spiel- oder eigenen Engines aktivieren",@"Di motorên lîstik û yên taybet ên hatine dîtin çalak bike",@"چالاککردن لە بزوێنەرە دۆزراوەکانی یاری و ڕووکار"],
         @"automatic":@[@"Automatic",@"تلقائي",@"Automatisch",@"Bixweber",@"خۆکار"],
         @"glass":@[@"Glass",@"زجاج",@"Glas",@"Cam",@"شووشە"],
         @"glassHint":@[@"Native glass when available, system material otherwise.",@"زجاج النظام إذا متوفر، ومادة النظام بالإصدارات الأقدم.",@"Natives Glas wenn verfügbar, sonst Systemmaterial.",@"Ger hebe cama pergalê, wekî din materyala pergalê.",@"ئەگەر بەردەست بێت شووشەی سیستەم، ئەگەرنا ماددەی سیستەم."],
@@ -115,20 +123,60 @@ static BOOL KBValidEmoji(NSString *s){
     return emoji&&[emoji numberOfMatchesInString:s options:0 range:NSMakeRange(0,s.length)]==1;
 }
 static NSArray<NSString*> *KBDefaultEmoji(void){return @[@"😀",@"😂",@"❤️",@"👍",@"🙏",@"😍",@"🔥",@"🎉"];}
-static NSArray<NSString*> *KBToolKeys(void){return @[@"selectAll",@"cut",@"copy",@"paste",@"undo",@"redo",@"left",@"right"];}
+static NSArray<NSString*> *KBToolKeys(void){return @[@"selectAll",@"cut",@"copy",@"paste",@"undo",@"redo",@"left",@"right",@"start",@"end",@"snippets"];}
 static NSArray *KBValidatedTools(id value, BOOL appendMissing){
     NSMutableArray *out=[NSMutableArray array];
     if([value isKindOfClass:NSArray.class])for(id key in value){if([KBToolKeys() containsObject:key]&&![out containsObject:key])[out addObject:key];}
     if(appendMissing)for(NSString *key in KBToolKeys())if(![out containsObject:key])[out addObject:key];
     return out;
 }
+static NSString *KBPrefix(NSString *text,NSUInteger limit){
+    __block NSUInteger count=0,end=0;
+    [text enumerateSubstringsInRange:NSMakeRange(0,text.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *v,NSRange r,NSRange e,BOOL *stop){(void)v;(void)e;if(count++>=limit){*stop=YES;return;}end=NSMaxRange(r);}];
+    return [text substringToIndex:end];
+}
+static NSArray *KBValidatedSnippets(id value){
+    NSMutableArray *out=[NSMutableArray array];NSMutableSet *ids=[NSMutableSet set];
+    if([value isKindOfClass:NSArray.class])for(id item in value){
+        if(out.count>=20)break;if(![item isKindOfClass:NSDictionary.class])continue;
+        NSString *identifier=item[@"id"],*label=item[@"label"],*text=item[@"value"];
+        if(![identifier isKindOfClass:NSString.class]||!identifier.length||identifier.length>80||[ids containsObject:identifier]||![label isKindOfClass:NSString.class]||![text isKindOfClass:NSString.class]||label.length>10240||text.length>131072)continue;
+        [ids addObject:identifier];[out addObject:@{@"id":identifier,@"label":KBPrefix(label,80),@"value":KBPrefix(text,1024)}];
+    }
+    return out;
+}
+static NSURL *KBPreferencesURL(void){
+    NSURL *base=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    if(!base)return nil;NSURL *directory=[base URLByAppendingPathComponent:@"MirsaKeyboardBar" isDirectory:YES];
+    if(![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:@{NSFileProtectionKey:NSFileProtectionComplete} error:nil])return nil;
+    [directory setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    return [directory URLByAppendingPathComponent:@"settings-v2.plist"];
+}
+static NSDictionary *KBSavedForSeed(NSDictionary *saved,NSDictionary *snapshot){
+    return [saved[@"signedSeed"] isEqual:snapshot]?saved:nil;
+}
+static void KBPersist(void){
+    NSURL *url=KBPreferencesURL();if(!url)return;
+    NSData *data=[NSPropertyListSerialization dataWithPropertyList:KBPrefs() format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    if(!data||data.length>1024*1024)return;
+    if([data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]){
+        [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+        // Migrate only this module's old preferences, never unrelated host settings.
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:KBDefaultsKey];
+    }
+}
 static NSMutableDictionary *KBPrefs(void){
     static NSMutableDictionary *p;
     if(p)return p;
-    NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:KBDefaultsKey];
+    NSURL *preferencesURL=KBPreferencesURL();
+    NSDictionary *saved=preferencesURL?[NSDictionary dictionaryWithContentsOfURL:preferencesURL]:nil;
+    if(!saved)saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:KBDefaultsKey];
     NSDictionary *seed=nil; // root bundle MirsaKeyboardBar.plist written at signing; all values re-validated below
     NSString *plist=[NSBundle.mainBundle pathForResource:KBPlistName ofType:@"plist"];
     if(plist)seed=[NSDictionary dictionaryWithContentsOfFile:plist];
+    // A new signed central snapshot replaces old local overrides. Same snapshot keeps in-app edits.
+    NSDictionary *snapshot=seed?:@{};
+    saved=KBSavedForSeed(saved,snapshot);
     NSString *mode=saved[@"mode"]?:seed[@"mode"];
     if(![@[@"tools",@"emoji",@"both"] containsObject:mode])mode=@"tools";
     NSMutableArray *chosen=[NSMutableArray array];
@@ -149,16 +197,20 @@ static NSMutableDictionary *KBPrefs(void){
     NSString *colorMode=saved[@"colorMode"]?:seed[@"colorMode"];
     p[@"colorMode"]=[@[@"automatic",@"purple",@"adaptive",@"custom",@"glass"] containsObject:colorMode]?colorMode:@"automatic";
     p[@"customColor"]=KBValidatedColor(saved[@"customColor"]?:seed[@"customColor"]);
+    p[@"signedSeed"]=snapshot;
+    for(NSString *key in @[@"haptics",@"allowEngines"]){id v=saved[key]?:seed[key];p[key]=[v isKindOfClass:NSNumber.class]?@([v boolValue]):@NO;}
+    p[@"snippets"]=KBValidatedSnippets(saved[@"snippets"]?:seed[@"snippets"]);
     return p;
 }
 static void KBSave(void){
-    [NSUserDefaults.standardUserDefaults setObject:[KBPrefs() copy] forKey:KBDefaultsKey];
+    KBPersist();
     [NSNotificationCenter.defaultCenter postNotificationName:MirsaKeyboardBarConfigDidChange object:nil];
 }
 // Explicit configure interface for the integration owner. Invalid values are ignored.
 // Validated signing seeds and app-local preferences share this interface.
 void MirsaKeyboardBarConfigure(NSDictionary *config){
     if(![config isKindOfClass:NSDictionary.class])return;
+    if(!NSThread.isMainThread){NSDictionary *snapshot=[config copy];dispatch_async(dispatch_get_main_queue(),^{MirsaKeyboardBarConfigure(snapshot);});return;}
     NSMutableDictionary *p=KBPrefs();
     if([config[@"enabled"] isKindOfClass:NSNumber.class])p[@"enabled"]=@([config[@"enabled"] boolValue]);
     if([@[@"tools",@"emoji",@"both"] containsObject:config[@"mode"]])p[@"mode"]=config[@"mode"];
@@ -175,58 +227,65 @@ void MirsaKeyboardBarConfigure(NSDictionary *config){
     if([config[@"autoRecent"] isKindOfClass:NSNumber.class])p[@"autoRecent"]=@([config[@"autoRecent"] boolValue]);
     if([@[@"automatic",@"purple",@"adaptive",@"custom",@"glass"] containsObject:config[@"colorMode"]])p[@"colorMode"]=config[@"colorMode"];
     if(config[@"customColor"])p[@"customColor"]=KBValidatedColor(config[@"customColor"]);
+    for(NSString *key in @[@"haptics",@"allowEngines"])if([config[key] isKindOfClass:NSNumber.class])p[key]=@([config[key] boolValue]);
+    if(config[@"snippets"])p[@"snippets"]=KBValidatedSnippets(config[@"snippets"]);
     KBSave();
 }
 
 // ---- text operations ----
 static id<UITextInput> KBInput(UIResponder *r){return [r conformsToProtocol:@protocol(UITextInput)]?(id<UITextInput>)r:nil;}
 static char KBSettingsFieldKey;
+static BOOL KBDetectedEngine(void){
+    static BOOL detected;static dispatch_once_t once;
+    dispatch_once(&once,^{
+        // Positive identifiers only, not a universal game classifier.
+        NSDictionary *info=NSBundle.mainBundle.infoDictionary;
+        detected=info[@"FLTEnableImpeller"]||info[@"FLTLibraryPath"]||info[@"UnityBuildNumber"];
+        NSString *frameworks=NSBundle.mainBundle.privateFrameworksPath;
+        for(NSString *name in @[@"Flutter.framework",@"UnityFramework.framework"])
+            if(frameworks&&[NSFileManager.defaultManager fileExistsAtPath:[frameworks stringByAppendingPathComponent:name]])detected=YES;
+    });return detected;
+}
 static BOOL KBEligible(UIResponder *r){
     if([objc_getAssociatedObject(r,&KBSettingsFieldKey) boolValue])return NO;
-    if([r isKindOfClass:UITextField.class])return !((UITextField*)r).secureTextEntry;
-    if([r isKindOfClass:UITextView.class])return !((UITextView*)r).secureTextEntry && ((UITextView*)r).isEditable;
+    if(![r isKindOfClass:UITextField.class]&&![r isKindOfClass:UITextView.class])return NO;
+    id<UITextInputTraits> traits=(id)r;
+    if(traits.secureTextEntry||[@[UITextContentTypePassword,UITextContentTypeNewPassword,UITextContentTypeOneTimeCode] containsObject:traits.textContentType])return NO;
+    if([r isKindOfClass:UITextView.class]&&!((UITextView*)r).isEditable)return NO;
+    return !KBDetectedEngine()||[KBPrefs()[@"allowEngines"] boolValue];
+}
+static BOOL KBWebInput(UIResponder *r){
+    for(UIView *v=(UIView*)r;v;v=v.superview)if([NSStringFromClass(v.class) containsString:@"WKContent"]||[NSStringFromClass(v.class) containsString:@"WKWebView"])return YES;
     return NO;
 }
 static void KBMoveCursor(UIResponder *r,int dir){
-    id<UITextInput> in=KBInput(r);if(!in)return;
+    id<UITextInput> in=KBInput(r);if(!in||!KBEligible(r)||KBWebInput(r))return;
     UITextRange *sel=in.selectedTextRange;if(!sel)return;
-    UITextPosition *begin=in.beginningOfDocument;
-    NSInteger s=[in offsetFromPosition:begin toPosition:sel.start],e=[in offsetFromPosition:begin toPosition:sel.end];
-    NSInteger target;
-    if(!sel.empty)target=dir<0?s:e;
-    else{
-        NSInteger total=[in offsetFromPosition:begin toPosition:in.endOfDocument];
-        target=s;
-        if(dir<0&&s>0){UITextPosition *a=[in positionFromPosition:begin offset:s-1];UITextRange *rg=[in textRangeFromPosition:a toPosition:sel.start];NSString *ch=rg?[in textInRange:rg]:nil;
-            NSInteger len=1;if(ch.length){NSRange cr=[ch rangeOfComposedCharacterSequenceAtIndex:ch.length-1];len=(NSInteger)(ch.length-cr.location);
-                if(len>1){UITextPosition *a2=[in positionFromPosition:begin offset:s-len];UITextRange *r2=a2?[in textRangeFromPosition:a2 toPosition:sel.start]:nil;NSString *c2=r2?[in textInRange:r2]:nil;if(c2.length){NSRange full=[c2 rangeOfComposedCharacterSequenceAtIndex:c2.length-1];len=(NSInteger)(c2.length-full.location);}}}
-            target=s-MAX(len,1);}
-        else if(dir>0&&s<total){UITextPosition *b=[in positionFromPosition:begin offset:MIN(total,s+2)];UITextRange *rg=b?[in textRangeFromPosition:sel.start toPosition:b]:nil;NSString *ch=rg?[in textInRange:rg]:nil;
-            NSInteger len=1;if(ch.length)len=(NSInteger)[ch rangeOfComposedCharacterSequenceAtIndex:0].length;target=s+len;}
-    }
-    UITextPosition *p=[in positionFromPosition:begin offset:MAX(0,target)];
-    if(!p)return;
-    in.selectedTextRange=[in textRangeFromPosition:p toPosition:p];
+    // UIKit resolves visual movement using the actual paragraph direction and grapheme tokenizer.
+    UITextPosition *p=[in positionFromPosition:dir<0?sel.start:sel.end inDirection:dir<0?UITextLayoutDirectionLeft:UITextLayoutDirectionRight offset:1];
+    if(p)in.selectedTextRange=[in textRangeFromPosition:p toPosition:p];
 }
+static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbackGenerator *g=[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];[g impactOccurred];}}
 
 // ---- bar ----
 @interface KBBar : UIView
 @property(weak) UIResponder *target;
 - (void)reload;
+- (void)stopRepeat;
+- (void)updateStates;
 @end
 @interface KBSettings : UITableViewController <UIColorPickerViewControllerDelegate>
 @property(weak) UIResponder *returnTarget;
 @end
 
 static KBBar *KBShared;
-static UIResponder *KBActiveField;
-static NSTimer *KBStateTimer;
+static __weak UIResponder *KBActiveField;
 
 @implementation KBBar {
     UIStackView *_tools;UIScrollView *_emoji;UIStackView *_emojiStack;
     NSMutableDictionary<NSString*,UIButton*> *_buttons;
     UIScrollView *_content; UIView *_toolCap,*_emojiCap; UIButton *_gear,*_hide; UIVisualEffectView *_toolEffect,*_emojiEffect; NSString *_effectKey;
-    NSTimer *_repeat;int _repeatDir;
+    CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
 }
 - (instancetype)init{
     self=[super initWithFrame:CGRectMake(0,0,320,KBRowHeight+8)];
@@ -262,18 +321,24 @@ static NSTimer *KBStateTimer;
     _content=[UIScrollView new];_content.showsHorizontalScrollIndicator=NO;[_toolCap addSubview:_content];
     _tools=[UIStackView new];_tools.axis=UILayoutConstraintAxisHorizontal;_tools.spacing=2;[_content addSubview:_tools];
     _emoji=[UIScrollView new];_emoji.showsHorizontalScrollIndicator=NO;[_emojiCap addSubview:_emoji];
-    _emojiStack=[UIStackView new];_emojiStack.axis=UILayoutConstraintAxisHorizontal;_emojiStack.spacing=2;[_emoji addSubview:_emojiStack];
-    NSDictionary *symbols=@{@"selectAll":@"selection.pin.in.out",@"cut":@"scissors",@"copy":@"doc.on.doc",@"paste":@"doc.on.clipboard",@"undo":@"arrow.uturn.backward",@"redo":@"arrow.uturn.forward",@"left":@"chevron.left",@"right":@"chevron.right"};
+    _emojiStack=[UIStackView new];_emojiStack.axis=UILayoutConstraintAxisHorizontal;_emojiStack.spacing=2;_emojiStack.distribution=UIStackViewDistributionFillEqually;[_emoji addSubview:_emojiStack];
+    NSDictionary *symbols=@{@"selectAll":@"character.cursor.ibeam",@"cut":@"scissors",@"copy":@"doc.on.doc",@"paste":@"doc.on.clipboard",@"undo":@"arrow.uturn.backward",@"redo":@"arrow.uturn.forward",@"left":@"chevron.left",@"right":@"chevron.right",@"start":@"arrow.left.to.line",@"end":@"arrow.right.to.line",@"snippets":@"text.badge.plus"};
     for(NSString *key in KBToolKeys()){
         UIButton *button=[self button:key symbol:symbols[key]];
-        if([@[@"left",@"right"] containsObject:key]){
-            [button addTarget:self action:@selector(cursorDown:) forControlEvents:UIControlEventTouchDown];
-            [button addTarget:self action:@selector(cursorUp:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel|UIControlEventTouchDragExit];
-        }else [button addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
+        [button addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
+        if([@[@"left",@"right"] containsObject:key])[button addTarget:self action:@selector(stopRepeat) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel|UIControlEventTouchDragExit];
+        if([@[@"left",@"right"] containsObject:key]){UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(cursorHold:)];[button addGestureRecognizer:hold];}
+    }
+    if(@available(iOS 16.0,*)){
+        UIPasteControlConfiguration *configuration=[UIPasteControlConfiguration new];configuration.displayMode=UIPasteControlDisplayModeIconOnly;
+        _paste=[[UIPasteControl alloc] initWithConfiguration:configuration];_paste.accessibilityLabel=KT(@"paste");
+        [_paste.widthAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
     }
     _hide=[self button:@"dismiss" symbol:@"chevron.down"];
     [_hide setImage:[UIImage systemImageNamed:@"chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
     [_hide addTarget:self action:@selector(tap:) forControlEvents:UIControlEventTouchUpInside];
+    [_hide addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(openSettings:)]];
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(trackpad:)];pan.minimumNumberOfTouches=2;[self addGestureRecognizer:pan];
     _gear=[self button:@"settings" symbol:@"gearshape"];
     [_gear addTarget:self action:@selector(showSettings) forControlEvents:UIControlEventTouchUpInside];
     for(UIButton *button in @[_hide,_gear]){button.translatesAutoresizingMaskIntoConstraints=YES;button.tintColor=KBAccent();[_toolCap addSubview:button];}
@@ -285,12 +350,13 @@ static NSTimer *KBStateTimer;
 - (void)reload{
     [self stopRepeat];
     NSDictionary *prefs=KBPrefs();
-    BOOL single=[prefs[@"layout"] isEqual:@"single"];
+    BOOL single=_compact||[prefs[@"layout"] isEqual:@"single"];
     BOOL emoji=[prefs[@"enabled"] boolValue]&&[prefs[@"emojiEnabled"] boolValue]&&![prefs[@"mode"] isEqual:@"tools"];
     BOOL tools=[prefs[@"enabled"] boolValue]&&![prefs[@"mode"] isEqual:@"emoji"];
     for(UIView *view in _tools.arrangedSubviews){[_tools removeArrangedSubview:view];[view removeFromSuperview];}
     for(UIView *view in _emojiStack.arrangedSubviews){[_emojiStack removeArrangedSubview:view];[view removeFromSuperview];}
     if(tools)for(NSString *key in prefs[@"toolOrder"]){if([prefs[@"enabledTools"] containsObject:key]){
+        if([key isEqual:@"paste"]){if(_paste)[_tools addArrangedSubview:_paste];continue;}
         UIButton *button=_buttons[key];BOOL text=[prefs[@"displayStyle"] isEqual:@"text"];
         button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];button.titleLabel.adjustsFontForContentSizeCategory=YES;
         [button setTitle:text?KT(key):nil forState:UIControlStateNormal];
@@ -303,7 +369,7 @@ static NSTimer *KBStateTimer;
     if(emoji)for(NSString *e in list){
         UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];button.titleLabel.font=[UIFont systemFontOfSize:24];[button setTitle:e forState:UIControlStateNormal];
         button.accessibilityLabel=e;button.accessibilityTraits=UIAccessibilityTraitKeyboardKey;
-        [button.widthAnchor constraintEqualToConstant:44].active=YES;
+        [button.widthAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
         [button addTarget:self action:@selector(emojiTap:) forControlEvents:UIControlEventTouchUpInside];
         [(single?_tools:_emojiStack) addArrangedSubview:button];
     }
@@ -336,6 +402,9 @@ static NSTimer *KBStateTimer;
     UIColor *foreground=KBForeground(self.traitCollection);
     for(UIButton *button in _buttons.allValues){button.tintColor=foreground;[button setTitleColor:foreground forState:UIControlStateNormal];}
     CGFloat width=MAX(0,self.bounds.size.width-12),y=4;
+    BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
+    if(compact!=_compact){_compact=compact;[self reload];}
+    _toolCap.clipsToBounds=YES;_emojiCap.clipsToBounds=YES;
     if(!_emojiCap.hidden){_emojiCap.frame=CGRectMake(6,y,width,KBRowHeight);y+=KBRowHeight+4;}
     _toolCap.frame=CGRectMake(6,y,width,KBRowHeight);
     _toolEffect.frame=_toolCap.bounds;_emojiEffect.frame=_emojiCap.bounds;
@@ -346,6 +415,7 @@ static NSTimer *KBStateTimer;
     for(UIStackView *stack in @[_tools,_emojiStack]){
         CGFloat contentWidth=0;
         for(UIView *view in stack.arrangedSubviews)contentWidth+=MAX(44,[view intrinsicContentSize].width)+2;
+        if(stack==_emojiStack)contentWidth=MAX(contentWidth,_emoji.bounds.size.width);
         stack.frame=CGRectMake(0,0,contentWidth,KBRowHeight);
         ((UIScrollView*)stack.superview).contentSize=CGSizeMake(contentWidth,KBRowHeight);
         stack.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;
@@ -361,44 +431,72 @@ static NSTimer *KBStateTimer;
     BOOL editable=KBEligible(r);
     _buttons[@"copy"].enabled=has;
     _buttons[@"cut"].enabled=has&&editable;
-    _buttons[@"paste"].enabled=editable&&[r canPerformAction:@selector(paste:) withSender:nil];
+    if(@available(iOS 16.0,*)){UIPasteControl *paste=(id)_paste;paste.target=editable?(id<UIPasteConfigurationSupporting>)r:nil;paste.enabled=editable&&UIPasteboard.generalPasteboard.hasStrings;}
     _buttons[@"selectAll"].enabled=[r canPerformAction:@selector(selectAll:) withSender:nil];
     NSUndoManager *um=r.undoManager;
-    _buttons[@"undo"].enabled=um.canUndo;_buttons[@"redo"].enabled=um.canRedo;
+    BOOL native=!KBWebInput(r);
+    _buttons[@"undo"].enabled=native&&um.canUndo;_buttons[@"redo"].enabled=native&&um.canRedo;
+    for(NSString *key in @[@"left",@"right",@"start",@"end"])_buttons[key].enabled=native&&editable;
+    _buttons[@"snippets"].enabled=editable;
     for(UIButton *b in _buttons.allValues)b.alpha=b.enabled?1:.35;
 }
 - (void)tap:(UIButton *)b{
     UIResponder *r=self.target;if(!r)return;
-    NSString *k=b.accessibilityIdentifier;
+    NSString *k=b.accessibilityIdentifier;KBHaptic();
     if([k isEqual:@"selectAll"]){if([r canPerformAction:@selector(selectAll:) withSender:nil])[(id)r selectAll:nil];}
     else if([k isEqual:@"cut"]){if([r canPerformAction:@selector(cut:) withSender:nil])[(id)r cut:nil];}
     else if([k isEqual:@"copy"]){if([r canPerformAction:@selector(copy:) withSender:nil])[(id)r copy:nil];}
-    else if([k isEqual:@"paste"]){if([r canPerformAction:@selector(paste:) withSender:nil])[(id)r paste:nil];}
     else if([k isEqual:@"undo"]){if(r.undoManager.canUndo)[r.undoManager undo];}
     else if([k isEqual:@"redo"]){if(r.undoManager.canRedo)[r.undoManager redo];}
+    else if([k isEqual:@"left"]||[k isEqual:@"right"])KBMoveCursor(r,[k isEqual:@"left"]?-1:1);
+    else if([k isEqual:@"start"]||[k isEqual:@"end"]){id<UITextInput> in=KBInput(r);if(!KBWebInput(r)){UITextPosition *p=[k isEqual:@"start"]?in.beginningOfDocument:in.endOfDocument;if(p)in.selectedTextRange=[in textRangeFromPosition:p toPosition:p];}}
+    else if([k isEqual:@"snippets"])[self showSnippets];
     else if([k isEqual:@"dismiss"]){[r resignFirstResponder];}
         [self updateStates];
 }
 - (void)emojiTap:(UIButton *)b{
     UIResponder *r=self.target;NSString *e=[b titleForState:UIControlStateNormal];
     if(!r||!KBEligible(r)||!KBValidEmoji(e)||![r conformsToProtocol:@protocol(UIKeyInput)])return;
-    [(id<UIKeyInput>)r insertText:e];
+    KBHaptic();[(id<UIKeyInput>)r insertText:e];
     NSMutableArray *rec=[KBPrefs()[@"recent"] mutableCopy];[rec removeObject:e];[rec insertObject:e atIndex:0];
     while(rec.count>KBMaxRecent)[rec removeLastObject];
     KBPrefs()[@"recent"]=rec;
-    [NSUserDefaults.standardUserDefaults setObject:[KBPrefs() copy] forKey:KBDefaultsKey]; // no reload while the user taps
+    KBPersist(); // no reload while the user taps
 }
-- (void)cursorDown:(UIButton *)b{
-    [self stopRepeat];
-    _repeatDir=[b.accessibilityIdentifier isEqual:@"left"]?-1:1;
-    UIResponder *r=self.target;if(r)KBMoveCursor(r,_repeatDir);
+- (void)cursorHold:(UILongPressGestureRecognizer *)gesture{
+    if(gesture.state!=UIGestureRecognizerStateBegan){if(gesture.state!=UIGestureRecognizerStateChanged)[self stopRepeat];return;}
+    [self stopRepeat];_heldArrow=gesture;_repeatDir=[gesture.view.accessibilityIdentifier isEqual:@"left"]?-1:1;
+    KBMoveCursor(self.target,_repeatDir);KBHaptic();
     __weak KBBar *weakSelf=self;
-    _repeat=[NSTimer scheduledTimerWithTimeInterval:0.4 repeats:NO block:^(NSTimer *t){(void)t;KBBar *s=weakSelf;if(!s)return;
-        s->_repeat=[NSTimer scheduledTimerWithTimeInterval:0.06 repeats:YES block:^(NSTimer *t2){(void)t2;KBBar *s2=weakSelf;UIResponder *rr=s2.target;if(!s2||!rr||!rr.isFirstResponder){[s2 stopRepeat];return;}KBMoveCursor(rr,s2->_repeatDir);}];}];
+    // Approved exception: the only timer exists exclusively during an active arrow hold.
+    _repeat=[NSTimer scheduledTimerWithTimeInterval:.065 repeats:YES block:^(NSTimer *timer){
+        KBBar *bar=weakSelf;if(!bar){[timer invalidate];return;}
+        UIGestureRecognizerState state=bar->_heldArrow.state;UIResponder *field=bar.target;
+        if(!bar->_heldArrow||(state!=UIGestureRecognizerStateBegan&&state!=UIGestureRecognizerStateChanged)||!field.isFirstResponder||!KBEligible(field)||((UIView*)field).inputAccessoryView!=bar||!bar.window||UIApplication.sharedApplication.applicationState!=UIApplicationStateActive){[bar stopRepeat];return;}
+        KBMoveCursor(field,bar->_repeatDir);
+    }];
 }
-- (void)cursorUp:(id)x{(void)x;[self stopRepeat];[self updateStates];}
-- (void)stopRepeat{[_repeat invalidate];_repeat=nil;}
-- (void)willMoveToWindow:(UIWindow *)w{if(!w)[self stopRepeat];[super willMoveToWindow:w];}
+- (void)stopRepeat{[_repeat invalidate];_repeat=nil;_heldArrow=nil;}
+- (void)willMoveToWindow:(UIWindow *)window{if(!window)[self stopRepeat];[super willMoveToWindow:window];}
+- (void)dealloc{[_repeat invalidate];}
+- (void)trackpad:(UIPanGestureRecognizer *)gesture{
+    if(gesture.state==UIGestureRecognizerStateBegan)_panRemainder=0;
+    if(gesture.state!=UIGestureRecognizerStateChanged)return;
+    _panRemainder+=[gesture translationInView:self].x;[gesture setTranslation:CGPointMake(0,0) inView:self];
+    NSInteger steps=MIN(32,(NSInteger)(fabs(_panRemainder)/12));int dir=_panRemainder<0?-1:1;
+    for(NSInteger i=0;i<steps;i++)KBMoveCursor(self.target,dir);
+    _panRemainder-=steps*12*dir;[self updateStates];
+}
+- (void)showSnippets{
+    UIViewController *top=((UIView*)self.target).window.rootViewController;while(top.presentedViewController)top=top.presentedViewController;if(!top)return;
+    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:KT(@"snippets") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak UIResponder *field=self.target;
+    for(NSDictionary *item in KBPrefs()[@"snippets"]){NSString *text=item[@"value"];if(!text.length||![item[@"label"] length])continue;
+        [sheet addAction:[UIAlertAction actionWithTitle:item[@"label"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){(void)a;UIResponder *target=field;if(KBEligible(target)&&[target conformsToProtocol:@protocol(UIKeyInput)])[(id<UIKeyInput>)target insertText:text];}]];}
+    [sheet addAction:[UIAlertAction actionWithTitle:KT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView=_buttons[@"snippets"];sheet.popoverPresentationController.sourceRect=_buttons[@"snippets"].bounds;
+    [top presentViewController:sheet animated:YES completion:nil];
+}
 - (void)openSettings:(UILongPressGestureRecognizer *)g{
     if(g.state!=UIGestureRecognizerStateBegan)return;
     [self showSettings];
@@ -431,19 +529,23 @@ static NSTimer *KBStateTimer;
     self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
 }
 - (void)close{UIResponder *target=self.returnTarget;[self dismissViewControllerAnimated:YES completion:^{[target becomeFirstResponder];}];}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{(void)t;return 4;}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t{(void)t;return 5;}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s{(void)t;
-    if(s==0)return 7;if(s==3)return (NSInteger)KBToolKeys().count;if(s==1)return (NSInteger)[KBPrefs()[@"chosen"] count]+1;return 1;}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s{(void)t;return s==0?KT(@"mode"):s==1?KT(@"chosen"):s==3?KT(@"toolOrder"):nil;}
+    if(s==4)return (NSInteger)[KBPrefs()[@"snippets"] count];if(s==0)return 12;if(s==3)return (NSInteger)KBToolKeys().count;if(s==1)return (NSInteger)[KBPrefs()[@"chosen"] count]+1;return 1;}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s{(void)t;return s==0?KT(@"mode"):s==1?KT(@"chosen"):s==3?KT(@"toolOrder"):s==4?KT(@"snippets"):nil;}
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section{(void)table;return section==0?KT(@"settingsHint"):nil;}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip{
     UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     c.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;c.contentView.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;c.backgroundColor=KBPurple();c.textLabel.textColor=UIColor.whiteColor;
     c.textLabel.numberOfLines=0;c.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];c.textLabel.adjustsFontForContentSizeCategory=YES;
-    if(ip.section==3){
+    if(ip.section==4){c.textLabel.text=KBPrefs()[@"snippets"][(NSUInteger)ip.row][@"label"];
+    }else if(ip.section==3){
         NSString *key=KBPrefs()[@"toolOrder"][(NSUInteger)ip.row];c.textLabel.text=KT(key);
         UISwitch *toggle=[UISwitch new];toggle.tag=ip.row;toggle.on=[KBPrefs()[@"enabledTools"] containsObject:key];toggle.accessibilityLabel=KT(key);
         [toggle addTarget:self action:@selector(toolChanged:) forControlEvents:UIControlEventValueChanged];c.editingAccessoryView=toggle;
+    }else if(ip.section==0&&ip.row>=9){NSString *key=@[@"email",@"phone",@"address"][(NSUInteger)ip.row-9];c.textLabel.text=KT(key);c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;
+    }else if(ip.section==0&&(ip.row==7||ip.row==8)){
+        NSString *key=ip.row==7?@"haptics":@"allowEngines";c.textLabel.text=KT(key);UISwitch *toggle=[UISwitch new];toggle.tag=ip.row;toggle.on=[KBPrefs()[key] boolValue];toggle.accessibilityLabel=KT(key);[toggle addTarget:self action:@selector(preferenceChanged:) forControlEvents:UIControlEventValueChanged];c.editingAccessoryView=toggle;
     }else if(ip.section==0&&ip.row==6){
         c.textLabel.text=[NSString stringWithFormat:@"%@ · %@",KT(@"color"),KT(KBPrefs()[@"colorMode"])];
     }else if(ip.section==0&&(ip.row==3||ip.row==5)){
@@ -468,7 +570,7 @@ static NSTimer *KBStateTimer;
     }else{c.textLabel.text=KT(@"clearRecent");c.textLabel.textColor=KBAccent();}
     return c;
 }
-- (void)preferenceChanged:(UISwitch *)toggle{KBPrefs()[toggle.tag==3?@"enabled":@"autoRecent"]=@(toggle.on);KBSave();}
+- (void)preferenceChanged:(UISwitch *)toggle{KBPrefs()[toggle.tag==3?@"enabled":toggle.tag==7?@"haptics":toggle.tag==8?@"allowEngines":@"autoRecent"]=@(toggle.on);KBSave();}
 - (void)toolChanged:(UISwitch *)toggle{
     NSString *key=KBPrefs()[@"toolOrder"][(NSUInteger)toggle.tag];NSMutableArray *tools=[KBPrefs()[@"enabledTools"] mutableCopy];
     [tools removeObject:key];if(toggle.on)[tools addObject:key];KBPrefs()[@"enabledTools"]=tools;KBSave();
@@ -476,6 +578,7 @@ static NSTimer *KBStateTimer;
 - (void)emojiChanged:(UISwitch *)toggle{KBPrefs()[@"emojiEnabled"]=@(toggle.on);KBSave();}
 - (void)modeChanged:(UISegmentedControl *)sc{KBPrefs()[@"mode"]=@[@"tools",@"emoji",@"both"][(NSUInteger)sc.selectedSegmentIndex];KBSave();}
 - (UITableViewCellEditingStyle)tableView:(UITableView *)t editingStyleForRowAtIndexPath:(NSIndexPath *)ip{(void)t;
+    if(ip.section==4)return UITableViewCellEditingStyleDelete;
     if(ip.section==1)return (NSUInteger)ip.row<[KBPrefs()[@"chosen"] count]?UITableViewCellEditingStyleDelete:UITableViewCellEditingStyleInsert;
     return UITableViewCellEditingStyleNone;}
 - (BOOL)tableView:(UITableView *)t shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)ip{(void)t;return ip.section==1;}
@@ -487,6 +590,7 @@ static NSTimer *KBStateTimer;
     if(from.section==3){NSMutableArray *order=[KBPrefs()[@"toolOrder"] mutableCopy];NSString *key=order[(NSUInteger)from.row];[order removeObjectAtIndex:(NSUInteger)from.row];[order insertObject:key atIndex:(NSUInteger)to.row];KBPrefs()[@"toolOrder"]=order;KBSave();[t reloadData];return;}
     NSMutableArray *ch=[KBPrefs()[@"chosen"] mutableCopy];NSString *e=ch[(NSUInteger)from.row];[ch removeObjectAtIndex:(NSUInteger)from.row];[ch insertObject:e atIndex:(NSUInteger)to.row];KBPrefs()[@"chosen"]=ch;KBSave();}
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip{
+    if(ip.section==4&&style==UITableViewCellEditingStyleDelete){NSMutableArray *items=[KBPrefs()[@"snippets"] mutableCopy];[items removeObjectAtIndex:(NSUInteger)ip.row];KBPrefs()[@"snippets"]=items;KBSave();[t reloadData];return;}
     if(style==UITableViewCellEditingStyleDelete){NSMutableArray *ch=[KBPrefs()[@"chosen"] mutableCopy];[ch removeObjectAtIndex:(NSUInteger)ip.row];KBPrefs()[@"chosen"]=ch;KBSave();[t deleteRowsAtIndexPaths:@[ip] withRowAnimation:UITableViewRowAnimationAutomatic];}
     else if(style==UITableViewCellEditingStyleInsert)[self addEmoji];
 }
@@ -494,10 +598,27 @@ static NSTimer *KBStateTimer;
     [t deselectRowAtIndexPath:ip animated:YES];
     if(ip.section==0&&ip.row==0){NSArray *modes=@[@"tools",@"emoji",@"both"];NSUInteger next=([modes indexOfObject:KBPrefs()[@"mode"]]+1)%modes.count;KBPrefs()[@"mode"]=modes[next];KBSave();[t reloadData];}
     if(ip.section==0&&ip.row==6)[self chooseColor:ip];
+    if(ip.section==4)[self editSnippetItem:KBPrefs()[@"snippets"][(NSUInteger)ip.row]];
+    if(ip.section==0&&ip.row>=9)[self editSnippet:@[@"email",@"phone",@"address"][(NSUInteger)ip.row-9]];
     if(ip.section==0&&ip.row==4){KBPrefs()[@"displayStyle"]=[KBPrefs()[@"displayStyle"] isEqual:@"text"]?@"icons":@"text";KBSave();[t reloadData];}
     if(ip.section==0&&ip.row==1){KBPrefs()[@"layout"]=[KBPrefs()[@"layout"] isEqual:@"single"]?@"double":@"single";KBSave();[t reloadData];}
     if(ip.section==1&&(NSUInteger)ip.row==[KBPrefs()[@"chosen"] count])[self addEmoji];
     if(ip.section==2){KBPrefs()[@"recent"]=[NSMutableArray array];KBSave();}
+}
+- (void)editSnippet:(NSString *)key{
+    if([KBPrefs()[@"snippets"] count]>=20)return;
+    [self editSnippetItem:@{@"id":NSUUID.UUID.UUIDString,@"label":KT(key),@"value":@""}];
+}
+- (void)editSnippetItem:(NSDictionary *)item{
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:KT(@"snippets") message:nil preferredStyle:UIAlertControllerStyleAlert];
+    for(NSString *key in @[@"label",@"value"])[alert addTextFieldWithConfigurationHandler:^(UITextField *field){objc_setAssociatedObject(field,&KBSettingsFieldKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);field.text=item[key];field.autocorrectionType=UITextAutocorrectionTypeNo;field.accessibilityLabel=KT([key isEqual:@"label"]?@"title":@"text");}];
+    [alert addAction:[UIAlertAction actionWithTitle:KT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
+    __weak UIAlertController *weakAlert=alert;__weak KBSettings *weakSelf=self;
+    [alert addAction:[UIAlertAction actionWithTitle:KT(@"done") style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){(void)a;
+        NSDictionary *entry=@{@"id":item[@"id"],@"label":weakAlert.textFields[0].text?:@"",@"value":weakAlert.textFields[1].text?:@""};
+        NSMutableArray *items=[KBPrefs()[@"snippets"] mutableCopy];NSUInteger index=[items indexOfObjectPassingTest:^BOOL(NSDictionary *v,NSUInteger i,BOOL *stop){(void)i;(void)stop;return [v[@"id"] isEqual:item[@"id"]];}];
+        if(index!=NSNotFound)items[index]=entry;else [items addObject:entry];KBPrefs()[@"snippets"]=KBValidatedSnippets(items);KBSave();[weakSelf.tableView reloadData];}]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)chooseColor:(NSIndexPath *)index{
     UIAlertController *sheet=[UIAlertController alertControllerWithTitle:KT(@"color") message:KT(@"glassHint") preferredStyle:UIAlertControllerStyleActionSheet];
@@ -534,19 +655,19 @@ static NSTimer *KBStateTimer;
 @end
 @implementation KBController
 + (void)attach:(UIResponder *)r{
+    if(KBActiveField&&KBActiveField!=r)[self detach:KBActiveField];
     if(!KBEligible(r))return; // Disabled content retains settings access; module removal remains signing-only.
     UIView *v=(UIView*)r;
     if(v.inputAccessoryView!=nil && v.inputAccessoryView!=KBShared)return; // custom bars are never overridden
     if(!KBShared)KBShared=[KBBar new];
     KBShared.target=r;KBActiveField=r;
-    [KBShared reload];
+    [KBShared updateStates];
     CGRect f=KBShared.frame;f.size.width=v.window?v.window.bounds.size.width:UIScreen.mainScreen.bounds.size.width;KBShared.frame=f;
     if(v.inputAccessoryView!=KBShared){
         if([r isKindOfClass:UITextField.class])((UITextField*)r).inputAccessoryView=KBShared;else ((UITextView*)r).inputAccessoryView=KBShared;
         [v reloadInputViews];
     }
-    [KBStateTimer invalidate];
-    KBStateTimer=[NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES block:^(NSTimer *t){(void)t;if(!KBActiveField||!KBActiveField.isFirstResponder){[KBController detach:nil];return;}[KBShared updateStates];}];
+
 }
 + (void)detach:(UIResponder *)r{
     if(r&&r!=KBActiveField)return;
@@ -554,23 +675,46 @@ static NSTimer *KBStateTimer;
     if(f&&KBShared&&((UIView*)f).inputAccessoryView==KBShared){
         if([f isKindOfClass:UITextField.class])((UITextField*)f).inputAccessoryView=nil;else if([f isKindOfClass:UITextView.class])((UITextView*)f).inputAccessoryView=nil;
     }
-    [KBShared stopRepeat];
-    KBShared.target=nil;KBActiveField=nil;
-    [KBStateTimer invalidate];KBStateTimer=nil;
+    [KBShared stopRepeat];KBShared.target=nil;KBActiveField=nil;
 }
 + (void)began:(NSNotification *)n{[self attach:n.object];}
 + (void)ended:(NSNotification *)n{[self detach:n.object];}
 + (void)background:(NSNotification *)n{(void)n;[self detach:nil];}
 + (void)configChanged:(NSNotification *)n{(void)n;[KBShared reload];}
++ (void)selection:(NSNotification *)n{if(n.object==KBActiveField)[KBShared updateStates];}
++ (void)keyboardHidden:(NSNotification *)n{(void)n;[KBShared stopRepeat];}
++ (void)keyboardChanged:(NSNotification *)n{(void)n;if(KBActiveField&&!KBEligible(KBActiveField))[self detach:nil];[KBShared setNeedsLayout];}
 @end
 
+static void KBObserveSelection(Class cls){
+    SEL selector=@selector(setSelectedTextRange:);Method method=class_getInstanceMethod(cls,selector);if(!method)return;
+    IMP original=method_getImplementation(method);
+    IMP replacement=imp_implementationWithBlock(^(UIResponder *field,UITextRange *range){
+        ((void(*)(id,SEL,UITextRange*))original)(field,selector,range);
+        if(field==KBActiveField){if(!KBEligible(field)||((UIView*)field).inputAccessoryView!=KBShared)[KBController detach:field];else [KBShared updateStates];}
+    });
+    class_replaceMethod(cls,selector,replacement,method_getTypeEncoding(method));
+}
+static void KBObserveSecureTraits(Class cls){
+    SEL secure=@selector(setSecureTextEntry:);Method sm=class_getInstanceMethod(cls,secure);IMP si=method_getImplementation(sm);
+    class_replaceMethod(cls,secure,imp_implementationWithBlock(^(UIResponder *field,BOOL value){((void(*)(id,SEL,BOOL))si)(field,secure,value);if(field==KBActiveField&&!KBEligible(field))[KBController detach:field];}),method_getTypeEncoding(sm));
+    SEL content=@selector(setTextContentType:);Method cm=class_getInstanceMethod(cls,content);IMP ci=method_getImplementation(cm);
+    class_replaceMethod(cls,content,imp_implementationWithBlock(^(UIResponder *field,NSString *value){((void(*)(id,SEL,id))ci)(field,content,value);if(field==KBActiveField&&!KBEligible(field))[KBController detach:field];}),method_getTypeEncoding(cm));
+}
 __attribute__((constructor)) static void MirsaKeyboardBarInit(void){
     dispatch_async(dispatch_get_main_queue(),^{
+        KBObserveSelection(UITextField.class);KBObserveSelection(UITextView.class);
+        KBObserveSecureTraits(UITextField.class);KBObserveSecureTraits(UITextView.class);
         NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
         [nc addObserver:KBController.class selector:@selector(began:) name:UITextFieldTextDidBeginEditingNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(began:) name:UITextViewTextDidBeginEditingNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(ended:) name:UITextFieldTextDidEndEditingNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(ended:) name:UITextViewTextDidEndEditingNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(selection:) name:UITextViewTextDidChangeNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(selection:) name:UITextFieldTextDidChangeNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(keyboardHidden:) name:UIKeyboardWillHideNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(keyboardHidden:) name:UIApplicationWillResignActiveNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:MirsaKeyboardBarConfigDidChange object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:UIContentSizeCategoryDidChangeNotification object:nil];

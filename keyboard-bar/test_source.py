@@ -29,5 +29,5 @@ class T(unittest.TestCase):
   for x in ['UIAccessibilityIsReduceMotionEnabled','MirsaAddonsLongCaptureWillBegin','isDragging','removeAnimationForKey','fillMode=kCAFillModeBackwards','LMMaxPerTick']:self.assertIn(x,s)
  def test_keyboard_contract(self):
   s=(ROOT/'keyboard-bar/KeyboardBar.m').read_text()
-  for x in ['secureTextEntry','inputAccessoryView!=nil','rangeOfComposedCharacterSequence','canPerformAction','invalidate','KBValidEmoji']:self.assertIn(x,s)
+  for x in ['secureTextEntry','inputAccessoryView!=nil','UITextLayoutDirectionLeft','canPerformAction','invalidate','KBValidEmoji']:self.assertIn(x,s)
 if __name__=='__main__':unittest.main(verbosity=2)

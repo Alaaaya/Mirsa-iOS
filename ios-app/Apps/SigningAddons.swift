@@ -61,7 +61,7 @@ enum SigningAddons {
             configurations.append(("MirsaLongShot.json", ["enabled": true, "language": language]))
             info["NSPhotoLibraryAddUsageDescription"] = SigningAddonsText.photoReason
         }
-        if options.keyboardBar { configurations.append(("MirsaKeyboardBar.plist", ["enabled": true, "mode": "both", "language": language, "layout": "double", "displayStyle": "icons", "emojiEnabled": true, "autoRecent": true, "colorMode": "automatic", "chosen": ["😀", "😂", "❤️", "👍"]])) }
+        if options.keyboardBar { configurations.append(("MirsaKeyboardBar.plist", try KeyboardBarConfiguration.load().seed(language: language))) }
         if options.listMotion { configurations.append(("MirsaListMotion.plist", ["enabled": true, "style": "slide", "speed": 1.0, "down": false])) }
         for (filename, value) in configurations {
             let destination = app.appendingPathComponent(filename)
@@ -70,7 +70,8 @@ enum SigningAddons {
             let bytes = filename.hasSuffix(".json")
                 ? try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
                 : try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
-            guard bytes.count <= 4096 else { throw failure }
+            let limit = filename == "MirsaKeyboardBar.plist" ? 256 * 1024 : 4096
+            guard bytes.count <= limit else { throw failure }
             try bytes.write(to: destination, options: .atomic)
         }
         try IPAEditorService.run("inject", input: app, executable: name, libraries: assets, newFirst: false)
