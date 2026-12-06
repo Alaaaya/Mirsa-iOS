@@ -136,7 +136,7 @@ class SigningSoundSourceTests(unittest.TestCase):
 
     def test_local_speech_has_cancel_timeout_and_no_network_client(self):
         source = (APPS / "SigningSoundSpeech.swift").read_text()
-        for token in ["AVSpeechSynthesizer", "speechVoices()", "text.count <= 500", "seconds <= SigningSoundWorkspace.maximumSeconds", ".now() + 30", "withTaskCancellationHandler", "stopSpeaking", "commonFormat: pcm.format.commonFormat"]:
+        for token in ["AVSpeechSynthesizer", "speechVoices()", "text.unicodeScalars.count <= 500", "seconds <= SigningSoundWorkspace.maximumSeconds", ".now() + 30", "withTaskCancellationHandler", "stopSpeaking", "commonFormat: pcm.format.commonFormat"]:
             self.assertIn(token, source)
         self.assertNotIn("URLSession", source)
         self.assertNotIn("https://", source)
@@ -179,8 +179,10 @@ class SigningSoundSourceTests(unittest.TestCase):
         editor = (APPS / "SigningSoundEditor.swift").read_text()
         self.assertIn('onlineVoiceIdentifier = "mirsa-online"', editor)
         self.assertLess(editor.index("Text(SigningSoundText.text(.mirsaVoice))"), editor.index("ForEach(model.voices)"))
-        self.assertIn("ProgressView(SigningSoundText.text(.onlineProgress))", editor)
-        self.assertIn("generated = try await onlineVoiceProvider(text, workspace.root)", editor)
+        self.assertIn("ProgressView(SigningSoundText.text(.onlineProgress), value:", editor)
+        self.assertIn("generated = try await SigningSoundOnlineVoice.generate(text: text, targetDuration: min(entry.seconds, 60))", editor)
+        self.assertIn("error.code == .notConnectedToInternet", editor)
+        self.assertIn("throw SigningSoundWorkspace.fail(.onlineFailed)", editor)
         self.assertIn("workspace.replace(entry, with: generated, persist: persist)", editor)
         self.assertNotIn("URLSession", editor)
         self.assertIn("selectedVoiceIdentifier == nil || model.busy", editor)

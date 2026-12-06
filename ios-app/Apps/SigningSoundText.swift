@@ -2,7 +2,7 @@ import Foundation
 
 enum SigningSoundText {
     enum Key: CaseIterable {
-        case title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress
+        case title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress, onlineFailed, cancelVoice
     }
     static func text(_ key: Key, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         let column: Int
@@ -23,6 +23,8 @@ enum SigningSoundText {
         .mirsaVoice: ["Mirsa voice", "صوت مرسى", "Mirsa-Stimme", "Dengê Mirsa", "دەنگی Mirsa"],
         .onlineOnly: ["Online only", "بحاجة إنترنت", "Nur online", "Tenê serhêl", "تەنها ئۆنلاین"],
         .onlineUnavailable: ["Mirsa voice needs an internet connection. Try again online or choose an installed voice.", "صوت مرسى بحاجة إنترنت. جرّب لما تتصل أو اختار صوت مثبت.", "Die Mirsa-Stimme benötigt Internet. Versuche es online erneut oder wähle eine installierte Stimme.", "Dengê Mirsa hewcedarê înternetê ye. Dema girêdayî bî dîsa biceribîne an dengeke sazkirî hilbijêre.", "دەنگی Mirsa پێویستی بە ئینتەرنێتە. کاتێک پەیوەست بوویت دووبارە هەوڵ بدەوە یان دەنگێکی دامەزراو هەڵبژێرە."],
+        .cancelVoice: ["Cancel generation", "إلغاء التوليد", "Erzeugung abbrechen", "Çêkirinê betal bike", "دروستکردن هەڵبوەشێنەوە"],
+        .onlineFailed: ["Mirsa voice could not be generated. Try again or choose an installed voice.", "ما قدرنا نولّد صوت مرسى. جرّب من جديد أو اختار صوت مثبت.", "Die Mirsa-Stimme konnte nicht erzeugt werden. Versuche es erneut oder wähle eine installierte Stimme.", "Dengê Mirsa nehat çêkirin. Dîsa biceribîne an dengeke sazkirî hilbijêre.", "دەنگی Mirsa دروست نەکرا. دووبارە هەوڵ بدەوە یان دەنگێکی دامەزراو هەڵبژێرە."],
         .onlineProgress: ["Preparing Mirsa voice…", "عم نجهّز صوت مرسى…", "Mirsa-Stimme wird vorbereitet…", "Dengê Mirsa tê amadekirin…", "دەنگی Mirsa ئامادە دەکرێت…"],
         .editSubtitle: ["Name, icon, version, sounds and your own files", "الاسم، الأيقونة، الإصدار، الأصوات وملفاتك الخاصة", "Name, Symbol, Version, Sounds und eigene Dateien", "Nav, îkon, guherto, deng û pelên te", "ناو، ئایکۆن، وەشان، دەنگ و فایلەکانی خۆت"],
         .savedPolicy: ["Saved with this project for every certificate and update. Re-sign to apply.", "محفوظة مع المشروع لكل الشهادات والتحديثات. وقّع من جديد لتطبيقها.", "Für jedes Zertifikat und Update im Projekt gespeichert. Zum Anwenden erneut signieren.", "Ji bo her sertîfîka û nûkirinê di projeyê de tê tomarkirin. Ji bo sepandinê dîsa îmze bike.", "لە پڕۆژەکەدا بۆ هەموو بڕوانامە و نوێکردنەوەیەک پاشەکەوت دەکرێت. بۆ جێبەجێکردن دووبارە واژۆ بکە."],

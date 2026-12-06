@@ -42,7 +42,7 @@ import NaturalLanguage
     func stopPreview() { previewSynthesizer.stopSpeaking(at: .immediate) }
     func preview(_ text: String, identifier: String) throws {
         stopPreview()
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.unicodeScalars.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
         guard let voice = Self.validatedVoice(identifier: identifier, text: text) else { throw SigningSoundWorkspace.fail(.voiceUnavailable) }
         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try AVAudioSession.sharedInstance().setActive(true)
@@ -90,7 +90,7 @@ import NaturalLanguage
         sink?.finish(CancellationError()); sink = nil
     }
     func generate(_ text: String, voiceIdentifier: String, inside root: URL) async throws -> URL {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.unicodeScalars.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
         guard let voice = Self.validatedVoice(identifier: voiceIdentifier, text: text) else { throw SigningSoundWorkspace.fail(.voiceUnavailable) }
         cancel()
         let operationID = UUID()

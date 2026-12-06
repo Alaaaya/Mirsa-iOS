@@ -8,12 +8,11 @@ import UniformTypeIdentifiers
     @Published var message: String?
     @Published var revision = 0
     @Published var preparingOnlineVoice = false
+    @Published var onlineVoiceProgress = 0.0
     @Published var voices: [SigningSoundVoicePolicy.Voice] = []
     @Published var voiceLanguage = SigningSoundSpeech.uiLanguage
     @Published var selectedVoiceIdentifier: String?
     static let onlineVoiceIdentifier = "mirsa-online"
-    // Supplied by the online provider owner; local voices never depend on this.
-    var onlineVoiceProvider: ((String, URL) async throws -> URL)?
     private var task: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private let speech = SigningSoundSpeech()
@@ -97,6 +96,10 @@ import UniformTypeIdentifiers
         catch { message = error.localizedDescription }
     }
     func stopVoicePreview() { speech.stopPreview() }
+    func cancelOnlineVoice() {
+        guard preparingOnlineVoice else { return }
+        task?.cancel()
+    }
     func generate(_ entry: SigningSoundWorkspace.Entry, text: String) {
         guard let workspace else { return }
         guard !busy, let identifier = selectedVoiceIdentifier else { return }
@@ -105,8 +108,21 @@ import UniformTypeIdentifiers
             let generated: URL
             if identifier == Self.onlineVoiceIdentifier {
                 preparingOnlineVoice = true
-                guard let onlineVoiceProvider else { throw SigningSoundOnlineVoiceError.unavailable }
-                generated = try await onlineVoiceProvider(text, workspace.root)
+                onlineVoiceProgress = 0
+                do {
+                    generated = try await SigningSoundOnlineVoice.generate(text: text, targetDuration: min(entry.seconds, 60)) { [weak self] value in
+                        self?.onlineVoiceProgress = value
+                    }
+                } catch is CancellationError { throw CancellationError() }
+                catch let error as URLError where error.code == .notConnectedToInternet || error.code == .networkConnectionLost {
+                    throw SigningSoundWorkspace.fail(.onlineUnavailable)
+                } catch let error as SigningSoundOnlineVoice.Failure {
+                    switch error {
+                    case .invalidInput: throw SigningSoundWorkspace.fail(.textLimit)
+                    case .invalidResult: throw SigningSoundWorkspace.fail(.invalid)
+                    default: throw SigningSoundWorkspace.fail(.onlineFailed)
+                    }
+                } catch { throw SigningSoundWorkspace.fail(.onlineFailed) }
             } else {
                 generated = try await speech.generate(text, voiceIdentifier: identifier, inside: workspace.root)
             }
@@ -165,7 +181,12 @@ struct SigningSoundEditor: View {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     Text(SigningSoundText.text(.policy)).font(.footnote).foregroundStyle(.secondary)
                     if model.busy {
-                        if model.preparingOnlineVoice { ProgressView(SigningSoundText.text(.onlineProgress)) }
+                        if model.preparingOnlineVoice {
+                            ProgressView(SigningSoundText.text(.onlineProgress), value: model.onlineVoiceProgress)
+                                .tint(MirsaPalette.accent)
+                            Button(SigningSoundText.text(.cancelVoice)) { model.cancelOnlineVoice() }
+                                .font(.footnote).tint(MirsaPalette.accent)
+                        }
                         else { ProgressView() }
                     }
                     if let message = model.message { Text(message).font(.footnote).foregroundStyle(.orange) }
@@ -201,7 +222,7 @@ struct SigningSoundEditor: View {
                         TextField(SigningSoundText.text(.text), text: $text, axis: .vertical)
                             .lineLimit(3...7)
                             .padding(14).mirsaCard(radius: MirsaRadius.m)
-                        Text("\(text.count)/500").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Text("\(text.unicodeScalars.count)/500").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         VStack(spacing: 0) {
                             Button { model.selectVoice(SigningSoundEditorModel.onlineVoiceIdentifier) } label: {
                                 HStack {
@@ -243,7 +264,7 @@ struct SigningSoundEditor: View {
         }
     }
     private var validVoiceText: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 500
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.unicodeScalars.count <= 500
     }
     private func voiceRow(_ voice: SigningSoundVoicePolicy.Voice) -> some View {
         HStack(spacing: 12) {
@@ -297,9 +318,4 @@ struct SigningSoundEditor: View {
         .mirsaCard(radius: MirsaRadius.m)
         .disabled(model.busy)
     }
-}
-
-enum SigningSoundOnlineVoiceError: LocalizedError {
-    case unavailable
-    var errorDescription: String? { SigningSoundText.text(.onlineUnavailable) }
 }
