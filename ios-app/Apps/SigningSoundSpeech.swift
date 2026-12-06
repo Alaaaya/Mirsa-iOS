@@ -1,10 +1,55 @@
 import Foundation
 import AVFoundation
+import NaturalLanguage
 
 /// Only system-installed voices, never a remote service or a cloned voice.
 @MainActor final class SigningSoundSpeech {
     private let synthesizer = AVSpeechSynthesizer()
     private var sink: Sink?
+    private var generationID: UUID?
+    private let previewSynthesizer = AVSpeechSynthesizer()
+
+    static var uiLanguage: String {
+        switch AppLanguageStore.snapshot {
+        case .arabic: return "ar"
+        case .english: return "en"
+        case .german: return "de"
+        case .kurmanji: return "kmr"
+        case .sorani: return "ckb"
+        }
+    }
+    static func textLanguage(_ text: String) -> String {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(String(text.prefix(500)))
+        let hypotheses = Dictionary(uniqueKeysWithValues: recognizer.languageHypotheses(withMaximum: 5).map { ($0.key.rawValue, $0.value) })
+        return SigningSoundVoicePolicy.textLanguage(text, fallback: uiLanguage, hypotheses: hypotheses)
+    }
+    static func availableVoices() -> [SigningSoundVoicePolicy.Voice] {
+        AVSpeechSynthesisVoice.speechVoices().map { voice in
+            let quality: Int
+            if #available(iOS 16.0, macOS 13.0, *), voice.quality == .premium { quality = 2 }
+            else { quality = voice.quality == .enhanced ? 1 : 0 }
+            return SigningSoundVoicePolicy.Voice(id: voice.identifier, name: voice.name, language: voice.language, quality: quality)
+        }
+    }
+    static func validatedVoice(identifier: String, text: String) -> AVSpeechSynthesisVoice? {
+        let language = textLanguage(text)
+        guard availableVoices().contains(where: { $0.id == identifier && SigningSoundVoicePolicy.language($0.language) == language }),
+              let voice = AVSpeechSynthesisVoice(identifier: identifier),
+              SigningSoundVoicePolicy.language(voice.language) == language else { return nil }
+        return voice
+    }
+    func stopPreview() { previewSynthesizer.stopSpeaking(at: .immediate) }
+    func preview(_ text: String, identifier: String) throws {
+        stopPreview()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
+        guard let voice = Self.validatedVoice(identifier: identifier, text: text) else { throw SigningSoundWorkspace.fail(.voiceUnavailable) }
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try AVAudioSession.sharedInstance().setActive(true)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = voice
+        previewSynthesizer.speak(utterance)
+    }
     private final class Sink: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<URL, Error>?
@@ -39,20 +84,17 @@ import AVFoundation
         }
     }
     func cancel() {
+        generationID = nil
+        stopPreview()
         synthesizer.stopSpeaking(at: .immediate)
         sink?.finish(CancellationError()); sink = nil
     }
-    func generate(_ text: String, inside root: URL) async throws -> URL {
+    func generate(_ text: String, voiceIdentifier: String, inside root: URL) async throws -> URL {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 500 else { throw SigningSoundWorkspace.fail(.textLimit) }
-        let prefix: String
-        switch AppLanguageStore.snapshot {
-        case .arabic: prefix = "ar"
-        case .english: prefix = "en"
-        case .german: prefix = "de"
-        case .kurmanji: prefix = "ku"
-        case .sorani: prefix = "ckb"
-        }
-        guard let voice = AVSpeechSynthesisVoice.speechVoices().first(where: { $0.language == prefix || $0.language.hasPrefix(prefix + "-") }) else { throw SigningSoundWorkspace.fail(.voiceUnavailable) }
+        guard let voice = Self.validatedVoice(identifier: voiceIdentifier, text: text) else { throw SigningSoundWorkspace.fail(.voiceUnavailable) }
+        cancel()
+        let operationID = UUID()
+        generationID = operationID
         let url = root.appendingPathComponent("speech-\(UUID().uuidString).caf")
         return try await withTaskCancellationHandler(operation: {
             try Task.checkCancellation()
@@ -64,12 +106,15 @@ import AVFoundation
                 synthesizer.write(utterance) { buffer in sink.receive(buffer) }
                 // Bound unavailable/broken system voices that never finish their callback stream.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self, weak sink] in
-                    guard let self, let sink, self.sink === sink else { return }
+                    guard let self, let sink, self.sink === sink, self.generationID == operationID else { return }
                     sink.finish(SigningSoundWorkspace.fail(.voiceUnavailable))
                     self.synthesizer.stopSpeaking(at: .immediate)
                     self.sink = nil
                 }
             }
-        }, onCancel: { Task { @MainActor in self.cancel() } })
+        }, onCancel: { Task { @MainActor in
+            guard self.generationID == operationID else { return }
+            self.cancel()
+        } })
     }
 }
