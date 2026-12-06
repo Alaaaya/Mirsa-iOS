@@ -14,8 +14,10 @@ import CryptoKit
             }
         }
     }
-    // A two-minute consumer cadence plus bounded generation and network recovery.
-    static let pollingTimeout: TimeInterval = 420
+    // Cover the complete 600-second server job lifetime, including renewable
+    // generation leases, plus a bounded response/download allowance. Individual
+    // network requests remain short; the two-minute label describes normal waiting.
+    static let pollingTimeout: TimeInterval = 660
     static let maximumBytes = 8 * 1024 * 1024
     static let formats: Set<String> = ["aac", "m4a", "caf", "wav", "aif", "aiff", "mp3"]
 
