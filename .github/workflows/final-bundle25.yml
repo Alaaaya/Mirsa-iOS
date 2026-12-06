@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.18"
+  MIRSA_RELEASE_BUILD: "8.544.19"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -133,6 +133,7 @@ jobs:
           python3 scripts/test-bootstrap-source.py
           python3 scripts/test-translation-nonfatal.py
           python3 scripts/tests/test_keyboard_central_contract.py
+          python3 scripts/test-keyboard-library-signatures.py
           python3 keyboard-bar/test_source.py
           python3 keyboard-bar/test_settings.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
@@ -164,6 +165,7 @@ jobs:
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
           OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
+          python3 scripts/verify-keyboard-library-signatures.py
           python3 addons-lock-shot/test_cleanup_source.py
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
@@ -200,6 +202,7 @@ jobs:
           cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
           bash build-ipa.sh
           python3 background-notifications/validate_ipa.py build/Mirsa.ipa
+          python3 scripts/verify-keyboard-library-signatures.py --ipa build/Mirsa.ipa
           python3 - <<'PYVERIFY'
           import hashlib, json, pathlib, plistlib, zipfile
           root = pathlib.Path(".")
@@ -238,6 +241,7 @@ jobs:
             build/SigningMP3Codec-source.zip
             build/device.sha256
             build/source-revision.txt
+            build/keyboard-library-signatures.json
           if-no-files-found: error
 
   simulator:
@@ -288,6 +292,7 @@ jobs:
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
           OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
+          python3 scripts/verify-keyboard-library-signatures.py
           python3 addons-lock-shot/test_cleanup_source.py
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
