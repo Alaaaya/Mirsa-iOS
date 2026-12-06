@@ -9,6 +9,10 @@
 #import "LongShotCore.h"
 #import "AddonStrings.h"
 
+// Cross-module signals, posted on the main thread, exactly once per started capture on every end path.
+// Other modules may observe them by name, with no link dependency.
+__attribute__((visibility("default"))) NSString *const MirsaAddonsLongCaptureWillBeginNotification = @"MirsaAddonsLongCaptureWillBegin";
+__attribute__((visibility("default"))) NSString *const MirsaAddonsLongCaptureDidEndNotification = @"MirsaAddonsLongCaptureDidEnd";
 static NSInteger gLang;
 static BOOL gEnabled, gObserving;
 static uint64_t gGeneration;         // bumps on start/cancel/finish
@@ -107,7 +111,7 @@ static void LSAlert(NSString *msg, NSArray<UIAlertAction *> *extra) {
 @property(nonatomic) LSPlan plan; @property(nonatomic) LSInput input;
 @property(nonatomic) CGPoint originalOffset; @property(nonatomic) BOOL originalInteraction;
 @property(nonatomic) int index, failures; @property(nonatomic) uint64_t gen; @property(nonatomic) uint64_t startNs;
-@property(nonatomic) BOOL grew; @property(nonatomic) CGContextRef canvas; @property(nonatomic,strong) dispatch_queue_t q;
+@property(nonatomic) BOOL grew; @property(nonatomic) BOOL ended; @property(nonatomic) CGContextRef canvas; @property(nonatomic,strong) dispatch_queue_t q;
 @property(nonatomic,strong) UIWindow *hud; @property(nonatomic,strong) UIButton *cancelButton;
 @end
 static MirsaLSSession *gSession;
@@ -149,6 +153,7 @@ static void LSFinish(MirsaLSSession *s, NSString *failKey) {
     if (s != gSession || s.gen != gGeneration) return;
     gGeneration++; gSession = nil; // late callbacks see a stale generation
     [s restore];
+    if (!s.ended) { s.ended = YES; [NSNotificationCenter.defaultCenter postNotificationName:MirsaAddonsLongCaptureDidEndNotification object:nil userInfo:@{@"result": failKey ? ([failKey isEqualToString:@"stopped"] ? @"cancelled" : @"failed") : @"completed"}]; }
     if (failKey) { gBusy = NO; dispatch_async(s.q, ^{ if (s.canvas) { CGContextRelease(s.canvas); s.canvas = NULL; } }); LSAlert(LST(failKey), nil); return; }
     NSString *notes = @""; if (s.plan.truncated) notes = [notes stringByAppendingFormat:@"%@\n", LST(@"trunc")];
     if (s.grew) notes = [notes stringByAppendingFormat:@"%@\n", LST(@"grew")];
@@ -256,6 +261,7 @@ static void LSStart(UIScrollView *sv, BOOL whole) {
     // Top-left origin, point units, matching UIKit drawing.
     CGContextTranslateCTM(s.canvas, 0, (CGFloat)plan.pixelH); CGContextScaleCTM(s.canvas, (CGFloat)plan.scale, -(CGFloat)plan.scale);
     gGeneration++; s.gen = gGeneration; gSession = s; gBusy = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:MirsaAddonsLongCaptureWillBeginNotification object:nil];
     sv.userInteractionEnabled = NO;
     LSShowHUD(s);
     LSScheduleStep(s);
@@ -297,9 +303,9 @@ static void LSAttach(void) {
         if (![s isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *w in ((UIWindowScene *)s).windows) {
             if (objc_getAssociatedObject(w, kLSAttached) || w.windowLevel > UIWindowLevelNormal) continue;
-            // Four finger tap: distinct from the three finger gestures used by the other Mirsa tools.
+            // Five finger single tap: no other Mirsa tool uses it (three finger gestures and four finger triple tap are taken) and it never competes with one or two finger interaction. The system screenshot offer is the main route on iPhone.
             UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:MirsaLSGesture.shared action:@selector(tap:)];
-            g.numberOfTouchesRequired = 4; g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO; g.delegate = MirsaLSGesture.shared;
+            g.numberOfTouchesRequired = 5; g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO; g.delegate = MirsaLSGesture.shared;
             [w addGestureRecognizer:g]; objc_setAssociatedObject(w, kLSAttached, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }

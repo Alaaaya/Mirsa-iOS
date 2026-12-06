@@ -34,7 +34,8 @@ static NSArray<UIWindowScene *> *ALScenes(void) {
     return r;
 }
 static void ALEvaluate(void);
-static void ALRefresh(void);
+static void ALRefreshWith(UIScene *extra);
+static void ALRefresh(void) { ALRefreshWith(nil); }
 
 @interface MirsaALCover : UIWindow
 @property(nonatomic,strong) UIButton *button;
@@ -70,12 +71,14 @@ static void ALRefresh(void);
 - (void)retry { if (al_manual_retry(&gState)) ALEvaluate(); }
 @end
 
-static void ALRefresh(void) {
+static void ALRefreshWith(UIScene *extra) {
     if (!gCovers) gCovers = [NSMapTable strongToStrongObjectsMapTable];
     BOOL want = al_cover_wanted(&gState);
     NSArray *scenes = ALScenes();
     NSMutableSet *keys = [NSMutableSet set];
-    if (scenes.count) for (UIWindowScene *s in scenes) [keys addObject:s]; else [keys addObject:NSNull.null];
+    for (UIWindowScene *s in scenes) [keys addObject:s];
+    if ([extra isKindOfClass:UIWindowScene.class]) [keys addObject:extra]; // scene still connecting
+    if (!keys.count) [keys addObject:NSNull.null];
     for (id k in [[gCovers keyEnumerator] allObjects]) if (![keys containsObject:k]) { MirsaALCover *c = [gCovers objectForKey:k]; c.hidden = YES; [gCovers removeObjectForKey:k]; }
     for (id k in keys) {
         MirsaALCover *c = [gCovers objectForKey:k];
@@ -138,7 +141,11 @@ void MirsaAppLockConfigure(NSDictionary *cfg) {
             BOOL prompt = al_did_become_active(&gState, ALNow()); ALRefresh();
             if (prompt) ALEvaluate();
         }];
-        [nc addObserverForName:UISceneWillConnectNotification object:nil queue:q usingBlock:^(NSNotification *__unused n) { ALRefresh(); }];
+        // Earliest hooks: the cover is created synchronously when a scene connects and again whenever any window
+        // becomes visible, in the same run loop turn, so it commits in the same frame as that window.
+        [nc addObserverForName:UISceneWillConnectNotification object:nil queue:q usingBlock:^(NSNotification *n) { ALRefreshWith(n.object); }];
+        [nc addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:q usingBlock:^(NSNotification *__unused n) { ALRefresh(); }];
+        [nc addObserverForName:UIWindowDidBecomeKeyNotification object:nil queue:q usingBlock:^(NSNotification *__unused n) { ALRefresh(); }];
         [nc addObserverForName:UISceneDidDisconnectNotification object:nil queue:q usingBlock:^(NSNotification *__unused n) { ALRefresh(); }];
         [nc addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:q usingBlock:^(NSNotification *__unused n) { ALRefresh(); }];
     }
