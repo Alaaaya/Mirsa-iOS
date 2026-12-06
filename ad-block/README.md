@@ -20,6 +20,6 @@ The coordinator owns signing UI, workflows and manager semantics. Nothing here e
 
 ## Integration contract for the coordinator (signing time only)
 - Asset: copy `ios-app/AdBlockAssets/MirsaAdBlock.dylib` into the app bundle and inject it with the existing native injection, same as other add-ons. Signed with the same identity as the app, no extra entitlements needed (no keychain, groups or network entitlements).
-- Optional config: write `MirsaAdBlock.json` at the app bundle root before signing, e.g. `{"allow":["example.com"]}`. Max 16 KB, read only from the main bundle at launch. Absent means default list, enabled. `"enabled":false` is accepted but pointless, simply do not inject.
-- UI wording: the toggle is a signing option. Say that changing it needs re-signing. Do not describe it as instantly switchable. Strings in `strings.json` (note text says changes apply on next launch, adjust to say after re-signing if wanted).
+- Optional config: write `MirsaAdBlock.json` at the app bundle root before signing, e.g. `{"allow":["example.com"]}`. Max 16 KB, read only from the main bundle at launch. Absent means default list, enabled, which is fine only when the module is injected. `"enabled":false` is optional and pointless, simply do not inject.
+- UI wording: the toggle is a signing option. Say that changing it needs re-signing. Do not describe it as instantly switchable. Strings in `strings.json` (note text in all five languages says changes apply only after re-signing).
 - Inspector: same pattern, inject `ios-app/InspectorAssets/MirsaInspector.dylib` unchanged, no config.
