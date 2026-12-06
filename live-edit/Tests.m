@@ -18,7 +18,7 @@ static NSMutableDictionary *Edit(UIView *v, NSDictionary *props) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[self run];});return YES;
 }
 - (void)run {
-    LE=[LEController new];[LE.timer invalidate];LE.timer=nil;[LE.edits removeAllObjects];LE.window=self.window;
+    LE=[MirsaLiveEditController new];[LE.timer invalidate];LE.timer=nil;[LE.edits removeAllObjects];LE.window=self.window;
     UIView *root=self.window.rootViewController.view;
     UILabel *label=[[UILabel alloc] initWithFrame:CGRectMake(20,100,200,40)];label.text=@"Fixture original";label.accessibilityIdentifier=@"fixture.title";[root addSubview:label];
     CHECK(LESafeView(label));

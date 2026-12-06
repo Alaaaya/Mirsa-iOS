@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Source/package regressions. These do not substitute for the UIKit simulator fixture."""
-import json, pathlib, re, struct, unittest
+import hashlib, json, pathlib, re, struct, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class LiveEditRegression(unittest.TestCase):
  def test_native_device_asset(self):
+  proof=json.loads((ROOT/'live-edit/build-proof.json').read_text())
+  for name,digest in proof['files'].items():self.assertEqual(hashlib.sha256((ROOT/name).read_bytes()).hexdigest(),digest,name)
   blob=(ROOT/'ios-app/LiveEditAssets/MirsaLiveEdit.dylib').read_bytes()
   magic,cpu,sub,kind,ncmds,size,flags,reserved=struct.unpack_from('<8I',blob)
   self.assertEqual(magic,0xfeedfacf);self.assertEqual(cpu,0x100000c);self.assertEqual(kind,6)
@@ -37,7 +39,7 @@ class LiveEditRegression(unittest.TestCase):
   self.assertIn('destinationOfSymbolicLink',native);self.assertIn('loads.filter',native)
  def test_runtime_guards(self):
   s=(ROOT/'live-edit/LiveEdit.m').read_text()
-  for expected in ['numberOfTouchesRequired=3','numberOfTapsRequired=2','LEValidEdit','NSMapTable weakToStrongObjectsMapTable','LEVersion()','O_NOFOLLOW','openat(', 'unlinkat(', 'AT_SYMLINK_NOFOLLOW','MirsaLiveEditAccountProtection','LAPolicyDeviceOwnerAuthentication','kSecUseAuthenticationUIFail','kSecUseAuthenticationContext','UIApplicationWillResignActiveNotification','self.network.count>=40','1048576','[self activeRoot]']:
+  for expected in ['numberOfTouchesRequired=3','numberOfTapsRequired=2','LEValidEdit','NSMapTable weakToStrongObjectsMapTable','LEVersion()','O_NOFOLLOW','openat(', 'unlinkat(', 'AT_SYMLINK_NOFOLLOW','MirsaLiveEditAccountProtection','LAPolicyDeviceOwnerAuthentication','kSecUseAuthenticationUIFail','kSecUseAuthenticationContext','UIApplicationWillResignActiveNotification','self.network.count>=40','1048576','[self activeRoot]','atomic_load(&LEWantsCapture)','MirsaLiveEditController','MirsaLiveEditList']:
    self.assertIn(expected,s)
   for forbidden in ['NSSelectorFromString','performSelector:','NSClassFromString','NSLog(', 'SecItemUpdate(', 'SecItemDelete(', 'NSURLProtocol registerClass','evaluateJavaScript']:
    self.assertNotIn(forbidden,s)

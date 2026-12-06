@@ -1,10 +1,10 @@
 {
   "scope": "native arm64 compile/link only, not runtime or full Swift app clearance",
   "files": {
-    "live-edit/LiveEdit.m": "0729356a4ff815b321e47a2c3c3967b4c4f6c9271008917a0b244e5e0dd24c53",
+    "live-edit/LiveEdit.m": "6620cd3d737fb70b0e24f942fc851cf3456e58d235d5086d9a64a91a04c7c72f",
     "live-edit/Strings.inc": "e6dab3cb096207bb1b71f08c7fdd65760c4f9a4ad1d5d950b8cc4119cc286136",
     "live-edit/strings.json": "ec5a48e5eea2be4831d76150000e7d55a0a04370a3147e6c2a11ac23021cdd82",
     "live-edit/build.sh": "23cf0ec46df69037ef381f098eb13d319c6e32d7a1a8b42005b80fbbd663b279",
-    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "335973a31672a8a6f55a33934d8a156462957e549fb123bb9061b9b3735fbe8b"
+    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "e4657b439bba2c6a002a500d44d9409f32aec71a27bda076040bbca6d9fe0f2c"
   }
 }

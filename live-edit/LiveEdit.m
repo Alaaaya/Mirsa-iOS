@@ -8,10 +8,13 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <sys/stat.h>
+#import <stdatomic.h>
 
 // All view operations and edit persistence stay on the main queue. No selectors from imports.
 static NSString *LT(NSString *key);
 static NSString * const LEName = @"MirsaLiveEdit";
+static _Atomic(bool) LEWantsCapture=false;
+static _Atomic(bool) LEWantsRaw=false;
 static BOOL LESecret(NSString *key) {
     NSString *s = key.lowercaseString;
     for (NSString *word in @[@"pass",@"token",@"secret",@"auth",@"cookie",@"credential",@"session",@"apikey",@"api_key",@"pin",@"private"]) if ([s containsString:word]) return YES;
@@ -70,11 +73,11 @@ static BOOL LEValidEdit(id obj) {
     return YES;
 }
 
-@interface LEList : UITableViewController
+@interface MirsaLiveEditList : UITableViewController
 @property(nonatomic,copy) NSArray<NSString *> *items;
 @property(nonatomic,copy) void (^choose)(NSUInteger);
 @end
-@implementation LEList
+@implementation MirsaLiveEditList
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { (void)t;(void)s;return self.items.count; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"row"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
@@ -83,7 +86,7 @@ static BOOL LEValidEdit(id obj) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { [t deselectRowAtIndexPath:p animated:YES]; if(self.choose) self.choose(p.row); }
 @end
 
-@interface LEController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate>
+@interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSMutableDictionary *> *edits;
 @property(nonatomic,strong) NSDictionary<NSString *,NSArray *> *editIndex;
 @property(nonatomic,strong) NSMapTable<UIView *,NSDictionary *> *originals;
@@ -108,14 +111,18 @@ static BOOL LEValidEdit(id obj) {
 - (void)refresh;
 - (void)recordRequest:(NSURLRequest *)r response:(NSURLResponse *)response data:(NSData *)data error:(NSError *)error;
 @end
-static LEController *LE;
+static MirsaLiveEditController *LE;
 static void LEShare(UIViewController *from, NSURL *url) {
     UIActivityViewController *s=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
     s.popoverPresentationController.sourceView=from.view;
     s.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(from.view.bounds),CGRectGetMidY(from.view.bounds),1,1);
     [from presentViewController:s animated:YES completion:nil];
 }
-@implementation LEController
+@implementation MirsaLiveEditController
+@synthesize capture=_capture;
+@synthesize reveal=_reveal;
+- (void)setCapture:(BOOL)value { _capture=value;atomic_store(&LEWantsCapture,value); }
+- (void)setReveal:(BOOL)value { _reveal=value;atomic_store(&LEWantsRaw,value); }
 - (instancetype)init {
     if ((self=[super init])) {
         _secretLabels=[NSHashTable weakObjectsHashTable];_secretAlerts=[NSHashTable weakObjectsHashTable];
@@ -185,7 +192,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/10),dispatch_get_main_queue(),^{[self completeAuth:block generation:generation remaining:remaining-1];});
 }
 - (void)list:(NSString *)title items:(NSArray *)items choose:(void (^)(NSUInteger))choose {
-    LEList *l=[[LEList alloc] initWithStyle:UITableViewStyleInsetGrouped]; l.title=title;l.items=items;l.choose=choose;
+    MirsaLiveEditList *l=[[MirsaLiveEditList alloc] initWithStyle:UITableViewStyleInsetGrouped]; l.title=title;l.items=items;l.choose=choose;
     l.view.accessibilityIdentifier=[LEName stringByAppendingString:@".list"];
     if (self.navigation.presentingViewController) [self.navigation pushViewController:l animated:YES];
     else {
@@ -505,18 +512,30 @@ static void LEShare(UIViewController *from, NSURL *url) {
 // no background/delegate/stream/body-stream interception or request mutation.
 static NSURLSessionDataTask *(*LEDataTask)(id,SEL,NSURLRequest *,void (^)(NSData *,NSURLResponse *,NSError *));
 static NSURLSessionDataTask *LETask(id self,SEL cmd,NSURLRequest *request,void (^completion)(NSData *,NSURLResponse *,NSError *)) {
-    if(!completion)return LEDataTask(self,cmd,request,completion);
+    if(!completion || !atomic_load(&LEWantsCapture))return LEDataTask(self,cmd,request,completion);
     return LEDataTask(self,cmd,request,^(NSData *data,NSURLResponse *response,NSError *error){
-        // Retain at most 8 KB, never the entire response beyond its original callback.
-        NSData *bounded=data.length>8192?[data subdataWithRange:NSMakeRange(0,8192)]:data;
-        dispatch_async(dispatch_get_main_queue(),^{[LE recordRequest:request response:response data:bounded error:error];});
+        if(atomic_load(&LEWantsCapture)){
+            BOOL raw=atomic_load(&LEWantsRaw);NSURLRequest *loggedRequest=request;NSURLResponse *loggedResponse=response;
+            NSData *bounded=raw?(data.length>8192?[data subdataWithRange:NSMakeRange(0,8192)]:data):nil;
+            if(!raw){
+                // Do not carry secret payloads to the main queue in the default redacted mode.
+                NSURLComponents *url=[NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];url.user=nil;url.password=nil;url.query=nil;url.fragment=nil;url.path=@"/[redacted]";
+                NSMutableURLRequest *sanitized=[NSMutableURLRequest requestWithURL:url.URL ?: [NSURL URLWithString:@"https://redacted.invalid/"]];sanitized.HTTPMethod=request.HTTPMethod;
+                NSMutableDictionary *headers=[NSMutableDictionary dictionary];for(NSString *key in request.allHTTPHeaderFields){if(headers.count>=40)break;headers[key]=@"[redacted]";}sanitized.allHTTPHeaderFields=headers;loggedRequest=sanitized;
+                if([response isKindOfClass:NSHTTPURLResponse.class]){NSHTTPURLResponse *http=(id)response;NSMutableDictionary *fields=[NSMutableDictionary dictionary];for(id key in http.allHeaderFields){if(fields.count>=40)break;fields[[key description]]=@"[redacted]";}loggedResponse=[[NSHTTPURLResponse alloc] initWithURL:sanitized.URL statusCode:http.statusCode HTTPVersion:@"HTTP/1.1" headerFields:fields];}
+                else loggedResponse=nil;
+            }
+            // Avoid retaining NSError.userInfo, which may contain URLs, headers or request payloads.
+            NSError *sanitizedError=error?[NSError errorWithDomain:@"MirsaLiveEdit.Network" code:error.code userInfo:nil]:nil;
+            dispatch_async(dispatch_get_main_queue(),^{[LE recordRequest:loggedRequest response:loggedResponse data:bounded error:sanitizedError];});
+        }
         completion(data,response,error);
     });
 }
 #ifndef LE_TESTING
 __attribute__((constructor)) static void LEStart(void) {
     dispatch_async(dispatch_get_main_queue(),^{
-        LE=[LEController new];
+        LE=[MirsaLiveEditController new];
         Class cls=object_getClass(NSURLSession.sharedSession);SEL sel=@selector(dataTaskWithRequest:completionHandler:);
         Method method=class_getInstanceMethod(cls,sel);
         if(method){IMP old=method_getImplementation(method);LEDataTask=(void *)old;if(old!=(IMP)LETask){class_addMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));if(class_getMethodImplementation(cls,sel)!=(IMP)LETask)class_replaceMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));}}
