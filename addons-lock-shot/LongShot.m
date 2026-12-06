@@ -122,8 +122,11 @@ static void LSFinish(MirsaLSSession *s, NSString *failKey);
 - (void)dealloc { if (_canvas) CGContextRelease(_canvas); }
 - (void)restore {
     UIScrollView *sv = self.sv;
-    if (sv) { [sv setContentOffset:self.originalOffset animated:NO]; sv.userInteractionEnabled = self.originalInteraction; }
-    self.hud.hidden = YES; self.hud = nil;
+    @try { if (sv) [sv setContentOffset:self.originalOffset animated:NO]; }
+    @finally {
+        @try { if (sv) sv.userInteractionEnabled = self.originalInteraction; }
+        @finally { self.hud.hidden = YES; self.hud = nil; }
+    }
 }
 - (void)cancel { LSFinish(self, @"stopped"); }
 @end
@@ -152,8 +155,18 @@ static void LSSavePhotosOrShare(NSURL *url, NSString *notes);
 static void LSFinish(MirsaLSSession *s, NSString *failKey) {
     if (s != gSession || s.gen != gGeneration) return;
     gGeneration++; gSession = nil; // late callbacks see a stale generation
-    [s restore];
-    if (!s.ended) { s.ended = YES; [NSNotificationCenter.defaultCenter postNotificationName:MirsaAddonsLongCaptureDidEndNotification object:nil userInfo:@{@"result": failKey ? ([failKey isEqualToString:@"stopped"] ? @"cancelled" : @"failed") : @"completed"}]; }
+    // Restoration can call app-owned scroll/layout overrides. Always release the motion pause,
+    // even if one throws, and do not let an observer exception skip canvas/busy cleanup below.
+    @try { [s restore]; }
+    @catch (NSException *__unused exception) { failKey = @"failed"; }
+    @finally {
+        if (!s.ended) {
+            s.ended = YES;
+            @try {
+                [NSNotificationCenter.defaultCenter postNotificationName:MirsaAddonsLongCaptureDidEndNotification object:nil userInfo:@{@"result": failKey ? ([failKey isEqualToString:@"stopped"] ? @"cancelled" : @"failed") : @"completed"}];
+            } @catch (NSException *__unused exception) { failKey = @"failed"; }
+        }
+    }
     if (failKey) { gBusy = NO; dispatch_async(s.q, ^{ if (s.canvas) { CGContextRelease(s.canvas); s.canvas = NULL; } }); LSAlert(LST(failKey), nil); return; }
     NSString *notes = @""; if (s.plan.truncated) notes = [notes stringByAppendingFormat:@"%@\n", LST(@"trunc")];
     if (s.grew) notes = [notes stringByAppendingFormat:@"%@\n", LST(@"grew")];
@@ -262,6 +275,8 @@ static void LSStart(UIScrollView *sv, BOOL whole) {
     CGContextTranslateCTM(s.canvas, 0, (CGFloat)plan.pixelH); CGContextScaleCTM(s.canvas, (CGFloat)plan.scale, -(CGFloat)plan.scale);
     gGeneration++; s.gen = gGeneration; gSession = s; gBusy = YES;
     [NSNotificationCenter.defaultCenter postNotificationName:MirsaAddonsLongCaptureWillBeginNotification object:nil];
+    // Notification delivery is synchronous; an observer may already have cancelled/restored us.
+    if (s != gSession || s.gen != gGeneration) return;
     sv.userInteractionEnabled = NO;
     LSShowHUD(s);
     LSScheduleStep(s);
