@@ -690,6 +690,14 @@ struct PersonalProjectDetailView: View {
             Text(SigningAddonsText.adScope).font(.caption).foregroundStyle(.secondary)
             Toggle(SigningAddonsText.inspector, isOn: Binding(get: { draft.inspector ?? false }, set: { draft.inspector = $0 }))
                 .accessibilityIdentifier("project-sign-inspector")
+            Toggle(SigningAddonsText.appLock, isOn: Binding(get: { draft.appLock ?? false }, set: { draft.appLock = $0 }))
+                .accessibilityIdentifier("project-sign-app-lock")
+            Toggle(SigningAddonsText.longShot, isOn: Binding(get: { draft.longShot ?? false }, set: { draft.longShot = $0 }))
+                .accessibilityIdentifier("project-sign-long-shot")
+            Toggle(SigningAddonsText.keyboardBar, isOn: Binding(get: { draft.keyboardBar ?? false }, set: { draft.keyboardBar = $0 }))
+                .accessibilityIdentifier("project-sign-keyboard-bar")
+            Toggle(SigningAddonsText.listMotion, isOn: Binding(get: { draft.listMotion ?? false }, set: { draft.listMotion = $0 }))
+                .accessibilityIdentifier("project-sign-list-motion")
             Text(SigningAddonsText.resign).font(.caption).foregroundStyle(.secondary)
         } label: {
             Label(LiveEditText.text("addons"), systemImage: "puzzlepiece.extension")
@@ -984,6 +992,10 @@ struct PersonalProjectDetailView: View {
         options.removeExtensions = draft.removeExtensions ?? false
         options.removeAppClips = draft.removeAppClips ?? false
         options.applyTranslationChoice(from: draft, originalBundleID: app.bundleID)
+        options.appLock = draft.appLock ?? false
+        options.longShot = draft.longShot ?? false
+        options.keyboardBar = draft.keyboardBar ?? false
+        options.listMotion = draft.listMotion ?? false
         options.adBlock = draft.adBlock ?? false
         options.inspector = draft.inspector ?? false
         options.liveEdit = draft.liveEdit ?? false

@@ -111,6 +111,9 @@ jobs:
         run: |
           bash live-edit/build.sh
           bash ad-block/build.sh
+          bash addons-lock-shot/build.sh
+          OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
+          OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
       - run: brew install xcodegen && xcodegen generate
       - name: Build unsigned IPA (no publish)
         env:

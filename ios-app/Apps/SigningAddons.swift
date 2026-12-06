@@ -10,6 +10,10 @@ enum SigningAddons {
     }
     private static func modules(_ options: PersonalProjectOptions) -> [Module] {
         var result: [Module] = []
+        if options.appLock { result.append(Module(name: "MirsaAppLock", folder: "AddonAssets", digest: nil)) }
+        if options.longShot { result.append(Module(name: "MirsaLongShot", folder: "AddonAssets", digest: nil)) }
+        if options.keyboardBar { result.append(Module(name: "MirsaKeyboardBar", folder: "AddonAssets", digest: nil)) }
+        if options.listMotion { result.append(Module(name: "MirsaListMotion", folder: "AddonAssets", digest: nil)) }
         if options.adBlock { result.append(Module(name: "MirsaAdBlock", folder: "AdBlockAssets", digest: nil)) }
         if options.inspector { result.append(Module(name: "MirsaInspector", folder: "InspectorAssets", digest: "051d8415fcdd2f3bff72430c5ab215c996e11b3232aa4aea892a0ed2fc3572ca")) }
         return result
@@ -26,7 +30,7 @@ enum SigningAddons {
               !value.contains("/"), !value.contains("\\") else { throw failure }
         return value
     }
-    static func apply(app: URL, info: [String: Any], options: PersonalProjectOptions) throws {
+    static func apply(app: URL, info: inout [String: Any], options: PersonalProjectOptions) throws {
         let selected = modules(options)
         guard !selected.isEmpty else { return }
         let name = try executable(info)
@@ -46,6 +50,28 @@ enum SigningAddons {
             guard !FileManager.default.fileExists(atPath: destination.path),
                   (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw failure }
             assets.append(asset)
+        }
+        let language = AppLanguageStore.snapshot.rawValue
+        var configurations: [(String, [String: Any])] = []
+        if options.appLock {
+            configurations.append(("MirsaAppLock.json", ["enabled": true, "graceSeconds": 0, "language": language]))
+            info["NSFaceIDUsageDescription"] = SigningAddonsText.faceReason
+        }
+        if options.longShot {
+            configurations.append(("MirsaLongShot.json", ["enabled": true, "language": language]))
+            info["NSPhotoLibraryAddUsageDescription"] = SigningAddonsText.photoReason
+        }
+        if options.keyboardBar { configurations.append(("MirsaKeyboardBar.plist", ["enabled": true, "mode": "both", "chosen": ["😀", "😂", "❤️", "👍"]])) }
+        if options.listMotion { configurations.append(("MirsaListMotion.plist", ["enabled": true, "style": "slide", "speed": 1.0, "down": false])) }
+        for (filename, value) in configurations {
+            let destination = app.appendingPathComponent(filename)
+            guard !FileManager.default.fileExists(atPath: destination.path),
+                  (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw failure }
+            let bytes = filename.hasSuffix(".json")
+                ? try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+                : try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
+            guard bytes.count <= 4096 else { throw failure }
+            try bytes.write(to: destination, options: .atomic)
         }
         try IPAEditorService.run("inject", input: app, executable: name, libraries: assets, newFirst: false)
         try verify(app: app, options: options)
@@ -87,6 +113,12 @@ enum SigningAddonsText {
         case .sorani: return ckb
         }
     }
+    static var appLock: String { pick("App lock", "قفل التطبيق", "App-Sperre", "Kilîta sepanê", "قفڵی ئەپ") }
+    static var longShot: String { pick("Long screenshot", "لقطة شاشة طويلة", "Langer Screenshot", "Dîmena dirêj", "وێنەی شاشەی درێژ") }
+    static var keyboardBar: String { pick("Keyboard tools and emoji", "أدوات الكيبورد والإيموجي", "Tastaturwerkzeuge und Emoji", "Amûrên klavyeyê û emoji", "ئامراز و ئیمۆجی تەختەکلیل") }
+    static var listMotion: String { pick("List animations", "حركات القوائم", "Listenanimationen", "Tevgerên lîsteyan", "جوڵەی لیستەکان") }
+    static var faceReason: String { pick("Unlock this app with Face ID or your device passcode.", "افتح التطبيق باستخدام Face ID أو رمز مرور الجهاز.", "Entsperre die App mit Face ID oder deinem Gerätecode.", "Sepanê bi Face ID an pêborîna cîhazê veke.", "ئەپەکە بە Face ID یان کۆدی ئامێرەکەت بکەرەوە.") }
+    static var photoReason: String { pick("Used to save the long screenshot you capture.", "يُستخدم لحفظ لقطة الشاشة الطويلة التي تلتقطها.", "Wird verwendet, um den aufgenommenen langen Screenshot zu sichern.", "Ji bo tomarkirina dîmena dirêj a ku te girtiye tê bikaranîn.", "بۆ پاشەکەوتکردنی وێنەی شاشەی درێژی گیراوەکەت بەکاردێت.") }
     static var adBlock: String { pick("Block ads", "حجب الإعلانات", "Werbung blockieren", "Astengkirina reklaman", "بلۆککردنی ڕیکلام") }
     static var inspector: String { pick("Class collector (Arabic interface)", "جامع الكلاسات (واجهة عربية)", "Klassen-Sammler (arabische Oberfläche)", "Komkerê classan (rûyê erebî)", "کۆکەرەوەی کلاسەکان (ڕووکارێکی عەرەبی)") }
     static var resign: String { pick("Changes require signing and reinstalling the app. Its retained original stays unchanged.", "أي تغيير بده إعادة توقيع وتثبيت التطبيق. النسخة الأصلية المحفوظة ما بتتغيّر.", "Änderungen erfordern erneutes Signieren und Installieren. Das gespeicherte Original bleibt unverändert.", "Guhertin îmzekirin û sazkirina nû dixwazin. Orîjînala tomarkirî nayê guhertin.", "گۆڕانکاری پێویستی بە واژۆکردن و دامەزراندنەوەی ئەپەکە هەیە. ڕەسەنی هەڵگیراو ناگۆڕێت.") }
