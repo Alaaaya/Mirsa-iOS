@@ -273,7 +273,7 @@ struct AppsTab: View {
         }
         .onChange(of: scenePhaseForUpdates) { _, ph in
             if ph != .active { hiddenStore.lock() }
-            if ph == .active { Task { await updater.check(); await RuntimeTranslationRetry.resume() } }
+            if ph == .active { Task { await updater.check(); await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume() } }
         }
         .sheet(item: $updater.available) { rel in
             MirsaUpdateSheet(release: rel, updater: updater) { Task { await updater.install(rel, vm: vm) } }
@@ -323,7 +323,7 @@ struct AppsTab: View {
             Button(L.t("repair.go")) { Task { await store.installSelf(vm: vm) } }
         } message: { Text(L.t("repair.body")) }
         .overlay(alignment: .top) { toast }
-        .task { if !MirsaUITestHarness.active { await RuntimeTranslationRetry.resume(); await AutoUpdateRunner.runAll(vm: vm) } }
+        .task { if !MirsaUITestHarness.active { await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume(); await AutoUpdateRunner.runAll(vm: vm) } }
         .task {
             // Screenshot fixture must never refresh credentials, install, or persist test data.
             if MirsaUITestHarness.active && MirsaStyleShots.page == "apps-design" { return }

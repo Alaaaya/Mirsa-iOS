@@ -303,7 +303,9 @@ enum RuntimeArabicPipeline {
             // online capability delivers them after reopen. An empty
             // dictionary with no pending-review marker, or no online
             // capability, never verifies.
-            guard !table.isEmpty || (object["pendingReview"] as? Bool == true && online != nil) else { throw RuntimeTranslationError.invalid }
+            let bootstrap = RuntimeTranslationBootstrap.validConfiguration(object["bootstrap"] as? [String: Any], bundle: bundleID, revision: revision)
+            guard !table.isEmpty || (object["pendingReview"] as? Bool == true && (online != nil || bootstrap)) else { throw RuntimeTranslationError.invalid }
+            if object["bootstrap"] != nil && !bootstrap { throw RuntimeTranslationError.invalid }
             if object["online"] != nil {
                 guard online != nil, table.allSatisfy({ ArabicIPALocalizer.acceptable(source: $0.key, translated: $0.value) }) else {
                     throw RuntimeTranslationError.invalid
@@ -404,7 +406,13 @@ enum RuntimeArabicPipeline {
                   !executable.isEmpty, !executable.contains("/"), executable != ".", executable != ".." else {
                 throw RuntimeTranslationError.invalid
             }
-            // Empty initial dictionary is allowed only with a valid online capability.
+            // Create and durably bind a unique artifact proof BEFORE any issuance attempt.
+            // Test translators remain isolated from live account storage and keychain.
+            var bootstrap: [String: Any]?
+            if translator is RuntimeArabicBackendTranslator, let endpoint = RuntimeArabicBackendTranslator.defaultEndpoint() {
+                let intent = try RuntimeTranslationBootstrap.create(bundle: bundleID, revision: revision, items: scan.items, endpoint: endpoint)
+                bootstrap = try RuntimeTranslationBootstrap.configuration(intent)
+            }
             let box = Box(), semaphore = DispatchSemaphore(value: 0)
             let task = Task.detached {
                 do { box.set(.success(try await translator.dictionary(bundleID: bundleID, revision: revision, items: scan.items, progress: progress))) }
@@ -412,10 +420,21 @@ enum RuntimeArabicPipeline {
                 semaphore.signal()
             }
             stage = .wait
-            guard semaphore.wait(timeout: .now() + timeout) == .success else { task.cancel(); throw RuntimeTranslationError.timeout }
+            let finished = semaphore.wait(timeout: .now() + timeout) == .success
+            if !finished { task.cancel() }
             stage = .dictionary
-            guard let result = box.get() else { throw RuntimeTranslationError.network }
-            let package = try result.get()
+            let package: RuntimeTranslationPackage
+            if finished, let result = box.get() {
+                switch result {
+                case .success(let value): package = value
+                case .failure(let error):
+                    guard bootstrap != nil else { throw error }
+                    package = RuntimeTranslationPackage(translations: [:], dictionaryErrors: ["bootstrap_pending"])
+                }
+            } else {
+                guard bootstrap != nil else { throw RuntimeTranslationError.timeout }
+                package = RuntimeTranslationPackage(translations: [:], dictionaryErrors: ["bootstrap_pending"])
+            }
             stage = .merge
             let allowed = Dictionary(scan.items.map { ($0.text, $0.text) }, uniquingKeysWith: { first, _ in first })
             var table: [String: String] = [:]
@@ -452,7 +471,7 @@ enum RuntimeArabicPipeline {
             // normal case for a first signing when Gemini is unavailable,
             // not a failure. Only a missing account/activation, before this
             // point, stops signing.
-            let pendingReview = online != nil && scan.items.contains { table[$0.text] == nil }
+            let pendingReview = (online == nil && bootstrap != nil) || ((online != nil || bootstrap != nil) && scan.items.contains { table[$0.text] == nil })
             // Key-based map alongside the text-based table: NSBundle lookups arrive
             // by localization key (opaque keys, SwiftUI catalogs), so the dylib can
             // answer by key first and fall back to the resolved English text.
@@ -494,6 +513,7 @@ enum RuntimeArabicPipeline {
             stage = .config
             var dictionary: [String: Any] = ["translations": table, "substrings": [:], "regex": [], "revision": revision]
             if !keys.isEmpty { dictionary["keys"] = keys }
+            if let bootstrap { dictionary["bootstrap"] = bootstrap }
             if let online { dictionary["online"] = online }  // full scoped dictionary stays embedded: first frame is Arabic
             if pendingReview { dictionary["pendingReview"] = true }
             // Record WHY the dictionary is empty, when it is: the signed IPA
@@ -541,6 +561,7 @@ enum RuntimeArabicPipeline {
             try fm.moveItem(at: app, to: backup)
             do { try fm.moveItem(at: copy, to: app) }
             catch { try fm.moveItem(at: backup, to: app); throw error }
+            if online == nil && bootstrap != nil { return RuntimeTranslationBootstrap.pendingNotice }
             if pendingReview { return RuntimeArabicText.queued }
             return online == nil ? RuntimeArabicText.offline : ArabicTranslateText.applied
         } catch { throw failure(RuntimeTranslationStageError.at(error, stage)) }

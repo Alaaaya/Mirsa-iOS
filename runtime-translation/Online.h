@@ -60,6 +60,8 @@ static BOOL OnlineUsable(void);
 static void ReapplyTranslations(void);
 static void RefreshOnlineDictionary(void);
 static void OnlineForeground(void);
+static void BootstrapTry(void);
+static BOOL ConfigureOnlineCapability(NSDictionary *c);
 static os_unfair_lock onlineLock=OS_UNFAIR_LOCK_INIT;
 #import "OnlineMerge.h"
 static NSString *SafePrefix(NSString *s,NSUInteger n) {
@@ -340,8 +342,9 @@ static void QueueOnline(NSString *s) {
  os_unfair_lock_unlock(&onlineLock);
 }
 static void OnlineForeground(void) {
- if(!onlineConfig || !onlineQueue)return;
+ if(!onlineQueue)return;
  dispatch_async(onlineQueue,^{
+  BootstrapTry();
   if(!OnlineUsable())return;
   if(onlineLastRefresh && OnlineNow()-onlineLastRefresh<60)return;
   if(!onlineRefreshScheduled)onlineRefreshAttempt=0;
@@ -366,24 +369,31 @@ static void LoadOnlineCache(void) {
    os_unfair_lock_lock(&onlineLock);MergeOnlineLocked(source,map[source],0,@"gemini");os_unfair_lock_unlock(&onlineLock);}
  }
 }
+static BOOL ConfigureOnlineCapability(NSDictionary *c) {
+ if(![c isKindOfClass:NSDictionary.class])return NO;
+ for(NSString *k in @[@"endpoint",@"token",@"bundleId",@"revision",@"activation",@"installationId"])if(![c[k] isKindOfClass:NSString.class] || ![c[k] length])return NO;
+ NSRegularExpression *tokenRE=[NSRegularExpression regularExpressionWithPattern:@"^mrt1\\.[0-9a-f]{64}$" options:0 error:NULL];
+ NSRegularExpression *revisionRE=[NSRegularExpression regularExpressionWithPattern:@"^[0-9a-f]{64}$" options:0 error:NULL];
+ if(![tokenRE firstMatchInString:c[@"token"] options:0 range:NSMakeRange(0,[c[@"token"] length])] || ![revisionRE firstMatchInString:c[@"revision"] options:0 range:NSMakeRange(0,[c[@"revision"] length])])return NO;
+ NSURL *u=[NSURL URLWithString:c[@"endpoint"]];
+ if(![u.scheme isEqual:@"https"] || !u.host.length || u.user || u.password || u.fragment || u.query)return NO;
+ if(![c[@"bundleId"] isEqual:NSBundle.mainBundle.bundleIdentifier])return NO;
+ NSTimeInterval exp=OnlineExpiry(c[@"expiresAt"]),now=OnlineNow();
+ if(exp<=now || exp>now+7776000)return NO;
+ if(!ValidActivation(c,NSBundle.mainBundle.bundleIdentifier,now))return NO;
+ // Revoked25 was also written on transient generic403, so it cannot prove revocation.
+ // Only the separate explicit-local marker is authoritative going forward.
+ if([NSUserDefaults.standardUserDefaults boolForKey:[@"MirsaTranslationExplicitRevoked26." stringByAppendingString:ActivationHash(c[@"token"])]])return NO;
+ onlineConfig=[c copy];
+ LoadOnlineCache();
+ return YES;
+}
+
+#import "Bootstrap.h"
 static void ConfigureOnline(NSDictionary *config) {
  onlinePositive=[NSMutableDictionary dictionary];onlineNegative=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlinePending=[NSMutableSet set];onlinePendingOrder=[NSMutableArray array];onlineUncovered=[NSMutableSet set];
  onlineQueue=dispatch_queue_create("app.mirsa.translate.online",DISPATCH_QUEUE_SERIAL);
- id c=config[@"online"];if(![c isKindOfClass:NSDictionary.class])return;
- for(NSString *k in @[@"endpoint",@"token",@"bundleId",@"revision",@"activation",@"installationId"])if(![c[k] isKindOfClass:NSString.class] || ![c[k] length])return;
- NSRegularExpression *tokenRE=[NSRegularExpression regularExpressionWithPattern:@"^mrt1\\.[0-9a-f]{64}$" options:0 error:NULL];
- NSRegularExpression *revisionRE=[NSRegularExpression regularExpressionWithPattern:@"^[0-9a-f]{64}$" options:0 error:NULL];
- if(![tokenRE firstMatchInString:c[@"token"] options:0 range:NSMakeRange(0,[c[@"token"] length])] || ![revisionRE firstMatchInString:c[@"revision"] options:0 range:NSMakeRange(0,[c[@"revision"] length])])return;
- NSURL *u=[NSURL URLWithString:c[@"endpoint"]];
- if(![u.scheme isEqual:@"https"] || !u.host.length || u.user || u.password || u.fragment || u.query)return;
- if(![c[@"bundleId"] isEqual:NSBundle.mainBundle.bundleIdentifier])return;
- NSTimeInterval exp=OnlineExpiry(c[@"expiresAt"]),now=OnlineNow();
- if(exp<=now || exp>now+7776000)return;
- if(!ValidActivation(c,NSBundle.mainBundle.bundleIdentifier,now))return;
- // Revoked25 was also written on transient generic403, so it cannot prove revocation.
- // Only the separate explicit-local marker is authoritative going forward.
- if([NSUserDefaults.standardUserDefaults boolForKey:[@"MirsaTranslationExplicitRevoked26." stringByAppendingString:ActivationHash(c[@"token"])]])return;
- onlineConfig=[c copy];
- LoadOnlineCache();
+ BootstrapConfigure(config[@"bootstrap"]);
+ ConfigureOnlineCapability(config[@"online"]);
  OnlineForeground();
 }

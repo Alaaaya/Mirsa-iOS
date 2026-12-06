@@ -38,3 +38,14 @@ cp "$ROOT/ios-app/Apps/RuntimeTranslationRetry.swift" "$WORK/Retry/Sources/Retry
 cp "$ROOT/scripts/translation-retry-fixture/Support.swift" "$WORK/Retry/Sources/Retry/"
 cp "$ROOT/scripts/translation-retry-fixture/RetryTests.swift" "$WORK/Retry/Tests/RetryTests/"
 swift test --package-path "$WORK/Retry"
+# Compile and execute the production per-artifact key/outbox code, with transport-only substitutes.
+mkdir -p "$WORK/Bootstrap/Sources/Bootstrap" "$WORK/Bootstrap/Tests/BootstrapTests"
+cat > "$WORK/Bootstrap/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "BootstrapFixture", platforms: [.macOS(.v13)], targets: [.target(name: "Bootstrap"), .testTarget(name: "BootstrapTests", dependencies: ["Bootstrap"])])
+SWIFT
+cp "$ROOT/ios-app/Apps/RuntimeTranslationBootstrap.swift" "$ROOT/scripts/bootstrap-fixture/Support.swift" "$WORK/Bootstrap/Sources/Bootstrap/"
+cp "$ROOT/scripts/bootstrap-fixture/BootstrapTests.swift" "$WORK/Bootstrap/Tests/BootstrapTests/"
+swift test --package-path "$WORK/Bootstrap"
+bash "$ROOT/scripts/test-bootstrap-native-apple.sh"

@@ -495,7 +495,7 @@ __attribute__((constructor)) static void Start(void) {
    // The embedded verified dictionary is authoritative on its own: install hooks
    // even when no live online capability exists (offline dictionary continues
    // after expiry, and a capability may never have been issued for this launch).
-   if(!onlineConfig && !table.count && !keyTable.count)return;
+   if(!onlineConfig && !bootstrapConfig && !table.count && !keyTable.count)return;
    enabled=YES;
    InstallTranslationHooks();
  } @catch(__unused NSException*e){enabled=NO;} }
