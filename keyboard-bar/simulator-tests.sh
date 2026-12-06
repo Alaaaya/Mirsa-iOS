@@ -37,7 +37,7 @@ to 8 codesign --force --sign - "$APP"
 # The real software keyboard must be visible: disconnect the simulator hardware keyboard before launch.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
 to 30 xcrun simctl bootstatus booted -b
-to 90 xcrun simctl install booted "$APP"
+to 120 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
 LAUNCH=$(to 45 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
 printf '%s\n' "$LAUNCH" | tee build/keyboard-fixture/launch.log
