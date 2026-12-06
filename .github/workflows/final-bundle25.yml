@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.543.12"
+  MIRSA_RELEASE_BUILD: "8.544.6"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -136,6 +136,11 @@ jobs:
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
           bash live-edit/build.sh
+          bash ad-block/build.sh
+          bash addons-lock-shot/build.sh
+          OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
+          OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
+          python3 addons-lock-shot/test_cleanup_source.py
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
           cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib
@@ -246,6 +251,11 @@ jobs:
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
           bash live-edit/build.sh
+          bash ad-block/build.sh
+          bash addons-lock-shot/build.sh
+          OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
+          OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
+          python3 addons-lock-shot/test_cleanup_source.py
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
           cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib
