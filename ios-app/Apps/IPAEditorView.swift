@@ -35,7 +35,7 @@ struct IPAEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AuroraBackground()
+                AuroraBackground().ignoresSafeArea(edges: .bottom)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         identityPanel
@@ -103,6 +103,7 @@ struct IPAEditorView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
+        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(saving)
         .onAppear { store.injectTweakIDs = nil }
@@ -270,7 +271,7 @@ struct IPATweakLibraryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                AuroraBackground()
+                AuroraBackground().ignoresSafeArea(edges: .bottom)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(editorText("Your code, your library", "ملفاتك ومكتبتك"))
@@ -364,6 +365,7 @@ struct IPATweakLibraryView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
+        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(library.importing)
     }

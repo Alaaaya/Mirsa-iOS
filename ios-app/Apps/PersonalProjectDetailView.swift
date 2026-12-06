@@ -119,11 +119,12 @@ struct PersonalProjectDetailView: View {
         .sheet(isPresented: $showProjectLogs) {
             NavigationStack {
                 ScrollView { MirsaTelemetryView(bundleID: app.bundleID).padding() }
-                    .background(AuroraBackground()).navigationTitle(draft.name)
+                    .background(AuroraBackground().ignoresSafeArea(edges: .bottom)).navigationTitle(draft.name)
                     .toolbar { ToolbarItem(placement: .topBarLeading) {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }
                     } }
-            }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+            }.presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
+                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
         .sheet(item: $linkedStepsPlan) { plan in
             LinkedDeviceStepsView(plan: plan)
