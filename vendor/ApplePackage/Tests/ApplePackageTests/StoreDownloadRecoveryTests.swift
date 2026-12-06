@@ -235,7 +235,8 @@ struct StoreDownloadRecoveryTests {
                 let body = try await payload(request)
                 #expect(request.url == target)
                 #expect(request.method.rawValue == "POST")
-                #expect((body["salableAdamId"] as? NSNumber)?.int64Value == id)
+                // The purchase form uses a decimal string; download plists use an integer.
+                #expect(body["salableAdamId"] as? String == String(id))
                 #expect(body["appExtVrsId"] as? String == "0")
                 #expect(body["pricingParameters"] as? String == "STDQ")
                 #expect(body["price"] as? String == "0")
