@@ -1,0 +1,36 @@
+# Mirsa ad blocker default list. Reviewed, ad-serving only.
+# One hostname per line. A line matches that host and its subdomains on label boundaries.
+# Lines starting with "=" match the exact host only.
+# Never add authentication, CDN, content, payment or ambiguous shared domains here.
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+=adservice.google.com
+=pagead2.googlesyndication.com
+adnxs.com
+adsrvr.org
+amazon-adsystem.com
+moatads.com
+criteo.com
+criteo.net
+rubiconproject.com
+openx.net
+casalemedia.com
+=ads.pubmatic.com
+=ads.yahoo.com
+smaato.net
+inmobi.com
+startappservice.com
+supersonicads.com
+ironsource.mobi
+chartboost.com
+adcolony.com
+applovin.com
+mintegral.com
+mtgglobals.com
+=an.facebook.com
+=ads.mopub.com
+=auction.unityads.unity3d.com
+=config.unityads.unity3d.com
+=unityads.unity3d.com
+vungle.com

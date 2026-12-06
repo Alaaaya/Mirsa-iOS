@@ -1,0 +1,27 @@
+{
+ "adblock": {
+  "title": {
+   "en": "Block ads",
+   "ar": "حجب الإعلانات",
+   "de": "Werbung blockieren",
+   "ckb": "بلۆککردنی ڕیکلام",
+   "kmr": "Astengkirina reklaman"
+  },
+  "note": {
+   "en": "Blocks known ad and tracking servers in network requests. Ads served from the app's own servers (large social and video apps) are not blocked. If the app misbehaves, turn this off. Changes apply on the next launch.",
+   "ar": "بيحجب سيرفرات الإعلانات المعروفة بطلبات الشبكة. الإعلانات اللي بتجي من سيرفرات التطبيق نفسه (التطبيقات الكبيرة للسوشال والفيديو) ما بتنحجب. إذا التطبيق صار يخربط، طفّيه. التغيير بيشتغل بعد الفتحة الجاية.",
+   "de": "Blockiert bekannte Werbe- und Tracking-Server in Netzwerkanfragen. Werbung von den eigenen Servern der App (große Social- und Video-Apps) wird nicht blockiert. Wenn die App Probleme macht, schalte es aus. Änderungen gelten ab dem nächsten Start.",
+   "ckb": "سێرڤەری ڕیکلام و شوێنکەوتنی ناسراو لە داواکارییەکانی تۆڕ دەبەستێت. ئەو ڕیکلامانەی لە سێرڤەرەکانی خودی ئەپەکەوە دێن (ئەپە گەورەکانی سۆشیاڵ و ڤیدیۆ) نابەسترێن. ئەگەر ئەپەکە کێشەی دروست کرد، بیکوژێنەوە. گۆڕانکاری لە کردنەوەی داهاتوو کار دەکات.",
+   "kmr": "Serverên reklam û şopandinê yên naskirî di daxwazên torê de asteng dike. Reklamên ji serverên bi xwe yên sepanê (sepanên mezin ên civakî û vîdyoyê) nayên astengkirin. Heke sepan xera bike, vemirîne. Guhertin di vekirina din de dest pê dike."
+  }
+ },
+ "inspector": {
+  "title": {
+   "en": "Class collector",
+   "ar": "جامع الكلاسات",
+   "de": "Klassen-Sammler",
+   "ckb": "کۆکەرەوەی کلاسەکان",
+   "kmr": "Komkerê classan"
+  }
+ }
+}
