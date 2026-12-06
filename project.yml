@@ -17,6 +17,8 @@ settings:
     DEVELOPMENT_TEAM: ""
 
 packages:
+  SigningMP3Codec:
+    path: vendor/SigningMP3Codec
   PrivateKits:
     path: vendor/PrivateKits
   ApplePackage:
@@ -67,10 +69,17 @@ targets:
       - path: ios-app/AddonAssets
         type: folder
         buildPhase: resources
+      - path: LICENSES/LAME-COPYING.txt
+        buildPhase: resources
+      - path: vendor/SigningMP3Codec/NOTICE.txt
+        buildPhase: resources
+      - path: vendor/SigningMP3Codec/lame-3.100.tar.gz
+        buildPhase: resources
       - path: LICENSES/Gester-MIT.txt
         buildPhase: resources
       - path: LiveActivityShared
     dependencies:
+      - package: SigningMP3Codec
       - package: PrivateKits
         product: AssetCatalogWrapper
       - package: ApplePackage
