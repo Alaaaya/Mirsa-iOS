@@ -73,28 +73,88 @@ static BOOL LESecret(NSString *key) {
     return NO;
 }
 static BOOL LESafeView(UIView *v) {
-    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class]) return NO;
     NSUInteger depth=0;
     for (UIView *p=v; p; p=p.superview) {
-        if(++depth>40 || [p isKindOfClass:UITextField.class] || [p isKindOfClass:UITextView.class])return NO;
+        if(++depth>40)return NO;
+        if(([p isKindOfClass:UITextField.class] && [(UITextField *)p isSecureTextEntry]) || ([p isKindOfClass:UITextView.class] && [(UITextView *)p isSecureTextEntry]))return NO;
+        NSString *contentType=nil;
+        if([p isKindOfClass:UITextField.class])contentType=[(UITextField *)p textContentType];
+        if([p isKindOfClass:UITextView.class])contentType=[(UITextView *)p textContentType];
+        if(contentType && [@[UITextContentTypePassword,UITextContentTypeNewPassword,UITextContentTypeOneTimeCode,UITextContentTypeUsername,UITextContentTypeCreditCardNumber] containsObject:contentType])return NO;
         if ([p.accessibilityIdentifier hasPrefix:LEName] || LESecret(p.accessibilityIdentifier ?: @"") || p.accessibilityIdentifier.length>256) return NO;
         NSString *name=NSStringFromClass(p.class).lowercaseString;
         if ([name containsString:@"keyboard"] || [name containsString:@"secure"] || [name containsString:@"password"]) return NO;
     }
     return YES;
 }
-// Geometry traversal intentionally includes noninteractive labels. A protected frontmost
-// input blocks selection underneath it, and clipping/visibility/visit limits still apply.
-static UIView *LEVisibleViewAtPoint(UIView *v,CGPoint point,NSUInteger depth,NSUInteger *remaining,BOOL *blocked) {
-    if(!v || !*remaining || depth>40 || v.hidden || v.alpha<=0.01)return nil;
-    --*remaining;BOOL inside=CGRectContainsPoint(v.bounds,point);
-    if(!inside && v.clipsToBounds)return nil;
-    if(!LESafeView(v)){if(inside)*blocked=YES;return nil;}
-    for(UIView *child in v.subviews.reverseObjectEnumerator){
-        UIView *found=LEVisibleViewAtPoint(child,[child convertPoint:point fromView:v],depth+1,remaining,blocked);
-        if(found || *blocked)return found;
+static BOOL LETextView(UIView *v) {
+    return [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIButton.class] ||
+        [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class];
+}
+static NSString *LEText(UIView *v) {
+    if([v isKindOfClass:UILabel.class])return [(UILabel *)v text];
+    if([v isKindOfClass:UITextField.class])return [(UITextField *)v text];
+    if([v isKindOfClass:UITextView.class])return [(UITextView *)v text];
+    if([v isKindOfClass:UIButton.class]){UIButton *b=(id)v;if(@available(iOS 15.0,*)){if(b.configuration)return b.configuration.title ?: b.configuration.attributedTitle.string;}return b.currentTitle;}
+    return nil;
+}
+static void LESetText(UIView *v,NSString *text) {
+    if([v isKindOfClass:UILabel.class])[(UILabel *)v setText:text];
+    else if([v isKindOfClass:UITextField.class])[(UITextField *)v setText:text];
+    else if([v isKindOfClass:UITextView.class])[(UITextView *)v setText:text];
+    else if([v isKindOfClass:UIButton.class]){
+        UIButton *b=(id)v;
+        if(@available(iOS 15.0,*)){if(b.configuration){UIButtonConfiguration *c=[b.configuration copy];c.attributedTitle=nil;c.title=text;b.configuration=c;return;}}
+        [b setAttributedTitle:nil forState:b.state];[b setTitle:text forState:b.state];
     }
-    return inside?v:nil;
+}
+static UIFont *LEFont(UIView *v) {
+    if([v isKindOfClass:UILabel.class])return [(UILabel *)v font];
+    if([v isKindOfClass:UITextField.class])return [(UITextField *)v font];
+    if([v isKindOfClass:UITextView.class])return [(UITextView *)v font];
+    if([v isKindOfClass:UIButton.class] && ![(UIButton *)v configuration])return [(UIButton *)v titleLabel].font;
+    return nil;
+}
+static void LESetFont(UIView *v,UIFont *font) {
+    if([v isKindOfClass:UILabel.class])[(UILabel *)v setFont:font];
+    else if([v isKindOfClass:UITextField.class])[(UITextField *)v setFont:font];
+    else if([v isKindOfClass:UITextView.class])[(UITextView *)v setFont:font];
+    else if([v isKindOfClass:UIButton.class] && ![(UIButton *)v configuration])[(UIButton *)v titleLabel].font=font;
+}
+static BOOL LEPassthrough(UIView *v) {
+    NSString *name=NSStringFromClass(v.class);
+    return [name hasPrefix:@"_UI"] && [name.lowercaseString containsString:@"passthrough"];
+}
+static BOOL LEContent(UIView *v) {
+    if(LEPassthrough(v) || [v isKindOfClass:UIWindow.class])return NO;
+    if([v isKindOfClass:UILabel.class])return LEText(v).length>0;
+    if([v isKindOfClass:UIButton.class]){
+        UIButton *button=(id)v;
+        return LEText(v).length>0 || button.currentImage!=nil || button.configuration.image!=nil ||
+            (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor)>0.01);
+    }
+    if(LETextView(v))return YES;
+    if([v isKindOfClass:UIImageView.class])return [(UIImageView *)v image]!=nil;
+    return (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor)>0.01) || v.layer.contents!=nil;
+}
+// Front-to-back postorder keeps visible descendants ahead of their containers.
+// Point conversion honors transforms and bounds origins, including scroll offsets.
+static void LECollect(UIView *v,CGPoint point,NSUInteger depth,NSUInteger *remaining,CGFloat alpha,NSMutableArray *out,BOOL *blocked) {
+    if(!v || !*remaining || depth>40 || v.hidden || (alpha*=v.alpha)<=0.01)return;
+    --*remaining;BOOL inside=CGRectContainsPoint(v.bounds,point);
+    if(!inside && v.clipsToBounds)return;
+    if(!LESafeView(v)){if(inside)*blocked=YES;return;}
+    // Native controls are semantic leaves; their implementation labels are not separate targets.
+    BOOL control=[v isKindOfClass:UIButton.class] || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class];
+    if(!control)for(UIView *child in v.subviews.reverseObjectEnumerator){
+        LECollect(child,[child convertPoint:point fromView:v],depth+1,remaining,alpha,out,blocked);
+        if(*blocked)return;
+    }
+    if(inside && LEContent(v))[out addObject:v];
+}
+static __attribute__((unused)) UIView *LEVisibleViewAtPoint(UIView *v,CGPoint point,NSUInteger depth,NSUInteger *remaining,BOOL *blocked) {
+    NSMutableArray *out=[NSMutableArray array];LECollect(v,point,depth,remaining,1,out,blocked);
+    return out.firstObject;
 }
 static NSString *LEVersion(void) {
     NSDictionary *i=NSBundle.mainBundle.infoDictionary;
@@ -115,7 +175,7 @@ static NSArray *LEPath(UIView *v) {
 static BOOL LEValidEdit(id obj) {
     if (![obj isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *e=obj; NSArray *p=e[@"path"]; NSDictionary *props=e[@"props"];
-    if (![p isKindOfClass:NSArray.class] || p.count==0 || p.count>40 || ![props isKindOfClass:NSDictionary.class] || props.count>6) return NO;
+    if (![p isKindOfClass:NSArray.class] || p.count==0 || p.count>40 || ![props isKindOfClass:NSDictionary.class] || props.count>10) return NO;
     if (![e[@"version"] isKindOfClass:NSString.class] || [e[@"version"] length]>128 || ![e[@"enabled"] isKindOfClass:NSNumber.class]) return NO;
     for (id part in p) {
         if (![part isKindOfClass:NSDictionary.class]) return NO;
@@ -124,8 +184,14 @@ static BOOL LEValidEdit(id obj) {
     }
     for (NSString *k in props) {
         id value=props[k];
-        if ([k isEqual:@"text"]) { if (![value isKindOfClass:NSString.class] || [value length]>2000) return NO; }
-        else if ([k isEqual:@"color"]) {
+        if (([k isEqual:@"text"] || [k isEqual:@"placeholder"])) { if (![value isKindOfClass:NSString.class] || [value length]>2000) return NO; }
+        else if ([k isEqual:@"frame"]) {
+            if(![value isKindOfClass:NSArray.class] || [value count]!=4)return NO;
+            for(id n in value)if(![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue]) || fabs([n doubleValue])>100000)return NO;
+            if([value[2] doubleValue]<0 || [value[3] doubleValue]<0)return NO;
+        } else if ([k isEqual:@"buttonState"]) {
+            if(![value isKindOfClass:NSNumber.class] || [value unsignedIntegerValue]>15)return NO;
+        } else if ([k isEqual:@"color"]) {
             if (![value isKindOfClass:NSArray.class] || [value count]!=4) return NO;
             for (id n in value) if (![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue]) || [n doubleValue]<0 || [n doubleValue]>1) return NO;
         } else if ([@[@"hidden",@"alpha",@"size",@"radius"] containsObject:k]) {
@@ -138,17 +204,28 @@ static BOOL LEValidEdit(id obj) {
     return YES;
 }
 
-@interface MirsaLiveEditList : UITableViewController
+@interface MirsaLiveEditList : UITableViewController <UISearchResultsUpdating>
 @property(nonatomic,copy) NSArray<NSString *> *items;
 @property(nonatomic,copy) void (^choose)(NSUInteger);
+@property(nonatomic,strong) NSArray<NSNumber *> *filtered;
 @end
 @implementation MirsaLiveEditList
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { (void)t;(void)s;return self.items.count; }
+- (void)viewDidLoad {
+    [super viewDidLoad];self.tableView.backgroundColor=[UIColor colorWithRed:.07 green:.05 blue:.11 alpha:1];self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    UISearchController *search=[[UISearchController alloc] initWithSearchResultsController:nil];search.searchResultsUpdater=self;search.obscuresBackgroundDuringPresentation=NO;
+    self.navigationItem.searchController=search;self.definesPresentationContext=YES;[self updateSearchResultsForSearchController:search];
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)search {
+    NSMutableArray *indexes=[NSMutableArray array];NSString *query=search.searchBar.text ?: @"";
+    [self.items enumerateObjectsUsingBlock:^(NSString *row,NSUInteger i,BOOL *stop){(void)stop;if(!query.length || [row rangeOfString:query options:NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch].location!=NSNotFound)[indexes addObject:@(i)];}];
+    self.filtered=indexes;[self.tableView reloadData];
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { (void)t;(void)s;return self.filtered.count; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)p {
     UITableViewCell *c=[t dequeueReusableCellWithIdentifier:@"row"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"row"];
-    c.textLabel.text=self.items[p.row]; c.textLabel.numberOfLines=3; c.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; return c;
+    c.textLabel.text=self.items[[self.filtered[p.row] unsignedIntegerValue]];c.backgroundColor=[UIColor colorWithRed:.11 green:.08 blue:.17 alpha:1]; c.textLabel.numberOfLines=3; c.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; return c;
 }
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { [t deselectRowAtIndexPath:p animated:YES]; if(self.choose) self.choose(p.row); }
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { [t deselectRowAtIndexPath:p animated:YES]; if(self.choose && p.row<(NSInteger)self.filtered.count) self.choose([self.filtered[p.row] unsignedIntegerValue]); }
 @end
 
 @interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate>
@@ -158,6 +235,10 @@ static BOOL LEValidEdit(id obj) {
 @property(nonatomic,strong) NSHashTable<UIWindow *> *windows;
 @property(nonatomic,weak) UIWindow *window;
 @property(nonatomic,weak) UIView *selected;
+@property(nonatomic,strong) NSPointerArray *pointViews;
+@property(nonatomic,strong) NSHashTable *observed;
+@property(nonatomic,strong) UILabel *info;
+@property(nonatomic) BOOL selecting;
 @property(nonatomic,strong) UIView *highlight;
 @property(nonatomic,strong) UIView *bar;
 @property(nonatomic,strong) UITapGestureRecognizer *selectionTap;
@@ -198,6 +279,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (instancetype)init {
     if ((self=[super init])) {
+        _observed=[NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
         _secretLabels=[NSHashTable weakObjectsHashTable];_secretAlerts=[NSHashTable weakObjectsHashTable];
         _edits=[NSMutableArray array]; _originals=[NSMapTable weakToStrongObjectsMapTable]; _windows=[NSHashTable weakObjectsHashTable]; _network=[NSMutableArray array];_networkEntries=[NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
         NSURL *base=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
@@ -275,7 +357,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
         [self.navigation setViewControllers:@[l] animated:NO];
     }else if(self.navigation.presentingViewController)[self.navigation pushViewController:l animated:YES];
     else {
-        self.navigation=[[UINavigationController alloc] initWithRootViewController:l];
+        self.navigation=[[UINavigationController alloc] initWithRootViewController:l];self.navigation.view.accessibilityIdentifier=[LEName stringByAppendingString:@".navigation"];self.navigation.navigationBar.tintColor=UIColor.systemPurpleColor;
         l.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
         [[self presenter] presentViewController:self.navigation animated:YES completion:nil];
     }
@@ -292,28 +374,40 @@ static void LEShare(UIViewController *from, NSURL *url) {
                 [self.windows addObject:w]; UITapGestureRecognizer *g=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open:)];
                 g.numberOfTouchesRequired=3;g.numberOfTapsRequired=2;g.cancelsTouchesInView=NO;g.delegate=self; [w addGestureRecognizer:g];
             }
-            if(self.editIndex.count)[self walk:w budget:[NSMutableArray arrayWithObject:@0]];
+            [self walk:w budget:[NSMutableArray arrayWithObject:@0]];
         }
     }
     if (self.reveal && [self.revealUntil timeIntervalSinceNow]<=0) {self.reveal=NO;self.revealUntil=nil;[self purgeRaw];}
-    if (self.selected && self.highlight.superview) self.highlight.frame=[self.selected convertRect:self.selected.bounds toView:self.window];
+    if (self.selected && self.highlight.superview) {self.highlight.frame=[self.selected convertRect:self.selected.bounds toView:self.window];[self updateInfo];}
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
-    if (g==self.selectionTap) return !self.navigation.presentingViewController && ![t.view isDescendantOfView:self.bar];
+    if (g==self.selectionTap) return self.selecting && !self.navigation.presentingViewController && ![t.view isDescendantOfView:self.bar];
     return ![t.view isDescendantOfView:self.bar] && !self.navigation.presentingViewController;
 }
 - (void)walk:(UIView *)v budget:(NSMutableArray *)budget {
     NSUInteger n=[budget[0] unsignedIntegerValue]; if(n>=5000) return;budget[0]=@(n+1);
     if ([v.accessibilityIdentifier hasPrefix:LEName]) return;
+    if(LESafeView(v) && self.observed.count<5000)[self.observed addObject:v];
     NSArray *candidates=self.editIndex[NSStringFromClass(v.class)];
     if(candidates.count && LESafeView(v)){NSArray *path=LEPath(v);for(NSDictionary *e in candidates)if([e[@"path"] isEqual:path])[self apply:e[@"props"] to:v];}
     for(UIView *s in v.subviews) [self walk:s budget:budget];
 }
 - (void)remember:(UIView *)v {
     if([self.originals objectForKey:v])return;
-    NSMutableDictionary *o=[@{@"hidden":@(v.hidden),@"alpha":@(v.alpha),@"radius":@(v.layer.cornerRadius),@"background":v.backgroundColor ?: UIColor.clearColor} mutableCopy];
+    NSMutableDictionary *o=[@{@"hidden":@(v.hidden),@"alpha":@(v.alpha),@"radius":@(v.layer.cornerRadius),@"frame":[NSValue valueWithCGRect:v.frame],@"background":v.backgroundColor ?: UIColor.clearColor} mutableCopy];
     if([v isKindOfClass:UILabel.class]) {UILabel *l=(id)v; o[@"text"]=l.text ?: @"";o[@"font"]=l.font;o[@"textColor"]=l.textColor;}
-    // Button titles can represent passwords too. Editing is deliberately UILabel-only.
+    if(LETextView(v))o[@"text"]=LEText(v) ?: @"";
+    if(LEFont(v))o[@"font"]=LEFont(v);
+    if([v isKindOfClass:UILabel.class] && [(UILabel *)v attributedText])o[@"attributed"]=[(UILabel *)v attributedText];
+    if([v isKindOfClass:UITextField.class] && [(UITextField *)v attributedText])o[@"attributed"]=[(UITextField *)v attributedText];
+    if([v isKindOfClass:UITextView.class] && [(UITextView *)v attributedText])o[@"attributed"]=[(UITextView *)v attributedText];
+    if([v isKindOfClass:UITextField.class]){o[@"placeholder"]=[(UITextField *)v placeholder] ?: @"";if([(UITextField *)v attributedPlaceholder])o[@"attributedPlaceholder"]=[(UITextField *)v attributedPlaceholder];}
+    if([v isKindOfClass:UIButton.class]){
+        UIButton *b=(id)v;NSMutableArray *titles=[NSMutableArray array],*attrs=[NSMutableArray array];
+        for(NSUInteger state=0;state<16;state++){[titles addObject:[b titleForState:state] ?: NSNull.null];[attrs addObject:[b attributedTitleForState:state] ?: NSNull.null];}
+        o[@"buttonTitles"]=titles;o[@"buttonAttributes"]=attrs;
+        if(@available(iOS 15.0,*)){if(b.configuration)o[@"configuration"]=[b.configuration copy];}
+    }
     [self.originals setObject:o forKey:v];
 }
 - (void)apply:(NSDictionary *)p to:(UIView *)v {
@@ -322,12 +416,35 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if(p[@"alpha"])v.alpha=[p[@"alpha"] doubleValue];
     if(p[@"radius"])v.layer.cornerRadius=[p[@"radius"] doubleValue];
     if(p[@"color"]) {NSArray *c=p[@"color"];v.backgroundColor=[UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:[c[3] doubleValue]];}
-    if([v isKindOfClass:UILabel.class]) {UILabel *l=(id)v;if(p[@"text"])l.text=p[@"text"];if(p[@"size"])l.font=[l.font fontWithSize:[p[@"size"] doubleValue]];}
+    if(p[@"frame"] && CGAffineTransformIsIdentity(v.transform)){NSArray *f=p[@"frame"];v.frame=CGRectMake([f[0] doubleValue],[f[1] doubleValue],[f[2] doubleValue],[f[3] doubleValue]);}
+    if(p[@"text"] && LETextView(v)){
+        if([v isKindOfClass:UIButton.class] && p[@"buttonState"] && [(UIButton *)v state]!=[p[@"buttonState"] unsignedIntegerValue]){
+            UIButton *button=(id)v;if(button.configuration){UIButtonConfiguration *config=[self.originals objectForKey:v][@"configuration"];if(config)button.configuration=[config copy];}
+        }else LESetText(v,p[@"text"]);
+    }
+    if(p[@"placeholder"] && [v isKindOfClass:UITextField.class])[(UITextField *)v setPlaceholder:p[@"placeholder"]];
+    if(p[@"size"] && LEFont(v))LESetFont(v,[LEFont(v) fontWithSize:[p[@"size"] doubleValue]]);
 }
 - (void)restore:(UIView *)v {
     NSDictionary *o=[self.originals objectForKey:v];if(!o)return;
-    v.hidden=[o[@"hidden"] boolValue];v.alpha=[o[@"alpha"] doubleValue];v.layer.cornerRadius=[o[@"radius"] doubleValue];v.backgroundColor=o[@"background"];
+    v.hidden=[o[@"hidden"] boolValue];v.alpha=[o[@"alpha"] doubleValue];v.layer.cornerRadius=[o[@"radius"] doubleValue];v.backgroundColor=o[@"background"];if(CGAffineTransformIsIdentity(v.transform))v.frame=[o[@"frame"] CGRectValue];
     if([v isKindOfClass:UILabel.class]){UILabel *l=(id)v;l.text=o[@"text"];l.font=o[@"font"];l.textColor=o[@"textColor"];}
+    if(LETextView(v) && ![v isKindOfClass:UIButton.class])LESetText(v,o[@"text"]);
+    if([v isKindOfClass:UITextField.class]){[(UITextField *)v setPlaceholder:o[@"placeholder"]];if(o[@"attributedPlaceholder"])[(UITextField *)v setAttributedPlaceholder:o[@"attributedPlaceholder"]];}
+    if([v isKindOfClass:UIButton.class]){
+        UIButton *b=(id)v;
+        for(NSUInteger state=0;state<16;state++){
+            id title=o[@"buttonTitles"][state],attr=o[@"buttonAttributes"][state];
+            [b setTitle:title==NSNull.null?nil:title forState:state];[b setAttributedTitle:attr==NSNull.null?nil:attr forState:state];
+        }
+        if(@available(iOS 15.0,*)){b.configuration=o[@"configuration"];}
+    }
+    if(o[@"font"])LESetFont(v,o[@"font"]);
+    if(o[@"attributed"]){
+        if([v isKindOfClass:UILabel.class])[(UILabel *)v setAttributedText:o[@"attributed"]];
+        if([v isKindOfClass:UITextField.class])[(UITextField *)v setAttributedText:o[@"attributed"]];
+        if([v isKindOfClass:UITextView.class])[(UITextView *)v setAttributedText:o[@"attributed"]];
+    }
     [self.originals removeObjectForKey:v];
 }
 - (void)resetApplied { for(UIView *v in self.originals.keyEnumerator.allObjects) [self restore:v]; }
@@ -336,7 +453,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSArray *path=LEPath(v);NSMutableDictionary *found=nil;
     for(NSMutableDictionary *e in self.edits)if([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]){found=e;break;}
     if(!found){if(self.edits.count>=300){[self message:LT(@"limit")];return;}found=[@{@"path":path,@"version":LEVersion(),@"enabled":@YES,@"props":@{}} mutableCopy];[self.edits addObject:found];}
-    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;found[@"props"]=p;found[@"enabled"]=@YES;
+    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [v isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)v state]);found[@"props"]=p;found[@"enabled"]=@YES;
     if(LEValidEdit(found)){[self apply:p to:v];[self save];}
 }
 - (void)open:(UITapGestureRecognizer *)g {
@@ -345,41 +462,99 @@ static void LEShare(UIViewController *from, NSURL *url) {
     bar.backgroundColor=[UIColor colorWithRed:0.10 green:0.08 blue:0.15 alpha:0.98];bar.layer.cornerRadius=18;
     bar.layer.borderWidth=1;bar.layer.borderColor=[UIColor colorWithWhite:1 alpha:.16].CGColor;bar.translatesAutoresizingMaskIntoConstraints=NO;
     UIStackView *stack=[[UIStackView alloc] init];stack.axis=UILayoutConstraintAxisHorizontal;stack.distribution=UIStackViewDistributionFillEqually;stack.translatesAutoresizingMaskIntoConstraints=NO;
-    for(NSString *key in @[@"edit",@"edits",@"advanced",@"done"]) {
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
+    for(NSString *key in @[@"selectView",@"underFinger",@"menu",@"move",@"done"]) {
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
         [b addTarget:self action:@selector(toolbar:) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:b];
     }
+    self.selecting=YES;
+    UILabel *info=[UILabel new];info.text=LT(@"tap");info.textColor=UIColor.whiteColor;info.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];info.numberOfLines=2;info.translatesAutoresizingMaskIntoConstraints=NO;[bar addSubview:info];self.info=info;
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveBar:)];[bar addGestureRecognizer:pan];
     [bar addSubview:stack];[self.window addSubview:bar];self.bar=bar;
-    [NSLayoutConstraint activateConstraints:@[[bar.leadingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.leadingAnchor constant:12],[bar.trailingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.trailingAnchor constant:-12],[bar.bottomAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.bottomAnchor constant:-12],[bar.heightAnchor constraintEqualToConstant:54],[stack.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-8],[stack.topAnchor constraintEqualToAnchor:bar.topAnchor],[stack.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor]]];
+    [NSLayoutConstraint activateConstraints:@[[bar.leadingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.leadingAnchor constant:12],[bar.trailingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.trailingAnchor constant:-12],[bar.bottomAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.bottomAnchor constant:-12],[bar.heightAnchor constraintEqualToConstant:88],[stack.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-8],[stack.topAnchor constraintEqualToAnchor:bar.topAnchor constant:34],[info.topAnchor constraintEqualToAnchor:bar.topAnchor constant:7],[info.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],[info.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],[stack.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor]]];
     self.selectionTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(select:)];self.selectionTap.delegate=self;self.selectionTap.cancelsTouchesInView=YES;[self.window addGestureRecognizer:self.selectionTap];
 }
 - (void)close { [self.bar removeFromSuperview];self.bar=nil;[self.highlight removeFromSuperview];self.highlight=nil;[self.window removeGestureRecognizer:self.selectionTap];self.selectionTap=nil;self.selected=nil;[self dismiss]; }
+- (void)updateInfo {
+    UIView *v=self.selected;if(!v){self.info.text=LT(@"tap");return;}
+    self.info.text=[NSString stringWithFormat:@"%@\n%@",NSStringFromClass(v.class),NSStringFromCGRect(v.frame)];
+}
+- (void)moveBar:(UIPanGestureRecognizer *)pan {
+    CGPoint delta=[pan translationInView:self.window];CGAffineTransform t=self.bar.transform;
+    CGFloat minY=CGRectGetMinY(self.window.safeAreaLayoutGuide.layoutFrame),maxY=CGRectGetMaxY(self.window.safeAreaLayoutGuide.layoutFrame);
+    CGRect f=self.bar.frame;CGFloat dy=MAX(minY-CGRectGetMinY(f),MIN(delta.y,maxY-CGRectGetMaxY(f)));
+    self.bar.transform=CGAffineTransformTranslate(t,0,dy);[pan setTranslation:CGPointZero inView:self.window];
+}
 - (void)toolbar:(UIButton *)b {
     NSString *k=b.accessibilityIdentifier;
-    if([k isEqual:@"done"])[self close];else if([k isEqual:@"edits"])[self management];else if([k isEqual:@"advanced"])[self advanced];else [self message:LT(@"tap")];
+    if([k isEqual:@"done"])[self close];
+    else if([k isEqual:@"selectView"]){self.selecting=!self.selecting;b.alpha=self.selecting?1:.45;}
+    else if([k isEqual:@"underFinger"])[self pointChooser];
+    else if([k isEqual:@"move"])[self message:LT(@"dragBar")];
+    else [self inspectorMenu];
+}
+- (void)inspectorMenu {
+    [self list:LT(@"menu") items:@[LT(@"explorer"),LT(@"hierarchy"),LT(@"edits"),LT(@"advanced"),LT(@"objects")] choose:^(NSUInteger n){
+        if(n==0){if(self.selected)[self properties];else [self message:LT(@"tap")];}
+        if(n==1)[self hierarchy:self.window];if(n==2)[self management];if(n==3)[self advanced];if(n==4)[self observedObjects];
+    }];
 }
 - (void)select:(UITapGestureRecognizer *)g {
     self.highlight.hidden=YES;self.bar.hidden=YES;
-    NSUInteger remaining=5000;BOOL blocked=NO;
-    UIView *v=LEVisibleViewAtPoint(self.window,[g locationInView:self.window],0,&remaining,&blocked);
+    NSUInteger remaining=5000;BOOL blocked=NO;NSMutableArray *views=[NSMutableArray array];
+    LECollect(self.window,[g locationInView:self.window],0,&remaining,1,views,&blocked);
+    self.pointViews=[NSPointerArray weakObjectsPointerArray];
+    for(UIView *v in views)[self.pointViews addPointer:(__bridge void *)v];
     self.bar.hidden=NO;self.highlight.hidden=NO;
-    if(!v || v==self.window || !LESafeView(v)){[self message:LT(@"unsupported")];return;}
-    self.selected=v;[self.highlight removeFromSuperview];
+    UIView *v=views.firstObject;
+    if(!v){[self message:LT(@"unsupported")];return;}
+    [self chooseView:v];
+}
+- (void)chooseView:(UIView *)v {
+    if(!v || v==self.window || !LESafeView(v) || v.window!=self.window)return;
+    self.selected=v;[self updateInfo];if(self.observed.count<5000)[self.observed addObject:v];[self.highlight removeFromSuperview];
     self.highlight=[[UIView alloc] initWithFrame:[v convertRect:v.bounds toView:self.window]];
     self.highlight.userInteractionEnabled=NO;self.highlight.accessibilityIdentifier=[LEName stringByAppendingString:@".highlight"];self.highlight.layer.borderWidth=2;self.highlight.layer.borderColor=UIColor.systemPurpleColor.CGColor;
-    [self.window insertSubview:self.highlight belowSubview:self.bar];[self properties];
+    if(self.bar.superview)[self.window insertSubview:self.highlight belowSubview:self.bar];[self properties];
+}
+- (void)pointChooser {
+    NSPointerArray *snapshot=self.pointViews;NSMutableArray *rows=[NSMutableArray array];
+    for(NSUInteger i=0;i<snapshot.count;i++){UIView *v=(__bridge UIView *)[snapshot pointerAtIndex:i];[rows addObject:v?NSStringFromClass(v.class):LT(@"missing")];}
+    [self list:LT(@"underFinger") items:rows choose:^(NSUInteger n){if(n<snapshot.count)[self chooseView:(__bridge UIView *)[snapshot pointerAtIndex:n]];}];
 }
 - (void)properties {
-    UIView *v=self.selected;if(!v)return;
-    [self list:NSStringFromClass(v.class) items:@[LT(@"hide"),LT(@"text"),LT(@"color"),LT(@"size"),LT(@"alpha"),LT(@"radius"),LT(@"reset")] choose:^(NSUInteger n){
-        if(n==0){[self change:@"hidden" value:@(!self.selected.hidden)];return;}
-        if(n==6){NSArray *path=LEPath(self.selected);[self.edits filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *e,NSDictionary *bindings){(void)bindings;return !([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]);}]];[self restore:self.selected];[self save];return;}
-        if((n==1 || n==3) && ![self.selected isKindOfClass:UILabel.class]){[self message:LT(@"unsupported")];return;}
-        NSString *key=@{@1:@"text",@2:@"color",@3:@"size",@4:@"alpha",@5:@"radius"}[@(n)];
-        [self ask:LT(key) value:@"" completion:^(NSString *s){
-            if(n==1){if(s.length<=2000)[self change:key value:s];}
-            else if(n==2){unsigned int hex=0;NSScanner *scanner=[NSScanner scannerWithString:s];if(s.length==6 && [scanner scanHexInt:&hex] && scanner.isAtEnd)[self change:key value:@[@(((hex>>16)&255)/255.0),@(((hex>>8)&255)/255.0),@((hex&255)/255.0),@1]];else [self message:LT(@"invalid")];}
-            else {NSScanner *scanner=[NSScanner scannerWithString:s];double x=0;if([scanner scanDouble:&x] && scanner.isAtEnd && isfinite(x) && x>=(n==3?6:0) && x<=(n==3?120:n==4?1:100))[self change:key value:@(x)];else [self message:LT(@"invalid")];}
+    UIView *v=self.selected;if(!v || !LESafeView(v))return;
+    NSMutableArray *keys=[NSMutableArray arrayWithObject:@"underFinger"];
+    if(v.superview && v.superview!=self.window && LESafeView(v.superview))[keys addObject:@"parent"];
+    if(v.subviews.count)[keys addObject:@"children"];
+    [keys addObjectsFromArray:@[@"metadata",@"hide"]];
+    if(LETextView(v))[keys addObject:@"text"];
+    if([v isKindOfClass:UITextField.class])[keys addObject:@"placeholder"];
+    [keys addObject:@"color"];if(CGAffineTransformIsIdentity(v.transform))[keys addObject:@"frame"];if(LEFont(v))[keys addObject:@"size"];
+    [keys addObjectsFromArray:@[@"alpha",@"radius",@"reset"]];
+    NSMutableArray *rows=[NSMutableArray array];for(NSString *key in keys)[rows addObject:LT(key)];
+    __weak UIView *target=v;
+    [self list:NSStringFromClass(v.class) items:rows choose:^(NSUInteger n){
+        UIView *view=target;if(!view || self.selected!=view || n>=keys.count || !LESafeView(view))return;
+        NSString *key=keys[n];
+        if([key isEqual:@"underFinger"]){[self pointChooser];return;}
+        if([key isEqual:@"parent"]){[self chooseView:view.superview];return;}
+        if([key isEqual:@"metadata"]){[self metadata:view];return;}
+        if([key isEqual:@"children"]){[self hierarchy:view];return;}
+        if([key isEqual:@"hide"]){[self change:@"hidden" value:@(!view.hidden)];return;}
+        if([key isEqual:@"reset"]){NSArray *path=LEPath(view);[self.edits filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *e,NSDictionary *bindings){(void)bindings;return !([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]);}]];[self restore:view];[self save];return;}
+        NSString *value=[key isEqual:@"text"]?LEText(view):[key isEqual:@"placeholder"]?[(UITextField *)view placeholder]:[key isEqual:@"alpha"]?[@(view.alpha) stringValue]:[key isEqual:@"radius"]?[@(view.layer.cornerRadius) stringValue]:[key isEqual:@"size"]?[@(LEFont(view).pointSize) stringValue]:@"";
+        if([key isEqual:@"frame"])value=[NSString stringWithFormat:@"%g,%g,%g,%g",view.frame.origin.x,view.frame.origin.y,view.frame.size.width,view.frame.size.height];
+        if([key isEqual:@"color"]){CGFloat r=0,g=0,b=0,a=0;if([view.backgroundColor getRed:&r green:&g blue:&b alpha:&a])value=[NSString stringWithFormat:@"%02X%02X%02X",(unsigned)(r*255),(unsigned)(g*255),(unsigned)(b*255)];}
+        [self ask:LT(key) value:value ?: @"" completion:^(NSString *text){
+            if(self.selected!=target || !target || !LESafeView(target))return;
+            if([key isEqual:@"text"] || [key isEqual:@"placeholder"]){if(text.length<=2000)[self change:key value:text];}
+            else if([key isEqual:@"frame"]){
+                NSArray *parts=[text componentsSeparatedByString:@","];NSMutableArray *f=[NSMutableArray array];BOOL valid=parts.count==4;
+                for(NSString *part in parts){NSScanner *scan=[NSScanner scannerWithString:part];double x=0;if(![scan scanDouble:&x] || !scan.isAtEnd || !isfinite(x) || fabs(x)>100000){valid=NO;break;}[f addObject:@(x)];}
+                if(valid && [f[2] doubleValue]>=0 && [f[3] doubleValue]>=0)[self change:key value:f];else [self message:LT(@"invalid")];
+            }
+            else if([key isEqual:@"color"]){unsigned int hex=0;NSScanner *scan=[NSScanner scannerWithString:text];if(text.length==6 && [scan scanHexInt:&hex] && scan.isAtEnd)[self change:key value:@[@(((hex>>16)&255)/255.0),@(((hex>>8)&255)/255.0),@((hex&255)/255.0),@1]];else [self message:LT(@"invalid")];}
+            else {NSScanner *scan=[NSScanner scannerWithString:text];double x=0;BOOL size=[key isEqual:@"size"],alpha=[key isEqual:@"alpha"];if([scan scanDouble:&x] && scan.isAtEnd && isfinite(x) && x>=(size?6:0) && x<=(size?120:alpha?1:100))[self change:key value:@(x)];else [self message:LT(@"invalid")];}
         }];
     }];
 }
@@ -435,11 +610,44 @@ static void LEShare(UIViewController *from, NSURL *url) {
         if(n==0)[self hierarchy:self.window];if(n==1)[self networkMenu];if(n==2){NSURL *root=[self activeRoot];if(root)[self files:root];else [self message:LT(@"protected")];}if(n==3)[self defaults];if(n==4)[self keychain];if(n==5)[self message:LT(@"limitations")];
     }];
 }
+// Enumeration reads runtime metadata only, never ivar storage, getters or method bodies.
+- (NSArray *)metadataRows:(UIView *)view {
+    NSMutableArray *rows=[NSMutableArray arrayWithObjects:NSStringFromClass(view.class),NSStringFromCGRect(view.frame),nil];
+    NSUInteger depth=0;
+    for(Class cls=view.class;cls && depth++<40 && rows.count<1500;cls=class_getSuperclass(cls)){
+        [rows addObject:[NSString stringWithFormat:@"◆ %@",NSStringFromClass(cls)]];
+        unsigned count=0;objc_property_t *props=class_copyPropertyList(cls,&count);
+        for(unsigned i=0;i<count && rows.count<1500;i++)[rows addObject:[NSString stringWithFormat:@"P %s  %s",property_getName(props[i]),property_getAttributes(props[i]) ?: ""]];
+        free(props);Ivar *ivars=class_copyIvarList(cls,&count);
+        for(unsigned i=0;i<count && rows.count<1500;i++)[rows addObject:[NSString stringWithFormat:@"I %s  %s",ivar_getName(ivars[i]),ivar_getTypeEncoding(ivars[i]) ?: ""]];
+        free(ivars);Method *methods=class_copyMethodList(cls,&count);
+        for(unsigned i=0;i<count && rows.count<1500;i++)[rows addObject:[NSString stringWithFormat:@"M %s  %s",sel_getName(method_getName(methods[i])),method_getTypeEncoding(methods[i]) ?: ""]];
+        free(methods);
+    }
+    return rows;
+}
+- (void)metadata:(UIView *)view {
+    if(!view || !LESafeView(view))return;
+    [self list:LT(@"metadata") items:[self metadataRows:view] choose:^(NSUInteger n){(void)n;}];
+}
+- (void)tree:(UIView *)v depth:(NSUInteger)depth views:(NSPointerArray *)views rows:(NSMutableArray *)rows {
+    if(!v || rows.count>=3000 || depth>40 || !LESafeView(v))return;
+    [views addPointer:(__bridge void *)v];
+    NSString *indent=[@"" stringByPaddingToLength:depth*2 withString:@" " startingAtIndex:0];
+    [rows addObject:[NSString stringWithFormat:@"%@%@ %@%@",indent,NSStringFromClass(v.class),NSStringFromCGRect(v.frame),v.hidden?@" ○":@""]];
+    if(self.observed.count<5000)[self.observed addObject:v];
+    for(UIView *child in v.subviews)[self tree:child depth:depth+1 views:views rows:rows];
+}
 - (void)hierarchy:(UIView *)v {
-    NSPointerArray *views=[NSPointerArray weakObjectsPointerArray];NSMutableArray *rows=[NSMutableArray arrayWithObject:LT(@"edit")];
-    for(UIView *s in v.subviews)if(LESafeView(s)){[views addPointer:(__bridge void *)s];[rows addObject:[NSString stringWithFormat:@"%@ (%lu)",NSStringFromClass(s.class),(unsigned long)s.subviews.count]];}
-    __weak UIView *weak=v;
-    [self list:NSStringFromClass(v.class) items:rows choose:^(NSUInteger n){if(n==0){if(weak!=self.window){self.selected=weak;[self properties];}}else {UIView *child=(__bridge UIView *)[views pointerAtIndex:n-1];if(child)[self hierarchy:child];}}];
+    NSPointerArray *views=[NSPointerArray weakObjectsPointerArray];NSMutableArray *rows=[NSMutableArray array];
+    [self tree:v depth:0 views:views rows:rows];
+    [self list:LT(@"hierarchy") items:rows choose:^(NSUInteger n){if(n<views.count){UIView *target=(__bridge UIView *)[views pointerAtIndex:n];if(target!=self.window)[self chooseView:target];}}];
+}
+- (void)observedObjects {
+    // Weak registry covers observed UIKit hierarchy objects, not the process allocation heap.
+    NSPointerArray *views=[NSPointerArray weakObjectsPointerArray];NSMutableArray *rows=[NSMutableArray arrayWithObject:LT(@"objectsCoverage")];
+    for(UIView *v in self.observed)if(LESafeView(v) && rows.count<=5000){[views addPointer:(__bridge void *)v];[rows addObject:[NSString stringWithFormat:@"%@ %@",NSStringFromClass(v.class),NSStringFromCGRect(v.frame)]];}
+    [self list:LT(@"objects") items:rows choose:^(NSUInteger n){if(!n){[self message:LT(@"objectsCoverage")];return;}if(n-1<views.count)[self chooseView:(__bridge UIView *)[views pointerAtIndex:n-1]];}];
 }
 // Only the active process Documents, Library and tmp trees. No app groups or other containers.
 // Multi-account integrations must add a reviewed active-scope bridge before enabling these tools.

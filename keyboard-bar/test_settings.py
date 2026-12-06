@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Source contracts + real ICU grapheme/emoji fixtures; not UIKit/device proof."""
+import json,pathlib,re,subprocess,tempfile,unittest,math
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+S=(ROOT/'keyboard-bar/KeyboardBar.m').read_text()
+class Settings(unittest.TestCase):
+ def test_seed_and_local_keys(self):
+  for key in ('toolOrder','enabledTools','layout','emojiEnabled','displayStyle','autoRecent','colorMode','customColor'):
+   self.assertIn('saved[@"'+key+'"]',S)
+   self.assertIn('seed[@"'+key+'"]',S)
+   self.assertIn('config[@"'+key+'"]',S)
+  self.assertIn('setObject:[KBPrefs() copy] forKey:KBDefaultsKey',S)
+  self.assertIn('containsObject:colorMode]?colorMode:@"automatic"',S)
+  self.assertIn('isEqual:@"single"]?@"single":@"double"',S)
+ def test_order_filter_empty_and_layout_contract(self):
+  self.assertIn('KBValidatedTools(tools,NO)',S)
+  self.assertIn('KBValidatedTools(saved[@"toolOrder"]?:seed[@"toolOrder"],YES)',S)
+  self.assertIn('prefs[@"enabledTools"] containsObject:key',S)
+  self.assertIn('[(single?_tools:_emojiStack) addArrangedSubview:button]',S)
+  self.assertIn('_emojiCap.hidden=single||!emoji||!list.count',S)
+  self.assertIn('width-44),0,44,KBRowHeight',S)
+  self.assertIn('width-88),0,44,KBRowHeight',S)
+  self.assertIn('width-92),KBRowHeight',S)
+  self.assertIn('UISemanticContentAttributeForceLeftToRight',S)
+  self.assertNotIn('[_tools addArrangedSubview:_gear]',S)
+  self.assertNotIn('[_tools addArrangedSubview:_hide]',S)
+ def test_native_color_and_accessibility(self):
+  for text in ('UIColorPickerViewController','picker.supportsAlpha=NO','KBValidatedColor(@[@(r),@(g),@(b)])','UIAccessibilityIsReduceTransparencyEnabled','__IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_26_0','@available(iOS 26.0,*)','[UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular]','UIBlurEffectStyleSystemMaterial','host.tintColor?:host.window.tintColor','keyboardAppearance','traitCollectionDidChange'):
+   self.assertIn(text,S)
+  for color in ([0,0,0],[1,1,1],[.2,.3,.9],[1,.1,.1]):
+   self.assertEqual(json.loads(json.dumps(color)),color)
+  for step in range(1001):
+   lum=step/1000
+   contrast=(lum+.05)/.05 if lum>.179 else 1.05/(lum+.05)
+   self.assertGreaterEqual(contrast,4.5)
+ def test_real_icu_emoji(self):
+  pattern=re.search(r'regularExpressionWithPattern:@"(.*?)" options:0',S).group(1).replace('\\\\','\\')
+  fixtures={'👨‍👩‍👧‍👦':True,'👍🏽':True,'🇸🇾':True,'❤️':True,'1️⃣':True,'😀':True,'🫠':True,'a':False,'1':False,'#':False,'漢':False,'😀😀':False,'':False}
+  source=r'''#include <unicode/regex.h>
+#include <unicode/brkiter.h>
+#include <cassert>
+#include <memory>
+using namespace icu;
+int main(){UErrorCode status=U_ZERO_ERROR;
+std::unique_ptr<RegexPattern> pattern(RegexPattern::compile(UnicodeString::fromUTF8(PATTERN),0,status));assert(U_SUCCESS(status));
+std::unique_ptr<BreakIterator> breaks(BreakIterator::createCharacterInstance(Locale::getRoot(),status));assert(U_SUCCESS(status));
+FIXTURES
+}
+'''.replace('PATTERN',json.dumps(pattern))
+  checks=[]
+  for text,expected in fixtures.items():
+   checks.append('{UnicodeString text=UnicodeString::fromUTF8('+json.dumps(text,ensure_ascii=False)+');breaks->setText(text);int count=0;breaks->first();while(breaks->next()!=BreakIterator::DONE)count++;std::unique_ptr<RegexMatcher> match(pattern->matcher(text,status));bool valid=count==1&&match->matches(status);assert(valid=='+str(expected).lower()+');}')
+  source=source.replace('FIXTURES','\n'.join(checks))
+  with tempfile.TemporaryDirectory() as d:
+   path=pathlib.Path(d);(path/'test.cc').write_text(source)
+   subprocess.run(['c++',str(path/'test.cc'),'-licui18n','-licuuc','-o',str(path/'test')],check=True)
+   subprocess.run([str(path/'test')],check=True)
+if __name__=='__main__':unittest.main(verbosity=2)

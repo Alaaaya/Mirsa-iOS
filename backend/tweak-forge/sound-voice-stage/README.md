@@ -1,3 +1,7 @@
+Current approved deployment and CLI contract
+
+This feature is deployed on the existing native backend. CLI-CONTRACT-v1.txt supersedes the historical staging-only activation and manual-consumer instructions below. schema.sql is the consolidated initial deployment snapshot including truthful Kat provenance,600-second jobs,180-second leases and typed pending. It is NOT an idempotent migration for an already populated deployment. pending-expiry-upgrade.sql records the additive post-initial-deployment replacement. canonical.patch is scoped against exact preflight source300. Never overwrite newer unrelated native changes. Actual owned HTTP/audio retrieval and negative-case evidence is in the private operational handoff, not this source tree. No credentials or generated user audio are committed.
+
 This directory is staging only. Nothing here has been deployed or migrated. The existing authenticated endpoint and existing assistant unanswered queue remain the only transport and queue. There is no new server, daemon, provider, credential, auth setting or guard modification.
 
 The implementation is in schema.sql, sound-voice-adapters.mjs and sound_consumer.py. canonical.patch modifies actual canonical index.ts and chat.mjs against the hashes in baseline-sha256.json. Runtime signing-sound-online-voice.mjs is the existing sibling policy module, not a mock. The Swift client is intentionally uncommitted pending the parent Xcode compile gate.

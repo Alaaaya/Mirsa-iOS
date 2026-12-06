@@ -61,7 +61,7 @@ enum SigningAddons {
             configurations.append(("MirsaLongShot.json", ["enabled": true, "language": language]))
             info["NSPhotoLibraryAddUsageDescription"] = SigningAddonsText.photoReason
         }
-        if options.keyboardBar { configurations.append(("MirsaKeyboardBar.plist", ["enabled": true, "mode": "both", "chosen": ["😀", "😂", "❤️", "👍"]])) }
+        if options.keyboardBar { configurations.append(("MirsaKeyboardBar.plist", ["enabled": true, "mode": "both", "language": language, "layout": "double", "displayStyle": "icons", "emojiEnabled": true, "autoRecent": true, "colorMode": "automatic", "chosen": ["😀", "😂", "❤️", "👍"]])) }
         if options.listMotion { configurations.append(("MirsaListMotion.plist", ["enabled": true, "style": "slide", "speed": 1.0, "down": false])) }
         for (filename, value) in configurations {
             let destination = app.appendingPathComponent(filename)

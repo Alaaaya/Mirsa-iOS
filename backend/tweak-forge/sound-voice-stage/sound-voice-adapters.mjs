@@ -60,11 +60,11 @@ export async function soundVoiceCleanup(db){
  return removed;
 }
 export function soundVoiceApp(req,db,uid,body){return signingSoundOnlineVoice(soundVoiceAdapters(db,uid))(req,body);}
-export const SOUND_OPERATOR_ACTIONS=new Set(['chat-operator-sound-claim','chat-operator-sound-complete','chat-operator-sound-fail']);
+export const SOUND_OPERATOR_ACTIONS=new Set(['chat-operator-sound-pending','chat-operator-sound-claim','chat-operator-sound-complete','chat-operator-sound-fail']);
 export async function soundVoiceRequiresConsumer(db,b,includeTerminal=false){
  const key=uuid(b.threadID)?'thread_id':'id',id=b.threadID??b.id;
  if(!uuid(id))return false;
- const j=ck(await db.from('mirsa_sound_voice_jobs').select('id,status,expires_at').eq(key,id).maybeSingle());
+ const j=ck(await db.from('mirsa_sound_voice_jobs').select('id,status,expires_at').eq(key,id).limit(1).maybeSingle());
  return !!j&&(includeTerminal||j.status==='ready'||(['queued','generating'].includes(j.status)&&Date.parse(j.expires_at)>Date.now()));
 }
 export async function soundVoiceContext(db,thread){
@@ -74,6 +74,11 @@ export async function soundVoiceContext(db,thread){
 }
 export async function soundVoiceOperator(db,b,getContext=ownedContext){
  try{
+  if(b.action==='chat-operator-sound-pending'){
+   if(Object.keys(b).sort().join()!==['action','lease'].sort().join()||!uuid(b.lease))return voiceJSON({error:'bad_request'},400);
+   await soundVoiceCleanup(db);
+   return voiceJSON({jobs:await rpc(db,'mirsa_sound_voice_pending',{p_lease:b.lease,p_limit:2})});
+  }
   if(!SOUND_OPERATOR_ACTIONS.has(b.action)||![b.id,b.threadID,b.lease].every(uuid))return voiceJSON({error:'bad_request'},400);
   if(b.action==='chat-operator-sound-claim'){
    if(Object.keys(b).sort().join()!==['action','id','threadID','lease'].sort().join())return voiceJSON({error:'bad_request'},400);
@@ -88,7 +93,7 @@ export async function soundVoiceOperator(db,b,getContext=ownedContext){
   const j=ck(await db.from('mirsa_sound_voice_jobs').select('*').eq('id',b.id).eq('thread_id',b.threadID).maybeSingle());
   if(!j||Date.parse(j.expires_at)<=Date.now())return voiceJSON({error:'not_pending'},409);
   const a=b.audio,bytes=botVoiceInput(a);
-  if(a.threadID!==j.thread_id||a.requestMessageID!==j.request_id||a.reviewedText!==j.text||a.durationMS>j.target_ms||a.voice!=='Charon')return voiceJSON({error:'scope'},409);
+  if(a.threadID!==j.thread_id||a.requestMessageID!==j.request_id||a.reviewedText!==j.text||a.durationMS>j.target_ms||a.voice!=='Charon'||a.provider!=='kat')return voiceJSON({error:'scope'},409);
   if(await contentSHA(bytes)!==a.sha256)return voiceJSON({error:'audio_integrity'},422);
   if(j.status!=='ready'){
    const context=await getContext(db,j.thread_id,j.user_id,j.device);
@@ -104,12 +109,13 @@ export async function soundVoiceOperator(db,b,getContext=ownedContext){
   if(item.object_key!==j.user_id+'/'+j.device+'/bot-'+a.id)throw Error('storage_scope');
   const storage=db.storage.from(AUDIO_BUCKET);
   // Upload failures are safe to retry only after exact byte readback.
-  await storage.upload(item.object_key,bytes,{contentType:'application/octet-stream',cacheControl:'0',upsert:false});
+  const upload=await storage.upload(item.object_key,bytes,{contentType:'application/octet-stream',cacheControl:'0',upsert:false});
+  if(upload.error&&String(upload.error.statusCode??upload.error.status)!=='409')throw Error('storage_unavailable');
   const got=await storage.download(item.object_key);if(got.error)throw Error('storage_unavailable');
   const stored=new Uint8Array(await got.data.arrayBuffer());
   if(stored.length!==bytes.length||await contentSHA(stored)!==a.sha256)throw Error('storage_integrity');
   const done=await rpc(db,'mirsa_sound_voice_commit',{...args,p_finish:true});
   if(done.error)return voiceJSON(done,409);
   return voiceJSON({id:b.id,status:'ready',replayed:done.replayed===true});
- }catch{return voiceJSON({error:'sound_voice_unavailable'},503);}
+ }catch(error){console.error('sound_voice_failed',{reason:['storage_scope','storage_integrity','storage_unavailable'].includes(error?.message)?error.message:'internal'});return voiceJSON({error:'sound_voice_unavailable'},503);}
 }

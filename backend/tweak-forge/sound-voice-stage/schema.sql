@@ -1,4 +1,4 @@
--- STAGING ONLY. Additive service-only lifecycle, using the existing silent-review queue.
+-- Approved existing-backend deployment snapshot. Do not reapply to a populated deployment. Additive service-only lifecycle, using the existing silent-review queue.
 begin;
 create table public.mirsa_sound_voice_jobs (
  id uuid primary key, user_id uuid not null references auth.users(id) on delete cascade,
@@ -10,7 +10,7 @@ create table public.mirsa_sound_voice_jobs (
  status text not null default 'queued' check(status in ('queued','generating','ready','failed','cancelled','expired')),
  lease uuid, lease_until timestamptz, audio_id uuid, audio_purged_at timestamptz,
  created_at timestamptz not null default clock_timestamp(),
- expires_at timestamptz not null default clock_timestamp()+interval '180 seconds'
+ expires_at timestamptz not null default clock_timestamp()+interval '600 seconds'
 );
 create index mirsa_sound_voice_owner_time on public.mirsa_sound_voice_jobs(user_id,created_at);
 alter table public.mirsa_sound_voice_jobs enable row level security;
@@ -66,7 +66,7 @@ begin
  select * into j from mirsa_sound_voice_jobs where id=p_id and thread_id=p_thread for update;
  if not found or j.expires_at<=clock_timestamp() or j.status not in ('queued','generating') or not exists(select 1 from mirsa_chat_threads where id=p_thread and deleted_at is null) then return '{"error":"not_pending"}';end if;
  if j.status='generating' and j.lease_until>clock_timestamp() and j.lease<>p_lease then return '{"error":"leased"}';end if;
- update mirsa_sound_voice_jobs set status='generating',lease=p_lease,lease_until=least(expires_at,clock_timestamp()+interval '90 seconds') where id=p_id returning * into j;
+ update mirsa_sound_voice_jobs set status='generating',lease=p_lease,lease_until=least(expires_at,clock_timestamp()+interval '180 seconds') where id=p_id returning * into j;
  return to_jsonb(j);
 end $$;
 
@@ -119,4 +119,29 @@ revoke all on function public.mirsa_sound_voice_reserve(uuid,uuid,uuid,text,inte
 grant execute on function public.mirsa_sound_voice_reserve(uuid,uuid,uuid,text,integer,text),
  public.mirsa_sound_voice_owned(uuid,uuid,uuid,boolean),public.mirsa_sound_voice_claim(uuid,uuid,uuid),
  public.mirsa_sound_voice_commit(uuid,uuid,jsonb,text,boolean),public.mirsa_sound_voice_fail(uuid,uuid,uuid) to service_role;
+
+create or replace function public.mirsa_sound_voice_pending(p_lease uuid,p_limit integer default 2)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare j mirsa_sound_voice_jobs; result jsonb:='[]'::jsonb; n integer:=0;
+begin
+ if p_lease is null or p_limit not between 1 and 2 then raise exception 'bad_request';end if;
+ update mirsa_sound_voice_jobs set status='expired',lease_until=null where status in ('queued','generating') and expires_at<=clock_timestamp();
+ -- Only typed replacement jobs. Never read arbitrary chat or incoming voice.
+ for j in select s.* from mirsa_sound_voice_jobs s join mirsa_chat_threads t on t.id=s.thread_id and t.user_id=s.user_id and t.device=s.device
+ where t.deleted_at is null and s.status in ('queued','generating') and s.expires_at>clock_timestamp()
+ and (s.status='queued' or s.lease=p_lease or s.lease_until<=clock_timestamp())
+ order by s.created_at for update of s skip locked limit p_limit
+ loop
+  update mirsa_sound_voice_jobs set status='generating',lease=p_lease,lease_until=least(expires_at,clock_timestamp()+interval '180 seconds') where id=j.id returning * into j;
+  result:=result||jsonb_build_array(to_jsonb(j));
+ end loop;
+ return result;
+end $$;
+
+revoke all on function public.mirsa_sound_voice_pending(uuid,integer) from public,anon,authenticated;
+grant execute on function public.mirsa_sound_voice_pending(uuid,integer) to service_role;
+-- Actual Kat platform speech is distinct from historical provider-specific speech.
+alter table public.mirsa_bot_voice_replies drop constraint mirsa_bot_voice_replies_provider_check;
+alter table public.mirsa_bot_voice_replies add constraint mirsa_bot_voice_replies_provider_check check(provider in ('gemini','edge','kat'));
+
 commit;

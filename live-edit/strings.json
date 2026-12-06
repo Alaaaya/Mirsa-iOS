@@ -308,10 +308,101 @@
     "کتێبخانەی دەستکاری بەردەست نییە یان پشتڕاست نەکرایەوە. IPA هەناردە نەکرا."
   ],
   "text": [
-    "Label text",
+    "Text",
     "نص العنصر",
-    "Labeltext",
-    "Nivîsa etîketê",
+    "Text",
+    "Nivîs",
     "دەقی توخم"
+  ],
+  "underFinger": [
+    "Views under finger",
+    "العناصر تحت إصبعك",
+    "Elemente unter dem Finger",
+    "Hêmanên bin tilî",
+    "توخمەکانی ژێر پەنجە"
+  ],
+  "parent": [
+    "Parent view",
+    "العنصر الأب",
+    "Übergeordnetes Element",
+    "Hêmana jorîn",
+    "توخمی باوان"
+  ],
+  "children": [
+    "Child views",
+    "العناصر الداخلية",
+    "Untergeordnete Elemente",
+    "Hêmanên hundir",
+    "توخمە ناوەکییەکان"
+  ],
+  "placeholder": [
+    "Placeholder",
+    "النص التوضيحي",
+    "Platzhalter",
+    "Nivîsa raveker",
+    "دەقی ڕوونکەرەوە"
+  ],
+  "selectView": [
+    "Select",
+    "تحديد",
+    "Auswahl",
+    "Hilbijêre",
+    "هەڵبژاردن"
+  ],
+  "menu": [
+    "Menu",
+    "القائمة",
+    "Menü",
+    "Menu",
+    "لیست"
+  ],
+  "move": [
+    "Move",
+    "تحريك",
+    "Bewegen",
+    "Bilezîne",
+    "جوڵاندن"
+  ],
+  "dragBar": [
+    "Drag the toolbar to move it.",
+    "اسحب الشريط لتغيّر مكانه.",
+    "Zum Verschieben die Leiste ziehen.",
+    "Darê bikişîne da ku cihê wê biguherînî.",
+    "شریتەکە ڕابکێشە بۆ جوڵاندنی."
+  ],
+  "explorer": [
+    "Object explorer",
+    "مستكشف العنصر",
+    "Objektinspektor",
+    "Lêkolînera hêmanê",
+    "پشکنەری توخم"
+  ],
+  "metadata": [
+    "Properties, ivars and methods",
+    "الخصائص والمتغيرات والدوال",
+    "Eigenschaften, Ivars und Methoden",
+    "Taybetmendî, ivar û rêbaz",
+    "تایبەتمەندی، گۆڕاو و میتۆد"
+  ],
+  "frame": [
+    "Frame (x,y,width,height)",
+    "الإطار (x,y,عرض,ارتفاع)",
+    "Rahmen (x,y,Breite,Höhe)",
+    "Çarçove (x,y,firehî,bilindahî)",
+    "چوارچێوە (x,y,پانی,بەرزی)"
+  ],
+  "objects": [
+    "Observed live objects",
+    "العناصر الحية المرصودة",
+    "Beobachtete aktive Objekte",
+    "Hêmanên zindî yên dîtî",
+    "توخمە زیندووە بینراوەکان"
+  ],
+  "objectsCoverage": [
+    "Bounded weak registry of observed UIKit views only. Not a full process heap. Metadata is read-only; no method execution or private ivar access.",
+    "سجل محدود وضعيف للعناصر المرصودة من UIKit فقط، مو كل ذاكرة التطبيق. بيانات الخصائص والدوال للعرض فقط بلا تنفيذ أو قراءة متغيرات خاصة.",
+    "Begrenztes schwaches Register beobachteter UIKit-Ansichten. Kein vollständiger Prozess-Heap. Metadaten nur lesbar, keine Methodenausführung oder privaten Ivar-Zugriffe.",
+    "Tomara qels û bisînor a dîmenên UIKit yên dîtî tenê. Ne hemû bîra pêvajoyê ye. Metadata tenê ji bo xwendinê ye.",
+    "تەنیا تۆمارێکی سنوورداری لاوازی دیمەنە بینراوەکانی UIKit ـە، نەک هەموو بیرگەی پرۆسە. زانیارییەکان تەنیا بۆ خوێندنەوەن."
   ]
 }

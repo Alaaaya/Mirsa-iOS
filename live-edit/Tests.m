@@ -18,6 +18,22 @@ static NSURLSessionDataTask *LEFakeTask(id target,SEL cmd,NSURLRequest *request,
 static void LERunFakeRequest(NSURLRequest *request) {
     LETask(nil,NULL,request,^(NSData *d,NSURLResponse *r,NSError *e){CHECK(d==fixtureData && r==fixtureResponse && e==nil);callbacks++;});
 }
+@interface _UITestPassthroughView : UIView
+@end
+@implementation _UITestPassthroughView
+@end
+@interface MirsaFixtureTap : UITapGestureRecognizer
+@property(nonatomic) CGPoint fixturePoint;
+@end
+@implementation MirsaFixtureTap
+- (CGPoint)locationInView:(UIView *)view {(void)view;return self.fixturePoint;}
+@end
+@interface MirsaFixtureController : MirsaLiveEditController
+@property(nonatomic) NSUInteger selections;
+@end
+@implementation MirsaFixtureController
+- (void)properties {self.selections++;}
+@end
 @interface LETestApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @end
@@ -35,7 +51,7 @@ static void LERunFakeRequest(NSURLRequest *request) {
     CHECK(LESafeView(label));
     NSArray *stable=LEPath(label);label.text=@"changed";CHECK([stable isEqual:LEPath(label)]);label.text=@"Fixture original";
     UITextField *secure=[UITextField new];secure.secureTextEntry=YES;[root addSubview:secure];CHECK(!LESafeView(secure));UILabel *nestedSecret=[UILabel new];[secure addSubview:nestedSecret];CHECK(!LESafeView(nestedSecret));
-    UITextView *input=[UITextView new];[root addSubview:input];CHECK(!LESafeView(input));
+    UITextView *input=[UITextView new];[root addSubview:input];CHECK(LESafeView(input));
     UILabel *secret=[UILabel new];secret.accessibilityIdentifier=@"password.value";[root addSubview:secret];CHECK(!LESafeView(secret));
     CHECK(LESecret(@"Authorization"));CHECK(LESecret(@"Set-Cookie"));CHECK(LESecret(@"api_key"));CHECK(LESecret(@"Password"));
     NSMutableDictionary *edit=Edit(label,@{@"text":@"Fixture edit",@"size":@22,@"alpha":@0.8,@"radius":@4,@"color":@[@0,@0,@0,@1],@"hidden":@NO});
@@ -62,11 +78,62 @@ static void LERunFakeRequest(NSURLRequest *request) {
     CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==label);
     UIScrollView *scroller=[[UIScrollView alloc] initWithFrame:CGRectMake(20,180,180,60)];
     scroller.contentSize=CGSizeMake(180,240);scroller.clipsToBounds=YES;[root addSubview:scroller];
-    UILabel *scrollLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,125,120,20)];[scroller addSubview:scrollLabel];
+    UILabel *scrollLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,125,120,20)];scrollLabel.text=@"Scrolled";[scroller addSubview:scrollLabel];
     scroller.contentOffset=CGPointMake(0,110);budget=5000;blocked=NO;
     CHECK(LEVisibleViewAtPoint(self.window,[scrollLabel convertPoint:CGPointMake(4,4) toView:self.window],0,&budget,&blocked)==scrollLabel);
     scroller.contentOffset=CGPointZero;budget=5000;blocked=NO;
     CHECK(LEVisibleViewAtPoint(self.window,[scrollLabel convertPoint:CGPointMake(4,4) toView:self.window],0,&budget,&blocked)!=scrollLabel);
+    // Isolated selection tree, independent of the application's layout and timers.
+    UIView *fixture=[[UIView alloc] initWithFrame:CGRectMake(0,0,250,250)];
+    _UITestPassthroughView *pass=[[_UITestPassthroughView alloc] initWithFrame:fixture.bounds];[fixture addSubview:pass];
+    UILabel *deepLabel=[[UILabel alloc] initWithFrame:CGRectMake(10,10,90,30)];deepLabel.text=@"Deep";[pass addSubview:deepLabel];
+    budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(20,20),0,&budget,&blocked)==deepLabel);
+    CHECK(!LEContent(pass));CHECK(!deepLabel.userInteractionEnabled);
+    UILabel *front=[[UILabel alloc] initWithFrame:deepLabel.frame];front.text=@"Front";[pass addSubview:front];
+    NSMutableArray *stack=[NSMutableArray array];budget=5000;blocked=NO;LECollect(fixture,CGPointMake(20,20),0,&budget,1,stack,&blocked);
+    CHECK(stack.count==2);CHECK(stack[0]==front);CHECK(stack[1]==deepLabel);
+    front.hidden=YES;budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(20,20),0,&budget,&blocked)==deepLabel);
+    front.hidden=NO;front.alpha=0;budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(20,20),0,&budget,&blocked)==deepLabel);
+    front.alpha=.05;pass.alpha=.005;budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(20,20),0,&budget,&blocked)==nil);
+    pass.alpha=1;front.alpha=1;pass.clipsToBounds=YES;front.frame=CGRectMake(260,10,90,30);budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(270,20),0,&budget,&blocked)!=front);
+    pass.clipsToBounds=NO;budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(270,20),0,&budget,&blocked)==front);
+    front.transform=CGAffineTransformMakeRotation(.2);CGPoint transformed=[front convertPoint:CGPointMake(10,10) toView:fixture];budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(fixture,transformed,0,&budget,&blocked)==front);
+    UILabel *emptyLabel=[UILabel new];CHECK(!LEContent(emptyLabel));
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.backgroundColor=UIColor.clearColor;CHECK(!LEContent(button));[button setTitle:@"Normal" forState:UIControlStateNormal];[button setTitle:@"Selected" forState:UIControlStateSelected];
+    button.selected=YES;[LE apply:@{@"text":@"Changed",@"buttonState":@(UIControlStateSelected),@"size":@23} to:button];CHECK([button.currentTitle isEqual:@"Changed"]);CHECK([[button titleForState:UIControlStateNormal] isEqual:@"Normal"]);CHECK(button.titleLabel.font.pointSize==23);
+    button.selected=NO;[LE apply:@{@"text":@"Changed",@"buttonState":@(UIControlStateSelected)} to:button];CHECK([button.currentTitle isEqual:@"Normal"]);
+    [LE restore:button];CHECK([[button titleForState:UIControlStateSelected] isEqual:@"Selected"]);CHECK([[button titleForState:UIControlStateNormal] isEqual:@"Normal"]);
+    UIButtonConfiguration *config=[UIButtonConfiguration plainButtonConfiguration];config.title=@"Config";button.configuration=config;[LE apply:@{@"text":@"Configured"} to:button];CHECK([button.configuration.title isEqual:@"Configured"]);[LE restore:button];CHECK([button.configuration.title isEqual:@"Config"]);
+    UITextField *field=[UITextField new];field.font=[UIFont systemFontOfSize:17];field.text=@"Input";field.placeholder=@"Hint";CHECK(LESafeView(field));
+    [LE apply:@{@"text":@"Edited input",@"placeholder":@"Edited hint",@"size":@19} to:field];CHECK([field.text isEqual:@"Edited input"]);CHECK([field.placeholder isEqual:@"Edited hint"]);CHECK(field.font.pointSize==19);
+    [LE restore:field];CHECK([field.text isEqual:@"Input"]);CHECK([field.placeholder isEqual:@"Hint"]);
+    input.text=@"Multiline";input.font=[UIFont systemFontOfSize:15];[LE apply:@{@"text":@"Replaced",@"size":@21} to:input];CHECK([input.text isEqual:@"Replaced"]);CHECK(input.font.pointSize==21);
+    [LE restore:input];CHECK([input.text isEqual:@"Multiline"]);CHECK(input.font.pointSize==15);
+    input.secureTextEntry=YES;CHECK(!LESafeView(input));input.secureTextEntry=NO;
+    field.textContentType=UITextContentTypePassword;field.secureTextEntry=NO;CHECK(!LESafeView(field));
+    field.textContentType=UITextContentTypeNewPassword;CHECK(!LESafeView(field));
+    field.textContentType=UITextContentTypeOneTimeCode;CHECK(!LESafeView(field));
+    UILabel *inputChild=[UILabel new];inputChild.text=@"Protected";[field addSubview:inputChild];CHECK(!LESafeView(inputChild));
+    field.textContentType=UITextContentTypeCreditCardNumber;CHECK(!LESafeView(field));field.textContentType=nil;CHECK(LESafeView(field));
+    input.textContentType=UITextContentTypePassword;CHECK(!LESafeView(input));input.textContentType=UITextContentTypeOneTimeCode;CHECK(!LESafeView(input));input.textContentType=nil;
+    MirsaFixtureController *selector=[MirsaFixtureController new];[selector.timer invalidate];selector.timer=nil;selector.window=self.window;
+    UILabel *retapLabel=[[UILabel alloc] initWithFrame:CGRectMake(20,350,120,40)];retapLabel.text=@"Retap";[root addSubview:retapLabel];
+    selector.bar=[[UIView alloc] initWithFrame:CGRectMake(0,500,200,50)];selector.bar.accessibilityIdentifier=@"MirsaLiveEdit.bar";[self.window addSubview:selector.bar];
+    MirsaFixtureTap *tap=[MirsaFixtureTap new];tap.fixturePoint=[retapLabel convertPoint:CGPointMake(4,4) toView:self.window];
+    [selector select:tap];CHECK(selector.selected==retapLabel);CHECK(selector.selections==1);
+    [selector select:tap];CHECK(selector.selected==retapLabel);CHECK(selector.selections==2);
+    [selector background];CHECK(selector.selected==nil);CHECK(selector.bar==nil);CHECK(selector.highlight==nil);[retapLabel removeFromSuperview];
+    CGRect originalFrame=label.frame;[LE apply:@{@"frame":@[@12,@14,@140,@44]} to:label];CHECK(CGRectEqualToRect(label.frame,CGRectMake(12,14,140,44)));[LE restore:label];CHECK(CGRectEqualToRect(label.frame,originalFrame));
+    CHECK(LEValidEdit(Edit(label,@{@"frame":@[@0,@0,@20,@30]})));CHECK(!LEValidEdit(Edit(label,@{@"frame":@[@0,@0,@(-1),@30]})));CHECK(!LEValidEdit(Edit(label,@{@"buttonState":@100})));
+    NSPointerArray *treeViews=[NSPointerArray weakObjectsPointerArray];NSMutableArray *treeRows=[NSMutableArray array];[LE tree:fixture depth:0 views:treeViews rows:treeRows];
+    CHECK(treeViews.count==treeRows.count);CHECK(treeRows.count==4);CHECK([treeRows[2] hasPrefix:@"    UILabel"]);
+    CHECK([LE metadataRows:label].count>10);CHECK(LE.observed.count>0);
+    __weak UIView *weakObserved=nil;@autoreleasepool{UIView *temporary=[UIView new];weakObserved=temporary;[LE.observed addObject:temporary];}CHECK(weakObserved==nil);
+    MirsaLiveEditList *searchList=[[MirsaLiveEditList alloc] initWithStyle:UITableViewStyleInsetGrouped];searchList.items=@[@"  UILabel alpha",@"  UIButton beta",@"UIView"];
+    [searchList loadViewIfNeeded];searchList.navigationItem.searchController.searchBar.text=@"button";[searchList updateSearchResultsForSearchController:searchList.navigationItem.searchController];
+    CHECK(searchList.filtered.count==1);CHECK([searchList.filtered[0] unsignedIntegerValue]==1);
     NSMutableDictionary *first=LE.edits.firstObject;NSArray *stale=[LE.edits copy];
     CHECK([LE managedEdit:stale row:2]==first);CHECK([LE managedEdit:stale row:NSUIntegerMax]==nil);
     [LE.edits removeObjectIdenticalTo:first];CHECK([LE managedEdit:stale row:2]==nil);

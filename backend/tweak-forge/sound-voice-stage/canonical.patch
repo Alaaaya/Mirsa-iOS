@@ -6,7 +6,7 @@
  import {accountDeviceIdentity} from './account-device.mjs';
  import {ownedContext,providerContext} from './conversation-state.mjs';
  import {withGateEscalation,gateIdentity,gateInput} from './gate-escalation.mjs';
-@@ -498,6 +500,14 @@
+@@ -490,6 +492,14 @@
        if(r.error)return json({error:"unavailable"},503);
        return r.data?json({item:r.data}):json({error:"not_found"},404);
      }
@@ -21,14 +21,14 @@
      if(req.method === "POST" && (RECOVERY_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || DELIVERY_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || PRECISE_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || CHAT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || REPORT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || FAILURE_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || ARTIFACT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? ""))) {
        const key=req.headers.get("x-mirsa-precise-key") ?? "";
        if(!BSECRET || !key || await sha(key)!==await sha(BSECRET)) return json({error:"unauthorized"},401);
-@@ -538,6 +548,13 @@
+@@ -531,6 +541,13 @@
        req=identity.req; quotaUID=identity.quotaUID; u={...u,id:identity.uid};
      }
      gateIdentity(u.id);
 +    if(req.method==="POST" && SOUND_VOICE_ACTIONS.has(url.searchParams.get("action")??"")){
 +      const b=await boundedBody(req,4096);
 +      if(b.action!==url.searchParams.get("action"))return json({error:"action_mismatch"},400);
-+      if(b.action==='sound-voice-create'&&Deno.env.get('MIRSA_SOUND_VOICE_ENABLED')!=='1')return json({error:'sound_voice_not_activated'},503);
++      if(b.action==='sound-voice-create'&&Deno.env.get('MIRSA_SOUND_VOICE_ENABLED')!=='1'&&Deno.env.get('MIRSA_SOUND_VOICE_TEST_OWNER')!==u.id)return json({error:'sound_voice_not_activated'},503);
 +      return await soundVoiceApp(req,db,u.id,b);
 +    }
 +
@@ -39,10 +39,10 @@
 +++ b/chat.mjs
 @@ -1,3 +1,4 @@
 +import {soundVoiceContext,soundVoiceRequiresConsumer,soundVoiceCleanup} from './sound-voice-adapters.mjs';
+ import {selectedIntakeApp} from './intake-context.mjs';
  import {tweakIntake} from './tweak-intake.mjs';
  import {imageCommittedHook} from './image-hook.mjs';
- import {botVoiceSend,botVoiceContextHash} from './bot-voice.mjs';
-@@ -449,6 +450,8 @@
+@@ -461,6 +462,8 @@
  }
  export async function chatOperator(db,b,bucket,autoRun,jpeg){
   try{
@@ -51,7 +51,7 @@
    if(b.action==='chat-operator-audio-listened')return await voiceListened(db,b);
    if(b.action==='chat-operator-audio')return await voiceRead(db,b);
    if(b.action==='chat-operator-social-retry'){
-@@ -481,7 +484,7 @@
+@@ -498,7 +501,7 @@
     const r=ck(await db.rpc('mirsa_refusal_decide',{p_id:b.id,p_decision:b.decision}));
     return json(r,r.error?(r.error==='not_found'?404:409):200);
    }
@@ -60,7 +60,7 @@
    if(b.action==='chat-operator-attachment-context'){
     if(!UUID.test(b.id))return json({error:'bad_request'},400);
     const job=ck(await db.from('mirsa_forge_precise').select('*').eq('id',b.id).eq('channel','chat').maybeSingle());
-@@ -517,7 +520,7 @@
+@@ -534,7 +537,7 @@
     const currentQuestions=ck(await db.from('mirsa_current_search').select('*').eq('thread_id',row.id).eq('user_id',row.user_id).eq('device',row.device).eq('question',true));
     const fullContext=await ownedContext(db,row.id,row.user_id,row.device);
     const contextSHA256=await voiceContext(db,row,fullContext);
@@ -69,7 +69,7 @@
    }
    // Trusted operator re-evaluates an EXISTING owned user message. No message insert,
    // quota admission, job mutation, or owner credential changes; same provider/vision pipeline.
-@@ -593,6 +596,8 @@
+@@ -611,6 +614,8 @@
  // Trusted internal shared executor. It can only compute a reply for a DB-claimed
  // existing canonical message. No user/device override is read from a public body.
  export async function recoveryTurn(db,bucket,autoRun,row,meta){
@@ -78,3 +78,14 @@
   const uid=row.user_id,device=row.device;
   const language=replyLanguage(row.text,meta.language);
   const snapshot=contextForTurn(await ownedContext(db,row.thread_id,uid,device),row.id);
+--- a/bot-voice.mjs
++++ b/bot-voice.mjs
+@@ -6,7 +6,7 @@
+ export function botVoiceContextHash(snapshot){const stable={...snapshot};delete stable.snapshotAt;return contentSHA(JSON.stringify(stable));}
+ export function botVoiceInput(b){
+  const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(x);
+- if(Object.keys(b).sort().join(',')!==fields.slice().sort().join(',')||b.action!=='chat-operator-send-audio'||![b.id,b.threadID,b.requestMessageID].every(uuid)||b.requestedByUser!==true||typeof b.reviewedText!=='string'||!b.reviewedText.trim()||[...b.reviewedText].length>4000||typeof b.requestEvidence!=='string'||!b.requestEvidence.trim()||new TextEncoder().encode(b.requestEvidence).length>2000||![b.sha256,b.contextSHA256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||typeof b.stateToken!=='string'||!b.stateToken.length||b.stateToken.length>512||!['Charon','Leda'].includes(b.voice)||!['gemini','edge'].includes(b.provider))throw Error('bad_audio_reply');
++ if(Object.keys(b).sort().join(',')!==fields.slice().sort().join(',')||b.action!=='chat-operator-send-audio'||![b.id,b.threadID,b.requestMessageID].every(uuid)||b.requestedByUser!==true||typeof b.reviewedText!=='string'||!b.reviewedText.trim()||[...b.reviewedText].length>4000||typeof b.requestEvidence!=='string'||!b.requestEvidence.trim()||new TextEncoder().encode(b.requestEvidence).length>2000||![b.sha256,b.contextSHA256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||typeof b.stateToken!=='string'||!b.stateToken.length||b.stateToken.length>512||!['Charon','Leda'].includes(b.voice)||!['gemini','edge','kat'].includes(b.provider))throw Error('bad_audio_reply');
+  return audioInput({action:'chat-attachment-put',id:b.id,threadID:b.threadID,kind:'audio',name:'voice-reply.m4a',mime:'audio/mp4',durationMS:b.durationMS,base64:b.base64});
+ }
+ export async function botVoiceSend(db,b,snapshot){

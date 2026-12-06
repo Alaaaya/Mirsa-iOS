@@ -52,4 +52,22 @@ class LiveEditRegression(unittest.TestCase):
   self.assertGreaterEqual(s.count('CHECK('),40)
   for name in ['LEValidEdit','recordRequest:','safeFile:','[LE refresh]','[LE restore:label]','[LE background]']:
    self.assertIn(name,s)
+ def test_inspector_selection_and_sensitive_inputs(self):
+  s=(ROOT/'live-edit/LiveEdit.m').read_text()
+  select=s.split('- (void)select:',1)[1].split('- (void)chooseView:',1)[0]
+  self.assertEqual(select.count('LECollect('),1)
+  self.assertNotIn('LEVisibleViewAtPoint(',select)
+  self.assertIn('UIView *v=views.firstObject',select)
+  for expected in ['LEPassthrough','alpha*=v.alpha','convertPoint:point fromView:v','UITextContentTypePassword','UITextContentTypeNewPassword','UITextContentTypeOneTimeCode','UITextContentTypeCreditCardNumber','UITextContentTypeUsername']:
+   self.assertIn(expected,s)
+ def test_safe_metadata_and_weak_observation(self):
+  s=(ROOT/'live-edit/LiveEdit.m').read_text()
+  for expected in ['class_copyPropertyList','class_copyIvarList','class_copyMethodList','class_getSuperclass','NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality','self.observed.count<5000','rows.count>=3000','rows.count<1500','updateSearchResultsForSearchController','self.filtered[p.row]','CGAffineTransformIsIdentity']:
+   self.assertIn(expected,s)
+  for forbidden in ['object_getIvar','object_setIvar','ivar_getOffset','malloc_get_all_zones','objc_msgSend','method_invoke','valueForKey:','setValue:','NSInvocation']:
+   self.assertNotIn(forbidden,s)
+ def test_inspector_fixtures_cover_real_callbacks(self):
+  s=(ROOT/'live-edit/Tests.m').read_text()
+  for expected in ['[selector select:tap]','selector.selections==2','UITextContentTypeOneTimeCode','UITextContentTypeNewPassword','selector.highlight==nil','weakObserved==nil','button.configuration','treeViews.count==treeRows.count','searchList.filtered']:
+   self.assertIn(expected,s)
 if __name__=='__main__': unittest.main(verbosity=2)
