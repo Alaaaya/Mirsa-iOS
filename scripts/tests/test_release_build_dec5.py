@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINES = ('8.536.1', '8.543.12', '8.544.1', '8.544.2')
+BASELINES = ('8.536.1', '8.543.12', '8.544.1', '8.544.2', '8.544.3')
 
 
 def approved_build():
@@ -21,7 +21,7 @@ def approved_build():
 class ReleaseBuildTests(unittest.TestCase):
     def test_newer_than_published_and_installed(self):
         build = approved_build()
-        self.assertEqual(build, '8.544.3')
+        self.assertEqual(build, '8.544.4')
         for old in BASELINES:
             self.assertGreater(tuple(map(int, build.split('.'))), tuple(map(int, old.split('.'))))
 
@@ -60,8 +60,8 @@ class ReleaseBuildTests(unittest.TestCase):
             root = Path(d)
             main = root / 'main.swift'
             main.write_text('''import Foundation
-let target = "8.544.3"
-for previous in ["8.536.1", "8.543.12", "8.544.1", "8.544.2", "2.66.1"] {
+let target = "8.544.4"
+for previous in ["8.536.1", "8.543.12", "8.544.1", "8.544.2", "8.544.3", "2.66.1"] {
     precondition(UpdaterMetadata.isNewer(remote: target, installed: previous))
     precondition(!UpdaterMetadata.isNewer(remote: previous, installed: target))
 }
