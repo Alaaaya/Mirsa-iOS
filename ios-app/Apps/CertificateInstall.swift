@@ -147,6 +147,8 @@ struct CertificateInstallSheet: View {
     @State private var retainedURL: URL?
     @State private var sharing = false
     @State private var consumedInitial = false
+    @StateObject private var soundEditor = SigningSoundEditorModel()
+    @State private var showSounds = false
     /// This device's stored UDID (nil = never captured). Loaded in reload()
     /// and refreshed after any capture in the setup section below.
     @State private var storedUDID: String?
@@ -180,6 +182,11 @@ struct CertificateInstallSheet: View {
                     if loaded && identities.isEmpty && message == nil {
                         PersonalCertificateView(onSaved: reload)
                     }
+                    Button { showSounds = true } label: {
+                        Label(SigningSoundText.text(.open), systemImage: "waveform")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                            .mirsaCard(radius: MirsaRadius.m)
+                    }.buttonStyle(.mirsaPress).disabled(working || soundEditor.busy)
                     ForEach(identities) { id in
                         Button { install(id) } label: {
                             VStack(alignment: .leading, spacing: 4) {
@@ -200,7 +207,7 @@ struct CertificateInstallSheet: View {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             .mirsaCard(radius: MirsaRadius.m)
                         }
-                        .buttonStyle(.mirsaPress).disabled(working || deviceIncluded(id) == false)
+                        .buttonStyle(.mirsaPress).disabled(working || soundEditor.busy || deviceIncluded(id) == false)
                     }
                     if working { ProgressView() }
                     if let message { Text(message).font(.footnote).foregroundStyle(.orange) }
@@ -219,6 +226,8 @@ struct CertificateInstallSheet: View {
         .interactiveDismissDisabled(working)
         .sheet(isPresented: $sharing) { if let retainedURL { PersonalSignedShare(url: retainedURL) } }
         .task { reload() }
+        .sheet(isPresented: $showSounds) { SigningSoundEditor(ipa: pending.originalIPA, model: soundEditor) }
+        .onDisappear { soundEditor.stop() }
     }
 
     private func reload() {
@@ -251,7 +260,9 @@ struct CertificateInstallSheet: View {
         working = true; message = nil
         Task {
             do {
-                let result = try await CertificateInstall.run(input: pending.originalIPA, appID: pending.bundleID,
+                let signingInput = try await soundEditor.input(original: pending.originalIPA)
+                defer { if signingInput != pending.originalIPA { try? FileManager.default.removeItem(at: signingInput) } }
+                let result = try await CertificateInstall.run(input: signingInput, appID: pending.bundleID,
                                                      identity: identity, store: store)
                 working = false
                 if let warnings = result["warnings"] as? [[String: String]], !warnings.isEmpty {

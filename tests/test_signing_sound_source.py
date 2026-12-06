@@ -1,0 +1,82 @@
+"""Linux source/syntax gates only. These do not execute CoreAudio or XCTest."""
+# /// script
+# dependencies = ["tree-sitter", "tree-sitter-swift"]
+# ///
+import json
+from pathlib import Path
+import re
+import unittest
+from tree_sitter import Language, Parser
+import tree_sitter_swift
+
+ROOT = Path(__file__).resolve().parents[1]
+APPS = ROOT / "ios-app/Apps"
+
+class SigningSoundSourceTests(unittest.TestCase):
+    def test_all_changed_swift_parses(self):
+        parser = Parser(Language(tree_sitter_swift.language()))
+        paths = [*APPS.glob("SigningSound*.swift"), APPS / "CertificateInstall.swift", APPS / "AppsView.swift", ROOT / "tests/SigningSoundWorkspaceTests.swift"]
+        for path in paths:
+            with self.subTest(path=path.name):
+                self.assertFalse(parser.parse(path.read_bytes()).root_node.has_error)
+
+    def test_every_text_key_has_five_nonempty_translations(self):
+        source = (APPS / "SigningSoundText.swift").read_text()
+        keys = re.search(r"case (.+)\n", source).group(1).split(", ")
+        values = {}
+        for line in source.splitlines():
+            match = re.match(r"\s*\.(\w+): (\[.*\]),$", line)
+            if match:
+                values[match[1]] = json.loads(match[2])
+        self.assertEqual(set(keys), set(values))
+        for key, translations in values.items():
+            self.assertEqual(len(translations), 5, key)
+            self.assertTrue(all(translations), key)
+
+    def test_encoder_and_metadata_fail_closed(self):
+        source = (APPS / "SigningSoundWorkspace.swift").read_text()
+        for required in ["kAudioFilePropertyFileFormat", "kAudioFilePropertyDataFormat", "AudioFileOpenURL", "result.container == target.container", "result.frames == target.frames", "asbd.mFormatID == kAudioFormatLinearPCM", "result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel"]:
+            self.assertIn(required, source)
+        self.assertIn("appendingPathExtension(suffix)", source)
+        self.assertNotIn("appendingPathExtension(original.pathExtension)", source)
+
+    def test_resource_guards_and_caps_present(self):
+        source = (APPS / "SigningSoundWorkspace.swift").read_text()
+        for required in [".isSymbolicLinkKey", ".referenceCount", "0o111", '"frameworks"', '"plugins"', '"_codesignature"', "maximumBytes", "maximumSeconds", "visited <= 50000", "entries.count < 250", "Task.checkCancellation()"]:
+            self.assertIn(required, source)
+
+    def test_native_signing_pipeline_and_no_default_bypass(self):
+        certificate = (APPS / "CertificateInstall.swift").read_text()
+        apps = (APPS / "AppsView.swift").read_text()
+        method = apps.split("private func installWithCertificate()", 1)[1].split("private var appHeader", 1)[0]
+        self.assertIn("showCertificate = true", method)
+        self.assertNotIn("CertificateInstall.run", method)
+        self.assertIn("soundEditor.input(original: pending.originalIPA)", certificate)
+        self.assertIn("CertificateInstall.run(input: signingInput", certificate)
+        self.assertIn("if signingInput != pending.originalIPA", certificate)
+
+    def test_conversion_and_document_access_are_off_ui_and_bounded(self):
+        source = (APPS / "SigningSoundEditor.swift").read_text()
+        self.assertIn("Task.detached", source)
+        self.assertIn("source.startAccessingSecurityScopedResource()", source)
+        self.assertIn("defer { if access { source.stopAccessingSecurityScopedResource() } }", source)
+        self.assertIn("onCancel: { worker.cancel() }", source)
+        core = (APPS / "SigningSoundWorkspace.swift").read_text()
+        self.assertIn("status == .endOfStream && output.frameLength == 0", core)
+        self.assertIn("(src[0][n] + src[1][n]) * 0.5", core)
+        self.assertIn("samples.update(repeating: 0", core)
+
+    def test_local_speech_has_cancel_timeout_and_no_network_client(self):
+        source = (APPS / "SigningSoundSpeech.swift").read_text()
+        for token in ["AVSpeechSynthesizer", "speechVoices()", "text.count <= 500", "seconds <= SigningSoundWorkspace.maximumSeconds", ".now() + 30", "withTaskCancellationHandler", "stopSpeaking", "commonFormat: pcm.format.commonFormat"]:
+            self.assertIn(token, source)
+        self.assertNotIn("URLSession", source)
+        self.assertNotIn("https://", source)
+
+    def test_runtime_tests_cover_fixtures_and_cleanup(self):
+        source = (ROOT / "tests/SigningSoundWorkspaceTests.swift").read_text()
+        for name in ["testPathGuards", "testMetadataRejectsFakeAudioAndExcessiveChannels", "testPaddingTrimmingResamplingResetAndSourcePreservation", "testRealContainerWinsOverFilenameSuffix", "testPreCancelledReplacementDoesNotPublish", "testWorkspaceCleanupAndFailedReplacementPreservesSelection", "testEveryStringHasAllFiveLanguages"]:
+            self.assertIn("func " + name, source)
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

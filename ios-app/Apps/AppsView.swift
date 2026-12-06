@@ -1007,38 +1007,11 @@ struct InstallChoiceSheet: View {
         }
     }
 
-    /// "Install with certificate" tap (#48): with a usable default certificate
-    /// (chosen in Settings, or the only one saved) that is not expired and
-    /// includes this device, install directly without the chooser. Otherwise
-    /// the chooser opens — no default, expired default, device not in the
-    /// profile, or a UDID that was never captured. A failed direct install
-    /// opens the chooser with the error (and the kept signed IPA).
+    /// Always offer the optional pre-sign sound editor before certificate selection.
+    /// The default identity remains visible, but cannot bypass this user-controlled step.
     private func installWithCertificate() {
-        resolvingDefault = true
         certificateError = nil; certificateRetainedURL = nil
-        Task {
-            do {
-                let (all, selected) = try await PersonalIdentityVault.offMain {
-                    (try PersonalIdentityVault.savedIdentities(), try PersonalIdentityVault.selectedID())
-                }
-                let udid = try? OwnCertificateDevice.require()
-                if let identity = all.first(where: { $0.id == selected }) ?? all.first,
-                   CertificateInstall.defaultUsable(identity, udid: udid) {
-                    _ = try await CertificateInstall.run(input: current.originalIPA, appID: current.bundleID,
-                                                         identity: identity, store: store)
-                    resolvingDefault = false
-                    store.cancelPending(); dismiss()
-                } else {
-                    resolvingDefault = false
-                    showCertificate = true
-                }
-            } catch {
-                resolvingDefault = false
-                certificateError = error.localizedDescription
-                if case CertificateInstall.Failure.retained(_, let url) = error { certificateRetainedURL = url }
-                showCertificate = true
-            }
-        }
+        showCertificate = true
     }
 
     private var appHeader: some View {
