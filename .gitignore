@@ -17,3 +17,6 @@ AirliftFFI.xcframework/
 *.ipa
 DerivedData/
 .serena/
+
+multi-account/startup-fixtures/out/
+multi-account/startup-fixtures/patcher/target/

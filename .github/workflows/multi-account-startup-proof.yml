@@ -1,0 +1,53 @@
+name: Isolated startup fixture proof only
+on:
+  workflow_dispatch:
+    inputs:
+      run_simulator:
+        description: Run synthetic allow and deny fixtures on arm64 simulator
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Portable state and namespace tests
+        run: |
+          sh multi-account/test.sh
+          sh multi-account/startup-fixtures/test.sh
+          cargo test --locked --manifest-path multi-account/startup-fixtures/patcher/Cargo.toml
+      - name: Build arm64 device and simulator fixtures
+        run: |
+          bash multi-account/startup-fixtures/build-apple.sh iphoneos
+          bash multi-account/startup-fixtures/build-apple.sh iphonesimulator
+      - name: Run real dyld and UIKit synthetic lifecycle
+        if: inputs.run_simulator
+        run: |
+          xcrun simctl list devices available -j > /tmp/proof-devices.json
+          SIMULATOR_UDID=$(python3 - <<'PY'
+          import json
+          devices=json.load(open("/tmp/proof-devices.json"))["devices"]
+          for runtime, values in devices.items():
+              if "iOS" in runtime:
+                  for value in values:
+                      if "iPhone" in value["name"] and value.get("isAvailable"):
+                          print(value["udid"]); raise SystemExit
+          raise SystemExit("No iPhone simulator available")
+          PY
+          )
+          xcrun simctl boot "$SIMULATOR_UDID" || true
+          export SIMULATOR_UDID
+          bash multi-account/startup-fixtures/run-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Mirsa-startup-fixture-only
+          path: |
+            multi-account/startup-fixtures/out/*/MirsaStartupProof.ipa
+            multi-account/startup-fixtures/out/*/SHA256.txt
+            multi-account/startup-fixtures/out/*/bootstrap-imports.txt
+            multi-account/startup-fixtures/out/*/*.json
+          if-no-files-found: error

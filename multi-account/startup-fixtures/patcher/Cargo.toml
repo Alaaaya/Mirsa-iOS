@@ -1,0 +1,6 @@
+[package]
+name = "mirsa-startup-fixture-patcher"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+plist = "=1.10.1"
