@@ -1,0 +1,267 @@
+import Foundation
+import AVFoundation
+import AudioToolbox
+
+/// A single editor owns its extraction and replacements. Source archives are never written.
+final class SigningSoundWorkspace: @unchecked Sendable {
+    struct Entry: Identifiable, Sendable {
+        let id: String
+        let original: URL
+        let seconds: Double
+        let format: String
+        let editable: Bool
+    }
+    struct Metadata {
+        let container: AudioFileTypeID
+        let asbd: AudioStreamBasicDescription
+        let frames: AVAudioFramePosition
+        var seconds: Double { Double(frames) / asbd.mSampleRate }
+        var outputExtension: String? {
+            switch container {
+            case kAudioFileWAVEType: return "wav"
+            case kAudioFileCAFType: return "caf"
+            case kAudioFileAIFFType: return "aiff"
+            default: return nil
+            }
+        }
+        var label: String {
+            func fourCC(_ code: UInt32) -> String {
+                String(bytes: [24, 16, 8, 0].map { UInt8((code >> $0) & 255) }, encoding: .ascii) ?? "?"
+            }
+            return (outputExtension?.uppercased() ?? fourCC(container)) + " / " + fourCC(asbd.mFormatID)
+        }
+        var writable: Bool {
+            [kAudioFileWAVEType, kAudioFileCAFType, kAudioFileAIFFType].contains(container)
+            && asbd.mFormatID == kAudioFormatLinearPCM
+            && [16, 24, 32].contains(asbd.mBitsPerChannel)
+        }
+    }
+    static let extensions: Set<String> = ["wav", "wave", "caf", "aif", "aiff", "aifc", "m4a", "m4r", "mp3", "aac", "mp4", "ogg", "flac"]
+    static let maximumBytes = 32 * 1024 * 1024
+    static let maximumSeconds = 60.0
+    static let maximumReplacementBytes = 128 * 1024 * 1024
+    let root: URL
+    let extraction: URL
+    let app: URL
+    let entries: [Entry]
+    private let lock = NSLock()
+    private var replacements: [String: URL] = [:]
+
+    private init(root: URL, extraction: URL, app: URL, entries: [Entry]) {
+        self.root = root; self.extraction = extraction; self.app = app; self.entries = entries
+    }
+    deinit { MirsaManagedTmp.end(root) }
+    static func fail(_ key: SigningSoundText.Key) -> Error { SideloadError.message(SigningSoundText.text(key)) }
+
+    /// Component-by-component lstat-style checks, not just a prefix comparison.
+    static func safeFile(_ relative: String, inside base: URL) throws -> URL {
+        guard base.isFileURL, (try base.resourceValues(forKeys: [.isSymbolicLinkKey])).isSymbolicLink != true else { throw fail(.unsafe) }
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard !parts.isEmpty, !relative.contains("\\"), !relative.contains("\0"),
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              !parts.contains(where: { ["frameworks", "plugins", "watch", "_codesignature"].contains($0.lowercased()) || $0.lowercased().hasSuffix(".framework") || $0.lowercased().hasSuffix(".appex") }) else { throw fail(.unsafe) }
+        var cursor = base
+        for part in parts {
+            cursor.appendPathComponent(part)
+            let values = try cursor.resourceValues(forKeys: [.isSymbolicLinkKey])
+            guard values.isSymbolicLink != true else { throw fail(.unsafe) }
+        }
+        let attributes = try FileManager.default.attributesOfItem(atPath: cursor.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular,
+              (attributes[.referenceCount] as? NSNumber)?.intValue ?? 1 == 1,
+              ((attributes[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o111 == 0 else { throw fail(.unsafe) }
+        guard cursor.resolvingSymlinksInPath().path.hasPrefix(base.resolvingSymlinksInPath().path + "/") else { throw fail(.unsafe) }
+        return cursor
+    }
+
+    static func metadata(_ url: URL) throws -> Metadata {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size > 0, size <= maximumBytes else { throw fail(.limits) }
+        var handle: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &handle) == noErr, let handle else { throw fail(.invalid) }
+        defer { AudioFileClose(handle) }
+        var container: AudioFileTypeID = 0
+        var count = UInt32(MemoryLayout<AudioFileTypeID>.size)
+        guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &count, &container) == noErr else { throw fail(.invalid) }
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var asbd = AudioStreamBasicDescription()
+        count = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioFileGetProperty(handle, kAudioFilePropertyDataFormat, &count, &asbd) == noErr else { throw fail(.invalid) }
+        guard asbd.mSampleRate.isFinite, (8000...96000).contains(asbd.mSampleRate),
+              (1...2).contains(asbd.mChannelsPerFrame), file.length > 0,
+              Double(file.length) / asbd.mSampleRate <= maximumSeconds else { throw fail(.limits) }
+        // Decode the whole bounded file, not just its header, before accepting a preview.
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { throw fail(.invalid) }
+        var decoded: AVAudioFramePosition = 0
+        while file.framePosition < file.length {
+            try Task.checkCancellation()
+            try file.read(into: buffer)
+            guard buffer.frameLength > 0 else { throw fail(.invalid) }
+            decoded += AVAudioFramePosition(buffer.frameLength)
+        }
+        guard decoded == file.length else { throw fail(.invalid) }
+        return Metadata(container: container, asbd: asbd, frames: file.length)
+    }
+
+    static func open(_ ipa: URL) throws -> SigningSoundWorkspace {
+        let root = try MirsaManagedTmp.begin("sign-sounds")
+        do {
+            let extraction = root.appendingPathComponent("extracted", isDirectory: true)
+            try IPAEditorService.run("extract", input: ipa, output: extraction)
+            try Task.checkCancellation()
+            let app = try IPAEditorService.app(in: extraction)
+            let info = try IPAEditorService.info(in: app)
+            let executable = info["CFBundleExecutable"] as? String
+            var entries: [Entry] = []
+            guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { throw fail(.invalid) }
+            var visited = 0
+            for case let url as URL in walk {
+                try Task.checkCancellation()
+                visited += 1
+                guard visited <= 50000 else { throw fail(.limits) }
+                let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if values.isSymbolicLink == true { walk.skipDescendants(); continue }
+                if values.isDirectory == true {
+                    if ["Frameworks", "PlugIns", "Watch", "_CodeSignature"].contains(url.lastPathComponent) || ["framework", "appex"].contains(url.pathExtension.lowercased()) { walk.skipDescendants() }
+                    continue
+                }
+                guard Self.extensions.contains(url.pathExtension.lowercased()) else { continue }
+                let relative = String(url.path.dropFirst(app.path.count + 1))
+                guard relative != executable else { continue }
+                guard let checked = try? safeFile(relative, inside: app), let meta = try? metadata(checked) else { continue }
+                guard entries.count < 250 else { throw fail(.limits) }
+                entries.append(Entry(id: relative, original: checked, seconds: meta.seconds,
+                                     format: "\(meta.label) · \(Int(meta.asbd.mSampleRate)) Hz · \(meta.asbd.mChannelsPerFrame) ch", editable: meta.writable))
+            }
+            return SigningSoundWorkspace(root: root, extraction: extraction, app: app, entries: entries.sorted { $0.id < $1.id })
+        } catch { MirsaManagedTmp.end(root); throw error }
+    }
+
+    func replacement(_ entry: Entry) -> URL? {
+        lock.lock(); defer { lock.unlock() }; return replacements[entry.id]
+    }
+    func reset(_ entry: Entry) {
+        lock.lock(); let old = replacements.removeValue(forKey: entry.id); lock.unlock()
+        if let old { try? FileManager.default.removeItem(at: old) }
+    }
+    /// Trim from the end or append silence to exactly the original decoded frame count.
+    /// No speed/pitch changes. Only real PCM WAV/CAF/AIFF output is enabled.
+    func replace(_ entry: Entry, with source: URL) throws {
+        guard entries.contains(where: { $0.id == entry.id }), entry.editable else { throw Self.fail(.unsupported) }
+        let original = try Self.safeFile(entry.id, inside: app)
+        let target = try Self.metadata(original)
+        guard target.writable else { throw Self.fail(.unsupported) }
+        _ = try Self.metadata(source)
+        guard let suffix = target.outputExtension else { throw Self.fail(.unsupported) }
+        // Pick a real encoder container, independent of misleading bundle filename suffixes.
+        // The resulting file is copied back to the exact original resource path at pack time.
+        let out = root.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+        var accepted = false
+        defer { if !accepted { try? FileManager.default.removeItem(at: out) } }
+        let input = try AVAudioFile(forReading: source, commonFormat: .pcmFormatFloat32, interleaved: false)
+        guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: target.asbd.mSampleRate, channels: target.asbd.mChannelsPerFrame, interleaved: false),
+              let channelFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: input.processingFormat.sampleRate, channels: target.asbd.mChannelsPerFrame, interleaved: false),
+              let converter = AVAudioConverter(from: channelFormat, to: format),
+              let incoming = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 8192),
+              let mapped = AVAudioPCMBuffer(pcmFormat: channelFormat, frameCapacity: 8192),
+              let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { throw Self.fail(.unsupported) }
+        do {
+            let originalFile = try AVAudioFile(forReading: original)
+            let writer = try AVAudioFile(forWriting: out, settings: originalFile.fileFormat.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            var written: AVAudioFramePosition = 0
+            var inputError: Error?
+            var finished = false
+            var stalls = 0
+            while written < target.frames {
+                try Task.checkCancellation()
+                let remaining = AVAudioFrameCount(min(4096, target.frames - written))
+                output.frameLength = 0
+                if !finished {
+                    var error: NSError?
+                    let status = converter.convert(to: output, error: &error) { requested, state in
+                        do {
+                            try input.read(into: incoming, frameCount: min(requested, incoming.frameCapacity))
+                            guard incoming.frameLength > 0 else { state.pointee = .endOfStream; return nil }
+                            mapped.frameLength = incoming.frameLength
+                            guard let src = incoming.floatChannelData, let dst = mapped.floatChannelData else { throw Self.fail(.invalid) }
+                            for n in 0..<Int(incoming.frameLength) {
+                                if input.processingFormat.channelCount == 2 && channelFormat.channelCount == 1 {
+                                    dst[0][n] = (src[0][n] + src[1][n]) * 0.5
+                                } else {
+                                    for ch in 0..<Int(channelFormat.channelCount) {
+                                        dst[ch][n] = src[min(ch, Int(input.processingFormat.channelCount) - 1)][n]
+                                    }
+                                }
+                            }
+                            state.pointee = .haveData
+                            return mapped
+                        } catch { inputError = error; state.pointee = .endOfStream; return nil }
+                    }
+                    if let inputError { throw inputError }
+                    if let error { throw error }
+                    guard status != .error else { throw Self.fail(.invalid) }
+                    // Drain all buffered SRC output before deciding that remaining frames are silence.
+                    finished = status == .endOfStream && output.frameLength == 0
+                    if output.frameLength == 0 && !finished {
+                        stalls += 1
+                        guard stalls < 8 else { throw Self.fail(.invalid) }
+                        continue
+                    }
+                    stalls = 0
+                }
+                if output.frameLength == 0 {
+                    output.frameLength = remaining
+                    for channel in 0..<Int(format.channelCount) {
+                        guard let samples = output.floatChannelData?[channel] else { throw Self.fail(.invalid) }
+                        samples.update(repeating: 0, count: Int(remaining))
+                    }
+                } else { output.frameLength = min(output.frameLength, remaining) }
+                try writer.write(from: output)
+                written += AVAudioFramePosition(output.frameLength)
+            }
+        } // Close the writer before inspecting real output bytes.
+        try Task.checkCancellation()
+        let result = try Self.metadata(out)
+        let mask = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsSignedInteger
+        guard result.container == target.container, result.asbd.mFormatID == target.asbd.mFormatID,
+              result.asbd.mSampleRate == target.asbd.mSampleRate, result.frames == target.frames,
+              result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
+              result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel,
+              result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask else { throw Self.fail(.unsupported) }
+        lock.lock()
+        let total = replacements.filter { $0.key != entry.id }.values.reduce(0) {
+            $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        } + ((try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Self.maximumBytes)
+        guard total <= Self.maximumReplacementBytes else { lock.unlock(); throw Self.fail(.limits) }
+        let old = replacements.updateValue(out, forKey: entry.id)
+        lock.unlock()
+        accepted = true
+        if let old { try? FileManager.default.removeItem(at: old) }
+    }
+
+    /// A second owned extraction is the sole place edits are applied; signing remains native.
+    func signingInput() throws -> URL {
+        lock.lock(); let selected = replacements; lock.unlock()
+        let packRoot = root.appendingPathComponent("pack-\(UUID().uuidString)", isDirectory: true)
+        var completed = false
+        defer { if !completed { try? FileManager.default.removeItem(at: packRoot) } }
+        try FileManager.default.copyItem(at: extraction, to: packRoot)
+        let copiedApp = try IPAEditorService.app(in: packRoot)
+        for (relative, replacement) in selected {
+            try Task.checkCancellation()
+            let target = try Self.safeFile(relative, inside: copiedApp)
+            _ = try Self.metadata(replacement)
+            try FileManager.default.removeItem(at: target)
+            try FileManager.default.copyItem(at: replacement, to: target)
+        }
+        let ipa = root.appendingPathComponent("edited-\(UUID().uuidString).ipa")
+        do {
+            try IPAEditorService.run("pack", input: packRoot, output: ipa)
+            try Task.checkCancellation()
+            try FileManager.default.removeItem(at: packRoot)
+            completed = true
+            return ipa
+        } catch { try? FileManager.default.removeItem(at: ipa); throw error }
+    }
+}
