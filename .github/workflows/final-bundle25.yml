@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.23"
+  MIRSA_RELEASE_BUILD: "8.544.24"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -150,6 +150,7 @@ jobs:
           path: build/authorized-inspector/
           if-no-files-found: warn
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
+        if: ${{ !cancelled() }}
         timeout-minutes: 7
         run: |
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -158,8 +159,8 @@ jobs:
           mkdir -p build/keyboard-fixture
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
-          python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/inspector-fixture.log -- bash live-edit/simulator-tests.sh
           python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/inspector-fixture.log -- bash live-edit/simulator-tests.sh
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check
       - uses: actions/upload-artifact@v4
