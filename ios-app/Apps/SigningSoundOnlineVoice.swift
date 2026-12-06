@@ -14,6 +14,8 @@ import CryptoKit
             }
         }
     }
+    // A two-minute consumer cadence plus bounded generation and network recovery.
+    static let pollingTimeout: TimeInterval = 420
     static let maximumBytes = 8 * 1024 * 1024
     static let formats: Set<String> = ["aac", "m4a", "caf", "wav", "aif", "aiff", "mp3"]
 
@@ -28,7 +30,7 @@ import CryptoKit
         do { credentials = try await ForgeClient.fixToken() }
         catch { try Task.checkCancellation(); throw Failure.unavailable }
         let id = requestID.uuidString.lowercased()
-        let deadline = Date().addingTimeInterval(180)
+        let deadline = Date().addingTimeInterval(pollingTimeout)
         var submitted = false
         do {
             try Task.checkCancellation()
@@ -91,6 +93,8 @@ import CryptoKit
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil; configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
         let session = URLSession(configuration: configuration, delegate: OTANoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (stream, response) = try await session.bytes(for: request)
