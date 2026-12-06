@@ -12,6 +12,7 @@ struct RefreshAppsIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        await AutoUpdateRunner.runAll(vm: AppViewModel.shared, minimumInterval: 0)
         let result = await MirsaRenewalCoordinator.run(
             store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(),
             withinDays: withinDays > 0 ? withinDays : nil)
@@ -142,6 +143,7 @@ struct RefreshAllAppsIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
+        await AutoUpdateRunner.runAll(vm: AppViewModel.shared, minimumInterval: 0)
         let result = await MirsaRenewalCoordinator.run(
             store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(), containerPolicy: .all)
         let succeeded = result.succeeded

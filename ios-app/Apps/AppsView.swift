@@ -323,6 +323,7 @@ struct AppsTab: View {
             Button(L.t("repair.go")) { Task { await store.installSelf(vm: vm) } }
         } message: { Text(L.t("repair.body")) }
         .overlay(alignment: .top) { toast }
+        .task { if !MirsaUITestHarness.active { await AutoUpdateRunner.runAll(vm: vm) } }
         .task {
             // Screenshot fixture must never refresh credentials, install, or persist test data.
             if MirsaUITestHarness.active && MirsaStyleShots.page == "apps-design" { return }
@@ -543,6 +544,7 @@ struct AppsTab: View {
 
     private func refreshAll() {
         Task {
+            await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0)
             let result = await MirsaRenewalCoordinator.run(store: store, vm: vm)
             if !result.succeeded { store.error = result.message }
         }
@@ -1307,6 +1309,7 @@ struct AppsSettingsSheet: View {
                 Section {
                     Toggle(tr("Completion sound & haptic", "صوت واهتزاز عند الانتهاء"), isOn: $completionFeedback)
                 }
+                Section { AutoUpdateSettingsView(apps: store.apps) }
                 MirsaTempCleanRow()
                 Section(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar")) {
                     NavigationLink {

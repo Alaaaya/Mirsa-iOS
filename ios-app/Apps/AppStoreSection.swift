@@ -1295,6 +1295,7 @@ struct AppStorePurchasesPage: View {
             try Task.checkCancellation()
             guard model.sessionRevision == revision, model.account == account else { return }
             let entry = try await EncryptedAppsStore.adopt(file: url, move: false)
+            AutoUpdateIdentityLedger.record(app: item.app, country: account.country)
             // adopt uses detached I/O. Discard its private copy if the account changed meanwhile.
             guard !Task.isCancelled, model.sessionRevision == revision, model.account == account else {
                 try? FileManager.default.removeItem(at: EncryptedAppsStore.ipaURL(entry.id))
@@ -1355,6 +1356,7 @@ struct AppStorePurchasesPage: View {
             try Task.checkCancellation()
             guard isActive, pending.revision == model.sessionRevision, model.account == account else { throw CancellationError() }
             let entry = try await EncryptedAppsStore.adopt(file: url, move: false)
+            AutoUpdateIdentityLedger.record(app: pending.app, country: account.country)
             guard !Task.isCancelled, pending.revision == model.sessionRevision, model.account == account else {
                 try? FileManager.default.removeItem(at: EncryptedAppsStore.ipaURL(entry.id))
                 try? FileManager.default.removeItem(at: EncryptedAppsStore.iconURL(entry.id))

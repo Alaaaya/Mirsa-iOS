@@ -1,7 +1,7 @@
 import Foundation
 
 /// Per-project signing options consumed by PersonalCertificateSigner.sign.
-struct PersonalProjectOptions: Sendable {
+struct PersonalProjectOptions: Codable, Sendable {
     var soundReplacements: [SigningSoundReplacement] = []
     var attemptID = UUID()
     var draftRevision: String? = nil

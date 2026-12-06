@@ -43,6 +43,7 @@ struct PendingImport: Identifiable {
     let hasExtensions: Bool
     let sizeBytes: Int64
     var editOptions: IPAEditOptions? = nil
+    var sourceBundleID: String? = nil
 }
 
 struct AccountState: Equatable {
@@ -605,7 +606,7 @@ final class AppsStore: ObservableObject {
                                     version: options.version.trimmingCharacters(in: .whitespacesAndNewlines),
                                     icon: Self.findIcon(in: edited.app, info: edited.info),
                                     wantsNotifications: p.wantsNotifications, hasExtensions: p.hasExtensions,
-                                    sizeBytes: edited.size, editOptions: options)
+                                    sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID)
             // x/ remains the immutable baseline for future editor sessions.
             if p.extractedApp.deletingLastPathComponent().lastPathComponent == "Payload" {
                 let oldStage = p.extractedApp.deletingLastPathComponent().deletingLastPathComponent()
@@ -646,14 +647,17 @@ final class AppsStore: ObservableObject {
         guard busy == nil else { return }
         injectTweakIDs = nil
         guard let p = pending else { return }
+        AutoUpdateSoundHandoff.discard(pendingID: p.id)
         MirsaInstallActivity.shared.cancel()
         MirsaManagedTmp.end(p.workDir)
         pending = nil
     }
 
     /// Finish the import into the chosen location.
-    func commitPending(to location: AppLocation, vm: AppViewModel?) async {
-        guard busy == nil, let p = pending else { return }
+    @discardableResult
+    func commitPending(to location: AppLocation, vm: AppViewModel?) async -> Bool {
+        guard busy == nil, let p = pending else { return false }
+        let sounds = AutoUpdateSoundHandoff.take(pendingID: p.id)
         pending = nil
         let fm = FileManager.default
         defer { MirsaManagedTmp.end(p.workDir) }
@@ -676,7 +680,7 @@ final class AppsStore: ObservableObject {
             self.error = error.localizedDescription
             MirsaInstallActivity.shared.finish(success: false)
             MirsaCompletionFeedback.shared.finish(operationID: p.id, outcome: MirsaCompletionFeedback.outcome(for: error))
-            return
+            return false
         }
         if let icon = p.icon, let png = icon.pngData() { try? png.write(to: Self.iconURL(p.bundleID)) }
 
@@ -690,12 +694,20 @@ final class AppsStore: ObservableObject {
         app.name = p.name; app.version = p.version; app.sizeBytes = p.sizeBytes
         app.wantsNotifications = p.wantsNotifications; app.hasExtensions = p.hasExtensions
 
+        let success: Bool
         switch location {
         case .container:
-            if await installToContainer(&app, extracted: p.extractedApp) { upsert(app) }
+            success = await installToContainer(&app, extracted: p.extractedApp)
         case .real:
-            if await installAsReal(&app, vm: vm) { upsert(app) }
+            success = await installAsReal(&app, vm: vm)
         }
+        if success {
+            upsert(app)
+            _ = AutoUpdateRecipeCapture.capture(originalBundleID: p.sourceBundleID ?? p.bundleID,
+                installedBundleID: app.installedBundleID ?? app.id, options: p.editOptions,
+                version: p.version, sounds: sounds, location: location)
+        }
+        return success
     }
 
     private func upsert(_ a: ManagedApp) {
@@ -1311,6 +1323,7 @@ final class AppsStore: ObservableObject {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: bgTaskID, using: nil) { task in
             let work = Task { @MainActor in
                 if GitHubWatcher.shared.autoInstall { await GitHubWatcher.shared.checkAll(install: true) }
+                await AutoUpdateRunner.runAll(vm: AppViewModel.shared)
                 let n = await AppsStore.shared.refreshAll(vm: AppViewModel.shared, withinDays: 2)
                 AppsStore.shared.scheduleBackgroundRefresh()
                 task.setTaskCompleted(success: n >= 0)
