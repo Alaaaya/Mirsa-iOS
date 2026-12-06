@@ -232,7 +232,6 @@ struct AppsTab: View {
                 Task { await store.commitPending(to: location, vm: vm) }
             }
             .presentationDetents([.large])
-            .mirsaSheetBackground()
         }
         .sheet(isPresented: $showLogin) {
             LoginSheet(store: store)
@@ -881,7 +880,7 @@ struct InstallChoiceSheet: View {
 
     var body: some View {
         ZStack {
-            AuroraBackground()
+            AuroraBackground().ignoresSafeArea(edges: .bottom)
             ScrollView {
                 VStack(spacing: 18) {
                     Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
@@ -973,6 +972,7 @@ struct InstallChoiceSheet: View {
                 .padding(.bottom, 30)
             }
         }
+        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
         .interactiveDismissDisabled(savingPersonal)

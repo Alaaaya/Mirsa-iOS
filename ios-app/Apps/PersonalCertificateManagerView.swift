@@ -54,13 +54,16 @@ struct PersonalCertificateManagerView: View {
             }
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button(personalText("Back", "رجوع")) { dismiss() } } }
         }
+        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $adding, onDismiss: reload) {
             NavigationStack {
                 ScrollView { PersonalCertificateView(onSaved: reload).padding(20) }
-                    .background(AuroraBackground())
+                    .background(AuroraBackground().ignoresSafeArea(edges: .bottom))
                     .toolbar { ToolbarItem(placement: .topBarLeading) { Button(personalText("Back", "رجوع")) { adding = false } } }
-            }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+            }
+            .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
+            .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
         .confirmationDialog(personalText("Delete this certificate?", "حذف هالشهادة؟"),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

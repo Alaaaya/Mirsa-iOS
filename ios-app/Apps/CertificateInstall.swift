@@ -214,6 +214,7 @@ struct CertificateInstallSheet: View {
             .background(AuroraBackground().ignoresSafeArea())
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(personalText("Close", "إغلاق")) { dismiss() }.disabled(working) } }
         }
+        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(working)
