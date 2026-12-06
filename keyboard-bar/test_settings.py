@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Source contracts + real ICU grapheme/emoji fixtures; not UIKit/device proof."""
-import json,pathlib,re,subprocess,tempfile,unittest,math
+import json,pathlib,re,subprocess,tempfile,unittest,math,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 S=(ROOT/'keyboard-bar/KeyboardBar.m').read_text()
 class Settings(unittest.TestCase):
@@ -49,6 +49,20 @@ class Settings(unittest.TestCase):
  def test_real_icu_emoji(self):
   pattern=re.search(r'regularExpressionWithPattern:@"(.*?)" options:0',S).group(1).replace('\\\\','\\')
   fixtures={'👨‍👩‍👧‍👦':True,'👍🏽':True,'🇸🇾':True,'❤️':True,'1️⃣':True,'😀':True,'🫠':True,'a':False,'1':False,'#':False,'漢':False,'😀😀':False,'':False}
+  if sys.platform == 'darwin':
+   # Compile the production Foundation implementation itself. No third-party
+   # headers or duplicate Unicode pattern, and exactly the same fixture matrix.
+   function=S[S.index('static BOOL KBValidEmoji('):S.index('static NSArray<NSString*> *KBDefaultEmoji(')]
+   checks=[]
+   for text,expected in fixtures.items():
+    literal='@'+json.dumps(text,ensure_ascii=False)
+    checks.append('if(KBValidEmoji('+literal+')!='+('YES' if expected else 'NO')+'){fprintf(stderr,"emoji fixture failed: %d\\n",'+str(len(checks))+');return 1;}')
+   native='#import <Foundation/Foundation.h>\n#import <dispatch/dispatch.h>\n#include <stdio.h>\n'+function+'\nint main(void){@autoreleasepool{\n'+'\n'.join(checks)+'\n}return 0;}\n'
+   with tempfile.TemporaryDirectory() as d:
+    path=pathlib.Path(d);(path/'test.m').write_text(native)
+    subprocess.run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fblocks','-Wall','-Wextra','-Werror',str(path/'test.m'),'-framework','Foundation','-o',str(path/'test')],check=True)
+    subprocess.run([str(path/'test')],check=True)
+   return
   source=r'''#include <unicode/regex.h>
 #include <unicode/brkiter.h>
 #include <cassert>

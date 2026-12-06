@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.19"
+  MIRSA_RELEASE_BUILD: "8.544.20"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -149,7 +149,7 @@ jobs:
           xcrun simctl shutdown "$DEVICE"
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check
-      - name: Rebuild all embedded device libraries from this exact revision
+      - name: Rebuild owned device libraries and preserve frozen inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py
           python3 scripts/verify-native-fixture-uuid26.py
@@ -160,7 +160,8 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          bash live-edit/build.sh
+          # Hark ownership freeze: do not run bash live-edit/build.sh or change bundled inspector bytes.
+          git diff --exit-code -- ios-app/LiveEditAssets ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
@@ -212,6 +213,7 @@ jobs:
                   "AddonAssets": ("MirsaAppLock.dylib", "MirsaLongShot.dylib", "MirsaKeyboardBar.dylib", "MirsaListMotion.dylib"),
                   "AdBlockAssets": ("MirsaAdBlock.dylib",),
                   "InspectorAssets": ("MirsaInspector.dylib",),
+                  "LiveEditAssets": ("MirsaLiveEdit.dylib",),
               }.items():
                   for name in names:
                       expected = (root / "ios-app" / folder / name).read_bytes()
@@ -276,7 +278,7 @@ jobs:
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
-      - name: Rebuild all embedded device libraries from this exact revision
+      - name: Rebuild owned device libraries and preserve frozen inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py
           python3 scripts/verify-native-fixture-uuid26.py
@@ -287,7 +289,8 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          bash live-edit/build.sh
+          # Hark ownership freeze: do not run bash live-edit/build.sh or change bundled inspector bytes.
+          git diff --exit-code -- ios-app/LiveEditAssets ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
