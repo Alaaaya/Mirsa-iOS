@@ -60,6 +60,13 @@ static void LERunFakeRequest(NSURLRequest *request) {
     CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==nil && blocked);
     secure.hidden=YES;budget=5000;blocked=NO;
     CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==label);
+    UIScrollView *scroller=[[UIScrollView alloc] initWithFrame:CGRectMake(20,180,180,60)];
+    scroller.contentSize=CGSizeMake(180,240);scroller.clipsToBounds=YES;[root addSubview:scroller];
+    UILabel *scrollLabel=[[UILabel alloc] initWithFrame:CGRectMake(0,125,120,20)];[scroller addSubview:scrollLabel];
+    scroller.contentOffset=CGPointMake(0,110);budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(self.window,[scrollLabel convertPoint:CGPointMake(4,4) toView:self.window],0,&budget,&blocked)==scrollLabel);
+    scroller.contentOffset=CGPointZero;budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(self.window,[scrollLabel convertPoint:CGPointMake(4,4) toView:self.window],0,&budget,&blocked)!=scrollLabel);
     NSMutableDictionary *first=LE.edits.firstObject;NSArray *stale=[LE.edits copy];
     CHECK([LE managedEdit:stale row:2]==first);CHECK([LE managedEdit:stale row:NSUIntegerMax]==nil);
     [LE.edits removeObjectIdenticalTo:first];CHECK([LE managedEdit:stale row:2]==nil);
@@ -101,11 +108,16 @@ static void LERunFakeRequest(NSURLRequest *request) {
         CHECK(LE.network.count==40);
         [LE.network removeAllObjects];LERunFakeRequest(request);
         CHECK(atomic_load(&LEPending)==1);
-        [LE resignActive];LE.capture=YES;
+        atomic_store(&LERawDeadline,LENow());
         dispatch_async(dispatch_get_main_queue(),^{
-            CHECK(atomic_load(&LEPending)==0);CHECK(LE.network.count==0);
-            [LE background];CHECK(!LE.capture);CHECK(!LE.reveal);CHECK(LE.network.count==0);
-            [LE resetApplied];[LE.edits removeAllObjects];[LE save];[self finish:home root:root];
+            CHECK(atomic_load(&LEPending)==0);CHECK(LE.network.count==1);CHECK(LE.network.firstObject[@"raw"]==nil);
+            [LE.network removeAllObjects];LERunFakeRequest(request);CHECK(atomic_load(&LEPending)==1);
+            [LE resignActive];LE.capture=YES;
+            dispatch_async(dispatch_get_main_queue(),^{
+                CHECK(atomic_load(&LEPending)==0);CHECK(LE.network.count==0);
+                [LE background];CHECK(!LE.capture);CHECK(!LE.reveal);CHECK(LE.network.count==0);
+                [LE resetApplied];[LE.edits removeAllObjects];[LE save];[self finish:home root:root];
+            });
         });
     });
 }
