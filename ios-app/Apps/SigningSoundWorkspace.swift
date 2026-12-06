@@ -237,6 +237,9 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             do { _ = try SigningSoundStore.save(out, targetPath: entry.id) }
             catch { lock.unlock(); throw error }
         }
+        // Cancellation during durable hashing/writing must not publish a new selection.
+        do { try Task.checkCancellation() }
+        catch { lock.unlock(); throw error }
         let old = replacements.updateValue(out, forKey: entry.id)
         lock.unlock()
         accepted = true
@@ -326,6 +329,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
               result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
               target.isAAC || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
                 && result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask) else { throw Self.fail(.unsupported) }
+        try Task.checkCancellation()
         accepted = true
         return out
     }
