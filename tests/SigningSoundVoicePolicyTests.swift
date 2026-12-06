@@ -14,6 +14,17 @@ final class SigningSoundVoicePolicyTests: XCTestCase {
         Voice(id: "ckb", name: "Sorani", language: "ckb-IQ", quality: 0)
     ]
 
+    func testInstalledNamesNeverBecomeProviderNamesOrExposeIdentifiers() {
+        let fallbacks = ["iOS voice", "صوت iOS", "iOS-Stimme", "Dengê iOS", "دەنگی iOS"]
+        for fallback in fallbacks {
+            for unsafe in ["Kat", " KAT ", "Kát", "Ｋａｔ", "Kat (ar-SA)", "com.apple.voice.example", "", "bad\nname", String(repeating: "a", count: 81)] {
+                XCTAssertEqual(SigningSoundVoicePolicy.systemDisplayName(unsafe, identifier: "com.apple.voice.example", fallback: fallback), fallback)
+            }
+            XCTAssertEqual(SigningSoundVoicePolicy.systemDisplayName("Maged", identifier: "system-fixture", fallback: fallback), "Maged")
+            XCTAssertEqual(SigningSoundVoicePolicy.systemDisplayName("metadata", identifier: "metadata", fallback: fallback), fallback)
+        }
+    }
+
     func testAllMatchingVoicesOrderedByQualityAndStableTies() {
         let expected = ["premium-en-a1", "premium-en-a2", "premium-en-z", "enhanced-en", "basic-en"]
         XCTAssertEqual(SigningSoundVoicePolicy.voices(fixture, language: "en").map(\.id), expected)

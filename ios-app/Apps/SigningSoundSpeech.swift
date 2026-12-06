@@ -29,7 +29,7 @@ import NaturalLanguage
             let quality: Int
             if #available(iOS 16.0, macOS 13.0, *), voice.quality == .premium { quality = 2 }
             else { quality = voice.quality == .enhanced ? 1 : 0 }
-            return SigningSoundVoicePolicy.Voice(id: voice.identifier, name: voice.name, language: voice.language, quality: quality)
+            return SigningSoundVoicePolicy.Voice(id: voice.identifier, name: SigningSoundVoicePolicy.systemDisplayName(voice.name, identifier: voice.identifier, fallback: SigningSoundText.text(.systemVoice)), language: voice.language, quality: quality)
         }
     }
     static func validatedVoice(identifier: String, text: String) -> AVSpeechSynthesisVoice? {

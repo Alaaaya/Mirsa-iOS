@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.20"
+  MIRSA_RELEASE_BUILD: "8.544.21"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -130,6 +130,7 @@ jobs:
       - name: Reject missing or invalid packaged MP3 runtime dependencies
         run: |
           python3 scripts/test-verify-mp3-codec-ipa.py
+          python3 scripts/test-sound-voice-preview-source.py
           python3 scripts/test-bootstrap-source.py
           python3 scripts/test-translation-nonfatal.py
           python3 scripts/tests/test_keyboard_central_contract.py
@@ -149,6 +150,12 @@ jobs:
           xcrun simctl shutdown "$DEVICE"
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: keyboard-fixture-diagnostics
+          path: build/keyboard-fixture/
+          if-no-files-found: ignore
       - name: Rebuild owned device libraries and preserve frozen inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py

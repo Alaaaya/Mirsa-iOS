@@ -10,6 +10,19 @@ enum SigningSoundVoicePolicy {
         let quality: Int
     }
 
+    /// Installed voice names are OS metadata, not Mirsa/provider labels. Never infer
+    /// a human name from an identifier. Unsafe metadata gets a localized iOS label.
+    static func systemDisplayName(_ name: String, identifier: String, fallback: String) -> String {
+        let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folded = value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let allowed = CharacterSet.letters.union(.nonBaseCharacters).union(.decimalDigits)
+            .union(CharacterSet(charactersIn: " '-’()"))
+        guard !value.isEmpty, value.count <= 80,
+              !folded.contains("kat"), value != identifier,
+              value.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return fallback }
+        return value
+    }
+
     static func language(_ code: String) -> String {
         let parts = code.lowercased().replacingOccurrences(of: "_", with: "-").split(separator: "-")
         let base = parts.first.map(String.init) ?? ""

@@ -9,17 +9,23 @@ import UniformTypeIdentifiers
     @Published var revision = 0
     @Published var preparingOnlineVoice = false
     @Published var onlineVoiceProgress = 0.0
+    @Published var previewGenerating = false
+    @Published var previewProgress = 0.0
     @Published var voices: [SigningSoundVoicePolicy.Voice] = []
     @Published var voiceLanguage = SigningSoundSpeech.uiLanguage
     @Published var selectedVoiceIdentifier: String?
     static let onlineVoiceIdentifier = "mirsa-online"
     private var task: Task<Void, Never>?
     private var player: AVAudioPlayer?
+    private var previewTask: Task<Void, Never>?
+    private var previewGenerationID: UUID?
+    private var previewURL: URL?
     private let speech = SigningSoundSpeech()
     private var onSave: (([SigningSoundReplacement]) -> Void)?
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        busy = true; message = nil; player?.stop(); speech.stopPreview()
+        stopVoicePreview()
+        busy = true; message = nil
         task = Task {
             defer { busy = false; preparingOnlineVoice = false }
             do { try await operation(); try Task.checkCancellation(); revision += 1 }
@@ -65,7 +71,7 @@ import UniformTypeIdentifiers
         }
     }
     func refreshVoices(text: String) {
-        speech.stopPreview()
+        stopVoicePreview()
         let language = SigningSoundSpeech.textLanguage(text)
         let available = SigningSoundSpeech.availableVoices()
         let matching = SigningSoundVoicePolicy.voices(available, language: language)
@@ -79,7 +85,7 @@ import UniformTypeIdentifiers
         }
     }
     func selectVoice(_ identifier: String) {
-        speech.stopPreview()
+        stopVoicePreview()
         if identifier == Self.onlineVoiceIdentifier {
             selectedVoiceIdentifier = identifier
             UserDefaults.standard.set(identifier, forKey: SigningSoundVoicePolicy.preferenceKey(voiceLanguage))
@@ -91,11 +97,56 @@ import UniformTypeIdentifiers
     }
     func previewVoice(_ identifier: String, text: String) {
         guard !busy else { return }
-        player?.stop()
+        stopVoicePreview()
+        message = nil
         do { try speech.preview(text, identifier: identifier) }
         catch { message = error.localizedDescription }
     }
-    func stopVoicePreview() { speech.stopPreview() }
+    /// Preview never changes the selected voice, sound replacement or saved recipe.
+    func previewMirsaVoice(text: String) {
+        guard !busy else { return }
+        stopVoicePreview()
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.unicodeScalars.count <= 500 else {
+            message = SigningSoundText.text(.textLimit); return
+        }
+        let id = UUID()
+        previewGenerationID = id
+        previewGenerating = true
+        previewProgress = 0
+        message = nil
+        previewTask = Task { [self] in
+            defer {
+                if previewGenerationID == id { previewGenerating = false; previewTask = nil }
+            }
+            do {
+                let generated = try await SigningSoundOnlineVoice.generate(text: text) { [weak self] value in
+                    guard self?.previewGenerationID == id else { return }
+                    self?.previewProgress = value
+                }
+                guard !Task.isCancelled, previewGenerationID == id else {
+                    try? FileManager.default.removeItem(at: generated)
+                    return
+                }
+                previewURL = generated
+                play(generated)
+            } catch is CancellationError { }
+            catch {
+                guard !Task.isCancelled, previewGenerationID == id else { return }
+                if let failure = error as? URLError,
+                   failure.code == .notConnectedToInternet || failure.code == .networkConnectionLost {
+                    message = SigningSoundText.text(.onlineUnavailable)
+                } else { message = SigningSoundText.text(.onlineFailed) }
+            }
+        }
+    }
+    func stopVoicePreview() {
+        previewGenerationID = nil
+        previewTask?.cancel(); previewTask = nil
+        previewGenerating = false; previewProgress = 0
+        speech.stopPreview(); player?.stop()
+        if let previewURL { try? FileManager.default.removeItem(at: previewURL) }
+        previewURL = nil
+    }
     func cancelOnlineVoice() {
         guard preparingOnlineVoice else { return }
         task?.cancel()
@@ -133,7 +184,7 @@ import UniformTypeIdentifiers
             try await publishSelection(workspace)
         }
     }
-    func stop() { task?.cancel(); speech.cancel(); player?.stop() }
+    func stop() { task?.cancel(); stopVoicePreview(); speech.cancel() }
     private func publishSelection(_ workspace: SigningSoundWorkspace) async throws {
         guard let onSave else { return }
         let recipe = try await Task.detached { try workspace.recipe() }.value
@@ -224,14 +275,30 @@ struct SigningSoundEditor: View {
                             .padding(14).mirsaCard(radius: MirsaRadius.m)
                         Text("\(text.unicodeScalars.count)/500").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                         VStack(spacing: 0) {
-                            Button { model.selectVoice(SigningSoundEditorModel.onlineVoiceIdentifier) } label: {
-                                HStack {
-                                    Image(systemName: model.selectedVoiceIdentifier == SigningSoundEditorModel.onlineVoiceIdentifier ? "checkmark.circle.fill" : "circle")
-                                    Text(SigningSoundText.text(.mirsaVoice))
-                                    Spacer()
-                                    Text(SigningSoundText.text(.onlineOnly)).font(.caption)
-                                }.padding(14).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            HStack(spacing: 12) {
+                                Button { model.selectVoice(SigningSoundEditorModel.onlineVoiceIdentifier) } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: model.selectedVoiceIdentifier == SigningSoundEditorModel.onlineVoiceIdentifier ? "checkmark.circle.fill" : "circle")
+                                        Text(SigningSoundText.text(.mirsaVoice))
+                                        Spacer(minLength: 0)
+                                        Text(SigningSoundText.text(.onlineOnly)).font(.caption)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(model.busy)
+                                Button { model.previewMirsaVoice(text: text) } label: {
+                                    Image(systemName: "play.circle.fill").font(.title3)
+                                }
+                                .buttonStyle(.plain).foregroundStyle(MirsaPalette.accent)
+                                .accessibilityLabel(SigningSoundText.text(.previewVoice) + " " + SigningSoundText.text(.mirsaVoice))
+                                .disabled(!validVoiceText || model.busy || model.previewGenerating)
+                            }.padding(14)
+                            if model.previewGenerating {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ProgressView(SigningSoundText.text(.onlineProgress), value: model.previewProgress)
+                                        .tint(MirsaPalette.accent)
+                                    Button(SigningSoundText.text(.cancelVoice)) { model.stopVoicePreview() }
+                                        .font(.footnote).tint(MirsaPalette.accent)
+                                }.padding(14)
+                            }
                             ForEach(model.voices) { voice in voiceRow(voice) }
                         }.mirsaCard(radius: MirsaRadius.m)
                         if model.voices.isEmpty {
@@ -244,13 +311,13 @@ struct SigningSoundEditor: View {
                             voiceEntry = nil
                         }
                         .buttonStyle(.borderedProminent).tint(MirsaPalette.accent)
-                        .disabled(!validVoiceText || model.selectedVoiceIdentifier == nil || model.busy)
+                        .disabled(!validVoiceText || model.selectedVoiceIdentifier == nil || model.busy || model.previewGenerating)
                     }.padding(20)
                 }
                 .background(AuroraBackground().ignoresSafeArea())
                 .navigationTitle(SigningSoundText.text(.voice))
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SigningSoundText.text(.done)) { voiceEntry = nil } } }
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SigningSoundText.text(.done)) { model.stopVoicePreview(); voiceEntry = nil } } }
             }
             .environment(\.layoutDirection, .leftToRight)
             .preferredColorScheme(.dark)

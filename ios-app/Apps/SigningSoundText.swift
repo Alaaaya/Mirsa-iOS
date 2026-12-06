@@ -2,7 +2,7 @@ import Foundation
 
 enum SigningSoundText {
     enum Key: CaseIterable {
-        case title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress, onlineFailed, cancelVoice
+        case systemVoice, title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress, onlineFailed, cancelVoice
     }
     static func text(_ key: Key, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         let column: Int
@@ -16,6 +16,7 @@ enum SigningSoundText {
         return values[key]![column]
     }
     static let values: [Key: [String]] = [
+        .systemVoice: ["iOS voice", "صوت iOS", "iOS-Stimme", "Dengê iOS", "دەنگی iOS"],
         .enhanced: ["Enhanced", "محسّن", "Verbessert", "Pêşketî", "باشکراو"],
         .premium: ["Premium", "ممتاز", "Premium", "Bilind", "نایاب"],
         .previewVoice: ["Preview voice", "اسمع الصوت", "Stimme anhören", "Dengê bibihîze", "گوێ لە دەنگەکە بگرە"],
