@@ -42,8 +42,19 @@ class SigningSoundSourceTests(unittest.TestCase):
 
     def test_resource_guards_and_caps_present(self):
         source = (APPS / "SigningSoundWorkspace.swift").read_text()
-        for required in [".isSymbolicLinkKey", ".referenceCount", "0o111", '"frameworks"', '"plugins"', '"_codesignature"', "maximumBytes", "maximumSeconds", "visited <= 50000", "entries.count < 250", "Task.checkCancellation()"]:
+        for required in [".isSymbolicLinkKey", ".referenceCount", "0o111", '"frameworks"', '"plugins"', '"_codesignature"', "maximumBytes", "maximumSeconds", "visited <= 50000", "candidates <= 250", "frames <= 120 * 96000", "seconds <= 120", "if budget.exhausted { throw error }", "Task.checkCancellation()"]:
             self.assertIn(required, source)
+
+    def test_scan_charges_before_decode_including_failed_candidates(self):
+        source = (APPS / "SigningSoundWorkspace.swift").read_text()
+        scan = source.split("static func open(", 1)[1].split("func replacement(", 1)[0]
+        self.assertLess(scan.index("try budget.candidate()"), scan.index("try safeFile("))
+        self.assertIn("beforeDecode: { try budget.decode($0, rate: $1) }", scan)
+        self.assertNotIn("try? metadata", scan)
+        metadata = source.split("static func metadata(", 1)[1].split("static func open(", 1)[0]
+        self.assertLess(metadata.index("try beforeDecode?"), metadata.index("try file.read("))
+        self.assertIn("frameCount: requested", metadata)
+        self.assertIn("catch is CancellationError", scan)
 
     def test_native_signing_pipeline_and_no_default_bypass(self):
         certificate = (APPS / "CertificateInstall.swift").read_text()

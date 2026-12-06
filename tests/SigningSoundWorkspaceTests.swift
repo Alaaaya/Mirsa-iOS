@@ -36,6 +36,41 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         try IPAEditorService.run("pack", input: stage, output: ipa)
         return (root, ipa)
     }
+    func testScanBudgetCountsCandidatesAndFailedReadReservations() throws {
+        let budget = SigningSoundWorkspace.ScanBudget()
+        // Charges do not depend on safeFile/metadata succeeding.
+        for _ in 0..<250 { try budget.candidate() }
+        XCTAssertThrowsError(try budget.candidate())
+        XCTAssertEqual(budget.candidates, 251)
+        XCTAssertTrue(budget.exhausted)
+
+        let reads = SigningSoundWorkspace.ScanBudget()
+        // Reservations remain spent even when the subsequent decoder fails.
+        try reads.decode(480000, rate: 8000)
+        try reads.decode(480000, rate: 8000)
+        XCTAssertEqual(reads.seconds, 120)
+        XCTAssertThrowsError(try reads.decode(1, rate: 8000))
+        XCTAssertTrue(reads.exhausted)
+        XCTAssertEqual(reads.frames, 960001)
+    }
+
+    func testMetadataCallsBudgetBeforeReadingAndPropagatesItsFailure() throws {
+        let root = try directory()
+        let good = root.appendingPathComponent("budget.wav")
+        try audio(good)
+        enum Stop: Error { case budget }
+        var calls = 0
+        XCTAssertThrowsError(try SigningSoundWorkspace.metadata(good, beforeDecode: { frames, rate in
+            calls += 1
+            XCTAssertEqual(frames, 4096)
+            XCTAssertEqual(rate, 8000)
+            throw Stop.budget
+        })) { error in
+            guard case Stop.budget = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertEqual(calls, 1)
+    }
+
     func testPathGuards() throws {
         let root = try directory()
         try audio(root.appendingPathComponent("tone.wav"))

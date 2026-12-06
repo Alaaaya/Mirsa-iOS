@@ -40,6 +40,32 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     static let maximumBytes = 32 * 1024 * 1024
     static let maximumSeconds = 60.0
     static let maximumReplacementBytes = 128 * 1024 * 1024
+    /// Charge before inspection/read, including unsafe candidates and reads that fail.
+    /// A scan may inspect at most 250 candidates and decode at most two minutes total.
+    final class ScanBudget {
+        private(set) var candidates = 0
+        private(set) var frames: Int64 = 0
+        private(set) var seconds = 0.0
+        private(set) var exhausted = false
+
+        func candidate() throws {
+            candidates += 1
+            guard candidates <= 250 else {
+                exhausted = true
+                throw SigningSoundWorkspace.fail(.limits)
+            }
+        }
+
+        func decode(_ requested: AVAudioFrameCount, rate: Double) throws {
+            // Reserve the entire request even if decoding throws or returns fewer frames.
+            frames += Int64(requested)
+            seconds += Double(requested) / rate
+            guard frames <= 120 * 96000, seconds <= 120 else {
+                exhausted = true
+                throw SigningSoundWorkspace.fail(.limits)
+            }
+        }
+    }
     let root: URL
     let extraction: URL
     let app: URL
@@ -74,7 +100,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         return cursor
     }
 
-    static func metadata(_ url: URL) throws -> Metadata {
+    static func metadata(_ url: URL, beforeDecode: ((AVAudioFrameCount, Double) throws -> Void)? = nil) throws -> Metadata {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, size > 0, size <= maximumBytes else { throw fail(.limits) }
@@ -96,7 +122,9 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         var decoded: AVAudioFramePosition = 0
         while file.framePosition < file.length {
             try Task.checkCancellation()
-            try file.read(into: buffer)
+            let requested = AVAudioFrameCount(min(4096, file.length - file.framePosition))
+            try beforeDecode?(requested, asbd.mSampleRate)
+            try file.read(into: buffer, frameCount: requested)
             guard buffer.frameLength > 0 else { throw fail(.invalid) }
             decoded += AVAudioFramePosition(buffer.frameLength)
         }
@@ -116,6 +144,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             var entries: [Entry] = []
             guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { throw fail(.invalid) }
             var visited = 0
+            let budget = ScanBudget()
             for case let url as URL in walk {
                 try Task.checkCancellation()
                 visited += 1
@@ -127,12 +156,20 @@ final class SigningSoundWorkspace: @unchecked Sendable {
                     continue
                 }
                 guard Self.extensions.contains(url.pathExtension.lowercased()) else { continue }
+                try budget.candidate()
                 let relative = String(url.path.dropFirst(app.path.count + 1))
                 guard relative != executable else { continue }
-                guard let checked = try? safeFile(relative, inside: app), let meta = try? metadata(checked) else { continue }
-                guard entries.count < 250 else { throw fail(.limits) }
-                entries.append(Entry(id: relative, original: checked, seconds: meta.seconds,
-                                     format: "\(meta.label) · \(Int(meta.asbd.mSampleRate)) Hz · \(meta.asbd.mChannelsPerFrame) ch", editable: meta.writable))
+                do {
+                    let checked = try safeFile(relative, inside: app)
+                    let meta = try metadata(checked, beforeDecode: { try budget.decode($0, rate: $1) })
+                    entries.append(Entry(id: relative, original: checked, seconds: meta.seconds,
+                                         format: "\(meta.label) · \(Int(meta.asbd.mSampleRate)) Hz · \(meta.asbd.mChannelsPerFrame) ch", editable: meta.writable))
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // Malformed audio is skippable; a spent scan budget is not.
+                    if budget.exhausted { throw error }
+                }
             }
             return SigningSoundWorkspace(root: root, extraction: extraction, app: app, entries: entries.sorted { $0.id < $1.id })
         } catch { MirsaManagedTmp.end(root); throw error }
