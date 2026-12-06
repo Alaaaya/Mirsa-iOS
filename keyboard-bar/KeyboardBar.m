@@ -72,13 +72,13 @@ static NSMutableDictionary *KBPrefs(void){
     static NSMutableDictionary *p;
     if(p)return p;
     NSDictionary *saved=[NSUserDefaults.standardUserDefaults dictionaryForKey:KBDefaultsKey];
-    NSDictionary *seed=nil;
+    NSDictionary *seed=nil; // root bundle MirsaKeyboardBar.plist written at signing; all values re-validated below
     NSString *plist=[NSBundle.mainBundle pathForResource:KBPlistName ofType:@"plist"];
     if(plist)seed=[NSDictionary dictionaryWithContentsOfFile:plist];
     NSString *mode=saved[@"mode"]?:seed[@"mode"];
     if(![@[@"tools",@"emoji",@"both"] containsObject:mode])mode=@"tools";
     NSMutableArray *chosen=[NSMutableArray array];
-    NSArray *src=[saved[@"chosen"] isKindOfClass:NSArray.class]?saved[@"chosen"]:KBDefaultEmoji();
+    NSArray *src=[saved[@"chosen"] isKindOfClass:NSArray.class]?saved[@"chosen"]:([seed[@"chosen"] isKindOfClass:NSArray.class]?seed[@"chosen"]:KBDefaultEmoji());
     for(id e in src){if(chosen.count>=KBMaxChosen)break;if(KBValidEmoji(e)&&![chosen containsObject:e])[chosen addObject:e];}
     NSMutableArray *recent=[NSMutableArray array];
     for(id e in ([saved[@"recent"] isKindOfClass:NSArray.class]?saved[@"recent"]:@[])){if(recent.count>=KBMaxRecent)break;if(KBValidEmoji(e)&&![recent containsObject:e])[recent addObject:e];}

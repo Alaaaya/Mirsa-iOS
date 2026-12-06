@@ -205,9 +205,9 @@ void MirsaListMotionPresentSettings(void){
 + (void)background:(NSNotification *)n{(void)n;LMClearAll();}
 + (void)keyWindow:(NSNotification *)n{
     UIWindow *w=n.object;if(![w isKindOfClass:UIWindow.class]||objc_getAssociatedObject(w,LMGestureKey))return;
-    // Settings entry: four-finger triple tap (distinct from the three-finger double tap of live edit).
+    // Settings entry: two-finger triple tap (distinct from live edit three-finger double tap and long screenshot four-finger tap).
     UITapGestureRecognizer *g=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open:)];
-    g.numberOfTouchesRequired=4;g.numberOfTapsRequired=3;g.cancelsTouchesInView=NO;
+    g.numberOfTouchesRequired=2;g.numberOfTapsRequired=3;g.cancelsTouchesInView=NO;
     [w addGestureRecognizer:g];objc_setAssociatedObject(w,LMGestureKey,g,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 + (void)open:(UITapGestureRecognizer *)g{if(g.state==UIGestureRecognizerStateRecognized)MirsaListMotionPresentSettings();}
