@@ -7,15 +7,22 @@ import UniformTypeIdentifiers
     @Published var busy = false
     @Published var message: String?
     @Published var revision = 0
+    @Published var preparingOnlineVoice = false
+    @Published var voices: [SigningSoundVoicePolicy.Voice] = []
+    @Published var voiceLanguage = SigningSoundSpeech.uiLanguage
+    @Published var selectedVoiceIdentifier: String?
+    static let onlineVoiceIdentifier = "mirsa-online"
+    // Supplied by the online provider owner; local voices never depend on this.
+    var onlineVoiceProvider: ((String, URL) async throws -> URL)?
     private var task: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private let speech = SigningSoundSpeech()
     private var onSave: (([SigningSoundReplacement]) -> Void)?
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        busy = true; message = nil; player?.stop()
+        busy = true; message = nil; player?.stop(); speech.stopPreview()
         task = Task {
-            defer { busy = false }
+            defer { busy = false; preparingOnlineVoice = false }
             do { try await operation(); try Task.checkCancellation(); revision += 1 }
             catch is CancellationError { }
             catch { message = error.localizedDescription }
@@ -36,6 +43,7 @@ import UniformTypeIdentifiers
         }
     }
     func play(_ url: URL) {
+        speech.stopPreview()
         do {
             player?.stop()
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -57,11 +65,51 @@ import UniformTypeIdentifiers
             try await publishSelection(workspace)
         }
     }
+    func refreshVoices(text: String) {
+        speech.stopPreview()
+        let language = SigningSoundSpeech.textLanguage(text)
+        let available = SigningSoundSpeech.availableVoices()
+        let matching = SigningSoundVoicePolicy.voices(available, language: language)
+        let keepOnline = (language == voiceLanguage && selectedVoiceIdentifier == Self.onlineVoiceIdentifier)
+            || UserDefaults.standard.string(forKey: SigningSoundVoicePolicy.preferenceKey(language)) == Self.onlineVoiceIdentifier
+        voiceLanguage = language
+        voices = matching
+        if keepOnline { selectedVoiceIdentifier = Self.onlineVoiceIdentifier }
+        else {
+            selectedVoiceIdentifier = SigningSoundVoicePolicy.selected(available, language: language, defaults: .standard)?.id
+        }
+    }
+    func selectVoice(_ identifier: String) {
+        speech.stopPreview()
+        if identifier == Self.onlineVoiceIdentifier {
+            selectedVoiceIdentifier = identifier
+            UserDefaults.standard.set(identifier, forKey: SigningSoundVoicePolicy.preferenceKey(voiceLanguage))
+            return
+        }
+        guard voices.contains(where: { $0.id == identifier }) else { return }
+        selectedVoiceIdentifier = identifier
+        SigningSoundVoicePolicy.remember(identifier, available: voices, language: voiceLanguage, defaults: .standard)
+    }
+    func previewVoice(_ identifier: String, text: String) {
+        guard !busy else { return }
+        player?.stop()
+        do { try speech.preview(text, identifier: identifier) }
+        catch { message = error.localizedDescription }
+    }
+    func stopVoicePreview() { speech.stopPreview() }
     func generate(_ entry: SigningSoundWorkspace.Entry, text: String) {
         guard let workspace else { return }
+        guard !busy, let identifier = selectedVoiceIdentifier else { return }
         let persist = onSave != nil
         perform { [self] in
-            let generated = try await speech.generate(text, inside: workspace.root)
+            let generated: URL
+            if identifier == Self.onlineVoiceIdentifier {
+                preparingOnlineVoice = true
+                guard let onlineVoiceProvider else { throw SigningSoundOnlineVoiceError.unavailable }
+                generated = try await onlineVoiceProvider(text, workspace.root)
+            } else {
+                generated = try await speech.generate(text, voiceIdentifier: identifier, inside: workspace.root)
+            }
             defer { try? FileManager.default.removeItem(at: generated) }
             try Task.checkCancellation()
             let worker = Task.detached { try workspace.replace(entry, with: generated, persist: persist) }
@@ -106,6 +154,7 @@ struct SigningSoundEditor: View {
     var recipe: [SigningSoundReplacement] = []
     var onSave: (([SigningSoundReplacement]) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var picked: SigningSoundWorkspace.Entry?
     @State private var importing = false
     @State private var voiceEntry: SigningSoundWorkspace.Entry?
@@ -115,7 +164,10 @@ struct SigningSoundEditor: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     Text(SigningSoundText.text(.policy)).font(.footnote).foregroundStyle(.secondary)
-                    if model.busy { ProgressView() }
+                    if model.busy {
+                        if model.preparingOnlineVoice { ProgressView(SigningSoundText.text(.onlineProgress)) }
+                        else { ProgressView() }
+                    }
                     if let message = model.message { Text(message).font(.footnote).foregroundStyle(.orange) }
                     if let workspace = model.workspace {
                         if workspace.entries.isEmpty { ContentUnavailableView(SigningSoundText.text(.empty), systemImage: "waveform") }
@@ -140,18 +192,84 @@ struct SigningSoundEditor: View {
             }
             picked = nil
         }
-        .sheet(item: $voiceEntry) { entry in
+        .sheet(item: $voiceEntry, onDismiss: { model.stopVoicePreview() }) { entry in
             NavigationStack {
-                Form {
-                    Text(SigningSoundText.text(.voiceInfo)).font(.footnote)
-                    TextField(SigningSoundText.text(.text), text: $text, axis: .vertical)
-                    Button(SigningSoundText.text(.generate)) { model.generate(entry, text: text); voiceEntry = nil }
-                        .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || text.count > 500)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(SigningSoundText.text(.voiceInfo)).font(.footnote).foregroundStyle(.secondary)
+                        if let message = model.message { Text(message).font(.footnote).foregroundStyle(.orange) }
+                        TextField(SigningSoundText.text(.text), text: $text, axis: .vertical)
+                            .lineLimit(3...7)
+                            .padding(14).mirsaCard(radius: MirsaRadius.m)
+                        Text("\(text.count)/500").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        VStack(spacing: 0) {
+                            Button { model.selectVoice(SigningSoundEditorModel.onlineVoiceIdentifier) } label: {
+                                HStack {
+                                    Image(systemName: model.selectedVoiceIdentifier == SigningSoundEditorModel.onlineVoiceIdentifier ? "checkmark.circle.fill" : "circle")
+                                    Text(SigningSoundText.text(.mirsaVoice))
+                                    Spacer()
+                                    Text(SigningSoundText.text(.onlineOnly)).font(.caption)
+                                }.padding(14).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            ForEach(model.voices) { voice in voiceRow(voice) }
+                        }.mirsaCard(radius: MirsaRadius.m)
+                        if model.voices.isEmpty {
+                            Text(SigningSoundText.text(.voiceUnavailable)).font(.footnote).foregroundStyle(.orange)
+                        }
+                        Label(SigningSoundText.text(.downloadVoices), systemImage: "arrow.down.circle")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Button(SigningSoundText.text(.generate)) {
+                            model.generate(entry, text: text)
+                            voiceEntry = nil
+                        }
+                        .buttonStyle(.borderedProminent).tint(MirsaPalette.accent)
+                        .disabled(!validVoiceText || model.selectedVoiceIdentifier == nil || model.busy)
+                    }.padding(20)
                 }
+                .background(AuroraBackground().ignoresSafeArea())
                 .navigationTitle(SigningSoundText.text(.voice))
+                .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SigningSoundText.text(.done)) { voiceEntry = nil } } }
-            }.presentationDetents([.medium, .large])
+            }
+            .environment(\.layoutDirection, .leftToRight)
+            .preferredColorScheme(.dark)
+            .presentationDetents([.medium, .large])
+            .onAppear { model.refreshVoices(text: text) }
+            .onChange(of: text) { _ in model.refreshVoices(text: text) }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { model.refreshVoices(text: text) }
+                else { model.stopVoicePreview() }
+            }
         }
+    }
+    private var validVoiceText: Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.count <= 500
+    }
+    private func voiceRow(_ voice: SigningSoundVoicePolicy.Voice) -> some View {
+        HStack(spacing: 12) {
+            Button { model.selectVoice(voice.id) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: model.selectedVoiceIdentifier == voice.id ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(MirsaPalette.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(voice.name).font(.subheadline)
+                        Text(voice.language).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if voice.quality > 0 {
+                        Text(SigningSoundText.text(voice.quality == 2 ? .premium : .enhanced))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(MirsaPalette.accent)
+                    }
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { model.previewVoice(voice.id, text: text) } label: {
+                Image(systemName: "play.circle.fill").font(.title3)
+            }
+            .buttonStyle(.plain).foregroundStyle(MirsaPalette.accent)
+            .accessibilityLabel(SigningSoundText.text(.previewVoice) + " " + voice.name)
+            .disabled(!validVoiceText || model.busy)
+        }.padding(14)
     }
     @ViewBuilder private func row(_ entry: SigningSoundWorkspace.Entry, workspace: SigningSoundWorkspace) -> some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -179,4 +297,9 @@ struct SigningSoundEditor: View {
         .mirsaCard(radius: MirsaRadius.m)
         .disabled(model.busy)
     }
+}
+
+enum SigningSoundOnlineVoiceError: LocalizedError {
+    case unavailable
+    var errorDescription: String? { SigningSoundText.text(.onlineUnavailable) }
 }

@@ -16,7 +16,7 @@ APPS = ROOT / "ios-app/Apps"
 class SigningSoundSourceTests(unittest.TestCase):
     def test_all_changed_swift_parses(self):
         parser = Parser(Language(tree_sitter_swift.language()))
-        paths = [*APPS.glob("SigningSound*.swift"), APPS / "CertificateInstall.swift", APPS / "AppsView.swift", ROOT / "tests/SigningSoundWorkspaceTests.swift", APPS / "IPAEditorView.swift", APPS / "IPAEditorService.swift", APPS / "PersonalProjectOptions.swift", APPS / "PersonalProjectDetailView.swift", APPS / "PersonalCertificateView.swift"]
+        paths = [*APPS.glob("SigningSound*.swift"), APPS / "CertificateInstall.swift", APPS / "AppsView.swift", ROOT / "tests/SigningSoundWorkspaceTests.swift", ROOT / "tests/SigningSoundVoicePolicyTests.swift", APPS / "IPAEditorView.swift", APPS / "IPAEditorService.swift", APPS / "PersonalProjectOptions.swift", APPS / "PersonalProjectDetailView.swift", APPS / "PersonalCertificateView.swift"]
         for path in paths:
             with self.subTest(path=path.name):
                 parsed = parser.parse(path.read_bytes()).root_node
@@ -140,6 +140,50 @@ class SigningSoundSourceTests(unittest.TestCase):
             self.assertIn(token, source)
         self.assertNotIn("URLSession", source)
         self.assertNotIn("https://", source)
+
+    def test_voice_picker_is_language_scoped_best_first_and_persistent(self):
+        policy = (APPS / "SigningSoundVoicePolicy.swift").read_text()
+        speech = (APPS / "SigningSoundSpeech.swift").read_text()
+        editor = (APPS / "SigningSoundEditor.swift").read_text()
+        for token in ["$0.quality > $1.quality", "language($0.language) == language(code)",
+                      'parts.contains("arab") ? "ckb" : "kmr"', 'case "kur", "kmr"',
+                      "defaults.string(forKey:", "defaults.set(id", "best.value >= 0.8",
+                      "best.value -", "CharacterSet.letters"]:
+            self.assertIn(token, policy)
+        for token in ["NLLanguageRecognizer()", "languageHypotheses(withMaximum: 5)", "voice.quality == .premium",
+                      "voice.quality == .enhanced", "AVSpeechSynthesisVoice(identifier: identifier)",
+                      "SigningSoundVoicePolicy.language(voice.language) == language",
+                      "utterance.voice = voice", "voiceIdentifier: String"]:
+            self.assertIn(token, speech)
+        self.assertNotIn("speechVoices().first", speech)
+        for token in ["ForEach(model.voices)", "voiceRow(voice)", "SigningSoundText.text(voice.quality == 2 ? .premium : .enhanced)",
+                      "SigningSoundVoicePolicy.selected(available, language: language, defaults: .standard)",
+                      "SigningSoundVoicePolicy.remember(identifier", "voiceIdentifier: identifier",
+                      "onChange(of: scenePhase)", "SigningSoundText.text(.downloadVoices)"]:
+            self.assertIn(token, editor)
+
+    def test_preview_cannot_apply_and_sheet_dismiss_cannot_cancel_generation(self):
+        speech = (APPS / "SigningSoundSpeech.swift").read_text()
+        editor = (APPS / "SigningSoundEditor.swift").read_text()
+        preview = speech.split("func preview(", 1)[1].split("private final class Sink", 1)[0]
+        self.assertIn("previewSynthesizer.speak(utterance)", preview)
+        self.assertNotIn("synthesizer.write", preview)
+        self.assertNotIn("replace(", preview)
+        self.assertIn("onDismiss: { model.stopVoicePreview() }", editor)
+        self.assertNotIn("onDismiss: { model.stop()", editor)
+        self.assertIn("self.generationID == operationID", speech)
+        self.assertIn("func stopPreview() { previewSynthesizer.stopSpeaking", speech)
+        self.assertIn("speech.stopPreview()", editor)
+
+    def test_online_voice_is_first_opt_in_and_reuses_native_conversion(self):
+        editor = (APPS / "SigningSoundEditor.swift").read_text()
+        self.assertIn('onlineVoiceIdentifier = "mirsa-online"', editor)
+        self.assertLess(editor.index("Text(SigningSoundText.text(.mirsaVoice))"), editor.index("ForEach(model.voices)"))
+        self.assertIn("ProgressView(SigningSoundText.text(.onlineProgress))", editor)
+        self.assertIn("generated = try await onlineVoiceProvider(text, workspace.root)", editor)
+        self.assertIn("workspace.replace(entry, with: generated, persist: persist)", editor)
+        self.assertNotIn("URLSession", editor)
+        self.assertIn("selectedVoiceIdentifier == nil || model.busy", editor)
 
     def test_project_settings_reuses_canonical_sound_editor(self):
         source = (APPS / "PersonalProjectDetailView.swift").read_text()
