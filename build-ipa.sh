@@ -56,6 +56,12 @@ cat > build/MirsaWallpaper.entitlements <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>com.apple.security.application-groups</key><array><string>group.com.alaa.mirsa</string></array></dict></plist>
 PLIST
+# Device CI disables Xcode signing. Sign the explicitly embedded dynamic encoder
+# before sealing the parent app; never package an unresolved runtime dependency.
+MP3_FRAMEWORK="build/Mirsa.app/Frameworks/SigningMP3Codec.framework"
+test -s "$MP3_FRAMEWORK/SigningMP3Codec"
+codesign --force --sign - "$MP3_FRAMEWORK"
+codesign --verify --strict "$MP3_FRAMEWORK"
 codesign --force --sign - --entitlements build/MirsaWallpaper.entitlements build/Mirsa.app
 codesign --verify --strict build/Mirsa.app
 codesign -d --entitlements :- build/Mirsa.app > build/wallpaper-signature.plist
@@ -76,3 +82,5 @@ rm -rf Payload Mirsa.app
 echo "==> Done! IPA generated at: $ROOT/build/Mirsa.ipa"
 ls -lh "$ROOT/build/Mirsa.ipa"
 python3 "$ROOT/scripts/verify_mirsa_ipa.py" "$ROOT/build/Mirsa.ipa"
+
+python3 "$ROOT/scripts/verify-mp3-codec-ipa.py" "$ROOT/build/Mirsa.ipa"

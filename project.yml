@@ -79,6 +79,9 @@ targets:
       - path: LiveActivityShared
     dependencies:
       - package: SigningMP3Codec
+        product: SigningMP3Codec
+        embed: true
+        codeSign: true
       - package: PrivateKits
         product: AssetCatalogWrapper
       - package: ApplePackage
