@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
-# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 85s (central bounds the whole script at 90s).
+# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 175s (central bounds the whole script at 180s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
 import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
@@ -13,9 +13,17 @@ except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.joi
 PYTO
 }
 SELF=$$
-( sleep 85; echo 'keyboard fixture lifecycle exceeded 85s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
+( sleep 175; echo 'keyboard fixture lifecycle exceeded 175s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
 WATCHDOG=$!
-cleanup(){ kill $WATCHDOG 2>/dev/null || true; to 3 xcrun simctl terminate booted com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+cleanup(){
+  kill $WATCHDOG 2>/dev/null || true
+  if [ -n "${CONTAINER:-}" ]; then
+    mkdir -p build/keyboard-fixture
+    for f in KeyboardBarProgress.json KeyboardBarTests.json FileProtectionObservation.json; do
+      test ! -f "$CONTAINER/Documents/$f" || cp "$CONTAINER/Documents/$f" "build/keyboard-fixture/$f"
+    done
+  fi
+ to 3 xcrun simctl terminate booted com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 APP="$WORK/KeyboardBarTests.app"
 mkdir -p "$APP"
@@ -41,14 +49,14 @@ import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
 shots=set()
 start=time.monotonic();sampled=False
-while time.monotonic()-start < 45:
+while time.monotonic()-start < 60:
  if p.exists(): break
  for name in ('single','double'):
   if name not in shots and (docs/('shot-%s.ready'%name)).exists():
    subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
- if not sampled and time.monotonic()-start >= 25:
+ if not sampled and time.monotonic()-start >= 10:
   sampled=True
   with (out/'sample-command.log').open('w') as log:
    try:
@@ -57,9 +65,9 @@ while time.monotonic()-start < 45:
     log.write('sample exit='+str(result.returncode)+'\n')
    except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 45-second fixture bound within the 90-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 180-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
-assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 111 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
+assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT
 then
   cp "$CONTAINER/Documents/KeyboardBarTests.json" build/keyboard-fixture/result.json

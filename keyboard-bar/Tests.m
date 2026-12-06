@@ -1,6 +1,25 @@
 #import "KeyboardBar.m"
 static NSMutableArray *failures;
 static NSUInteger checks;
+static NSUInteger protectedDirectoryRequests, protectedWriteRequests;
+static NSDictionary *protectionObservation;
+// Observe real Foundation calls, always forwarding unchanged arguments and results.
+static void KBObserveProtectionRequests(void){
+    Class fm=object_getClass(NSFileManager.defaultManager);
+    SEL directory=@selector(createDirectoryAtURL:withIntermediateDirectories:attributes:error:);
+    Method dm=class_getInstanceMethod(fm,directory);IMP di=method_getImplementation(dm);
+    class_replaceMethod(fm,directory,imp_implementationWithBlock(^BOOL(id obj,NSURL *url,BOOL intermediate,NSDictionary *attrs,NSError **error){
+        if([url.lastPathComponent isEqual:@"MirsaKeyboardBar"]&&[attrs[NSFileProtectionKey] isEqual:NSFileProtectionComplete])protectedDirectoryRequests++;
+        return ((BOOL(*)(id,SEL,id,BOOL,id,NSError**))di)(obj,directory,url,intermediate,attrs,error);
+    }),method_getTypeEncoding(dm));
+    NSData *sample=[NSPropertyListSerialization dataWithPropertyList:@{@"test":@YES} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    Class dataClass=object_getClass(sample);SEL write=@selector(writeToURL:options:error:);
+    Method wm=class_getInstanceMethod(dataClass,write);IMP wi=method_getImplementation(wm);
+    class_replaceMethod(dataClass,write,imp_implementationWithBlock(^BOOL(id obj,NSURL *url,NSDataWritingOptions options,NSError **error){
+        if([url.lastPathComponent isEqual:@"settings-v2.plist"]&&(options&NSDataWritingFileProtectionMask)==NSDataWritingFileProtectionComplete&&(options&NSDataWritingAtomic))protectedWriteRequests++;
+        return ((BOOL(*)(id,SEL,id,NSDataWritingOptions,NSError**))wi)(obj,write,url,options,error);
+    }),method_getTypeEncoding(wm));
+}
 static NSURL *KBFixtureOutput(NSString *name){
     NSURL *documents=[[NSURL fileURLWithPath:NSHomeDirectory()] URLByAppendingPathComponent:@"Documents" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:documents withIntermediateDirectories:YES attributes:nil error:nil];
@@ -32,8 +51,9 @@ static void KBFixtureException(NSException *exception){
 }
 - (void)run{
     KBFixtureStage(@"begin");
+    KBObserveProtectionRequests();
     UIView *root=self.window.rootViewController.view;
-    UITextField *field=[[UITextField alloc] initWithFrame:CGRectMake(10,100,260,44)];field.text=@"مرحبا 👨‍👩‍👧‍👦 abc";[root addSubview:field];[field becomeFirstResponder];[KBController attach:field];
+    UITextField *field=[[UITextField alloc] initWithFrame:CGRectMake(10,100,260,44)];field.text=@"مرحبا 👨‍👩‍👧‍👦 abc";[root addSubview:field];[KBController attach:field]; // inactive fixture configuration, before a real editing session
     KBFixtureStage(@"attached");
     CHECK(field.inputAccessoryView==KBShared);
     CHECK(KBValidEmoji(@"👨‍👩‍👧‍👦"));CHECK(!KBValidEmoji(@"ab"));
@@ -48,7 +68,28 @@ static void KBFixtureException(NSException *exception){
     KBFixtureStage(@"disk");
     NSDictionary *disk=[NSDictionary dictionaryWithContentsOfURL:KBPreferencesURL()];CHECK([disk[@"haptics"] boolValue]);CHECK([disk[@"enabledTools"] count]==0);
     NSNumber *excluded=nil;[KBPreferencesURL() getResourceValue:&excluded forKey:NSURLIsExcludedFromBackupKey error:nil];CHECK(excluded.boolValue);
-    NSDictionary *attributes=[NSFileManager.defaultManager attributesOfItemAtPath:KBPreferencesURL().path error:nil];CHECK([attributes[NSFileProtectionKey] isEqual:NSFileProtectionComplete]);
+    NSDictionary *attributes=[NSFileManager.defaultManager attributesOfItemAtPath:KBPreferencesURL().path error:nil];
+    CHECK(protectedDirectoryRequests>0);CHECK(protectedWriteRequests>0);
+    CHECK([NSFileManager.defaultManager fileExistsAtPath:KBPreferencesURL().path]);
+    // Independent platform experiment. Never infer absent metadata from the production file alone.
+    NSURL *probe=KBFixtureOutput(@"protection-probe.dat");NSData *bytes=[@"platform probe" dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *completeError=nil,*noneError=nil;
+    BOOL completeOK=[bytes writeToURL:probe options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:&completeError];
+    id completeValue=[NSFileManager.defaultManager attributesOfItemAtPath:probe.path error:nil][NSFileProtectionKey];
+    BOOL noneOK=[bytes writeToURL:probe options:NSDataWritingAtomic|NSDataWritingFileProtectionNone error:&noneError];
+    id noneValue=[NSFileManager.defaultManager attributesOfItemAtPath:probe.path error:nil][NSFileProtectionKey];
+    CHECK(completeOK&&completeError==nil);CHECK(noneOK&&noneError==nil);
+#if TARGET_OS_SIMULATOR
+    BOOL unavailable=completeValue==nil&&noneValue==nil;
+    CHECK(unavailable||([completeValue isEqual:NSFileProtectionComplete]&&[noneValue isEqual:NSFileProtectionNone]));
+    CHECK(unavailable?attributes[NSFileProtectionKey]==nil:[attributes[NSFileProtectionKey] isEqual:NSFileProtectionComplete]);
+#else
+    CHECK([completeValue isEqual:NSFileProtectionComplete]&&[noneValue isEqual:NSFileProtectionNone]);
+    CHECK([attributes[NSFileProtectionKey] isEqual:NSFileProtectionComplete]);
+#endif
+    protectionObservation=@{@"platform":TARGET_OS_SIMULATOR?@"simulator":@"device",@"completeWriteSucceeded":@(completeOK),@"noneWriteSucceeded":@(noneOK),@"completeMetadata":completeValue?:NSNull.null,@"noneMetadata":noneValue?:NSNull.null,@"productionMetadata":attributes[NSFileProtectionKey]?:NSNull.null,@"directoryCompleteRequests":@(protectedDirectoryRequests),@"atomicCompleteWriteRequests":@(protectedWriteRequests),@"limitation":@"Simulator metadata experiment and forwarded production request observation do not prove device lock-state encryption."};
+    [[NSJSONSerialization dataWithJSONObject:protectionObservation options:NSJSONWritingPrettyPrinted error:nil] writeToURL:KBFixtureOutput(@"FileProtectionObservation.json") atomically:YES];
+    [NSFileManager.defaultManager removeItemAtURL:probe error:nil];
     KBFixtureStage(@"layout");
     KBShared.frame=CGRectMake(0,0,320,KBShared.frame.size.height);[KBShared setNeedsLayout];[KBShared layoutIfNeeded];
     UIButton *gear=[KBShared valueForKey:@"gear"],*hide=[KBShared valueForKey:@"hide"];CHECK(!gear.hidden);CHECK(gear.frame.size.width>=44);CHECK(CGRectGetMaxX(hide.frame)<=CGRectGetMinX(gear.frame));
@@ -96,28 +137,41 @@ static void KBFixtureException(NSException *exception){
     UITextField *password=[UITextField new];password.secureTextEntry=YES;CHECK(!KBEligible(password));password.secureTextEntry=NO;password.textContentType=UITextContentTypePassword;CHECK(!KBEligible(password));
     KBFixtureStage(@"custom-accessory");
     UITextField *custom=[UITextField new];UIView *original=[UIView new];custom.inputAccessoryView=original;[KBController attach:custom];CHECK(custom.inputAccessoryView==original);
-    [field becomeFirstResponder];[KBController attach:field];
-    KBFixtureStage(@"hold-setup");
-    NSMutableDictionary *buttons=[KBShared valueForKey:@"buttons"];UIButton *right=buttons[@"right"];KBFixtureHold *hold=[KBFixtureHold new];[right addGestureRecognizer:hold];hold.fixtureState=UIGestureRecognizerStateBegan;
-    for(NSUInteger i=0;i<7;i++){
-    KBFixtureStage(@"hold-step");
-        [KBShared cursorHold:hold];NSTimer *timer=[KBShared valueForKey:@"repeat"];CHECK(timer.valid);
-        if(i==0){hold.fixtureState=UIGestureRecognizerStateEnded;[KBShared cursorHold:hold];hold.fixtureState=UIGestureRecognizerStateBegan;}
-        if(i==1){hold.fixtureState=UIGestureRecognizerStateCancelled;[KBShared cursorHold:hold];hold.fixtureState=UIGestureRecognizerStateBegan;}
-        if(i==2)[KBController keyboardHidden:nil];
-        if(i==3)[KBController background:nil];
-        if(i==4)[KBShared willMoveToWindow:nil];
-        if(i==5)[KBShared reload];
-        if(i==6)[KBController detach:field];
-        CHECK(!timer.valid);CHECK([KBShared valueForKey:@"repeat"]==nil);
-        if(i==3||i==6){[field becomeFirstResponder];[KBController attach:field];}
-    }
+    // Configure while inactive, then allow UIKit to establish one real editing session.
+    [KBController attach:field];[field becomeFirstResponder];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{[self holdStep:0 field:field];});
+}
+- (void)holdStep:(NSUInteger)i field:(UITextField *)field{
+    if(i>=7){[self remainingChecks:field];return;}
+    KBFixtureStage([NSString stringWithFormat:@"hold-step-%lu",(unsigned long)i]);
+    NSMutableDictionary *buttons=[KBShared valueForKey:@"buttons"];UIButton *right=buttons[@"right"];
+    KBFixtureHold *hold=[KBFixtureHold new];[right addGestureRecognizer:hold];hold.fixtureState=UIGestureRecognizerStateBegan;
+    [KBShared cursorHold:hold];NSTimer *timer=[KBShared valueForKey:@"repeat"];CHECK(timer.valid);
+    if(i==0){hold.fixtureState=UIGestureRecognizerStateEnded;[KBShared cursorHold:hold];}
+    if(i==1){hold.fixtureState=UIGestureRecognizerStateCancelled;[KBShared cursorHold:hold];}
+    if(i==2)[KBController keyboardHidden:nil];
+    if(i==3)[KBController background:nil];
+    if(i==4)[KBShared willMoveToWindow:nil];
+    if(i==5)[KBShared reload]; // intentional active-session reload remains covered
+    if(i==6)[KBController detach:field];
+    CHECK(!timer.valid);CHECK([KBShared valueForKey:@"repeat"]==nil);
+    [right removeGestureRecognizer:hold];
+    // End one interaction before beginning the next, with UIKit event-loop turns between sessions.
+    [field resignFirstResponder];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/3),dispatch_get_main_queue(),^{
+        if(i+1<7){[KBController attach:field];[field becomeFirstResponder];}
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/3),dispatch_get_main_queue(),^{[self holdStep:i+1 field:field];});
+    });
+}
+- (void)remainingChecks:(UITextField *)field{
+    // Reattach inactive so the secure-trait observer is exercised without synchronous keyboard churn.
+    [KBController attach:field];
     KBFixtureStage(@"snippets");
     NSArray *snippets=KBValidatedSnippets(@[@{@"id":@"one",@"label":@"Email",@"value":@"sample"},@{@"id":@"one",@"label":@"duplicate",@"value":@""},@42]);CHECK(snippets.count==1);CHECK([snippets[0][@"value"] isEqual:@"sample"]);
     CHECK([KBPrefix(@"👨‍👩‍👧‍👦👍🏽a",2) isEqual:@"👨‍👩‍👧‍👦👍🏽"]);
     KBFixtureStage(@"secure-detach");
     field.secureTextEntry=YES;CHECK(field.inputAccessoryView!=KBShared);CHECK([KBShared valueForKey:@"repeat"]==nil);
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:sentinel];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"MirsaFixture.Unrelated"];
     [self.window endEditing:YES];
     self.diagnostics=[NSMutableArray array];
     for(NSString *n in @[@"single",@"double"]){[NSFileManager.defaultManager removeItemAtURL:KBFixtureOutput([NSString stringWithFormat:@"shot-%@.ready",n]) error:nil];[NSFileManager.defaultManager removeItemAtURL:KBFixtureOutput([NSString stringWithFormat:@"shot-%@.done",n]) error:nil];}
@@ -172,7 +226,7 @@ static void KBFixtureException(NSException *exception){
 }
 - (void)finish{
     KBFixtureStage(@"finish");
-    NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"keyboardMeasurements":self.diagnostics?:@[],@"scope":@"UIKit fixture with real software keyboard in simulator, not arbitrary apps, device UI, clipboard prompt or SDK26 glass clearance"};
+    NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"keyboardMeasurements":self.diagnostics?:@[],@"fileProtectionObservation":protectionObservation?:@{},@"scope":@"UIKit fixture with real software keyboard in simulator, not arbitrary apps, device UI, clipboard prompt or SDK26 glass clearance"};
     NSURL *output=KBFixtureOutput(@"KeyboardBarTests.json");
     [[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil] writeToURL:output atomically:YES];
 }

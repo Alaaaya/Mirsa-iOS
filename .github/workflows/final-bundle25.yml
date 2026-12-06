@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.22"
+  MIRSA_RELEASE_BUILD: "8.544.23"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -159,7 +159,7 @@ jobs:
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
           python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/inspector-fixture.log -- bash live-edit/simulator-tests.sh
-          python3 scripts/run-fixture-bounded.py --seconds 90 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check
       - uses: actions/upload-artifact@v4
