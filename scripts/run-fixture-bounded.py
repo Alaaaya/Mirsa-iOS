@@ -36,6 +36,10 @@ def main():
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+            except PermissionError as error:
+                # Simulator services can leave protected descendants in this group.
+                # Preserve the command failure/timeout, record cleanup refusal.
+                log.write("Process-group cleanup denied: " + str(error) + "\n")
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
@@ -44,6 +48,10 @@ def main():
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+            except PermissionError as error:
+                # Simulator services can leave protected descendants in this group.
+                # Preserve the command failure/timeout, record cleanup refusal.
+                log.write("Process-group cleanup denied: " + str(error) + "\n")
             process.wait(timeout=2)
             log.write('END status=%d elapsed=%.3f\n' % (result, time.monotonic()-started))
     print(path.read_text(), end='')
