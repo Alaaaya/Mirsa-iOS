@@ -24,7 +24,7 @@ function publicJob(row) {
   if (!states.has(row.status)) throw Error('invalid_result');
   const value = {id:row.id,status:row.status};
   if (row.status === 'ready') {
-    if (!Number.isInteger(row.size) || row.size < 1 || row.size > MAX_BYTES || row.mime !== 'audio/mp4' ||
+    if (!Number.isInteger(row.targetDurationMS) || row.targetDurationMS < 1 || row.targetDurationMS > 60000 || !Number.isInteger(row.size) || row.size < 1 || row.size > MAX_BYTES || row.mime !== 'audio/mp4' ||
         !Number.isInteger(row.durationMS) || row.durationMS < 1 || row.durationMS > Math.min(60000,row.targetDurationMS) ||
         typeof row.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(row.sha256)) throw Error('invalid_result');
     Object.assign(value,{size:row.size,mime:row.mime,durationMS:row.durationMS,sha256:row.sha256});
