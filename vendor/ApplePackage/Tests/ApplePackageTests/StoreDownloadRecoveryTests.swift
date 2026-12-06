@@ -43,18 +43,22 @@ struct StoreDownloadRecoveryTests {
         let purchase = try Purchase.makeRequest(account: restored, app: fixtureSoftware, guid: "001122334455", pricingParameters: "STDQ")
         #expect(purchase.headers.first(name: "X-Apple-Store-Front") == account.storeFront)
         #expect(purchase.url.host == "p25-buy.itunes.apple.com")
-        // Earlier cached sessions decode safely but cannot fabricate the original header.
+        // Legacy or rejected full headers fall back to the numeric account storefront.
         var old = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
         old.removeValue(forKey: "storeFront")
         let legacy = try JSONDecoder().decode(Account.self, from: JSONSerialization.data(withJSONObject: old))
         #expect(legacy.storeFront == nil)
-        #expect(throws: StorefrontMetadataMissing.self) { try legacy.commerceStoreFront() }
+        #expect(try legacy.commerceStoreFront() == "143480")
         for bad in ["TR", "143441-1", "143480-1\r\nX-Token: secret",
                     "143480-1\rInjected", "143480-1\nInjected", "143480-1\u{0}Injected",
                     "143480-1\tInjected", "143480-1\u{2028}Injected"] {
             var invalid = account; invalid.storeFront = bad
-            #expect(throws: StorefrontMetadataMissing.self) { try invalid.commerceStoreFront() }
+            #expect(try invalid.commerceStoreFront() == "143480")
         }
+        var invalidAccount = account
+        invalidAccount.store = "not-a-numeric-storefront"
+        invalidAccount.storeFront = nil
+        #expect(throws: StorefrontMetadataMissing.self) { try invalidAccount.commerceStoreFront() }
     }
 
     private var fixtureAccount: Account {
