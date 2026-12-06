@@ -1046,16 +1046,35 @@ struct PersonalCertificateView: View {
             }.buttonStyle(.mirsaPress).disabled(!canSave)
             if let latest { savedCard(latest) }
             if count >= 1 {
-                HStack {
-                    Text(personalText("Default certificate", "الشهادة الافتراضية")).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Picker(personalText("Default certificate", "الشهادة الافتراضية"), selection: $defaultID) {
-                        ForEach(allIdentities) { item in
-                            Text(item.name).tag(Optional(item.id))
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(personalText("Default certificate", "الشهادة الافتراضية"))
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Menu {
+                        Picker(personalText("Default certificate", "الشهادة الافتراضية"), selection: $defaultID) {
+                            ForEach(allIdentities) { item in
+                                Text(item.name).tag(Optional(item.id))
+                            }
                         }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text(allIdentities.first(where: { $0.id == defaultID })?.name ?? latest?.name ?? "")
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .layoutPriority(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .pickerStyle(.menu)
+                    .accessibilityLabel(personalText("Default certificate", "الشهادة الافتراضية"))
+                    .accessibilityValue(allIdentities.first(where: { $0.id == defaultID })?.name ?? latest?.name ?? "")
+                    .accessibilityIdentifier("default-certificate-picker")
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .onChange(of: defaultID) { _, id in
                     guard let id else { return }
@@ -1066,6 +1085,9 @@ struct PersonalCertificateView: View {
                 }
                 Text(personalText("Install with certificate uses this certificate directly, without asking. With a single certificate it is the default automatically.", "التثبيت عبر الشهادة بيستخدم هالشهادة فوراً بلا ما يسأل. ولما تكون شهادة وحدة بس، هي الافتراضية تلقائياً."))
                     .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("default-certificate-note")
             }
             Button { showQueue = true } label: {
                 Label(sgText("Signing queue and app clone", "طابور التوقيع ونسخ التطبيقات", "ڕیزی واژووکردن و کلۆنی ئەپ", "Rêzika îmzekirinê û klona sepanê"), systemImage: "square.stack.3d.up.fill")
