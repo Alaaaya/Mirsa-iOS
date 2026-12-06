@@ -27,6 +27,9 @@ struct AppStoreAccountView: View {
         get { session.account }
         nonmutating set { session.updateAccount(newValue) }
     }
+    @State private var searchPlatform: EntityType = .iPhone
+    @State private var removedResults: Set<Int64> = []
+    @State private var knownResults: [EntityType: [MirsaStoreApp]] = [:]
     @State private var searchCountry: String?
     @State private var showCountries = false
     @State private var countryQuery = ""
@@ -198,6 +201,7 @@ struct AppStoreAccountView: View {
             // Account switched: drop in-flight work and every account-specific result immediately.
             operationGeneration = UUID(); preflightTask?.cancel(); preflightTask = nil; work?.cancel(); work = nil; busy = nil; transfer = nil; progressAttempt = nil
             results = []; accountAvailable = []; metadata = [:]; pendingOS = nil
+            knownResults = [:]; removedResults = []
             chartDetailCache = [:]
             recovery = nil; ownership = [:]; versionListAttempted = []; versions = [:]; chosen = [:]
             if value == nil { selected = nil }
@@ -511,13 +515,39 @@ struct AppStoreAccountView: View {
                     .padding(.horizontal, 13).frame(minHeight: 34)
                     .galleryGlassCapsule()
                 }.buttonStyle(.plain).disabled(busy != nil)
-                Label("iOS", systemImage: "iphone")
-                    .padding(.horizontal, 13).frame(minHeight: 34)
-                    .galleryGlassCapsule()
-                    .accessibilityLabel(t("Platform: iOS", "المنصة iOS", "پلاتفۆرم iOS", "Platform iOS"))
+                Menu {
+                    ForEach(EntityType.allCases) { platform in
+                        Button {
+                            guard busy == nil else { return }
+                            operationGeneration = UUID(); preflightTask?.cancel(); pendingOS = nil
+                            versionListAttempted = []; metadataAttempts = [:]; metadataLimit = [:]
+                            searchPlatform = platform
+                            results = []; selected = nil; searched = false
+                            removedResults = []; accountAvailable = []
+                            versions = [:]; chosen = [:]; cancelMetadata(); metadata = [:]
+                        } label: {
+                            Label(platform.storeTitle, systemImage: searchPlatform == platform ? "checkmark" : platform.storeIcon)
+                        }
+                    }
+                } label: {
+                    Label(searchPlatform.storeTitle, systemImage: searchPlatform.storeIcon)
+                        .padding(.horizontal, 13).frame(minHeight: 34)
+                        .background(MirsaPalette.cardRaised, in: Capsule())
+                }
+                .disabled(busy != nil)
+                .accessibilityLabel(storeText("Platform", "المنصة", de: "Plattform", ckb: "پلاتفۆرم", kmr: "Platform"))
+                .accessibilityIdentifier("store-platform-picker")
                 Spacer(minLength: 0)
             }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.white.opacity(0.75))
 
+            if searchPlatform == .appleTV || searchPlatform == .mac {
+                Text(storeText("Browse and download only. Not installable on this iPhone.",
+                               "تصفح وتنزيل بس. ما بيتثبّت عهالآيفون.",
+                               de: "Nur suchen und herunterladen. Nicht auf diesem iPhone installierbar.",
+                               ckb: "تەنها گەڕان و داگرتن. لەم ئایفۆنە دانامەزرێت.",
+                               kmr: "Tenê lêgerîn û daxistin. Li ser vê iPhone nayê sazkirin."))
+                    .font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
+            }
             if otherStore {
                 Text(t("Downloads use your account storefront (\(AppStoreCountry.label(a.country))).",
                        "التنزيل من متجر حسابك (\(AppStoreCountry.label(a.country))).",
@@ -526,7 +556,7 @@ struct AppStoreAccountView: View {
             }
             if term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 recentSearches
-                if searchOnly { discoveryContent }
+                if searchOnly && searchPlatform == .iPhone { discoveryContent }
             }
 
         }
@@ -803,6 +833,11 @@ struct AppStoreAccountView: View {
                         StoreArtwork(url: app.artworkURL, seed: app.bundleID, name: app.name, size: 60)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(app.name).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                            if removedResults.contains(app.id) {
+                                Text(storeText("Removed", "مُزال", de: "Entfernt", ckb: "لابراو", kmr: "Rakirin"))
+                                    .font(MirsaFont.badge).foregroundStyle(Color.red)
+                                    .accessibilityIdentifier("store-removed-badge")
+                            }
                             Text(app.bundleID).font(.caption2.monospaced()).foregroundStyle(Color.white.opacity(0.5)).lineLimit(1)
                                 .environment(\.layoutDirection, .leftToRight)
                             HStack(spacing: 6) {
@@ -1113,7 +1148,7 @@ struct AppStoreAccountView: View {
 
     /// Exact external version: explicit choice, else persisted pin (nil means latest).
     private func effectiveVersion(_ app: MirsaStoreApp) -> String? {
-        chosen[app.bundleID] ?? StoreLibraryModel.shared.pin(bundleID: app.bundleID, country: effectiveCountry)?.externalVersionID
+        chosen[app.bundleID] ?? (app.platform == .iPhone ? StoreLibraryModel.shared.pin(bundleID: app.bundleID, country: effectiveCountry)?.externalVersionID : nil)
     }
     private func chosenLabel(_ app: MirsaStoreApp) -> String {
         guard let id = effectiveVersion(app) else { return t("Latest", "الأحدث", "نوێترین", "Ya herî nû") + " · " + app.version }
@@ -1291,6 +1326,9 @@ struct AppStoreAccountView: View {
     private func selectCountry(_ country: String?) {
         guard busy == nil else { return }
         searchCountry = country; showCountries = false
+        operationGeneration = UUID(); preflightTask?.cancel(); pendingOS = nil
+        versionListAttempted = []; metadataAttempts = [:]; metadataLimit = [:]
+        removedResults = []; versions = [:]; chosen = [:]; cancelMetadata(); metadata = [:]
         results = []; selected = nil; searched = false; accountAvailable = []
         // Changing the catalogue filter does not submit a search.
     }
@@ -1305,14 +1343,28 @@ struct AppStoreAccountView: View {
         catch { notice = t("Enter an app name, numeric App ID or an Apple App Store link.", "اكتب اسم تطبيق أو App ID رقمي أو رابط من متجر Apple.", "ناو یان ناسنامە یان بەستەری Apple بنووسە.", "Nav, App ID an girêdana Apple binivîse."); return }
         run(t("Searching…", "عم نبحث…", "گەڕان…", "Lêgerîn…")) {
             let country = effectiveCountry
-            let found = try await client.search(term: q, country: country, limit: 25)
+            let platform = searchPlatform
+            let found = try await client.search(term: q, country: country, limit: 25, platform: platform)
+            // Bounded local evidence only, not an invented global removed-app catalogue.
+            var known = knownResults[platform] ?? []
+            if platform == .iPhone { known += session.cachedPurchases.map(\.app) }
+            let candidates = StoreKnownSearch.candidates(known, query: q, excluding: Set(found.map(\.id)))
+            var removed: [MirsaStoreApp] = []
+            if !candidates.isEmpty {
+                // A failed/invalid lookup means unknown. It must never produce a red badge.
+                if let present = try? await client.availableInStore(candidates, country: country, platform: platform) {
+                    removed = candidates.filter { !present.contains($0.id) }
+                }
+            }
             var available: Set<Int64> = []
             if otherStore, let accountCountry = account?.country {
-                available = try await client.availableInStore(found, country: accountCountry)
+                available = try await client.availableInStore(found, country: accountCountry, platform: platform)
             }
             try Task.checkCancellation()
-            guard generation == operationGeneration, country == effectiveCountry, submittedTerm == term else { return }
-            results = found; accountAvailable = available; searched = true
+            guard generation == operationGeneration, country == effectiveCountry, platform == searchPlatform, submittedTerm == term else { return }
+            results = found + removed; accountAvailable = available; searched = true
+            removedResults = Set(removed.map(\.id))
+            knownResults[platform] = StoreKnownSearch.retaining(found + known)
             if let wanted = urlAppID ?? openAppID, let hit = found.first(where: { $0.id == wanted }) { selected = hit }
             recentSearchData = StoreRecentSearches.adding(q, to: recentSearchData)
         }
@@ -1526,7 +1578,7 @@ struct AppStoreAccountView: View {
         if reset { StoreMetadataRetryPolicy.resetExhausted(key: key, ids: ids, attempts: &metadataAttempts, unavailable: { metadata[key]?[$0]?.status == "unavailable" }, clear: { metadata[key]?[$0] = nil }) }
         // Disk cache first: names never change for an external version ID.
         for id in ids where metadata[key]?[id] == nil {
-            if let v = StoreVersionNameCache.get(key, id) { metadata[key, default: [:]][id] = .init(externalVersionID: id, status: "ready", version: v) }
+            if let v = StoreVersionNameCache.get(app.platform.rawValue + "|" + effectiveCountry + "|" + key, id) { metadata[key, default: [:]][id] = .init(externalVersionID: id, status: "ready", version: v) }
         }
         // Visible rows first, then the next 20 rows prefetched quietly.
         let pending = Array(ids.filter { metadata[key]?[$0]?.status != "ready" && metadata[key]?[$0]?.status != "unavailable" })
@@ -1548,7 +1600,7 @@ struct AppStoreAccountView: View {
                     guard !Task.isCancelled, generation == operationGeneration else { return }
                     for id in chunk {
                         let item = entries.first { $0.externalVersionID == id }
-                        if item?.status == "ready", let v = item?.version { StoreVersionNameCache.set(key, id, v) }
+                        if item?.status == "ready", let v = item?.version { StoreVersionNameCache.set(app.platform.rawValue + "|" + effectiveCountry + "|" + key, id, v) }
                         metadata[key, default: [:]][id] = item?.status == "ready" ? item :
                             .init(externalVersionID: id, status: "unavailable", version: nil)
                     }

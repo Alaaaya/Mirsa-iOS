@@ -91,6 +91,11 @@ struct EncryptedIPAEntry: Codable, Identifiable, Equatable {
     var metadata: EncryptedIPAMetadata?
     var addedAt: Date
     var installedAt: Date?
+    var supportedPlatforms: [String]? = nil
+    var canInstallOnPhone: Bool {
+        guard let supportedPlatforms, !supportedPlatforms.isEmpty else { return true }
+        return supportedPlatforms.contains("iPhoneOS")
+    }
 }
 
 enum EncryptedIPAError: LocalizedError {
@@ -149,7 +154,8 @@ enum EncryptedIPAInspector {
         let size = Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? data.count)
         let entry = EncryptedIPAEntry(id: UUID(), name: display, bundleID: bid, version: version, sizeBytes: size,
                                       hasSinf: sinf, hasMetadata: meta != nil, encryptedBinary: encrypted,
-                                      metadata: meta, addedAt: Date(), installedAt: nil)
+                                      metadata: meta, addedAt: Date(), installedAt: nil,
+                                      supportedPlatforms: info["CFBundleSupportedPlatforms"] as? [String])
         return Result(entry: entry, icon: icon(zip: zip, base: base, info: info))
     }
 
@@ -453,6 +459,7 @@ final class EncryptedAppsStore: ObservableObject {
     /// (shown on a decrypted entry, in place of Share) calls this
     /// directly — no alert, no race: the file is already on disk.
     func installDecrypted(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
+        guard entry.canInstallOnPhone else { error = Self.platformInstallNotice; return }
         let url = Self.decryptedURL(entry.id)
         guard FileManager.default.fileExists(atPath: url.path) else {
             decryptedIDs.remove(entry.id)
@@ -461,6 +468,9 @@ final class EncryptedAppsStore: ObservableObject {
                                     "فایلی ڕەمزکراوەکە نەدۆزرایەوە. دووبارە ڕەمزکردنەوە بکە.",
                                     "Pelê şîfrevekirî nehat dîtin. Sepanê dîsa şîfre veke.")
             return
+        }
+        guard (try? EncryptedIPAInspector.inspect(url).entry.canInstallOnPhone) == true else {
+            error = Self.platformInstallNotice; return
         }
         await AppsStore.shared.importIPA(from: url)
         if let message = AppsStore.shared.error {
@@ -472,7 +482,16 @@ final class EncryptedAppsStore: ObservableObject {
     }
 
     /// Keeps the existing Wi-Fi tunnel path; cellular serves the same IPA locally, without signing or upload.
+    private static var platformInstallNotice: String {
+        storeText("This platform supports browsing and downloading only on this iPhone.",
+                  "هالمنصة للتصفح والتنزيل بس عهالآيفون.",
+                  de: "Diese Plattform erlaubt auf diesem iPhone nur Suchen und Herunterladen.",
+                  ckb: "ئەم پلاتفۆرمە لەم ئایفۆنە تەنها بۆ گەڕان و داگرتنە.",
+                  kmr: "Ev platform li ser vê iPhone tenê ji bo lêgerîn û daxistinê ye.")
+    }
+
     func install(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
+        guard entry.canInstallOnPhone else { error = Self.platformInstallNotice; return }
         guard busy == nil, AppsStore.shared.busy == nil else {
             error = tr("Finish the current import first.", "خلّص الاستيراد الحالي أولاً.")
             return
@@ -513,6 +532,9 @@ final class EncryptedAppsStore: ObservableObject {
                 // An OTA transfer can outlive this callback. Conservatively preserve
                 // its source against optional cleanup even if later installs succeed.
                 StoreIPAProtection.markSaved(id: entry.id)
+                guard (try? EncryptedIPAInspector.inspect(file).entry.canInstallOnPhone) == true else {
+                    error = Self.platformInstallNotice; return
+                }
                 try await EncryptedLocalInstall.handoff(file)
                 guard installAttemptID == attemptID else { return }
                 // Receiving bytes is not installation proof, especially when an
@@ -532,6 +554,9 @@ final class EncryptedAppsStore: ObservableObject {
         }
         do {
             _ = try await Task.detached {
+                guard (try? EncryptedIPAInspector.inspect(URL(fileURLWithPath: path)).entry.canInstallOnPhone) == true else {
+                    error = Self.platformInstallNotice; return
+                }
                 try SideloadService.installStoreIPA(ipaPath: path) { f, _ in
                     Task { @MainActor in
                         guard self.installAttemptID == attemptID else { return }

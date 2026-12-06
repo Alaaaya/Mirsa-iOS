@@ -616,7 +616,7 @@ private struct ClassicEncryptedEntryCard: View {
                         .foregroundStyle(MirsaPalette.danger)
                 }
                 .buttonStyle(.mirsaSecondary)
-                .disabled(installing)
+                .disabled(installing || !entry.canInstallOnPhone)
             }
         }
         .padding(MirsaSpacing.card)
@@ -880,7 +880,7 @@ private struct ClassicPackageEntryRow: View {
                         .foregroundStyle(MirsaPalette.danger)
                 }
                 .buttonStyle(.mirsaSecondary)
-                .disabled(installing)
+                .disabled(installing || !entry.canInstallOnPhone)
             }
         }
         .padding(MirsaSpacing.card)

@@ -430,7 +430,7 @@ struct EncryptedAppsTab: View {
                     Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash.fill")
                 }
                 .tint(MirsaPalette.danger)
-                .disabled(store.installingID == entry.id)
+                .disabled(store.installingID == entry.id || !entry.canInstallOnPhone)
             }
     }
 
@@ -787,7 +787,7 @@ struct EncryptedAppsTab: View {
             Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash.fill")
         }
         .tint(MirsaPalette.danger)
-        .disabled(store.installingID == entry.id)
+        .disabled(store.installingID == entry.id || !entry.canInstallOnPhone)
     }
 
     /// Install the persisted decrypted IPA (Packages › Decrypted).
@@ -1107,7 +1107,7 @@ private struct EncryptedEntryCard: View {
                     Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
                         Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
                     }
-                    .disabled(installing)
+                    .disabled(installing || !entry.canInstallOnPhone)
                 } label: {
                     StoreGalleryRoundLabel(systemName: "ellipsis", size: 44)
                 }
@@ -1172,7 +1172,7 @@ private struct EncryptedEntryCard: View {
             Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
                 Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
             }
-            .disabled(installing)
+            .disabled(installing || !entry.canInstallOnPhone)
         }
         // Share flow for the ••• menu (same calls as StoreShareIPAButton).
         .confirmationDialog(StoreFeatureText.share, isPresented: $shareConfirming, titleVisibility: .visible) {
@@ -1205,7 +1205,7 @@ private struct EncryptedEntryCard: View {
     /// Open never touches the store, so it stays enabled while another
     /// import runs; Install waits for any running import.
     private func primaryDisabled(installed: Bool, installing: Bool) -> Bool {
-        installing || (!installed && store.busy != nil)
+        !entry.canInstallOnPhone || installing || (!installed && store.busy != nil)
     }
 
     @ViewBuilder private var stateBadge: some View {
