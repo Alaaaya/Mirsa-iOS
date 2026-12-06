@@ -10,7 +10,10 @@ class InstalledSourceChecks(unittest.TestCase):
         path="ios-app/Apps/CertificateInstall.swift"
         first="                    ForEach(identities) { id in"
         last="                    if working { ProgressView() }"
-        self.assertEqual(section(old(path), first, last), section(read(path), first, last))
+        current = section(read(path), first, last)
+        # Sound preparation adds only a busy interlock to the existing action.
+        self.assertEqual(current.count(" || soundEditor.busy"), 1)
+        self.assertEqual(section(old(path), first, last), current.replace(" || soundEditor.busy", "", 1))
     def test_certificate_backend_exact(self):
         path="ios-app/Apps/CertificateOTA.swift"
         marker="import SwiftUI\nstruct OwnCertificateDeviceSetup"
