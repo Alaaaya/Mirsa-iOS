@@ -19,6 +19,22 @@ public enum Lookup {
         countryCode: String,
         entityType: EntityType? = nil,
     ) async throws -> Software {
+        let lookupResponse = try await fetchResponse(bundleID: bundleID, countryCode: countryCode, entityType: entityType)
+        try ensure(lookupResponse.resultCount > 0, "no results found for bundle ID \(bundleID)")
+        try ensure(lookupResponse.results.count == 1, "unexpected number of results: \(lookupResponse.resultCount)")
+
+        return lookupResponse.results.first!
+    }
+
+    /// A decoded HTTP-200 empty catalogue is distinct from transport/decoding failure.
+    public static func catalogContains(bundleID: String, appID: Int64, countryCode: String) async throws -> Bool {
+        let response = try await fetchResponse(bundleID: bundleID, countryCode: countryCode, entityType: nil)
+        try ensure(response.resultCount == response.results.count && response.results.count <= 1,
+                   "Inconsistent catalogue response")
+        return response.results.contains { $0.id == appID && $0.bundleID == bundleID }
+    }
+
+    private static func fetchResponse(bundleID: String, countryCode: String, entityType: EntityType?) async throws -> LookupResponse {
         let client = Configuration.makeHTTPClient(redirectConfiguration: .follow(max: 8, allowCycles: false))
         defer { _ = client.shutdown() }
 
@@ -34,11 +50,7 @@ public enum Lookup {
         }
 
         let decoder = JSONDecoder()
-        let lookupResponse = try decoder.decode(LookupResponse.self, from: data)
-        try ensure(lookupResponse.resultCount > 0, "no results found for bundle ID \(bundleID)")
-        try ensure(lookupResponse.results.count == 1, "unexpected number of results: \(lookupResponse.resultCount)")
-
-        return lookupResponse.results.first!
+        return try decoder.decode(LookupResponse.self, from: data)
     }
 
     private static func makeRequest(

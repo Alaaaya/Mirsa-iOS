@@ -10,6 +10,8 @@ import ApplePackage
 struct AppStoreAccountView: View {
     var onDownloaded: (URL) async throws -> Void
     var searchOnly = false
+    /// Set by the purchases list when a download needs the Apple verification code.
+    var startsWithCode = false
     /// Opens straight on this app detail (used from the purchases list).
     var openAppID: Int64? = nil
     var onOpenAccount: () -> Void = {}
@@ -38,6 +40,8 @@ struct AppStoreAccountView: View {
 
     @State private var email = ""
     @State private var password = ""
+    @State private var rememberPassword = true
+    @State private var updatingRememberPassword = false
     @State private var code = ""
     @State private var needsCode = false
     @State private var versions: [String: [String]] = [:]
@@ -118,9 +122,10 @@ struct AppStoreAccountView: View {
                     }
                     if let account { signedInCards(account) }
                     else if !session.loaded { StoreSkeletonCard(); StoreSkeletonCard() }
+                    else if needsCode { verificationCard }
                     else if searchOnly {
                         signedOutCard
-                    } else if needsCode { verificationCard } else { signInCard }
+                    } else { signInCard }
                     if busy != nil { busyCard }
                 }
             }
@@ -203,6 +208,7 @@ struct AppStoreAccountView: View {
             versionListAttempted.insert(app.id)
             loadVersions(app)
         }
+        .task { if startsWithCode { needsCode = true } }
         .task { if let id = openAppID, account != nil, results.isEmpty, selected == nil { term = String(id); search() } }
         .onDisappear { preflightTask?.cancel(); password = ""; code = ""; work?.cancel(); cancelMetadata() }
     }
@@ -245,10 +251,7 @@ struct AppStoreAccountView: View {
             Button(t("Sign out", "تسجيل الخروج", "چوونە دەرەوە", "Derkeve"), role: .destructive) { signOut() }
             Button(t("Cancel", "إلغاء", "هەڵوەشاندنەوە", "Betal"), role: .cancel) {}
         } message: {
-            Text(t("Your local Apple session and verification challenge are deleted. Imported IPAs stay.",
-                   "بتنمسح جلسة دخول Apple ورموز التحقق من آيفونك. ملفات IPA المستوردة بتضل.",
-                   "دانیشتن و کۆدەکان و داگرتنەکانی سێرڤەر دەسڕدرێنەوە. IPA هاوردەکراوەکان دەمێنن.",
-                   "Danişîn, kod û daxistinên serverê tên jêbirin. IPAyên hatine anîn dimînin."))
+            Text(storeText("Your local Apple session, verification challenge and saved password are deleted. Imported IPAs stay.", "بتنمسح جلسة Apple وطلب التحقق وكلمة السر المحفوظة من جهازك. ملفات IPA المستوردة بتضل.", de: "Die lokale Apple-Sitzung, die Verifizierungsanfrage und das gespeicherte Passwort werden gelöscht. Importierte IPAs bleiben erhalten.", ckb: "دانیشتنی Apple و داواکاریی پشتڕاستکردنەوە و وشەی نهێنیی هەڵگیراو دەسڕدرێنەوە. IPA هاوردەکراوەکان دەمێنن.", kmr: "Danişîna Apple ya herêmî, daxwaza piştrastkirinê û şîfreya tomarkirî tên jêbirin. IPAyên hatine anîn dimînin."))
         }
     }
 
@@ -263,10 +266,7 @@ struct AppStoreAccountView: View {
                   systemImage: "lock.shield.fill")
                 .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
             if account == nil {
-                Text(t("Sign-in goes directly to Apple; Mirsa doesn't store your password.",
-                       "تسجيل الدخول مباشر مع Apple، ومرسى ما بيحفظ كلمة السر",
-                       "چوونەژوورەوە ڕاستەوخۆ لەگەڵ Apple ـە، و Mirsa وشەی نهێنییەکەت هەڵناگرێت.",
-                       "Têketin rasterast bi Apple re ye; Mirsa şîfreya te tomar nake."))
+                Text(storeText("Sign-in goes directly to Apple, and your password is saved on your iPhone only if you want.", "تسجيل الدخول مباشر مع Apple، وكلمة السر بتنحفظ عآيفونك بس إذا بدك", de: "Die Anmeldung erfolgt direkt bei Apple. Dein Passwort wird nur auf deinem iPhone gespeichert, wenn du das möchtest.", ckb: "چوونەژوورەوە ڕاستەوخۆ لەگەڵ Apple ـە، وشەی نهێنی تەنها لەسەر ئایفۆنەکەت هەڵدەگیرێت ئەگەر خۆت بتەوێت.", kmr: "Têketin rasterast bi Apple re ye, û şîfre tenê li ser iPhone ya te tê tomarkirin heke tu bixwazî."))
                     .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -282,10 +282,7 @@ struct AppStoreAccountView: View {
                 .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
             if showSteps {
                 VStack(alignment: .leading, spacing: 8) {
-                    step("1", t("Your iPhone signs in directly to Apple over HTTPS. Your password is not saved. Only the session is kept.",
-                                "آيفونك بيسجّل دخول مباشرة عند Apple عبر HTTPS. كلمة السر ما بتنحفظ، بس جلسة الدخول.",
-                                "Mirsa ئیمەیڵ و وشەی نهێنی بە HTTPS بۆ سێرڤەری خۆی دەنێرێت بۆ چوونەژوورەوەی Apple. وشەی نهێنی هەڵناگیرێت، تەنها دانیشتن.",
-                                "Mirsa e-name û şîfreya te bi HTTPS ji servera xwe re dişîne ji bo têketina Apple. Şîfre nayê tomarkirin, tenê danişîn dimîne."))
+                    step("1", passwordPrivacyText)
                     step("2", t("If Apple asks, type the 6-digit code it sends to your devices.",
                                 "إذا طلبت Apple، اكتب الرمز من 6 أرقام يلي بيوصلك.",
                                 "ئەگەر Apple داوای کرد، کۆدی ٦ ژمارەیی بنووسە کە بۆت دێت.",
@@ -343,15 +340,16 @@ struct AppStoreAccountView: View {
                 .onChange(of: code) { _, v in code = MirsaStoreCode.normalize(v) }
             Button { submitCode() } label: { Text(t("Verify code", "تحقق من الرمز", "کۆدەکە پشتڕاست بکەرەوە", "Kodê piştrast bike")).frame(maxWidth: .infinity) }
                 .buttonStyle(.mirsaPrimary).disabled(MirsaStoreCode.valid(code) == nil || busy != nil)
-            Text(t("Enter only the code. The original password stays in memory for up to five minutes, never on disk. Three verification tries, then start again.",
-                   "اكتب الرمز بس. كلمة السر الأصلية بتضل بالذاكرة لخمس دقايق كحد أقصى، مو محفوظة عالجهاز. عندك 3 محاولات وبعدين ابدأ من جديد.",
-                   "تەنها کۆدەکە بنووسە. وشەی نهێنی تەنها تا پێنج خولەک لە بیرگەدا دەمێنێتەوە. سێ هەوڵ، پاشان دووبارە دەست پێبکە.",
-                   "Tenê kodê binivîse. Şîfre tenê heta pênc deqeyan di bîrê de dimîne. Sê hewil, paşê ji nû ve dest pê bike."))
+            Text(storeText("Enter only the code. The verification challenge stays in memory for up to five minutes, separately from the optional password saved in Keychain. Three verification tries, then start again.", "اكتب الرمز بس. طلب التحقق بيضل بالذاكرة لخمس دقايق كحد أقصى، منفصل عن حفظ كلمة السر الاختياري بسلسلة المفاتيح. عندك 3 محاولات وبعدين ابدأ من جديد.", de: "Gib nur den Code ein. Die Verifizierungsanfrage bleibt bis zu fünf Minuten im Arbeitsspeicher, getrennt vom optional im Schlüsselbund gespeicherten Passwort. Nach drei Versuchen erneut beginnen.", ckb: "تەنها کۆدەکە بنووسە. داواکاریی پشتڕاستکردنەوە تا پێنج خولەک لە بیرگەدا دەمێنێتەوە، جیا لە وشەی نهێنیی ئارەزوومەندانە هەڵگیراو لە Keychain. سێ هەوڵ، پاشان دووبارە دەست پێبکە.", kmr: "Tenê kodê binivîse. Daxwaza piştrastkirinê heta pênc deqeyan di bîrê de dimîne, ji şîfreya bi bijarte di Keychain de tomarkirî cuda ye. Sê hewil, paşê ji nû ve dest pê bike."))
                 .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
             Button(t("Cancel and start over", "إلغاء والبدء من جديد", "هەڵوەشاندنەوە و دەستپێکردنەوە", "Betal bike û ji nû ve dest pê bike")) { cancelVerification() }
                 .buttonStyle(.mirsaSecondary).disabled(busy != nil)
         }
         .padding(MirsaSpacing.card).frame(maxWidth: .infinity, alignment: .leading).galleryGlass(radius: 24)
+    }
+
+    private var passwordPrivacyText: String {
+        storeText("Sign-in goes directly to Apple over HTTPS. With Remember password on (default), your password is saved only in this device’s Keychain, without syncing, solely for one silent sign-in retry after errors 1008, 2034 or 2042. Turning it off or signing out deletes the saved password.", "الدخول مباشر مع Apple عبر HTTPS. مع «تذكّر كلمة السر» (مفعّل افتراضياً)، بتنحفظ كلمة السر بس بسلسلة مفاتيح هالجهاز، بدون مزامنة، لمحاولة دخول صامتة وحدة فقط بعد الأخطاء 1008 أو 2034 أو 2042. إطفاء الخيار أو تسجيل الخروج بيمسح كلمة السر المحفوظة.", de: "Die Anmeldung erfolgt direkt bei Apple über HTTPS. Mit „Passwort merken“ (standardmäßig aktiv) wird das Passwort nur im Schlüsselbund dieses Geräts ohne Synchronisierung gespeichert, ausschließlich für einen stillen Anmeldeversuch nach Fehler 1008, 2034 oder 2042. Ausschalten oder Abmelden löscht das gespeicherte Passwort.", ckb: "چوونەژوورەوە ڕاستەوخۆ بە HTTPS لەگەڵ Apple ـە. بە چالاکبوونی «وشەی نهێنی بیر بخەرەوە» (بە بنەڕەت چالاکە)، وشەی نهێنی تەنها لە Keychainی ئەم ئامێرە، بێ هاوکاتکردن، هەڵدەگیرێت بۆ تەنها یەک هەوڵی چوونەژوورەوەی بێدەنگ دوای هەڵەکانی 1008 یان 2034 یان 2042. ناچالاککردن یان چوونەدەرەوە وشەی نهێنیی هەڵگیراو دەسڕێتەوە.", kmr: "Têketin rasterast bi HTTPS bi Apple re ye. Bi «Şîfreyê bi bîr bîne» (ji destpêkê çalak), şîfre tenê di Keychaina vê cihazê de bê senkronîzasyonê tê tomarkirin, tenê ji bo yek hewldana têketinê ya bêdeng piştî çewtiyên 1008, 2034 an 2042. Neçalakkirin an derketin şîfreya tomarkirî jê dibe.")
     }
 
     private var signInCard: some View {
@@ -363,12 +361,21 @@ struct AppStoreAccountView: View {
                 .autocorrectionDisabled().focused($focus).fieldStyle()
             SecureField(t("Password", "كلمة السر", "وشەی نهێنی", "Şîfre"), text: $password)
                 .textContentType(.password).focused($focus).fieldStyle().disabled(busy != nil)
-            Text(t("Sent directly from your iPhone to Apple over HTTPS. Your password is not saved. Apple may ask for a code.", "بتنبعت مباشرة من آيفونك لـApple عبر HTTPS. كلمة السر ما بتنحفظ. ممكن Apple تطلب رمز تحقق.",
-                   "بە HTTPS بۆ Apple دەنێردرێت بۆ چوونەژوورەوەی Apple. وشەی نهێنی هەڵناگیرێت. Apple ڕەنگە کۆد بخوازێت.", "Bi HTTPS ji Apple re ji bo têketina Apple tê şandin. Şîfre nayê tomarkirin. Dibe ku Apple kodê bixwaze."))
+            Toggle(storeText("Remember password", "تذكّر كلمة السر", de: "Passwort merken", ckb: "وشەی نهێنی بیر بخەرەوە", kmr: "Şîfreyê bi bîr bîne"), isOn: $rememberPassword)
+                .disabled(busy != nil || updatingRememberPassword)
+                .onChange(of: rememberPassword) { _, enabled in
+                    updatingRememberPassword = true
+                    Task { @MainActor in
+                        defer { updatingRememberPassword = false }
+                        do { try await client.setRememberPassword(enabled) }
+                        catch { notice = describe(error) }
+                    }
+                }
+            Text(storeText("It’s sent directly from your iPhone to Apple over HTTPS. If you turn on Remember password, it’s saved encrypted only on this iPhone, nowhere else.", "بتنبعت مباشرة من آيفونك لـApple عبر HTTPS. إذا شغّلت «تذكّر كلمة السر» بتنحفظ مشفّرة عهالآيفون بس، وما بتطلع لأي مكان", de: "Das Passwort wird direkt von deinem iPhone über HTTPS an Apple gesendet. Mit „Passwort merken“ wird es verschlüsselt nur auf diesem iPhone gespeichert, nirgendwo sonst.", ckb: "ڕاستەوخۆ بە HTTPS لە ئایفۆنەکەتەوە بۆ Apple دەنێردرێت. ئەگەر «وشەی نهێنی بیر بخەرەوە» چالاک بکەیت، بە شێوەی کۆدکراو تەنها لەسەر ئەم ئایفۆنە هەڵدەگیرێت و ناچێتە هیچ شوێنێکی تر.", kmr: "Rasterast ji iPhone ya te bi HTTPS ji Apple re tê şandin. Heke tu «Şîfreyê bi bîr bîne» çalak bikî, şîfrekirî tenê li ser vê iPhone tê tomarkirin, ne li cihê din."))
                 .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
             Button { signIn() } label: { Text(t("Sign in", "تسجيل الدخول", "چوونەژوورەوە", "Têkeve")).frame(maxWidth: .infinity) }
                 .buttonStyle(.mirsaPrimary)
-                .disabled(email.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty || busy != nil)
+                .disabled(email.trimmingCharacters(in: .whitespaces).isEmpty || password.isEmpty || busy != nil || updatingRememberPassword)
         }
         .padding(MirsaSpacing.card).frame(maxWidth: .infinity, alignment: .leading).galleryGlass(radius: 24)
     }
@@ -1219,9 +1226,15 @@ struct AppStoreAccountView: View {
                 transfer?.apply(event)
             }
         }
+        let reauth: @Sendable () -> Void = {
+            Task { @MainActor in
+                guard progressAttempt == attempt, generation == operationGeneration else { return }
+                busy = MirsaStoreReauthentication.message
+            }
+        }
         work = Task {
             defer { password = ""; code = "" }
-            do { try await StoreDownloadProgress.$report.withValue(report) { try await op() } }
+            do { try await MirsaStoreReauthentication.$report.withValue(reauth) { try await StoreDownloadProgress.$report.withValue(report) { try await op() } } }
             catch is CancellationError {}
             catch { if generation == operationGeneration { notice = describe(error) } }
             if generation == operationGeneration, progressAttempt == attempt {
@@ -1231,11 +1244,13 @@ struct AppStoreAccountView: View {
     }
 
     private func signIn() {
+        guard busy == nil, !updatingRememberPassword else { return }
+        let shouldRememberPassword = rememberPassword
         let mail = email.trimmingCharacters(in: .whitespaces)
         let secret = password
         password = ""
         run(t("Signing in…", "عم نسجّل الدخول…", "چوونەژوورەوە…", "Têketin…")) {
-            switch try await client.signIn(email: mail, password: secret) {
+            switch try await client.signIn(email: mail, password: secret, rememberPassword: shouldRememberPassword) {
             case .signedIn(let a): account = a; email = ""
             case .verificationRequired: needsCode = true
             }
@@ -1361,12 +1376,14 @@ struct AppStoreAccountView: View {
     /// Re-authenticates the SAME selected account (fresh password token, same device GUID and
     /// account slot) and resumes the Get. A wrong password leaves the saved session untouched.
     private func confirmPurchase(_ app: MirsaStoreApp) {
+        guard busy == nil, !updatingRememberPassword else { return }
+        let shouldRememberPassword = rememberPassword
         authorizeApp = nil
         let secret = password
         password = ""
         guard let mail = account?.email, !secret.isEmpty else { return }
         run(storeText("Confirming with Apple…", "عم نتأكد مع أبل…", de: "Bestätigung bei Apple…", ckb: "پشتڕاستکردنەوە لەگەڵ Apple…", kmr: "Bi Apple re tê piştrastkirin…")) {
-            switch try await client.signIn(email: mail, password: secret) {
+            switch try await client.signIn(email: mail, password: secret, rememberPassword: shouldRememberPassword) {
             case .signedIn(let a):
                 if account != a { account = a }
                 try await getOperation(app, version: effectiveVersion(app))
@@ -1572,6 +1589,14 @@ struct AppStoreAccountView: View {
     private func codeReset() { code = "" }
 
     private func describe(_ error: Error) -> String {
+        if let sessionError = error as? MirsaStoreSessionError {
+            account = nil
+            switch sessionError {
+            case .verificationRequired: needsCode = true
+            default: needsCode = false
+            }
+            return sessionError.localizedDescription
+        }
         if let authorization = error as? MirsaStorePurchaseAuthorization { return authorization.localizedDescription }
         if let diagnostic = error as? StorefrontMetadataMissing { return diagnostic.localizedDescription }
         if let diagnostic = error as? StoreProductDiagnostic {

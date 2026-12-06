@@ -9,9 +9,10 @@ struct MirsaStoreApp: Sendable, Equatable, Identifiable {
     let version: String
     let price: Double?
     let artworkURL: String
-    init(id: Int64, bundleID: String, name: String, version: String, price: Double?, artworkURL: String) {
+    let requestedCountry: String?
+    init(id: Int64, bundleID: String, name: String, version: String, price: Double?, artworkURL: String, requestedCountry: String? = nil) {
         self.id = id; self.bundleID = bundleID; self.name = name; self.version = version
-        self.price = price; self.artworkURL = artworkURL
+        self.price = price; self.artworkURL = artworkURL; self.requestedCountry = requestedCountry
     }
     /// Selected catalogue identity, reused for version lists without a redundant lookup.
     var software: Software {
@@ -20,7 +21,8 @@ struct MirsaStoreApp: Sendable, Equatable, Identifiable {
                  userRatingCount: 0, artworkUrl: artworkURL, screenshotUrls: [], minimumOsVersion: "",
                  releaseDate: "", primaryGenreName: "")
     }
-    init(_ software: Software) {
+    init(_ software: Software, requestedCountry: String? = nil) {
+        self.requestedCountry = requestedCountry
         id = software.id; bundleID = software.bundleID; name = software.name
         version = software.version; price = software.price; artworkURL = software.artworkUrl
     }
@@ -39,15 +41,25 @@ enum MirsaStoreLogin: Sendable, Equatable {
 
 protocol MirsaStoreAuthentication {
     func authenticate(email: String, password: String, code: String) async throws -> Account
+    func authenticate(email: String, password: String, code: String, existingAccount: Account?) async throws -> Account
+}
+
+extension MirsaStoreAuthentication {
+    func authenticate(email: String, password: String, code: String, existingAccount: Account?) async throws -> Account {
+        try await authenticate(email: email, password: password, code: code)
+    }
 }
 
 private struct AppleStoreAuthentication: MirsaStoreAuthentication {
     let authenticator: Authenticator
     let guid: String
     func authenticate(email: String, password: String, code: String) async throws -> Account {
+        try await authenticate(email: email, password: password, code: code, existingAccount: nil)
+    }
+    func authenticate(email: String, password: String, code: String, existingAccount: Account?) async throws -> Account {
         do {
             return try await MirsaStoreGUIDLease.shared.run(guid: guid) {
-                try await authenticator.authenticate(email: email, password: password, code: code)
+                try await authenticator.authenticate(email: email, password: password, code: code, existingAccount: existingAccount)
             }
         }
         catch AuthenticationError.verificationCodeRequired { throw AuthenticationError.verificationCodeRequired }
@@ -60,6 +72,7 @@ protocol MirsaStoreEngine {
     func authentication() async throws -> any MirsaStoreAuthentication
     func search(term: String, country: String, limit: Int) async throws -> [Software]
     func lookup(bundleID: String, country: String) async throws -> Software
+    func catalogContains(app: Software, country: String) async throws -> Bool?
     func acquire(account: inout Account, app: Software) async throws
     func manifest(account: inout Account, app: Software, version: String?) async throws -> DownloadOutput
     func versions(account: inout Account, app: Software) async throws -> [String]
@@ -67,6 +80,7 @@ protocol MirsaStoreEngine {
 }
 
 extension MirsaStoreEngine {
+    func catalogContains(app: Software, country: String) async throws -> Bool? { nil }
     func versionMetadata(account: inout Account, app: Software, version: String) async throws -> String {
         throw MirsaStoreError.serviceUnavailable
     }
@@ -114,6 +128,9 @@ final class ApplePackageStoreEngine: MirsaStoreEngine {
     }
     func lookup(bundleID: String, country: String) async throws -> Software {
         try await isolated { try await Lookup.lookup(bundleID: bundleID, countryCode: country) }
+    }
+    func catalogContains(app: Software, country: String) async throws -> Bool? {
+        try await isolated { try await Lookup.catalogContains(bundleID: app.bundleID, appID: app.id, countryCode: country) }
     }
     func acquire(account: inout Account, app: Software) async throws {
         try MirsaStorePolicy.requireFree(app.price)

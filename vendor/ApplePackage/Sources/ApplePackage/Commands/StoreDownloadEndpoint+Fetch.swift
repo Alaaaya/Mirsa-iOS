@@ -10,7 +10,14 @@ import AsyncHTTPClient
 import Foundation
 
 extension StoreDownloadEndpoint {
-    /// Preserve the version across the bounded volumeStore, redownload, and update chain.
+    /// Injectable transport and proof seams exercise the production retry loop without networking.
+    struct Wire {
+        var execute: (HTTPClient.Request) async throws -> HTTPClient.Response
+        var headers: () async throws -> [String: String]
+        var challenge: (HTTPClient.Response) async throws -> Bool
+        var sync: (String, String) throws -> String
+    }
+
     static func fetchProductWithFallback(
         client: HTTPClient,
         account: inout Account,
@@ -18,61 +25,15 @@ extension StoreDownloadEndpoint {
         deviceIdentifier: String,
         externalVersionID: String,
         entityType: EntityType = .iPhone,
+        wire: Wire? = nil
     ) async throws -> [String: Any] {
-        let dict = try await StoreDownloadEndpoint.volumeStore.fetchProduct(
-            client: client,
-            account: &account,
-            app: app,
-            deviceIdentifier: deviceIdentifier,
-            externalVersionID: externalVersionID,
-        )
-
-        guard requiresRedownload(dict) else { return dict }
-        APLogger.debug("store: volumeStore returned no package, trying redownload")
-        var version = externalVersionID
-        if version.isEmpty {
-            guard let country = Configuration.countryCode(for: account.store) else {
-                try ensureFailed(Strings.unsupportedStoreIdentifier(account.store))
-            }
-            version = try await PlatformVersionLookup.lookup(appID: app.id, countryCode: country, entityType: entityType).externalVersionID
-        }
-        // Use the account/device-bound dispatch protocol before the legacy redownload.
-        // The caller's exact selected ID is retained; latest lookup happens only when unpinned.
-        var entitlementError: StoreProductDiagnostic?
-        do {
-            let response = try await StoreDownloadEndpoint.entitlement.fetchProduct(
-                client: client, account: &account, app: app, deviceIdentifier: deviceIdentifier,
-                externalVersionID: version)
-            return try validateRecoveryResponse(response, app: app, version: version)
-        } catch let error as StoreProductDiagnostic {
-            // Explicit expired-session or licence responses must not trigger another action.
-            if error.requiresReauthentication || error.requiresLicense { throw error }
-            entitlementError = error
-        } catch {
-            // Local native generation/transport unavailability may use the original bounded chain.
-        }
-        let bag = try? await Bag.fetchBag()
-        do {
-            let response = try await StoreDownloadEndpoint.redownload.fetchProduct(
-                client: client,
-                account: &account,
-                app: app,
-                deviceIdentifier: deviceIdentifier,
-                externalVersionID: version,
-                endpointURL: bag?.redownloadEndpoint,
-            )
-            return try validateRecoveryResponse(response, app: app, version: version)
-        } catch let error as StoreProductDiagnostic {
-            guard error.httpStatus == 500, error.emptyBody, !version.isEmpty,
-                  let updateEndpoint = bag?.updateEndpoint
-            else { throw entitlementError ?? error }
-            APLogger.debug("store: redownload returned an empty HTTP 500, trying updateProduct")
-            let response = try await StoreDownloadEndpoint.update.fetchProduct(
-                client: client, account: &account, app: app, deviceIdentifier: deviceIdentifier,
-                externalVersionID: version, endpointURL: updateEndpoint,
-            )
-            return try validateRecoveryResponse(response, app: app, version: version)
-        }
+        let response = try await StoreDownloadEndpoint.entitlement.fetchProduct(
+            client: client, account: &account, app: app, deviceIdentifier: deviceIdentifier,
+            externalVersionID: externalVersionID, wire: wire)
+        guard requiresRedownload(response) else { return response }
+        return try await StoreDownloadEndpoint.background.fetchProduct(
+            client: client, account: &account, app: app, deviceIdentifier: deviceIdentifier,
+            externalVersionID: externalVersionID, wire: wire)
     }
 
     static func validateRecoveryResponse(_ response: [String: Any], app: Software, version: String) throws -> [String: Any] {
@@ -114,6 +75,7 @@ extension StoreDownloadEndpoint {
         deviceIdentifier: String,
         externalVersionID: String,
         endpointURL: URL? = nil,
+        wire: Wire? = nil,
     ) async throws -> [String: Any] {
         var currentURL = try url(pod: account.pod, deviceIdentifier: deviceIdentifier)
         if let endpointURL, var components = URLComponents(url: endpointURL, resolvingAgainstBaseURL: false) {
@@ -123,23 +85,30 @@ extension StoreDownloadEndpoint {
         var redirectAttempt = 0
         var finalResponse: HTTPClient.Response?
         let maxRedirects = 3
-        let kbSync = self == .entitlement ? try Self.kbSync(dsid: account.directoryServicesIdentifier, guid: deviceIdentifier) : nil
+        let kbSync = self == .entitlement ? try (wire?.sync ?? { try Self.kbSync(dsid: $0, guid: $1) })(account.directoryServicesIdentifier, deviceIdentifier) : nil
         let amd = StoreAMDProof(deviceIdentifier: deviceIdentifier)
         var handshake = StoreAMDHandshake(provider: amd)
 
         for _ in 0..<8 {
             currentURL = try Self.validatedURL(currentURL)
+            let proofHeaders: [String: String]
+            if let wire { proofHeaders = try await wire.headers() }
+            else { proofHeaders = try await amd.headers() }
             let request = try makeRequest(
                 account: account,
                 app: app,
                 url: currentURL,
                 guid: deviceIdentifier,
                 externalVersionID: externalVersionID,
-                amdHeaders: try await amd.headers(),
+                amdHeaders: proofHeaders,
                 kbSync: kbSync,
             )
-            let response = try await client.execute(request: request,
-                delegate: ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)).futureResult.get()
+            let response: HTTPClient.Response
+            if let wire { response = try await wire.execute(request) }
+            else {
+                response = try await client.execute(request: request,
+                    delegate: ResponseAccumulator(request: request, maxBodySize: 2 * 1024 * 1024)).futureResult.get()
+            }
 
             APLogger.logResponse(
                 status: response.status.code,
@@ -147,10 +116,13 @@ extension StoreDownloadEndpoint {
                 bodySize: response.body?.readableBytes,
             )
 
-            account.cookie.mergeCookies(response.cookies)
+            account.cookie.mergeResponseCookies(response.headers.map { ($0.name, $0.value) }, url: currentURL)
 
             // Every retry uses the same account, device, version and fresh native kbSync packet.
-            if try await handshake.respond(to: response) { continue }
+            let challenged: Bool
+            if let wire { challenged = try await wire.challenge(response) }
+            else { challenged = try await handshake.respond(to: response) }
+            if challenged { continue }
 
             if [301, 302, 303, 307, 308].contains(response.status.code) {
                 guard let location = response.headers.first(name: "location"),
@@ -245,7 +217,6 @@ extension StoreDownloadEndpoint {
         // Validate before constructing any credential-bearing request, including test callers.
         _ = try Self.validatedURL(url)
         var payload: [String: Any] = [
-            "creditDisplay": "",
             "guid": guid,
             "salableAdamId": app.id,
             "serialNumber": "0",
@@ -255,8 +226,7 @@ extension StoreDownloadEndpoint {
             guard let kbSync, let bytes = Data(base64Encoded: kbSync), bytes.count == 212,
                   let hardware = Self.hardware(guid) else { throw StoreAMDError(.device) }
             payload["kbsync"] = kbSync
-            payload["salableAdamId"] = String(app.id)
-            payload["serialNumber"] = (Data([0x54, 0xc8, 0xb0, 0xa9, 0x88]) + hardware.suffix(4)).base64EncodedString()
+            _ = hardware
         }
         if !externalVersionID.isEmpty {
             payload[externalVersionIDKey] = externalVersionID
@@ -265,7 +235,7 @@ extension StoreDownloadEndpoint {
         let data = try PropertyListSerialization.data(fromPropertyList: payload, format: .xml, options: 0)
 
         var headers: [(String, String)] = [
-            ("Content-Type", self == .entitlement ? "application/x-www-form-urlencoded; charset=utf-8" : "application/x-apple-plist"),
+            ("Content-Type", "application/x-apple-plist"),
             ("User-Agent", Configuration.userAgent),
             ("iCloud-DSID", account.directoryServicesIdentifier),
             ("X-Dsid", account.directoryServicesIdentifier),
@@ -297,6 +267,7 @@ public struct StoreProductDiagnostic: Error, LocalizedError, Sendable {
     let emptyBody: Bool
     public let failureType: String?
     public let customerMessage: String?
+    public let commerceAction: Purchase.CommerceAction?
     public let requestedAppID: Int?
     public let requestedBundleID: String?
     public let requestedVersionID: String?
@@ -309,6 +280,7 @@ public struct StoreProductDiagnostic: Error, LocalizedError, Sendable {
         let stage: String
         switch endpoint {
         case .entitlement: stage = "ent/download"
+        case .background: stage = "backgroundUpdateProduct"
         case .volumeStore: stage = "volumeStore"
         case .redownload: stage = "redownload"
         case .update: stage = "updateProduct"
@@ -319,6 +291,7 @@ public struct StoreProductDiagnostic: Error, LocalizedError, Sendable {
 
     init(stage: String, status: UInt, fields: [String: Any], account: Account, emptyBody: Bool = false, app: Software? = nil, externalVersionID: String = "", requestURL: URL? = nil, responseHeaders: [(String, String)] = []) {
         self.stage = stage
+        commerceAction = Purchase.commerceAction(fields: fields)
         requestedAppID = app.map { Int($0.id) }
         requestedBundleID = (app?.bundleID).flatMap {
             $0.count <= 255 && $0.range(of: "^[A-Za-z0-9.-]+$", options: .regularExpression) != nil ? $0 : nil
@@ -335,7 +308,7 @@ public struct StoreProductDiagnostic: Error, LocalizedError, Sendable {
                           "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct",
                           "/WebObjects/MZFinance.woa/wa/redownloadProduct",
                           "/WebObjects/MZFinance.woa/wa/updateProduct",
-                          "/r/redownload", "/up/updateProduct", "/WebObjects/DownloadDispatch.woa/wa/ent/download"]
+                          "/r/redownload", "/up/updateProduct", "/up/backgroundUpdateProduct", "/WebObjects/DownloadDispatch.woa/wa/ent/download"]
         if let url = requestURL, (StoreAMDHeaderScope.permits(url) || (try? StoreDownloadEndpoint.validatedURL(url)) != nil), knownPaths.contains(url.path) {
             requestHost = url.host?.lowercased()
             requestPath = url.path
@@ -363,10 +336,16 @@ public struct StoreProductDiagnostic: Error, LocalizedError, Sendable {
 
     /// A commerce token rejection asks for sign-in again without deleting the shared account.
     /// A bare 403 is never proof that the session expired or the licence is missing.
-    public var requiresReauthentication: Bool {
-        failureType == "2034" || failureType == "2042" ||
-            customerMessage?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "sign in to the itunes store"
+    public var requiresImmediateReauthentication: Bool {
+        failureType == "2002" ||
+            customerMessage?.trimmingCharacters(in: .whitespacesAndNewlines) == "Your password has changed."
     }
+
+    public var isSessionExpired: Bool {
+        ["1008", "2034", "2042"].contains(failureType ?? "")
+    }
+
+    public var requiresReauthentication: Bool { isSessionExpired || requiresImmediateReauthentication }
 
     public var errorDescription: String? {
         var parts = ["Apple [" + stage + "]", "HTTP " + String(httpStatus), "failureType " + (failureType ?? "missing")]

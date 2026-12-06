@@ -9,6 +9,7 @@ import AsyncHTTPClient
 import Foundation
 
 public struct Cookie: Sendable, Codable, Equatable, Hashable {
+    public var hostOnly: Bool? = nil
     public var name: String
     public var value: String
     public var path: String
@@ -57,11 +58,46 @@ public extension Cookie {
 
 public extension [Cookie] {
     mutating func mergeCookies(_ cookies: [HTTPClient.Cookie]) {
-        let cookies = cookies.map { Cookie(copyFrom: $0) }
-        var dict: [String: Cookie] = [:]
-        self.forEach { cookie in dict[cookie.name] = cookie }
-        cookies.forEach { cookie in dict[cookie.name] = cookie }
-        self = Array(dict.values)
+        mergeScoped(cookies.map { Cookie(copyFrom: $0) })
+    }
+
+    /// Parse each header separately so Expires commas and repeated Set-Cookie survive.
+    mutating func mergeResponseCookies(_ headers: [(String, String)], url: URL) {
+        let incoming = headers.filter { $0.0.lowercased() == "set-cookie" }.flatMap { header -> [Cookie] in
+            HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header.1], for: url).compactMap { parsed in
+                let host = url.host?.lowercased() ?? ""
+                let domain = parsed.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                guard !host.isEmpty, !domain.isEmpty,
+                      host == domain || host.hasSuffix("." + domain),
+                      domain == "apple.com" || domain.hasSuffix(".apple.com") else { return nil }
+                var value = Cookie(name: parsed.name, value: parsed.value, path: parsed.path,
+                    domain: domain, expiresAt: parsed.expiresDate?.timeIntervalSince1970,
+                    httpOnly: parsed.isHTTPOnly, secure: parsed.isSecure)
+                value.hostOnly = !header.1.split(separator: ";").dropFirst().contains {
+                    $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("domain=")
+                }
+                if let age = parsed.properties?[.maximumAge] as? String, let seconds = Double(age) {
+                    value.expiresAt = Date().timeIntervalSince1970 + seconds
+                }
+                return value
+            }
+        }
+        mergeScoped(incoming)
+    }
+
+    private mutating func mergeScoped(_ incoming: [Cookie]) {
+        func key(_ cookie: Cookie) -> String {
+            cookie.name + "\n" + (cookie.domain ?? "").lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")) + "\n" + cookie.path
+        }
+        let now = Date().timeIntervalSince1970
+        self.removeAll { $0.value.isEmpty || ($0.expiresAt.map { $0 <= now } ?? false) }
+        for cookie in incoming {
+            let index = firstIndex { key($0) == key(cookie) }
+            if cookie.value.isEmpty || (cookie.expiresAt.map { $0 <= now } ?? false) {
+                if let index { remove(at: index) }
+            } else if let index { self[index] = cookie }
+            else { append(cookie) }
+        }
     }
 
     func buildCookieHeader(_ endpoint: URL) -> [(String, String)] {
@@ -117,7 +153,11 @@ public extension [Cookie] {
         requestHost: String,
         requestPath: String,
     ) -> Bool {
-        if let cookieDomain = cookie.domain {
+        guard let cookieDomain = cookie.domain else { return false }
+        if cookie.hostOnly == true {
+            guard cookieDomain.lowercased() == requestHost.lowercased() else { return false }
+        }
+        do {
             guard matchesDomain(cookieDomain: cookieDomain, requestHost: requestHost) else {
                 return false
             }

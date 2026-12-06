@@ -13,7 +13,7 @@ public struct Account: Codable, Hashable, Equatable, Sendable, CustomStringConve
     }
 
     public var debugDescription: String {
-        "Account(email: \(email), appleId: \(appleId), store: \(store), name: \(firstName) \(lastName), dsid: \(directoryServicesIdentifier), pod: \(pod ?? "nil"))"
+        "Account(email: \(email), appleId: \(appleId), store: \(store), name: \(firstName) \(lastName), pod: \(pod ?? "nil"))"
     }
 
     public var email: String
@@ -90,15 +90,14 @@ public extension Account {
 }
 
 public extension Account {
-    /// Old cached sessions need a fresh login, never fabricate a storefront suffix.
+    /// Preserve supplied metadata; older accounts may use the numeric storefront.
     func commerceStoreFront() throws -> String {
-        guard let storeFront, storeFront.utf8.count <= 256,
-              // Scalar validation also rejects CRLF, a single Swift grapheme cluster.
-              storeFront.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }),
-              storeFront.components(separatedBy: "-").first == store,
-              storeFront.contains("-") else { throw StorefrontMetadataMissing() }
-        return storeFront
+        if let value = Authenticator.safeStorefront(storeFront),
+           value.components(separatedBy: "-").first == store { return value }
+        guard let value = Authenticator.numericIdentifier(store) else { throw StorefrontMetadataMissing() }
+        return value
     }
+
 }
 
 public struct StorefrontMetadataMissing: Error, LocalizedError, Sendable {

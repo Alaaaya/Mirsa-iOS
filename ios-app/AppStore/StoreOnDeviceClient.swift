@@ -34,13 +34,15 @@ actor MirsaStoreOnDeviceClient {
     }
     private struct Registry: Codable {
         var ids: [String]
-        var selected: String
+        var selected: String?
     }
     private let vault: any MirsaStoreVault
     private let factory: (String) -> MirsaStoreClient
     private var clients: [String: MirsaStoreClient] = [:]
     private var registry: Registry?
     private var switching = false
+    private var pendingLoginID: String?
+    private var generation: UInt64 = 0
     init(local: MirsaStoreClient? = nil, gate: @escaping Gate,
          stateGate: (() async -> MirsaStoreGateState)? = nil,
          historyGate: (() async throws -> Void)? = nil,
@@ -63,11 +65,10 @@ actor MirsaStoreOnDeviceClient {
     }
     private func loadRegistry() throws -> Registry {
         if let registry { return registry }
-        let value: Registry
+        var value: Registry
         if let bytes = try vault.read("native.accounts.registry") {
             value = try JSONDecoder().decode(Registry.self, from: bytes)
-            guard !value.ids.isEmpty, value.ids.contains(value.selected),
-                  Set(value.ids).count == value.ids.count,
+            guard Set(value.ids).count == value.ids.count,
                   value.ids.allSatisfy({ $0 == "legacy" || UUID(uuidString: $0) != nil }) else {
                 throw MirsaStoreError.invalidInput
             }
@@ -75,6 +76,7 @@ actor MirsaStoreOnDeviceClient {
             // Keep the original native keys in place. No copy/delete window and no relogin.
             value = Registry(ids: ["legacy"], selected: "legacy")
         }
+        if let selected = value.selected, !value.ids.contains(selected) { value.selected = nil }
         registry = value
         return value
     }
@@ -88,6 +90,7 @@ actor MirsaStoreOnDeviceClient {
         guard expectedAccountID == nil || expectedAccountID == id else {
             throw MirsaStoreError.operationCancelled
         }
+        guard let id else { throw MirsaStoreError.signedOut }
         return client(id)
     }
     private func client(_ id: String) -> MirsaStoreClient {
@@ -96,7 +99,29 @@ actor MirsaStoreOnDeviceClient {
         clients[id] = created
         return created
     }
-    func selectedAccountID() throws -> String { try loadRegistry().selected }
+    private func checkSelection(_ local: MirsaStoreClient, generation run: UInt64) throws {
+        guard run == generation, !switching,
+              let id = try loadRegistry().selected, clients[id] === local else {
+            throw MirsaStoreError.operationCancelled
+        }
+        try Task.checkCancellation()
+    }
+    func selectedAccountID() async throws -> String? {
+        guard !switching else { throw MirsaStoreError.busy }
+        guard let id = try loadRegistry().selected else { return nil }
+        let run = generation
+        let local = client(id)
+        let account = try await local.currentAccount()
+        try checkSelection(local, generation: run)
+        if account == nil {
+            var value = try loadRegistry()
+            value.selected = nil
+            try saveRegistry(value)
+            generation &+= 1
+            return nil
+        }
+        return id
+    }
     func listAccounts() async throws -> [SavedAccount] {
         let ids = try loadRegistry().ids
         try await authorize()
@@ -112,33 +137,36 @@ actor MirsaStoreOnDeviceClient {
         guard !switching else { throw MirsaStoreError.busy }
         var value = try loadRegistry()
         guard value.ids.contains(id) else { throw MirsaStoreError.invalidInput }
-        guard value.selected != id else { return }
         switching = true
+        generation &+= 1
         defer { switching = false }
-        try await client(value.selected).stopDownloadsAndPurge()
-        value.selected = id
+        if let previous = value.selected ?? pendingLoginID, previous != id {
+            try await client(previous).stopDownloadsAndPurge()
+        }
+        pendingLoginID = nil
+        value.selected = nil
         try saveRegistry(value)
+        if try await client(id).currentAccount() != nil {
+            value.selected = id
+            try saveRegistry(value)
+        }
     }
-    /// Patch #70 — delete one saved account: its session and its Keychain
-    /// data go, the other accounts are untouched. If it was the selected
-    /// account, the first remaining one becomes selected (or the empty
-    /// legacy slot when none remain).
+    /// Removing the selected account leaves other saved sessions unselected.
     func removeAccount(id: String) async throws {
         guard !switching else { throw MirsaStoreError.busy }
         var value = try loadRegistry()
         guard value.ids.contains(id) else { throw MirsaStoreError.invalidInput }
         switching = true
+        generation &+= 1
         defer { switching = false }
-        // signOut stops its downloads, then wipes its session (account + challenge).
+        if pendingLoginID == id { pendingLoginID = nil }
+        if value.selected == id {
+            value.selected = nil
+            try saveRegistry(value)
+        }
         try await client(id).signOut()
         clients.removeValue(forKey: id)
         value.ids.removeAll { $0 == id }
-        if value.selected == id {
-            value.selected = value.ids.first ?? "legacy"
-        }
-        if value.ids.isEmpty {
-            value = Registry(ids: ["legacy"], selected: "legacy")
-        }
         try saveRegistry(value)
     }
     @discardableResult
@@ -146,13 +174,45 @@ actor MirsaStoreOnDeviceClient {
         guard !switching else { throw MirsaStoreError.busy }
         var value = try loadRegistry()
         switching = true
+        generation &+= 1
         defer { switching = false }
-        try await client(value.selected).stopDownloadsAndPurge()
+        if let previous = value.selected ?? pendingLoginID {
+            try await client(previous).stopDownloadsAndPurge()
+        }
         let id = UUID().uuidString
         value.ids.append(id)
-        value.selected = id
+        value.selected = nil
         try saveRegistry(value)
+        pendingLoginID = id
         return id
+    }
+    private func loginContext() throws -> (String, MirsaStoreClient) {
+        guard !switching else { throw MirsaStoreError.busy }
+        var value = try loadRegistry()
+        let id = pendingLoginID ?? value.selected ?? (value.ids == ["legacy"] ? "legacy" : UUID().uuidString)
+        if !value.ids.contains(id) { value.ids.append(id); try saveRegistry(value) }
+        pendingLoginID = id
+        return (id, client(id))
+    }
+    private func checkLogin(_ id: String, generation run: UInt64) throws {
+        guard run == generation, !switching, pendingLoginID == id else {
+            throw MirsaStoreError.operationCancelled
+        }
+        try Task.checkCancellation()
+    }
+    private func finishLogin(_ result: MirsaStoreLogin, id: String, generation run: UInt64) throws -> MirsaStoreLogin {
+        try checkLogin(id, generation: run)
+        var value = try loadRegistry()
+        if case .signedIn = result {
+            value.selected = id
+            try saveRegistry(value)
+            pendingLoginID = nil
+            generation &+= 1
+        } else {
+            value.selected = nil
+            try saveRegistry(value)
+        }
+        return result
     }
     private func authorize() async throws {
         if let stateGate {
@@ -168,28 +228,61 @@ actor MirsaStoreOnDeviceClient {
         try Task.checkCancellation()
     }
     func currentAccount(expectedAccountID: String? = nil) async throws -> MirsaStoreAccount? {
+        let selected = try loadRegistry().selected
+        guard expectedAccountID == nil || expectedAccountID == selected else {
+            throw MirsaStoreError.operationCancelled
+        }
+        guard selected != nil else { return nil }
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
-        return try await local.currentAccount()
+        try checkSelection(local, generation: run)
+        let account = try await local.currentAccount()
+        try checkSelection(local, generation: run)
+        if account == nil {
+            var value = try loadRegistry()
+            value.selected = nil
+            try saveRegistry(value)
+            generation &+= 1
+        }
+        return account
     }
-    func signIn(email: String, password: String) async throws -> MirsaStoreLogin {
-        let local = try selectedClient()
+    /// Local privacy setting. Deletion must not depend on a network capability check.
+    func setRememberPassword(_ enabled: Bool) async throws {
+        let (id, local) = try loginContext()
+        let run = generation
+        try await local.setRememberPassword(enabled)
+        try checkLogin(id, generation: run)
+    }
+    func signIn(email: String, password: String, rememberPassword: Bool = true) async throws -> MirsaStoreLogin {
+        let (id, local) = try loginContext()
+        let run = generation
         try await authorize()
-        return try await local.signIn(email: email, password: password)
+        try checkLogin(id, generation: run)
+        let result = try await local.signIn(email: email, password: password, rememberPassword: rememberPassword)
+        return try finishLogin(result, id: id, generation: run)
     }
     func verify(code: String, password: String? = nil) async throws -> MirsaStoreLogin {
-        let local = try selectedClient()
+        let (id, local) = try loginContext()
+        let run = generation
         try await authorize()
-        return try await local.verify(code: code, password: password)
+        try checkLogin(id, generation: run)
+        let result = try await local.verify(code: code, password: password)
+        return try finishLogin(result, id: id, generation: run)
     }
     func search(term: String, country: String? = nil, limit: Int = 25) async throws -> [MirsaStoreApp] {
         let local = try selectedClient()
+        let run = generation
         try await authorize()
+        try checkSelection(local, generation: run)
         guard let account = try await local.currentAccount() else { throw MirsaStoreError.signedOut }
+        try checkSelection(local, generation: run)
         let country = try MirsaStorePolicy.country(country ?? account.country)
         switch try StoreSearchQuery.parse(term) {
         case .name(let name):
-            return try await local.search(term: name, country: country, limit: limit)
+            let result = try await local.search(term: name, country: country, limit: limit)
+            try checkSelection(local, generation: run)
+            return result
         case .appID(let id):
             // Public catalogue lookup, no Apple session headers or arbitrary URLs.
             var components = URLComponents(string: "https://itunes.apple.com/lookup")!
@@ -199,7 +292,7 @@ actor MirsaStoreOnDeviceClient {
             var request = URLRequest(url: components.url!)
             request.timeoutInterval = 30
             let (data, response) = try await URLSession.shared.data(for: request)
-            try Task.checkCancellation()
+            try checkSelection(local, generation: run)
             guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2 * 1024 * 1024 else {
                 throw MirsaStoreError.serviceUnavailable
             }
@@ -211,7 +304,8 @@ actor MirsaStoreOnDeviceClient {
             return try JSONDecoder().decode(Reply.self, from: data).results
                 .filter { String($0.trackId) == id }.map {
                     MirsaStoreApp(id: $0.trackId, bundleID: $0.bundleId, name: $0.trackName,
-                                  version: $0.version, price: $0.price, artworkURL: $0.artworkUrl100 ?? "")
+                                  version: $0.version, price: $0.price, artworkURL: $0.artworkUrl100 ?? "",
+                                  requestedCountry: country)
                 }
         }
     }
@@ -236,6 +330,7 @@ actor MirsaStoreOnDeviceClient {
 
     func purchaseHistory() async throws -> [MirsaStorePurchase] {
         let local = try selectedClient()
+        let run = generation
         do { try await historyGate(); try Task.checkCancellation() }
         catch let error as MirsaStoreServerError {
             // This is Mirsa's device gate, not an Apple/SAP failure.
@@ -249,48 +344,103 @@ actor MirsaStoreOnDeviceClient {
         } catch {
             throw PurchaseHistoryDiagnostic(stage: .setup, detail: "device authorization unavailable; invalid capability response or local identity")
         }
-        return try await local.purchaseHistory()
+        try checkSelection(local, generation: run)
+        let result = try await local.purchaseHistory()
+        try checkSelection(local, generation: run)
+        return result
     }
 
     func acquireFreeApp(_ app: MirsaStoreApp, expectedAccountID: String? = nil) async throws {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
+        try checkSelection(local, generation: run)
         try await local.acquireFreeApp(app)
+        try checkSelection(local, generation: run)
+    }
+    private func handleDownloadFailure(_ error: Error, local: MirsaStoreClient, generation run: UInt64) throws -> Never {
+        // A late response must never clear a newer selection or its challenge.
+        try checkSelection(local, generation: run)
+        if let session = error as? MirsaStoreSessionError,
+           session == .verificationRequired || session == .sessionExpired {
+            var value = try loadRegistry()
+            let id = value.selected
+            value.selected = nil
+            try saveRegistry(value)
+            pendingLoginID = session == .verificationRequired ? id : nil
+            generation &+= 1
+        }
+        throw error
     }
     func acquireFreeAppAndDownload(_ app: MirsaStoreApp, externalVersionID: String? = nil, expectedAccountID: String? = nil) async throws -> URL {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
+        try checkSelection(local, generation: run)
         guard try selectedClient(expectedAccountID: expectedAccountID) === local else {
             throw MirsaStoreError.operationCancelled
         }
-        return try await local.acquireFreeAppAndDownload(app, externalVersionID: externalVersionID)
+        do {
+            let result = try await local.acquireFreeAppAndDownload(app, externalVersionID: externalVersionID)
+            try checkSelection(local, generation: run)
+            return result
+        } catch {
+            try handleDownloadFailure(error, local: local, generation: run)
+        }
     }
     func freeAppForRecovery(_ app: MirsaStoreApp, expectedAccountID: String? = nil) async throws -> MirsaStoreApp {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
-        return try await local.freeAppForRecovery(app)
+        try checkSelection(local, generation: run)
+        let result = try await local.freeAppForRecovery(app)
+        try checkSelection(local, generation: run)
+        return result
     }
     func availableVersions(_ app: MirsaStoreApp, expectedAccountID: String? = nil) async throws -> [String] {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
-        return try await local.availableVersions(app)
+        try checkSelection(local, generation: run)
+        let result = try await local.availableVersions(app)
+        try checkSelection(local, generation: run)
+        return result
     }
     func versionMetadata(_ app: MirsaStoreApp, externalVersionIDs ids: [String], expectedAccountID: String? = nil) async throws -> [MirsaStoreServerClient.VersionMetadata] {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
-        return try await local.versionMetadata(app, externalVersionIDs: ids)
+        try checkSelection(local, generation: run)
+        let result = try await local.versionMetadata(app, externalVersionIDs: ids)
+        try checkSelection(local, generation: run)
+        return result
     }
     func downloadOwnedApp(_ app: MirsaStoreApp, externalVersionID: String? = nil, expectedAccountID: String? = nil) async throws -> URL {
         let local = try selectedClient(expectedAccountID: expectedAccountID)
+        let run = generation
         try await authorize()
+        try checkSelection(local, generation: run)
         guard try selectedClient(expectedAccountID: expectedAccountID) === local else {
             throw MirsaStoreError.operationCancelled
         }
-        return try await local.downloadOwnedApp(app, externalVersionID: externalVersionID)
+        do {
+            let result = try await local.downloadOwnedApp(app, externalVersionID: externalVersionID)
+            try checkSelection(local, generation: run)
+            return result
+        } catch {
+            try handleDownloadFailure(error, local: local, generation: run)
+        }
     }
     func signOut() async throws {
-        // Removing a local session must still work when the gate is offline or revoked.
-        let local = try selectedClient()
-        try await local.signOut()
+        guard !switching else { throw MirsaStoreError.busy }
+        var value = try loadRegistry()
+        let id = pendingLoginID ?? value.selected
+        switching = true
+        generation &+= 1
+        defer { switching = false }
+        pendingLoginID = nil
+        value.selected = nil
+        try saveRegistry(value)
+        if let id { try await client(id).signOut() }
     }
 }

@@ -580,6 +580,8 @@ struct ClassicAppStorePurchasesPage: View {
     @State private var recovery: StoreFreeLicenseRecovery?
     @State private var downloading: Int64?
     @State private var openDetail: MirsaStorePurchase?
+    /// True when a download needs the Apple verification code; the detail sheet then opens on the code card.
+    @State private var detailNeedsCode = false
     @State private var reloadID = UUID()
     @State private var reloadTask: Task<Void, Never>?
     /// Filtered + grouped purchases, computed once per data change, never in body:
@@ -642,7 +644,7 @@ struct ClassicAppStorePurchasesPage: View {
             }.padding(.horizontal, MirsaSpacing.page).padding(.bottom, MirsaSpacing.xl)
         }
         .refreshable { _ = try? await model.purchases(force: true); await reload() }
-        .sheet(item: $openDetail) { item in
+        .sheet(item: $openDetail, onDismiss: { detailNeedsCode = false }) { item in
             NavigationStack {
                 // Direct open: the purchase record already carries id, bundle ID,
                 // name and version, so the classic detail opens at once, with no
@@ -651,7 +653,7 @@ struct ClassicAppStorePurchasesPage: View {
                 ClassicAppStoreAccountView(onDownloaded: { url in
                     let entry = try await EncryptedAppsStore.adopt(file: url, move: false)
                     store.add(entry)
-                }, searchOnly: true,
+                }, searchOnly: true, startsWithCode: detailNeedsCode,
                    openApp: MirsaStoreApp(id: item.id, bundleID: item.bundleID, name: item.name,
                                           version: item.version, price: prices[item.id],
                                           artworkURL: artwork[item.id] ?? ""),
@@ -881,6 +883,13 @@ struct ClassicAppStorePurchasesPage: View {
         } catch is CancellationError {}
         catch {
             guard model.sessionRevision == revision, model.account == account else { return }
+            if let sessionError = error as? MirsaStoreSessionError {
+                // The stored session is gone. Never retry silently: the user confirms via the account sheet.
+                model.updateAccount(nil)
+                self.error = sessionError.localizedDescription
+                if case .verificationRequired = sessionError { detailNeedsCode = true; openDetail = item }
+                return
+            }
             if let diagnostic = error as? StoreProductDiagnostic {
                 if diagnostic.httpStatus == 403, !diagnostic.requiresReauthentication,
                    let fresh = try? await MirsaStoreOnDeviceClient.shared.freeAppForRecovery(item.app),

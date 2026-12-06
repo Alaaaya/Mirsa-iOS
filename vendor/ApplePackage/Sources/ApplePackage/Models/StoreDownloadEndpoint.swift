@@ -7,9 +7,9 @@
 
 import Foundation
 
-/// MZFinance product downloads use volumeStore first, then a version-pinned
-/// redownload. An empty HTTP 500 can recover through the bag's update endpoint.
+/// Downloads start with account-bound entitlement dispatch and one background fallback.
 enum StoreDownloadEndpoint {
+    case background
     case entitlement
     case volumeStore
     case redownload
@@ -24,7 +24,7 @@ enum StoreDownloadEndpoint {
         switch self {
         case .entitlement, .volumeStore:
             "externalVersionId"
-        case .redownload, .update:
+        case .background, .redownload, .update:
             "appExtVrsId"
         }
     }
@@ -36,6 +36,9 @@ enum StoreDownloadEndpoint {
         case .entitlement:
             comps.host = "downloaddispatch.itunes.apple.com"
             comps.path = "/WebObjects/DownloadDispatch.woa/wa/ent/download"
+        case .background:
+            comps.host = "downloaddispatch.itunes.apple.com"
+            comps.path = "/up/backgroundUpdateProduct"
         case .volumeStore:
             comps.host = Configuration.storeAPIHost(pod: pod)
             comps.path = "/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct"
@@ -56,9 +59,12 @@ enum StoreDownloadEndpoint {
         let host = url.host?.lowercased() ?? ""
         let storeHost = host == "buy.itunes.apple.com" || host.range(of: #"^p[0-9]+-buy\.itunes\.apple\.com$"#, options: .regularExpression) != nil
         let storePath = ["/WebObjects/MZFinance.woa/wa/volumeStoreDownloadProduct", "/WebObjects/MZFinance.woa/wa/redownloadProduct"].contains(url.path)
-        let dispatchPath = ["/r/redownload", "/up/updateProduct", "/WebObjects/DownloadDispatch.woa/wa/ent/download"].contains(url.path)
+        let dispatchPath = ["/up/backgroundUpdateProduct", "/r/redownload", "/up/updateProduct", "/WebObjects/DownloadDispatch.woa/wa/ent/download"].contains(url.path)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let safeQuery = query.isEmpty || (query.count == 1 && query[0].name == "guid"
+            && query[0].value.map { hardware($0) != nil } == true)
         try ensure(
-            url.scheme == "https" && url.user == nil && url.password == nil && url.fragment == nil
+            safeQuery && url.scheme == "https" && url.user == nil && url.password == nil && url.fragment == nil
                 && (url.port == nil || url.port == 443)
                 && ((storeHost && storePath) || (host == "downloaddispatch.itunes.apple.com" && dispatchPath)),
             Strings.failedToRetrieveRedirect,

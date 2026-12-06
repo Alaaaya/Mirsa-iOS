@@ -27,6 +27,93 @@ enum MirsaStoreError: Error, Equatable, LocalizedError {
     }
 }
 
+enum MirsaStoreSessionError: Error, Equatable, LocalizedError {
+    case verificationRequired, sessionExpired, downloadFailed
+    var errorDescription: String? {
+        switch self {
+        case .verificationRequired:
+            return storeText("Apple needs a verification code. Enter the code you received.",
+                             "آبل بدها رمز التحقق. اكتب الرمز اللي وصلك.",
+                             de: "Apple benötigt einen Bestätigungscode. Gib den Code ein, den du erhalten hast.",
+                             ckb: "ئەپڵ پێویستی بە کۆدی پشتڕاستکردنەوەیە. ئەو کۆدە بنووسە کە پێت گەیشتووە.",
+                             kmr: "Apple koda piştrastkirinê dixwaze. Koda ku te wergirtiye binivîse.")
+        case .sessionExpired:
+            return storeText("Your session expired. Sign in again.", "انتهت الجلسة. سجّل دخول من جديد.",
+                             de: "Deine Sitzung ist abgelaufen. Melde dich erneut an.",
+                             ckb: "دانیشتنەکەت بەسەرچوو. دووبارە بچۆ ژوورەوە.",
+                             kmr: "Danişîna te qediya. Dîsa têkeve.")
+        case .downloadFailed:
+            return storeText("Could not download. Try again in a moment.", "تعذّر التنزيل. جرّب بعد شوي.",
+                             de: "Download fehlgeschlagen. Versuche es gleich noch einmal.",
+                             ckb: "داگرتن سەرکەوتوو نەبوو. کەمێکی تر هەوڵ بدەرەوە.",
+                             kmr: "Daxistin bi ser neket. Piştî demekê dîsa biceribîne.")
+        }
+    }
+}
+
+/// Finite actions only. Never display arbitrary commerce dialogs or URLs.
+enum MirsaStoreCommerceError: Error, Equatable, LocalizedError {
+    case termsRequired, accountSetupRequired, subscriptionRequired
+    case accountRegionMismatch, appUnavailableInAccountRegion, temporarilyUnavailable
+
+    /// A failed lookup is unknown, not proof that an app is absent.
+    static func availability(accountCountry: String, requestedCountry: String?, catalogPresent: Bool?) -> Self {
+        if let requestedCountry, !requestedCountry.isEmpty,
+           requestedCountry.uppercased() != accountCountry.uppercased() { return .accountRegionMismatch }
+        if catalogPresent == false { return .appUnavailableInAccountRegion }
+        return .temporarilyUnavailable
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .termsRequired:
+            return storeText("Open the App Store and accept Apple's updated terms, then try again.",
+                             "افتح App Store ووافق على شروط Apple الجديدة، وبعدها جرّب من جديد.",
+                             de: "Öffne den App Store und akzeptiere Apples neue Bedingungen. Versuche es danach erneut.",
+                             ckb: "App Store بکەرەوە و مەرجە نوێکانی Apple قبوڵ بکە، پاشان دووبارە هەوڵ بدەرەوە.",
+                             kmr: "App Store veke û şertên nû yên Apple qebûl bike, paşê dîsa biceribîne.")
+        case .accountSetupRequired:
+            return storeText("Open the App Store and complete your account review or billing setup, then try again.",
+                             "افتح App Store وكمّل مراجعة حسابك أو إعدادات الدفع، وبعدها جرّب من جديد.",
+                             de: "Öffne den App Store und schließe die Kontoüberprüfung oder Zahlungseinrichtung ab. Versuche es danach erneut.",
+                             ckb: "App Store بکەرەوە و پێداچوونەوەی ئەکاونت یان ڕێکخستنی پارەدان تەواو بکە، پاشان دووبارە هەوڵ بدەرەوە.",
+                             kmr: "App Store veke û kontrola hesabê an mîhengên dayînê temam bike, paşê dîsa biceribîne.")
+        case .subscriptionRequired:
+            return storeText("Apple requires an active Apple Arcade subscription for this app.",
+                             "هالتطبيق بده اشتراك Apple Arcade فعّال حسب رد Apple.",
+                             de: "Apple verlangt für diese App ein aktives Apple Arcade-Abonnement.",
+                             ckb: "بەپێی وەڵامی Apple، ئەم ئەپە پێویستی بە بەشدارییەکی چالاکی Apple Arcade هەیە.",
+                             kmr: "Li gorî Apple, ji bo vê sepanê abonetiyeke çalak a Apple Arcade pêwîst e.")
+        case .accountRegionMismatch:
+            return storeText("Your Apple Account region differs from the requested store. Choose an app in your account's store.",
+                             "منطقة حساب Apple غير منطقة المتجر المطلوب. اختار التطبيق من متجر حسابك.",
+                             de: "Die Region deines Apple Accounts stimmt nicht mit dem angefragten Store überein. Wähle die App im Store deines Accounts.",
+                             ckb: "ناوچەی ئەکاونتی Apple لە فرۆشگای داواکراو جیاوازە. ئەپەکە لە فرۆشگای ئەکاونتەکەت هەڵبژێرە.",
+                             kmr: "Herêma hesabê Apple ji firoşgeha daxwazkirî cuda ye. Sepanê ji firoşgeha hesabê xwe hilbijêre.")
+        case .appUnavailableInAccountRegion:
+            return storeText("This app is not available in your Apple Account's store.",
+                             "هالتطبيق مو متوفر بمتجر منطقة حساب Apple تبعك.",
+                             de: "Diese App ist im Store deines Apple Accounts nicht verfügbar.",
+                             ckb: "ئەم ئەپە لە فرۆشگای ناوچەی ئەکاونتی Apple بەردەست نییە.",
+                             kmr: "Ev sepan li firoşgeha herêma hesabê te yê Apple berdest nîne.")
+        case .temporarilyUnavailable:
+            return storeText("Apple could not provide this app right now. Try again later.",
+                             "Apple ما قدرت توفّر هالتطبيق هلّق. جرّب بعدين.",
+                             de: "Apple konnte diese App gerade nicht bereitstellen. Versuche es später erneut.",
+                             ckb: "Apple ئێستا نەیتوانی ئەم ئەپە دابین بکات. دواتر هەوڵ بدەرەوە.",
+                             kmr: "Apple niha nikarî vê sepanê peyda bike. Paşê dîsa biceribîne.")
+        }
+    }
+}
+
+enum MirsaStoreReauthentication {
+    @TaskLocal static var report: (@Sendable () -> Void)?
+    static var message: String {
+        storeText("Renewing sign-in…", "جارٍ تجديد تسجيل الدخول…",
+                  de: "Anmeldung wird erneuert…", ckb: "چوونەژوورەوە نوێ دەکرێتەوە…", kmr: "Têketin tê nûkirin…")
+    }
+}
+
 /// Apple's buyProduct (free licence) replied with its "sign in" / password-token answer.
 /// For a first-time Get this is Apple asking to confirm the account password (the same
 /// prompt the App Store shows), not a dead session: owned apps still download with it.
@@ -70,7 +157,9 @@ struct MirsaStoreKeychain: MirsaStoreVault {
     func write(_ data: Data, key: String) throws {
         let attributes: [String: Any] = [
             kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            kSecAttrAccessible as String: (key == "reauth" || key.hasSuffix(".reauth"))
+                ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+                : kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         ]
         let status = SecItemUpdate(query(key) as CFDictionary, attributes as CFDictionary)
         if status == errSecItemNotFound {

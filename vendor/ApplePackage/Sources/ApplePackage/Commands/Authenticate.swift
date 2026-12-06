@@ -7,6 +7,7 @@
 
 import AsyncHTTPClient
 import Foundation
+import CoreFoundation
 import NIOHTTP1
 
 public actor Authenticator {
@@ -56,12 +57,12 @@ public actor Authenticator {
         cookies = []
     }
 
-    public static func authenticate(email: String, password: String, code: String = "", cookies: [Cookie] = []) async throws -> Account {
+    public static func authenticate(email: String, password: String, code: String = "", cookies: [Cookie] = [], existingAccount: Account? = nil) async throws -> Account {
         let session = try await Authenticator(cookies: cookies)
-        return try await session.authenticate(email: email, password: password, code: code)
+        return try await session.authenticate(email: email, password: password, code: code, existingAccount: existingAccount)
     }
 
-    public func authenticate(email: String, password: String, code: String = "") async throws -> Account {
+    public func authenticate(email: String, password: String, code: String = "", existingAccount: Account? = nil) async throws -> Account {
         let code = try Self.normalizedVerificationCode(code)
         if let terminalRejection { throw terminalRejection }
         guard !authenticating else { try ensureFailed("An authentication request is already in progress.") }
@@ -102,10 +103,10 @@ public actor Authenticator {
             }
             if try await handshake.respond(fields: fields, action: action,
                                            challenge: response.headers.first(name: "X-Apple-AMD-Data")) {
-                cookies.mergeCookies(response.cookies)
+                cookies.mergeResponseCookies(response.headers.map { ($0.name, $0.value) }, url: endpoint)
                 continue
             }
-            let result = try parseResponse(response, email: email, password: password, code: code)
+            let result = try parseResponse(response, email: email, password: password, code: code, existingAccount: existingAccount)
             switch result {
             case let .success(account): return account
             case let .redirect(url):
@@ -127,7 +128,7 @@ public actor Authenticator {
     }
 
     public static func rotatePasswordToken(for account: inout Account) async throws {
-        account = try await authenticate(email: account.email, password: account.password, cookies: account.cookie)
+        account = try await authenticate(email: account.email, password: account.password, cookies: account.cookie, existingAccount: account)
     }
 
     static func approvedEndpoint(_ url: URL) throws -> URL {
@@ -155,6 +156,8 @@ public actor Authenticator {
     }
 
     static func authenticationBody(email: String, password: String, code: String, deviceIdentifier: String) throws -> Data {
+        try ensure(!email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, Strings.emptyEmail)
+        try ensure(!password.isEmpty, Strings.emptyPassword)
         let code = try normalizedVerificationCode(code)
         return try PropertyListSerialization.data(fromPropertyList: [
             "appleId": email, "attempt": code.isEmpty ? "1" : "2", "guid": deviceIdentifier,
@@ -168,6 +171,7 @@ public actor Authenticator {
     ) async throws -> HTTPClient.Request {
         let data = try serializedBody ?? authenticationBody(email: email, password: password, code: code, deviceIdentifier: deviceIdentifier)
         var headers: [(String, String)] = [("User-Agent", Configuration.userAgent), ("Content-Type", "application/x-apple-plist")]
+        if let region = regionalStorefront(for: email) { headers.append(("X-Apple-Store-Front", region)) }
         for item in cookies.buildCookieHeader(endpoint) {
             headers.append(item)
         }
@@ -190,8 +194,7 @@ public actor Authenticator {
     }
 
     static func requiresVerificationCode(_ fields: [String: Any], submittedCode: Bool) -> Bool {
-        !submittedCode && (fields["failureType"] as? String) == ""
-            && (fields["customerMessage"] as? String) == "MZFinance.BadLogin.Configurator_message"
+        !submittedCode && (fields["customerMessage"] as? String) == "MZFinance.BadLogin.Configurator_message"
     }
 
     static func rejection(_ fields: [String: Any], status: Int, secrets: [String],
@@ -230,23 +233,55 @@ public actor Authenticator {
                      responseMessage: message, failureState: failure)
     }
 
-    private func parseResponse(_ response: HTTPClient.Response, email: String, password: String, code: String) throws -> LoginResponse {
+    static func numericIdentifier(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value.utf8.count <= 20,
+              value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return value
+    }
+
+    static func resolvedDSID(body: Any?, header: String?, cookies: [Cookie]) -> String? {
+        if let value = numericIdentifier(body as? String) { return value }
+        if let number = body as? NSNumber,
+           CFGetTypeID(number) != CFBooleanGetTypeID(),
+           let value = numericIdentifier(number.stringValue) { return value }
+        if let value = numericIdentifier(header) { return value }
+        for cookie in cookies where !cookie.value.isEmpty && (cookie.expiresAt ?? .greatestFiniteMagnitude) > Date().timeIntervalSince1970 {
+            for prefix in ["mz_at0-", "mz_at_ssl-"] where cookie.name.hasPrefix(prefix) {
+                if let value = numericIdentifier(String(cookie.name.dropFirst(prefix.count))) { return value }
+            }
+        }
+        return nil
+    }
+
+    static func safeStorefront(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value.utf8.count <= 256,
+              value.unicodeScalars.allSatisfy({ (0x20...0x7E).contains($0.value) }),
+              numericIdentifier(value.components(separatedBy: "-")[0]) != nil else { return nil }
+        return value
+    }
+
+    static func regionalStorefront(for input: String) -> String? {
+        var digits = input.replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "-", with: "")
+        if digits.hasPrefix("+") { digits.removeFirst() }
+        else if digits.hasPrefix("00") { digits.removeFirst(2) }
+        guard numericIdentifier(digits) != nil else { return nil }
+        if (digits.count == 13 && digits.hasPrefix("861")) || (digits.count == 11 && digits.hasPrefix("1")) {
+            return "143465"
+        }
+        if digits.count == 12 && digits.hasPrefix("91") { digits.removeFirst(2) }
+        else if digits.count == 11 && digits.hasPrefix("0") { digits.removeFirst() }
+        if digits.count == 10, let first = digits.utf8.first, (54...57).contains(first) { return "143467" }
+        return nil
+    }
+
+    private func parseResponse(_ response: HTTPClient.Response, email: String, password: String, code: String, existingAccount: Account?) throws -> LoginResponse {
         APLogger.logResponse(
             status: response.status.code, headers: response.headers.map { ($0.name, $0.value) }, bodySize: response.body?.readableBytes,
         )
 
-        cookies.mergeCookies(response.cookies)
+        cookies.mergeResponseCookies(response.headers.map { ($0.name, $0.value) }, url: endpoint)
 
-        let readStoreFrontValue = response.headers["x-set-apple-store-front"].filter { !$0.isEmpty }.compactMap {
-            $0.components(separatedBy: "-").first
-        }.filter { !$0.isEmpty }
-        assert(readStoreFrontValue.count <= 1)
-        if let first = readStoreFrontValue.first {
-            storeFront = first
-        }
-        // Response metadata only. Authentication requests and 2FA remain unchanged.
-        if let value = response.headers.first(name: "x-set-apple-store-front"),
-           !value.isEmpty, value.utf8.count <= 256, !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) {
+        if let value = Self.safeStorefront(response.headers.first(name: "X-Set-Apple-Store-Front")) {
             fullStoreFront = value
         }
 
@@ -278,8 +313,8 @@ public actor Authenticator {
 
         // A code submission can fail for account, transport or device reasons too.
         // Keep Apple's bounded diagnostic instead of asserting the code was wrong.
-        if !code.isEmpty, dic["accountInfo"] == nil {
-            return .failure(diagnostic)
+        if !code.isEmpty, dic["customerMessage"] as? String == "MZFinance.BadLogin.Configurator_message" {
+            throw AuthenticationError.verificationCodeRejected
         }
 
         if Self.requiresVerificationCode(dic, submittedCode: !code.isEmpty) {
@@ -294,14 +329,34 @@ public actor Authenticator {
             return .failure(diagnostic)
         }
 
-        guard let accountInfoDic = dic["accountInfo"] as? [String: Any],
-              let addressInfoDic = accountInfoDic["address"] as? [String: Any] else { return .failure(diagnostic) }
+        // Error markers override even otherwise complete credential fields.
+        if let message = dic["customerMessage"] as? String {
+            let marker = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if marker.hasPrefix("MZ") || marker.hasPrefix("AMD-Action") {
+                return .failure(diagnostic)
+            }
+        }
 
+        let dsid = Self.resolvedDSID(body: dic["dsPersonId"], header: response.headers.first(name: "X-Dsid"), cookies: cookies)
+        guard let dsid, let token = dic["passwordToken"] as? String, !token.isEmpty else {
+            return .failure(diagnostic)
+        }
+        let accountInfoDic = dic["accountInfo"] as? [String: Any] ?? [:]
+        let addressInfoDic = accountInfoDic["address"] as? [String: Any] ?? [:]
+        let retained = existingAccount.flatMap { $0.directoryServicesIdentifier == dsid ? $0 : nil }
+        let storefront = fullStoreFront
+            ?? Self.safeStorefront(retained?.storeFront)
+            ?? Self.safeStorefront(retained?.store)
+            ?? Self.safeStorefront(response.headers.first(name: "X-Apple-Request-Store-Front"))
+        guard let storefront else { return .failure(diagnostic) }
+        storeFront = storefront.components(separatedBy: "-")[0]
+        let identifier = (accountInfoDic["appleId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? email
         let account = try Account(
-            email: email, password: password, appleId: accountInfoDic["appleId"] as? String, store: storeFront,
-            firstName: addressInfoDic["firstName"] as? String, lastName: addressInfoDic["lastName"] as? String,
-            passwordToken: dic["passwordToken"] as? String, directoryServicesIdentifier: dic["dsPersonId"] as? String, cookie: cookies,
-            pod: pod, storeFront: fullStoreFront,
+            email: email, password: password, appleId: Optional(identifier), store: storeFront,
+            firstName: Optional(addressInfoDic["firstName"] as? String ?? ""),
+            lastName: Optional(addressInfoDic["lastName"] as? String ?? ""),
+            passwordToken: Optional(token), directoryServicesIdentifier: Optional(dsid), cookie: cookies,
+            pod: pod ?? retained?.pod, storeFront: storefront
         )
         return .success(account)
     }

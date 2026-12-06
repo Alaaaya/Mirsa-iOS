@@ -50,7 +50,8 @@ public enum Download {
         }
 
         let item = items[0]
-        guard let url = item["URL"] as? String else {
+        guard let url = item["URL"] as? String, let assetURL = URL(string: url),
+              assetURL.scheme == "https", assetURL.host != nil, assetURL.user == nil, assetURL.password == nil else {
             try ensureFailed(Strings.missingDownloadURL)
         }
 
@@ -67,6 +68,17 @@ public enum Download {
 
         metadata["apple-id"] = account.email
         metadata["userName"] = account.email
+        var downloadInfo = metadata["com.apple.iTunesStore.downloadInfo"] as? [String: Any] ?? [:]
+        var purchaser = downloadInfo["accountInfo"] as? [String: Any] ?? [:]
+        purchaser["AppleID"] = account.email
+        purchaser["AccountName"] = account.email
+        purchaser["DSID"] = account.directoryServicesIdentifier
+        downloadInfo["accountInfo"] = purchaser
+        if downloadInfo["purchaseDate"] == nil { downloadInfo["purchaseDate"] = Date() }
+        metadata["com.apple.iTunesStore.downloadInfo"] = downloadInfo
+        metadata["dsPersonID"] = account.directoryServicesIdentifier
+        metadata["downloader-id"] = account.directoryServicesIdentifier
+        metadata["storeFront"] = try account.commerceStoreFront()
 
         let iTunesMetadata = try PropertyListSerialization.data(
             fromPropertyList: metadata,
@@ -78,7 +90,7 @@ public enum Download {
         if let sinfData = item["sinfs"] as? [[String: Any]] {
             for sinfItem in sinfData {
                 if let id = sinfItem["id"] as? Int64,
-                   let data = sinfItem["sinf"] as? Data
+                   let data = (sinfItem["sinf"] as? Data) ?? (sinfItem["sinf"] as? String).flatMap({ Data(base64Encoded: $0) })
                 {
                     sinfs.append(Sinf(id: id, sinf: data))
                 } else {

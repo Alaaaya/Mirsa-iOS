@@ -59,6 +59,8 @@ jobs:
       - name: Offline Apple request parity and ownership evidence tests
         if: ${{ inputs.compile_only != true }}
         run: swift test --package-path vendor/ApplePackage --filter 'StoreOwnershipEvidenceTests|StoreDownloadRecoveryTests'
+      - name: Store reauthentication offline protocol tests
+        run: swift test --package-path vendor/ApplePackage --filter 'StoreReauthProtocolTests|StoreDownloadRecoveryTests'
       - name: Installed-lineage source guards (not Swift runtime clearance)
         run: |
           python3 scripts/tests/native_installed_refresh_source_test.py
@@ -87,7 +89,7 @@ jobs:
       - name: Build unsigned IPA (no publish)
         env:
           # Approved rebuild only; newer than published 8.536.1 and installed 8.543.12.
-          MIRSA_RELEASE_BUILD: "8.544.2"
+          MIRSA_RELEASE_BUILD: "8.544.3"
         run: bash build-ipa.sh
       - name: Retain actual compiled icon metadata and resource evidence
         if: ${{ always() && hashFiles('build/Mirsa.ipa') != '' }}

@@ -195,7 +195,7 @@ final class MirsaStoreClientTests: XCTestCase {
         XCTAssertEqual(base.data["native.account"], Data("old".utf8))
     }
 
-    func testAccountSwitchDuringAuthorizationKeepsCapturedAccountAndGUID() async throws {
+    func testAccountSwitchDuringAuthorizationCancelsCapturedAccountWithoutActivatingPendingSlot() async throws {
         let base = StoreTestVault(), pause = StoreAccountGatePause()
         let engineA = StoreTestEngine(), engineB = StoreTestEngine()
         let vaultA = MirsaStoreAccountVault(base: base, id: "legacy")
@@ -208,13 +208,17 @@ final class MirsaStoreClientTests: XCTestCase {
         while !(await pause.entered) { await Task.yield() }
         let secondID = try await client.beginAddAccount()
         await pause.resume()
-        let captured = try await pending.value
-        XCTAssertEqual(captured?.email, "owner@example.invalid")
+        do {
+            _ = try await pending.value
+            XCTFail("Account read survived a selection change")
+        } catch { XCTAssertEqual(error as? MirsaStoreError, .operationCancelled) }
         let selected = try await client.selectedAccountID()
-        XCTAssertEqual(selected, secondID)
-        XCTAssertEqual(engineA.guids.count, 1)
+        XCTAssertNil(selected)
+        XCTAssertNotEqual(secondID, "legacy")
+        XCTAssertTrue(engineA.guids.isEmpty)
         XCTAssertTrue(engineB.guids.isEmpty)
         try await client.selectAccount(id: "legacy")
+        XCTAssertEqual(engineA.guids.count, 1)
         XCTAssertEqual(base.removed.filter { $0 == "native.account" }.count, 0)
     }
 
@@ -275,16 +279,28 @@ final class MirsaStoreClientTests: XCTestCase {
 
     func testAccountSelectionSurvivesClientRecreationWithoutSigningOut() async throws {
         let base = StoreTestVault()
-        let first = MirsaStoreOnDeviceClient(gate: { true }, vault: base)
+        let legacyVault = MirsaStoreAccountVault(base: base, id: "legacy")
+        try legacyVault.write(try JSONEncoder().encode(testOwner()), key: "account")
+        let factory: (String) -> MirsaStoreClient = { id in
+            MirsaStoreClient(vault: MirsaStoreAccountVault(base: base, id: id),
+                             engine: StoreTestEngine(), packages: StoreTestPackages())
+        }
+        let first = MirsaStoreOnDeviceClient(gate: { true }, vault: base, factory: factory)
         let id = try await first.beginAddAccount()
-        let second = MirsaStoreOnDeviceClient(gate: { true }, vault: base)
+        let pending = try await first.selectedAccountID()
+        XCTAssertNil(pending)
+        guard case .signedIn = try await first.signIn(email: "owner@example.invalid", password: "fixture-password") else {
+            return XCTFail("Expected saved account")
+        }
+        let second = MirsaStoreOnDeviceClient(gate: { true }, vault: base, factory: factory)
         let selected = try await second.selectedAccountID()
         XCTAssertEqual(selected, id)
         try await second.selectAccount(id: "legacy")
-        let third = MirsaStoreOnDeviceClient(gate: { true }, vault: base)
+        let third = MirsaStoreOnDeviceClient(gate: { true }, vault: base, factory: factory)
         let restored = try await third.selectedAccountID()
         XCTAssertEqual(restored, "legacy")
-        XCTAssertTrue(base.removed.isEmpty)
+        XCTAssertFalse(base.removed.contains("native.account"))
+        XCTAssertFalse(base.removed.contains("native.accounts." + id + ".account"))
     }
 
     func testVersionListUsesSelectedAppWithoutIPhoneLookupPrecheck() async throws {

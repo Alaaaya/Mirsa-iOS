@@ -9,6 +9,16 @@ actor MirsaStoreClient {
     private let engine: any MirsaStoreEngine
     private let packages: any MirsaStorePackages
     private var machineGUID = ""
+    private var liveAccount: Account?
+    private var cookiesSavedAt = Date.distantPast
+    private let defaults: UserDefaults
+    private let pause: @Sendable (UInt64) async throws -> Void
+    private struct SavedLogin: Codable {
+        let email: String
+        let password: String
+        let accountID: String
+    }
+    private var rememberPassword = true
     private var prepared = false
     private var busy = false
     private var invalidating = false
@@ -20,6 +30,8 @@ actor MirsaStoreClient {
         let email: String
         // Memory-only, discarded with this five-minute challenge. Never persisted.
         let password: String
+        let expectedAccountID: String?
+        let existingAccount: Account?
         var submittedCodes: Set<String> = []
         let id: UUID
         let expires: Date
@@ -29,8 +41,11 @@ actor MirsaStoreClient {
 
     init(vault: any MirsaStoreVault = MirsaStoreKeychain(),
          engine: any MirsaStoreEngine = ApplePackageStoreEngine(),
-         packages: any MirsaStorePackages = AppleStorePackages()) {
+         packages: any MirsaStorePackages = AppleStorePackages(),
+         defaults: UserDefaults = .standard,
+         pause: @escaping @Sendable (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
         self.vault = vault; self.engine = engine; self.packages = packages
+        self.defaults = defaults; self.pause = pause
     }
 
     func currentAccount() throws -> MirsaStoreAccount? {
@@ -47,23 +62,34 @@ actor MirsaStoreClient {
         do {
             let apps = try await engine.search(term: term, country: country, limit: min(50, max(1, limit)))
             try check(run)
-            return apps.map(MirsaStoreApp.init)
+            return apps.map { MirsaStoreApp($0, requestedCountry: country) }
         } catch { throw safe(error) }
     }
 
-    func signIn(email: String, password: String) async throws -> MirsaStoreLogin {
+    /// Opting out takes effect even during a pending verification challenge.
+    func setRememberPassword(_ enabled: Bool) throws {
+        rememberPassword = enabled
+        if !enabled {
+            try vault.remove("reauth")
+            // Strip any credential saved by an older session format too.
+            if let owner = try loadAccount(), !owner.password.isEmpty { try persist(owner) }
+        }
+    }
+
+    func signIn(email: String, password: String, rememberPassword: Bool = true) async throws -> MirsaStoreLogin {
+        try setRememberPassword(rememberPassword)
         let run = try begin()
         defer { finishOperation() }
         challenge = nil
         try vault.remove("challenge")
         let email = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard email.contains("@"), email.utf8.count <= 254, !password.isEmpty,
+        guard !email.isEmpty, email.utf8.count <= 254, !password.isEmpty,
               password.utf8.count <= 1024 else { throw MirsaStoreError.invalidInput }
         do {
             let session = try await engine.authentication()
             try check(run)
             let id = UUID()
-            challenge = Challenge(session: session, email: email, password: password, id: id,
+            challenge = Challenge(session: session, email: email, password: password, expectedAccountID: nil, existingAccount: try loadAccount(), id: id,
                                   expires: Date().addingTimeInterval(300), attempts: 0)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 300_000_000_000)
@@ -92,7 +118,7 @@ actor MirsaStoreClient {
         }
         guard let code = MirsaStoreCode.valid(code) else { throw MirsaStoreError.invalidVerificationCode }
         // The UI submits only the code. The original password stays in this short-lived,
-        // memory-only challenge, never in another text field or persistent storage.
+        // memory-only challenge. Successful sign-in saves a separate Keychain credential only if enabled.
         if let password, password != pending.password { throw MirsaStoreError.verificationPasswordChanged }
         guard !pending.submittedCodes.contains(code) else { throw MirsaStoreError.duplicateVerificationCode }
         pending.attempts += 1
@@ -139,7 +165,9 @@ actor MirsaStoreClient {
 
     private func removeSession() throws {
         // Keep the stable machine identifier; deleting it on each logout changes identity.
+        liveAccount = nil
         var deletionError: Error?
+        do { try vault.remove("reauth") } catch { deletionError = error }
         do { try vault.remove("account") } catch { deletionError = error }
         do { try vault.remove("challenge") } catch { deletionError = deletionError ?? error }
         if let deletionError { throw deletionError }
@@ -158,7 +186,12 @@ actor MirsaStoreClient {
             try await engine.acquire(account: &owner, app: fresh)
             try check(run)
             try persist(owner)
-        } catch { throw safe(error) }
+        } catch {
+            try check(run)
+            try persist(owner)
+            throw await commerceFailure(error, account: owner, app: app.software,
+                                        requestedCountry: app.requestedCountry, run: run)
+        }
     }
 
     /// Public fresh metadata in the current account store. Never acquires a licence.
@@ -170,7 +203,7 @@ actor MirsaStoreClient {
         try check(run)
         guard fresh.id == app.id, fresh.bundleID == app.bundleID else { throw MirsaStoreError.invalidPackage }
         try MirsaStorePolicy.requireFree(fresh.price)
-        return MirsaStoreApp(fresh)
+        return MirsaStoreApp(fresh, requestedCountry: app.requestedCountry)
     }
 
     func availableVersions(_ app: MirsaStoreApp) async throws -> [String] {
@@ -253,20 +286,8 @@ actor MirsaStoreClient {
             try check(run)
             guard fresh.id == app.id, fresh.bundleID == app.bundleID else { throw MirsaStoreError.invalidPackage }
             try MirsaStorePolicy.requireFree(fresh.price)
-            try await engine.acquire(account: &owner, app: fresh)
-            try check(run)
-            // Retain refreshed buy-response cookies even when downloading later fails.
-            try persist(owner)
-            let output: DownloadOutput
-            do { output = try await engine.manifest(account: &owner, app: fresh, version: version) }
-            catch {
-                // A licence granted a moment ago can take a second to reach the download
-                // service (9610). Retry the manifest once instead of reporting "not owned".
-                guard Self.licenceMissing(error) else { throw error }
-                try await Task.sleep(nanoseconds: 1_500_000_000)
-                try check(run)
-                output = try await engine.manifest(account: &owner, app: fresh, version: version)
-            }
+            let output = try await recoveredManifest(account: &owner, app: fresh, version: version,
+                                                     run: run, allowLicenseAcquisition: true)
             try check(run)
             try validate(output: output, app: app, version: version)
             try persist(owner)
@@ -276,7 +297,12 @@ actor MirsaStoreClient {
             return url
         } catch {
             if let completed { MirsaManagedTmp.end(completed.deletingLastPathComponent()) }
-            throw safe(error)
+            // Refresh may deliberately invalidate this generation. Never restore its old account.
+            if let session = error as? MirsaStoreSessionError { throw session }
+            try check(run)
+            try persist(owner)
+            throw await commerceFailure(error, account: owner, app: app.software,
+                                        requestedCountry: app.requestedCountry, run: run)
         }
     }
 
@@ -292,7 +318,7 @@ actor MirsaStoreClient {
             let fresh = try await engine.lookup(bundleID: app.bundleID, country: try country(owner))
             try check(run)
             guard fresh.id == app.id else { throw MirsaStoreError.invalidPackage }
-            let output = try await engine.manifest(account: &owner, app: fresh, version: version)
+            let output = try await recoveredManifest(account: &owner, app: fresh, version: version, run: run, allowLicenseAcquisition: false)
             try check(run)
             try validate(output: output, app: app, version: version)
             try persist(owner)
@@ -302,8 +328,105 @@ actor MirsaStoreClient {
             return url
         } catch {
             if let completed { MirsaManagedTmp.end(completed.deletingLastPathComponent()) }
-            throw safe(error)
+            // Refresh may deliberately invalidate this generation. Never restore its old account.
+            if let session = error as? MirsaStoreSessionError { throw session }
+            try check(run)
+            try persist(owner)
+            throw await commerceFailure(error, account: owner, app: app.software,
+                                        requestedCountry: app.requestedCountry, run: run)
         }
+    }
+
+    /// The commerce reservation is held across refresh and every retry.
+    private func recoveredManifest(account: inout Account, app: Software, version: String?,
+                                   run: UInt64, allowLicenseAcquisition: Bool) async throws -> DownloadOutput {
+        var purchased = false
+        var refreshed = false
+        var propagation = 0
+        let delays: [UInt64] = [800_000_000, 1_500_000_000, 2_500_000_000]
+        while true {
+            try check(run)
+            do {
+                let result = try await engine.manifest(account: &account, app: app, version: version)
+                try check(run)
+                try flushCookies(account)
+                return result
+            } catch {
+                try check(run)
+                try flushCookies(account)
+                if let failure = error as? StoreProductDiagnostic {
+                    if failure.requiresImmediateReauthentication { throw try endExpiredSession() }
+                    if failure.isSessionExpired {
+                        guard !refreshed else { throw try endExpiredSession() }
+                        refreshed = true
+                        try await renewSignIn(account: &account, run: run)
+                        continue
+                    }
+                }
+                if !purchased, allowLicenseAcquisition, Self.licenceMissing(error) {
+                    // Only an explicit free Get permits acquisition; owned downloads never buy.
+                    try MirsaStorePolicy.requireFree(app.price)
+                    do { try await engine.acquire(account: &account, app: app) }
+                    catch { try check(run); try persist(account); throw error }
+                    try check(run)
+                    try flushCookies(account)
+                    purchased = true
+                    continue
+                }
+                if purchased, Self.licenceMissing(error), propagation < delays.count {
+                    let delay = delays[propagation]
+                    propagation += 1
+                    try await pause(delay)
+                    try check(run)
+                    continue
+                }
+                throw error
+            }
+        }
+    }
+
+    private func renewSignIn(account: inout Account, run: UInt64) async throws {
+        guard rememberPassword, let bytes = try vault.read("reauth"),
+              let saved = try? JSONDecoder().decode(SavedLogin.self, from: bytes),
+              saved.accountID == account.directoryServicesIdentifier,
+              saved.email == account.email, !saved.password.isEmpty else { throw try endExpiredSession() }
+        MirsaStoreReauthentication.report?()
+        do {
+            let session = try await engine.authentication()
+            try check(run)
+            let id = UUID()
+            challenge = Challenge(session: session, email: saved.email, password: saved.password,
+                                  expectedAccountID: saved.accountID, existingAccount: account, id: id,
+                                  expires: Date().addingTimeInterval(300), attempts: 0)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                await self?.expireChallenge(id)
+            }
+            _ = try await authenticate(code: "", run: run)
+            try check(run)
+            account = try requiredAccount()
+        } catch {
+            try check(run)
+            if let auth = error as? AuthenticationError, case .verificationCodeRequired = auth {
+                // Keep only the bounded in-memory challenge so the code screen can continue it.
+                liveAccount = nil
+                try vault.remove("account")
+                throw MirsaStoreSessionError.verificationRequired
+            }
+            throw try endExpiredSession()
+        }
+    }
+
+    private func endExpiredSession() throws -> MirsaStoreSessionError {
+        invalidateSession()
+        StoreResumeStore.clearAll()
+        try removeSession()
+        return .sessionExpired
+    }
+
+    private func flushCookies(_ owner: Account) throws {
+        liveAccount = owner
+        if Date().timeIntervalSince(cookiesSavedAt) > 60 { try persist(owner) }
     }
 
     private func fetchPackage(output: DownloadOutput, bundleID: String, account: String) async throws -> URL {
@@ -327,12 +450,21 @@ actor MirsaStoreClient {
 
     private func authenticate(code: String, run: UInt64) async throws -> MirsaStoreLogin {
         guard let pending = challenge else { throw MirsaStoreError.signedOut }
-        let owner = try await pending.session.authenticate(email: pending.email, password: pending.password, code: code)
+        let owner = try await pending.session.authenticate(email: pending.email, password: pending.password, code: code, existingAccount: pending.existingAccount)
         try check(run)
         guard challenge?.id == pending.id, pending.expires > Date() else {
             throw MirsaStoreError.operationCancelled
         }
+        guard pending.expectedAccountID == nil || pending.expectedAccountID == owner.directoryServicesIdentifier else {
+            throw MirsaStoreError.operationCancelled
+        }
         let result = try summary(owner)
+        if rememberPassword {
+            let saved = SavedLogin(email: owner.email, password: pending.password, accountID: owner.directoryServicesIdentifier)
+            try vault.write(try JSONEncoder().encode(saved), key: "reauth")
+        } else {
+            try vault.remove("reauth")
+        }
         try persist(owner)
         challenge = nil
         try vault.remove("challenge")
@@ -348,8 +480,10 @@ actor MirsaStoreClient {
     private func prepare() throws {
         guard !prepared else { return }
         let guid: String
-        if let bytes = try vault.read("machine"), let saved = String(data: bytes, encoding: .utf8),
-           saved.utf8.count == 12, saved.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) {
+        let previous = try vault.read("machine").flatMap { String(data: $0, encoding: .utf8) }
+        let stored = previous ?? defaults.string(forKey: "Mirsa.storeGUID")
+        if let saved = stored?.uppercased(), saved.utf8.count == 12,
+           saved.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) {
             guid = saved
         } else {
             var random = [UInt8](repeating: 0, count: 6)
@@ -357,10 +491,14 @@ actor MirsaStoreClient {
                 throw MirsaStoreError.serviceUnavailable
             }
             guid = random.map { String(format: "%02X", $0) }.joined()
-            try vault.write(Data(guid.utf8), key: "machine")
         }
+        try vault.write(Data(guid.utf8), key: "machine")
+        defaults.set(guid, forKey: "Mirsa.storeGUID")
         try vault.remove("challenge")
-        if let account = try loadAccount(), !account.password.isEmpty { try persist(account) }
+        if let account = try loadAccount(), !account.password.isEmpty {
+            // Never opt a legacy password into remembered credentials implicitly.
+            try persist(account)
+        }
         machineGUID = guid
         engine.configure(guid: guid)
         prepared = true
@@ -430,8 +568,14 @@ actor MirsaStoreClient {
     }
 
     private func loadAccount() throws -> Account? {
+        if let liveAccount { return liveAccount }
         guard let data = try vault.read("account") else { return nil }
-        return try JSONDecoder().decode(Account.self, from: data)
+        guard let owner = try? JSONDecoder().decode(Account.self, from: data),
+              !owner.email.isEmpty, !owner.passwordToken.isEmpty,
+              !owner.directoryServicesIdentifier.isEmpty,
+              owner.directoryServicesIdentifier.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        liveAccount = owner
+        return owner
     }
     private func requiredAccount() throws -> Account {
         guard let account = try loadAccount() else { throw MirsaStoreError.signedOut }
@@ -442,12 +586,14 @@ actor MirsaStoreClient {
         return value
     }
     private func summary(_ owner: Account) throws -> MirsaStoreAccount {
-        MirsaStoreAccount(email: owner.email, country: try country(owner), name: owner.firstName)
+        MirsaStoreAccount(email: owner.email, country: try country(owner), name: [owner.firstName, owner.lastName].filter { !$0.isEmpty }.joined(separator: " "))
     }
     private func persist(_ owner: Account) throws {
         var session = owner
         session.password = ""
         try vault.write(try JSONEncoder().encode(session), key: "account")
+        liveAccount = session
+        cookiesSavedAt = Date()
     }
     private func validate(output: DownloadOutput, app: MirsaStoreApp, version: String?) throws {
         guard let url = URL(string: output.downloadURL) else { throw MirsaStoreError.untrustedURL }
@@ -477,9 +623,47 @@ actor MirsaStoreClient {
         return message.contains("sign in") || message.contains("password")
     }
 
+    /// Probe at most once, under the existing commerce reservation and generation fence.
+    private func commerceFailure(_ error: Error, account: Account, app: Software,
+                                 requestedCountry: String?, run: UInt64) async -> Error {
+        guard let diagnostic = error as? StoreProductDiagnostic,
+              diagnostic.commerceAction == nil,
+              diagnostic.failureType == "2059" || diagnostic.failureType == "1010" else { return safe(error) }
+        do {
+            try check(run)
+            let accountCountry = try country(account)
+            if let requestedCountry, !requestedCountry.isEmpty,
+               requestedCountry.uppercased() != accountCountry.uppercased() {
+                return MirsaStoreCommerceError.accountRegionMismatch
+            }
+            let present: Bool?
+            do { present = try await engine.catalogContains(app: app, country: accountCountry) }
+            catch {
+                try check(run)
+                return MirsaStoreCommerceError.temporarilyUnavailable
+            }
+            try check(run)
+            return MirsaStoreCommerceError.availability(accountCountry: accountCountry,
+                requestedCountry: requestedCountry, catalogPresent: present)
+        } catch { return safe(error) }
+    }
+
     private func safe(_ error: Error) -> Error {
+        if let commerce = error as? MirsaStoreCommerceError { return commerce }
+        if let session = error as? MirsaStoreSessionError { return session }
         if let diagnostic = error as? StorefrontMetadataMissing { return diagnostic }
         if let diagnostic = error as? StoreProductDiagnostic {
+            if let action = diagnostic.commerceAction {
+                switch action {
+                case .termsRequired: return MirsaStoreCommerceError.termsRequired
+                case .accountSetupRequired: return MirsaStoreCommerceError.accountSetupRequired
+                case .subscriptionRequired: return MirsaStoreCommerceError.subscriptionRequired
+                }
+            }
+            if diagnostic.failureType == "2059" || diagnostic.failureType == "1010" {
+                // Without a successful catalogue probe, region absence is unproven.
+                return MirsaStoreCommerceError.temporarilyUnavailable
+            }
             // A first-time free Get (buyProduct, stage "licence/…") answers with Apple's sign-in /
             // token code when Apple wants the password confirmed for a new acquisition. The session
             // is still valid (owned apps keep downloading), so it must NOT be deleted: deleting it
