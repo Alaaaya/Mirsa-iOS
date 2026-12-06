@@ -156,7 +156,11 @@ struct SigningSoundEditor: View {
     @ViewBuilder private func row(_ entry: SigningSoundWorkspace.Entry, workspace: SigningSoundWorkspace) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(entry.id).font(.subheadline.weight(.semibold)).lineLimit(3)
-            Text(entry.format + " · " + String(format: "%.2f s", entry.seconds)).font(.caption).foregroundStyle(.secondary)
+            DisclosureGroup {
+                Text(entry.format).font(.caption2).foregroundStyle(.secondary)
+            } label: {
+                Text(String(format: "%.2f s", entry.seconds)).font(.caption).foregroundStyle(.secondary)
+            }.tint(.secondary)
             HStack {
                 Button { model.play(entry.original) } label: { Label(SigningSoundText.text(.original), systemImage: "play.circle") }
                 if let replacement = workspace.replacement(entry) {

@@ -21,6 +21,9 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             case kAudioFileWAVEType: return "wav"
             case kAudioFileCAFType: return "caf"
             case kAudioFileAIFFType: return "aiff"
+            case kAudioFileAAC_ADTSType: return "aac"
+            case kAudioFileM4AType: return "m4a"
+            case kAudioFileMPEG4Type: return "mp4"
             default: return nil
             }
         }
@@ -30,8 +33,16 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             }
             return (outputExtension?.uppercased() ?? fourCC(container)) + " / " + fourCC(asbd.mFormatID)
         }
+        var isAAC: Bool { asbd.mFormatID == kAudioFormatMPEG4AAC }
+        // ADTS cannot signal gapless trim. Accept at most encoder priming plus one packet.
+        // Other containers should carry packet tables, but still verify decoded duration.
+        var frameTolerance: AVAudioFramePosition { isAAC ? 4096 : 0 }
         var writable: Bool {
-            [kAudioFileWAVEType, kAudioFileCAFType, kAudioFileAIFFType].contains(container)
+            if isAAC {
+                return [kAudioFileAAC_ADTSType, kAudioFileM4AType,
+                        kAudioFileMPEG4Type, kAudioFileCAFType].contains(container)
+            }
+            return [kAudioFileWAVEType, kAudioFileCAFType, kAudioFileAIFFType].contains(container)
             && asbd.mFormatID == kAudioFormatLinearPCM
             && [16, 24, 32].contains(asbd.mBitsPerChannel)
         }
@@ -110,6 +121,12 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         var container: AudioFileTypeID = 0
         var count = UInt32(MemoryLayout<AudioFileTypeID>.size)
         guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &count, &container) == noErr else { throw fail(.invalid) }
+        if [kAudioFileMPEG4Type, kAudioFileM4AType].contains(container) {
+            let asset = AVURLAsset(url: url)
+            // A movie is not an app sound. Do not replace its audio and silently discard video.
+            guard asset.tracks(withMediaType: .video).isEmpty,
+                  asset.tracks(withMediaType: .audio).count == 1 else { throw fail(.unsupported) }
+        }
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         var asbd = AudioStreamBasicDescription()
         count = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
@@ -204,7 +221,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     }
 
     /// Trim from the end or append silence to exactly the original decoded frame count.
-    /// No speed/pitch changes. Only real PCM WAV/CAF/AIFF output is enabled.
+    /// No speed/pitch changes. AAC packetization is checked after the encoder closes.
     func replace(_ entry: Entry, with source: URL, persist: Bool = false) throws {
         guard entries.contains(where: { $0.id == entry.id }), entry.editable else { throw Self.fail(.unsupported) }
         let original = try Self.safeFile(entry.id, inside: app)
@@ -245,8 +262,8 @@ final class SigningSoundWorkspace: @unchecked Sendable {
               let mapped = AVAudioPCMBuffer(pcmFormat: channelFormat, frameCapacity: 8192),
               let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096) else { throw Self.fail(.unsupported) }
         do {
-            let originalFile = try AVAudioFile(forReading: original)
-            let writer = try AVAudioFile(forWriting: out, settings: originalFile.fileFormat.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            let writer = try NativeWriter(out, target: target, pcm: format, original: original)
+            defer { writer.abort() }
             var written: AVAudioFramePosition = 0
             var inputError: Error?
             var finished = false
@@ -298,17 +315,76 @@ final class SigningSoundWorkspace: @unchecked Sendable {
                 try writer.write(from: output)
                 written += AVAudioFramePosition(output.frameLength)
             }
+            try writer.finish()
         } // Close the writer before inspecting real output bytes.
         try Task.checkCancellation()
         let result = try Self.metadata(out)
         let mask = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsSignedInteger
         guard result.container == target.container, result.asbd.mFormatID == target.asbd.mFormatID,
-              result.asbd.mSampleRate == target.asbd.mSampleRate, result.frames == target.frames,
+              result.asbd.mSampleRate == target.asbd.mSampleRate,
+              abs(result.frames - target.frames) <= target.frameTolerance,
               result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
-              result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel,
-              result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask else { throw Self.fail(.unsupported) }
+              target.isAAC || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
+                && result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask) else { throw Self.fail(.unsupported) }
         accepted = true
         return out
+    }
+
+    /// Bounded PCM chunks enter the native encoder. Explicit dispose flushes AAC packets
+    /// and writes cookies/packet tables before the output is reopened for full decode.
+    private final class NativeWriter {
+        private var extended: ExtAudioFileRef?
+        private var pcmFile: AVAudioFile?
+        init(_ url: URL, target: Metadata, pcm: AVAudioFormat, original: URL) throws {
+            if !target.isAAC {
+                let source = try AVAudioFile(forReading: original)
+                pcmFile = try AVAudioFile(forWriting: url, settings: source.fileFormat.settings,
+                                         commonFormat: .pcmFormatFloat32, interleaved: false)
+                return
+            }
+            var compressed = AudioStreamBasicDescription()
+            compressed.mSampleRate = target.asbd.mSampleRate
+            compressed.mFormatID = kAudioFormatMPEG4AAC
+            compressed.mChannelsPerFrame = target.asbd.mChannelsPerFrame
+            var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+            guard AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, nil, &size, &compressed) == noErr else {
+                throw SigningSoundWorkspace.fail(.unsupported)
+            }
+            var created: ExtAudioFileRef?
+            let status = ExtAudioFileCreateWithURL(url as CFURL, target.container, &compressed,
+                                                  nil, 0, &created)
+            guard status == noErr, let created else { throw SigningSoundWorkspace.fail(.unsupported) }
+            extended = created
+            var client = pcm.streamDescription.pointee
+            let configured = ExtAudioFileSetProperty(created, kExtAudioFileProperty_ClientDataFormat,
+                                                     UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client)
+            guard configured == noErr else {
+                abort()
+                throw SigningSoundWorkspace.fail(.unsupported)
+            }
+        }
+        func write(from buffer: AVAudioPCMBuffer) throws {
+            try Task.checkCancellation()
+            if let extended {
+                guard ExtAudioFileWrite(extended, buffer.frameLength, buffer.audioBufferList) == noErr else {
+                    throw SigningSoundWorkspace.fail(.invalid)
+                }
+            } else if let pcmFile {
+                try pcmFile.write(from: buffer)
+            } else { throw SigningSoundWorkspace.fail(.invalid) }
+        }
+        func finish() throws {
+            pcmFile = nil
+            if let handle = extended {
+                extended = nil
+                guard ExtAudioFileDispose(handle) == noErr else { throw SigningSoundWorkspace.fail(.invalid) }
+            }
+        }
+        func abort() {
+            pcmFile = nil
+            if let handle = extended { extended = nil; ExtAudioFileDispose(handle) }
+        }
+        deinit { abort() }
     }
 
     /// A second owned extraction is the sole place edits are applied; signing remains native.
@@ -323,8 +399,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             try Task.checkCancellation()
             let target = try Self.safeFile(relative, inside: copiedApp)
             _ = try Self.metadata(replacement)
-            try FileManager.default.removeItem(at: target)
-            try FileManager.default.copyItem(at: replacement, to: target)
+            try Data(contentsOf: replacement).write(to: target, options: .atomic)
         }
         let ipa = root.appendingPathComponent("edited-\(UUID().uuidString).ipa")
         do {

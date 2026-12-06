@@ -47,10 +47,23 @@ class SigningSoundSourceTests(unittest.TestCase):
 
     def test_encoder_and_metadata_fail_closed(self):
         source = (APPS / "SigningSoundWorkspace.swift").read_text()
-        for required in ["kAudioFilePropertyFileFormat", "kAudioFilePropertyDataFormat", "AudioFileOpenURL", "result.container == target.container", "result.frames == target.frames", "asbd.mFormatID == kAudioFormatLinearPCM", "result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel"]:
+        for required in ["kAudioFilePropertyFileFormat", "kAudioFilePropertyDataFormat", "AudioFileOpenURL", "result.container == target.container", "abs(result.frames - target.frames) <= target.frameTolerance", "asbd.mFormatID == kAudioFormatLinearPCM", "result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel"]:
             self.assertIn(required, source)
         self.assertIn("appendingPathExtension(suffix)", source)
         self.assertNotIn("appendingPathExtension(original.pathExtension)", source)
+
+    def test_aac_native_encoder_and_shared_file_speech_path(self):
+        source = (APPS / "SigningSoundWorkspace.swift").read_text()
+        for token in ["ExtAudioFileCreateWithURL", "ExtAudioFileSetProperty", "ExtAudioFileWrite",
+                      "ExtAudioFileDispose", "kAudioFileAAC_ADTSType", "kAudioFileM4AType",
+                      "kAudioFileMPEG4Type", "kAudioFormatMPEG4AAC", "tracks(withMediaType: .video)",
+                      "try writer.finish()", "frameTolerance"]:
+            self.assertIn(token, source)
+        editor = (APPS / "SigningSoundEditor.swift").read_text()
+        self.assertIn("workspace.replace(entry, with: source", editor)
+        self.assertIn("workspace.replace(entry, with: generated", editor)
+        store = (APPS / "SigningSoundStore.swift").read_text()
+        self.assertIn('"aac", "m4a", "mp4"', store)
 
     def test_resource_guards_and_caps_present(self):
         source = (APPS / "SigningSoundWorkspace.swift").read_text()

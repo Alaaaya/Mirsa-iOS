@@ -1,5 +1,7 @@
 import XCTest
 import AVFoundation
+import AudioToolbox
+import CoreVideo
 @testable import Mirsa
 
 final class SigningSoundWorkspaceTests: XCTestCase {
@@ -223,6 +225,178 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         let unsafe = SigningSoundReplacement(targetPath: "../tone.wav", sha256: choice.sha256, fileExtension: choice.fileExtension)
         XCTAssertThrowsError(try SigningSoundStore.apply([unsafe], to: workspace.app))
         XCTAssertEqual(try Data(contentsOf: ipa), originalBytes)
+    }
+
+    /// Real Apple encoders/decoders only. No fake AAC bytes or extension-only assertions.
+    func testAACContainersRatesChannelsAndShortSamples() throws {
+        let root = try directory()
+        for suffix in ["aac", "m4a", "caf", "mp4"] {
+            for rate in [22050.0, 48000.0] {
+                for channels: AVAudioChannelCount in [1, 2] {
+                    for frames: AVAudioFrameCount in [127, 12000] {
+                        let original = root.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+                        try aac(original, frames: frames, rate: rate, channels: channels)
+                        let target = try SigningSoundWorkspace.metadata(original)
+                        XCTAssertTrue(target.writable)
+                        XCTAssertEqual(target.asbd.mFormatID, kAudioFormatMPEG4AAC)
+                        let bytes = try Data(contentsOf: original)
+                        for sourceFrames: AVAudioFrameCount in [73, 24000] {
+                            let source = root.appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
+                            try audio(source, frames: sourceFrames, rate: 16000, channels: 2)
+                            let output = try SigningSoundWorkspace.converted(source, matching: original, inside: root)
+                            let result = try SigningSoundWorkspace.metadata(output)
+                            XCTAssertEqual(result.container, target.container)
+                            XCTAssertEqual(result.asbd.mFormatID, kAudioFormatMPEG4AAC)
+                            XCTAssertEqual(result.asbd.mSampleRate, rate)
+                            XCTAssertEqual(result.asbd.mChannelsPerFrame, channels)
+                            XCTAssertLessThanOrEqual(abs(result.frames - target.frames), 4096)
+                            XCTAssertEqual(try Data(contentsOf: original), bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func aac(_ url: URL, frames: AVAudioFrameCount, rate: Double,
+                     channels: AVAudioChannelCount) throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate,
+                                                channels: channels, interleaved: false))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for ch in 0..<Int(channels) {
+            for n in 0..<Int(frames) { buffer.floatChannelData![ch][n] = Float(sin(Double(n) * 0.09) * 0.25) }
+        }
+        let types: [String: AudioFileTypeID] = ["aac": kAudioFileAAC_ADTSType,
+            "m4a": kAudioFileM4AType, "caf": kAudioFileCAFType, "mp4": kAudioFileMPEG4Type]
+        var description = AudioStreamBasicDescription()
+        description.mSampleRate = rate
+        description.mFormatID = kAudioFormatMPEG4AAC
+        description.mChannelsPerFrame = channels
+        var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        XCTAssertEqual(AudioFormatGetProperty(kAudioFormatProperty_FormatInfo, 0, nil, &size, &description), noErr)
+        var handle: ExtAudioFileRef?
+        XCTAssertEqual(ExtAudioFileCreateWithURL(url as CFURL, try XCTUnwrap(types[url.pathExtension]),
+            &description, nil, 0, &handle), noErr)
+        let file = try XCTUnwrap(handle)
+        var closed = false
+        defer { if !closed { ExtAudioFileDispose(file) } }
+        var client = format.streamDescription.pointee
+        XCTAssertEqual(ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat,
+            UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client), noErr)
+        XCTAssertEqual(ExtAudioFileWrite(file, buffer.frameLength, buffer.audioBufferList), noErr)
+        let status = ExtAudioFileDispose(file)
+        closed = true
+        XCTAssertEqual(status, noErr)
+    }
+
+    func testAACFailureAndCancellationLeaveOriginalAndNoPartialOutput() async throws {
+        let root = try directory()
+        let original = root.appendingPathComponent("tone.m4a")
+        try aac(original, frames: 12000, rate: 48000, channels: 2)
+        let bytes = try Data(contentsOf: original)
+        let corrupt = root.appendingPathComponent("bad.aac")
+        try Data("not an AAC stream".utf8).write(to: corrupt)
+        let before = try Set(FileManager.default.contentsOfDirectory(atPath: root.path))
+        XCTAssertThrowsError(try SigningSoundWorkspace.converted(corrupt, matching: original, inside: root))
+        let source = root.appendingPathComponent("source.wav")
+        try audio(source)
+        let worker = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try SigningSoundWorkspace.converted(source, matching: original, inside: root)
+        }
+        do { _ = try await worker.value; XCTFail("Expected cancellation") }
+        catch is CancellationError { }
+        XCTAssertEqual(try Data(contentsOf: original), bytes)
+        XCTAssertEqual(try Set(FileManager.default.contentsOfDirectory(atPath: root.path)), before.union(["source.wav"]))
+    }
+
+    private func samples(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                                   frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        return Array(UnsafeBufferPointer(start: try XCTUnwrap(buffer.floatChannelData?[0]),
+                                         count: Int(buffer.frameLength)))
+    }
+
+    func testAACDecodedPaddingTrimmingAndDurableReplay() throws {
+        let root = try directory()
+        let blobs = try directory()
+        for suffix in ["aac", "m4a", "caf"] {
+            let original = root.appendingPathComponent(UUID().uuidString).appendingPathExtension(suffix)
+            try aac(original, frames: 48000, rate: 48000, channels: 1)
+            let target = try SigningSoundWorkspace.metadata(original)
+            let short = root.appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
+            try audio(short, frames: 1600, rate: 16000)
+            let padded = try SigningSoundWorkspace.converted(short, matching: original, inside: root)
+            let decoded = try samples(padded)
+            XCTAssertGreaterThan(decoded.map { abs($0) }.max() ?? 0, 0.05)
+            // Ignore encoder edges. Most of the padded latter half must remain silent.
+            let quiet = decoded.dropFirst(decoded.count / 2).dropLast(min(4096, decoded.count / 4))
+            XCTAssertFalse(quiet.isEmpty)
+            XCTAssertLessThan(quiet.map { abs($0) }.max() ?? 1, 0.01)
+            let choice = try SigningSoundStore.save(padded, targetPath: "sound." + suffix, root: blobs)
+            let durable = try SigningSoundStore.resource(choice, root: blobs)
+            let replay = try SigningSoundWorkspace.converted(durable, matching: original, inside: root)
+            XCTAssertLessThanOrEqual(abs(try SigningSoundWorkspace.metadata(replay).frames - target.frames), 4096)
+            XCTAssertEqual(try SigningSoundWorkspace.metadata(replay).container, target.container)
+            let long = root.appendingPathComponent(UUID().uuidString).appendingPathExtension("wav")
+            try audio(long, frames: 32000, rate: 16000, channels: 2)
+            let trimmed = try SigningSoundWorkspace.converted(long, matching: original, inside: root)
+            let loud = try samples(trimmed)
+            let middle = loud.dropFirst(loud.count / 3).prefix(loud.count / 3)
+            XCTAssertGreaterThan(middle.map { abs($0) }.max() ?? 0, 0.05)
+            XCTAssertLessThanOrEqual(abs(try SigningSoundWorkspace.metadata(trimmed).frames - target.frames), 4096)
+        }
+    }
+
+    func testVideoBearingMP4IsNotEditableAudio() async throws {
+        let root = try directory()
+        let audioURL = root.appendingPathComponent("audio.mp4")
+        try aac(audioURL, frames: 24000, rate: 48000, channels: 1)
+        XCTAssertTrue(try SigningSoundWorkspace.metadata(audioURL).writable)
+        let silentVideo = root.appendingPathComponent("video.mp4")
+        let writer = try AVAssetWriter(outputURL: silentVideo, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 16, AVVideoHeightKey: 16])
+        let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+            sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                                         kCVPixelBufferWidthKey as String: 16, kCVPixelBufferHeightKey as String: 16])
+        writer.add(input)
+        XCTAssertTrue(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var pixel: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32ARGB,
+                                          nil, &pixel), kCVReturnSuccess)
+        let frame = try XCTUnwrap(pixel)
+        // A bounded readiness wait, never a hanging fixture.
+        for _ in 0..<100 {
+            if input.isReadyForMoreMediaData { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(input.isReadyForMoreMediaData)
+        XCTAssertTrue(adapter.append(frame, withPresentationTime: .zero))
+        input.markAsFinished()
+        await writer.finishWriting()
+        XCTAssertEqual(writer.status, .completed)
+        let video = AVURLAsset(url: silentVideo)
+        let sound = AVURLAsset(url: audioURL)
+        let composition = AVMutableComposition()
+        let v = try XCTUnwrap(composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let a = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        try v.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 30)),
+                              of: XCTUnwrap(video.tracks(withMediaType: .video).first), at: .zero)
+        try a.insertTimeRange(CMTimeRange(start: .zero, duration: CMTime(value: 1, timescale: 30)),
+                              of: XCTUnwrap(sound.tracks(withMediaType: .audio).first), at: .zero)
+        let movieURL = root.appendingPathComponent("movie.mp4")
+        let export = try XCTUnwrap(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        export.outputURL = movieURL
+        export.outputFileType = .mp4
+        await export.export()
+        XCTAssertEqual(export.status, .completed)
+        XCTAssertFalse(AVURLAsset(url: movieURL).tracks(withMediaType: .video).isEmpty)
+        XCTAssertThrowsError(try SigningSoundWorkspace.metadata(movieURL))
     }
 
     func testEveryStringHasAllFiveLanguages() {

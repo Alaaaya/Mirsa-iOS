@@ -31,7 +31,7 @@ enum SigningSoundStore {
     private static func filename(_ choice: SigningSoundReplacement) throws -> String {
         guard choice.sha256.count == 64,
               choice.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-              ["wav", "caf", "aiff"].contains(choice.fileExtension) else { throw SigningSoundWorkspace.fail(.unsafe) }
+              ["wav", "caf", "aiff", "aac", "m4a", "mp4"].contains(choice.fileExtension) else { throw SigningSoundWorkspace.fail(.unsafe) }
         return choice.sha256 + "." + choice.fileExtension
     }
 
