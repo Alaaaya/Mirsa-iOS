@@ -218,6 +218,7 @@ jobs:
           name: Mirsa-final25-private-device
           path: |
             build/Mirsa.ipa
+            build/SigningMP3Codec-source.zip
             build/device.sha256
             build/source-revision.txt
           if-no-files-found: error

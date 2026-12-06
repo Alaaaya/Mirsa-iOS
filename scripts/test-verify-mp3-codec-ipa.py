@@ -31,8 +31,8 @@ def image(filetype, commands, signature=True, cpu=0x100000C):
 
 class PackageTests(unittest.TestCase):
     def package(self, *, missing=False, platform=2, signature=True, cpu=0x100000C,
-                install=None, load=True, rpath=True, license=True, sources=True, header=True,
-                archive=True):
+                install=None, load=True, rpath=True, license=True, notice=True, sources=False, header=False,
+                archive=False):
         app = "Payload/Mirsa.app/"
         framework = app + "Frameworks/SigningMP3Codec.framework/"
         main_commands = []
@@ -53,6 +53,8 @@ class PackageTests(unittest.TestCase):
             ], signature, cpu)
         if license:
             entries[app + "LAME-COPYING.txt"] = b"license fixture"
+        if notice:
+            entries[app + "LAME-NOTICE.txt"] = b"source companion archive notice"
         if sources:
             entries[app + "SigningMP3Codec/Package.swift"] = b"manifest fixture"
         if header:
@@ -82,9 +84,10 @@ class PackageTests(unittest.TestCase):
     def test_unlinked_encoder(self): self.check(False, load=False)
     def test_unresolvable_rpath(self): self.check(False, rpath=False)
     def test_missing_license(self): self.check(False, license=False)
-    def test_missing_relink_sources(self): self.check(False, sources=False)
-    def test_missing_source_header(self): self.check(False, header=False)
-    def test_missing_upstream_archive(self): self.check(False, archive=False)
+    def test_missing_notice(self): self.check(False, notice=False)
+    def test_reject_source_manifest(self): self.check(False, sources=True)
+    def test_reject_source_header(self): self.check(False, header=True)
+    def test_reject_upstream_archive(self): self.check(False, archive=True)
 
     def test_embed_and_sign_are_explicit(self):
         root = SCRIPT.parent.parent
@@ -96,6 +99,13 @@ class PackageTests(unittest.TestCase):
         self.assertLess(build.index('codesign --force --sign - "$MP3_FRAMEWORK"'),
                         build.index("codesign --force --sign - --entitlements"))
         self.assertIn("verify-mp3-codec-ipa.py", build)
+        self.assertNotIn("      - path: vendor/SigningMP3Codec\n", project)
+        self.assertIn("      - path: LICENSES/LAME-NOTICE.txt", project)
+        self.assertEqual((root / "LICENSES/LAME-NOTICE.txt").read_bytes(),
+                         (root / "vendor/SigningMP3Codec/NOTICE.txt").read_bytes())
+        self.assertIn("SigningMP3Codec-source.zip", build)
+        workflow = (root / ".github/workflows/final-bundle25.yml").read_text()
+        self.assertIn("            build/SigningMP3Codec-source.zip", workflow)
 
 
 if __name__ == "__main__":

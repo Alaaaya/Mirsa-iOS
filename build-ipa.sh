@@ -84,3 +84,6 @@ ls -lh "$ROOT/build/Mirsa.ipa"
 python3 "$ROOT/scripts/verify_mirsa_ipa.py" "$ROOT/build/Mirsa.ipa"
 
 python3 "$ROOT/scripts/verify-mp3-codec-ipa.py" "$ROOT/build/Mirsa.ipa"
+
+# Keep corresponding LGPL source available beside the IPA, never in app resources.
+(cd "$ROOT/vendor" && zip -qr "$ROOT/build/SigningMP3Codec-source.zip" SigningMP3Codec -x '*/.build/*' '*/.swiftpm/*' '*/.DS_Store')

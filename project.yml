@@ -71,8 +71,7 @@ targets:
         buildPhase: resources
       - path: LICENSES/LAME-COPYING.txt
         buildPhase: resources
-      - path: vendor/SigningMP3Codec
-        type: folder
+      - path: LICENSES/LAME-NOTICE.txt
         buildPhase: resources
       - path: LICENSES/Gester-MIT.txt
         buildPhase: resources

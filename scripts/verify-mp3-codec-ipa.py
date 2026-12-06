@@ -67,11 +67,9 @@ def verify(path):
         start, size = signatures[0]
         assert start > 0 and size > 0 and start + size <= len(data), "invalid MP3 signature range"
         assert archive.read(app + "LAME-COPYING.txt"), "MP3 encoder license missing"
-        assert archive.read(app + "SigningMP3Codec/Package.swift"), "relinkable MP3 sources missing"
-        assert archive.read(app + "SigningMP3Codec/Sources/SigningMP3Codec/include/lame.h")
-        assert any(name.startswith(app + "SigningMP3Codec/") and name.endswith(".tar.gz")
-                   for name in names), "upstream MP3 source archive missing"
-    return "Embedded arm64 iOS MP3 framework, load command, signature and sources verified"
+        assert archive.read(app + "LAME-NOTICE.txt"), "MP3 encoder notice missing"
+        assert not any(name.startswith(app + "SigningMP3Codec/") for name in names), "MP3 source tree must not be installed as resources"
+    return "Embedded arm64 iOS MP3 framework, load command, signature and notices verified"
 
 
 if __name__ == "__main__":

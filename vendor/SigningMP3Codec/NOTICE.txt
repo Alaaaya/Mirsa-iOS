@@ -3,13 +3,15 @@ Copyright by the LAME contributors, as credited in the original source files.
 LAME is licensed under the GNU Library General Public License version 2 or later.
 See LAME-COPYING.txt bundled with this application.
 
-The complete unmodified upstream source archive is included with this application
-as lame-3.100.tar.gz, SHA256
+The complete corresponding source is distributed alongside the IPA in
+SigningMP3Codec-source.zip, not inside the installed application. It contains
+the package manifest, portable config, integration sources, license, and the
+unmodified upstream archive lame-3.100.tar.gz, SHA256
 ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e.
 Source: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
 
 The encoder is linked as a separate dynamic library, SigningMP3Codec. Users may
-modify that library, rebuild it using the included Package.swift and portable
+modify that library, rebuild it using the source companion archive's Package.swift and portable
 config.h, replace the library in an unpacked app, and re-sign the app using their
 own signing identity. Reverse engineering for debugging modifications to this
 library is permitted. No proprietary application object files are necessary to
