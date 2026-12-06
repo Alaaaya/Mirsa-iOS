@@ -59,8 +59,30 @@ jobs:
       - name: Offline Apple request parity and ownership evidence tests
         if: ${{ inputs.compile_only != true }}
         run: swift test --package-path vendor/ApplePackage --filter 'StoreOwnershipEvidenceTests|StoreDownloadRecoveryTests'
+      - name: Build store reauthentication offline protocol tests
+        timeout-minutes: 10
+        run: swift build --package-path vendor/ApplePackage --build-tests
       - name: Store reauthentication offline protocol tests
-        run: swift test --package-path vendor/ApplePackage --filter 'StoreReauthProtocolTests|StoreDownloadRecoveryTests'
+        timeout-minutes: 4
+        run: |
+          python3 -u - <<'PYTHON'
+          import os, signal, subprocess
+          command = ["swift", "test", "--skip-build", "--package-path", "vendor/ApplePackage",
+                     "--filter", "StoreReauthProtocolTests|StoreDownloadRecoveryTests"]
+          process = subprocess.Popen(command, start_new_session=True)
+          try:
+              raise SystemExit(process.wait(timeout=120))
+          except subprocess.TimeoutExpired:
+              print("Protocol test runner timed out. Capturing stacks before failing.", flush=True)
+              subprocess.run(["ps", "-axo", "pid,ppid,stat,command"], check=False)
+              matches = subprocess.run(["pgrep", "-f", "swiftpm-testing|ApplePackagePackageTests"],
+                                       capture_output=True, text=True, check=False)
+              for pid in matches.stdout.split():
+                  subprocess.run(["sample", pid, "2", "1"], timeout=15, check=False)
+              os.killpg(process.pid, signal.SIGKILL)
+              process.wait()
+              raise SystemExit(124)
+          PYTHON
       - name: Installed-lineage source guards (not Swift runtime clearance)
         run: |
           python3 scripts/tests/native_installed_refresh_source_test.py
