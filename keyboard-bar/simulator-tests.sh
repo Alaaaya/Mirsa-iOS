@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
-# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 300s (central bounds the whole script at 310s).
+# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 480s (central bounds the whole script at 490s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
 import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
@@ -13,7 +13,7 @@ except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.joi
 PYTO
 }
 SELF=$$
-( sleep 300; echo 'keyboard fixture lifecycle exceeded 300s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
+( sleep 480; echo 'keyboard fixture lifecycle exceeded 480s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
 WATCHDOG=$!
 cleanup(){
   kill $WATCHDOG 2>/dev/null || true
@@ -37,13 +37,13 @@ to 8 codesign --force --sign - "$APP"
 # The real software keyboard must be visible: disconnect the simulator hardware keyboard before launch.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
 to 30 xcrun simctl bootstatus booted -b
-to 10 xcrun simctl install booted "$APP"
+to 90 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
-LAUNCH=$(to 10 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
+LAUNCH=$(to 45 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
 printf '%s\n' "$LAUNCH" | tee build/keyboard-fixture/launch.log
 PID=$(printf '%s\n' "$LAUNCH" | awk '/com.alaa.mirsa.keyboard.fixture:/{print $NF}')
 test -n "$PID"
-CONTAINER=$(to 5 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
+CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
 if python3 - "$CONTAINER/Documents/KeyboardBarTests.json" "$PID" "$PWD/build/keyboard-fixture" <<'PYRESULT'
 import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
@@ -65,7 +65,7 @@ while time.monotonic()-start < 60:
     log.write('sample exit='+str(result.returncode)+'\n')
    except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 310-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 490-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
 assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT

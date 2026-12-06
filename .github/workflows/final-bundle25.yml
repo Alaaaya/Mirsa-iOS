@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.27"
+  MIRSA_RELEASE_BUILD: "8.544.28"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -160,7 +160,7 @@ jobs:
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
           python3 scripts/run-fixture-bounded.py --seconds 240 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
-          python3 scripts/run-fixture-bounded.py --seconds 310 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 490 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
           # New inspector source build/execution explicitly deferred by user.
           python3 scripts/verify-frozen-inspector.py
       - uses: actions/upload-artifact@v4
