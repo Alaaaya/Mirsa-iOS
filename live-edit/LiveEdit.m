@@ -9,12 +9,64 @@
 #import <unistd.h>
 #import <sys/stat.h>
 #import <stdatomic.h>
+#import <time.h>
 
 // All view operations and edit persistence stay on the main queue. No selectors from imports.
 static NSString *LT(NSString *key);
 static NSString * const LEName = @"MirsaLiveEdit";
 static _Atomic(bool) LEWantsCapture=false;
 static _Atomic(bool) LEWantsRaw=false;
+static atomic_uint_fast64_t LECaptureGeneration=0, LERawGeneration=0, LERawDeadline=0;
+static atomic_uint LEPending=0;
+enum { LEMaxPending=12 };
+static uint64_t LENow(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
+static BOOL LEAcquirePending(void) {
+    unsigned n=atomic_load(&LEPending);
+    while(n<LEMaxPending)if(atomic_compare_exchange_weak(&LEPending,&n,n+1))return YES;
+    return NO;
+}
+static NSString *LEBoundString(NSString *s,NSUInteger max) {
+    if(!s)return @"";
+    NSUInteger n=MIN(s.length,max);
+    if(n<s.length && n && CFStringIsSurrogateHighCharacter([s characterAtIndex:n-1]))n--;
+    // Materialize independent storage, rather than retaining a substring backing buffer.
+    unichar chars[8192];n=MIN(n,sizeof(chars)/sizeof(chars[0]));
+    if(n)[s getCharacters:chars range:NSMakeRange(0,n)];
+    return n?[[NSString alloc] initWithCharacters:chars length:n]:@"";
+}
+static NSDictionary *LEHeaderSnapshot(NSDictionary *headers,BOOL raw) {
+    NSMutableDictionary *result=[NSMutableDictionary dictionary];NSUInteger budget=raw?8192:4096;
+    for(id key in headers){
+        if(result.count>=40 || !budget)break;
+        if(![key isKindOfClass:NSString.class] || [key length]>budget)continue;
+        NSString *k=LEBoundString(key,MIN(budget,256));if(!k.length)continue;budget-=k.length;
+        id value=raw?headers[key]:nil;
+        NSString *v=raw && [value isKindOfClass:NSString.class]?LEBoundString(value,budget):@"[redacted]";
+        result[k]=v;budget-=MIN(budget,v.length);
+    }
+    return [result copy];
+}
+static NSString *LEBodySnapshot(NSData *data) {
+    if(!data.length)return @"";
+    return [[NSString alloc] initWithBytes:data.bytes length:MIN(data.length,8192) encoding:NSUTF8StringEncoding] ?: @"[binary]";
+}
+static NSDictionary *LERequestSnapshot(NSURLRequest *r,BOOL raw) {
+    NSURLComponents *c=nil;
+    if(r.URL.absoluteString.length<=8192)c=[NSURLComponents componentsWithURL:r.URL resolvingAgainstBaseURL:NO];
+    NSString *url=[NSString stringWithFormat:@"%@://%@/[redacted]",LEBoundString(c.scheme,16),LEBoundString(c.host,256)];
+    if(raw && c){c.user=nil;c.password=nil;c.query=nil;c.fragment=nil;url=LEBoundString(c.string,4096);}
+    NSMutableDictionary *fields=[@{@"method":LEBoundString(r.HTTPMethod ?: @"GET",32),@"url":url,@"headers":LEHeaderSnapshot(r.allHTTPHeaderFields,raw)} mutableCopy];
+    if(raw)fields[@"requestBody"]=LEBodySnapshot(r.HTTPBody);
+    return [fields copy];
+}
+static NSDictionary *LECompletionSnapshot(NSDictionary *request,NSURLResponse *response,NSData *data,NSError *error,BOOL raw) {
+    NSHTTPURLResponse *http=[response isKindOfClass:NSHTTPURLResponse.class]?(id)response:nil;
+    NSMutableDictionary *fields=[request mutableCopy];
+    fields[@"status"]=@(http.statusCode);fields[@"error"]=@(error.code);
+    fields[@"responseHeaders"]=LEHeaderSnapshot(http.allHeaderFields,raw);
+    if(raw)fields[@"responseBody"]=LEBodySnapshot(data);else fields[@"body"]=@"[redacted]";
+    return [fields copy];
+}
 static BOOL LESecret(NSString *key) {
     NSString *s = key.lowercaseString;
     for (NSString *word in @[@"pass",@"token",@"secret",@"auth",@"cookie",@"credential",@"session",@"apikey",@"api_key",@"pin",@"private"]) if ([s containsString:word]) return YES;
@@ -30,6 +82,19 @@ static BOOL LESafeView(UIView *v) {
         if ([name containsString:@"keyboard"] || [name containsString:@"secure"] || [name containsString:@"password"]) return NO;
     }
     return YES;
+}
+// Geometry traversal intentionally includes noninteractive labels. A protected frontmost
+// input blocks selection underneath it, and clipping/visibility/visit limits still apply.
+static UIView *LEVisibleViewAtPoint(UIView *v,CGPoint point,NSUInteger depth,NSUInteger *remaining,BOOL *blocked) {
+    if(!v || !*remaining || depth>40 || v.hidden || v.alpha<=0.01)return nil;
+    --*remaining;BOOL inside=CGRectContainsPoint(v.bounds,point);
+    if(!inside && v.clipsToBounds)return nil;
+    if(!LESafeView(v)){if(inside)*blocked=YES;return nil;}
+    for(UIView *child in v.subviews.reverseObjectEnumerator){
+        UIView *found=LEVisibleViewAtPoint(child,[child convertPoint:point fromView:v],depth+1,remaining,blocked);
+        if(found || *blocked)return found;
+    }
+    return inside?v:nil;
 }
 static NSString *LEVersion(void) {
     NSDictionary *i=NSBundle.mainBundle.infoDictionary;
@@ -109,7 +174,7 @@ static BOOL LEValidEdit(id obj) {
 @property(nonatomic,strong) NSHashTable<UILabel *> *secretLabels;
 @property(nonatomic,strong) NSHashTable<UIAlertController *> *secretAlerts;
 - (void)refresh;
-- (void)recordRequest:(NSURLRequest *)r response:(NSURLResponse *)response data:(NSData *)data error:(NSError *)error;
+- (void)recordSnapshot:(NSDictionary *)safe raw:(NSDictionary *)raw;
 @end
 static MirsaLiveEditController *LE;
 static void LEShare(UIViewController *from, NSURL *url) {
@@ -121,8 +186,16 @@ static void LEShare(UIViewController *from, NSURL *url) {
 @implementation MirsaLiveEditController
 @synthesize capture=_capture;
 @synthesize reveal=_reveal;
-- (void)setCapture:(BOOL)value { _capture=value;atomic_store(&LEWantsCapture,value); }
-- (void)setReveal:(BOOL)value { _reveal=value;atomic_store(&LEWantsRaw,value); }
+- (void)setCapture:(BOOL)value {
+    if(_capture==value)return;
+    if(!value){atomic_store(&LEWantsCapture,false);self.reveal=NO;self.revealUntil=nil;[self purgeRaw];}
+    _capture=value;atomic_fetch_add(&LECaptureGeneration,1);atomic_store(&LEWantsCapture,value);
+}
+- (void)setReveal:(BOOL)value {
+    if(_reveal==value)return;
+    atomic_store(&LEWantsRaw,false);atomic_fetch_add(&LERawGeneration,1);_reveal=value;
+    atomic_store(&LERawDeadline,value?LENow()+30*NSEC_PER_SEC:0);atomic_store(&LEWantsRaw,value);
+}
 - (instancetype)init {
     if ((self=[super init])) {
         _secretLabels=[NSHashTable weakObjectsHashTable];_secretAlerts=[NSHashTable weakObjectsHashTable];
@@ -192,9 +265,15 @@ static void LEShare(UIViewController *from, NSURL *url) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/10),dispatch_get_main_queue(),^{[self completeAuth:block generation:generation remaining:remaining-1];});
 }
 - (void)list:(NSString *)title items:(NSArray *)items choose:(void (^)(NSUInteger))choose {
+    [self list:title items:items replace:NO choose:choose];
+}
+- (void)list:(NSString *)title items:(NSArray *)items replace:(BOOL)replace choose:(void (^)(NSUInteger))choose {
     MirsaLiveEditList *l=[[MirsaLiveEditList alloc] initWithStyle:UITableViewStyleInsetGrouped]; l.title=title;l.items=items;l.choose=choose;
     l.view.accessibilityIdentifier=[LEName stringByAppendingString:@".list"];
-    if (self.navigation.presentingViewController) [self.navigation pushViewController:l animated:YES];
+    if(self.navigation.presentingViewController && replace){
+        l.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
+        [self.navigation setViewControllers:@[l] animated:NO];
+    }else if(self.navigation.presentingViewController)[self.navigation pushViewController:l animated:YES];
     else {
         self.navigation=[[UINavigationController alloc] initWithRootViewController:l];
         l.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
@@ -281,7 +360,8 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)select:(UITapGestureRecognizer *)g {
     self.highlight.hidden=YES;self.bar.hidden=YES;
-    UIView *v=[self.window hitTest:[g locationInView:self.window] withEvent:nil];
+    NSUInteger remaining=5000;BOOL blocked=NO;
+    UIView *v=LEVisibleViewAtPoint(self.window,[g locationInView:self.window],0,&remaining,&blocked);
     self.bar.hidden=NO;self.highlight.hidden=NO;
     if(!v || v==self.window || !LESafeView(v)){[self message:LT(@"unsupported")];return;}
     self.selected=v;[self.highlight removeFromSuperview];
@@ -308,17 +388,27 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSMutableArray *queue=[NSMutableArray arrayWithObject:self.window];NSUInteger count=0;
     while(queue.count && count++<5000){UIView *v=queue.lastObject;[queue removeLastObject];if([LEPath(v) isEqual:e[@"path"]])return YES;[queue addObjectsFromArray:v.subviews];}return NO;
 }
+// Snapshot rows address edit objects by identity, never a mutable model index. Even
+// callbacks retained by a removed table cannot act on a replacement/imported edit.
+- (NSMutableDictionary *)managedEdit:(NSArray *)snapshot row:(NSUInteger)row {
+    if(row<2 || row-2>=snapshot.count)return nil;
+    NSMutableDictionary *edit=snapshot[row-2];
+    return [self.edits indexOfObjectIdenticalTo:edit]==NSNotFound?nil:edit;
+}
 - (void)management {
+    NSArray *snapshot=[self.edits copy];
     NSMutableArray *rows=[NSMutableArray arrayWithObjects:LT(@"export"),LT(@"import"),nil];
-    for(NSDictionary *e in self.edits)[rows addObject:[NSString stringWithFormat:@"%@ %@ %@",[e[@"enabled"] boolValue]?@"✓":@"○",[e[@"path"] lastObject][@"class"],[self matches:e]?@"":LT(@"missing")]];
-    [self list:LT(@"edits") items:rows choose:^(NSUInteger i){
+    for(NSDictionary *e in snapshot)[rows addObject:[NSString stringWithFormat:@"%@ %@ %@",[e[@"enabled"] boolValue]?@"✓":@"○",[e[@"path"] lastObject][@"class"],[self matches:e]?@"":LT(@"missing")]];
+    [self list:LT(@"edits") items:rows replace:YES choose:^(NSUInteger i){
         if(i==0){[self exportEdits];return;}if(i==1){UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];p.delegate=self;[[self presenter] presentViewController:p animated:YES completion:nil];return;}
-        NSMutableDictionary *e=self.edits[i-2];
+        NSMutableDictionary *e=[self managedEdit:snapshot row:i];if(!e){[self management];return;}
         [self list:LT(@"edits") items:@[LT(@"toggle"),LT(@"delete")] choose:^(NSUInteger n){
-            if(n==0){[self resetApplied];e[@"enabled"]=@(![e[@"enabled"] boolValue]);[self save];[self refresh];[self.navigation popViewControllerAnimated:YES];}
-            else [self confirm:LT(@"delete") completion:^{[self resetApplied];[self.edits removeObjectIdenticalTo:e];[self save];[self.navigation popToRootViewControllerAnimated:YES];[self refresh];}];
+            if(n>1)return;
+            if(n==0){if([self.edits indexOfObjectIdenticalTo:e]==NSNotFound){[self management];return;}[self resetApplied];e[@"enabled"]=@(![e[@"enabled"] boolValue]);[self save];[self refresh];[self management];}
+            else [self confirm:LT(@"delete") completion:^{if([self.edits indexOfObjectIdenticalTo:e]!=NSNotFound){[self resetApplied];[self.edits removeObjectIdenticalTo:e];[self save];[self refresh];}[self management];}];
         }];
     }];
+
 }
 - (void)exportEdits {
     NSData *d=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"bundle":NSBundle.mainBundle.bundleIdentifier ?: @"",@"edits":self.edits} options:NSJSONWritingPrettyPrinted error:nil];
@@ -331,11 +421,14 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSData *d=size && size.unsignedLongLongValue<=1048576?[NSData dataWithContentsOfURL:u]:nil;
     if(access)[u stopAccessingSecurityScopedResource];
     id doc=d?[NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers error:nil]:nil;
+    if([self importDocument:doc]){[self management];[self message:LT(@"imported")];}else [self message:LT(@"invalid")];
+}
+- (BOOL)importDocument:(id)doc {
     BOOL valid=[doc isKindOfClass:NSDictionary.class] && [doc[@"schema"] isEqual:@1] && [doc[@"bundle"] isEqual:NSBundle.mainBundle.bundleIdentifier] && [doc[@"edits"] isKindOfClass:NSArray.class] && [doc[@"edits"] count]<=300;
     if(valid)for(id e in doc[@"edits"])if(!LEValidEdit(e)){valid=NO;break;}
-    if(!valid){[self message:LT(@"invalid")];return;}
+    if(!valid)return NO;
     // Imported sets never activate until the user explicitly enables each edit.
-    [self resetApplied];[self.edits removeAllObjects];for(NSDictionary *e in doc[@"edits"]){NSMutableDictionary *m=[e mutableCopy];m[@"enabled"]=@NO;[self.edits addObject:m];}[self save];[self message:LT(@"imported")];
+    [self resetApplied];[self.edits removeAllObjects];for(NSDictionary *e in doc[@"edits"]){NSMutableDictionary *m=[e mutableCopy];m[@"enabled"]=@NO;[self.edits addObject:m];}[self save];return YES;
 }
 - (void)advanced {
     [self list:LT(@"advanced") items:@[LT(@"hierarchy"),LT(@"network"),LT(@"files"),LT(@"defaults"),LT(@"keychain"),LT(@"coverage")] choose:^(NSUInteger n){
@@ -473,39 +566,25 @@ static void LEShare(UIViewController *from, NSURL *url) {
     [self list:LT(@"network") items:rows choose:^(NSUInteger n){
         if(n==0){if(![self activeRoot]){[self message:LT(@"protected")];return;}self.capture=!self.capture;[self message:LT(@"networkScope")];return;}
         if(n==1){if(self.reveal){self.reveal=NO;self.revealUntil=nil;[self purgeRaw];}else [self auth:^{if(![self activeRoot]){[self message:LT(@"protected")];return;}self.capture=YES;self.reveal=YES;self.revealUntil=[NSDate dateWithTimeIntervalSinceNow:30];[self message:LT(@"revealScope")];}];return;}
-        if(n==2){[self.network removeAllObjects];[self.navigation popViewControllerAnimated:YES];return;}
+        if(n==2){atomic_fetch_add(&LECaptureGeneration,1);[self purgeRaw];[self.network removeAllObjects];[self.navigation popViewControllerAnimated:YES];return;}
         NSDictionary *entry=snapshot[n-3];BOOL reveal=self.reveal && [self.revealUntil timeIntervalSinceNow]>0;
         NSDictionary *shown=reveal?(entry[@"raw"] ?: entry):entry[@"safe"];
         NSData *d=[NSJSONSerialization dataWithJSONObject:shown options:NSJSONWritingPrettyPrinted error:nil];
         if(reveal)[self secretMessage:[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @""];else [self message:[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @""];
     }];
 }
-- (void)recordRequest:(NSURLRequest *)r response:(NSURLResponse *)response data:(NSData *)data error:(NSError *)error {
+- (void)recordSnapshot:(NSDictionary *)safe raw:(NSDictionary *)raw {
     if(!self.capture || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive || ![self activeRoot])return;
-    if(r.URL.absoluteString.length>8192)return;
-    NSURLComponents *c=[NSURLComponents componentsWithURL:r.URL resolvingAgainstBaseURL:NO];c.user=nil;c.password=nil;c.fragment=nil;
-    NSMutableArray *parts=[NSMutableArray array];for(NSURLQueryItem *part in c.queryItems)[parts addObject:[NSURLQueryItem queryItemWithName:part.name value:@"[redacted]"]];c.queryItems=parts;
-    NSMutableDictionary *headers=[NSMutableDictionary dictionary];NSUInteger headerBudget=0;for(NSString *k in r.allHTTPHeaderFields){if(headers.count>=40 || headerBudget+k.length>4096)break;headers[k]=@"[redacted]";headerBudget+=k.length;}
-    NSDictionary *responseHeaders=[response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)response).allHeaderFields:@{};
-    NSMutableDictionary *safeResponse=[NSMutableDictionary dictionary];headerBudget=0;for(id k in responseHeaders){NSString *key=[k description];if(safeResponse.count>=40 || headerBudget+key.length>4096)break;safeResponse[key]=@"[redacted]";headerBudget+=key.length;}
-    NSDictionary *safe=@{@"method":r.HTTPMethod ?: @"GET",@"url":[NSString stringWithFormat:@"%@://%@/[redacted]",c.scheme ?: @"",c.host ?: @""],@"status":@([response isKindOfClass:NSHTTPURLResponse.class]?((NSHTTPURLResponse *)response).statusCode:0),@"headers":headers,@"responseHeaders":safeResponse,@"body":@"[redacted]",@"error":@(error.code)};
     NSMutableDictionary *entry=[@{@"method":safe[@"method"],@"url":safe[@"url"],@"safe":safe} mutableCopy];
-    // No raw secrets retained by default. Authenticated reveal captures future requests only.
-    if(self.reveal && [self.revealUntil timeIntervalSinceNow]>0 && [self activeRoot]){
-        NSMutableDictionary *raw=[safe mutableCopy];raw[@"url"]=[c.URL.absoluteString substringToIndex:MIN(c.URL.absoluteString.length,4096)];
-        NSMutableDictionary *bounded=[NSMutableDictionary dictionary];NSUInteger bytes=0;
-        for(NSString *k in r.allHTTPHeaderFields){NSString *v=r.allHTTPHeaderFields[k];if(bytes+k.length+v.length>8192)break;bounded[k]=v;bytes+=k.length+v.length;}
-        raw[@"headers"]=bounded;
-        NSMutableDictionary *boundedResponse=[NSMutableDictionary dictionary];bytes=0;
-        for(id k in responseHeaders){NSString *key=[k description],*v=[responseHeaders[k] description];if(bytes+key.length+v.length>8192)break;boundedResponse[key]=v;bytes+=key.length+v.length;}raw[@"responseHeaders"]=boundedResponse;
-        NSData *body=r.HTTPBody;if(body.length>8192)body=[body subdataWithRange:NSMakeRange(0,8192)];
-        raw[@"requestBody"]=body?([[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] ?: @"[binary]"):@"";
-        NSData *responseData=data.length>8192?[data subdataWithRange:NSMakeRange(0,8192)]:data;
-        raw[@"responseBody"]=responseData?([[NSString alloc] initWithData:responseData encoding:NSUTF8StringEncoding] ?: @"[binary]"):@"";entry[@"raw"]=raw;
-        __weak NSMutableDictionary *weak=entry;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{[weak removeObjectForKey:@"raw"];});
+    NSTimeInterval remaining=[self.revealUntil timeIntervalSinceNow];
+    if(raw && self.reveal && remaining>0){
+        entry[@"raw"]=raw;
+        __weak NSMutableDictionary *weak=entry;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(MIN(remaining,30)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[weak removeObjectForKey:@"raw"];});
     }
     if(self.network.count>=40)[self.network removeObjectAtIndex:0];[self.networkEntries addObject:entry];[self.network addObject:entry];
 }
+
 @end
 
 // Chain the concrete NSURLSession class implementation once. No global URLProtocol, no TLS changes,
@@ -513,21 +592,24 @@ static void LEShare(UIViewController *from, NSURL *url) {
 static NSURLSessionDataTask *(*LEDataTask)(id,SEL,NSURLRequest *,void (^)(NSData *,NSURLResponse *,NSError *));
 static NSURLSessionDataTask *LETask(id self,SEL cmd,NSURLRequest *request,void (^completion)(NSData *,NSURLResponse *,NSError *)) {
     if(!completion || !atomic_load(&LEWantsCapture))return LEDataTask(self,cmd,request,completion);
+    uint64_t captureGeneration=atomic_load(&LECaptureGeneration);
+    NSDictionary *safeRequest=LERequestSnapshot(request,NO);
+    __weak NSURLRequest *weakRequest=request;
     return LEDataTask(self,cmd,request,^(NSData *data,NSURLResponse *response,NSError *error){
-        if(atomic_load(&LEWantsCapture)){
-            BOOL raw=atomic_load(&LEWantsRaw);NSURLRequest *loggedRequest=request;NSURLResponse *loggedResponse=response;
-            NSData *bounded=raw?(data.length>8192?[data subdataWithRange:NSMakeRange(0,8192)]:data):nil;
-            if(!raw){
-                // Do not carry secret payloads to the main queue in the default redacted mode.
-                NSURLComponents *url=[NSURLComponents componentsWithURL:request.URL resolvingAgainstBaseURL:NO];url.user=nil;url.password=nil;url.query=nil;url.fragment=nil;url.path=@"/[redacted]";
-                NSMutableURLRequest *sanitized=[NSMutableURLRequest requestWithURL:url.URL ?: [NSURL URLWithString:@"https://redacted.invalid/"]];sanitized.HTTPMethod=request.HTTPMethod;
-                NSMutableDictionary *headers=[NSMutableDictionary dictionary];for(NSString *key in request.allHTTPHeaderFields){if(headers.count>=40)break;headers[key]=@"[redacted]";}sanitized.allHTTPHeaderFields=headers;loggedRequest=sanitized;
-                if([response isKindOfClass:NSHTTPURLResponse.class]){NSHTTPURLResponse *http=(id)response;NSMutableDictionary *fields=[NSMutableDictionary dictionary];for(id key in http.allHeaderFields){if(fields.count>=40)break;fields[[key description]]=@"[redacted]";}loggedResponse=[[NSHTTPURLResponse alloc] initWithURL:sanitized.URL statusCode:http.statusCode HTTPVersion:@"HTTP/1.1" headerFields:fields];}
-                else loggedResponse=nil;
-            }
-            // Avoid retaining NSError.userInfo, which may contain URLs, headers or request payloads.
-            NSError *sanitizedError=error?[NSError errorWithDomain:@"MirsaLiveEdit.Network" code:error.code userInfo:nil]:nil;
-            dispatch_async(dispatch_get_main_queue(),^{[LE recordRequest:loggedRequest response:loggedResponse data:bounded error:sanitizedError];});
+        if(atomic_load(&LEWantsCapture) && captureGeneration==atomic_load(&LECaptureGeneration) && LEAcquirePending()){
+            uint64_t rawGeneration=atomic_load(&LERawGeneration);
+            BOOL wantsRaw=atomic_load(&LEWantsRaw) && LENow()<atomic_load(&LERawDeadline);
+            NSDictionary *safe=LECompletionSnapshot(safeRequest,response,nil,error,NO);
+            NSURLRequest *original=wantsRaw?weakRequest:nil;
+            NSDictionary *raw=wantsRaw?LECompletionSnapshot(original?LERequestSnapshot(original,YES):safeRequest,response,data,error,YES):nil;
+            // Only immutable capped primitives cross to main; no request, response, data or error.
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(atomic_load(&LEWantsCapture) && captureGeneration==atomic_load(&LECaptureGeneration)){
+                    BOOL allowed=raw && atomic_load(&LEWantsRaw) && rawGeneration==atomic_load(&LERawGeneration) && LENow()<atomic_load(&LERawDeadline);
+                    [LE recordSnapshot:safe raw:allowed?raw:nil];
+                }
+                atomic_fetch_sub(&LEPending,1);
+            });
         }
         completion(data,response,error);
     });

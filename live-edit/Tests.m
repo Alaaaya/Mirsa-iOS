@@ -7,6 +7,17 @@ static NSUInteger checks;
 static NSMutableDictionary *Edit(UIView *v, NSDictionary *props) {
     return [@{@"path":LEPath(v),@"version":LEVersion(),@"enabled":@YES,@"props":props} mutableCopy];
 }
+// Exercise the production wrapper without issuing a network request.
+static NSURLResponse *fixtureResponse;
+static NSData *fixtureData;
+static NSUInteger callbacks;
+static NSURLSessionDataTask *LEFakeTask(id target,SEL cmd,NSURLRequest *request,void (^completion)(NSData *,NSURLResponse *,NSError *)) {
+    (void)target;(void)cmd;(void)request;
+    completion(fixtureData,fixtureResponse,nil);return nil;
+}
+static void LERunFakeRequest(NSURLRequest *request) {
+    LETask(nil,NULL,request,^(NSData *d,NSURLResponse *r,NSError *e){CHECK(d==fixtureData && r==fixtureResponse && e==nil);callbacks++;});
+}
 @interface LETestApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @end
@@ -41,6 +52,21 @@ static NSMutableDictionary *Edit(UIView *v, NSDictionary *props) {
     [LE resetApplied];LE.edits[0][@"enabled"]=@NO;[LE refresh];CHECK([label.text isEqual:@"Fixture original"]);
     LE.edits[0][@"enabled"]=@YES;LE.edits[0][@"version"]=@"different-version";[LE refresh];CHECK([label.text isEqual:@"Fixture original"]);CHECK(![LE matches:LE.edits[0]]);
     LE.edits[0][@"version"]=LEVersion();[LE refresh];CHECK([label.text isEqual:@"Persisted replacement"]);CHECK([LE matches:LE.edits[0]]);
+    CHECK(!label.userInteractionEnabled);
+    NSUInteger budget=5000;BOOL blocked=NO;
+    CGPoint point=[label convertPoint:CGPointMake(5,5) toView:self.window];
+    CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==label);
+    secure.frame=label.frame;[root bringSubviewToFront:secure];budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==nil && blocked);
+    secure.hidden=YES;budget=5000;blocked=NO;
+    CHECK(LEVisibleViewAtPoint(self.window,point,0,&budget,&blocked)==label);
+    NSMutableDictionary *first=LE.edits.firstObject;NSArray *stale=[LE.edits copy];
+    CHECK([LE managedEdit:stale row:2]==first);CHECK([LE managedEdit:stale row:NSUIntegerMax]==nil);
+    [LE.edits removeObjectIdenticalTo:first];CHECK([LE managedEdit:stale row:2]==nil);
+    NSDictionary *doc=@{@"schema":@1,@"bundle":NSBundle.mainBundle.bundleIdentifier,@"edits":@[first]};
+    CHECK([LE importDocument:doc]);CHECK([LE managedEdit:stale row:2]==nil);
+    CHECK(![LE.edits.firstObject[@"enabled"] boolValue]);CHECK([LE managedEdit:[LE.edits copy] row:2]==LE.edits.firstObject);
+    NSMutableDictionary *empty=[doc mutableCopy];empty[@"edits"]=@[];CHECK([LE importDocument:empty]);CHECK(LE.edits.count==0);
     NSURL *home=[LE activeRoot];CHECK(home!=nil);
     NSURL *dir=[home URLByAppendingPathComponent:@"Documents/Fixture" isDirectory:YES];[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];CHECK([LE safeFile:dir]);
     NSURL *sample=[dir URLByAppendingPathComponent:@"sample.txt"];NSData *sampleData=[@"fixture file" dataUsingEncoding:NSUTF8StringEncoding];[sampleData writeToURL:sample atomically:YES];CHECK([[LE readFile:sample] isEqual:sampleData]);CHECK([LE deleteFile:sample]);CHECK([LE readFile:sample]==nil);
@@ -48,13 +74,42 @@ static NSMutableDictionary *Edit(UIView *v, NSDictionary *props) {
     NSURL *link=[dir URLByAppendingPathComponent:@"escape"];[NSFileManager.defaultManager createSymbolicLinkAtPath:link.path withDestinationPath:@"/etc" error:nil];CHECK(![LE safeFile:[link URLByAppendingPathComponent:@"passwd"]]);[NSFileManager.defaultManager removeItemAtURL:link error:nil];
     LE.capture=YES;NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://user:password@example.invalid/private/token?secret=secretvalue"]];request.HTTPMethod=@"POST";[request setValue:@"Bearer secretvalue" forHTTPHeaderField:@"Authorization"];request.HTTPBody=[@"password=secretvalue" dataUsingEncoding:NSUTF8StringEncoding];
     NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Set-Cookie":@"session=secretvalue"}];
-    [LE recordRequest:request response:response data:request.HTTPBody error:nil];CHECK(LE.network.count==1);
-    NSString *safe=[[NSString alloc] initWithData:[NSJSONSerialization dataWithJSONObject:LE.network[0] options:0 error:nil] encoding:NSUTF8StringEncoding];CHECK(![safe containsString:@"secretvalue"]);CHECK(![safe containsString:@"/private/token"]);CHECK(LE.network[0][@"raw"]==nil);
-    LE.reveal=YES;LE.revealUntil=[NSDate dateWithTimeIntervalSinceNow:30];[LE recordRequest:request response:response data:request.HTTPBody error:nil];CHECK(LE.network.lastObject[@"raw"]!=nil);
-    for(NSUInteger i=0;i<60;i++)[LE recordRequest:request response:response data:request.HTTPBody error:nil];CHECK(LE.network.count==40);
-    NSDictionary *retained=[LE.network.lastObject copy];NSMutableDictionary *shared=LE.network.lastObject;CHECK(retained[@"raw"]!=nil);[LE resignActive];CHECK(shared[@"raw"]==nil);
-    [LE background];CHECK(!LE.capture);CHECK(!LE.reveal);CHECK(LE.network.count==0);
-    [LE resetApplied];[LE.edits removeAllObjects];[LE save];
+    // Keep the old recordRequest: policy gate covered by the current immutable snapshot API.
+    NSDictionary *safeFields=LECompletionSnapshot(LERequestSnapshot(request,NO),response,nil,nil,NO);
+    [LE recordSnapshot:safeFields raw:nil];CHECK(LE.network.count==1);
+    CHECK(![safeFields.description containsString:@"secretvalue"]);CHECK(![safeFields.description containsString:@"/private/token"]);
+    [LE.network removeAllObjects];
+    LE.reveal=YES;LE.revealUntil=[NSDate dateWithTimeIntervalSinceNow:30];LEDataTask=LEFakeTask;
+    __weak NSURLResponse *weakResponse;
+    __weak NSData *weakData;
+    @autoreleasepool {
+        NSMutableURLRequest *large=[request mutableCopy];
+        large.HTTPBody=[[NSMutableData alloc] initWithLength:1024*1024];
+        fixtureData=[[NSMutableData alloc] initWithLength:1024*1024];
+        fixtureResponse=[[NSHTTPURLResponse alloc] initWithURL:large.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{}];
+        weakResponse=fixtureResponse;weakData=fixtureData;
+        for(NSUInteger i=0;i<60;i++)LERunFakeRequest(large);
+        fixtureResponse=nil;fixtureData=nil;
+    }
+    CHECK(callbacks==60);CHECK(atomic_load(&LEPending)==LEMaxPending);CHECK(weakResponse==nil);CHECK(weakData==nil);
+    dispatch_async(dispatch_get_main_queue(),^{
+        CHECK(atomic_load(&LEPending)==0);CHECK(LE.network.count==LEMaxPending);
+        NSDictionary *raw=LE.network.firstObject[@"raw"];CHECK(raw!=nil);
+        CHECK([raw[@"requestBody"] length]==8192);CHECK([raw[@"responseBody"] length]==8192);
+        CHECK(![raw[@"url"] containsString:@"secretvalue"]);CHECK(![raw[@"url"] containsString:@"user:"]);
+        for(NSUInteger i=0;i<60;i++)[LE recordSnapshot:safeFields raw:nil];
+        CHECK(LE.network.count==40);
+        [LE.network removeAllObjects];LERunFakeRequest(request);
+        CHECK(atomic_load(&LEPending)==1);
+        [LE resignActive];LE.capture=YES;
+        dispatch_async(dispatch_get_main_queue(),^{
+            CHECK(atomic_load(&LEPending)==0);CHECK(LE.network.count==0);
+            [LE background];CHECK(!LE.capture);CHECK(!LE.reveal);CHECK(LE.network.count==0);
+            [LE resetApplied];[LE.edits removeAllObjects];[LE save];[self finish:home root:root];
+        });
+    });
+}
+- (void)finish:(NSURL *)home root:(UIView *)root {
     NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"scope":@"UIKit fixture, not arbitrary guest or device clearance"};
     NSURL *output=[home URLByAppendingPathComponent:@"Documents/LiveEditTests.json"];[[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil] writeToURL:output atomically:YES];
     UILabel *done=[[UILabel alloc] initWithFrame:root.bounds];done.text=failures.count?@"FAIL":@"PASS";[root addSubview:done];
