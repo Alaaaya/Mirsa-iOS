@@ -271,6 +271,7 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 @interface KBBar : UIView
 @property(weak) UIResponder *target;
 - (void)reload;
+- (CGFloat)flushShift;
 - (void)stopRepeat;
 - (void)updateStates;
 @end
@@ -279,13 +280,29 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 @end
 
 static KBBar *KBShared;
+static CGRect KBKeyboardScreenFrame; // last docked keyboard frame in screen coordinates, CGRectNull when hidden/unknown
+// The bar keeps KBBarPad of padding below its last capsule. UIKeyboard frame notifications may report a rect that already includes the
+// input accessory (bar origin at the rect top) or only the keyboard (bar above the rect). Both are handled from the measured rects,
+// the target is the real keyboard top and the capsule bottom is moved onto it. No distance cutoff: the capsule always lands on that edge.
+static const CGFloat KBBarPad=4;
+static CGFloat KBKeyboardTargetTop(CGRect keyboard,CGRect barScreen){
+    BOOL includesAccessory=CGRectGetMinY(barScreen)>=keyboard.origin.y-0.5;
+    return includesAccessory?keyboard.origin.y+barScreen.size.height:keyboard.origin.y;
+}
+static CGFloat KBFlushShift(CGRect keyboard,CGRect barScreen,CGSize screen){
+    if(CGRectIsNull(keyboard)||CGRectIsEmpty(keyboard)||CGRectIsEmpty(barScreen))return 0;
+    if(keyboard.origin.y>=screen.height-0.5)return 0;                       // hidden or offscreen
+    if(keyboard.size.width<screen.width-1||keyboard.origin.x>1)return 0;      // floating/undocked: left to the system, not handled
+    if(CGRectGetMinX(barScreen)>=CGRectGetMaxX(keyboard)||CGRectGetMaxX(barScreen)<=CGRectGetMinX(keyboard))return 0;
+    return KBKeyboardTargetTop(keyboard,barScreen)-CGRectGetMaxY(barScreen)+KBBarPad;
+}
 static __weak UIResponder *KBActiveField;
 
 @implementation KBBar {
     UIStackView *_tools;UIScrollView *_emoji;UIStackView *_emojiStack;
     NSMutableDictionary<NSString*,UIButton*> *_buttons;
     UIScrollView *_content; UIView *_toolCap,*_emojiCap; UIButton *_gear,*_hide; UIVisualEffectView *_toolEffect,*_emojiEffect; NSString *_effectKey;
-    CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
+    CGFloat _shift; CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
 }
 - (instancetype)init{
     self=[super initWithFrame:CGRectMake(0,0,320,KBRowHeight+8)];
@@ -303,7 +320,7 @@ static __weak UIResponder *KBActiveField;
     UIButton *b=[UIButton buttonWithType:UIButtonTypeCustom];
     UIImageSymbolConfiguration *c=[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold];
     [b setImage:[UIImage systemImageNamed:sym withConfiguration:c] forState:UIControlStateNormal];
-    b.tintColor=UIColor.whiteColor;
+    b.tintColor=UIColor.whiteColor;b.imageView.contentMode=UIViewContentModeScaleAspectFit;b.imageView.clipsToBounds=NO;
     b.accessibilityLabel=KT(key);b.accessibilityIdentifier=key;
     b.translatesAutoresizingMaskIntoConstraints=NO;
     [b.widthAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
@@ -374,7 +391,7 @@ static __weak UIResponder *KBActiveField;
         [(single?_tools:_emojiStack) addArrangedSubview:button];
     }
     _emojiCap.hidden=single||!emoji||!list.count;
-    CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4)+4;
+    CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4)+KBBarPad;
     CGRect frame=self.frame;frame.size.height=height;self.frame=frame;
     [self invalidateIntrinsicContentSize];[self setNeedsLayout];[self.superview setNeedsLayout];[self updateStates];
 }
@@ -401,7 +418,16 @@ static __weak UIResponder *KBActiveField;
     _toolCap.backgroundColor=KBBarColor();_emojiCap.backgroundColor=KBBarColor();
     UIColor *foreground=KBForeground(self.traitCollection);
     for(UIButton *button in _buttons.allValues){button.tintColor=foreground;[button setTitleColor:foreground forState:UIControlStateNormal];}
-    CGFloat width=MAX(0,self.bounds.size.width-12),y=4;
+    CGFloat width=MAX(0,self.bounds.size.width-12),y=KBBarPad;
+    {
+        CGFloat shift=0;UIWindow *w=self.window;
+        if(w&&w.screen){
+            CGRect inWindow=[self convertRect:self.bounds toView:nil];
+            CGRect onScreen=[w convertRect:inWindow toCoordinateSpace:w.screen.coordinateSpace];
+            shift=KBFlushShift(KBKeyboardScreenFrame,onScreen,w.screen.bounds.size);
+        }
+        _shift=shift;y+=shift;
+    }
     BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
     if(compact!=_compact){_compact=compact;[self reload];}
     _toolCap.clipsToBounds=YES;_emojiCap.clipsToBounds=YES;
@@ -422,6 +448,13 @@ static __weak UIResponder *KBActiveField;
     }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];[self setNeedsLayout];}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event{
+    if([super pointInside:point withEvent:event])return YES;
+    if(_shift==0)return NO;
+    CGRect r=self.bounds;if(_shift>0)r.size.height+=_shift;else{r.origin.y+=_shift;r.size.height-=_shift;}
+    return CGRectContainsPoint(r,point);
+}
+- (CGFloat)flushShift{return _shift;}
 - (CGSize)intrinsicContentSize{return CGSizeMake(UIViewNoIntrinsicMetric,self.frame.size.height);}
 - (void)updateStates{
     [self setNeedsLayout];
@@ -682,8 +715,12 @@ static __weak UIResponder *KBActiveField;
 + (void)background:(NSNotification *)n{(void)n;[self detach:nil];}
 + (void)configChanged:(NSNotification *)n{(void)n;[KBShared reload];}
 + (void)selection:(NSNotification *)n{if(n.object==KBActiveField)[KBShared updateStates];}
-+ (void)keyboardHidden:(NSNotification *)n{(void)n;[KBShared stopRepeat];}
-+ (void)keyboardChanged:(NSNotification *)n{(void)n;if(KBActiveField&&!KBEligible(KBActiveField))[self detach:nil];[KBShared setNeedsLayout];}
++ (void)keyboardHidden:(NSNotification *)n{(void)n;KBKeyboardScreenFrame=CGRectNull;[KBShared stopRepeat];[KBShared setNeedsLayout];}
++ (void)keyboardChanged:(NSNotification *)n{
+    NSValue *value=n.userInfo[UIKeyboardFrameEndUserInfoKey];
+    if([value isKindOfClass:NSValue.class])KBKeyboardScreenFrame=value.CGRectValue;
+    if(KBShared.window)[KBShared setNeedsLayout];
+if(KBActiveField&&!KBEligible(KBActiveField))[self detach:nil];[KBShared setNeedsLayout];}
 @end
 
 static void KBObserveSelection(Class cls){
@@ -715,6 +752,8 @@ __attribute__((constructor)) static void MirsaKeyboardBarInit(void){
         [nc addObserver:KBController.class selector:@selector(keyboardHidden:) name:UIKeyboardWillHideNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(keyboardHidden:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIKeyboardDidChangeFrameNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:MirsaKeyboardBarConfigDidChange object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:UIContentSizeCategoryDidChangeNotification object:nil];

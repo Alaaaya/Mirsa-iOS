@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.21"
+  MIRSA_RELEASE_BUILD: "8.544.22"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -139,19 +139,32 @@ jobs:
           python3 keyboard-bar/test_settings.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
+      - name: Build exact authorized inspector asset and verify all nine hash gates
+        timeout-minutes: 3
+        run: python3 scripts/rebuild-authorized-inspector.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        timeout-minutes: 2
+        with:
+          name: authorized-inspector-build-proof
+          path: build/authorized-inspector/
+          if-no-files-found: warn
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
+        timeout-minutes: 7
         run: |
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x["name"].startswith("iPhone")))')
-          xcrun simctl boot "$DEVICE" || true
-          bash live-edit/simulator-tests.sh
-          bash keyboard-bar/simulator-tests.sh
-          xcrun simctl shutdown "$DEVICE"
+          mkdir -p build/keyboard-fixture
+          trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
+          python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
+          python3 scripts/run-fixture-bounded.py --seconds 180 --log build/keyboard-fixture/inspector-fixture.log -- bash live-edit/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 90 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
           python3 live-edit/test_source.py
           python3 live-edit/generate-strings.py --check
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
+        timeout-minutes: 2
         with:
           name: keyboard-fixture-diagnostics
           path: build/keyboard-fixture/
@@ -167,8 +180,9 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          # Hark ownership freeze: do not run bash live-edit/build.sh or change bundled inspector bytes.
-          git diff --exit-code -- ios-app/LiveEditAssets ios-app/InspectorAssets
+          # Authorized asset was built and committed above from the exact reviewed source.
+          python3 live-edit/test_source.py
+          git diff --exit-code -- ios-app/LiveEditAssets live-edit/build-proof.json ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
@@ -296,8 +310,9 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          # Hark ownership freeze: do not run bash live-edit/build.sh or change bundled inspector bytes.
-          git diff --exit-code -- ios-app/LiveEditAssets ios-app/InspectorAssets
+          # Authorized asset was built and committed above from the exact reviewed source.
+          python3 live-edit/test_source.py
+          git diff --exit-code -- ios-app/LiveEditAssets live-edit/build-proof.json ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh

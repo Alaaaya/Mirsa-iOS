@@ -5,33 +5,50 @@ cd "$(dirname "$0")/.."
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
+# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 85s (central bounds the whole script at 90s).
+to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
+import subprocess,sys
+try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.join(sys.argv[2:])[:200],file=sys.stderr); sys.exit(124)
+PYTO
+}
+SELF=$$
+( sleep 85; echo 'keyboard fixture lifecycle exceeded 85s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
+WATCHDOG=$!
+cleanup(){ kill $WATCHDOG 2>/dev/null || true; to 3 xcrun simctl terminate booted com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+trap cleanup EXIT
 APP="$WORK/KeyboardBarTests.app"
 mkdir -p "$APP"
-xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
+to 30 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
 python3 - "$APP" <<'PY'
 import pathlib,plistlib,sys
 p=pathlib.Path(sys.argv[1])/'Info.plist'
 p.write_bytes(plistlib.dumps(dict(CFBundleExecutable='KeyboardBarTests',CFBundleIdentifier='com.alaa.mirsa.keyboard.fixture',CFBundleName='KeyboardBarTests',CFBundlePackageType='APPL',CFBundleShortVersionString='1.0',CFBundleVersion='1',MinimumOSVersion='15.0',UIDeviceFamily=[1,2],UILaunchScreen={})))
 PY
-codesign --force --sign - "$APP"
-xcrun simctl bootstatus booted -b
-xcrun simctl install booted "$APP"
+to 8 codesign --force --sign - "$APP"
+# The real software keyboard must be visible: disconnect the simulator hardware keyboard before launch.
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
+to 10 xcrun simctl bootstatus booted -b
+to 10 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
-LAUNCH=$(xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
+LAUNCH=$(to 10 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
 printf '%s\n' "$LAUNCH" | tee build/keyboard-fixture/launch.log
 PID=$(printf '%s\n' "$LAUNCH" | awk '/com.alaa.mirsa.keyboard.fixture:/{print $NF}')
 test -n "$PID"
-CONTAINER=$(xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
+CONTAINER=$(to 5 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
 if python3 - "$CONTAINER/Documents/KeyboardBarTests.json" "$PID" "$PWD/build/keyboard-fixture" <<'PYRESULT'
 import json,pathlib,sys,time,subprocess,os
-p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3])
+p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
+shots=set()
 start=time.monotonic();sampled=False
-while time.monotonic()-start < 90:
+while time.monotonic()-start < 45:
  if p.exists(): break
+ for name in ('single','double'):
+  if name not in shots and (docs/('shot-%s.ready'%name)).exists():
+   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
- if not sampled and time.monotonic()-start >= 35:
+ if not sampled and time.monotonic()-start >= 25:
   sampled=True
   with (out/'sample-command.log').open('w') as log:
    try:
@@ -40,9 +57,9 @@ while time.monotonic()-start < 90:
     log.write('sample exit='+str(result.returncode)+'\n')
    except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the unchanged 90-second bound')
+else: raise SystemExit('UIKit fixture did not produce its result within the 45-second fixture bound within the 90-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
-assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 50,result
+assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 111 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT
 then
   cp "$CONTAINER/Documents/KeyboardBarTests.json" build/keyboard-fixture/result.json
