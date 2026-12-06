@@ -478,6 +478,28 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try SigningSoundStore.appliedResources(in: workspace.app))
     }
 
+    func testSequentialWorkspaceEditsPreserveBothSoundHashesInPackedArchive() throws {
+        let (root, ipa) = try fixture()
+        let first = try SigningSoundWorkspace.open(ipa)
+        let additional = first.app.appendingPathComponent("second.wav")
+        try audio(additional)
+        let input = root.appendingPathComponent("replacement.wav")
+        try audio(input, frames: 4000)
+        let tone = try XCTUnwrap(first.entries.first { $0.id == "tone.wav" })
+        try first.replace(tone, with: input)
+        let firstIPA = try first.signingInput()
+        let second = try SigningSoundWorkspace.open(firstIPA)
+        let firstHashes = try SigningSoundStore.appliedResources(in: second.app)
+        XCTAssertEqual(Set(firstHashes.keys), ["tone.wav"])
+        let next = try XCTUnwrap(second.entries.first { $0.id == "second.wav" })
+        try second.replace(next, with: input)
+        let secondIPA = try second.signingInput()
+        let final = try SigningSoundWorkspace.open(secondIPA)
+        let hashes = try SigningSoundStore.appliedResources(in: final.app)
+        XCTAssertEqual(Set(hashes.keys), ["tone.wav", "second.wav"])
+        XCTAssertEqual(hashes["tone.wav"], firstHashes["tone.wav"])
+    }
+
     func testEveryStringHasAllFiveLanguages() {
         for key in SigningSoundText.Key.allCases {
             XCTAssertEqual(SigningSoundText.values[key]?.count, 5)

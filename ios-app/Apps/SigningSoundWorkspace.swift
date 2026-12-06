@@ -450,6 +450,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         defer { if !completed { try? FileManager.default.removeItem(at: packRoot) } }
         try FileManager.default.copyItem(at: extraction, to: packRoot)
         let copiedApp = try IPAEditorService.app(in: packRoot)
+        let previous = try SigningSoundStore.appliedResources(in: copiedApp)
         for (relative, replacement) in selected {
             try Task.checkCancellation()
             let target = try Self.safeFile(relative, inside: copiedApp)
@@ -462,7 +463,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             guard try Data(contentsOf: target) == data else { throw Self.fail(.invalid) }
             try Self.validatePlayback(target, matching: policy)
         }
-        try SigningSoundStore.recordApplied(paths: Array(selected.keys), in: copiedApp)
+        try SigningSoundStore.recordApplied(paths: Array(selected.keys), in: copiedApp, previous: previous)
         let ipa = root.appendingPathComponent("edited-\(UUID().uuidString).ipa")
         do {
             try IPAEditorService.run("pack", input: packRoot, output: ipa)
