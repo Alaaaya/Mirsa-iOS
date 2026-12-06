@@ -62,6 +62,18 @@ static void LERunFakeRequest(NSURLRequest *request) {
     NSMutableDictionary *badIndex=[edit mutableCopy];badIndex[@"path"]=@[@{@"class":@"UILabel",@"id":@"ok",@"index":@(-1)}];CHECK(!LEValidEdit(badIndex));
     [LE apply:edit[@"props"] to:label];CHECK([label.text isEqual:@"Fixture edit"]);CHECK(label.font.pointSize==22);CHECK(fabs(label.alpha-.8)<.001);CHECK(label.layer.cornerRadius==4);
     [LE restore:label];CHECK([label.text isEqual:@"Fixture original"]);CHECK(label.alpha==1);CHECK(label.layer.cornerRadius==0);
+    UILabel *styled=[[UILabel alloc] initWithFrame:CGRectMake(20,200,200,40)];
+    NSAttributedString *styledText=[[NSAttributedString alloc] initWithString:@"Styled" attributes:@{NSForegroundColorAttributeName:UIColor.systemRedColor,NSFontAttributeName:[UIFont boldSystemFontOfSize:18]}];
+    styled.attributedText=styledText;[root addSubview:styled];
+    [LE apply:@{@"text":@"Restyled"} to:styled];
+    CHECK([styled.text isEqual:@"Restyled"]);CHECK(styled.attributedText!=nil);
+    CHECK([[styled.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:nil] isEqual:UIColor.systemRedColor]);
+    [LE restore:styled];CHECK([styled.text isEqual:@"Styled"]);
+    UIColor *origColor=label.textColor;UIFont *origFont=label.font;
+    [LE apply:@{@"textColor":@[@1,@0,@0,@1],@"fontName":@"serif"} to:label];
+    CGFloat cr=0,cg=0,cb=0,ca=0;[label.textColor getRed:&cr green:&cg blue:&cb alpha:&ca];
+    CHECK(cr==1 && cg==0 && cb==0 && ca==1);CHECK(label.font!=origFont);
+    [LE restore:label];CHECK([label.textColor isEqual:origColor]);CHECK(label.font==origFont);
     LE.selected=label;[LE change:@"text" value:@"Persisted replacement"];CHECK([label.text isEqual:@"Persisted replacement"]);CHECK(LE.edits.count==1);
     NSDictionary *onDisk=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:LE.store] options:0 error:nil];CHECK([onDisk[@"bundle"] isEqual:NSBundle.mainBundle.bundleIdentifier]);CHECK([onDisk[@"edits"] count]==1);
     CHECK(![[[NSString alloc] initWithData:[NSData dataWithContentsOfURL:LE.store] encoding:NSUTF8StringEncoding] containsString:@"Fixture original"]);
@@ -100,6 +112,15 @@ static void LERunFakeRequest(NSURLRequest *request) {
     pass.clipsToBounds=NO;budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture,CGPointMake(270,20),0,&budget,&blocked)==front);
     front.transform=CGAffineTransformMakeRotation(.2);CGPoint transformed=[front convertPoint:CGPointMake(10,10) toView:fixture];budget=5000;blocked=NO;
     CHECK(LEVisibleViewAtPoint(fixture,transformed,0,&budget,&blocked)==front);
+    // A transparent system layer covering the point as a sibling must never win over the real element.
+    UIView *fixture2=[[UIView alloc] initWithFrame:CGRectMake(0,0,250,250)];
+    UILabel *underLabel=[[UILabel alloc] initWithFrame:CGRectMake(10,10,90,30)];underLabel.text=@"Under";[fixture2 addSubview:underLabel];
+    _UITestPassthroughView *cover=[[_UITestPassthroughView alloc] initWithFrame:fixture2.bounds];[fixture2 addSubview:cover];
+    budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture2,CGPointMake(20,20),0,&budget,&blocked)==underLabel);
+    UIView *clearCover=[[UIView alloc] initWithFrame:fixture2.bounds];clearCover.backgroundColor=UIColor.clearColor;[fixture2 addSubview:clearCover];
+    budget=5000;blocked=NO;CHECK(LEVisibleViewAtPoint(fixture2,CGPointMake(20,20),0,&budget,&blocked)==underLabel);
+    NSMutableArray *coverStack=[NSMutableArray array];budget=5000;blocked=NO;LECollect(fixture2,CGPointMake(20,20),0,&budget,1,coverStack,&blocked);
+    CHECK(coverStack.count==1);CHECK(coverStack[0]==underLabel);
     UILabel *emptyLabel=[UILabel new];CHECK(!LEContent(emptyLabel));
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];button.backgroundColor=UIColor.clearColor;CHECK(!LEContent(button));[button setTitle:@"Normal" forState:UIControlStateNormal];[button setTitle:@"Selected" forState:UIControlStateSelected];
     button.selected=YES;[LE apply:@{@"text":@"Changed",@"buttonState":@(UIControlStateSelected),@"size":@23} to:button];CHECK([button.currentTitle isEqual:@"Changed"]);CHECK([[button titleForState:UIControlStateNormal] isEqual:@"Normal"]);CHECK(button.titleLabel.font.pointSize==23);
@@ -146,6 +167,14 @@ static void LERunFakeRequest(NSURLRequest *request) {
     NSURL *sample=[dir URLByAppendingPathComponent:@"sample.txt"];NSData *sampleData=[@"fixture file" dataUsingEncoding:NSUTF8StringEncoding];[sampleData writeToURL:sample atomically:YES];CHECK([[LE readFile:sample] isEqual:sampleData]);CHECK([LE deleteFile:sample]);CHECK([LE readFile:sample]==nil);
     CHECK(![LE safeFile:[home URLByAppendingPathComponent:@"Library/Preferences/secret.plist"]]);CHECK(![LE safeFile:[home URLByAppendingPathComponent:@"Library/Cookies/test"]]);CHECK(![LE safeFile:[home URLByAppendingPathComponent:@"Documents/accounts/test"]]);CHECK(![LE safeFile:[NSURL fileURLWithPath:@"/etc/passwd"]]);
     NSURL *link=[dir URLByAppendingPathComponent:@"escape"];[NSFileManager.defaultManager createSymbolicLinkAtPath:link.path withDestinationPath:@"/etc" error:nil];CHECK(![LE safeFile:[link URLByAppendingPathComponent:@"passwd"]]);[NSFileManager.defaultManager removeItemAtURL:link error:nil];
+    LEInstallFileLog();atomic_store(&LEWantsFileLog,true);
+    NSString *logPath=[dir.path stringByAppendingPathComponent:@"logged.txt"];
+    CHECK([[NSFileManager defaultManager] createFileAtPath:logPath contents:[@"logged" dataUsingEncoding:NSUTF8StringEncoding] attributes:nil]);
+    CHECK(LEFileLogEntries.count>=1);
+    CHECK([LEFileLogEntries.lastObject[@"method"] isEqual:@"create"]);
+    CHECK([LEFileLogEntries.lastObject[@"path"] containsString:@"logged.txt"]);
+    atomic_store(&LEWantsFileLog,false);
+    [[NSFileManager defaultManager] removeItemAtPath:logPath error:nil];
     LE.capture=YES;NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://user:password@example.invalid/private/token?secret=secretvalue"]];request.HTTPMethod=@"POST";[request setValue:@"Bearer secretvalue" forHTTPHeaderField:@"Authorization"];request.HTTPBody=[@"password=secretvalue" dataUsingEncoding:NSUTF8StringEncoding];
     NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Set-Cookie":@"session=secretvalue"}];
     // Keep the old recordRequest: policy gate covered by the current immutable snapshot API.

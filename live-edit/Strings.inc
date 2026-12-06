@@ -61,6 +61,18 @@ static NSString *LT(NSString *key) {
 @"metadata":@[@"Properties, ivars and methods",@"الخصائص والمتغيرات والدوال",@"Eigenschaften, Ivars und Methoden",@"Taybetmendî, ivar û rêbaz",@"تایبەتمەندی، گۆڕاو و میتۆد"],
 @"frame":@[@"Frame (x,y,width,height)",@"الإطار (x,y,عرض,ارتفاع)",@"Rahmen (x,y,Breite,Höhe)",@"Çarçove (x,y,firehî,bilindahî)",@"چوارچێوە (x,y,پانی,بەرزی)"],
 @"objects":@[@"Observed live objects",@"العناصر الحية المرصودة",@"Beobachtete aktive Objekte",@"Hêmanên zindî yên dîtî",@"توخمە زیندووە بینراوەکان"],
-@"objectsCoverage":@[@"Bounded weak registry of observed UIKit views only. Not a full process heap. Metadata is read-only; no method execution or private ivar access.",@"سجل محدود وضعيف للعناصر المرصودة من UIKit فقط، مو كل ذاكرة التطبيق. بيانات الخصائص والدوال للعرض فقط بلا تنفيذ أو قراءة متغيرات خاصة.",@"Begrenztes schwaches Register beobachteter UIKit-Ansichten. Kein vollständiger Prozess-Heap. Metadaten nur lesbar, keine Methodenausführung oder privaten Ivar-Zugriffe.",@"Tomara qels û bisînor a dîmenên UIKit yên dîtî tenê. Ne hemû bîra pêvajoyê ye. Metadata tenê ji bo xwendinê ye.",@"تەنیا تۆمارێکی سنوورداری لاوازی دیمەنە بینراوەکانی UIKit ـە، نەک هەموو بیرگەی پرۆسە. زانیارییەکان تەنیا بۆ خوێندنەوەن."]
+@"objectsCoverage":@[@"Bounded weak registry of observed UIKit views only. Not a full process heap. Metadata is read-only; no method execution or private ivar access.",@"سجل محدود وضعيف للعناصر المرصودة من UIKit فقط، مو كل ذاكرة التطبيق. بيانات الخصائص والدوال للعرض فقط بلا تنفيذ أو قراءة متغيرات خاصة.",@"Begrenztes schwaches Register beobachteter UIKit-Ansichten. Kein vollständiger Prozess-Heap. Metadaten nur lesbar, keine Methodenausführung oder privaten Ivar-Zugriffe.",@"Tomara qels û bisînor a dîmenên UIKit yên dîtî tenê. Ne hemû bîra pêvajoyê ye. Metadata tenê ji bo xwendinê ye.",@"تەنیا تۆمارێکی سنوورداری لاوازی دیمەنە بینراوەکانی UIKit ـە، نەک هەموو بیرگەی پرۆسە. زانیارییەکان تەنیا بۆ خوێندنەوەن."],
+@"apply":@[@"Apply",@"تطبيق",@"Anwenden",@"Bicîh bîne",@"جێبەجێکردن"],
+@"emptyLog":@[@"Log is empty",@"السجل فاضي",@"Protokoll ist leer",@"Tomar vala ye",@"تۆمارەکە بەتاڵە"],
+@"fileLog":@[@"File log",@"سجل الملفات",@"Dateiprotokoll",@"Tomara pelan",@"تۆماری فایل"],
+@"fileLogOff":@[@"File logging off",@"تسجيل الملفات مطفي",@"Dateiprotokoll aus",@"Tomara pelan girtî ye",@"تۆمارکردنی فایل ناچالاکە"],
+@"fileLogOn":@[@"File logging on",@"تسجيل الملفات شغال",@"Dateiprotokoll ein",@"Tomara pelan vekirî ye",@"تۆمارکردنی فایل چالاکە"],
+@"fontBold":@[@"Bold",@"عريض",@"Fett",@"Stûr",@"قەڵەو"],
+@"fontMono":@[@"Monospaced",@"أحادي المسافة",@"Monospace",@"Monospace",@"مۆنۆسپەیس"],
+@"fontName":@[@"Font",@"الخط",@"Schrift",@"Tîp",@"فۆنت"],
+@"fontRounded":@[@"Rounded",@"مستدير",@"Abgerundet",@"Girover",@"خڕ"],
+@"fontSerif":@[@"Serif",@"مذيل",@"Serif",@"Serif",@"سێریف"],
+@"fontSystem":@[@"System",@"النظام",@"System",@"Sîstem",@"سیستەم"],
+@"textColor":@[@"Text color",@"لون النص",@"Textfarbe",@"Rengê nivîsê",@"ڕەنگی دەق"]
 };});return table[key][col] ?: key;
 }

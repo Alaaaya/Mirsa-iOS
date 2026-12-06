@@ -11,14 +11,21 @@
 #import <stdatomic.h>
 #import <time.h>
 
-// All view operations and edit persistence stay on the main queue. No selectors from imports.
+// Live inspector for signed apps. Written from scratch for Mirsa: an in-process
+// UIKit inspector with a floating toolbar, tap selection, a searchable element
+// tree, live property editing, a network log, a file-operation log and a
+// UserDefaults editor. No selectors from imports, no private writes, no
+// execution of foreign code. All view operations and edit persistence stay on
+// the main queue.
 static NSString *LT(NSString *key);
 static NSString * const LEName = @"MirsaLiveEdit";
 static _Atomic(bool) LEWantsCapture=false;
 static _Atomic(bool) LEWantsRaw=false;
+static _Atomic(bool) LEWantsFileLog=false;
 static atomic_uint_fast64_t LECaptureGeneration=0, LERawGeneration=0, LERawDeadline=0;
 static atomic_uint LEPending=0;
 enum { LEMaxPending=12 };
+static NSMutableArray *LEFileLogEntries;
 static uint64_t LENow(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 static BOOL LEAcquirePending(void) {
     unsigned n=atomic_load(&LEPending);
@@ -33,6 +40,18 @@ static NSString *LEBoundString(NSString *s,NSUInteger max) {
     unichar chars[8192];n=MIN(n,sizeof(chars)/sizeof(chars[0]));
     if(n)[s getCharacters:chars range:NSMakeRange(0,n)];
     return n?[[NSString alloc] initWithCharacters:chars length:n]:@"";
+}
+static void LEFileLogAppend(NSDictionary *entry) {
+    if(!LEFileLogEntries)LEFileLogEntries=[NSMutableArray array];
+    [LEFileLogEntries addObject:entry];
+    while(LEFileLogEntries.count>100)[LEFileLogEntries removeObjectAtIndex:0];
+}
+static void LEFileLogNote(NSString *method,NSString *path) {
+    if(!atomic_load(&LEWantsFileLog))return;
+    if(!path || [path containsString:LEName])return;
+    NSDictionary *entry=@{@"time":[NSDate date],@"method":method,@"path":LEBoundString(path,512)};
+    if([NSThread isMainThread])LEFileLogAppend(entry);
+    else dispatch_async(dispatch_get_main_queue(),^{LEFileLogAppend(entry);});
 }
 static NSDictionary *LEHeaderSnapshot(NSDictionary *headers,BOOL raw) {
     NSMutableDictionary *result=[NSMutableDictionary dictionary];NSUInteger budget=raw?8192:4096;
@@ -98,15 +117,30 @@ static NSString *LEText(UIView *v) {
     if([v isKindOfClass:UIButton.class]){UIButton *b=(id)v;if(@available(iOS 15.0,*)){if(b.configuration)return b.configuration.title ?: b.configuration.attributedTitle.string;}return b.currentTitle;}
     return nil;
 }
+// Replace the string of an attributed value while keeping the attributes of
+// the first character, so styled labels keep their look after an edit.
+static void LESetAttributedString(id target,NSAttributedString *current,NSString *text) {
+    if(!current){if([target respondsToSelector:@selector(setText:)])[target setText:text];return;}
+    NSMutableAttributedString *m=[current mutableCopy];
+    [m replaceCharactersInRange:NSMakeRange(0,m.length) withString:text ?: @""];
+    if([target isKindOfClass:UILabel.class])[(UILabel *)target setAttributedText:m];
+    else if([target isKindOfClass:UITextField.class])[(UITextField *)target setAttributedText:m];
+    else if([target isKindOfClass:UITextView.class])[(UITextView *)target setAttributedText:m];
+}
 static void LESetText(UIView *v,NSString *text) {
-    if([v isKindOfClass:UILabel.class])[(UILabel *)v setText:text];
-    else if([v isKindOfClass:UITextField.class])[(UITextField *)v setText:text];
-    else if([v isKindOfClass:UITextView.class])[(UITextView *)v setText:text];
+    if([v isKindOfClass:UILabel.class]){UILabel *l=(id)v;if(l.attributedText)LESetAttributedString(l,l.attributedText,text);else [l setText:text];}
+    else if([v isKindOfClass:UITextField.class]){UITextField *f=(id)v;if(f.attributedText)LESetAttributedString(f,f.attributedText,text);else [f setText:text];}
+    else if([v isKindOfClass:UITextView.class]){UITextView *t=(id)v;if(t.attributedText)LESetAttributedString(t,t.attributedText,text);else [t setText:text];}
     else if([v isKindOfClass:UIButton.class]){
         UIButton *b=(id)v;
         if(@available(iOS 15.0,*)){if(b.configuration){UIButtonConfiguration *c=[b.configuration copy];c.attributedTitle=nil;c.title=text;b.configuration=c;return;}}
         [b setAttributedTitle:nil forState:b.state];[b setTitle:text forState:b.state];
     }
+}
+// Set a button title for one recorded state only, so other states keep theirs.
+static void LESetTextForState(UIButton *b,NSString *text,UIControlState state) {
+    if(@available(iOS 15.0,*)){if(b.configuration){UIButtonConfiguration *c=[b.configuration copy];c.attributedTitle=nil;c.title=text;b.configuration=c;return;}}
+    [b setAttributedTitle:nil forState:state];[b setTitle:text forState:state];
 }
 static UIFont *LEFont(UIView *v) {
     if([v isKindOfClass:UILabel.class])return [(UILabel *)v font];
@@ -121,31 +155,91 @@ static void LESetFont(UIView *v,UIFont *font) {
     else if([v isKindOfClass:UITextView.class])[(UITextView *)v setFont:font];
     else if([v isKindOfClass:UIButton.class] && ![(UIButton *)v configuration])[(UIButton *)v titleLabel].font=font;
 }
-static BOOL LEPassthrough(UIView *v) {
-    NSString *name=NSStringFromClass(v.class);
-    return [name hasPrefix:@"_UI"] && [name.lowercaseString containsString:@"passthrough"];
+// Font families offered by the properties page. Names are persisted, sizes are not.
+static UIFont *LEFontWithDesign(NSString *design,CGFloat size) {
+    UIFontDescriptor *base=[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleBody];
+    if([design isEqual:@"bold"])return [UIFont boldSystemFontOfSize:size];
+    if([design isEqual:@"mono"])return [UIFont monospacedSystemFontOfSize:size weight:UIFontWeightRegular];
+    if([design isEqual:@"serif"])return [UIFont fontWithDescriptor:[base fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif] size:size];
+    if([design isEqual:@"rounded"])return [UIFont fontWithDescriptor:[base fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded] size:size];
+    return [UIFont systemFontOfSize:size];
 }
-static BOOL LEContent(UIView *v) {
-    if(LEPassthrough(v) || [v isKindOfClass:UIWindow.class])return NO;
+static UIColor *LETextColor(UIView *v) {
+    if([v isKindOfClass:UILabel.class])return [(UILabel *)v textColor];
+    if([v isKindOfClass:UITextField.class])return [(UITextField *)v textColor];
+    if([v isKindOfClass:UITextView.class])return [(UITextView *)v textColor];
+    if([v isKindOfClass:UIButton.class])return [(UIButton *)v titleColorForState:UIControlStateNormal];
+    return nil;
+}
+static void LESetTextColor(UIView *v,UIColor *color) {
+    if(!color)return;
+    if([v isKindOfClass:UILabel.class])[(UILabel *)v setTextColor:color];
+    else if([v isKindOfClass:UITextField.class])[(UITextField *)v setTextColor:color];
+    else if([v isKindOfClass:UITextView.class])[(UITextView *)v setTextColor:color];
+    else if([v isKindOfClass:UIButton.class]){
+        UIButton *b=(id)v;
+        if(@available(iOS 15.0,*)){if(b.configuration){UIButtonConfiguration *c=[b.configuration copy];c.baseForegroundColor=color;b.configuration=c;return;}}
+        [b setTitleColor:color forState:UIControlStateNormal];
+    }
+}
+static UIColor *LEColorFromHex(NSString *hex) {
+    if(hex.length!=6)return nil;
+    unsigned int value=0;NSScanner *scan=[NSScanner scannerWithString:hex];
+    if(![scan scanHexInt:&value] || !scan.isAtEnd)return nil;
+    return [UIColor colorWithRed:((value>>16)&255)/255.0 green:((value>>8)&255)/255.0 blue:(value&255)/255.0 alpha:1];
+}
+static NSString *LEHexFromColor(UIColor *color) {
+    CGFloat r=0,g=0,b=0,a=0;
+    if(!color || ![color getRed:&r green:&g blue:&b alpha:&a])return @"";
+    return [NSString stringWithFormat:@"%02X%02X%02X",(unsigned)(r*255),(unsigned)(g*255),(unsigned)(b*255)];
+}
+static NSArray *LERGBA(UIColor *color) {
+    CGFloat r=0,g=0,b=0,a=0;
+    if(!color || ![color getRed:&r green:&g blue:&b alpha:&a])return @[@0,@0,@0,@1];
+    return @[@(r),@(g),@(b),@(a)];
+}
+static UIColor *LEColorFromRGBA(NSArray *c) {
+    if(![c isKindOfClass:NSArray.class] || c.count!=4)return nil;
+    return [UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:[c[3] doubleValue]];
+}
+// A view draws something itself when it has text, an image, a visible
+// background or layer content. Containers without direct content are never
+// tap targets; the walk descends into them instead.
+static BOOL LEDirectContent(UIView *v) {
     if([v isKindOfClass:UILabel.class])return LEText(v).length>0;
     if([v isKindOfClass:UIButton.class]){
         UIButton *button=(id)v;
         return LEText(v).length>0 || button.currentImage!=nil || button.configuration.image!=nil ||
             (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor)>0.01);
     }
-    if(LETextView(v))return YES;
+    if([v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class])return YES;
     if([v isKindOfClass:UIImageView.class])return [(UIImageView *)v image]!=nil;
     return (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor)>0.01) || v.layer.contents!=nil;
 }
+static BOOL LEPassthrough(UIView *v) {
+    NSString *name=NSStringFromClass(v.class);
+    if([name hasPrefix:@"_UI"] && [name.lowercaseString containsString:@"passthrough"])return YES;
+    // Any other private system layer without direct content is structural:
+    // descend into it, never select it. This keeps transparent system layers
+    // from ever becoming the tap target.
+    if([name hasPrefix:@"_UI"] && !LEDirectContent(v))return YES;
+    return NO;
+}
+static BOOL LEContent(UIView *v) {
+    if(LEPassthrough(v) || [v isKindOfClass:UIWindow.class])return NO;
+    return LEDirectContent(v);
+}
 // Front-to-back postorder keeps visible descendants ahead of their containers.
 // Point conversion honors transforms and bounds origins, including scroll offsets.
+// A secure input covering the point blocks the whole pick: nothing under a
+// password field is ever exposed.
 static void LECollect(UIView *v,CGPoint point,NSUInteger depth,NSUInteger *remaining,CGFloat alpha,NSMutableArray *out,BOOL *blocked) {
     if(!v || !*remaining || depth>40 || v.hidden || (alpha*=v.alpha)<=0.01)return;
     --*remaining;BOOL inside=CGRectContainsPoint(v.bounds,point);
     if(!inside && v.clipsToBounds)return;
     if(!LESafeView(v)){if(inside)*blocked=YES;return;}
     // Native controls are semantic leaves; their implementation labels are not separate targets.
-    BOOL control=[v isKindOfClass:UIButton.class] || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class];
+    BOOL control=[v isKindOfClass:UIControl.class] || [v isKindOfClass:UITextView.class];
     if(!control)for(UIView *child in v.subviews.reverseObjectEnumerator){
         LECollect(child,[child convertPoint:point fromView:v],depth+1,remaining,alpha,out,blocked);
         if(*blocked)return;
@@ -185,13 +279,14 @@ static BOOL LEValidEdit(id obj) {
     for (NSString *k in props) {
         id value=props[k];
         if (([k isEqual:@"text"] || [k isEqual:@"placeholder"])) { if (![value isKindOfClass:NSString.class] || [value length]>2000) return NO; }
+        else if ([k isEqual:@"fontName"]) { if (![value isKindOfClass:NSString.class] || [value length]>128) return NO; }
         else if ([k isEqual:@"frame"]) {
             if(![value isKindOfClass:NSArray.class] || [value count]!=4)return NO;
             for(id n in value)if(![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue]) || fabs([n doubleValue])>100000)return NO;
             if([value[2] doubleValue]<0 || [value[3] doubleValue]<0)return NO;
         } else if ([k isEqual:@"buttonState"]) {
             if(![value isKindOfClass:NSNumber.class] || [value unsignedIntegerValue]>15)return NO;
-        } else if ([k isEqual:@"color"]) {
+        } else if ([k isEqual:@"color"] || [k isEqual:@"textColor"]) {
             if (![value isKindOfClass:NSArray.class] || [value count]!=4) return NO;
             for (id n in value) if (![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue]) || [n doubleValue]<0 || [n doubleValue]>1) return NO;
         } else if ([@[@"hidden",@"alpha",@"size",@"radius"] containsObject:k]) {
@@ -228,19 +323,81 @@ static BOOL LEValidEdit(id obj) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)p { [t deselectRowAtIndexPath:p animated:YES]; if(self.choose && p.row<(NSInteger)self.filtered.count) self.choose([self.filtered[p.row] unsignedIntegerValue]); }
 @end
 
+// The inspector lives in its own overlay window above the app, never inside
+// an app window: its views can never be picked, walked or edited by mistake.
+// The root view passes touches through everywhere except on inspector controls.
+@interface MirsaLiveEditOverlayView : UIView
+@end
+@implementation MirsaLiveEditOverlayView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit=[super hitTest:point withEvent:event];
+    return hit==self?nil:hit;
+}
+@end
+@interface MirsaLiveEditOverlayController : UIViewController
+@end
+@implementation MirsaLiveEditOverlayController
+- (void)loadView { self.view=[[MirsaLiveEditOverlayView alloc] initWithFrame:UIScreen.mainScreen.bounds]; }
+@end
+
+// Selection frame: purple border, translucent fill, corner ticks and a class tag.
+@interface MirsaLiveEditHighlight : UIView
+@property(nonatomic,strong) UILabel *tag;
+@end
+@implementation MirsaLiveEditHighlight
+- (instancetype)initWithFrame:(CGRect)frame {
+    if((self=[super initWithFrame:frame])){
+        self.userInteractionEnabled=NO;
+        self.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:.08];
+        self.layer.borderWidth=2;self.layer.borderColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1].CGColor;
+        for(NSUInteger i=0;i<4;i++){
+            UIView *tick=[[UIView alloc] initWithFrame:CGRectZero];
+            tick.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];
+            tick.tag=100+i;[self addSubview:tick];
+        }
+        _tag=[[UILabel alloc] initWithFrame:CGRectZero];
+        _tag.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];
+        _tag.textColor=UIColor.whiteColor;_tag.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        _tag.textAlignment=NSTextAlignmentCenter;_tag.layer.cornerRadius=4;_tag.clipsToBounds=YES;
+        [self addSubview:_tag];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat s=10;
+    NSArray *points=@[[NSValue valueWithCGPoint:CGPointMake(-s/2,-s/2)],[NSValue valueWithCGPoint:CGPointMake(self.bounds.size.width-s/2,-s/2)],[NSValue valueWithCGPoint:CGPointMake(-s/2,self.bounds.size.height-s/2)],[NSValue valueWithCGPoint:CGPointMake(self.bounds.size.width-s/2,self.bounds.size.height-s/2)]];
+    for(NSUInteger i=0;i<4;i++){UIView *tick=[self viewWithTag:100+i];CGPoint p=[points[i] CGPointValue];tick.frame=CGRectMake(p.x,p.y,s,s);}
+    [self.tag sizeToFit];
+    CGRect tagFrame=CGRectMake(0,-self.tag.bounds.size.height-6,self.tag.bounds.size.width+16,self.tag.bounds.size.height+6);
+    if(CGRectGetMinY(tagFrame)<0)tagFrame.origin.y=self.bounds.size.height+6;
+    self.tag.frame=tagFrame;
+}
+@end
+
+@class MirsaLiveEditController;
+@interface MirsaLiveEditProperties : UIViewController <UITextViewDelegate, UITextFieldDelegate>
+@property(nonatomic,weak) MirsaLiveEditController *editor;
+@property(nonatomic,weak) UIView *target;
+- (instancetype)initWithEditor:(MirsaLiveEditController *)editor view:(UIView *)view;
+@end
+
 @interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSMutableDictionary *> *edits;
 @property(nonatomic,strong) NSDictionary<NSString *,NSArray *> *editIndex;
 @property(nonatomic,strong) NSMapTable<UIView *,NSDictionary *> *originals;
 @property(nonatomic,strong) NSHashTable<UIWindow *> *windows;
 @property(nonatomic,weak) UIWindow *window;
+@property(nonatomic,strong) UIWindow *overlayWindow;
 @property(nonatomic,weak) UIView *selected;
 @property(nonatomic,strong) NSPointerArray *pointViews;
 @property(nonatomic,strong) NSHashTable *observed;
 @property(nonatomic,strong) UILabel *info;
 @property(nonatomic) BOOL selecting;
-@property(nonatomic,strong) UIView *highlight;
+@property(nonatomic) BOOL dirty;
+@property(nonatomic,strong) MirsaLiveEditHighlight *highlight;
 @property(nonatomic,strong) UIView *bar;
+@property(nonatomic,strong) UIView *dot;
 @property(nonatomic,strong) UITapGestureRecognizer *selectionTap;
 @property(nonatomic,strong) UINavigationController *navigation;
 @property(nonatomic,strong) NSMutableArray *network;
@@ -256,7 +413,16 @@ static BOOL LEValidEdit(id obj) {
 @property(nonatomic,strong) NSHashTable<UIAlertController *> *secretAlerts;
 - (void)refresh;
 - (void)recordSnapshot:(NSDictionary *)safe raw:(NSDictionary *)raw;
+- (void)change:(NSString *)key value:(id)value view:(UIView *)view;
+- (void)previewChange:(NSString *)key value:(id)value view:(UIView *)view;
+- (void)restore:(UIView *)v;
+- (void)chooseView:(UIView *)v;
+- (void)hierarchy:(UIView *)v;
+- (void)metadata:(UIView *)view;
+- (void)properties;
+- (void)close;
 @end
+
 static MirsaLiveEditController *LE;
 static void LEShare(UIViewController *from, NSURL *url) {
     UIActivityViewController *s=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
@@ -304,7 +470,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:LT(@"live") message:s preferredStyle:UIAlertControllerStyleAlert];[self.secretAlerts addObject:a];
     __weak UIAlertController *weakAlert=a;
     [a addAction:[UIAlertAction actionWithTitle:LT(@"done") style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){(void)x;weakAlert.message=@"••••";}]];
-    [[self presenter] presentViewController:a animated:YES completion:nil];
+    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{a.message=@"••••";});
 }
 - (void)save {
@@ -316,23 +482,33 @@ static void LEShare(UIViewController *from, NSURL *url) {
     while (v.presentedViewController) v=v.presentedViewController;
     return v;
 }
+// Inspector sheets present from the overlay window when it exists, so they
+// never disturb the app window's presentation stack.
+- (UIViewController *)inspectorPresenter {
+    if(self.overlayWindow && self.overlayWindow.rootViewController){
+        UIViewController *v=self.overlayWindow.rootViewController;
+        while (v.presentedViewController) v=v.presentedViewController;
+        return v;
+    }
+    return [self presenter];
+}
 - (void)message:(NSString *)s {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:LT(@"live") message:s preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"done") style:UIAlertActionStyleCancel handler:nil]];
-    [[self presenter] presentViewController:a animated:YES completion:nil];
+    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)ask:(NSString *)title value:(NSString *)value completion:(void (^)(NSString *))block {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *t){ t.text=value; t.autocorrectionType=UITextAutocorrectionTypeNo; }];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){(void)action; block(a.textFields.firstObject.text ?: @"");}]];
-    [[self presenter] presentViewController:a animated:YES completion:nil];
+    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)confirm:(NSString *)title completion:(void (^)(void))block {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:LT(@"confirm") preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){(void)x;block();}]];
-    [[self presenter] presentViewController:a animated:YES completion:nil];
+    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
 }
 - (void)auth:(void (^)(void))block {
     LAContext *ctx=[LAContext new]; NSError *e=nil;
@@ -359,17 +535,23 @@ static void LEShare(UIViewController *from, NSURL *url) {
     else {
         self.navigation=[[UINavigationController alloc] initWithRootViewController:l];self.navigation.view.accessibilityIdentifier=[LEName stringByAppendingString:@".navigation"];self.navigation.navigationBar.tintColor=UIColor.systemPurpleColor;
         l.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
-        [[self presenter] presentViewController:self.navigation animated:YES completion:nil];
+        [[self inspectorPresenter] presentViewController:self.navigation animated:YES completion:nil];
     }
 }
 - (void)dismiss { [self.navigation dismissViewControllerAnimated:YES completion:nil]; }
+- (CGRect)highlightFrameForView:(UIView *)v {
+    CGRect inWindow=[v convertRect:v.bounds toView:self.window];
+    if(self.overlayWindow)return [self.overlayWindow convertRect:inWindow fromWindow:self.window];
+    return inWindow;
+}
 - (void)refresh {
     if (UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+    if (self.dirty) { self.dirty=NO; [self save]; }
     NSMutableDictionary *index=[NSMutableDictionary dictionary];
     for(NSDictionary *e in self.edits)if([e[@"enabled"] boolValue] && [e[@"version"] isEqual:LEVersion()]){NSString *name=[e[@"path"] lastObject][@"class"];if(!index[name])index[name]=[NSMutableArray array];[index[name] addObject:e];}self.editIndex=index;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) if ([scene isKindOfClass:UIWindowScene.class] && scene.activationState==UISceneActivationStateForegroundActive) {
         for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-            if (!w.isKeyWindow || !w.rootViewController || [NSStringFromClass(w.class) containsString:@"TextEffects"]) continue;
+            if (w==self.overlayWindow || !w.isKeyWindow || !w.rootViewController || [NSStringFromClass(w.class) containsString:@"TextEffects"]) continue;
             if (![self.windows containsObject:w]) {
                 [self.windows addObject:w]; UITapGestureRecognizer *g=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open:)];
                 g.numberOfTouchesRequired=3;g.numberOfTapsRequired=2;g.cancelsTouchesInView=NO;g.delegate=self; [w addGestureRecognizer:g];
@@ -378,11 +560,11 @@ static void LEShare(UIViewController *from, NSURL *url) {
         }
     }
     if (self.reveal && [self.revealUntil timeIntervalSinceNow]<=0) {self.reveal=NO;self.revealUntil=nil;[self purgeRaw];}
-    if (self.selected && self.highlight.superview) {self.highlight.frame=[self.selected convertRect:self.selected.bounds toView:self.window];[self updateInfo];}
+    if (self.selected && self.highlight.superview) {self.highlight.frame=[self highlightFrameForView:self.selected];[self.highlight setNeedsLayout];[self updateInfo];}
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
-    if (g==self.selectionTap) return self.selecting && !self.navigation.presentingViewController && ![t.view isDescendantOfView:self.bar];
-    return ![t.view isDescendantOfView:self.bar] && !self.navigation.presentingViewController;
+    if (g==self.selectionTap) return self.selecting && !self.navigation.presentingViewController && ![t.view isDescendantOfView:self.bar] && ![t.view isDescendantOfView:self.dot];
+    return ![t.view isDescendantOfView:self.bar] && ![t.view isDescendantOfView:self.dot] && !self.navigation.presentingViewController;
 }
 - (void)walk:(UIView *)v budget:(NSMutableArray *)budget {
     NSUInteger n=[budget[0] unsignedIntegerValue]; if(n>=5000) return;budget[0]=@(n+1);
@@ -397,6 +579,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSMutableDictionary *o=[@{@"hidden":@(v.hidden),@"alpha":@(v.alpha),@"radius":@(v.layer.cornerRadius),@"frame":[NSValue valueWithCGRect:v.frame],@"background":v.backgroundColor ?: UIColor.clearColor} mutableCopy];
     if([v isKindOfClass:UILabel.class]) {UILabel *l=(id)v; o[@"text"]=l.text ?: @"";o[@"font"]=l.font;o[@"textColor"]=l.textColor;}
     if(LETextView(v))o[@"text"]=LEText(v) ?: @"";
+    if(LETextView(v) && LETextColor(v))o[@"textColor"]=LETextColor(v);
     if(LEFont(v))o[@"font"]=LEFont(v);
     if([v isKindOfClass:UILabel.class] && [(UILabel *)v attributedText])o[@"attributed"]=[(UILabel *)v attributedText];
     if([v isKindOfClass:UITextField.class] && [(UITextField *)v attributedText])o[@"attributed"]=[(UITextField *)v attributedText];
@@ -416,11 +599,12 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if(p[@"alpha"])v.alpha=[p[@"alpha"] doubleValue];
     if(p[@"radius"])v.layer.cornerRadius=[p[@"radius"] doubleValue];
     if(p[@"color"]) {NSArray *c=p[@"color"];v.backgroundColor=[UIColor colorWithRed:[c[0] doubleValue] green:[c[1] doubleValue] blue:[c[2] doubleValue] alpha:[c[3] doubleValue]];}
+    if(p[@"textColor"] && LETextView(v))LESetTextColor(v,LEColorFromRGBA(p[@"textColor"]));
+    if(p[@"fontName"] && LEFont(v))LESetFont(v,LEFontWithDesign(p[@"fontName"],LEFont(v).pointSize));
     if(p[@"frame"] && CGAffineTransformIsIdentity(v.transform)){NSArray *f=p[@"frame"];v.frame=CGRectMake([f[0] doubleValue],[f[1] doubleValue],[f[2] doubleValue],[f[3] doubleValue]);}
     if(p[@"text"] && LETextView(v)){
-        if([v isKindOfClass:UIButton.class] && p[@"buttonState"] && [(UIButton *)v state]!=[p[@"buttonState"] unsignedIntegerValue]){
-            UIButton *button=(id)v;if(button.configuration){UIButtonConfiguration *config=[self.originals objectForKey:v][@"configuration"];if(config)button.configuration=[config copy];}
-        }else LESetText(v,p[@"text"]);
+        if([v isKindOfClass:UIButton.class] && p[@"buttonState"])LESetTextForState((UIButton *)v,p[@"text"],[p[@"buttonState"] unsignedIntegerValue]);
+        else LESetText(v,p[@"text"]);
     }
     if(p[@"placeholder"] && [v isKindOfClass:UITextField.class])[(UITextField *)v setPlaceholder:p[@"placeholder"]];
     if(p[@"size"] && LEFont(v))LESetFont(v,[LEFont(v) fontWithSize:[p[@"size"] doubleValue]]);
@@ -430,6 +614,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     v.hidden=[o[@"hidden"] boolValue];v.alpha=[o[@"alpha"] doubleValue];v.layer.cornerRadius=[o[@"radius"] doubleValue];v.backgroundColor=o[@"background"];if(CGAffineTransformIsIdentity(v.transform))v.frame=[o[@"frame"] CGRectValue];
     if([v isKindOfClass:UILabel.class]){UILabel *l=(id)v;l.text=o[@"text"];l.font=o[@"font"];l.textColor=o[@"textColor"];}
     if(LETextView(v) && ![v isKindOfClass:UIButton.class])LESetText(v,o[@"text"]);
+    if(o[@"textColor"])LESetTextColor(v,o[@"textColor"]);
     if([v isKindOfClass:UITextField.class]){[(UITextField *)v setPlaceholder:o[@"placeholder"]];if(o[@"attributedPlaceholder"])[(UITextField *)v setAttributedPlaceholder:o[@"attributedPlaceholder"]];}
     if([v isKindOfClass:UIButton.class]){
         UIButton *b=(id)v;
@@ -448,48 +633,99 @@ static void LEShare(UIViewController *from, NSURL *url) {
     [self.originals removeObjectForKey:v];
 }
 - (void)resetApplied { for(UIView *v in self.originals.keyEnumerator.allObjects) [self restore:v]; }
-- (void)change:(NSString *)key value:(id)value {
-    UIView *v=self.selected;if(!v || !LESafeView(v))return;
-    NSArray *path=LEPath(v);NSMutableDictionary *found=nil;
-    for(NSMutableDictionary *e in self.edits)if([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]){found=e;break;}
-    if(!found){if(self.edits.count>=300){[self message:LT(@"limit")];return;}found=[@{@"path":path,@"version":LEVersion(),@"enabled":@YES,@"props":@{}} mutableCopy];[self.edits addObject:found];}
-    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [v isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)v state]);found[@"props"]=p;found[@"enabled"]=@YES;
-    if(LEValidEdit(found)){[self apply:p to:v];[self save];}
+- (NSMutableDictionary *)editForView:(UIView *)v create:(BOOL)create {
+    NSArray *path=LEPath(v);
+    for(NSMutableDictionary *e in self.edits)if([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()])return e;
+    if(!create || self.edits.count>=300)return nil;
+    NSMutableDictionary *found=[@{@"path":path,@"version":LEVersion(),@"enabled":@YES,@"props":@{}} mutableCopy];
+    [self.edits addObject:found];return found;
 }
+- (void)change:(NSString *)key value:(id)value { [self change:key value:value view:self.selected]; }
+- (void)change:(NSString *)key value:(id)value view:(UIView *)view {
+    if(!view || !LESafeView(view))return;
+    NSMutableDictionary *found=[self editForView:view create:YES];
+    if(!found){[self message:LT(@"limit")];return;}
+    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
+    if(LEValidEdit(found)){[self apply:p to:view];[self save];}
+}
+// Live preview: applies immediately and marks the edit dirty; the refresh
+// timer persists it within a second, so sliders and typing stay smooth.
+- (void)previewChange:(NSString *)key value:(id)value view:(UIView *)view {
+    if(!view || !LESafeView(view))return;
+    NSMutableDictionary *found=[self editForView:view create:YES];
+    if(!found)return;
+    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
+    if(LEValidEdit(found)){[self apply:p to:view];self.dirty=YES;}
+}
+
 - (void)open:(UITapGestureRecognizer *)g {
     if(self.bar){[self close];return;}self.window=(UIWindow *)g.view;
-    UIView *bar=[[UIView alloc] initWithFrame:CGRectZero];bar.accessibilityIdentifier=[LEName stringByAppendingString:@".bar"];
+    UIWindowScene *scene=(UIWindowScene *)self.window.windowScene;
+    if(scene){
+        self.overlayWindow=[[UIWindow alloc] initWithWindowScene:scene];
+        self.overlayWindow.windowLevel=UIWindowLevelAlert+1;
+        self.overlayWindow.rootViewController=[MirsaLiveEditOverlayController new];
+        self.overlayWindow.hidden=NO;
+    }
+    UIView *container=self.overlayWindow.rootViewController.view ?: self.window;
+    CGFloat width=MIN(container.bounds.size.width-24,480);
+    CGRect barFrame=CGRectMake((container.bounds.size.width-width)/2,container.bounds.size.height-container.safeAreaInsets.bottom-116,width,104);
+    UIView *bar=[[UIView alloc] initWithFrame:barFrame];bar.accessibilityIdentifier=[LEName stringByAppendingString:@".bar"];
     bar.backgroundColor=[UIColor colorWithRed:0.10 green:0.08 blue:0.15 alpha:0.98];bar.layer.cornerRadius=18;
-    bar.layer.borderWidth=1;bar.layer.borderColor=[UIColor colorWithWhite:1 alpha:.16].CGColor;bar.translatesAutoresizingMaskIntoConstraints=NO;
-    UIStackView *stack=[[UIStackView alloc] init];stack.axis=UILayoutConstraintAxisHorizontal;stack.distribution=UIStackViewDistributionFillEqually;stack.translatesAutoresizingMaskIntoConstraints=NO;
-    for(NSString *key in @[@"selectView",@"underFinger",@"menu",@"move",@"done"]) {
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
+    bar.layer.borderWidth=1;bar.layer.borderColor=[UIColor colorWithWhite:1 alpha:.16].CGColor;
+    UIView *grip=[[UIView alloc] initWithFrame:CGRectMake((width-36)/2,6,36,4)];grip.backgroundColor=[UIColor colorWithWhite:1 alpha:.25];grip.layer.cornerRadius=2;[bar addSubview:grip];
+    UILabel *info=[UILabel new];info.text=LT(@"tap");info.textColor=UIColor.whiteColor;info.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];info.numberOfLines=2;info.frame=CGRectMake(12,14,width-24,28);[bar addSubview:info];self.info=info;
+    UIScrollView *scroll=[[UIScrollView alloc] initWithFrame:CGRectMake(8,46,width-16,50)];scroll.showsHorizontalScrollIndicator=NO;[bar addSubview:scroll];
+    UIStackView *stack=[[UIStackView alloc] init];stack.axis=UILayoutConstraintAxisHorizontal;stack.spacing=6;stack.distribution=UIStackViewDistributionFillProportionally;
+    for(NSString *key in @[@"selectView",@"underFinger",@"hierarchy",@"network",@"files",@"defaults",@"menu",@"hide",@"done"]) {
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
+        b.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:.22];b.layer.cornerRadius=10;b.contentEdgeInsets=UIEdgeInsetsMake(6,10,6,10);
         [b addTarget:self action:@selector(toolbar:) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:b];
     }
+    [scroll addSubview:stack];
+    CGFloat stackWidth=0;
+    for(UIButton *item in stack.arrangedSubviews){stackWidth+=[item intrinsicContentSize].width;}
+    stackWidth+=stack.spacing*(stack.arrangedSubviews.count-1);
+    stack.frame=CGRectMake(0,0,stackWidth,50);scroll.contentSize=CGSizeMake(stackWidth,50);
+    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)];[bar addGestureRecognizer:pan];
+    [container addSubview:bar];self.bar=bar;
+    UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(container.bounds.size.width-64,container.safeAreaInsets.top+16,44,44)];
+    dot.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];dot.layer.cornerRadius=22;dot.layer.borderWidth=2;dot.layer.borderColor=UIColor.whiteColor.CGColor;dot.hidden=YES;dot.accessibilityIdentifier=[LEName stringByAppendingString:@".dot"];dot.accessibilityLabel=LT(@"live");
+    UITapGestureRecognizer *dotTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(expandToolbar)];[dot addGestureRecognizer:dotTap];
+    UIPanGestureRecognizer *dotPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)];[dot addGestureRecognizer:dotPan];
+    [container addSubview:dot];self.dot=dot;
     self.selecting=YES;
-    UILabel *info=[UILabel new];info.text=LT(@"tap");info.textColor=UIColor.whiteColor;info.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];info.numberOfLines=2;info.translatesAutoresizingMaskIntoConstraints=NO;[bar addSubview:info];self.info=info;
-    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(moveBar:)];[bar addGestureRecognizer:pan];
-    [bar addSubview:stack];[self.window addSubview:bar];self.bar=bar;
-    [NSLayoutConstraint activateConstraints:@[[bar.leadingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.leadingAnchor constant:12],[bar.trailingAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.trailingAnchor constant:-12],[bar.bottomAnchor constraintEqualToAnchor:self.window.safeAreaLayoutGuide.bottomAnchor constant:-12],[bar.heightAnchor constraintEqualToConstant:88],[stack.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:8],[stack.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-8],[stack.topAnchor constraintEqualToAnchor:bar.topAnchor constant:34],[info.topAnchor constraintEqualToAnchor:bar.topAnchor constant:7],[info.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:12],[info.trailingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:-12],[stack.bottomAnchor constraintEqualToAnchor:bar.bottomAnchor]]];
     self.selectionTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(select:)];self.selectionTap.delegate=self;self.selectionTap.cancelsTouchesInView=YES;[self.window addGestureRecognizer:self.selectionTap];
 }
-- (void)close { [self.bar removeFromSuperview];self.bar=nil;[self.highlight removeFromSuperview];self.highlight=nil;[self.window removeGestureRecognizer:self.selectionTap];self.selectionTap=nil;self.selected=nil;[self dismiss]; }
+- (void)expandToolbar { self.bar.hidden=NO;self.dot.hidden=YES; }
+- (void)collapseToolbar { self.bar.hidden=YES;self.dot.hidden=NO; }
+- (void)close { [self.overlayWindow setHidden:YES];self.overlayWindow=nil;[self.bar removeFromSuperview];self.bar=nil;[self.dot removeFromSuperview];self.dot=nil;[self.highlight removeFromSuperview];self.highlight=nil;if(self.selectionTap)[self.window removeGestureRecognizer:self.selectionTap];self.selectionTap=nil;self.selected=nil;[self dismiss]; }
 - (void)updateInfo {
     UIView *v=self.selected;if(!v){self.info.text=LT(@"tap");return;}
     self.info.text=[NSString stringWithFormat:@"%@\n%@",NSStringFromClass(v.class),NSStringFromCGRect(v.frame)];
 }
-- (void)moveBar:(UIPanGestureRecognizer *)pan {
-    CGPoint delta=[pan translationInView:self.window];CGAffineTransform t=self.bar.transform;
-    CGFloat minY=CGRectGetMinY(self.window.safeAreaLayoutGuide.layoutFrame),maxY=CGRectGetMaxY(self.window.safeAreaLayoutGuide.layoutFrame);
-    CGRect f=self.bar.frame;CGFloat dy=MAX(minY-CGRectGetMinY(f),MIN(delta.y,maxY-CGRectGetMaxY(f)));
-    self.bar.transform=CGAffineTransformTranslate(t,0,dy);[pan setTranslation:CGPointZero inView:self.window];
+- (void)dragToolbar:(UIPanGestureRecognizer *)pan {
+    UIView *container=self.overlayWindow.rootViewController.view ?: self.window;
+    CGPoint delta=[pan translationInView:container];
+    UIView *target=self.bar.hidden?self.dot:self.bar;
+    if(!target || target.hidden)return;
+    CGRect f=target.frame;f.origin.x+=delta.x;f.origin.y+=delta.y;
+    UIEdgeInsets insets=container.safeAreaInsets;
+    CGFloat minX=insets.left+4,maxX=container.bounds.size.width-insets.right-4-f.size.width;
+    CGFloat minY=insets.top+4,maxY=container.bounds.size.height-insets.bottom-4-f.size.height;
+    f.origin.x=MAX(minX,MIN(f.origin.x,MAX(minX,maxX)));f.origin.y=MAX(minY,MIN(f.origin.y,MAX(minY,maxY)));
+    target.frame=f;[pan setTranslation:CGPointZero inView:container];
 }
 - (void)toolbar:(UIButton *)b {
     NSString *k=b.accessibilityIdentifier;
     if([k isEqual:@"done"])[self close];
     else if([k isEqual:@"selectView"]){self.selecting=!self.selecting;b.alpha=self.selecting?1:.45;}
     else if([k isEqual:@"underFinger"])[self pointChooser];
-    else if([k isEqual:@"move"])[self message:LT(@"dragBar")];
+    else if([k isEqual:@"hierarchy"])[self hierarchy:self.window];
+    else if([k isEqual:@"network"])[self networkMenu];
+    else if([k isEqual:@"files"]){NSURL *root=[self activeRoot];if(root)[self files:root];else [self message:LT(@"protected")];}
+    else if([k isEqual:@"defaults"])[self defaults];
+    else if([k isEqual:@"hide"])[self collapseToolbar];
     else [self inspectorMenu];
 }
 - (void)inspectorMenu {
@@ -499,12 +735,13 @@ static void LEShare(UIViewController *from, NSURL *url) {
     }];
 }
 - (void)select:(UITapGestureRecognizer *)g {
-    self.highlight.hidden=YES;self.bar.hidden=YES;
+    BOOL collapsed=self.bar.hidden;
+    self.highlight.hidden=YES;self.bar.hidden=YES;self.dot.hidden=YES;
     NSUInteger remaining=5000;BOOL blocked=NO;NSMutableArray *views=[NSMutableArray array];
     LECollect(self.window,[g locationInView:self.window],0,&remaining,1,views,&blocked);
     self.pointViews=[NSPointerArray weakObjectsPointerArray];
     for(UIView *v in views)[self.pointViews addPointer:(__bridge void *)v];
-    self.bar.hidden=NO;self.highlight.hidden=NO;
+    self.bar.hidden=collapsed;self.dot.hidden=!collapsed;self.highlight.hidden=NO;
     UIView *v=views.firstObject;
     if(!v){[self message:LT(@"unsupported")];return;}
     [self chooseView:v];
@@ -512,51 +749,31 @@ static void LEShare(UIViewController *from, NSURL *url) {
 - (void)chooseView:(UIView *)v {
     if(!v || v==self.window || !LESafeView(v) || v.window!=self.window)return;
     self.selected=v;[self updateInfo];if(self.observed.count<5000)[self.observed addObject:v];[self.highlight removeFromSuperview];
-    self.highlight=[[UIView alloc] initWithFrame:[v convertRect:v.bounds toView:self.window]];
-    self.highlight.userInteractionEnabled=NO;self.highlight.accessibilityIdentifier=[LEName stringByAppendingString:@".highlight"];self.highlight.layer.borderWidth=2;self.highlight.layer.borderColor=UIColor.systemPurpleColor.CGColor;
-    if(self.bar.superview)[self.window insertSubview:self.highlight belowSubview:self.bar];[self properties];
+    MirsaLiveEditHighlight *frame=[[MirsaLiveEditHighlight alloc] initWithFrame:[self highlightFrameForView:v]];
+    frame.accessibilityIdentifier=[LEName stringByAppendingString:@".highlight"];
+    frame.tag.text=NSStringFromClass(v.class);
+    self.highlight=frame;
+    if(self.overlayWindow)[self.overlayWindow.rootViewController.view addSubview:frame];
+    else [self.window addSubview:frame];
+    [self properties];
 }
 - (void)pointChooser {
     NSPointerArray *snapshot=self.pointViews;NSMutableArray *rows=[NSMutableArray array];
-    for(NSUInteger i=0;i<snapshot.count;i++){UIView *v=(__bridge UIView *)[snapshot pointerAtIndex:i];[rows addObject:v?NSStringFromClass(v.class):LT(@"missing")];}
+    for(NSUInteger i=0;i<snapshot.count;i++){UIView *v=(__bridge UIView *)[snapshot pointerAtIndex:i];if(!v){[rows addObject:LT(@"missing")];continue;}
+        NSString *text=LEBoundString(LEText(v) ?: @"",40);
+        [rows addObject:[NSString stringWithFormat:@"%@%@ %@",NSStringFromClass(v.class),text.length?[NSString stringWithFormat:@"  \"%@\"",text]:@"",NSStringFromCGRect(v.frame)]];}
     [self list:LT(@"underFinger") items:rows choose:^(NSUInteger n){if(n<snapshot.count)[self chooseView:(__bridge UIView *)[snapshot pointerAtIndex:n]];}];
 }
 - (void)properties {
     UIView *v=self.selected;if(!v || !LESafeView(v))return;
-    NSMutableArray *keys=[NSMutableArray arrayWithObject:@"underFinger"];
-    if(v.superview && v.superview!=self.window && LESafeView(v.superview))[keys addObject:@"parent"];
-    if(v.subviews.count)[keys addObject:@"children"];
-    [keys addObjectsFromArray:@[@"metadata",@"hide"]];
-    if(LETextView(v))[keys addObject:@"text"];
-    if([v isKindOfClass:UITextField.class])[keys addObject:@"placeholder"];
-    [keys addObject:@"color"];if(CGAffineTransformIsIdentity(v.transform))[keys addObject:@"frame"];if(LEFont(v))[keys addObject:@"size"];
-    [keys addObjectsFromArray:@[@"alpha",@"radius",@"reset"]];
-    NSMutableArray *rows=[NSMutableArray array];for(NSString *key in keys)[rows addObject:LT(key)];
-    __weak UIView *target=v;
-    [self list:NSStringFromClass(v.class) items:rows choose:^(NSUInteger n){
-        UIView *view=target;if(!view || self.selected!=view || n>=keys.count || !LESafeView(view))return;
-        NSString *key=keys[n];
-        if([key isEqual:@"underFinger"]){[self pointChooser];return;}
-        if([key isEqual:@"parent"]){[self chooseView:view.superview];return;}
-        if([key isEqual:@"metadata"]){[self metadata:view];return;}
-        if([key isEqual:@"children"]){[self hierarchy:view];return;}
-        if([key isEqual:@"hide"]){[self change:@"hidden" value:@(!view.hidden)];return;}
-        if([key isEqual:@"reset"]){NSArray *path=LEPath(view);[self.edits filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *e,NSDictionary *bindings){(void)bindings;return !([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]);}]];[self restore:view];[self save];return;}
-        NSString *value=[key isEqual:@"text"]?LEText(view):[key isEqual:@"placeholder"]?[(UITextField *)view placeholder]:[key isEqual:@"alpha"]?[@(view.alpha) stringValue]:[key isEqual:@"radius"]?[@(view.layer.cornerRadius) stringValue]:[key isEqual:@"size"]?[@(LEFont(view).pointSize) stringValue]:@"";
-        if([key isEqual:@"frame"])value=[NSString stringWithFormat:@"%g,%g,%g,%g",view.frame.origin.x,view.frame.origin.y,view.frame.size.width,view.frame.size.height];
-        if([key isEqual:@"color"]){CGFloat r=0,g=0,b=0,a=0;if([view.backgroundColor getRed:&r green:&g blue:&b alpha:&a])value=[NSString stringWithFormat:@"%02X%02X%02X",(unsigned)(r*255),(unsigned)(g*255),(unsigned)(b*255)];}
-        [self ask:LT(key) value:value ?: @"" completion:^(NSString *text){
-            if(self.selected!=target || !target || !LESafeView(target))return;
-            if([key isEqual:@"text"] || [key isEqual:@"placeholder"]){if(text.length<=2000)[self change:key value:text];}
-            else if([key isEqual:@"frame"]){
-                NSArray *parts=[text componentsSeparatedByString:@","];NSMutableArray *f=[NSMutableArray array];BOOL valid=parts.count==4;
-                for(NSString *part in parts){NSScanner *scan=[NSScanner scannerWithString:part];double x=0;if(![scan scanDouble:&x] || !scan.isAtEnd || !isfinite(x) || fabs(x)>100000){valid=NO;break;}[f addObject:@(x)];}
-                if(valid && [f[2] doubleValue]>=0 && [f[3] doubleValue]>=0)[self change:key value:f];else [self message:LT(@"invalid")];
-            }
-            else if([key isEqual:@"color"]){unsigned int hex=0;NSScanner *scan=[NSScanner scannerWithString:text];if(text.length==6 && [scan scanHexInt:&hex] && scan.isAtEnd)[self change:key value:@[@(((hex>>16)&255)/255.0),@(((hex>>8)&255)/255.0),@((hex&255)/255.0),@1]];else [self message:LT(@"invalid")];}
-            else {NSScanner *scan=[NSScanner scannerWithString:text];double x=0;BOOL size=[key isEqual:@"size"],alpha=[key isEqual:@"alpha"];if([scan scanDouble:&x] && scan.isAtEnd && isfinite(x) && x>=(size?6:0) && x<=(size?120:alpha?1:100))[self change:key value:@(x)];else [self message:LT(@"invalid")];}
-        }];
-    }];
+    MirsaLiveEditProperties *p=[[MirsaLiveEditProperties alloc] initWithEditor:self view:v];
+    p.title=NSStringFromClass(v.class);
+    if(self.navigation.presentingViewController)[self.navigation pushViewController:p animated:YES];
+    else {
+        self.navigation=[[UINavigationController alloc] initWithRootViewController:p];self.navigation.view.accessibilityIdentifier=[LEName stringByAppendingString:@".navigation"];self.navigation.navigationBar.tintColor=UIColor.systemPurpleColor;
+        p.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
+        [[self inspectorPresenter] presentViewController:self.navigation animated:YES completion:nil];
+    }
 }
 - (BOOL)matches:(NSDictionary *)e {
     if(![e[@"version"] isEqual:LEVersion()])return NO;
@@ -575,7 +792,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSMutableArray *rows=[NSMutableArray arrayWithObjects:LT(@"export"),LT(@"import"),nil];
     for(NSDictionary *e in snapshot)[rows addObject:[NSString stringWithFormat:@"%@ %@ %@",[e[@"enabled"] boolValue]?@"✓":@"○",[e[@"path"] lastObject][@"class"],[self matches:e]?@"":LT(@"missing")]];
     [self list:LT(@"edits") items:rows replace:YES choose:^(NSUInteger i){
-        if(i==0){[self exportEdits];return;}if(i==1){UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];p.delegate=self;[[self presenter] presentViewController:p animated:YES completion:nil];return;}
+        if(i==0){[self exportEdits];return;}if(i==1){UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];p.delegate=self;[[self inspectorPresenter] presentViewController:p animated:YES completion:nil];return;}
         NSMutableDictionary *e=[self managedEdit:snapshot row:i];if(!e){[self management];return;}
         [self list:LT(@"edits") items:@[LT(@"toggle"),LT(@"delete")] choose:^(NSUInteger n){
             if(n>1)return;
@@ -588,7 +805,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
 - (void)exportEdits {
     NSData *d=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"bundle":NSBundle.mainBundle.bundleIdentifier ?: @"",@"edits":self.edits} options:NSJSONWritingPrettyPrinted error:nil];
     NSURL *u=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"MirsaLiveEdits.json"]];
-    if([d writeToURL:u options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil])LEShare([self presenter],u);
+    if([d writeToURL:u options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil])LEShare([self inspectorPresenter],u);
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     (void)c;NSURL *u=urls.firstObject;BOOL access=[u startAccessingSecurityScopedResource];
@@ -606,8 +823,8 @@ static void LEShare(UIViewController *from, NSURL *url) {
     [self resetApplied];[self.edits removeAllObjects];for(NSDictionary *e in doc[@"edits"]){NSMutableDictionary *m=[e mutableCopy];m[@"enabled"]=@NO;[self.edits addObject:m];}[self save];return YES;
 }
 - (void)advanced {
-    [self list:LT(@"advanced") items:@[LT(@"hierarchy"),LT(@"network"),LT(@"files"),LT(@"defaults"),LT(@"keychain"),LT(@"coverage")] choose:^(NSUInteger n){
-        if(n==0)[self hierarchy:self.window];if(n==1)[self networkMenu];if(n==2){NSURL *root=[self activeRoot];if(root)[self files:root];else [self message:LT(@"protected")];}if(n==3)[self defaults];if(n==4)[self keychain];if(n==5)[self message:LT(@"limitations")];
+    [self list:LT(@"advanced") items:@[LT(@"hierarchy"),LT(@"network"),LT(@"fileLog"),LT(@"files"),LT(@"defaults"),LT(@"keychain"),LT(@"coverage")] choose:^(NSUInteger n){
+        if(n==0)[self hierarchy:self.window];if(n==1)[self networkMenu];if(n==2)[self fileLog];if(n==3){NSURL *root=[self activeRoot];if(root)[self files:root];else [self message:LT(@"protected")];}if(n==4)[self defaults];if(n==5)[self keychain];if(n==6)[self message:LT(@"limitations")];
     }];
 }
 // Enumeration reads runtime metadata only, never ivar storage, getters or method bodies.
@@ -634,7 +851,8 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if(!v || rows.count>=3000 || depth>40 || !LESafeView(v))return;
     [views addPointer:(__bridge void *)v];
     NSString *indent=[@"" stringByPaddingToLength:depth*2 withString:@" " startingAtIndex:0];
-    [rows addObject:[NSString stringWithFormat:@"%@%@ %@%@",indent,NSStringFromClass(v.class),NSStringFromCGRect(v.frame),v.hidden?@" ○":@""]];
+    NSString *text=LEBoundString(LEText(v) ?: @"",40);
+    [rows addObject:[NSString stringWithFormat:@"%@%@ %@%@%@",indent,NSStringFromClass(v.class),NSStringFromCGRect(v.frame),v.hidden?@" ○":@"",text.length?[NSString stringWithFormat:@"  \"%@\"",text]:@""]];
     if(self.observed.count<5000)[self.observed addObject:v];
     for(UIView *child in v.subviews)[self tree:child depth:depth+1 views:views rows:rows];
 }
@@ -649,6 +867,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     for(UIView *v in self.observed)if(LESafeView(v) && rows.count<=5000){[views addPointer:(__bridge void *)v];[rows addObject:[NSString stringWithFormat:@"%@ %@",NSStringFromClass(v.class),NSStringFromCGRect(v.frame)]];}
     [self list:LT(@"objects") items:rows choose:^(NSUInteger n){if(!n){[self message:LT(@"objectsCoverage")];return;}if(n-1<views.count)[self chooseView:(__bridge UIView *)[views pointerAtIndex:n-1]];}];
 }
+
 // Only the active process Documents, Library and tmp trees. No app groups or other containers.
 // Multi-account integrations must add a reviewed active-scope bridge before enabling these tools.
 // Until then, known protection markers disable file/defaults/keychain/network access.
@@ -715,9 +934,29 @@ static void LEShare(UIViewController *from, NSURL *url) {
                 NSString *name=[NSString stringWithFormat:@"MirsaFile-%@.%@",NSUUID.UUID.UUIDString,u.pathExtension.length?u.pathExtension:@"data"];
                 NSURL *copy=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:name]];
                 if([d writeToURL:copy options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil]){
-                    LEShare([self presenter],copy);dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_SEC),dispatch_get_main_queue(),^{[NSFileManager.defaultManager removeItemAtURL:copy error:nil];});
+                    LEShare([self inspectorPresenter],copy);dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_SEC),dispatch_get_main_queue(),^{[NSFileManager.defaultManager removeItemAtURL:copy error:nil];});
                 }return;}NSString *s=[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];[self secretMessage:s ?: LT(@"unsupported")];}];
         }];
+    }];
+}
+// File-operation log: every intercepted NSFileManager call while logging is on.
+- (void)fileLog {
+    if(![self activeRoot]){[self message:LT(@"protected")];return;}
+    BOOL on=atomic_load(&LEWantsFileLog);
+    NSMutableArray *rows=[NSMutableArray arrayWithObject:on?LT(@"fileLogOn"):LT(@"fileLogOff")];
+    NSArray *entries=[LEFileLogEntries copy] ?: @[];
+    if(!entries.count)[rows addObject:LT(@"emptyLog")];
+    for(NSDictionary *e in entries.reverseObjectEnumerator){
+        NSDateFormatter *f=[NSDateFormatter new];f.dateFormat=@"HH:mm:ss";
+        [rows addObject:[NSString stringWithFormat:@"%@  %@  %@",[f stringFromDate:e[@"time"]],e[@"method"],LEBoundString(e[@"path"],120)]];
+    }
+    [self list:LT(@"fileLog") items:rows replace:YES choose:^(NSUInteger n){
+        if(n==0){atomic_store(&LEWantsFileLog,!on);[self fileLog];return;}
+        if(!entries.count)return;
+        NSDictionary *e=entries[entries.count-(n-1)-1];
+        if(!e)return;
+        NSDateFormatter *f=[NSDateFormatter new];f.dateFormat=@"HH:mm:ss";
+        [self message:[NSString stringWithFormat:@"%@\n%@\n%@",e[@"method"],[f stringFromDate:e[@"time"]],e[@"path"]]];
     }];
 }
 - (void)defaults {
@@ -795,6 +1034,334 @@ static void LEShare(UIViewController *from, NSURL *url) {
 
 @end
 
+@implementation MirsaLiveEditProperties {
+    UIScrollView *_scroll;
+    UIStackView *_stack;
+    UITextView *_textEditor;
+    UITextField *_placeholderField;
+    UISlider *_alphaSlider;
+    UISlider *_radiusSlider;
+    UISlider *_sizeSlider;
+    UILabel *_alphaValue;
+    UILabel *_radiusValue;
+    UILabel *_sizeValue;
+    UISwitch *_hiddenSwitch;
+    NSArray<UIButton *> *_fontButtons;
+    UITextField *_frameX;
+    UITextField *_frameY;
+    UITextField *_frameW;
+    UITextField *_frameH;
+    UITextField *_bgHexField;
+    UITextField *_textHexField;
+}
+- (instancetype)initWithEditor:(MirsaLiveEditController *)editor view:(UIView *)view {
+    if((self=[super init])){ _editor=editor; _target=view; }
+    return self;
+}
+- (UIColor *)cardColor { return [UIColor colorWithRed:.11 green:.08 blue:.17 alpha:1]; }
+- (UIColor *)accentColor { return [UIColor colorWithRed:.49 green:.38 blue:1 alpha:1]; }
+- (UILabel *)sectionLabel:(NSString *)text {
+    UILabel *l=[UILabel new];l.text=text;l.textColor=UIColor.whiteColor;l.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    return l;
+}
+- (UILabel *)noteLabel:(NSString *)text {
+    UILabel *l=[UILabel new];l.text=text;l.textColor=[UIColor colorWithWhite:1 alpha:.55];l.font=[UIFont systemFontOfSize:12 weight:UIFontWeightRegular];l.numberOfLines=0;
+    return l;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor=[UIColor colorWithRed:.07 green:.05 blue:.11 alpha:1];
+    self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    UIView *target=self.target;
+    if(!target){return;}
+    _scroll=[[UIScrollView alloc] init];_scroll.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:_scroll];
+    _stack=[[UIStackView alloc] init];_stack.axis=UILayoutConstraintAxisVertical;_stack.spacing=14;_stack.translatesAutoresizingMaskIntoConstraints=NO;[_scroll addSubview:_stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [_scroll.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
+        [_stack.leadingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [_stack.trailingAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [_stack.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:12],
+        [_stack.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-16],
+        [_stack.widthAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.widthAnchor constant:-32]]];
+    [_stack addArrangedSubview:[self sectionLabel:NSStringFromClass(target.class)]];
+    [_stack addArrangedSubview:[self noteLabel:NSStringFromCGRect(target.frame)]];
+    NSMutableArray *pathParts=[NSMutableArray array];
+    for(NSDictionary *part in LEPath(target))[pathParts addObject:part[@"class"]];
+    [_stack addArrangedSubview:[self noteLabel:[pathParts componentsJoinedByString:@" > "]]];
+    if(LETextView(target)){
+        [_stack addArrangedSubview:[self sectionLabel:LT(@"text")]];
+        UITextView *editor=[[UITextView alloc] init];editor.text=LEText(target) ?: @"";editor.textColor=UIColor.whiteColor;
+        editor.backgroundColor=[self cardColor];editor.font=[UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+        editor.layer.cornerRadius=10;editor.delegate=self;editor.textAlignment=NSTextAlignmentNatural;
+        [editor.heightAnchor constraintEqualToConstant:110].active=YES;
+        [_stack addArrangedSubview:editor];_textEditor=editor;
+        if([target isKindOfClass:UITextField.class]){
+            [_stack addArrangedSubview:[self sectionLabel:LT(@"placeholder")]];
+            UITextField *field=[UITextField new];field.text=[(UITextField *)target placeholder] ?: @"";field.textColor=UIColor.whiteColor;
+            field.backgroundColor=[self cardColor];field.layer.cornerRadius=10;field.leftView=[[UIView alloc] initWithFrame:CGRectMake(0,0,10,1)];field.leftViewMode=UITextFieldViewModeAlways;
+            [field.heightAnchor constraintEqualToConstant:44].active=YES;
+            [field addTarget:self action:@selector(placeholderChanged:) forControlEvents:UIControlEventEditingChanged];
+            [field addTarget:self action:@selector(placeholderEnded:) forControlEvents:UIControlEventEditingDidEnd];
+            [_stack addArrangedSubview:field];_placeholderField=field;
+        }
+        [_stack addArrangedSubview:[self sectionLabel:LT(@"textColor")]];
+        [_stack addArrangedSubview:[self colorRowForKey:@"textColor" current:LETextColor(target) hexField:&_textHexField]];
+        [_stack addArrangedSubview:[self sectionLabel:LT(@"fontName")]];
+        [_stack addArrangedSubview:[self fontRow]];
+    }
+    [_stack addArrangedSubview:[self sectionLabel:LT(@"color")]];
+    [_stack addArrangedSubview:[self colorRowForKey:@"color" current:target.backgroundColor hexField:&_bgHexField]];
+    if(LEFont(target)){
+        [_stack addArrangedSubview:[self sectionLabel:LT(@"size")]];
+        [_stack addArrangedSubview:[self sliderRowForKey:@"size" value:LEFont(target).pointSize min:6 max:120 slider:&_sizeSlider valueLabel:&_sizeValue]];
+    }
+    [_stack addArrangedSubview:[self sectionLabel:LT(@"alpha")]];
+    [_stack addArrangedSubview:[self sliderRowForKey:@"alpha" value:target.alpha min:0 max:1 slider:&_alphaSlider valueLabel:&_alphaValue]];
+    [_stack addArrangedSubview:[self sectionLabel:LT(@"radius")]];
+    [_stack addArrangedSubview:[self sliderRowForKey:@"radius" value:target.layer.cornerRadius min:0 max:100 slider:&_radiusSlider valueLabel:&_radiusValue]];
+    [_stack addArrangedSubview:[self sectionLabel:LT(@"hide")]];
+    UISwitch *hideSwitch=[UISwitch new];hideSwitch.on=target.hidden;hideSwitch.onTintColor=[self accentColor];
+    [hideSwitch addTarget:self action:@selector(hiddenChanged:) forControlEvents:UIControlEventValueChanged];
+    [_stack addArrangedSubview:hideSwitch];_hiddenSwitch=hideSwitch;
+    if(CGAffineTransformIsIdentity(target.transform)){
+        [_stack addArrangedSubview:[self sectionLabel:LT(@"frame")]];
+        [_stack addArrangedSubview:[self frameRow]];
+    }
+    [_stack addArrangedSubview:[self sectionLabel:LT(@"menu")]];
+    [_stack addArrangedSubview:[self navRow]];
+    UIButton *reset=[UIButton buttonWithType:UIButtonTypeSystem];
+    [reset setTitle:LT(@"reset") forState:UIControlStateNormal];[reset setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+    reset.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];reset.backgroundColor=[self cardColor];reset.layer.cornerRadius=10;
+    [reset.heightAnchor constraintEqualToConstant:44].active=YES;
+    [reset addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:reset];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if(!self.target){[self.navigationController popViewControllerAnimated:NO];return;}
+    self.editor.selected=self.target;
+}
+- (UIView *)sliderRowForKey:(NSString *)key value:(double)value min:(double)min max:(double)max slider:(UISlider **)sliderOut valueLabel:(UILabel **)labelOut {
+    UIStackView *row=[[UIStackView alloc] init];row.axis=UILayoutConstraintAxisHorizontal;row.spacing=10;row.alignment=UIStackViewAlignmentCenter;
+    UISlider *slider=[UISlider new];slider.minimumValue=min;slider.maximumValue=max;slider.value=value;slider.accessibilityIdentifier=key;
+    slider.minimumTrackTintColor=[self accentColor];
+    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(sliderEnded:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
+    UILabel *valueLabel=[UILabel new];valueLabel.textColor=UIColor.whiteColor;valueLabel.font=[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+    valueLabel.text=[self sliderTextForKey:key value:value];
+    [row addArrangedSubview:slider];[row addArrangedSubview:valueLabel];
+    [valueLabel.widthAnchor constraintEqualToConstant:52].active=YES;
+    *sliderOut=slider;*labelOut=valueLabel;
+    return row;
+}
+- (NSString *)sliderTextForKey:(NSString *)key value:(double)value {
+    if([key isEqual:@"alpha"])return [NSString stringWithFormat:@"%.2f",value];
+    return [NSString stringWithFormat:@"%.0f",value];
+}
+- (void)sliderChanged:(UISlider *)slider {
+    UIView *target=self.target;if(!target)return;
+    NSString *key=slider.accessibilityIdentifier;
+    UILabel *label=[key isEqual:@"alpha"]?_alphaValue:[key isEqual:@"radius"]?_radiusValue:_sizeValue;
+    label.text=[self sliderTextForKey:key value:slider.value];
+    [self.editor previewChange:key value:@(slider.value) view:target];
+}
+- (void)sliderEnded:(UISlider *)slider {
+    UIView *target=self.target;if(!target)return;
+    [self.editor change:slider.accessibilityIdentifier value:@(slider.value) view:target];
+}
+- (void)hiddenChanged:(UISwitch *)s {
+    UIView *target=self.target;if(!target)return;
+    [self.editor change:@"hidden" value:@(s.on) view:target];
+}
+- (UIView *)colorRowForKey:(NSString *)key current:(UIColor *)current hexField:(UITextField **)fieldOut {
+    UIStackView *column=[[UIStackView alloc] init];column.axis=UILayoutConstraintAxisVertical;column.spacing=10;
+    UIStackView *swatches=[[UIStackView alloc] init];swatches.axis=UILayoutConstraintAxisHorizontal;swatches.spacing=8;swatches.distribution=UIStackViewDistributionFillEqually;
+    NSArray *palette=@[UIColor.whiteColor,UIColor.blackColor,UIColor.systemRedColor,UIColor.systemGreenColor,UIColor.systemBlueColor,UIColor.systemYellowColor,UIColor.systemPurpleColor,UIColor.systemOrangeColor,UIColor.systemGrayColor,UIColor.clearColor];
+    for(UIColor *color in palette){
+        UIButton *swatch=[UIButton buttonWithType:UIButtonTypeCustom];swatch.backgroundColor=color;
+        swatch.layer.cornerRadius=14;swatch.layer.borderWidth=1;swatch.layer.borderColor=[UIColor colorWithWhite:1 alpha:.35].CGColor;
+        swatch.accessibilityIdentifier=key;
+        [swatch.heightAnchor constraintEqualToConstant:28].active=YES;
+        [swatch addTarget:self action:@selector(swatchTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [swatches addArrangedSubview:swatch];
+    }
+    [column addArrangedSubview:swatches];
+    UIStackView *hexRow=[[UIStackView alloc] init];hexRow.axis=UILayoutConstraintAxisHorizontal;hexRow.spacing=8;
+    UITextField *hex=[UITextField new];hex.text=LEHexFromColor(current);hex.textColor=UIColor.whiteColor;hex.backgroundColor=[self cardColor];
+    hex.layer.cornerRadius=10;hex.leftView=[[UIView alloc] initWithFrame:CGRectMake(0,0,10,1)];hex.leftViewMode=UITextFieldViewModeAlways;
+    hex.placeholder=@"RRGGBB";hex.autocapitalizationType=UITextAutocapitalizationTypeAllCharacters;hex.accessibilityIdentifier=key;
+    [hex.heightAnchor constraintEqualToConstant:40].active=YES;
+    UIButton *apply=[UIButton buttonWithType:UIButtonTypeSystem];[apply setTitle:LT(@"apply") forState:UIControlStateNormal];
+    [apply setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];apply.backgroundColor=[self accentColor];apply.layer.cornerRadius=10;
+    [apply.widthAnchor constraintEqualToConstant:76].active=YES;
+    [apply addTarget:self action:@selector(hexApply:) forControlEvents:UIControlEventTouchUpInside];
+    [hexRow addArrangedSubview:hex];[hexRow addArrangedSubview:apply];
+    [column addArrangedSubview:hexRow];
+    *fieldOut=hex;
+    return column;
+}
+- (void)swatchTapped:(UIButton *)swatch {
+    UIView *target=self.target;if(!target)return;
+    NSString *key=swatch.accessibilityIdentifier;
+    [self.editor change:key value:LERGBA(swatch.backgroundColor) view:target];
+    UITextField *field=[key isEqual:@"textColor"]?_textHexField:_bgHexField;
+    field.text=LEHexFromColor(swatch.backgroundColor);
+}
+- (void)hexApply:(UIButton *)button {
+    UIView *target=self.target;if(!target)return;
+    UIStackView *row=(UIStackView *)button.superview;
+    UITextField *hex=nil;
+    for(UIView *item in row.arrangedSubviews)if([item isKindOfClass:UITextField.class])hex=(UITextField *)item;
+    if(!hex)return;
+    UIColor *color=LEColorFromHex(hex.text);
+    if(!color){[self.editor message:LT(@"invalid")];return;}
+    [self.editor change:hex.accessibilityIdentifier value:LERGBA(color) view:target];
+}
+- (UIView *)fontRow {
+    UIStackView *row=[[UIStackView alloc] init];row.axis=UILayoutConstraintAxisHorizontal;row.spacing=8;row.distribution=UIStackViewDistributionFillEqually;
+    NSArray *designs=@[@"system",@"bold",@"mono",@"serif",@"rounded"];
+    NSArray *titles=@[LT(@"fontSystem"),LT(@"fontBold"),LT(@"fontMono"),LT(@"fontSerif"),LT(@"fontRounded")];
+    NSMutableArray *buttons=[NSMutableArray array];
+    for(NSUInteger i=0;i<designs.count;i++){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:titles[i] forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        b.backgroundColor=[self cardColor];b.layer.cornerRadius=10;b.accessibilityIdentifier=designs[i];
+        [b.heightAnchor constraintEqualToConstant:40].active=YES;
+        [b addTarget:self action:@selector(fontTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:b];[buttons addObject:b];
+    }
+    _fontButtons=buttons;
+    return row;
+}
+- (void)fontTapped:(UIButton *)button {
+    UIView *target=self.target;if(!target)return;
+    [self.editor change:@"fontName" value:button.accessibilityIdentifier view:target];
+    for(UIButton *b in _fontButtons)b.backgroundColor=[b==button?[self accentColor]:[self cardColor]];
+}
+- (UIView *)frameRow {
+    UIView *target=self.target;
+    UIStackView *row=[[UIStackView alloc] init];row.axis=UILayoutConstraintAxisHorizontal;row.spacing=8;row.distribution=UIStackViewDistributionFillEqually;
+    NSArray *values=@[@(target.frame.origin.x),@(target.frame.origin.y),@(target.frame.size.width),@(target.frame.size.height)];
+    NSMutableArray *fields=[NSMutableArray array];
+    for(NSNumber *number in values){
+        UITextField *field=[UITextField new];field.text=[NSString stringWithFormat:@"%g",[number doubleValue]];field.textColor=UIColor.whiteColor;
+        field.backgroundColor=[self cardColor];field.layer.cornerRadius=10;field.textAlignment=NSTextAlignmentCenter;field.keyboardType=UIKeyboardTypeNumbersAndPunctuation;
+        [field.heightAnchor constraintEqualToConstant:40].active=YES;
+        [row addArrangedSubview:field];[fields addObject:field];
+    }
+    _frameX=fields[0];_frameY=fields[1];_frameW=fields[2];_frameH=fields[3];
+    UIButton *apply=[UIButton buttonWithType:UIButtonTypeSystem];[apply setTitle:LT(@"apply") forState:UIControlStateNormal];
+    [apply setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];apply.backgroundColor=[self accentColor];apply.layer.cornerRadius=10;
+    [apply.widthAnchor constraintEqualToConstant:64].active=YES;
+    [apply addTarget:self action:@selector(frameApply:) forControlEvents:UIControlEventTouchUpInside];
+    [row addArrangedSubview:apply];
+    return row;
+}
+- (void)frameApply:(UIButton *)button {
+    (void)button;UIView *target=self.target;if(!target)return;
+    NSArray *fields=@[_frameX,_frameY,_frameW,_frameH];NSMutableArray *f=[NSMutableArray array];BOOL valid=YES;
+    for(UITextField *field in fields){NSScanner *scan=[NSScanner scannerWithString:field.text ?: @""];double x=0;if(![scan scanDouble:&x] || !scan.isAtEnd || !isfinite(x) || fabs(x)>100000){valid=NO;break;}[f addObject:@(x)];}
+    if(valid && [f[2] doubleValue]>=0 && [f[3] doubleValue]>=0)[self.editor change:@"frame" value:f view:target];
+    else [self.editor message:LT(@"invalid")];
+}
+- (UIView *)navRow {
+    UIView *target=self.target;
+    UIStackView *row=[[UIStackView alloc] init];row.axis=UILayoutConstraintAxisHorizontal;row.spacing=8;row.distribution=UIStackViewDistributionFillEqually;
+    NSMutableArray *items=[NSMutableArray array];
+    if(target.superview && target.superview!=self.editor.window && LESafeView(target.superview))[items addObject:@[@"parent",LT(@"parent")]];
+    if(target.subviews.count)[items addObject:@[@"children",LT(@"children")]];
+    [items addObject:@[@"metadata",LT(@"metadata")]];
+    for(NSArray *item in items){
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:item[1] forState:UIControlStateNormal];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        b.backgroundColor=[self cardColor];b.layer.cornerRadius=10;b.accessibilityIdentifier=item[0];
+        [b.heightAnchor constraintEqualToConstant:40].active=YES;
+        [b addTarget:self action:@selector(navTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [row addArrangedSubview:b];
+    }
+    return row;
+}
+- (void)navTapped:(UIButton *)button {
+    UIView *target=self.target;if(!target)return;
+    NSString *key=button.accessibilityIdentifier;
+    if([key isEqual:@"parent"])[self.editor chooseView:target.superview];
+    else if([key isEqual:@"children"])[self.editor hierarchy:target];
+    else [self.editor metadata:target];
+}
+- (void)resetTapped {
+    UIView *target=self.target;if(!target)return;
+    NSArray *path=LEPath(target);
+    [self.editor.edits filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *e,NSDictionary *bindings){(void)bindings;return !([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]);}]];
+    [self.editor restore:target];
+    [self.editor save];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)textViewDidChange:(UITextView *)textView {
+    UIView *target=self.target;if(!target)return;
+    if(textView.text.length<=2000)[self.editor previewChange:@"text" value:textView.text view:target];
+}
+- (void)textViewDidEndEditing:(UITextView *)textView {
+    UIView *target=self.target;if(!target)return;
+    if(textView.text.length<=2000)[self.editor change:@"text" value:textView.text view:target];
+}
+- (void)placeholderChanged:(UITextField *)field {
+    UIView *target=self.target;if(!target)return;
+    if(field.text.length<=2000)[self.editor previewChange:@"placeholder" value:field.text view:target];
+}
+- (void)placeholderEnded:(UITextField *)field {
+    UIView *target=self.target;if(!target)return;
+    if(field.text.length<=2000)[self.editor change:@"placeholder" value:field.text view:target];
+}
+@end
+
+// File-operation log: chain the concrete NSFileManager methods once, mirroring
+// the network capture pattern. Reads only, no mutation of any call.
+static NSArray *(*LEOrigFileContents)(id,SEL,NSString *,NSError **);
+static BOOL (*LEOrigFileCreate)(id,SEL,NSString *,NSData *,NSDictionary *);
+static BOOL (*LEOrigFileRemove)(id,SEL,NSString *,NSError **);
+static BOOL (*LEOrigFileCopy)(id,SEL,NSString *,NSString *,NSError **);
+static BOOL (*LEOrigFileMove)(id,SEL,NSString *,NSString *,NSError **);
+static NSArray *LEFileContents(id self,SEL cmd,NSString *path,NSError **error) {
+    NSArray *result=LEOrigFileContents?LEOrigFileContents(self,cmd,path,error):nil;
+    LEFileLogNote(@"contents",path);return result;
+}
+static BOOL LEFileCreate(id self,SEL cmd,NSString *path,NSData *data,NSDictionary *attr) {
+    BOOL result=LEOrigFileCreate?LEOrigFileCreate(self,cmd,path,data,attr):NO;
+    LEFileLogNote(@"create",path);return result;
+}
+static BOOL LEFileRemove(id self,SEL cmd,NSString *path,NSError **error) {
+    BOOL result=LEOrigFileRemove?LEOrigFileRemove(self,cmd,path,error):NO;
+    LEFileLogNote(@"remove",path);return result;
+}
+static BOOL LEFileCopy(id self,SEL cmd,NSString *src,NSString *dst,NSError **error) {
+    BOOL result=LEOrigFileCopy?LEOrigFileCopy(self,cmd,src,dst,error):NO;
+    LEFileLogNote(@"copy",src);LEFileLogNote(@"copy",dst);return result;
+}
+static BOOL LEFileMove(id self,SEL cmd,NSString *src,NSString *dst,NSError **error) {
+    BOOL result=LEOrigFileMove?LEOrigFileMove(self,cmd,src,dst,error):NO;
+    LEFileLogNote(@"move",src);LEFileLogNote(@"move",dst);return result;
+}
+static void LEInstallFileMethod(Class cls,SEL sel,IMP replacement,IMP *original) {
+    Method method=class_getInstanceMethod(cls,sel);
+    if(!method)return;
+    IMP old=method_getImplementation(method);
+    if(old==replacement)return;
+    *original=old;
+    class_addMethod(cls,sel,replacement,method_getTypeEncoding(method));
+    if(class_getMethodImplementation(cls,sel)!=replacement)class_replaceMethod(cls,sel,replacement,method_getTypeEncoding(method));
+}
+static void LEInstallFileLog(void) {
+    Class cls=object_getClass(NSFileManager.defaultManager);
+    LEInstallFileMethod(cls,@selector(contentsOfDirectoryAtPath:error:),(IMP)LEFileContents,(IMP *)&LEOrigFileContents);
+    LEInstallFileMethod(cls,@selector(createFileAtPath:contents:attributes:),(IMP)LEFileCreate,(IMP *)&LEOrigFileCreate);
+    LEInstallFileMethod(cls,@selector(removeItemAtPath:error:),(IMP)LEFileRemove,(IMP *)&LEOrigFileRemove);
+    LEInstallFileMethod(cls,@selector(copyItemAtPath:toPath:error:),(IMP)LEFileCopy,(IMP *)&LEOrigFileCopy);
+    LEInstallFileMethod(cls,@selector(moveItemAtPath:toPath:error:),(IMP)LEFileMove,(IMP *)&LEOrigFileMove);
+}
+
 // Chain the concrete NSURLSession class implementation once. No global URLProtocol, no TLS changes,
 // no background/delegate/stream/body-stream interception or request mutation.
 static NSURLSessionDataTask *(*LEDataTask)(id,SEL,NSURLRequest *,void (^)(NSData *,NSURLResponse *,NSError *));
@@ -826,6 +1393,7 @@ static NSURLSessionDataTask *LETask(id self,SEL cmd,NSURLRequest *request,void (
 __attribute__((constructor)) static void LEStart(void) {
     dispatch_async(dispatch_get_main_queue(),^{
         LE=[MirsaLiveEditController new];
+        LEInstallFileLog();
         Class cls=object_getClass(NSURLSession.sharedSession);SEL sel=@selector(dataTaskWithRequest:completionHandler:);
         Method method=class_getInstanceMethod(cls,sel);
         if(method){IMP old=method_getImplementation(method);LEDataTask=(void *)old;if(old!=(IMP)LETask){class_addMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));if(class_getMethodImplementation(cls,sel)!=(IMP)LETask)class_replaceMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));}}
