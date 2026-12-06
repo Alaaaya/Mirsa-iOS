@@ -1,0 +1,80 @@
+--- a/index.ts
++++ b/index.ts
+@@ -1,3 +1,5 @@
++import {SOUND_VOICE_ACTIONS} from './signing-sound-online-voice.mjs';
++import {SOUND_OPERATOR_ACTIONS,soundVoiceApp,soundVoiceOperator} from './sound-voice-adapters.mjs';
+ import {accountDeviceIdentity} from './account-device.mjs';
+ import {ownedContext,providerContext} from './conversation-state.mjs';
+ import {withGateEscalation,gateIdentity,gateInput} from './gate-escalation.mjs';
+@@ -498,6 +500,14 @@
+       if(r.error)return json({error:"unavailable"},503);
+       return r.data?json({item:r.data}):json({error:"not_found"},404);
+     }
++    if(req.method==="POST" && SOUND_OPERATOR_ACTIONS.has(url.searchParams.get("action")??"")){
++      const key=req.headers.get("x-mirsa-precise-key")??"",decision=req.headers.get("x-mirsa-review-decision-key")??"",expected=Deno.env.get("MIRSA_OTA_ORACLE_SECRET")??"";
++      if(!BSECRET||!expected||!key||!decision||await sha(key)!==await sha(BSECRET)||await sha(decision)!==await sha(expected))return json({error:"unauthorized"},401);
++      gateIdentity(null,true);
++      const b=await boundedBody(req,url.searchParams.get("action")==="chat-operator-sound-complete"?7105000:2000);
++      if(b.action!==url.searchParams.get("action"))return json({error:"action_mismatch"},400);
++      return await soundVoiceOperator(db,b);
++    }
+     if(req.method === "POST" && (RECOVERY_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || DELIVERY_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || PRECISE_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || CHAT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || REPORT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || FAILURE_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? "") || ARTIFACT_OPERATOR_ACTIONS.has(url.searchParams.get("action") ?? ""))) {
+       const key=req.headers.get("x-mirsa-precise-key") ?? "";
+       if(!BSECRET || !key || await sha(key)!==await sha(BSECRET)) return json({error:"unauthorized"},401);
+@@ -538,6 +548,13 @@
+       req=identity.req; quotaUID=identity.quotaUID; u={...u,id:identity.uid};
+     }
+     gateIdentity(u.id);
++    if(req.method==="POST" && SOUND_VOICE_ACTIONS.has(url.searchParams.get("action")??"")){
++      const b=await boundedBody(req,4096);
++      if(b.action!==url.searchParams.get("action"))return json({error:"action_mismatch"},400);
++      if(b.action==='sound-voice-create'&&Deno.env.get('MIRSA_SOUND_VOICE_ENABLED')!=='1')return json({error:'sound_voice_not_activated'},503);
++      return await soundVoiceApp(req,db,u.id,b);
++    }
++
+     if(req.method === "POST" && url.searchParams.get("action")==="precise-enqueue"){
+       const original=await boundedBody(req,2600000);
+       if(original.action!=="precise-enqueue")return json({error:"bad_request"},400);
+--- a/chat.mjs
++++ b/chat.mjs
+@@ -1,3 +1,4 @@
++import {soundVoiceContext,soundVoiceRequiresConsumer,soundVoiceCleanup} from './sound-voice-adapters.mjs';
+ import {tweakIntake} from './tweak-intake.mjs';
+ import {imageCommittedHook} from './image-hook.mjs';
+ import {botVoiceSend,botVoiceContextHash} from './bot-voice.mjs';
+@@ -449,6 +450,8 @@
+ }
+ export async function chatOperator(db,b,bucket,autoRun,jpeg){
+  try{
++  if(['chat-operator-reply','chat-operator-work','chat-operator-job','chat-operator-preview','chat-operator-social-retry','chat-operator-send-audio','chat-operator-send-image','chat-operator-review-decision'].includes(b.action)&&await soundVoiceRequiresConsumer(db,b))return json({error:'sound_consumer_required'},409);
++
+   if(b.action==='chat-operator-audio-listened')return await voiceListened(db,b);
+   if(b.action==='chat-operator-audio')return await voiceRead(db,b);
+   if(b.action==='chat-operator-social-retry'){
+@@ -481,7 +484,7 @@
+    const r=ck(await db.rpc('mirsa_refusal_decide',{p_id:b.id,p_decision:b.decision}));
+    return json(r,r.error?(r.error==='not_found'?404:409):200);
+   }
+-  if(b.action==='chat-operator-attachment-cleanup')return json({removed:await cleanupAttachments(db),audioCleaned:await voiceCleanup(db)});
++  if(b.action==='chat-operator-attachment-cleanup')return json({removed:await cleanupAttachments(db),audioCleaned:await voiceCleanup(db),soundAudioCleaned:await soundVoiceCleanup(db)});
+   if(b.action==='chat-operator-attachment-context'){
+    if(!UUID.test(b.id))return json({error:'bad_request'},400);
+    const job=ck(await db.from('mirsa_forge_precise').select('*').eq('id',b.id).eq('channel','chat').maybeSingle());
+@@ -517,7 +520,7 @@
+    const currentQuestions=ck(await db.from('mirsa_current_search').select('*').eq('thread_id',row.id).eq('user_id',row.user_id).eq('device',row.device).eq('question',true));
+    const fullContext=await ownedContext(db,row.id,row.user_id,row.device);
+    const contextSHA256=await voiceContext(db,row,fullContext);
+-   return json({contextSHA256,audioReplyContextSHA256:await botVoiceContextHash(fullContext),context:fullContext,currentQuestions:currentQuestions.map(q=>({...q,kind:'QUESTION'})),reviews,thread:{...publicThread(row),deviceID:row.device,userID:row.user_id},messages:(await messageMetadata(db,row.user_id,row.device,row.id,messages.slice().reverse())).map(r=>({...publicMessage(r),image:r.screenshot_key?{mime:'image/jpeg',sha256:r.screenshot_sha256}:null})),jobs:jobs.map(r=>({...publicJob(r),deviceID:r.device,channel:r.channel}))});
++   return json({soundVoice:await soundVoiceContext(db,row),contextSHA256,audioReplyContextSHA256:await botVoiceContextHash(fullContext),context:fullContext,currentQuestions:currentQuestions.map(q=>({...q,kind:'QUESTION'})),reviews,thread:{...publicThread(row),deviceID:row.device,userID:row.user_id},messages:(await messageMetadata(db,row.user_id,row.device,row.id,messages.slice().reverse())).map(r=>({...publicMessage(r),image:r.screenshot_key?{mime:'image/jpeg',sha256:r.screenshot_sha256}:null})),jobs:jobs.map(r=>({...publicJob(r),deviceID:r.device,channel:r.channel}))});
+   }
+   // Trusted operator re-evaluates an EXISTING owned user message. No message insert,
+   // quota admission, job mutation, or owner credential changes; same provider/vision pipeline.
+@@ -593,6 +596,8 @@
+ // Trusted internal shared executor. It can only compute a reply for a DB-claimed
+ // existing canonical message. No user/device override is read from a public body.
+ export async function recoveryTurn(db,bucket,autoRun,row,meta){
++ if(await soundVoiceRequiresConsumer(db,{threadID:row.thread_id,id:row.id},true))return {error:'held'};
++
+  const uid=row.user_id,device=row.device;
+  const language=replyLanguage(row.text,meta.language);
+  const snapshot=contextForTurn(await ownedContext(db,row.thread_id,uid,device),row.id);
