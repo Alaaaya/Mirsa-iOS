@@ -598,6 +598,11 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
                     progress: RuntimeTranslationProgressSink?) async throws -> RuntimeTranslationPackage {
         var stage = RuntimeTranslationStage.endpoint
         do {
+            // Persist before network/auth refresh. An expired saved session still supplies
+            // only the local ownership partition, never server authorization.
+            if let saved = KeychainSessionStore().load(), let owner = try? ForgeClient.fixUserID(saved.accessToken) {
+                try RuntimeTranslationRetry.persist(account: owner, bundle: bundleID, revision: revision, items: items)
+            }
             guard let endpoint, endpoint.scheme == "https", endpoint.host != nil, endpoint.user == nil,
                   endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil,
                   DiscoveryURLPolicy.isSafe(endpoint) else { throw RuntimeTranslationError.notConfigured }
@@ -607,6 +612,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             var token = try await auth.token(forceRefresh: false)
             stage = .identity
             let account = try ForgeClient.fixUserID(token)
+            try RuntimeTranslationRetry.persist(account: account, bundle: bundleID, revision: revision, items: items)
             let defaults = UserDefaults.standard
             let installKey = "MirsaRuntimeInstallationClaim25"
             let installation = defaults.string(forKey: installKey) ?? UUID().uuidString.lowercased()

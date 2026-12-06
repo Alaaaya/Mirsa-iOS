@@ -27,3 +27,14 @@ for file in "$ROOT"/tests/SigningSound*AACTests.swift; do
 done
 shasum -a 256 "$WORK"/Sources/Mirsa/SigningSound*.swift
 swift test --package-path "$WORK" --parallel
+# Execute the real durable outbox with isolated authenticated transport substitutes.
+mkdir -p "$WORK/Retry/Sources/Retry" "$WORK/Retry/Tests/RetryTests"
+cat > "$WORK/Retry/Package.swift" <<'SWIFT'
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "RetryFixture", platforms: [.macOS(.v13)], targets: [.target(name: "Retry"), .testTarget(name: "RetryTests", dependencies: ["Retry"])])
+SWIFT
+cp "$ROOT/ios-app/Apps/RuntimeTranslationRetry.swift" "$WORK/Retry/Sources/Retry/"
+cp "$ROOT/scripts/translation-retry-fixture/Support.swift" "$WORK/Retry/Sources/Retry/"
+cp "$ROOT/scripts/translation-retry-fixture/RetryTests.swift" "$WORK/Retry/Tests/RetryTests/"
+swift test --package-path "$WORK/Retry"

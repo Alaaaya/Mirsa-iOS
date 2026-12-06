@@ -678,6 +678,7 @@ enum PersonalCertificateSigner {
             try IPAEditorService.run(options.useLoader ? "inject_loader" : "inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: options.libraries, newFirst: options.newTweaksFirst)
         }
         if runtimeAllowed {
+            do {
             // Single scan per signing (patch #7): the scan runs once here,
             // AFTER every modification above (bundle ID, name, injections,
             // icon, overlays), and its result is reused by applyRequired
@@ -693,8 +694,17 @@ enum PersonalCertificateSigner {
                 })
             }
             catch { throw RuntimeArabicPipeline.failure(RuntimeTranslationStageError.at(error, .scan)) }
-            ArabicLocalizationPipeline.lastNotice = try RuntimeArabicPipeline.applyRequired(app: app, translator: runtimeTranslator,
-                originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress, scan: scan)
+            do {
+                ArabicLocalizationPipeline.lastNotice = try RuntimeArabicPipeline.applyRequired(app: app, translator: runtimeTranslator,
+                    originalRevision: originalSHA, bundleIDOverride: options.bundleID, progress: translationProgress, scan: scan)
+            } catch {
+                // applyRequired commits transactionally. Server failure leaves the original strings intact.
+                // The authenticated translator persists every scanned item before requesting a grant.
+                ArabicLocalizationPipeline.lastNotice = RuntimeTranslationRetry.notice
+            }
+            } catch {
+                ArabicLocalizationPipeline.lastNotice = RuntimeTranslationRetry.notice
+            }
         }
         guard try PersonalInjectionProof.componentHashes(options) == sourceComponents else { throw PersonalInjectionProof.failure }
         // Patch #73 (S-4): the throwaway capture() is gone — sign() (and
@@ -836,7 +846,7 @@ enum PersonalCertificateSigner {
         logPhase("prepare")
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
-        let runtimeConfiguration = options.translateToArabic
+        let runtimeConfiguration = options.translateToArabic && FileManager.default.fileExists(atPath: app.appendingPathComponent("Frameworks/MirsaTranslations.json").path)
             ? try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) : nil
         let reportURL = stage.appendingPathComponent("encryption.json")
         try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
@@ -955,7 +965,7 @@ enum PersonalCertificateSigner {
                 try IPAEditorService.run("extract", input: output, output: unpacked)
                 finalApp = try IPAEditorService.app(in: unpacked)
             }
-            if options.translateToArabic {
+            if runtimeConfiguration != nil {
                 let actual = try IPAEditorService.info(in: finalApp)["CFBundleIdentifier"] as? String
                 guard actual == runtimeBundleID else { throw RuntimeTranslationError.invalid }
                 try RuntimeArabicPipeline.verifyInstalled(app: finalApp, revision: originalSHA, bundleID: runtimeBundleID,
