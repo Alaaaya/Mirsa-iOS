@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
-# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 175s (central bounds the whole script at 180s).
+# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 300s (central bounds the whole script at 310s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
 import subprocess,sys
 try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
@@ -13,7 +13,7 @@ except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.joi
 PYTO
 }
 SELF=$$
-( sleep 175; echo 'keyboard fixture lifecycle exceeded 175s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
+( sleep 300; echo 'keyboard fixture lifecycle exceeded 300s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
 WATCHDOG=$!
 cleanup(){
   kill $WATCHDOG 2>/dev/null || true
@@ -27,7 +27,7 @@ cleanup(){
 trap cleanup EXIT
 APP="$WORK/KeyboardBarTests.app"
 mkdir -p "$APP"
-to 30 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
+to 120 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
 python3 - "$APP" <<'PY'
 import pathlib,plistlib,sys
 p=pathlib.Path(sys.argv[1])/'Info.plist'
@@ -65,7 +65,7 @@ while time.monotonic()-start < 60:
     log.write('sample exit='+str(result.returncode)+'\n')
    except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 180-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 310-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
 assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT

@@ -6,6 +6,9 @@ SOURCE='01ae98c08752c2590c8d466ab18460c9ba477b33'
 ASSET='ios-app/LiveEditAssets/MirsaLiveEdit.dylib'
 EXPECTED='276d6caf76aa7641f909496128235276983dfd0e24e7942c842bc4c4c27369ac'
 def git(*args):return subprocess.check_output(['git',*args],cwd=ROOT)
+# CI checkout is shallow. Fetch only the exact immutable historical commit when absent.
+if subprocess.run(['git','cat-file','-e',SOURCE+':live-edit/build-proof.json'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+    subprocess.run(['git','fetch','--no-tags','--depth=1','origin',SOURCE],cwd=ROOT,check=True,timeout=120)
 original=git('show',SOURCE+':live-edit/build-proof.json')
 assert (ROOT/'live-edit/build-proof.json').read_bytes()==original,'Retained original proof was modified'
 proof=json.loads(original)
