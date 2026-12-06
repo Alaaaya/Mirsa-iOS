@@ -53,7 +53,14 @@ int main(void){@autoreleasepool {
  NSMutableDictionary *config=[@{@"version":@1,@"intentId":NSUUID.UUID.UUIDString.lowercaseString,@"installationId":NSUUID.UUID.UUIDString.lowercaseString,
   @"endpoint":@"https://fixture.invalid/runtime",@"bundleId":bundle,@"revision":[@"b" stringByPaddingToLength:64 withString:@"b" startingAtIndex:0],
   @"keyThumbprint":BootstrapDataHash(der),@"publicKey":[der base64EncodedStringWithOptions:0],@"privateKey":[priv base64EncodedStringWithOptions:0]} mutableCopy];
+ NSString *export=NSProcessInfo.processInfo.environment[@"MIRSA_BOOTSTRAP_EXPORT"];
+ if(export.length){
+  NSData *data=[NSData dataWithContentsOfFile:export];assert(data);
+  NSDictionary *handoff=[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];assert([handoff isKindOfClass:NSDictionary.class]);
+  config=[handoff mutableCopy];
+ }
  assert(BootstrapConfigure(config));
+ CFRelease(fixturePublic);fixturePublic=SecKeyCopyPublicKey(bootstrapKey);assert(fixturePublic);
  NSMutableDictionary *mutated=[config mutableCopy];mutated[@"bundleId"]=@"other.bundle";assert(!BootstrapConfigure(mutated));
  mutated=[config mutableCopy];mutated[@"revision"]=@"bad";assert(!BootstrapConfigure(mutated));
  mutated=[config mutableCopy];mutated[@"keyThumbprint"]=[@"0" stringByPaddingToLength:64 withString:@"0" startingAtIndex:0];assert(!BootstrapConfigure(mutated));
@@ -71,5 +78,5 @@ int main(void){@autoreleasepool {
  NSDictionary *cached=BootstrapLoad();if(cached)assert(BootstrapScope(cached));
  NSMutableDictionary *query=BootstrapCacheQuery();SecItemDelete((__bridge CFDictionaryRef)query);
  CFRelease(fixturePublic);CFRelease(privateKey);
- puts("native bootstrap config, real RSA possession, exact-message rejection, expiry and bounded-backoff fixtures PASS");
+ puts("production Swift-to-native RSA key/SPKI handoff, canonical possession proof, exact-message rejection, expiry and bounded-backoff fixtures PASS");
 }return 0;}

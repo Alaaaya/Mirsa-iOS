@@ -47,5 +47,5 @@ let package = Package(name: "BootstrapFixture", platforms: [.macOS(.v13)], targe
 SWIFT
 cp "$ROOT/ios-app/Apps/RuntimeTranslationBootstrap.swift" "$ROOT/scripts/bootstrap-fixture/Support.swift" "$WORK/Bootstrap/Sources/Bootstrap/"
 cp "$ROOT/scripts/bootstrap-fixture/BootstrapTests.swift" "$WORK/Bootstrap/Tests/BootstrapTests/"
-swift test --package-path "$WORK/Bootstrap"
-bash "$ROOT/scripts/test-bootstrap-native-apple.sh"
+MIRSA_BOOTSTRAP_EXPORT="$WORK/bootstrap-export.json" swift test --package-path "$WORK/Bootstrap"
+MIRSA_BOOTSTRAP_EXPORT="$WORK/bootstrap-export.json" bash "$ROOT/scripts/test-bootstrap-native-apple.sh"

@@ -24,6 +24,14 @@ class BootstrapSource(unittest.TestCase):
         self.assertNotIn('job.items',part)
         self.assertIn('kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly',s)
         self.assertIn('try save(job)',s)
+    def test_bootstrap_capability_never_becomes_account_dictionary_auth(self):
+        s=(root/'ios-app/Apps/RuntimeTranslationBootstrap.swift').read_text()
+        self.assertIn('object: ["action": "issue"',s)
+        self.assertIn('token: token, activation: activation, object: ["action": "dictionary"',s)
+        self.assertNotIn('bootstrap_redeem',s)
+        activation=(root/'runtime-translation/Activation.h').read_text()
+        self.assertIn('![claims[@"sub"] length]',activation)
+        self.assertNotIn('claims[@"sub"] isEqual:',activation)
     def test_native_scope_signature_cache_and_backoff(self):
         s=(root/'runtime-translation/Bootstrap.h').read_text()
         for t in ['mirsa-runtime-bootstrap-v1','kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256','BootstrapScope(capability) && ConfigureOnlineCapability(capability)',
