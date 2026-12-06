@@ -303,9 +303,9 @@ static void LSAttach(void) {
         if (![s isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *w in ((UIWindowScene *)s).windows) {
             if (objc_getAssociatedObject(w, kLSAttached) || w.windowLevel > UIWindowLevelNormal) continue;
-            // Five finger single tap: no other Mirsa tool uses it (three finger gestures and four finger triple tap are taken) and it never competes with one or two finger interaction. The system screenshot offer is the main route on iPhone.
+            // Four finger single tap. Other Mirsa tools use two finger triple tap, three finger double tap and three finger long press, so this does not clash and never competes with one or two finger interaction.
             UITapGestureRecognizer *g = [[UITapGestureRecognizer alloc] initWithTarget:MirsaLSGesture.shared action:@selector(tap:)];
-            g.numberOfTouchesRequired = 5; g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO; g.delegate = MirsaLSGesture.shared;
+            g.numberOfTouchesRequired = 4; g.cancelsTouchesInView = NO; g.delaysTouchesEnded = NO; g.delegate = MirsaLSGesture.shared;
             [w addGestureRecognizer:g]; objc_setAssociatedObject(w, kLSAttached, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
     }
