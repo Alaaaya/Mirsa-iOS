@@ -100,11 +100,62 @@ enum SigningSoundStore {
         return try Dictionary(uniqueKeysWithValues: recipe.map { ($0.targetPath, try resource($0)) })
     }
 
+    /// Small bundle-local proof travels with an edited IPA through every signing route.
+    /// It contains only relative resource names and hashes, never device paths or secrets.
+    static let appliedManifestName = "MirsaSoundResources.json"
+    static func appliedResources(in app: URL) throws -> [String: String] {
+        let manifest = app.appendingPathComponent(appliedManifestName)
+        guard FileManager.default.fileExists(atPath: manifest.path) else { return [:] }
+        let checked = try SigningSoundWorkspace.safeFile(appliedManifestName, inside: app)
+        guard (try checked.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? Int.max <= 128 * 1024 else {
+            throw SigningSoundWorkspace.fail(.limits)
+        }
+        let hashes = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: checked))
+        guard hashes.count <= 250 else { throw SigningSoundWorkspace.fail(.limits) }
+        var total = 0
+        for (path, hash) in hashes {
+            try Task.checkCancellation()
+            guard path != appliedManifestName, hash.count == 64,
+                  hash.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  SigningSoundWorkspace.extensions.contains((path as NSString).pathExtension.lowercased()) else {
+                throw SigningSoundWorkspace.fail(.unsafe)
+            }
+            let file = try SigningSoundWorkspace.safeFile(path, inside: app)
+            let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
+            guard size > 0, size <= SigningSoundWorkspace.maximumBytes,
+                  total <= SigningSoundWorkspace.maximumReplacementBytes - size else { throw SigningSoundWorkspace.fail(.limits) }
+            total += size
+            guard digest(try Data(contentsOf: file)) == hash else { throw SigningSoundWorkspace.fail(.missingReplacement) }
+        }
+        return hashes
+    }
+
+    static func recordApplied(paths: [String], in app: URL, previous: [String: String] = [:]) throws {
+        guard !paths.isEmpty else { return }
+        var hashes = previous
+        for path in paths {
+            let file = try SigningSoundWorkspace.safeFile(path, inside: app)
+            hashes[path] = digest(try Data(contentsOf: file))
+        }
+        guard hashes.count <= 250 else { throw SigningSoundWorkspace.fail(.limits) }
+        let data = try JSONEncoder().encode(hashes)
+        guard data.count <= 128 * 1024 else { throw SigningSoundWorkspace.fail(.limits) }
+        let manifest = app.appendingPathComponent(appliedManifestName)
+        // Reject pre-existing links before atomic replacement.
+        if FileManager.default.fileExists(atPath: manifest.path) {
+            _ = try SigningSoundWorkspace.safeFile(appliedManifestName, inside: app)
+        }
+        try data.write(to: manifest, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: manifest.path)
+        _ = try appliedResources(in: app)
+    }
+
     /// Used inside the existing signer's extracted COPY, for any selected/default certificate.
     /// Resolve and validate every choice before modifying even this disposable signing copy.
     static func apply(_ recipe: [SigningSoundReplacement], to app: URL) throws {
         guard !recipe.isEmpty else { return }
         try validate(recipe)
+        let previous = try appliedResources(in: app)
         let originals = try recipe.map { try SigningSoundWorkspace.safeFile($0.targetPath, inside: app) }
         let info = try IPAEditorService.info(in: app)
         guard !recipe.contains(where: { $0.targetPath == info["CFBundleExecutable"] as? String }) else {
@@ -115,9 +166,14 @@ enum SigningSoundStore {
         for (choice, original) in zip(recipe, originals) {
             try Task.checkCancellation()
             let converted = try SigningSoundWorkspace.converted(resource(choice), matching: original, inside: stage)
+            let policy = try SigningSoundWorkspace.replacementMetadata(matching: original)
             let data = try Data(contentsOf: converted)
             try data.write(to: original, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: original.path)
+            guard try Data(contentsOf: original) == data else { throw SigningSoundWorkspace.fail(.invalid) }
+            try SigningSoundWorkspace.validatePlayback(original, matching: policy)
             try FileManager.default.removeItem(at: converted)
         }
+        try recordApplied(paths: recipe.map(\.targetPath), in: app, previous: previous)
     }
 }

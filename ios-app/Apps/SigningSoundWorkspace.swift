@@ -246,9 +246,44 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         if let old { try? FileManager.default.removeItem(at: old) }
     }
 
+    /// CallKit/system alerts cannot play AAC-in-CAF even when a media player can.
+    /// Keep the resource name and CAF container, but use notification-safe PCM16.
+    /// Other app media retains its original codec; never infer a container from a suffix.
+    static func replacementMetadata(matching original: URL) throws -> Metadata {
+        let originalMetadata = try metadata(original)
+        let name = original.deletingPathExtension().lastPathComponent.lowercased()
+        let alertName = ["ringtone", "notification", "alert", "tone", "incoming_call", "call_ringing"]
+            .contains { name.contains($0) }
+        guard originalMetadata.container == kAudioFileCAFType, alertName else { return originalMetadata }
+        guard originalMetadata.seconds < 30 else { throw fail(.limits) }
+        guard let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16,
+                                      sampleRate: originalMetadata.asbd.mSampleRate,
+                                      channels: originalMetadata.asbd.mChannelsPerFrame,
+                                      interleaved: true) else { throw fail(.unsupported) }
+        return Metadata(container: originalMetadata.container, asbd: pcm.streamDescription.pointee,
+                        frames: originalMetadata.frames)
+    }
+
+    /// Full decode plus the same playback parser used by the editor, without activating
+    /// an audio session/hardware or interrupting audio while a background signer runs.
+    static func validatePlayback(_ url: URL, matching target: Metadata) throws {
+        let result = try metadata(url)
+        let mask = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsSignedInteger
+        guard result.container == target.container, result.asbd.mFormatID == target.asbd.mFormatID,
+              result.asbd.mSampleRate == target.asbd.mSampleRate,
+              abs(result.frames - target.frames) <= target.frameTolerance,
+              result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
+              target.isAAC || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
+                && result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask) else { throw fail(.unsupported) }
+        let player = try AVAudioPlayer(contentsOf: url)
+        guard player.duration.isFinite, player.duration > 0,
+              player.numberOfChannels == Int(target.asbd.mChannelsPerFrame),
+              player.format.sampleRate == target.asbd.mSampleRate else { throw fail(.invalid) }
+    }
+
     /// Shared native converter for editor and persisted recipes on an extracted signing copy.
     static func converted(_ source: URL, matching original: URL, inside root: URL) throws -> URL {
-        let target = try Self.metadata(original)
+        let target = try Self.replacementMetadata(matching: original)
         guard target.writable else { throw Self.fail(.unsupported) }
         _ = try Self.metadata(source)
         guard let suffix = target.outputExtension else { throw Self.fail(.unsupported) }
@@ -333,14 +368,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             try writer.finish()
         } // Close the writer before inspecting real output bytes.
         try Task.checkCancellation()
-        let result = try Self.metadata(out)
-        let mask = kAudioFormatFlagIsFloat | kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsSignedInteger
-        guard result.container == target.container, result.asbd.mFormatID == target.asbd.mFormatID,
-              result.asbd.mSampleRate == target.asbd.mSampleRate,
-              abs(result.frames - target.frames) <= target.frameTolerance,
-              result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
-              target.isAAC || (result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel
-                && result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask) else { throw Self.fail(.unsupported) }
+        try Self.validatePlayback(out, matching: target)
         try Task.checkCancellation()
         accepted = true
         return out
@@ -354,7 +382,18 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         init(_ url: URL, target: Metadata, pcm: AVAudioFormat, original: URL) throws {
             if !target.isAAC {
                 let source = try AVAudioFile(forReading: original)
-                pcmFile = try AVAudioFile(forWriting: url, settings: source.fileFormat.settings,
+                var settings = source.fileFormat.settings
+                if source.fileFormat.streamDescription.pointee.mFormatID != target.asbd.mFormatID
+                    || source.fileFormat.streamDescription.pointee.mBitsPerChannel != target.asbd.mBitsPerChannel {
+                    settings = [AVFormatIDKey: kAudioFormatLinearPCM,
+                                AVSampleRateKey: target.asbd.mSampleRate,
+                                AVNumberOfChannelsKey: target.asbd.mChannelsPerFrame,
+                                AVLinearPCMBitDepthKey: target.asbd.mBitsPerChannel,
+                                AVLinearPCMIsFloatKey: false,
+                                AVLinearPCMIsBigEndianKey: false,
+                                AVLinearPCMIsNonInterleaved: false]
+                }
+                pcmFile = try AVAudioFile(forWriting: url, settings: settings,
                                          commonFormat: .pcmFormatFloat32, interleaved: false)
                 return
             }
@@ -414,9 +453,16 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         for (relative, replacement) in selected {
             try Task.checkCancellation()
             let target = try Self.safeFile(relative, inside: copiedApp)
-            _ = try Self.metadata(replacement)
-            try Data(contentsOf: replacement).write(to: target, options: .atomic)
+            let policy = try Self.replacementMetadata(matching: target)
+            try Self.validatePlayback(replacement, matching: policy)
+            let data = try Data(contentsOf: replacement)
+            try data.write(to: target, options: .atomic)
+            // System sound readers must retain bundle-readable permissions, not blob permissions.
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: target.path)
+            guard try Data(contentsOf: target) == data else { throw Self.fail(.invalid) }
+            try Self.validatePlayback(target, matching: policy)
         }
+        try SigningSoundStore.recordApplied(paths: Array(selected.keys), in: copiedApp)
         let ipa = root.appendingPathComponent("edited-\(UUID().uuidString).ipa")
         do {
             try IPAEditorService.run("pack", input: packRoot, output: ipa)

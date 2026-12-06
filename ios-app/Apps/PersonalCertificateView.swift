@@ -404,7 +404,8 @@ enum PersonalInjectionProof {
     }
     static func capture(app: URL, options: PersonalProjectOptions) throws -> Snapshot {
         let sources = options.injections.isEmpty ? options.libraries : options.injections.map { URL(fileURLWithPath: $0.library) }
-        if sources.isEmpty { return Snapshot(dependencies: [:], resources: [:]) }
+        let soundResources = try SigningSoundStore.appliedResources(in: app)
+        if sources.isEmpty { return Snapshot(dependencies: [:], resources: soundResources) }
         let all = try files(app)
         var roots = Set<String>(), requestedNames = Set<String>()
         for source in sources {
@@ -418,7 +419,7 @@ enum PersonalInjectionProof {
             guard !matches.isEmpty else { throw failure }
             roots.formUnion(matches.map { relative($0, app) })
         }
-        var deps: [String: [String]] = [:], resources: [String: String] = [:]
+        var deps: [String: [String]] = [:], resources = soundResources
         var linked = Set<String>()
         // Patch #73 (S-4): one FFI call for every Mach-O's loads, instead of
         // one call per binary (hundreds for TikTok). The map is keyed by the
@@ -493,7 +494,7 @@ enum PersonalInjectionProof {
     /// time. The caller owns the returned stage and must delete it. On any
     /// throw the stage is deleted here.
     static func verifyPacked(_ archive: URL, app: URL, snapshot: Snapshot) throws -> URL? {
-        guard !snapshot.dependencies.isEmpty else { return nil }
+        guard !snapshot.dependencies.isEmpty || !snapshot.resources.isEmpty else { return nil }
         let stage = try MirsaManagedTmp.begin("injection-packed-proof")
         do {
             let root = stage.appendingPathComponent("archive")

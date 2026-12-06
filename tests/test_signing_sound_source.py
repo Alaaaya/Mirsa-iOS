@@ -128,6 +128,26 @@ class SigningSoundSourceTests(unittest.TestCase):
         self.assertNotIn("URLSession", source)
         self.assertNotIn("https://", source)
 
+    def test_project_settings_reuses_canonical_sound_editor(self):
+        source = (APPS / "PersonalProjectDetailView.swift").read_text()
+        self.assertIn('SigningSoundEditor(ipa: library.url(app), model: soundEditor', source)
+        self.assertIn('recipe: draft.soundReplacements ?? []', source)
+        self.assertIn('onSave: { draft.soundReplacements = $0 }', source)
+        self.assertIn('settingSymbol("waveform", color: MirsaPalette.accent)', source)
+        self.assertIn('settingSymbol("sparkles.square.filled.on.square", color: MirsaPalette.accent)', source)
+        self.assertLess(source.index('accessibilityIdentifier("project-sign-sounds")'), source.index('            backgroundNotificationsSettings'))
+
+    def test_sound_only_signing_does_not_skip_packed_resource_verification(self):
+        source = (APPS / "PersonalCertificateView.swift").read_text()
+        self.assertIn('let soundResources = try SigningSoundStore.appliedResources(in: app)', source)
+        self.assertIn('Snapshot(dependencies: [:], resources: soundResources)', source)
+        self.assertIn('!snapshot.dependencies.isEmpty || !snapshot.resources.isEmpty', source)
+        core = (APPS / "SigningSoundWorkspace.swift").read_text()
+        self.assertIn('AVAudioPlayer(contentsOf: url)', core)
+        self.assertIn('"ringtone", "notification", "alert", "tone"', core)
+        self.assertIn('originalMetadata.seconds < 30', core)
+        self.assertIn('commonFormat: .pcmFormatInt16', core)
+
     def test_runtime_tests_cover_fixtures_and_cleanup(self):
         source = (ROOT / "tests/SigningSoundWorkspaceTests.swift").read_text()
         for name in ["testPathGuards", "testMetadataRejectsFakeAudioAndExcessiveChannels", "testPaddingTrimmingResamplingResetAndSourcePreservation", "testRealContainerWinsOverFilenameSuffix", "testPreCancelledReplacementDoesNotPublish", "testWorkspaceCleanupAndFailedReplacementPreservesSelection", "testEveryStringHasAllFiveLanguages"]:

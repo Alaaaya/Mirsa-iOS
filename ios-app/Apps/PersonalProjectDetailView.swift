@@ -15,12 +15,14 @@ struct PersonalProjectDetailView: View {
     @State private var identities: [PersonalIdentityVault.SavedIdentity] = []
     @State private var selectedID: String?
     @State private var showCertificates = false
+    @StateObject private var soundEditor = SigningSoundEditorModel()
+    @State private var showSounds = false
     @State private var pickingTweak = false
     @State private var configBusy = false
     @StateObject private var intake = PersonalProjectIntake()
     @ObservedObject var signing = PersonalSigningOperation.shared
     @State private var consumedResult: UUID?
-    private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running }
+    private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running || soundEditor.busy }
     @State private var message: String?
     @State private var resultAlert: String?
     // #44: the result alert offers the direct-injection retry when signing
@@ -58,6 +60,12 @@ struct PersonalProjectDetailView: View {
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $showCertificates, onDismiss: { Task { await reloadIdentities() } }) { PersonalCertificateManagerView() }
+        .sheet(isPresented: $showSounds) {
+            SigningSoundEditor(ipa: library.url(app), model: soundEditor,
+                               recipe: draft.soundReplacements ?? [],
+                               onSave: { draft.soundReplacements = $0 })
+                .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
+        }
         .sheet(isPresented: $pickingTweak) {
             DocumentPickerView(allowedContentTypes: ["zip", "dylib", "deb", "framework"].compactMap { UTType(filenameExtension: $0) } + [.data]) { url in
                 intake.beginImport(url, library: tweaks) { result in
@@ -701,7 +709,10 @@ struct PersonalProjectDetailView: View {
                 .accessibilityIdentifier("project-sign-list-motion")
             Text(SigningAddonsText.resign).font(.caption).foregroundStyle(.secondary)
         } label: {
-            Label(LiveEditText.text("addons"), systemImage: "puzzlepiece.extension")
+            HStack(spacing: 10) {
+                settingSymbol("sparkles.square.filled.on.square", color: MirsaPalette.accent)
+                Text(LiveEditText.text("addons")).foregroundStyle(.blue)
+            }
         }.disabled(busy)
     }
 
@@ -732,6 +743,15 @@ struct PersonalProjectDetailView: View {
                 }.padding(.leading, 32).frame(maxWidth: .infinity, alignment: .leading)
             }
             addonsSettings
+            Button { showSounds = true } label: {
+                HStack(spacing: 10) {
+                    settingSymbol("waveform", color: MirsaPalette.accent)
+                    Text(SigningSoundText.text(.title)).font(.subheadline)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                }.foregroundStyle(.blue).contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(busy)
+                .accessibilityIdentifier("project-sign-sounds")
             backgroundNotificationsSettings
             toggle(personalText("Strict profile match", "مطابقة صارمة للبروفايل"), personalText("Off: the app keeps its own ID and is signed with your selected profile (compatibility, install not guaranteed). On: reject apps the profile does not cover.", "طافي: التطبيق بيحافظ على معرّفه وبينوقّع ببروفايلك المختار (توافق، التثبيت مو مضمون). شغّال: بيرفض التطبيقات يلي البروفايل ما بيغطيها."), Binding(get: { draft.strictProfile ?? false }, set: { draft.strictProfile = $0 }), symbol: "checkmark.shield", color: .blue)
             toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), $draft.removeWatchApp, symbol: "applewatch", color: .purple)
