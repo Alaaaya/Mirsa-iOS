@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import ApplePackage
 
 /// Separate namespace from the legacy/server migration cleanup. Otherwise the
 /// server capability check on a new launch would delete the native Apple session.

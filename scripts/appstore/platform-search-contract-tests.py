@@ -23,6 +23,9 @@ assert 'ids.isSubset(of: requested)' in engine
 assert '.prefix(200)' in engine and '.prefix(20)' in engine
 assert 'numericID ? String($0.id) == q' in engine
 client = read('ios-app/AppStore/StoreOnDeviceClient.swift')
+# Swift imports are file-scoped. Every platform API user must import its native type.
+for path in ('ios-app/AppStore/StoreOnDeviceClient.swift', 'ios-app/AppStore/StoreClient.swift', 'ios-app/AppStore/StoreEngine.swift'):
+    assert '@preconcurrency import ApplePackage' in read(path), path
 part = client.split('func availableInStore(', 1)[1].split('func purchaseHistory()', 1)[0]
 assert 'statusCode == 200' in part and 'StoreCatalogPresence.decode' in part
 install = read('ios-app/Apps/EncryptedApps.swift')
