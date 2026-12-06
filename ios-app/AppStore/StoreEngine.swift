@@ -146,10 +146,11 @@ final class ApplePackageStoreEngine: MirsaStoreEngine {
     }
     func search(term: String, country: String, limit: Int, platform: EntityType) async throws -> [Software] {
         let results = try await isolated { try await Searcher.search(term: term, countryCode: country, limit: limit, entityType: platform) }
-        return results.map { var app = $0; app.storeEntityType = platform; return app }
+        return results.filter { platform != .mac || $0.isValidatedMacApp }.map { var app = $0; app.storeEntityType = platform; return app }
     }
     func lookup(bundleID: String, country: String, platform: EntityType) async throws -> Software {
         var app = try await isolated { try await Lookup.lookup(bundleID: bundleID, countryCode: country, entityType: platform) }
+        guard platform != .mac || app.isValidatedMacApp else { throw MirsaStoreError.serviceUnavailable }
         app.storeEntityType = platform
         return app
     }
@@ -161,7 +162,8 @@ final class ApplePackageStoreEngine: MirsaStoreEngine {
         try await isolated { try await Purchase.purchase(account: &account, app: app) }
     }
     func manifest(account: inout Account, app: Software, version: String?) async throws -> DownloadOutput {
-        try await isolated { try await Download.download(account: &account, app: app, externalVersionID: version, entityType: app.storeEntityType ?? .iPhone) }
+        guard app.storeEntityType != .mac else { throw MirsaStoreError.macDownloadUnsupported }
+        return try await isolated { try await Download.download(account: &account, app: app, externalVersionID: version, entityType: app.storeEntityType ?? .iPhone) }
     }
     func versions(account: inout Account, app: Software) async throws -> [String] {
         try await isolated { try await VersionFinder.list(account: &account, app: app, entityType: app.storeEntityType == .iPhone ? nil : app.storeEntityType) }

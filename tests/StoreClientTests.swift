@@ -789,3 +789,45 @@ extension StorePlatformSearchTests {
         }
     }
 }
+
+extension StorePlatformSearchTests {
+    func testMacCatalogueRequiresExplicitMetadataAndLegacyDecodeRemainsValid() throws {
+        var software = testSoftware()
+        XCTAssertFalse(software.isValidatedMacApp)
+        software.kind = "software"
+        software.supportedDevices = ["iPhone17,1", "iPad16,1"]
+        XCTAssertFalse(software.isValidatedMacApp)
+        software.kind = "mac-software"
+        XCTAssertTrue(software.isValidatedMacApp)
+        let restored = try JSONDecoder().decode(Software.self, from: JSONEncoder().encode(software))
+        XCTAssertEqual(restored.kind, "mac-software")
+        XCTAssertEqual(restored.supportedDevices, software.supportedDevices)
+        XCTAssertTrue(restored.isValidatedMacApp)
+        software.kind = "software"
+        software.supportedDevices = ["Mac"]
+        XCTAssertTrue(software.isValidatedMacApp)
+        software.supportedDevices = ["UnknownMacDevice"]
+        XCTAssertFalse(software.isValidatedMacApp)
+        let legacy = try JSONDecoder().decode(Software.self, from: JSONEncoder().encode(testSoftware()))
+        XCTAssertNil(legacy.kind)
+        XCTAssertNil(legacy.supportedDevices)
+        XCTAssertFalse(legacy.isValidatedMacApp)
+    }
+
+    func testMacDownloadAndAcquisitionRejectBeforeSessionOrCommerce() async throws {
+        let client = MirsaStoreClient(vault: StoreTestVault(), engine: StoreTestEngine(), packages: StoreTestPackages())
+        let mac = app(42, platform: .mac)
+        do {
+            _ = try await client.downloadOwnedApp(mac)
+            XCTFail("Mac package assembly is unsupported")
+        } catch { XCTAssertEqual(error as? MirsaStoreError, .macDownloadUnsupported) }
+        do {
+            _ = try await client.acquireFreeAppAndDownload(mac)
+            XCTFail("Mac Get must not acquire or download")
+        } catch { XCTAssertEqual(error as? MirsaStoreError, .macDownloadUnsupported) }
+        do {
+            try await client.acquireFreeApp(mac)
+            XCTFail("Browse-only Mac must not acquire")
+        } catch { XCTAssertEqual(error as? MirsaStoreError, .macDownloadUnsupported) }
+    }
+}

@@ -423,14 +423,14 @@ struct EncryptedAppsTab: View {
                     Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app.fill")
                 }
                 .tint(StoreGallery.violet)
-                .disabled(store.busy != nil)
+                .disabled(store.busy != nil || !entry.canInstallOnPhone)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button { StoreHaptics.delete(); pendingDelete = entry } label: {
                     Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash.fill")
                 }
                 .tint(MirsaPalette.danger)
-                .disabled(store.installingID == entry.id || !entry.canInstallOnPhone)
+                .disabled(store.installingID == entry.id)
             }
     }
 
@@ -773,7 +773,7 @@ struct EncryptedAppsTab: View {
             Label(t("Install", "تثبيت", "دامەزراندن", "Saz bike"), systemImage: "arrow.down.app.fill")
         }
         .tint(StoreLuxe.accent)
-        .disabled(store.busy != nil)
+        .disabled(store.busy != nil || !entry.canInstallOnPhone)
         Button {
             do {
                 let url = kind == .decrypted ? try StoreIPAProtection.shareDecryptedURL(id: entry.id) : try StoreIPAProtection.shareURL(id: entry.id)
@@ -787,7 +787,7 @@ struct EncryptedAppsTab: View {
             Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash.fill")
         }
         .tint(MirsaPalette.danger)
-        .disabled(store.installingID == entry.id || !entry.canInstallOnPhone)
+        .disabled(store.installingID == entry.id)
     }
 
     /// Install the persisted decrypted IPA (Packages › Decrypted).
@@ -1103,11 +1103,11 @@ private struct EncryptedEntryCard: View {
                     Button { onInstall() } label: {
                         Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app")
                     }
-                    .disabled(store.busy != nil)
+                    .disabled(store.busy != nil || !entry.canInstallOnPhone)
                     Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
                         Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
                     }
-                    .disabled(installing || !entry.canInstallOnPhone)
+                    .disabled(installing)
                 } label: {
                     StoreGalleryRoundLabel(systemName: "ellipsis", size: 44)
                 }
@@ -1147,7 +1147,7 @@ private struct EncryptedEntryCard: View {
                             .background(StoreLuxe.failed.opacity(0.85), in: Capsule())
                     }
                     .buttonStyle(.mirsaPress)
-                    .disabled(store.busy != nil)
+                    .disabled(store.busy != nil || !entry.canInstallOnPhone)
                     .accessibilityIdentifier("store-queue-retry")
                 }
                 .padding(10)
@@ -1168,11 +1168,11 @@ private struct EncryptedEntryCard: View {
             Button { onInstall() } label: {
                 Label(t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike"), systemImage: "arrow.down.app")
             }
-            .disabled(store.busy != nil)
+            .disabled(store.busy != nil || !entry.canInstallOnPhone)
             Button(role: .destructive) { StoreHaptics.delete(); onDelete() } label: {
                 Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
             }
-            .disabled(installing || !entry.canInstallOnPhone)
+            .disabled(installing)
         }
         // Share flow for the ••• menu (same calls as StoreShareIPAButton).
         .confirmationDialog(StoreFeatureText.share, isPresented: $shareConfirming, titleVisibility: .visible) {

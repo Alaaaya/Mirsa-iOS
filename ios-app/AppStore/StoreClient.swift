@@ -175,6 +175,7 @@ actor MirsaStoreClient {
 
     /// Explicit free-license action only. Download never silently acquires or purchases.
     func acquireFreeApp(_ app: MirsaStoreApp) async throws {
+        guard app.platform != .mac else { throw MirsaStoreError.macDownloadUnsupported }
         let run = try await beginQueued()
         defer { finishOperation() }
         var owner = try requiredAccount()
@@ -276,6 +277,7 @@ actor MirsaStoreClient {
     /// One explicit free Get action, one serial reservation and the SAME mutated account.
     /// Never called by a background download or for a paid/unknown-price app.
     func acquireFreeAppAndDownload(_ app: MirsaStoreApp, externalVersionID: String? = nil) async throws -> URL {
+        guard app.platform != .mac else { throw MirsaStoreError.macDownloadUnsupported }
         let run = try await beginQueued()
         defer { finishOperation() }
         var owner = try requiredAccount()
@@ -309,6 +311,7 @@ actor MirsaStoreClient {
     /// Returns a local encrypted IPA with the account's original SINF, not a decrypted/re-signed app.
     /// Caller may hand this URL to the local importer. No automatic install or sharing.
     func downloadOwnedApp(_ app: MirsaStoreApp, externalVersionID: String? = nil) async throws -> URL {
+        guard app.platform != .mac else { throw MirsaStoreError.macDownloadUnsupported }
         let run = try await beginQueued()
         defer { finishOperation() }
         var owner = try requiredAccount()

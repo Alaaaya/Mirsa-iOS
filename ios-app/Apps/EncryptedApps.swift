@@ -483,11 +483,11 @@ final class EncryptedAppsStore: ObservableObject {
 
     /// Keeps the existing Wi-Fi tunnel path; cellular serves the same IPA locally, without signing or upload.
     private static var platformInstallNotice: String {
-        storeText("This platform supports browsing and downloading only on this iPhone.",
-                  "هالمنصة للتصفح والتنزيل بس عهالآيفون.",
-                  de: "Diese Plattform erlaubt auf diesem iPhone nur Suchen und Herunterladen.",
-                  ckb: "ئەم پلاتفۆرمە لەم ئایفۆنە تەنها بۆ گەڕان و داگرتنە.",
-                  kmr: "Ev platform li ser vê iPhone tenê ji bo lêgerîn û daxistinê ye.")
+        storeText("This app cannot be installed on this iPhone.",
+                  "هالتطبيق ما بيتثبّت عهالآيفون.",
+                  de: "Diese App kann nicht auf diesem iPhone installiert werden.",
+                  ckb: "ئەم ئەپە لەم ئایفۆنە دانامەزرێت.",
+                  kmr: "Ev sepan li ser vê iPhone nayê sazkirin.")
     }
 
     func install(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
@@ -553,9 +553,10 @@ final class EncryptedAppsStore: ObservableObject {
             return
         }
         do {
+            let platformNotice = Self.platformInstallNotice
             _ = try await Task.detached {
                 guard (try? EncryptedIPAInspector.inspect(URL(fileURLWithPath: path)).entry.canInstallOnPhone) == true else {
-                    error = Self.platformInstallNotice; return
+                    throw SideloadError.message(platformNotice)
                 }
                 try SideloadService.installStoreIPA(ipaPath: path) { f, _ in
                     Task { @MainActor in

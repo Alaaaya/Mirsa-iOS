@@ -10,6 +10,12 @@ import Foundation
 public struct Software: Codable, Equatable, Hashable, Identifiable {
     /// Local catalogue context; absent in Apple JSON and legacy records.
     public var storeEntityType: EntityType?
+    /// Apple's explicit catalogue metadata, optional for legacy saved records.
+    public var kind: String?
+    public var supportedDevices: [String]?
+    public var isValidatedMacApp: Bool {
+        kind == "mac-software" || supportedDevices?.contains("Mac") == true
+    }
     public var id: Int64
     public var bundleID: String
     public var name: String
@@ -30,7 +36,7 @@ public struct Software: Codable, Equatable, Hashable, Identifiable {
     public var primaryGenreName: String
 
     private enum CodingKeys: String, CodingKey {
-        case storeEntityType
+        case storeEntityType, kind, supportedDevices
         case id = "trackId"
         case bundleID = "bundleId"
         case name = "trackName"

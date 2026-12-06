@@ -589,7 +589,7 @@ private struct ClassicEncryptedEntryCard: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.mirsaPrimary)
-                    .disabled(store.busy != nil)
+                    .disabled(store.busy != nil || !entry.canInstallOnPhone)
                     .accessibilityIdentifier("encrypted-install-decrypted")
                 }
             } else if entry.encryptedBinary == true, entry.hasSinf {
@@ -609,14 +609,14 @@ private struct ClassicEncryptedEntryCard: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.mirsaPrimary)
-                .disabled(store.busy != nil)
+                .disabled(store.busy != nil || !entry.canInstallOnPhone)
                 StoreShareIPAButton(entry: entry).buttonStyle(.mirsaSecondary)
                 Button(role: .destructive, action: onDelete) {
                     Label(t("Delete", "حذف", "سڕینەوە", "Jê bibe"), systemImage: "trash")
                         .foregroundStyle(MirsaPalette.danger)
                 }
                 .buttonStyle(.mirsaSecondary)
-                .disabled(installing || !entry.canInstallOnPhone)
+                .disabled(installing)
             }
         }
         .padding(MirsaSpacing.card)
@@ -866,7 +866,7 @@ private struct ClassicPackageEntryRow: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.mirsaPrimary)
-                .disabled(store.busy != nil)
+                .disabled(store.busy != nil || !entry.canInstallOnPhone)
                 if kind == .original {
                     StoreShareIPAButton(entry: entry).buttonStyle(.mirsaSecondary)
                 } else {
@@ -880,7 +880,7 @@ private struct ClassicPackageEntryRow: View {
                         .foregroundStyle(MirsaPalette.danger)
                 }
                 .buttonStyle(.mirsaSecondary)
-                .disabled(installing || !entry.canInstallOnPhone)
+                .disabled(installing)
             }
         }
         .padding(MirsaSpacing.card)

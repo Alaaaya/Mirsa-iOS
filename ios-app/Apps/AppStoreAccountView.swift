@@ -39,7 +39,7 @@ struct AppStoreAccountView: View {
     @State private var ownership: [Int64: Ownership] = [:]
     private var effectiveCountry: String { searchCountry ?? account?.country ?? "tr" }
     private var otherStore: Bool { effectiveCountry.lowercased() != account?.country.lowercased() }
-    private func canDownload(_ app: MirsaStoreApp) -> Bool { (ownership[app.id] != .licenseRequired) && (!otherStore || accountAvailable.contains(app.id)) }
+    private func canDownload(_ app: MirsaStoreApp) -> Bool { app.platform != .mac && (ownership[app.id] != .licenseRequired) && (!otherStore || accountAvailable.contains(app.id)) }
 
     @State private var email = ""
     @State private var password = ""
@@ -540,7 +540,10 @@ struct AppStoreAccountView: View {
                 Spacer(minLength: 0)
             }.font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.white.opacity(0.75))
 
-            if searchPlatform == .appleTV || searchPlatform == .mac {
+            if searchPlatform == .mac {
+                Text(MirsaStoreError.macDownloadUnsupported.localizedDescription)
+                    .font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
+            } else if searchPlatform == .appleTV {
                 Text(storeText("Browse and download only. Not installable on this iPhone.",
                                "تصفح وتنزيل بس. ما بيتثبّت عهالآيفون.",
                                de: "Nur suchen und herunterladen. Nicht auf diesem iPhone installierbar.",
@@ -865,7 +868,7 @@ struct AppStoreAccountView: View {
                         if inlineTransferAppID == app.id && busy != nil && !inlineIsGet {
                             storeInlineIndicator
                         } else {
-                            Label(canDownload(app) ? t("Download", "تنزيل", "داگرتن", "Daxe") : t("Not in account store", "مو بمتجر حسابك", "لە ستۆرەکەت نییە", "Ne li stoya te ye"),
+                            Label(app.platform == .mac ? MirsaStoreError.macDownloadUnsupported.localizedDescription : canDownload(app) ? t("Download", "تنزيل", "داگرتن", "Daxe") : t("Not in account store", "مو بمتجر حسابك", "لە ستۆرەکەت نییە", "Ne li stoya te ye"),
                           systemImage: canDownload(app) ? "icloud.and.arrow.down" : "nosign")
                         }
                     }
@@ -1010,6 +1013,8 @@ struct AppStoreAccountView: View {
                     Group {
                         if inlineTransferAppID == app.id && busy != nil {
                             storeInlineIndicator
+                        } else if app.platform == .mac {
+                            Text(MirsaStoreError.macDownloadUnsupported.localizedDescription)
                         } else if showGet {
                             Text(t("Get", "احصل عليه", "وەریبگرە", "Bigire"))
                         } else {
@@ -1020,8 +1025,8 @@ struct AppStoreAccountView: View {
                     .galleryPill(transferring ? .dark : .light, height: 52)
                 }
                 .buttonStyle(.mirsaPress)
-                .disabled((busy != nil && inlineTransferAppID != app.id) || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)))
-                .opacity((busy != nil && inlineTransferAppID != app.id) || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)) ? 0.5 : 1)
+                .disabled((busy != nil && inlineTransferAppID != app.id) || app.platform == .mac || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)))
+                .opacity((busy != nil && inlineTransferAppID != app.id) || app.platform == .mac || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)) ? 0.5 : 1)
                 .accessibilityIdentifier(showGet ? "store-detail-get" : "store-detail-download")
             }
             .padding(.top, 6)
@@ -1696,6 +1701,7 @@ struct AppStoreAccountView: View {
                      "هەڵەیەک ڕوویدا. ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدە.", "Çewtiyek çêbû. Girêdana înternetê kontrol bike û dîsa biceribîne.")
         }
         switch e {
+        case .macDownloadUnsupported: return e.localizedDescription
         case .busy: return t("Another App Store task is still running.", "في مهمة App Store ثانية لسا شغالة.", "کارێکی تری App Store هێشتا کار دەکات.", "Karekî din ê App Store hê dixebite.")
         case .signedOut: return t("Sign in first.", "سجّل دخول أول.", "سەرەتا بچۆ ژوورەوە.", "Pêşî têkeve.")
         case .verificationRequired: return t("Enter the 6-digit code from Apple.", "اكتب الرمز من 6 أرقام من Apple.", "کۆدی ٦ ژمارەیی Apple بنووسە.", "Koda 6 hejmarî ya Apple binivîse.")

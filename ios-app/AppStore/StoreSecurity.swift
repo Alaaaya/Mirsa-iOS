@@ -6,9 +6,14 @@ enum MirsaStoreError: Error, Equatable, LocalizedError {
     case busy, signedOut, verificationRequired, invalidInput, freeAppsOnly
     case invalidVerificationCode, duplicateVerificationCode, verificationPasswordChanged
     case keychain(Int32), invalidPackage, untrustedURL, serviceUnavailable
-    case licenseRequired, operationCancelled
+    case licenseRequired, operationCancelled, macDownloadUnsupported
     var errorDescription: String? {
         switch self {
+        case .macDownloadUnsupported:
+            return storeText("Mac downloads are not supported yet", "تنزيل تطبيقات Mac مو مدعوم لسه",
+                             de: "Mac-Downloads werden noch nicht unterstützt",
+                             ckb: "داگرتنی ئەپەکانی Mac هێشتا پشتگیری ناکرێت",
+                             kmr: "Daxistina sepanên Mac hê nayê piştgirîkirin")
         case .busy: return "Another App Store operation is still running."
         case .signedOut: return "Sign in to your Apple Account first."
         case .verificationRequired: return "Enter the six-digit verification code from Apple."

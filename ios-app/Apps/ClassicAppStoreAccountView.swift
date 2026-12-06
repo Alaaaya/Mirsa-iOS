@@ -48,7 +48,7 @@ struct ClassicAppStoreAccountView: View {
     @State private var ownership: [Int64: Ownership] = [:]
     private var effectiveCountry: String { searchCountry ?? account?.country ?? "tr" }
     private var otherStore: Bool { effectiveCountry.lowercased() != account?.country.lowercased() }
-    private func canDownload(_ app: MirsaStoreApp) -> Bool { (ownership[app.id] != .licenseRequired) && (!otherStore || accountAvailable.contains(app.id)) }
+    private func canDownload(_ app: MirsaStoreApp) -> Bool { app.platform != .mac && (ownership[app.id] != .licenseRequired) && (!otherStore || accountAvailable.contains(app.id)) }
 
     @State private var email = ""
     @State private var password = ""
@@ -503,7 +503,10 @@ struct ClassicAppStoreAccountView: View {
                 Spacer(minLength: 0)
             }.font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
 
-            if searchPlatform == .appleTV || searchPlatform == .mac {
+            if searchPlatform == .mac {
+                Text(MirsaStoreError.macDownloadUnsupported.localizedDescription)
+                    .font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
+            } else if searchPlatform == .appleTV {
                 Text(storeText("Browse and download only. Not installable on this iPhone.",
                                "تصفح وتنزيل بس. ما بيتثبّت عهالآيفون.",
                                de: "Nur suchen und herunterladen. Nicht auf diesem iPhone installierbar.",
@@ -760,7 +763,7 @@ struct ClassicAppStoreAccountView: View {
             .buttonStyle(.plain)
             .accessibilityHint(t("Opens the app page", "بيفتح صفحة التطبيق", "پەڕەی ئەپەکە دەکاتەوە", "Rûpela sepanê vedike"))
             Button { if inlineActive(app, get: false) { cancelInline() } else { guardedStart(app, acquire: false) } } label: {
-                Group { if inlineActive(app, get: false) { inlineIndicator } else { Text(canDownload(app) ? t("Download", "تنزيل", "داگرتن", "Daxe") : t("Not in account store", "مو بمتجر حسابك", "لە ستۆرەکەت نییە", "Ne li stoya te ye"))
+                Group { if inlineActive(app, get: false) { inlineIndicator } else { Text(app.platform == .mac ? MirsaStoreError.macDownloadUnsupported.localizedDescription : canDownload(app) ? t("Download", "تنزيل", "داگرتن", "Daxe") : t("Not in account store", "مو بمتجر حسابك", "لە ستۆرەکەت نییە", "Ne li stoya te ye"))
                     .font(MirsaFont.button).foregroundStyle(.white)
                     .padding(.horizontal, 16).frame(height: 34)
                     .background(Capsule().fill(MirsaPalette.accentGradient))
@@ -836,12 +839,13 @@ struct ClassicAppStoreAccountView: View {
             Button { if inlineActive(app, get: showGet) { cancelInline() } else { guardedStart(app, acquire: showGet) } } label: {
                 Group {
                     if inlineActive(app, get: showGet) { inlineIndicator }
+                    else if app.platform == .mac { Text(MirsaStoreError.macDownloadUnsupported.localizedDescription) }
                     else if showGet { Text(t("Get", "احصل عليه", "وەریبگرە", "Bigire")) }
                     else { HStack { Image(systemName: "arrow.down.circle"); Text(t("Download", "تنزيل", "داگرتن", "Daxe")) } }
                 }.frame(maxWidth: .infinity)
             }
             .buttonStyle(.mirsaPrimary)
-            .disabled((busy != nil && !inlineActive(app, get: showGet)) || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)))
+            .disabled((busy != nil && !inlineActive(app, get: showGet)) || app.platform == .mac || (showGet ? (otherStore && !accountAvailable.contains(app.id)) : !canDownload(app)))
             .accessibilityIdentifier(showGet ? "store-detail-get" : "store-detail-download")
             if otherStore && !accountAvailable.contains(app.id) {
                 Text(t("Not available in your account storefront. Download is disabled.", "مو متاح بمتجر حسابك، التنزيل موقف.", "لە ستۆری ئەکاونتەکەت بەردەست نییە.", "Li stoya hesabê te ne berdest e.")).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning)
@@ -1462,6 +1466,7 @@ struct ClassicAppStoreAccountView: View {
                      "هەڵەیەک ڕوویدا. ئینتەرنێتەکەت بپشکنە و دووبارە هەوڵ بدە.", "Çewtiyek çêbû. Girêdana înternetê kontrol bike û dîsa biceribîne.")
         }
         switch e {
+        case .macDownloadUnsupported: return e.localizedDescription
         case .busy: return t("Another App Store task is still running.", "في مهمة App Store ثانية لسا شغالة.", "کارێکی تری App Store هێشتا کار دەکات.", "Karekî din ê App Store hê dixebite.")
         case .signedOut: return t("Sign in first.", "سجّل دخول أول.", "سەرەتا بچۆ ژوورەوە.", "Pêşî têkeve.")
         case .verificationRequired: return t("Enter the 6-digit code from Apple.", "اكتب الرمز من 6 أرقام من Apple.", "کۆدی ٦ ژمارەیی Apple بنووسە.", "Koda 6 hejmarî ya Apple binivîse.")
