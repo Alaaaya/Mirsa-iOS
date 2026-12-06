@@ -651,6 +651,7 @@ enum PersonalCertificateSigner {
         if let png = options.iconPNG { try IPAEditorService.installIcon(png: png, in: app, info: &info) }
         if options.fixDarkIcon { _ = try PersonalDarkIconFixer.repair(app: app, info: info) }
         if options.fixWhiteIcon { try PersonalIconFixer.flattenAlpha(app: app, info: info) }
+        try SigningAddons.apply(app: app, info: info, options: options)
         try LiveEditSigning.apply(app: app, info: &info, enabled: options.liveEdit)
         try BackgroundNotifications.apply(app: app, info: &info, options: options)
         try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
@@ -722,6 +723,7 @@ enum PersonalCertificateSigner {
             if let packedStage = try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: proof) {
                 MirsaManagedTmp.end(packedStage)
             }
+            try SigningAddons.verifyPacked(output, options: options)
             if options.liveEdit { try LiveEditSigning.verifyPacked(output) }
             try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: proof, sourceSHA256: originalSHA)
         }
@@ -917,6 +919,7 @@ enum PersonalCertificateSigner {
             try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID,
                                                      expectedConfiguration: runtimeConfiguration)
         }
+        try SigningAddons.verify(app: app, options: options)
         if options.liveEdit { try LiveEditSigning.verify(app: app) }
         if options.backgroundNotifications {
             try BackgroundNotifications.verifyInstalled(app: app, methods: options.backgroundMethods)
@@ -960,6 +963,7 @@ enum PersonalCertificateSigner {
                 try BackgroundNotifications.verifyInstalled(app: finalApp, methods: options.backgroundMethods)
             }
         }
+        try SigningAddons.verifyPacked(output, options: options)
         if options.liveEdit { try LiveEditSigning.verifyPacked(output) }
         try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA)
         let signedInfo = try IPAEditorService.info(in: app)

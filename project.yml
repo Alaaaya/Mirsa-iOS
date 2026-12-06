@@ -40,6 +40,8 @@ targets:
           - RuntimeTranslationAssets
           - BackgroundNotificationAssets
           - LiveEditAssets
+          - AdBlockAssets
+          - InspectorAssets
       - path: ios-app/VideoCAML
         type: folder
         buildPhase: resources
@@ -53,6 +55,12 @@ targets:
         type: folder
         buildPhase: resources
       - path: ios-app/LiveEditAssets
+        type: folder
+        buildPhase: resources
+      - path: ios-app/AdBlockAssets
+        type: folder
+        buildPhase: resources
+      - path: ios-app/InspectorAssets
         type: folder
         buildPhase: resources
       - path: LICENSES/Gester-MIT.txt
