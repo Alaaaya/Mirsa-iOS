@@ -11,6 +11,7 @@ static NSMutableDictionary *events;
 static UIWindow *fixtureWindow;
 static NSString *fixtureRoot;
 static BOOL authorized;
+static NSString *seedError;
 static unsigned unauthorizedProbes;
 static void *guestHandle;
 int MirsaFixtureAuthorized(void) { return authorized; }
@@ -67,22 +68,24 @@ static void decide(BOOL allow) {
 }
 static BOOL seed(void) {
  NSData *value=[@"fixture-only" dataUsingEncoding:NSUTF8StringEncoding];
- if(![value writeToFile:[fixtureRoot stringByAppendingPathComponent:@"sentinel"] atomically:YES]) return NO;
+ if(![value writeToFile:[fixtureRoot stringByAppendingPathComponent:@"sentinel"] atomically:YES]) { seedError=@"Sentinel write failed"; return NO; }
  sqlite3 *db=NULL;
  int status=sqlite3_open([[fixtureRoot stringByAppendingPathComponent:@"fixture.sqlite"] fileSystemRepresentation],&db);
- if(status!=SQLITE_OK) { if(db) sqlite3_close(db); return NO; }
+ if(status!=SQLITE_OK) { seedError=[NSString stringWithFormat:@"SQLite open %d",status]; if(db) sqlite3_close(db); return NO; }
  status=sqlite3_exec(db,"CREATE TABLE IF NOT EXISTS proof(value TEXT); DELETE FROM proof; INSERT INTO proof VALUES('fixture-only');",NULL,NULL,NULL);
- sqlite3_close(db); if(status!=SQLITE_OK) return NO;
+ sqlite3_close(db); if(status!=SQLITE_OK) { seedError=[NSString stringWithFormat:@"SQLite seed %d",status]; return NO; }
  NSDictionary *query=@{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
     (__bridge id)kSecAttrService:@"com.mirsa.startupproof.fixture",
     (__bridge id)kSecAttrAccount:@"fixture-only"};
  /* Only this disposable app's synthetic fixture item is changed. */
  OSStatus deleted=SecItemDelete((__bridge CFDictionaryRef)query);
- if(deleted!=errSecSuccess && deleted!=errSecItemNotFound) return NO;
+ if(deleted!=errSecSuccess && deleted!=errSecItemNotFound) { seedError=[NSString stringWithFormat:@"Keychain delete %d",(int)deleted]; return NO; }
  NSMutableDictionary *add=[query mutableCopy];
  add[(__bridge id)kSecValueData]=value;
  add[(__bridge id)kSecAttrAccessible]=(__bridge id)kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
- return SecItemAdd((__bridge CFDictionaryRef)add,NULL)==errSecSuccess;
+ OSStatus added=SecItemAdd((__bridge CFDictionaryRef)add,NULL);
+ if(added!=errSecSuccess) seedError=[NSString stringWithFormat:@"Keychain add %d",(int)added];
+ return added==errSecSuccess;
 }
 static NSString *text(NSString *key) {
  NSString *lang=NSLocale.preferredLanguages.firstObject ?: @"en";
@@ -112,7 +115,7 @@ static NSString *text(NSString *key) {
  [self.window makeKeyAndVisible];
  /* UIKit has exactly one main. No waiting in constructors or dyld callbacks. */
  dispatch_async(dispatch_get_main_queue(),^{
-   if(!guestAbsent() || !seed()) { report(NO,@"Eager guest graph or fixture seeding failure"); return; }
+   if(!guestAbsent() || !seed()) { report(NO,seedError ?: @"Eager guest graph or fixture seeding failure"); return; }
    NSArray *args=NSProcessInfo.processInfo.arguments;
    if([args containsObject:@"--fixture-allow"]) { decide(YES); return; }
    if([args containsObject:@"--fixture-deny"]) { decide(NO); return; }
