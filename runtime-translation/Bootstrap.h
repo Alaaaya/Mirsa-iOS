@@ -95,6 +95,8 @@ static NSString *BootstrapMessage(NSDictionary *challenge) {
  if(![challenge isKindOfClass:NSDictionary.class] || ![challenge[@"version"] isEqual:@1] ||
     ![challenge[@"intentId"] isEqual:bootstrapConfig[@"intentId"]] || ![challenge[@"keyThumbprint"] isEqual:bootstrapConfig[@"keyThumbprint"]] ||
     !BootstrapHex(challenge[@"nonce"],64) || ![challenge[@"nonceExpiresAt"] isKindOfClass:NSString.class])return nil;
+ for(NSString *field in @[@"bundleId",@"revision",@"installationId"])
+  if(![challenge[field] isEqual:bootstrapConfig[field]])return nil;
  NSTimeInterval expiry=OnlineExpiry(challenge[@"nonceExpiresAt"]),now=OnlineNow();
  if(expiry<=now || expiry>now+90)return nil;
  // Reconstruct the complete domain-separated message. Never sign arbitrary server bytes.

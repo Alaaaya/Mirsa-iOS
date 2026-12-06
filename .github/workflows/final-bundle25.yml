@@ -23,7 +23,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.12"
+  MIRSA_RELEASE_BUILD: "8.544.13"
 jobs:
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
@@ -128,7 +128,10 @@ jobs:
           python3 scripts/test-install-sheet-background.py
           python3 scripts/test_ui_language_policy.py
       - name: Reject missing or invalid packaged MP3 runtime dependencies
-        run: python3 scripts/test-verify-mp3-codec-ipa.py
+        run: |
+          python3 scripts/test-verify-mp3-codec-ipa.py
+          python3 scripts/test-bootstrap-source.py
+          python3 scripts/test-translation-nonfatal.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
       - name: Rebuild all embedded device libraries from this exact revision

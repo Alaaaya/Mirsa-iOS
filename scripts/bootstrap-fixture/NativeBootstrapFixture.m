@@ -30,6 +30,7 @@ static NSDictionary *FixturePost(NSDictionary *body) {
   NSString *expiry=FormatDate(OnlineNow()+60);
   fixtureChallenge=[@{@"version":@1,@"intentId":bootstrapConfig[@"intentId"],@"keyThumbprint":bootstrapConfig[@"keyThumbprint"],
    @"nonce":[@"a" stringByPaddingToLength:64 withString:@"a" startingAtIndex:0],@"nonceExpiresAt":expiry} mutableCopy];
+  for(NSString *field in @[@"bundleId",@"revision",@"installationId"])fixtureChallenge[field]=bootstrapConfig[field];
   fixtureChallenge[@"message"]=[@[@"mirsa-runtime-bootstrap-v1",@"POST",bootstrapConfig[@"endpoint"],@"bootstrap_redeem",bootstrapConfig[@"intentId"],bootstrapConfig[@"bundleId"],bootstrapConfig[@"revision"],bootstrapConfig[@"installationId"],bootstrapConfig[@"keyThumbprint"],fixtureChallenge[@"nonce"],expiry] componentsJoinedByString:@"\n"];
   if(invalidMessage)fixtureChallenge[@"message"]=[fixtureChallenge[@"message"] stringByAppendingString:@"\n"];
   return @{@"bootstrap":fixtureChallenge};

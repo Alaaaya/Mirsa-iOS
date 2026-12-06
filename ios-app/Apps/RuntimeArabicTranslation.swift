@@ -413,9 +413,14 @@ enum RuntimeArabicPipeline {
                 let intent = try RuntimeTranslationBootstrap.create(bundle: bundleID, revision: revision, items: scan.items, endpoint: endpoint)
                 bootstrap = try RuntimeTranslationBootstrap.configuration(intent)
             }
+            let translationSource: RuntimeDictionaryTranslating
+            if bootstrap != nil, var backend = translator as? RuntimeArabicBackendTranslator {
+                backend.persistLegacyOutbox = false
+                translationSource = backend
+            } else { translationSource = translator }
             let box = Box(), semaphore = DispatchSemaphore(value: 0)
             let task = Task.detached {
-                do { box.set(.success(try await translator.dictionary(bundleID: bundleID, revision: revision, items: scan.items, progress: progress))) }
+                do { box.set(.success(try await translationSource.dictionary(bundleID: bundleID, revision: revision, items: scan.items, progress: progress))) }
                 catch { box.set(.failure(error)) }
                 semaphore.signal()
             }
@@ -574,6 +579,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
     /// Manual owner test sessions are never used by the user signing path.
     var endpoint: URL? = RuntimeArabicBackendTranslator.defaultEndpoint()
     var tokenProvider: DiscoveryTokenProvider? = nil
+    var persistLegacyOutbox = true
     static func defaultEndpoint() -> URL? {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "MirsaRuntimeTranslationEndpoint") as? String,
               !raw.isEmpty else { return nil }
@@ -621,7 +627,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
         do {
             // Persist before network/auth refresh. An expired saved session still supplies
             // only the local ownership partition, never server authorization.
-            if let saved = KeychainSessionStore().load(), let owner = try? ForgeClient.fixUserID(saved.accessToken) {
+            if persistLegacyOutbox, let saved = KeychainSessionStore().load(), let owner = try? ForgeClient.fixUserID(saved.accessToken) {
                 try RuntimeTranslationRetry.persist(account: owner, bundle: bundleID, revision: revision, items: items)
             }
             guard let endpoint, endpoint.scheme == "https", endpoint.host != nil, endpoint.user == nil,
@@ -633,7 +639,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             var token = try await auth.token(forceRefresh: false)
             stage = .identity
             let account = try ForgeClient.fixUserID(token)
-            try RuntimeTranslationRetry.persist(account: account, bundle: bundleID, revision: revision, items: items)
+            if persistLegacyOutbox { try RuntimeTranslationRetry.persist(account: account, bundle: bundleID, revision: revision, items: items) }
             let defaults = UserDefaults.standard
             let installKey = "MirsaRuntimeInstallationClaim25"
             let installation = defaults.string(forKey: installKey) ?? UUID().uuidString.lowercased()
