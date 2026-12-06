@@ -10,6 +10,8 @@ struct IPAEditorView: View {
     @ObservedObject private var library = IPATweakLibrary.shared
     @Environment(\.dismiss) private var dismiss
     @State private var options: IPAEditOptions
+    @StateObject private var soundEditor = SigningSoundEditorModel()
+    @State private var showSounds = false
     @State private var showLibrary = false
     @State private var chooseIcon = false
     @State private var changeBundleID = false
@@ -38,6 +40,7 @@ struct IPAEditorView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         identityPanel
                         minimumPanel
+                        soundsPanel
                         tweaksPanel
                         Text(editorText("Edits are saved into the IPA used for this installation and future refreshes. The source download stays unchanged.",
                                         "التعديلات بتنحفظ بملف التثبيت والتجديد. ملف التنزيل الأصلي ما بيتغير."))
@@ -58,7 +61,7 @@ struct IPAEditorView: View {
                             .appsGlass(cornerRadius: 18, tint: .purple)
                         }
                         .buttonStyle(.mirsaPress)
-                        .disabled(saving || library.importing || (!options.tweakIDs.isEmpty && !trustsTweaks))
+                        .disabled(saving || soundEditor.busy || library.importing || (!options.tweakIDs.isEmpty && !trustsTweaks))
                     }
                     .padding(20)
                 }
@@ -68,6 +71,11 @@ struct IPAEditorView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(editorText("Cancel", "إلغاء")) { dismiss() }.disabled(saving)
+                }
+            }
+            .sheet(isPresented: $showSounds) {
+                SigningSoundEditor(ipa: originalSoundIPA, model: soundEditor, recipe: options.soundReplacements) { recipe in
+                    options.soundReplacements = recipe
                 }
             }
             .sheet(isPresented: $showLibrary) {
@@ -98,6 +106,27 @@ struct IPAEditorView: View {
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(saving)
         .onAppear { store.injectTweakIDs = nil }
+    }
+
+    private var originalSoundIPA: URL { pending.workDir.appendingPathComponent("original.ipa") }
+
+    /// Independent of tweaks and certificate selection, including container installation.
+    private var soundsPanel: some View {
+        Button { showSounds = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "waveform").foregroundStyle(.purple)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(SigningSoundText.text(.title)).font(.headline)
+                    Text(SigningSoundText.text(.savedPolicy)).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
+                .appsGlass(cornerRadius: 22)
+        }.buttonStyle(.mirsaPress).disabled(saving || soundEditor.busy)
+            .accessibilityLabel(SigningSoundText.text(.title))
+            .accessibilityHint(SigningSoundText.text(.savedPolicy))
+            .accessibilityIdentifier("ipa-editor-sounds")
     }
 
     private var identityPanel: some View {
@@ -220,7 +249,11 @@ struct IPAEditorView: View {
         defer { saving = false }
         do {
             let urls = try library.urls(for: options.tweakIDs)
+            // Reopen from durable choices if this editor session did not open the sound sheet.
+            let sounds = try await soundEditor.selectionWorkspace(original: originalSoundIPA, recipe: options.soundReplacements)
             try await store.editPending(options, libraries: urls)
+            // Shared handoff owns capture lifecycle; this call means chosen edits, NOT installed success.
+            AutoUpdateSoundHandoff.publish(pendingID: pending.id, workspace: sounds)
             dismiss()
         } catch { failure = error.localizedDescription }
     }

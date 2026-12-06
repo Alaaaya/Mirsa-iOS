@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+import subprocess
 from tree_sitter import Language, Parser
 import tree_sitter_swift
 
@@ -15,10 +16,21 @@ APPS = ROOT / "ios-app/Apps"
 class SigningSoundSourceTests(unittest.TestCase):
     def test_all_changed_swift_parses(self):
         parser = Parser(Language(tree_sitter_swift.language()))
-        paths = [*APPS.glob("SigningSound*.swift"), APPS / "CertificateInstall.swift", APPS / "AppsView.swift", ROOT / "tests/SigningSoundWorkspaceTests.swift"]
+        paths = [*APPS.glob("SigningSound*.swift"), APPS / "CertificateInstall.swift", APPS / "AppsView.swift", ROOT / "tests/SigningSoundWorkspaceTests.swift", APPS / "IPAEditorView.swift", APPS / "IPAEditorService.swift", APPS / "PersonalProjectOptions.swift", APPS / "PersonalProjectDetailView.swift", APPS / "PersonalCertificateView.swift"]
         for path in paths:
             with self.subTest(path=path.name):
-                self.assertFalse(parser.parse(path.read_bytes()).root_node.has_error)
+                parsed = parser.parse(path.read_bytes()).root_node
+                if path.name in {"IPAEditorService.swift", "PersonalCertificateView.swift"}:
+                    # This grammar cannot parse some pre-existing Swift syntax in these large files.
+                    # Require the exact same error fragments as the unmodified integration base.
+                    original = subprocess.check_output(["git", "show", "99902963:" + str(path.relative_to(ROOT))], cwd=ROOT)
+                    def errors(node):
+                        if node.type == "ERROR" or node.is_missing:
+                            return [(node.type, node.text)]
+                        return [e for child in node.children for e in errors(child)]
+                    self.assertEqual(errors(parsed), errors(parser.parse(original).root_node))
+                else:
+                    self.assertFalse(parsed.has_error)
 
     def test_every_text_key_has_five_nonempty_translations(self):
         source = (APPS / "SigningSoundText.swift").read_text()
@@ -59,12 +71,31 @@ class SigningSoundSourceTests(unittest.TestCase):
     def test_native_signing_pipeline_and_no_default_bypass(self):
         certificate = (APPS / "CertificateInstall.swift").read_text()
         apps = (APPS / "AppsView.swift").read_text()
-        method = apps.split("private func installWithCertificate()", 1)[1].split("private var appHeader", 1)[0]
-        self.assertIn("showCertificate = true", method)
-        self.assertNotIn("CertificateInstall.run", method)
-        self.assertIn("soundEditor.input(original: pending.originalIPA)", certificate)
-        self.assertIn("CertificateInstall.run(input: signingInput", certificate)
-        self.assertIn("if signingInput != pending.originalIPA", certificate)
+        editor = (APPS / "IPAEditorView.swift").read_text()
+        native = (APPS / "IPAEditorService.swift").read_text()
+        signer = (APPS / "PersonalCertificateView.swift").read_text()
+        self.assertIn("Text(SigningSoundText.text(.editSubtitle))", apps)
+        self.assertIn("soundsPanel", editor)
+        self.assertIn("SigningSoundEditor(ipa: originalSoundIPA", editor)
+        self.assertIn('pending.workDir.appendingPathComponent("original.ipa")', editor)
+        self.assertNotIn("SigningSoundEditor(", certificate)
+        self.assertIn("CertificateInstall.run(input: pending.originalIPA", certificate)
+        self.assertIn("SigningSoundStore.apply(options.soundReplacements, to: app)", native)
+        self.assertIn("SigningSoundStore.apply(options.soundReplacements, to: app)", signer)
+        self.assertLess(native.index("SigningSoundStore.apply"), native.index('try run("pack", input: stage'))
+        store = (APPS / "AppsStore.swift").read_text()
+        self.assertIn("installToContainer(&app, extracted: p.extractedApp)", store)
+        self.assertIn("fm.copyItem(at: p.originalIPA, to: publication)", store)
+        self.assertLess(editor.index("try await store.editPending(options"), editor.index("AutoUpdateSoundHandoff.publish"))
+
+    def test_canonical_recipe_is_durable_bounded_and_hash_checked(self):
+        store = (APPS / "SigningSoundStore.swift").read_text()
+        options = (APPS / "PersonalProjectOptions.swift").read_text()
+        self.assertIn("var soundReplacements: [SigningSoundReplacement]? = nil", options)
+        for guard in [".applicationSupportDirectory", "MirsaSigningSounds", "SHA256.hash", "== choice.sha256", "safeFile(filename(choice)", "maximumStoreBytes", "maximumReplacementBytes", "recipe.count <= 250", ".completeFileProtection", "Set(recipe.map(\\.targetPath))", "missingReplacement"]:
+            self.assertIn(guard, store)
+        self.assertNotIn("continue", store)
+        self.assertIn("SigningSoundWorkspace.converted(resource(choice)", store)
 
     def test_conversion_and_document_access_are_off_ui_and_bounded(self):
         source = (APPS / "SigningSoundEditor.swift").read_text()

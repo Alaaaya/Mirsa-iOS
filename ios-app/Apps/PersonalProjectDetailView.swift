@@ -981,6 +981,7 @@ struct PersonalProjectDetailView: View {
         let material = selected?.material
         cleanOutput(); message = nil
         var options = PersonalProjectOptions()
+        options.soundReplacements = draft.soundReplacements ?? []
         options.displayName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         options.bundleID = draft.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         options.version = draft.version.trimmingCharacters(in: .whitespacesAndNewlines)

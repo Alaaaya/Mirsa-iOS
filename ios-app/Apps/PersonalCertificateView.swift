@@ -604,6 +604,7 @@ enum PersonalCertificateSigner {
         if let overlay = options.bundleOverlay, !overlay.isEmpty, let blobs = options.bundleBlobs, let original = options.bundleOriginal {
             try BundleStagingApplier.apply(overlay, blobs: blobs, original: original, to: app)
         }
+        try SigningSoundStore.apply(options.soundReplacements, to: app)
         if !options.existingLibraryEdits.isEmpty {
             try IPAEditorService.run("edit_existing_libraries", input: app, signingOptions: options)
         }

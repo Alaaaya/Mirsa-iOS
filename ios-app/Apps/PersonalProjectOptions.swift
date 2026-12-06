@@ -2,6 +2,7 @@ import Foundation
 
 /// Per-project signing options consumed by PersonalCertificateSigner.sign.
 struct PersonalProjectOptions: Sendable {
+    var soundReplacements: [SigningSoundReplacement] = []
     var attemptID = UUID()
     var draftRevision: String? = nil
     var selectedComponentIDs: [String] = []
@@ -66,6 +67,8 @@ func personalText(_ en: String, _ ar: String) -> String { MirsaTr.pick(en, ar) }
 /// Editable values persisted per library app. Library files are referenced by id,
 /// never by absolute path.
 struct PersonalProjectDraft: Codable, Equatable {
+    /// Canonical sounds chosen in project settings, reused for every certificate and update.
+    var soundReplacements: [SigningSoundReplacement]? = nil
     var name = ""
     var bundleID = ""
     var version = ""

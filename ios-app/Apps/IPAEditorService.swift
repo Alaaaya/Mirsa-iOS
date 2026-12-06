@@ -356,6 +356,7 @@ enum IPAEditorService {
                 localized.removeValue(forKey: "CFBundleName")
                 try write(localized, to: strings)
             }
+            try SigningSoundStore.apply(options.soundReplacements, to: app)
             if !libraries.isEmpty {
                 try run("inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: libraries)
             }
@@ -443,6 +444,8 @@ struct IPAEditOptions: Sendable {
     var minimumVersion: String = ""
     var iconPNG: Data?
     var tweakIDs: Set<UUID> = []
+    /// Canonical choice, never temporary editor paths. Baked into both extracted copy and refresh IPA.
+    var soundReplacements: [SigningSoundReplacement] = []
 }
 struct IPAEditedResult {
     let app: URL

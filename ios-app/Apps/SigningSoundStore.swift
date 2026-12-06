@@ -1,0 +1,123 @@
+import Foundation
+import CryptoKit
+
+/// Canonical project choice. No absolute paths or temporary editor URLs are persisted.
+struct SigningSoundReplacement: Codable, Equatable, Sendable {
+    let targetPath: String
+    let sha256: String
+    let fileExtension: String
+}
+
+/// Immutable content-addressed resources shared by drafts and their update recipe snapshots.
+enum SigningSoundStore {
+    private static let lock = NSLock()
+    private static let maximumStoreBytes = 512 * 1024 * 1024
+
+    static func directory() throws -> URL {
+        let fm = FileManager.default
+        let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var root = support.appendingPathComponent("MirsaSigningSounds", isDirectory: true)
+        if !fm.fileExists(atPath: root.path) {
+            try fm.createDirectory(at: root, withIntermediateDirectories: false,
+                                   attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+        }
+        let values = try root.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+        guard values.isSymbolicLink != true, values.isDirectory == true else { throw SigningSoundWorkspace.fail(.unsafe) }
+        var excluded = URLResourceValues(); excluded.isExcludedFromBackup = true
+        try root.setResourceValues(excluded)
+        return root
+    }
+
+    private static func filename(_ choice: SigningSoundReplacement) throws -> String {
+        guard choice.sha256.count == 64,
+              choice.sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              ["wav", "caf", "aiff"].contains(choice.fileExtension) else { throw SigningSoundWorkspace.fail(.unsafe) }
+        return choice.sha256 + "." + choice.fileExtension
+    }
+
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The full SHA is checked every time a resource crosses into the editor or signer.
+    static func resource(_ choice: SigningSoundReplacement, root: URL? = nil) throws -> URL {
+        do {
+            let base = try root ?? directory()
+            let url = try SigningSoundWorkspace.safeFile(filename(choice), inside: base)
+            let values = try url.resourceValues(forKeys: [.fileSizeKey])
+            guard let size = values.fileSize, size > 0, size <= SigningSoundWorkspace.maximumBytes else {
+                throw SigningSoundWorkspace.fail(.limits)
+            }
+            guard digest(try Data(contentsOf: url)) == choice.sha256 else { throw SigningSoundWorkspace.fail(.missingReplacement) }
+            return url
+        } catch {
+            throw SigningSoundWorkspace.fail(.missingReplacement)
+        }
+    }
+
+    /// Content addressing avoids duplicate resources when the same editor is reopened/saved.
+    /// Old immutable resources remain available to signed update snapshots, not deleted on reset.
+    static func save(_ file: URL, targetPath: String, root: URL? = nil) throws -> SigningSoundReplacement {
+        let meta = try SigningSoundWorkspace.metadata(file)
+        guard meta.writable, let suffix = meta.outputExtension else { throw SigningSoundWorkspace.fail(.unsupported) }
+        let bytes = try Data(contentsOf: file)
+        let choice = SigningSoundReplacement(targetPath: targetPath, sha256: digest(bytes), fileExtension: suffix)
+        lock.lock(); defer { lock.unlock() }
+        let base = try root ?? directory()
+        let target = base.appendingPathComponent(try filename(choice))
+        if FileManager.default.fileExists(atPath: target.path) {
+            _ = try resource(choice, root: base)
+            return choice
+        }
+        let files = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.fileSizeKey])
+        let total = try files.reduce(0) { sum, file in
+            sum + (try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        }
+        guard total + bytes.count <= maximumStoreBytes else { throw SigningSoundWorkspace.fail(.limits) }
+        try bytes.write(to: target, options: [.atomic, .completeFileProtection])
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)
+        _ = try resource(choice, root: base)
+        return choice
+    }
+
+    static func validate(_ recipe: [SigningSoundReplacement], root: URL? = nil) throws {
+        guard recipe.count <= 250, Set(recipe.map(\.targetPath)).count == recipe.count else {
+            throw SigningSoundWorkspace.fail(.limits)
+        }
+        var total = 0
+        for choice in recipe {
+            try Task.checkCancellation()
+            let file = try resource(choice, root: root)
+            total += try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? SigningSoundWorkspace.maximumBytes
+            guard total <= SigningSoundWorkspace.maximumReplacementBytes else { throw SigningSoundWorkspace.fail(.limits) }
+        }
+    }
+
+    /// Bridge for AutoUpdateRecipe.Asset(role: "sound", name: targetPath).
+    /// Capture only after the native install succeeds; no second editor or selection state.
+    static func resources(_ recipe: [SigningSoundReplacement]) throws -> [String: URL] {
+        try validate(recipe)
+        return try Dictionary(uniqueKeysWithValues: recipe.map { ($0.targetPath, try resource($0)) })
+    }
+
+    /// Used inside the existing signer's extracted COPY, for any selected/default certificate.
+    /// Resolve and validate every choice before modifying even this disposable signing copy.
+    static func apply(_ recipe: [SigningSoundReplacement], to app: URL) throws {
+        guard !recipe.isEmpty else { return }
+        try validate(recipe)
+        let originals = try recipe.map { try SigningSoundWorkspace.safeFile($0.targetPath, inside: app) }
+        let info = try IPAEditorService.info(in: app)
+        guard !recipe.contains(where: { $0.targetPath == info["CFBundleExecutable"] as? String }) else {
+            throw SigningSoundWorkspace.fail(.unsafe)
+        }
+        let stage = try MirsaManagedTmp.begin("sign-sounds-recipe")
+        defer { MirsaManagedTmp.end(stage) }
+        for (choice, original) in zip(recipe, originals) {
+            try Task.checkCancellation()
+            let converted = try SigningSoundWorkspace.converted(resource(choice), matching: original, inside: stage)
+            let data = try Data(contentsOf: converted)
+            try data.write(to: original, options: .atomic)
+            try FileManager.default.removeItem(at: converted)
+        }
+    }
+}

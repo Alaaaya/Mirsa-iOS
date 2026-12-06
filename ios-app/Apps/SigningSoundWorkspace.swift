@@ -175,6 +175,11 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         } catch { MirsaManagedTmp.end(root); throw error }
     }
 
+    /// Snapshot bridge for existing auto-update capture callers.
+    func selectedReplacements() -> [String: URL] {
+        lock.lock(); defer { lock.unlock() }; return replacements
+    }
+
     func replacement(_ entry: Entry) -> URL? {
         lock.lock(); defer { lock.unlock() }; return replacements[entry.id]
     }
@@ -182,11 +187,47 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         lock.lock(); let old = replacements.removeValue(forKey: entry.id); lock.unlock()
         if let old { try? FileManager.default.removeItem(at: old) }
     }
+    func recipe() throws -> [SigningSoundReplacement] {
+        lock.lock(); let selected = replacements; lock.unlock()
+        return try selected.sorted { $0.key < $1.key }.map {
+            try SigningSoundStore.save($0.value, targetPath: $0.key)
+        }
+    }
+
+    func restore(_ recipe: [SigningSoundReplacement]) throws {
+        try SigningSoundStore.validate(recipe)
+        for choice in recipe {
+            try Task.checkCancellation()
+            guard let entry = entries.first(where: { $0.id == choice.targetPath }) else { throw Self.fail(.missingReplacement) }
+            try replace(entry, with: SigningSoundStore.resource(choice))
+        }
+    }
+
     /// Trim from the end or append silence to exactly the original decoded frame count.
     /// No speed/pitch changes. Only real PCM WAV/CAF/AIFF output is enabled.
-    func replace(_ entry: Entry, with source: URL) throws {
+    func replace(_ entry: Entry, with source: URL, persist: Bool = false) throws {
         guard entries.contains(where: { $0.id == entry.id }), entry.editable else { throw Self.fail(.unsupported) }
         let original = try Self.safeFile(entry.id, inside: app)
+        let out = try Self.converted(source, matching: original, inside: root)
+        var accepted = false
+        defer { if !accepted { try? FileManager.default.removeItem(at: out) } }
+        lock.lock()
+        let total = replacements.filter { $0.key != entry.id }.values.reduce(0) {
+            $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        } + ((try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Self.maximumBytes)
+        guard total <= Self.maximumReplacementBytes else { lock.unlock(); throw Self.fail(.limits) }
+        if persist {
+            do { _ = try SigningSoundStore.save(out, targetPath: entry.id) }
+            catch { lock.unlock(); throw error }
+        }
+        let old = replacements.updateValue(out, forKey: entry.id)
+        lock.unlock()
+        accepted = true
+        if let old { try? FileManager.default.removeItem(at: old) }
+    }
+
+    /// Shared native converter for editor and persisted recipes on an extracted signing copy.
+    static func converted(_ source: URL, matching original: URL, inside root: URL) throws -> URL {
         let target = try Self.metadata(original)
         guard target.writable else { throw Self.fail(.unsupported) }
         _ = try Self.metadata(source)
@@ -266,15 +307,8 @@ final class SigningSoundWorkspace: @unchecked Sendable {
               result.asbd.mChannelsPerFrame == target.asbd.mChannelsPerFrame,
               result.asbd.mBitsPerChannel == target.asbd.mBitsPerChannel,
               result.asbd.mFormatFlags & mask == target.asbd.mFormatFlags & mask else { throw Self.fail(.unsupported) }
-        lock.lock()
-        let total = replacements.filter { $0.key != entry.id }.values.reduce(0) {
-            $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        } + ((try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Self.maximumBytes)
-        guard total <= Self.maximumReplacementBytes else { lock.unlock(); throw Self.fail(.limits) }
-        let old = replacements.updateValue(out, forKey: entry.id)
-        lock.unlock()
         accepted = true
-        if let old { try? FileManager.default.removeItem(at: old) }
+        return out
     }
 
     /// A second owned extraction is the sole place edits are applied; signing remains native.

@@ -179,6 +179,52 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         workspace = nil
         XCTAssertFalse(FileManager.default.fileExists(atPath: owned.path))
     }
+    func testDurableChoiceSurvivesEditorCleanupAndDetectsTampering() throws {
+        let (root, ipa) = try fixture()
+        let blobRoot = try directory()
+        var workspace: SigningSoundWorkspace? = try SigningSoundWorkspace.open(ipa)
+        let entry = try XCTUnwrap(workspace?.entries.first)
+        let sound = root.appendingPathComponent("replacement.wav")
+        try audio(sound, frames: 4000)
+        try workspace?.replace(entry, with: sound)
+        let converted = try XCTUnwrap(workspace?.replacement(entry))
+        let recipe = try SigningSoundStore.save(converted, targetPath: entry.id, root: blobRoot)
+        let encoded = try JSONEncoder().encode(recipe)
+        workspace = nil
+        XCTAssertFalse(FileManager.default.fileExists(atPath: converted.path))
+        let decoded = try JSONDecoder().decode(SigningSoundReplacement.self, from: encoded)
+        XCTAssertEqual(recipe, decoded)
+        let durable = try SigningSoundStore.resource(decoded, root: blobRoot)
+        XCTAssertEqual(try SigningSoundWorkspace.metadata(durable).frames, 8000)
+        XCTAssertThrowsError(try SigningSoundStore.validate([recipe, recipe], root: blobRoot))
+        try Data("tampered".utf8).write(to: durable)
+        XCTAssertThrowsError(try SigningSoundStore.resource(recipe, root: blobRoot))
+    }
+
+    func testDurableResourceRejectsTraversalAndMissingBlob() throws {
+        let root = try directory()
+        let bad = SigningSoundReplacement(targetPath: "tone.wav", sha256: "../outside", fileExtension: "wav")
+        XCTAssertThrowsError(try SigningSoundStore.resource(bad, root: root))
+        let missing = SigningSoundReplacement(targetPath: "tone.wav", sha256: String(repeating: "a", count: 64), fileExtension: "wav")
+        XCTAssertThrowsError(try SigningSoundStore.validate([missing], root: root))
+    }
+
+    func testRecipeApplyRejectsMissingTargetAndLeavesOriginalIPA() throws {
+        let (root, ipa) = try fixture()
+        let originalBytes = try Data(contentsOf: ipa)
+        let sound = root.appendingPathComponent("replacement.wav")
+        try audio(sound, frames: 4000)
+        let choice = try SigningSoundStore.save(sound, targetPath: "tone.wav")
+        let workspace = try SigningSoundWorkspace.open(ipa)
+        try SigningSoundStore.apply([choice], to: workspace.app)
+        XCTAssertEqual(try SigningSoundWorkspace.metadata(workspace.app.appendingPathComponent("tone.wav")).frames, 8000)
+        let missing = SigningSoundReplacement(targetPath: "missing.wav", sha256: choice.sha256, fileExtension: choice.fileExtension)
+        XCTAssertThrowsError(try SigningSoundStore.apply([missing], to: workspace.app))
+        let unsafe = SigningSoundReplacement(targetPath: "../tone.wav", sha256: choice.sha256, fileExtension: choice.fileExtension)
+        XCTAssertThrowsError(try SigningSoundStore.apply([unsafe], to: workspace.app))
+        XCTAssertEqual(try Data(contentsOf: ipa), originalBytes)
+    }
+
     func testEveryStringHasAllFiveLanguages() {
         for key in SigningSoundText.Key.allCases {
             XCTAssertEqual(SigningSoundText.values[key]?.count, 5)

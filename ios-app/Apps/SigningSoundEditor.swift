@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
     private var task: Task<Void, Never>?
     private var player: AVAudioPlayer?
     private let speech = SigningSoundSpeech()
+    private var onSave: (([SigningSoundReplacement]) -> Void)?
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
         busy = true; message = nil; player?.stop()
@@ -20,10 +21,15 @@ import UniformTypeIdentifiers
             catch { message = error.localizedDescription }
         }
     }
-    func load(_ ipa: URL) {
+    func load(_ ipa: URL, recipe: [SigningSoundReplacement] = [], onSave: (([SigningSoundReplacement]) -> Void)? = nil) {
+        self.onSave = onSave
         guard workspace == nil else { return }
         perform { [self] in
-            let worker = Task.detached { try SigningSoundWorkspace.open(ipa) }
+            let worker = Task.detached {
+                let workspace = try SigningSoundWorkspace.open(ipa)
+                try workspace.restore(recipe)
+                return workspace
+            }
             let opened = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
             try Task.checkCancellation()
             workspace = opened
@@ -40,27 +46,52 @@ import UniformTypeIdentifiers
     }
     func replace(_ entry: SigningSoundWorkspace.Entry, source: URL) {
         guard let workspace else { return }
-        perform {
+        let persist = onSave != nil
+        perform { [self] in
             let worker = Task.detached {
                 let access = source.startAccessingSecurityScopedResource()
                 defer { if access { source.stopAccessingSecurityScopedResource() } }
-                try workspace.replace(entry, with: source)
+                try workspace.replace(entry, with: source, persist: persist)
             }
             try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+            try await publishSelection(workspace)
         }
     }
     func generate(_ entry: SigningSoundWorkspace.Entry, text: String) {
         guard let workspace else { return }
+        let persist = onSave != nil
         perform { [self] in
             let generated = try await speech.generate(text, inside: workspace.root)
             defer { try? FileManager.default.removeItem(at: generated) }
             try Task.checkCancellation()
-            let worker = Task.detached { try workspace.replace(entry, with: generated) }
+            let worker = Task.detached { try workspace.replace(entry, with: generated, persist: persist) }
             try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+            try await publishSelection(workspace)
         }
     }
     func stop() { task?.cancel(); speech.cancel(); player?.stop() }
-    func reset(_ entry: SigningSoundWorkspace.Entry) { player?.stop(); workspace?.reset(entry); revision += 1 }
+    private func publishSelection(_ workspace: SigningSoundWorkspace) async throws {
+        guard let onSave else { return }
+        let recipe = try await Task.detached { try workspace.recipe() }.value
+        onSave(recipe)
+    }
+    func reset(_ entry: SigningSoundWorkspace.Entry) {
+        guard let workspace else { return }
+        perform { [self] in
+            workspace.reset(entry)
+            try await publishSelection(workspace)
+        }
+    }
+    /// Retained by the shared pending-import handoff, never interpreted as install success here.
+    func selectionWorkspace(original: URL, recipe: [SigningSoundReplacement]) async throws -> SigningSoundWorkspace? {
+        guard !recipe.isEmpty else { return nil }
+        if let workspace { return workspace }
+        return try await Task.detached {
+            let opened = try SigningSoundWorkspace.open(original)
+            try opened.restore(recipe)
+            return opened
+        }.value
+    }
     func input(original: URL) async throws -> URL {
         guard let workspace, workspace.entries.contains(where: { workspace.replacement($0) != nil }) else { return original }
         player?.stop()
@@ -72,6 +103,8 @@ import UniformTypeIdentifiers
 struct SigningSoundEditor: View {
     let ipa: URL
     @ObservedObject var model: SigningSoundEditorModel
+    var recipe: [SigningSoundReplacement] = []
+    var onSave: (([SigningSoundReplacement]) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var picked: SigningSoundWorkspace.Entry?
     @State private var importing = false
@@ -93,11 +126,12 @@ struct SigningSoundEditor: View {
             .background(AuroraBackground().ignoresSafeArea())
             .navigationTitle(SigningSoundText.text(.title))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(SigningSoundText.text(.done)) { model.stop(); dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(SigningSoundText.text(.done)) { model.stop(); dismiss() }.disabled(model.busy) } }
         }
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(.dark)
-        .task { model.load(ipa) }
+        .interactiveDismissDisabled(model.busy)
+        .task { model.load(ipa, recipe: recipe, onSave: onSave) }
         .onDisappear { model.stop() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
             switch result {

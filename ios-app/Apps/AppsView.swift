@@ -891,7 +891,7 @@ struct InstallChoiceSheet: View {
                             Image(systemName: "slider.horizontal.3").font(.title3)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(tr("Edit IPA & inject tweaks", "تعديل التطبيق والتويكس")).font(.headline)
-                                Text(tr("Name, icon, version and your own code", "الاسم، الأيقونة، الإصدار وملفاتك الخاصة"))
+                                Text(SigningSoundText.text(.editSubtitle))
                                     .font(.caption).foregroundStyle(.white.opacity(0.6))
                             }
                             Spacer()
@@ -1007,8 +1007,7 @@ struct InstallChoiceSheet: View {
         }
     }
 
-    /// Always offer the optional pre-sign sound editor before certificate selection.
-    /// The default identity remains visible, but cannot bypass this user-controlled step.
+    /// Sounds are edited once through the purple IPA editor, before any install type.
     private func installWithCertificate() {
         certificateError = nil; certificateRetainedURL = nil
         showCertificate = true
