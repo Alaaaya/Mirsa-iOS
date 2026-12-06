@@ -55,5 +55,6 @@ jobs:
             multi-account/startup-fixtures/out/*/MirsaStartupProof.ipa
             multi-account/startup-fixtures/out/*/SHA256.txt
             multi-account/startup-fixtures/out/*/bootstrap-imports.txt
+            multi-account/startup-fixtures/out/*/*-entitlements.plist
             multi-account/startup-fixtures/out/*/*.json
           if-no-files-found: error

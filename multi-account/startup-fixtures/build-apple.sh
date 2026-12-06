@@ -27,7 +27,26 @@ with open(sys.argv[1],"wb") as f:
 PY
 # The simulator requires valid ad-hoc signatures after the executable patch.
 for lib in "$app"/Frameworks/*.dylib; do codesign --force --sign - "$lib"; done
-codesign --force --sign - "$app"
+sign_fixture_app() {
+ local bundle="$1" identity="$2" label="$3"
+ if [ "$sdk" = iphonesimulator ]; then
+   # Simulator-only synthetic identity. Never use these entitlements on device.
+   python3 - "$out/$label-entitlements.plist" "$identity" <<'PYENT'
+import plistlib,sys
+identifier="MIRSAPROOF."+sys.argv[2]
+with open(sys.argv[1],"wb") as f:
+ plistlib.dump({"application-identifier":identifier,
+ "com.apple.developer.team-identifier":"MIRSAPROOF",
+ "keychain-access-groups":[identifier]},f)
+PYENT
+   codesign --force --sign - --identifier "$identity" --entitlements "$out/$label-entitlements.plist" "$bundle"
+ else
+   # Ad-hoc compile artifact only. Device requires real profile and matching identity.
+   codesign --force --sign - --identifier "$identity" "$bundle"
+ fi
+ codesign --verify --strict "$bundle"
+}
+sign_fixture_app "$app" com.mirsa.startupproof.fixture fixture
 xcrun --sdk "$sdk" otool -L "$app/MirsaStartupProof" > "$out/bootstrap-imports.txt"
 if grep -E 'Guest.dylib|Dependency.dylib|Later.dylib' "$out/bootstrap-imports.txt"; then
  echo 'Eager guest graph is forbidden'; exit 1
@@ -50,4 +69,4 @@ v["CFBundleIdentifier"]="com.mirsa.startupproof.eager"
 v["CFBundleDisplayName"]="Mirsa Eager Control"
 with open(p,"wb") as f: plistlib.dump(v,f)
 PYINFO
-codesign --force --sign - "$eager"
+sign_fixture_app "$eager" com.mirsa.startupproof.eager eager

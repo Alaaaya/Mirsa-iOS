@@ -12,6 +12,7 @@ static UIWindow *fixtureWindow;
 static NSString *fixtureRoot;
 static BOOL authorized;
 static NSString *seedError;
+static NSString *loadError;
 static unsigned unauthorizedProbes;
 static void *guestHandle;
 int MirsaFixtureAuthorized(void) { return authorized; }
@@ -52,10 +53,10 @@ static bool loadGuest(void *context) {
  NSString *directory=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Frameworks"];
  NSString *path=[directory stringByAppendingPathComponent:@"Guest.dylib"];
  guestHandle=dlopen(path.fileSystemRepresentation,RTLD_NOW|RTLD_LOCAL);
- if(!guestHandle) return false;
+ if(!guestHandle) { const char *error=dlerror(); loadError=error ? @(error) : @"dlopen failed without diagnostic"; return false; }
  typedef void (*Attach)(UIWindow *,NSString *);
  Attach attach=(Attach)dlsym(guestHandle,"MirsaFixtureAttach");
- if(!attach) return false;
+ if(!attach) { const char *error=dlerror(); loadError=error ? @(error) : @"Guest export missing"; return false; }
  attach(fixtureWindow,directory);
  return true;
 }
@@ -64,11 +65,12 @@ static void decide(BOOL allow) {
  authorized=allow;
  if(!allow) { report(NO,nil); return; }
  BOOL ok=mg_load(&gate,loadGuest,NULL);
- report(YES,ok ? nil : @"Deferred guest load failed");
+ report(YES,ok ? nil : (loadError ?: @"Deferred guest load failed"));
 }
 static BOOL seed(void) {
  NSData *value=[@"fixture-only" dataUsingEncoding:NSUTF8StringEncoding];
- if(![value writeToFile:[fixtureRoot stringByAppendingPathComponent:@"sentinel"] atomically:YES]) { seedError=@"Sentinel write failed"; return NO; }
+ NSError *writeError=nil;
+ if(![value writeToFile:[fixtureRoot stringByAppendingPathComponent:@"sentinel"] options:NSDataWritingAtomic error:&writeError]) { seedError=[NSString stringWithFormat:@"Sentinel write domain=%@ code=%ld",writeError.domain,(long)writeError.code]; return NO; }
  sqlite3 *db=NULL;
  int status=sqlite3_open([[fixtureRoot stringByAppendingPathComponent:@"fixture.sqlite"] fileSystemRepresentation],&db);
  if(status!=SQLITE_OK) { seedError=[NSString stringWithFormat:@"SQLite open %d",status]; if(db) sqlite3_close(db); return NO; }
