@@ -107,6 +107,8 @@ jobs:
           xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
       - name: Generate authentic launch-host test fixtures
         run: bash scripts/prepare-launch-fixtures25.sh
+      - name: Build native live edit add-on
+        run: bash live-edit/build.sh
       - run: brew install xcodegen && xcodegen generate
       - name: Build unsigned IPA (no publish)
         env:

@@ -39,6 +39,7 @@ struct PersonalProjectOptions: Sendable {
     /// Explicit opt-in: strips UIDeviceFamily, MinimumOSVersion and UIRequiredDeviceCapabilities from the project COPY.
     var removeDeviceRestrictions = false
     /// Opt-in generic runtime Arabic dictionary and missing-only online grant on a separate signing copy.
+    var liveEdit = false
     var backgroundNotifications = false
     var backgroundMethods: [BackgroundNotificationMethod] = []
     /// Opt-in linked-device copy (patch #10): the signed copy runs as
@@ -73,6 +74,7 @@ struct PersonalProjectDraft: Codable, Equatable {
     var removeAppClips: Bool? = nil
     var translateArabic: Bool? = nil
     /// Optional keys use synthesized decodeIfPresent. Old projects remain off.
+    var liveEdit: Bool? = nil
     var backgroundNotifications: Bool? = nil
     var backgroundAudio: Bool? = nil
     var backgroundLocation: Bool? = nil

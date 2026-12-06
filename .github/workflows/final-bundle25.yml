@@ -135,6 +135,7 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
+          bash live-edit/build.sh
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
           cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib
@@ -244,6 +245,7 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
+          bash live-edit/build.sh
           python3 background-notifications/test_background.py
           mkdir -p runtime-translation/out
           cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib

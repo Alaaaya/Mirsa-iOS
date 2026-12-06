@@ -39,6 +39,7 @@ targets:
           - WallpaperMakerMetadata
           - RuntimeTranslationAssets
           - BackgroundNotificationAssets
+          - LiveEditAssets
       - path: ios-app/VideoCAML
         type: folder
         buildPhase: resources
@@ -49,6 +50,9 @@ targets:
         type: folder
         buildPhase: resources
       - path: ios-app/BackgroundNotificationAssets
+        type: folder
+        buildPhase: resources
+      - path: ios-app/LiveEditAssets
         type: folder
         buildPhase: resources
       - path: LICENSES/Gester-MIT.txt

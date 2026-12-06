@@ -704,6 +704,14 @@ struct PersonalProjectDetailView: View {
                     Text(personalText("If on, UI text missing a translation is sent for translation. The original stays unchanged; re-sign with it off to disable.", "إذا شغّلته، نص الواجهة يلي ما إلو ترجمة بينبعت للترجمة. الأصل بيضل متل ما هو، ووقّع من جديد وهو طافي لتعطّله.")).font(.caption2).foregroundStyle(.secondary).accessibilityIdentifier("project-sign-translate-ar-consent")
                 }.padding(.leading, 32).frame(maxWidth: .infinity, alignment: .leading)
             }
+            DisclosureGroup {
+                Toggle(LiveEditText.text("live"), isOn: Binding(get: { draft.liveEdit ?? false }, set: { draft.liveEdit = $0 }))
+                    .tint(LCPalette.green)
+                    .accessibilityIdentifier("project-sign-live-edit")
+                Text(LiveEditText.text("policy")).font(.caption).foregroundStyle(.secondary)
+            } label: {
+                Label(LiveEditText.text("addons"), systemImage: "puzzlepiece.extension")
+            }.disabled(busy)
             backgroundNotificationsSettings
             toggle(personalText("Strict profile match", "مطابقة صارمة للبروفايل"), personalText("Off: the app keeps its own ID and is signed with your selected profile (compatibility, install not guaranteed). On: reject apps the profile does not cover.", "طافي: التطبيق بيحافظ على معرّفه وبينوقّع ببروفايلك المختار (توافق، التثبيت مو مضمون). شغّال: بيرفض التطبيقات يلي البروفايل ما بيغطيها."), Binding(get: { draft.strictProfile ?? false }, set: { draft.strictProfile = $0 }), symbol: "checkmark.shield", color: .blue)
             toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), $draft.removeWatchApp, symbol: "applewatch", color: .purple)
@@ -965,6 +973,7 @@ struct PersonalProjectDetailView: View {
         options.removeExtensions = draft.removeExtensions ?? false
         options.removeAppClips = draft.removeAppClips ?? false
         options.applyTranslationChoice(from: draft, originalBundleID: app.bundleID)
+        options.liveEdit = draft.liveEdit ?? false
         options.backgroundNotifications = draft.backgroundNotifications ?? false
         options.backgroundMethods = []
         if draft.backgroundAudio ?? false { options.backgroundMethods.append(.audio) }
