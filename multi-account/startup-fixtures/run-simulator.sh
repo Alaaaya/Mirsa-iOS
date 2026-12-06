@@ -4,6 +4,16 @@ cd "$(dirname "$0")"
 : "${SIMULATOR_UDID:?Select an arm64 iOS simulator}"
 app="$PWD/out/iphonesimulator/Payload/MirsaStartupProof.app"
 bundle=com.mirsa.startupproof.fixture
+capture_diagnostics() {
+ status=$?
+ if [ "$status" -ne 0 ]; then
+   xcrun simctl spawn "$SIMULATOR_UDID" log show --last 10m --style compact --predicate 'process == "MirsaStartupProof" OR process == "amfid" OR process == "runningboardd" OR process == "SpringBoard" OR process == "securityd"' > out/iphonesimulator/runtime-diagnostics.txt 2>&1 || true
+   mkdir -p out/iphonesimulator/crashes
+   find "$HOME/Library/Logs/DiagnosticReports" -name '*MirsaStartup*' -type f -exec cp {} out/iphonesimulator/crashes/ \; || true
+ fi
+ exit "$status"
+}
+trap capture_diagnostics EXIT
 xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 xcrun simctl install "$SIMULATOR_UDID" "$app"
 for decision in deny allow; do
@@ -40,6 +50,9 @@ import json,sys
 r=json.load(open(sys.argv[1]))
 assert r["passed"] is False,r
 assert r["unauthorizedProbes"]>=2,r
+assert {"dependency-ctor","dependency-load"} <= set(r["beforeAuthorization"]),r
+assert r["events"]["dependency-ctor"] is False,r
+assert r["events"]["dependency-load"] is False,r
 assert r["error"]=="Eager guest graph or fixture seeding failure",r
 print("Eager dependency negative control detected",r)
 PYRESULT

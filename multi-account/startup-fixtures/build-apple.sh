@@ -15,7 +15,26 @@ frameworks=(-framework Foundation -framework UIKit -framework Security -lsqlite3
 # Start with a real MH_EXECUTE, then use the existing native Rust transformation.
 "${cc[@]}" src/Guest.m "${frameworks[@]}" "$app/Frameworks/Dependency.dylib" -Wl,-headerpad,4096 -Wl,-export_dynamic -Wl,-rpath,@executable_path -o "$out/GuestExecutable"
 cargo run --locked --manifest-path patcher/Cargo.toml -- "$out/GuestExecutable" "$app/Frameworks/Guest.dylib"
-"${cc[@]}" src/Bootstrap.m src/Gate.c "${frameworks[@]}" -framework LocalAuthentication -Wl,-export_dynamic -o "$app/MirsaStartupProof"
+# Xcode-style simulated entitlements belong in __TEXT, not the macOS signature.
+# Source: Apple DTS https://developer.apple.com/forums/thread/733449
+bootstrap_entitlements=()
+eager_entitlements=()
+if [ "$sdk" = iphonesimulator ]; then
+ python3 - "$out" <<'PYENT'
+import plistlib,sys,pathlib
+out=pathlib.Path(sys.argv[1])
+for label in ("fixture","eager"):
+ identifier="MIRSAPROOF.com.mirsa.startupproof."+label
+ with (out/(label+"-entitlements.plist")).open("wb") as f:
+  plistlib.dump({"application-identifier":identifier,
+   "keychain-access-groups":[identifier]},f)
+with (out/"signature-entitlements.plist").open("wb") as f:
+ plistlib.dump({"com.apple.security.get-task-allow":True},f)
+PYENT
+ bootstrap_entitlements=(-Wl,-sectcreate,__TEXT,__entitlements,"$out/fixture-entitlements.plist")
+ eager_entitlements=(-Wl,-sectcreate,__TEXT,__entitlements,"$out/eager-entitlements.plist")
+fi
+"${cc[@]}" src/Bootstrap.m src/Gate.c "${frameworks[@]}" -framework LocalAuthentication "${bootstrap_entitlements[@]}" -Wl,-export_dynamic -o "$app/MirsaStartupProof"
 python3 - "$app/Info.plist" <<'PY'
 import plistlib,sys
 with open(sys.argv[1],"wb") as f:
@@ -28,20 +47,12 @@ PY
 # The simulator requires valid ad-hoc signatures after the executable patch.
 for lib in "$app"/Frameworks/*.dylib; do codesign --force --sign - "$lib"; done
 sign_fixture_app() {
- local bundle="$1" identity="$2" label="$3"
+ local bundle="$1" identity="$2"
  if [ "$sdk" = iphonesimulator ]; then
-   # Simulator-only synthetic identity. Never use these entitlements on device.
-   python3 - "$out/$label-entitlements.plist" "$identity" <<'PYENT'
-import plistlib,sys
-identifier="MIRSAPROOF."+sys.argv[2]
-with open(sys.argv[1],"wb") as f:
- plistlib.dump({"application-identifier":identifier,
- "com.apple.developer.team-identifier":"MIRSAPROOF",
- "keychain-access-groups":[identifier]},f)
-PYENT
-   codesign --force --sign - --identifier "$identity" --entitlements "$out/$label-entitlements.plist" "$bundle"
+   # macOS permits this unrestricted entitlement; iOS identity is simulated in TEXT.
+   codesign --force --sign - --identifier "$identity" --entitlements "$out/signature-entitlements.plist" "$bundle"
  else
-   # Ad-hoc compile artifact only. Device requires real profile and matching identity.
+   # Ad-hoc compile artifact only, needs real iOS profile and identity before use.
    codesign --force --sign - --identifier "$identity" "$bundle"
  fi
  codesign --verify --strict "$bundle"
@@ -59,7 +70,7 @@ eager="$out/EagerPayload/MirsaStartupEager.app"
 mkdir -p "$(dirname "$eager")"
 cp -R "$app" "$eager"
 "${cc[@]}" src/Bootstrap.m src/Gate.c "${frameworks[@]}" -framework LocalAuthentication \
- -Wl,-export_dynamic -Wl,-rpath,@executable_path/Frameworks \
+ "${eager_entitlements[@]}" -Wl,-export_dynamic -Wl,-rpath,@executable_path/Frameworks \
  -Wl,-needed_library,"$eager/Frameworks/Dependency.dylib" -o "$eager/MirsaStartupProof"
 python3 - "$eager/Info.plist" <<'PYINFO'
 import plistlib,sys
@@ -70,3 +81,9 @@ v["CFBundleDisplayName"]="Mirsa Eager Control"
 with open(p,"wb") as f: plistlib.dump(v,f)
 PYINFO
 sign_fixture_app "$eager" com.mirsa.startupproof.eager eager
+
+if [ "$sdk" = iphonesimulator ]; then
+ xcrun --sdk "$sdk" otool -s __TEXT __entitlements "$app/MirsaStartupProof" > "$out/fixture-simulated-entitlements.txt"
+ xcrun --sdk "$sdk" otool -s __TEXT __entitlements "$eager/MirsaStartupProof" > "$out/eager-simulated-entitlements.txt"
+ codesign -d --entitlements :- "$app" > "$out/fixture-signature-entitlements.plist" 2>/dev/null
+fi

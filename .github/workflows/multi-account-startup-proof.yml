@@ -57,4 +57,6 @@ jobs:
             multi-account/startup-fixtures/out/*/bootstrap-imports.txt
             multi-account/startup-fixtures/out/*/*-entitlements.plist
             multi-account/startup-fixtures/out/*/*.json
+            multi-account/startup-fixtures/out/*/*.txt
+            multi-account/startup-fixtures/out/*/crashes/*
           if-no-files-found: error

@@ -4,6 +4,7 @@
 #import <mach-o/dyld.h>
 #include <dlfcn.h>
 #include <sqlite3.h>
+#include <pthread.h>
 #include "Gate.h"
 
 static MGate gate;
@@ -16,12 +17,17 @@ static NSString *loadError;
 static unsigned unauthorizedProbes;
 static void *guestHandle;
 int MirsaFixtureAuthorized(void) { return authorized; }
+/* Fixed storage exists before +load/constructors. Never lose eager evidence. */
+static struct { char phase[64]; BOOL valid; BOOL beforeAuthorization; } rawEvents[16];
+static unsigned rawEventCount;
 void MirsaFixtureRecord(const char *phase, int valid) {
-    if (!NSThread.isMainThread) abort();
+    if (!pthread_main_np() || rawEventCount>=16 || strlen(phase)>=64) abort();
+    for(unsigned i=0;i<rawEventCount;i++) if(strcmp(rawEvents[i].phase,phase)==0) abort();
     if (!authorized) unauthorizedProbes++;
-    NSString *key=@(phase);
-    if(events[key]) abort();
-    events[key]=@(valid != 0);
+    strcpy(rawEvents[rawEventCount].phase,phase);
+    rawEvents[rawEventCount].valid=valid!=0;
+    rawEvents[rawEventCount].beforeAuthorization=!authorized;
+    rawEventCount++;
 }
 static BOOL guestAbsent(void) {
  for(uint32_t i=0;i<_dyld_image_count();i++) {
@@ -31,6 +37,13 @@ static BOOL guestAbsent(void) {
  return YES;
 }
 static void report(BOOL expectedAllowed, NSString *error) {
+ NSMutableArray *beforeAuthorization=[NSMutableArray new];
+ for(unsigned i=0;i<rawEventCount;i++) {
+   NSString *phase=@(rawEvents[i].phase);
+   events[phase]=@(rawEvents[i].valid);
+   if(rawEvents[i].beforeAuthorization) [beforeAuthorization addObject:phase];
+ }
+
  NSArray *phases=@[@"dependency-ctor",@"dependency-load",@"guest-ctor",@"guest-ui",@"later-ctor",@"later-load",@"later-dlopen"];
  BOOL pass=error==nil && unauthorizedProbes==0;
  if(expectedAllowed) {
@@ -38,7 +51,7 @@ static void report(BOOL expectedAllowed, NSString *error) {
     for(NSString *key in phases) pass=pass && [events[key] boolValue];
  } else pass=pass && gate.state==MG_DENIED && events.count==0 && guestAbsent() && gate.load_attempts==0;
  NSDictionary *result=@{@"passed":@(pass),@"allowed":@(expectedAllowed),@"events":events,
-    @"loadAttempts":@(gate.load_attempts),@"unauthorizedProbes":@(unauthorizedProbes),@"error":error ?: @"",
+    @"beforeAuthorization":beforeAuthorization, @"loadAttempts":@(gate.load_attempts),@"unauthorizedProbes":@(unauthorizedProbes),@"error":error ?: @"",
     @"scope":@"fixture-only cooperative lifecycle, not arbitrary application isolation"};
  NSData *json=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:NULL];
  [json writeToFile:[fixtureRoot stringByAppendingPathComponent:@"result.json"] atomically:YES];
