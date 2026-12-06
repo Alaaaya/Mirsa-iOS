@@ -25,6 +25,12 @@ struct AutoUpdateRecipe: Codable, Equatable, Sendable {
     var assets: [Asset]
 }
 
+enum AutoUpdateBaseline: Codable, Equatable, Sendable {
+    case notInstalled
+    case installed(version: String, build: String)
+    case unavailable
+}
+
 enum AutoUpdateFailure: Error, Equatable {
     case disabled, wifiRequired, unsupportedSchema(Int), identityMismatch, missingAsset(String), assetHashMismatch(String)
     case certificateSlotUnavailable, nativePathUnavailable(String), notNewer, cancelled
@@ -33,6 +39,21 @@ enum AutoUpdateFailure: Error, Equatable {
 /// Private per-app recipe storage under Application Support, excluded from backup, never holds secrets.
 final class AutoUpdateRecipeStore {
     let root: URL
+    private static let lock = NSRecursiveLock()
+    private static var inFlight: [String: Int] = [:]
+    final class InFlightLease {
+        private let key: String
+        fileprivate init(_ key: String) {
+            self.key = key
+            AutoUpdateRecipeStore.lock.lock(); defer { AutoUpdateRecipeStore.lock.unlock() }
+            AutoUpdateRecipeStore.inFlight[key, default: 0] += 1
+        }
+        deinit {
+            AutoUpdateRecipeStore.lock.lock(); defer { AutoUpdateRecipeStore.lock.unlock() }
+            AutoUpdateRecipeStore.inFlight[key] = max(0, (AutoUpdateRecipeStore.inFlight[key] ?? 1) - 1)
+        }
+    }
+    func beginUse(bundleID: String) -> InFlightLease { InFlightLease(dir(bundleID).path) }
     init(root: URL) { self.root = root; try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true) }
     static func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     private func dir(_ bundleID: String) -> URL {
@@ -66,6 +87,7 @@ final class AutoUpdateRecipeStore {
     }
     /// Copies asset bytes into the private directory and records their hash; returns the recipe asset entry.
     func store(bundleID: String, role: String, name: String, data: Data) throws -> AutoUpdateRecipe.Asset {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         let hash = Self.digest(data)
         let rel = role + "/" + hash + "-" + String(name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "." ? Character($0) : "_" })
         let asset = AutoUpdateRecipe.Asset(role: role, name: name, sha256: hash, relativePath: rel)
@@ -112,6 +134,7 @@ final class AutoUpdateRecipeStore {
     }
     /// Copies a file or directory (dylib, framework, sound, icon) into the private recipe directory.
     func storeTree(bundleID: String, role: String, name: String, from source: URL) throws -> AutoUpdateRecipe.Asset {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         guard let hash = Self.treeDigest(source) else { throw AutoUpdateFailure.missingAsset(name) }
         let clean = String(name.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "." ? Character($0) : "_" })
         let asset = AutoUpdateRecipe.Asset(role: role, name: name, sha256: hash, relativePath: role + "/" + hash + "/" + clean)
@@ -129,6 +152,7 @@ final class AutoUpdateRecipeStore {
         return asset
     }
     func save(_ recipe: AutoUpdateRecipe) throws {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         let d = dir(recipe.bundleID)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try JSONEncoder().encode(recipe).write(to: d.appendingPathComponent("recipe.json"), options: .atomic)
@@ -152,9 +176,11 @@ final class AutoUpdateRecipeStore {
         var requiredArchiveSHA256: String
         var expectedVersion: String
         var expectedBuild: String = ""
+        var baseline: AutoUpdateBaseline = .unavailable
     }
     /// A handoff is persisted separately and NEVER treated as a successful recipe.
     func savePending(_ intent: PendingIntent) throws {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         let d = dir(intent.recipe.bundleID)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         try JSONEncoder().encode(intent).write(to: d.appendingPathComponent("pending.json"), options: .atomic)
@@ -167,9 +193,91 @@ final class AutoUpdateRecipeStore {
         }
     }
     func discardPending(bundleID: String) {
+        Self.lock.lock(); defer { Self.lock.unlock() }
         try? FileManager.default.removeItem(at: dir(bundleID).appendingPathComponent("pending.json"))
     }
-    func remove(bundleID: String) { try? FileManager.default.removeItem(at: dir(bundleID)) }
+    func remove(bundleID: String) {
+        Self.lock.lock(); defer { Self.lock.unlock() }
+        guard Self.inFlight[dir(bundleID).path, default: 0] == 0 else { return }
+        try? FileManager.default.removeItem(at: dir(bundleID))
+    }
+
+    static let gcGrace: TimeInterval = 600
+    /// A strong lease spans capture/publish and asynchronous updates. Grace is an extra guard, never the lease.
+    /// First complete a bounded, fail-closed inspection, then delete only old unreferenced content-addressed groups.
+    @discardableResult
+    func collectUnreferenced(bundleID: String, maxScan: Int = 1000, maxDeletes: Int = 200, now: Date = Date()) -> Int {
+        Self.lock.lock(); defer { Self.lock.unlock() }
+        let base = dir(bundleID), fm = FileManager.default
+        guard Self.inFlight[base.path, default: 0] == 0 else { return 0 }
+        let scanLimit = min(1000, max(0, maxScan)), deleteLimit = min(200, max(0, maxDeletes))
+        guard scanLimit > 0, deleteLimit > 0 else { return 0 }
+        func safe(_ url: URL) -> Bool {
+            guard url.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/"),
+                  let a = try? fm.attributesOfItem(atPath: url.path), let t = a[.type] as? FileAttributeType else { return false }
+            return t == .typeRegular || t == .typeDirectory
+        }
+        guard safe(base), (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return 0 }
+        var live = Set<String>()
+        for name in ["recipe.json", "pending.json"] {
+            let file = base.appendingPathComponent(name)
+            guard fm.fileExists(atPath: file.path) else { continue }
+            guard safe(file), let size = (try? fm.attributesOfItem(atPath: file.path)[.size]) as? NSNumber,
+                  size.int64Value <= 16 * 1024 * 1024, let data = try? Data(contentsOf: file) else { return 0 }
+            let recipe: AutoUpdateRecipe
+            if name == "pending.json" {
+                guard let intent = try? JSONDecoder().decode(PendingIntent.self, from: data) else { return 0 }
+                recipe = intent.recipe
+            } else {
+                guard let value = try? JSONDecoder().decode(AutoUpdateRecipe.self, from: data) else { return 0 }
+                recipe = value
+            }
+            guard recipe.bundleID == bundleID, recipe.schema == AutoUpdateRecipe.currentSchema else { return 0 }
+            for asset in recipe.assets {
+                guard let _ = try? assetURL(bundleID: bundleID, asset) else { return 0 }
+                let parts = asset.relativePath.split(separator: "/")
+                guard parts.count >= 2 else { return 0 }
+                live.insert(parts.prefix(2).joined(separator: "/"))
+            }
+        }
+        guard let roles = fm.enumerator(at: base, includingPropertiesForKeys: nil,
+                                        options: [.skipsSubdirectoryDescendants]) else { return 0 }
+        var scanned = 0
+        var candidates: [URL] = []
+        while let role = roles.nextObject() as? URL {
+            scanned += 1
+            guard scanned <= scanLimit, safe(role) else { return 0 }
+            let roleName = role.lastPathComponent
+            if roleName == "recipe.json" || roleName == "pending.json" { continue }
+            let probe = AutoUpdateRecipe.Asset(role: roleName, name: "probe", sha256: "", relativePath: roleName + "/probe")
+            guard (try? assetURL(bundleID: bundleID, probe)) != nil,
+                  let groups = fm.enumerator(at: role, includingPropertiesForKeys: nil, options: [.skipsSubdirectoryDescendants]) else { return 0 }
+            while let group = groups.nextObject() as? URL {
+                scanned += 1
+                guard scanned <= scanLimit, safe(group) else { return 0 }
+                if live.contains(roleName + "/" + group.lastPathComponent) { continue }
+                guard let values = try? group.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isDirectoryKey]),
+                      let modified = values.contentModificationDate else { return 0 }
+                var newest = max(modified, values.creationDate ?? modified)
+                if values.isDirectory == true {
+                    guard let descendants = fm.enumerator(at: group, includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey]) else { return 0 }
+                    while let child = descendants.nextObject() as? URL {
+                        scanned += 1
+                        guard scanned <= scanLimit, safe(child),
+                              let v = try? child.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey]),
+                              let m = v.contentModificationDate else { return 0 }
+                        newest = max(newest, max(m, v.creationDate ?? m))
+                    }
+                }
+                if now.timeIntervalSince(newest) >= Self.gcGrace { candidates.append(group) }
+            }
+        }
+        var removed = 0
+        for candidate in candidates.prefix(deleteLimit) {
+            if (try? fm.removeItem(at: candidate)) != nil { removed += 1 }
+        }
+        return removed
+    }
     /// All checks that must pass before anything is downloaded or installed.
     func validate(_ recipe: AutoUpdateRecipe, installedBundleID: String, availableSlots: Set<String>) throws {
         guard recipe.schema == AutoUpdateRecipe.currentSchema else { throw AutoUpdateFailure.unsupportedSchema(recipe.schema) }

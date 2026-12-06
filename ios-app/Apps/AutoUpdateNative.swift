@@ -70,6 +70,9 @@ enum AutoUpdateSoundHandoff {
 
 @MainActor
 enum AutoUpdateRecipeCapture {
+    /// Unavailable is distinct from a verified absence. No platform inventory is invented here.
+    static var inventory: (_ signedBundleID: String) -> AutoUpdateBaseline = { _ in .unavailable }
+
     static let store = AutoUpdateRecipeStore(root: {
         var url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("AutoUpdateRecipes", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -86,6 +89,8 @@ enum AutoUpdateRecipeCapture {
                         library: IPATweakLibrary = .shared, location: AppLocation = .real) -> Bool {
         guard certificateSlot == nil, let identity = AutoUpdateIdentityLedger.identity(bundleID: originalBundleID) else { return false }
         let logicalID = options?.bundleID ?? originalBundleID
+        var lease: AutoUpdateRecipeStore.InFlightLease? = store.beginUse(bundleID: logicalID)
+        defer { withExtendedLifetime(lease) {}; lease = nil; _ = store.collectUnreferenced(bundleID: logicalID) }
         do {
             var assets: [AutoUpdateRecipe.Asset] = []
             if let png = options?.iconPNG { assets.append(try store.store(bundleID: logicalID, role: "icon", name: "icon.png", data: png)) }
@@ -160,12 +165,12 @@ enum AutoUpdateRecipeCapture {
     }
 
     /// Persist before opening the iOS installer. This is INACTIVE until reliable native inventory proves the exact install.
-    static func stageInstallerHandoff(recipe: AutoUpdateRecipe, signedArchive: URL, signedInfo: [String: Any]) throws {
+    static func stageInstallerHandoff(recipe: AutoUpdateRecipe, signedArchive: URL, signedInfo: [String: Any], baseline: AutoUpdateBaseline = .unavailable) throws {
         guard let hash = AutoUpdateRecipeStore.treeDigest(signedArchive) else { throw AutoUpdateFailure.missingAsset("signed archive") }
         guard let bundleID = signedInfo["CFBundleIdentifier"] as? String, bundleID == recipe.installedBundleID,
               let version = signedInfo["CFBundleShortVersionString"] as? String, version == recipe.version,
               let build = signedInfo["CFBundleVersion"] as? String, !build.isEmpty else { throw AutoUpdateFailure.identityMismatch }
-        try store.savePending(.init(recipe: recipe, requiredArchiveSHA256: hash, expectedVersion: version, expectedBuild: build))
+        try store.savePending(.init(recipe: recipe, requiredArchiveSHA256: hash, expectedVersion: version, expectedBuild: build, baseline: baseline))
     }
 
 }
@@ -189,6 +194,8 @@ final class AutoUpdateNativeBackend: AutoUpdateBackend {
     func isOnWiFi() async -> Bool { await WiFiPathMonitor.shared.resolve() == .wifi }
 
     func update(recipe: AutoUpdateRecipe, store: AutoUpdateRecipeStore, isCancelled: @Sendable () -> Bool) async throws -> String {
+        let lease = store.beginUse(bundleID: recipe.bundleID)
+        defer { withExtendedLifetime(lease) {} }
         let apps = AppsStore.shared, encrypted = EncryptedAppsStore.shared
         guard apps.busy == nil, apps.pending == nil, encrypted.busy == nil, let adam = Int64(recipe.adamID) else {
             throw AutoUpdateFailure.nativePathUnavailable("busy")
@@ -245,6 +252,13 @@ final class AutoUpdateNativeBackend: AutoUpdateBackend {
                 throw AutoUpdateFailure.certificateSlotUnavailable
             }
             var full = try JSONDecoder().decode(PersonalProjectOptions.self, from: recipe.options)
+            if let object = try JSONSerialization.jsonObject(with: recipe.options) as? [String: Any],
+               let raw = object["_importEditOptions"] {
+                let imported = try JSONDecoder().decode(AutoUpdateEditOptions.self, from: JSONSerialization.data(withJSONObject: raw))
+                guard imported.minimumOS != "remove" else {
+                    throw AutoUpdateFailure.nativePathUnavailable("Saved minimum OS removal requires the native import editor.")
+                }
+            }
             for i in full.libraries.indices {
                 let assetRole = "library" + String(i)
                 guard let asset = recipe.assets.first(where: { $0.role == assetRole }) else { throw AutoUpdateFailure.missingAsset(assetRole) }
@@ -351,17 +365,20 @@ enum AutoUpdateRunner {
         let store = AutoUpdateRecipeCapture.store
         for pending in store.pendingIntents() {
             do {
-                guard let proof = try await inventory.proof(bundleID: pending.recipe.installedBundleID),
+                guard pending.baseline != .unavailable, let proof = try await inventory.proof(bundleID: pending.recipe.installedBundleID),
                       proof.bundleID == pending.recipe.installedBundleID,
                       proof.version == pending.expectedVersion,
                       !pending.expectedBuild.isEmpty, proof.build == pending.expectedBuild,
                       proof.installCompletedAt > pending.createdAt,
                       proof.certificateSlot == pending.recipe.certificateSlot,
                       proof.archiveSHA256 == pending.requiredArchiveSHA256 else { continue }
+                if case let .installed(version, build) = pending.baseline,
+                   version == proof.version, build == proof.build { continue }
                 try store.validate(pending.recipe, installedBundleID: proof.bundleID,
                                    availableSlots: Set([proof.certificateSlot].compactMap { $0 }))
                 try store.save(pending.recipe)
                 store.discardPending(bundleID: pending.recipe.bundleID)
+                store.collectUnreferenced(bundleID: pending.recipe.bundleID)
             } catch { /* Keep the inactive intent and its assets for a later reliable reconciliation. */ }
         }
     }

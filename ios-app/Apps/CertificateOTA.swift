@@ -44,13 +44,20 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         return bytes
     }
     @discardableResult
-    static func install(source: URL, sourceIsArchive: Bool = false, control: PersonalSigningControl = PersonalSigningControl(), material explicitMaterial: PersonalIdentityVault.Material? = nil, options explicitOptions: PersonalProjectOptions? = nil, projectID: UUID? = nil, progress: ((Double) -> Void)? = nil, signingProgress: ((PersonalSigningEvent) -> Void)? = nil, retainedArchive: ((URL) -> Void)? = nil) async throws -> PersonalProfileVerification {
+    static func install(source: URL, sourceIsArchive: Bool = false, control: PersonalSigningControl = PersonalSigningControl(), material explicitMaterial: PersonalIdentityVault.Material? = nil, options explicitOptions: PersonalProjectOptions? = nil, projectID: UUID? = nil, progress: ((Double) -> Void)? = nil, signingProgress: ((PersonalSigningEvent) -> Void)? = nil, retainedArchive: ((URL) -> Void)? = nil, certificateSlotID: String? = nil, autoUpdateSourceBundleID: String? = nil, autoUpdatePendingImport: PendingImport? = nil) async throws -> PersonalProfileVerification {
         try control.checkpoint()
         try Task.checkCancellation()
         signingProgress?(PersonalSigningEvent(stage: .preparing))
         let selectedMaterial: PersonalIdentityVault.Material
-        if let explicitMaterial { selectedMaterial = explicitMaterial }
-        else if let identity = try PersonalIdentityVault.savedIdentities().first { selectedMaterial = identity.material }
+        let selectedSlotID: String?
+        if let explicitMaterial {
+            selectedMaterial = explicitMaterial
+            selectedSlotID = CertificateAutoUpdateIntent.slot(material: explicitMaterial, requested: certificateSlotID)
+        }
+        else if let identity = try PersonalIdentityVault.savedIdentities().first {
+            selectedMaterial = identity.material
+            selectedSlotID = identity.id
+        }
         else { throw SideloadError.message(personalText("Import your certificate first.", "استورد شهادتك بالأول.")) }
         let device = (try? OwnCertificateDevice.require()) ?? ""
         let fm = FileManager.default
@@ -63,6 +70,9 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         try control.checkpoint()
         try Task.checkCancellation()
         let material = selectedMaterial
+        let recipeSourceID: String?
+        if let autoUpdateSourceBundleID { recipeSourceID = autoUpdateSourceBundleID }
+        else { recipeSourceID = await CertificateAutoUpdateIntent.sourceIdentity(input: input) }
 
         var options = explicitOptions ?? PersonalProjectOptions()
         if explicitOptions == nil { options.strictProfile = true }
@@ -84,6 +94,9 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
             UserDefaults.standard.set(relative, forKey: "mirsa.project.signed." + projectID.uuidString)
         }
         retainedArchive?(kept)
+        var autoUpdateIntent: CertificateAutoUpdateIntent?
+        var autoUpdateHandedOff = false
+        defer { if !autoUpdateHandedOff { autoUpdateIntent?.rollback() } }
         do {
         try control.checkpoint()
         try Task.checkCancellation()
@@ -98,6 +111,8 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         }
         guard let bundleID = info["CFBundleIdentifier"] as? String,
               let version = info["CFBundleVersion"] as? String else { throw SideloadError.message(personalText("Missing application identity.", "هوية التطبيق ناقصة.")) }
+        autoUpdateIntent = CertificateAutoUpdateIntent.stage(sourceBundleID: recipeSourceID, slotID: selectedSlotID,
+            archive: kept, info: info, options: signingOptions, pending: autoUpdatePendingImport)
         // Archive the actual retained signed bytes, before any OTA handoff or upload failure.
         await MirsaVersionArchive.shared.archiveForInstall(kept, bundleID: bundleID,
             name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bundleID,
@@ -129,11 +144,13 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
                     // the log screen offers "Install later".
                     signingProgress?(PersonalSigningEvent(stage: .serving, fallbackReason: reason))
                     signingProgress?(PersonalSigningEvent(stage: .handedOff))
+                    autoUpdateHandedOff = true; autoUpdateIntent?.handedOff()
                     return signed.verification
                 }
                 fallback = reason
             } else {
                 signingProgress?(PersonalSigningEvent(stage: .handedOff))
+                autoUpdateHandedOff = true; autoUpdateIntent?.handedOff()
                 return signed.verification
             }
         }
@@ -175,6 +192,7 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
             throw SideloadError.message(personalText("iOS could not open installation. Try again.", "iOS ما فتح التثبيت. جرب مرة تانية."))
         }
         signingProgress?(PersonalSigningEvent(stage: .handedOff))
+        autoUpdateHandedOff = true; autoUpdateIntent?.handedOff()
         return signed.verification
         // Opening the installer is not evidence of successful device installation.
         // Keep the signed artifact even after handing off to iOS.

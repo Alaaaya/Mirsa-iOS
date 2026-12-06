@@ -85,10 +85,18 @@ enum CertificateInstall {
         store?.busy = personalText("Signing with certificate", "عم نوقّع بالشهادة")
         defer { running = false; store?.busy = nil }
         guard FileManager.default.fileExists(atPath: input.path) else { throw Failure.missingIPA }
-        let verification = try await CertificateOTA.install(source: input, sourceIsArchive: true, material: identity.material, options: signingOptions(appID: appID))
+        // Keep the actual pre-edit Store identity and chosen slot; the signer may rename the installed bundle.
+        let pending = store?.pending
+        let sourceID = pending?.sourceBundleID ?? appID
+        let verification = try await CertificateOTA.install(source: input, sourceIsArchive: true,
+            material: identity.material, options: signingOptions(appID: appID),
+            certificateSlotID: identity.id, autoUpdateSourceBundleID: sourceID, autoUpdatePendingImport: pending)
         return ["otaInstallerOpened": true, "installed": false,
                 "warnings": verification.warnings.map { ["code": $0.code, "message": PersonalProfileVerification.localizedWarning($0)] },
-                "device_authorization": verification.device_authorization ?? "not_checked"]
+                "device_authorization": verification.device_authorization ?? "not_checked",
+                "autoUpdatePendingNotice": AutoUpdateRecipeCapture.store.pendingIntents().contains {
+                    $0.recipe.sourceBundleID == sourceID && $0.recipe.certificateSlot == identity.id
+                } ? CertificateAutoUpdateIntent.pendingNotice : ""]
     }
 
     /// Moves the signed IPA to a persistent, backup-excluded folder so a failed
@@ -256,8 +264,11 @@ struct CertificateInstallSheet: View {
                 let result = try await CertificateInstall.run(input: pending.originalIPA, appID: pending.bundleID,
                                                      identity: identity, store: store)
                 working = false
-                if let warnings = result["warnings"] as? [[String: String]], !warnings.isEmpty {
-                    message = warnings.compactMap { $0["message"] }.joined(separator: "\n")
+                let warnings = (result["warnings"] as? [[String: String]])?.compactMap { $0["message"] } ?? []
+                let pendingNotice = (result["autoUpdatePendingNotice"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let notices = warnings + [pendingNotice].compactMap { $0 }
+                if !notices.isEmpty {
+                    message = notices.joined(separator: "\n")
                     onDone()
                 } else { dismiss(); onDone() }
             } catch {
