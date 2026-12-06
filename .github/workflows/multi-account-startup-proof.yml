@@ -1,5 +1,10 @@
 name: Isolated startup fixture proof only
 on:
+  push:
+    branches: [mirsa/multi-account-launch-proof-dec6]
+    paths:
+      - multi-account/**
+      - .github/workflows/multi-account-startup-proof.yml
   workflow_dispatch:
     inputs:
       run_simulator:
@@ -11,6 +16,7 @@ permissions:
 jobs:
   proof:
     runs-on: macos-26
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -24,7 +30,7 @@ jobs:
           bash multi-account/startup-fixtures/build-apple.sh iphoneos
           bash multi-account/startup-fixtures/build-apple.sh iphonesimulator
       - name: Run real dyld and UIKit synthetic lifecycle
-        if: inputs.run_simulator
+        if: github.event_name == 'push' || inputs.run_simulator
         run: |
           xcrun simctl list devices available -j > /tmp/proof-devices.json
           SIMULATOR_UDID=$(python3 - <<'PY'
