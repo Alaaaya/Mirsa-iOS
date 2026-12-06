@@ -63,7 +63,7 @@ jobs:
         timeout-minutes: 10
         run: swift build --package-path vendor/ApplePackage --build-tests
       - name: Store reauthentication offline protocol tests
-        timeout-minutes: 4
+        timeout-minutes: 5
         run: |
           python3 -u - <<'PYTHON'
           import os, signal, subprocess

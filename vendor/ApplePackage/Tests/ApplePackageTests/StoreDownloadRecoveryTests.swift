@@ -178,21 +178,22 @@ struct StoreDownloadRecoveryTests {
         }
     }
     private enum BodyError: Error { case unexpected }
-    private func payload(_ request: HTTPClient.Request) throws -> [String: Any] {
-        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        defer { try? group.syncShutdownGracefully() }
-        let loop = group.next()
+    private func payload(_ request: HTTPClient.Request) async throws -> [String: Any] {
+        // Swift Testing runs on the cooperative executor. Blocking its workers on
+        // syncShutdownGracefully deadlocks when all workers await shutdown callbacks.
+        // Use NIO's shared loop and suspend while the request body is streamed.
+        let loop = MultiThreadedEventLoopGroup.singleton.next()
         let bytes = NIOLockedValueBox(Data())
         let body = try #require(request.body)
-        try body.stream(.init { part in
+        try await body.stream(.init { part in
             guard case let .byteBuffer(buffer) = part else { return loop.makeFailedFuture(BodyError.unexpected) }
             bytes.withLockedValue { $0.append(contentsOf: buffer.readableBytesView) }
             return loop.makeSucceededFuture(())
-        }).wait()
+        }).get()
         return try #require(PropertyListSerialization.propertyList(from: bytes.withLockedValue { $0 }, format: nil) as? [String: Any])
     }
 
-    @Test func whatsappAndParkingProUseIdenticalCanonicalTransportWithoutIdentityOrVersionMixups() throws {
+    @Test func whatsappAndParkingProUseIdenticalCanonicalTransportWithoutIdentityOrVersionMixups() async throws {
         var owner = fixtureAccount
         owner.storeFront = "143480-7,29 t:fixture"; owner.pod = "25"
         owner.cookie = [Cookie(name: "session", value: "fixture-cookie", path: "/", domain: ".itunes.apple.com", httpOnly: true, secure: true)]
@@ -209,7 +210,7 @@ struct StoreDownloadRecoveryTests {
                     let url = try endpoint.url(pod: owner.pod, deviceIdentifier: "001122334455")
                     let request = try endpoint.makeRequest(account: owner, app: app, url: url,
                         guid: "001122334455", externalVersionID: selected, amdHeaders: ["X-Apple-AMD": "fixture-proof"])
-                    let body = try payload(request)
+                    let body = try await payload(request)
                     #expect(request.method.rawValue == "POST")
                     #expect((body["salableAdamId"] as? NSNumber)?.int64Value == id)
                     #expect(body["guid"] as? String == "001122334455")
@@ -231,7 +232,7 @@ struct StoreDownloadRecoveryTests {
                            try #require(URL(string: "https://p37-buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/buyProduct"))] {
                 let request = try Purchase.makeRequest(account: owner, app: app, guid: "001122334455",
                     pricingParameters: "STDQ", amdHeaders: ["X-Apple-AMD": "fixture-proof"], endpointURL: target)
-                let body = try payload(request)
+                let body = try await payload(request)
                 #expect(request.url == target)
                 #expect(request.method.rawValue == "POST")
                 #expect((body["salableAdamId"] as? NSNumber)?.int64Value == id)
@@ -279,7 +280,7 @@ extension StoreDownloadRecoveryTests {
         #expect(status == 0)
     }
 
-    @Test func entitlementProtocolPreservesTheAccountAndSelectedVersion() throws {
+    @Test func entitlementProtocolPreservesTheAccountAndSelectedVersion() async throws {
         var owner = fixtureAccount
         owner.storeFront = "143480-7,29 t:fixture"
         owner.directoryServicesIdentifier = "123456789"
@@ -291,7 +292,7 @@ extension StoreDownloadRecoveryTests {
         for selected in ["", "894893172"] {
             let request = try endpoint.makeRequest(account: owner, app: fixtureSoftware, url: url,
                 guid: "001122334455", externalVersionID: selected, amdHeaders: ["X-Apple-AMD": "fixture-proof"], kbSync: kb)
-            let body = try payload(request)
+            let body = try await payload(request)
             #expect((body["salableAdamId"] as? NSNumber)?.int64Value == 123)
             #expect(body["kbsync"] as? String == kb)
             #expect(body["serialNumber"] as? String == "0")
@@ -394,7 +395,7 @@ extension StoreDownloadRecoveryTests {
         #expect(requests[3].url.path == "/up/backgroundUpdateProduct")
         #expect(requests[2].headers.first(name: "Cookie")?.contains("session=updated") == true)
         for (index, request) in requests.enumerated() {
-            let body = try payload(request)
+            let body = try await payload(request)
             #expect(body["serialNumber"] as? String == "0")
             #expect((body["salableAdamId"] as? NSNumber)?.int64Value == 123)
             #expect(body[index == 3 ? "appExtVrsId" : "externalVersionId"] as? String == "456")
