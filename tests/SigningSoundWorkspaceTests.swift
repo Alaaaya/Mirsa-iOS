@@ -45,22 +45,41 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         try IPAEditorService.run("pack", input: stage, output: ipa)
         return (root, ipa)
     }
-    func testScanBudgetCountsCandidatesAndFailedReadReservations() throws {
-        let budget = SigningSoundWorkspace.ScanBudget()
-        // Charges do not depend on safeFile/metadata succeeding.
-        for _ in 0..<250 { try budget.candidate() }
-        XCTAssertThrowsError(try budget.candidate())
-        XCTAssertEqual(budget.candidates, 251)
-        XCTAssertTrue(budget.exhausted)
+    func testListingKeepsFoundSoundsPastCandidateAndVisitLimits() throws {
+        let root = try directory()
+        let app = root.appendingPathComponent("Big.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let template = app.appendingPathComponent("s0.wav")
+        try audio(template)
+        for n in 1..<300 { try FileManager.default.copyItem(at: template, to: app.appendingPathComponent("s\(n).wav")) }
+        for n in 0..<600 { try Data([1]).write(to: app.appendingPathComponent("r\(n).bin")) }
+        XCTAssertEqual(try SigningSoundWorkspace.scan(app: app, executable: nil).count, 300)
+        let capped = try SigningSoundWorkspace.scan(app: app, executable: nil, maximumVisited: 100)
+        XCTAssertFalse(capped.isEmpty)
+        XCTAssertLessThan(capped.count, 100)
+    }
 
-        let reads = SigningSoundWorkspace.ScanBudget()
-        // Reservations remain spent even when the subsequent decoder fails.
-        try reads.decode(480000, rate: 8000)
-        try reads.decode(480000, rate: 8000)
-        XCTAssertEqual(reads.seconds, 120)
-        XCTAssertThrowsError(try reads.decode(1, rate: 8000))
-        XCTAssertTrue(reads.exhausted)
-        XCTAssertEqual(reads.frames, 960001)
+    func testListingSkipsOversizedFileButKeepsNeighbors() throws {
+        let root = try directory()
+        let app = root.appendingPathComponent("Mixed.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try audio(app.appendingPathComponent("a.wav"))
+        try audio(app.appendingPathComponent("long.wav"), frames: 8000 * 61)
+        try audio(app.appendingPathComponent("z.wav"))
+        try Data(repeating: 0, count: SigningSoundWorkspace.maximumBytes + 1).write(to: app.appendingPathComponent("huge.wav"))
+        XCTAssertEqual(try SigningSoundWorkspace.scan(app: app, executable: nil).map(\.id), ["a.wav", "z.wav"])
+    }
+
+    func testListingCancellationStillThrows() async throws {
+        let root = try directory()
+        let app = root.appendingPathComponent("C.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try audio(app.appendingPathComponent("a.wav"))
+        let task = Task { () -> Int in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try SigningSoundWorkspace.scan(app: app, executable: nil).count
+        }
+        do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
     }
 
     func testMetadataCallsBudgetBeforeReadingAndPropagatesItsFailure() throws {
