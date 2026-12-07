@@ -64,7 +64,9 @@ class Ownership(unittest.TestCase):
   source=r'''
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <CoreGraphics/CoreGraphics.h>
 #include <assert.h>
+typedef NSObject UIWindow;
 @interface UIResponder : NSObject
 @property(getter=isFirstResponder) BOOL firstResponder;
 @property BOOL eligible;
@@ -72,7 +74,7 @@ class Ownership(unittest.TestCase):
 @implementation UIResponder
 @end
 @interface UIView : UIResponder
-@property(strong) UIView *inputAccessoryView;
+@property(nonatomic,strong) UIView *inputAccessoryView;
 @property(strong) NSObject *window;
 @property NSUInteger getterCalls;
 @end
@@ -93,8 +95,6 @@ class Ownership(unittest.TestCase):
 @implementation KBBar
 - (void)stopRepeat{self.repeating=NO;}
 @end
-typedef struct {double value;} CGRect;
-#define CGRectNull ((CGRect){0})
 static CGRect KBKeyboardScreenFrame;
 static KBBar *KBShared;
 static __weak UIResponder *KBActiveField;
@@ -162,7 +162,7 @@ int main(void){@autoreleasepool{
 '''.replace("DETACH",detach).replace("PROVIDER",provider)
   with tempfile.TemporaryDirectory() as d:
    p=pathlib.Path(d);(p/"ownership.m").write_text(source)
-   subprocess.run(["xcrun","--sdk","macosx","clang","-fobjc-arc","-fblocks","-Wall","-Wextra","-Werror",str(p/"ownership.m"),"-framework","Foundation","-o",str(p/"ownership")],check=True)
+   subprocess.run(["xcrun","--sdk","macosx","clang","-fobjc-arc","-fblocks","-Wall","-Wextra","-Werror",str(p/"ownership.m"),"-framework","Foundation","-framework","CoreGraphics","-o",str(p/"ownership")],check=True)
    subprocess.run([str(p/"ownership")],check=True)
 
 if __name__=="__main__":unittest.main(verbosity=2)
