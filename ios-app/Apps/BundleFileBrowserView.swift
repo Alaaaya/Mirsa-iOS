@@ -244,7 +244,7 @@ struct BundleFileBrowserView: View {
             guard let n = folderCounts[e.path] else { return nil }
             return MirsaTr.count(n, .item)
         }
-        return ByteCountFormatter.string(fromByteCount: Int64(e.size), countStyle: .file)
+        return ProjectDisplayFormat.size(Int64(e.size))
     }
     private func paste(_ p: String) {
         let cut = BundleFileManager.Clipboard.isCut

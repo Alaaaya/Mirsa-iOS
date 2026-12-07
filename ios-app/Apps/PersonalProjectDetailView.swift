@@ -122,7 +122,7 @@ struct PersonalProjectDetailView: View {
             }
         }
         .sheet(item: $workspace) { location in
-            PersonalProjectFolderBrowser(root: location.url, title: draft.name, sources: projectSources)
+            PersonalProjectFolderBrowser(root: location.url, title: draft.name, sources: projectSources, originalFileName: app.originalFileName)
         }
         .sheet(isPresented: $showProjectLogs) {
             NavigationStack {
@@ -546,7 +546,7 @@ struct PersonalProjectDetailView: View {
                 } label: { Label(injectionCaps.label(id), systemImage: picked.contains(id) ? "checkmark.square" : "square") }
             }
         } label: {
-            Text(tr("Extensions: ", "الامتدادات: ", ckb: "پێوەکراوەکان: ", kmr: "Pêvek: ") + (picked.isEmpty ? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin") : "\(picked.count)") + " ▾").font(.caption2).foregroundStyle(.secondary)
+            Text(tr("Extensions: ", "الامتدادات: ", ckb: "پێوەکراوەکان: ", kmr: "Pêvek: ") + (picked.isEmpty ? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin") : ProjectDisplayFormat.decimal(picked.count)) + " ▾").font(.caption2).foregroundStyle(.secondary)
         }
     }
     @ViewBuilder private func sharedPicker(_ comp: TweakComponent) -> some View {
@@ -819,7 +819,7 @@ struct PersonalProjectDetailView: View {
                 HStack {
                     Label(personalText("Main binary dependencies", "اعتماديات الملف الرئيسي"), systemImage: "link").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(deps.map { "\($0.count)" } ?? "…").foregroundStyle(.secondary)
+                    Text(deps.map { ProjectDisplayFormat.decimal($0.count) } ?? "…").foregroundStyle(.secondary)
                     Image(systemName: showDeps ? "chevron.up" : "chevron.down")
                 }
             }.buttonStyle(.mirsaPress)

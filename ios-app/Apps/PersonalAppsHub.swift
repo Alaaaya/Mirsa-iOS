@@ -14,6 +14,8 @@ struct PersonalLibraryApp: Codable, Identifiable, Equatable {
     /// here). The projects sort (newest/oldest) uses it, falling back to
     /// the import date. Old library.json files decode it as nil.
     var lastSignedAt: Date? = nil
+    /// File name the user imported (nil for projects imported before this field existed; never guessed).
+    var originalFileName: String? = nil
     var filename: String { id.uuidString + ".ipa" }
 }
 
@@ -303,6 +305,13 @@ final class PersonalAppsLibrary: ObservableObject {
         return output as Data
     }
 
+    nonisolated static func cleanImportName(_ raw: String) -> String? {
+        let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !n.isEmpty, n == (n as NSString).lastPathComponent, n.lowercased().hasSuffix(".ipa"),
+              UUID(uuidString: (n as NSString).deletingPathExtension) == nil else { return nil }
+        return n
+    }
+
     func add(_ input: URL, signed: Bool, onAdded: ((PersonalLibraryApp) -> Void)? = nil) async throws {
         // Never overwrite an unreadable index with a partial library.
         guard loadError == nil else { throw SideloadError.message("Personal library could not be opened. Unlock your device and reopen Mirsa.") }
@@ -335,7 +344,7 @@ final class PersonalAppsLibrary: ObservableObject {
             let item = PersonalLibraryApp(id: UUID(),
                 name: info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? bundleID,
                 bundleID: bundleID, version: info["CFBundleShortVersionString"] as? String ?? "—",
-                signed: signed, date: Date())
+                signed: signed, date: Date(), originalFileName: Self.cleanImportName(input.lastPathComponent))
             let target = destination.appendingPathComponent(item.filename)
             try fm.copyItem(at: snapshot, to: target)
             do {

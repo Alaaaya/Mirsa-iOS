@@ -135,10 +135,11 @@ struct PersonalProjectFolderBrowser: View {
     let root: URL
     let title: String
     var sources: [ProjectBrowserSource] = []
+    var originalFileName: String? = nil
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         NavigationStack {
-            ProjectFolderContents(root: root, directory: root, projectName: title, sources: sources)
+            ProjectFolderContents(root: root, directory: root, projectName: title, originalFileName: originalFileName, sources: sources)
                 .navigationTitle(title)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
@@ -155,6 +156,7 @@ private struct ProjectFolderContents: View {
     let root: URL
     let directory: URL
     var projectName: String = ""
+    var originalFileName: String? = nil
     var sources: [ProjectBrowserSource]? = nil
     @State private var files: [URL] = []
     @State private var error: String?
@@ -162,6 +164,9 @@ private struct ProjectFolderContents: View {
     /// Top-level redesign (patch #7): sizes/counts/icon loaded async.
     @State private var fileSizes: [String: Int64] = [:]
     @State private var folderCounts: [String: Int] = [:]
+    @State private var unreadableFolders: Set<String> = []
+    @State private var skippedLinks = 0
+    @State private var loaded = false
     @State private var headerIcon: UIImage?
     var body: some View {
         List {
@@ -171,16 +176,19 @@ private struct ProjectFolderContents: View {
                 legacyContents
             }
         }
-        .scrollContentBackground(.hidden)
-        .background {
-            LinearGradient(colors: [Color(red: 0.025, green: 0.04, blue: 0.09), .black],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-        .listRowBackground(Color.white.opacity(0.045))
+        .mirsaListBackground()
+        .listRowBackground(MirsaPalette.row)
         .task {
             if sources == nil {
-                do { files = try PersonalProjectFolder.contents(of: directory, in: root); error = nil }
-                catch { self.error = personalText("Could not read this project folder.", "ما قدرنا نقرأ مجلد هالمشروع.") }
+                do {
+                    _ = try PersonalProjectFolder.validated(directory, in: root)
+                    let listing = try ProjectDirectoryScan.list(directory)
+                    files = listing.entries; skippedLinks = listing.skippedLinks; error = nil
+                } catch {
+                    files = []
+                    self.error = personalText("Could not read this project folder.", "ما قدرنا نقرأ مجلد هالمشروع.")
+                }
+                loaded = true
             } else {
                 await loadTopLevel()
             }
@@ -215,21 +223,19 @@ private struct ProjectFolderContents: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(MirsaSpacing.card)
         .background(
-            LinearGradient(colors: [Color(red: 0.13, green: 0.28, blue: 0.58), Color(red: 0.04, green: 0.12, blue: 0.32)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            MirsaPalette.certificatesGradient,
             in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
-        .appsGlass(cornerRadius: MirsaRadius.l, tint: Color(red: 0.13, green: 0.28, blue: 0.58))
     }
 
     private var headerStatus: String {
         guard let sources else { return "" }
         let signed = sources.first { $0.kind == .signedIPA || $0.kind == .exportedIPA }
         if let signed, let bytes = fileSizes[signed.url.path] {
-            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " · " + MirsaTr.lit("Signed") + " ✓"
+            return ProjectDisplayFormat.joined([ProjectDisplayFormat.size(bytes), MirsaTr.lit("Signed") + " ✓"])
         }
         if signed != nil { return MirsaTr.lit("Signed") + " ✓" }
         if let original = sources.first(where: { $0.kind == .originalIPA }), let bytes = fileSizes[original.url.path] {
-            return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) + " · " + MirsaTr.lit("Not signed")
+            return ProjectDisplayFormat.joined([ProjectDisplayFormat.size(bytes), MirsaTr.lit("Not signed")])
         }
         return MirsaTr.lit("Not signed")
     }
@@ -284,18 +290,14 @@ private struct ProjectFolderContents: View {
     /// size for the settings/icon files (their file names are UUIDs and
     /// are never shown).
     private func fileSubtitle(for source: ProjectBrowserSource) -> String? {
+        let size = fileSizes[source.url.path].map { ProjectDisplayFormat.size($0) }
         switch source.kind {
         case .configuration, .icon:
             let ext = source.url.pathExtension.uppercased()
-            if let bytes = fileSizes[source.url.path] {
-                return ext + " · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            }
-            return ext.isEmpty ? nil : ext
+            return ProjectDisplayFormat.joined([ext.isEmpty ? nil : ext, size])
         default:
-            if let bytes = fileSizes[source.url.path] {
-                return source.url.lastPathComponent + " · " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            }
-            return source.url.lastPathComponent
+            let name = ProjectDisplayFormat.displayFileName(stored: source.url, original: source.kind == .originalIPA ? originalFileName : nil)
+            return ProjectDisplayFormat.joined([name.map { ProjectDisplayFormat.isolated($0) }, size])
         }
     }
 
@@ -321,7 +323,9 @@ private struct ProjectFolderContents: View {
                 Image(systemName: "folder.fill").foregroundStyle(.blue).font(.body)
                 Text(source.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 8)
-                if let n = folderCounts[source.url.path] {
+                if unreadableFolders.contains(source.url.path) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
+                } else if let n = folderCounts[source.url.path] {
                     Text(MirsaTr.count(n, countNoun(for: source.kind))).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -354,35 +358,22 @@ private struct ProjectFolderContents: View {
            let image = UIImage(data: data) {
             headerIcon = image
         }
-        let counts = await Task.detached {
+        let result = await Task.detached { () -> ([String: Int], Set<String>) in
             var out: [String: Int] = [:]
+            var failed: Set<String> = []
             for source in sources {
                 guard (try? source.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { continue }
-                switch source.kind {
-                case .stagedChanges:
-                    out[source.url.path] = (try? FileManager.default.contentsOfDirectory(atPath: source.url.path).count) ?? 0
-                default:
-                    out[source.url.path] = Self.recursiveFileCount(in: source.url)
-                }
+                do {
+                    switch source.kind {
+                    case .stagedChanges: out[source.url.path] = try ProjectDirectoryScan.childCount(source.url)
+                    default: out[source.url.path] = try ProjectDirectoryScan.recursiveFileCount(source.url)
+                    }
+                } catch { failed.insert(source.url.path) }
             }
-            return out
+            return (out, failed)
         }.value
-        folderCounts = counts
-    }
-
-    /// Recursive regular-file count, capped so a pathological bundle can
-    /// never hang the screen. Symlinked directories are not descended
-    /// into (the enumerator lists the link itself).
-    private static func recursiveFileCount(in url: URL, cap: Int = 100_000) -> Int {
-        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
-                                                              options: [.skipsHiddenFiles]) else { return 0 }
-        var count = 0, visited = 0
-        for case let file as URL in enumerator {
-            visited += 1
-            guard visited <= cap else { break }
-            if (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == false { count += 1 }
-        }
-        return count
+        folderCounts = result.0
+        unreadableFolders = result.1
     }
 
     /// Nested folder browsing (sources == nil): the current plain listing.
@@ -394,8 +385,10 @@ private struct ProjectFolderContents: View {
         }
         if let error {
             Text(error).foregroundStyle(.orange)
-        } else if files.isEmpty {
-            Text(personalText("This project folder is empty.", "مجلد هالمشروع فاضي."))
+        } else if files.isEmpty && loaded {
+            Text(skippedLinks > 0
+                 ? personalText("Only links here, not shown.", "ما في هون غير روابط، مو معروضة.")
+                 : personalText("This project folder is empty.", "مجلد هالمشروع فاضي."))
                 .foregroundStyle(.secondary)
         }
         ForEach(files, id: \.self) { file in
