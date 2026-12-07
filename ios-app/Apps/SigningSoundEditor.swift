@@ -216,7 +216,7 @@ import UniformTypeIdentifiers
         }.value
     }
     func input(original: URL) async throws -> URL {
-        guard let workspace, workspace.entries.contains(where: { workspace.replacement($0) != nil }) else { return original }
+        guard let workspace, !workspace.selectedReplacements().isEmpty else { return original }
         player?.stop()
         let worker = Task.detached { try workspace.signingInput() }
         return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
@@ -250,7 +250,7 @@ struct SigningSoundEditor: View {
                     }
                     if let message = model.message { Text(message).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning).fixedSize(horizontal: false, vertical: true) }
                     if let workspace = model.workspace {
-                        if workspace.entries.isEmpty {
+                        if workspace.entries.isEmpty && !workspace.hasMore {
                             Label(SigningSoundText.text(.empty), systemImage: "waveform")
                                 .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
@@ -258,7 +258,7 @@ struct SigningSoundEditor: View {
                         }
                         ForEach(workspace.entries) { entry in row(entry, workspace: workspace) }
                         if workspace.skippedCount > 0 {
-                            Text(String(format: SigningSoundText.text(.skipped), workspace.skippedCount))
+                            Text(String(format: SigningSoundText.text(.skipped), ProjectDisplayFormat.isolated(ProjectDisplayFormat.decimal(workspace.skippedCount))))
                                 .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                         }
                         if workspace.hasMore && !model.busy {
@@ -323,7 +323,7 @@ struct SigningSoundEditor: View {
                                         .font(.footnote).tint(MirsaPalette.accent)
                                 }.padding(14)
                             }
-                            ForEach(Array(model.voices.enumerated()), id: \.element.id) { index, voice in
+                            ForEach(model.voices) { voice in
                                 Divider().overlay(MirsaPalette.accent.opacity(0.15)).padding(.leading, 14)
                                 voiceRow(voice)
                             }
@@ -389,12 +389,12 @@ struct SigningSoundEditor: View {
     }
     @ViewBuilder private func row(_ entry: SigningSoundWorkspace.Entry, workspace: SigningSoundWorkspace) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(entry.id).font(.subheadline.weight(.semibold)).lineLimit(2).truncationMode(.middle)
+            Text(ProjectDisplayFormat.isolated(entry.id)).font(.subheadline.weight(.semibold)).lineLimit(2).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
             DisclosureGroup {
-                Text(entry.format).font(.caption2).foregroundStyle(.secondary)
+                Text(ProjectDisplayFormat.isolated(entry.format)).font(.caption2).foregroundStyle(.secondary)
             } label: {
-                Text(String(format: "%.2f s", entry.seconds)).font(.caption).foregroundStyle(.secondary)
+                Text(ProjectDisplayFormat.isolated(String(format: "%.2f s", locale: Locale(identifier: "en_US_POSIX"), entry.seconds))).font(.caption).foregroundStyle(.secondary)
             }.tint(.secondary)
             HStack {
                 Button { model.play(entry.original) } label: { Label(SigningSoundText.text(.original), systemImage: "play.circle") }

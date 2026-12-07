@@ -15,12 +15,12 @@ let package = Package(name: "MirsaSoundAppleFixture", platforms: [.macOS(.v13)],
               .testTarget(name: "MirsaTests", dependencies: ["Mirsa"])])
 SWIFT
 # Never substitute a test encoder. Build these production files unchanged.
-for file in SigningSoundWorkspace SigningSoundStore SigningSoundText SigningSoundMP3 SigningSoundVoicePolicy; do
+for file in SigningSoundWorkspace SigningSoundStore SigningSoundText SigningSoundMP3 SigningSoundVoicePolicy ProjectDirectoryScan PersonalLibraryApp; do
     cp "$ROOT/ios-app/Apps/$file.swift" "$WORK/Sources/Mirsa/"
 done
 cp "$ROOT/scripts/sound-fixture-support/PlatformSupport.swift" "$WORK/Sources/Mirsa/"
 cp "$ROOT/tests/SigningSoundWorkspaceTests.swift" "$WORK/Tests/MirsaTests/"
-cp "$ROOT/tests/SigningSoundVoicePolicyTests.swift" "$WORK/Tests/MirsaTests/"
+cp "$ROOT/tests/SigningSoundVoicePolicyTests.swift" "$ROOT/tests/ProjectDirectoryScanTests.swift" "$WORK/Tests/MirsaTests/"
 # The sound owner may supply additional AAC XCTest files.
 for file in "$ROOT"/tests/SigningSound*AACTests.swift; do
     [ ! -f "$file" ] || cp "$file" "$WORK/Tests/MirsaTests/"

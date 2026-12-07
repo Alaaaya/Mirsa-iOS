@@ -13,6 +13,8 @@ enum ProjectDirectoryScan {
 
     static func list(_ directory: URL) throws -> Listing {
         let fm = FileManager.default
+        let rootValues = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { throw CocoaError(.fileReadNoPermission) }
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .isDirectoryKey]
         let all = try fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
         var kept: [URL] = []
@@ -89,9 +91,17 @@ enum ProjectDisplayFormat {
     /// Verified display name only. Mirsa stores imports as <UUID>.ipa, so a
     /// stored UUID name is never shown and a name is never invented from the
     /// project name. `original` is the filename recorded at import, if any.
+    static func cleanImportName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name == (name as NSString).lastPathComponent,
+              !name.contains("\\"), !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || (0x202A...0x202E).contains($0.value) || (0x2066...0x2069).contains($0.value) }),
+              name.lowercased().hasSuffix(".ipa"),
+              UUID(uuidString: (name as NSString).deletingPathExtension) == nil else { return nil }
+        return name
+    }
+
     static func displayFileName(stored: URL, original: String?) -> String? {
-        if let o = original?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty,
-           o == (o as NSString).lastPathComponent { return o }
+        if let original, let clean = cleanImportName(original) { return clean }
         let base = stored.deletingPathExtension().lastPathComponent
         if UUID(uuidString: base) == nil, !base.isEmpty { return stored.lastPathComponent }
         return nil

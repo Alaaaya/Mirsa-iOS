@@ -44,6 +44,7 @@ final class ProjectDirectoryScanTests: XCTestCase {
         XCTAssertEqual(listing.entries.map(\.lastPathComponent), ["real"])
         XCTAssertEqual(listing.skippedLinks, 1)
         XCTAssertEqual(try ProjectDirectoryScan.recursiveFileCount(root), 1)
+        XCTAssertThrowsError(try ProjectDirectoryScan.list(root.appendingPathComponent("link")))
         XCTAssertTrue(FileManager.default.fileExists(atPath: outside.appendingPathComponent("secret").path))
     }
 
@@ -57,9 +58,11 @@ final class ProjectDirectoryScanTests: XCTestCase {
     }
 
     func testImportNameMetadata() {
-        XCTAssertEqual(PersonalAppsLibrary.cleanImportName("MAWAQIT.ipa"), "MAWAQIT.ipa")
-        XCTAssertNil(PersonalAppsLibrary.cleanImportName("\(UUID().uuidString).ipa"))
-        XCTAssertNil(PersonalAppsLibrary.cleanImportName("notes.txt"))
+        XCTAssertEqual(ProjectDisplayFormat.cleanImportName("MAWAQIT.ipa"), "MAWAQIT.ipa")
+        XCTAssertNil(ProjectDisplayFormat.cleanImportName("\(UUID().uuidString).ipa"))
+        XCTAssertNil(ProjectDisplayFormat.cleanImportName("notes.txt"))
+        XCTAssertNil(ProjectDisplayFormat.cleanImportName("../private.ipa"))
+        XCTAssertNil(ProjectDisplayFormat.cleanImportName("misleading\u{202E}.ipa"))
         let old = try? JSONDecoder().decode(PersonalLibraryApp.self, from: Data("{\"id\":\"\(UUID().uuidString)\",\"name\":\"A\",\"bundleID\":\"a.b\",\"version\":\"1\",\"signed\":false,\"date\":0}".utf8))
         XCTAssertNotNil(old)
         XCTAssertNil(old?.originalFileName)

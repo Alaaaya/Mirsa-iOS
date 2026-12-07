@@ -3,22 +3,6 @@ import Compression
 import UniformTypeIdentifiers
 import ImageIO
 
-struct PersonalLibraryApp: Codable, Identifiable, Equatable {
-    let id: UUID
-    var name: String
-    var bundleID: String
-    var version: String
-    let signed: Bool
-    let date: Date
-    /// Last successful signing of this project in Mirsa (nil = never signed
-    /// here). The projects sort (newest/oldest) uses it, falling back to
-    /// the import date. Old library.json files decode it as nil.
-    var lastSignedAt: Date? = nil
-    /// File name the user imported (nil for projects imported before this field existed; never guessed).
-    var originalFileName: String? = nil
-    var filename: String { id.uuidString + ".ipa" }
-}
-
 /// Deliberately separate from AppsStore, DownloadsLibrary, Apple ID and container.
 @MainActor
 final class PersonalAppsLibrary: ObservableObject {
@@ -306,10 +290,7 @@ final class PersonalAppsLibrary: ObservableObject {
     }
 
     nonisolated static func cleanImportName(_ raw: String) -> String? {
-        let n = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !n.isEmpty, n == (n as NSString).lastPathComponent, n.lowercased().hasSuffix(".ipa"),
-              UUID(uuidString: (n as NSString).deletingPathExtension) == nil else { return nil }
-        return n
+        ProjectDisplayFormat.cleanImportName(raw)
     }
 
     func add(_ input: URL, signed: Bool, onAdded: ((PersonalLibraryApp) -> Void)? = nil) async throws {

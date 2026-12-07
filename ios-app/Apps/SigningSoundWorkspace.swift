@@ -174,12 +174,18 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     final class Scanner {
         let app: URL
         let executable: String?
+        private final class ReadErrors { var count = 0 }
+        private let readErrors: ReadErrors
         private let walk: FileManager.DirectoryEnumerator
         private(set) var finished = false
         private(set) var skipped = 0
         init(app: URL, executable: String?) throws {
             self.app = app; self.executable = executable
-            guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { throw SigningSoundWorkspace.fail(.invalid) }
+            let rootValues = try app.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { throw SigningSoundWorkspace.fail(.invalid) }
+            let errors = ReadErrors()
+            self.readErrors = errors
+            guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [], errorHandler: { _, _ in errors.count += 1; return true }) else { throw SigningSoundWorkspace.fail(.invalid) }
             self.walk = walk
         }
         func next(limit: Int, visitBudget: Int) throws -> [Entry] {
@@ -202,6 +208,8 @@ final class SigningSoundWorkspace: @unchecked Sendable {
                 catch is CancellationError { throw CancellationError() }
                 catch { skipped += 1 }
             }
+            skipped += readErrors.count
+            readErrors.count = 0
             return page.sorted { $0.id < $1.id }
         }
     }
@@ -215,17 +223,14 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     @discardableResult
     func loadMore(limit: Int = 100) throws -> Int {
         scanLock.lock(); defer { scanLock.unlock() }
-        var added = 0
-        while added == 0 {
-            lock.lock(); let done = scanFinished; lock.unlock()
-            if done { break }
-            let page = try scanner.next(limit: limit, visitBudget: 20000)
-            lock.lock()
-            loaded.append(contentsOf: page); skipped = scanner.skipped; scanFinished = scanner.finished
-            lock.unlock()
-            added = page.count
-        }
-        return added
+        try Task.checkCancellation()
+        lock.lock(); let done = scanFinished; lock.unlock()
+        guard !done else { return 0 }
+        let page = try scanner.next(limit: max(1, min(limit, 100)), visitBudget: 20000)
+        lock.lock()
+        loaded.append(contentsOf: page); skipped = scanner.skipped; scanFinished = scanner.finished
+        lock.unlock()
+        return page.count
     }
 
     /// Direct lookup for recipes and auto-update, independent of which page is loaded.
@@ -289,6 +294,9 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         var accepted = false
         defer { if !accepted { try? FileManager.default.removeItem(at: out) } }
         lock.lock()
+        guard replacements.keys.filter({ $0 != entry.id }).count < Self.maximumReplacementCount else {
+            lock.unlock(); throw Self.fail(.limits)
+        }
         let total = replacements.filter { $0.key != entry.id }.values.reduce(0) {
             $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         } + ((try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Self.maximumBytes)
