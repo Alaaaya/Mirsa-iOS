@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 def module(name, filename):
@@ -43,6 +44,14 @@ class SafetyTests(unittest.TestCase):
         self.assertEqual(reason, "complete")
         self.assertIn("exit=7", text)
         self.assertIn("fixture failed", text)
+
+    def test_completed_command_never_signals_empty_group(self):
+        with mock.patch.object(capture.os, "killpg", side_effect=PermissionError("Darwin empty group")) as kill:
+            reason, text, elapsed, size = self.recorded("import sys;print('fixture failed');sys.exit(7)")
+            self.assertEqual(reason, "complete")
+            self.assertIn("exit=7", text)
+            self.assertIn("cleanup=not-required", text)
+            kill.assert_not_called()
 
     def test_orphan_pipe_is_bounded(self):
         reason, text, elapsed, size = self.recorded("import os,time;pid=os.fork();time.sleep(10) if pid==0 else None")

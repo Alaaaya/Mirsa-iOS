@@ -41,18 +41,29 @@ def record(command, path, seconds, maximum=262144):
                     break
         finally:
             selector.close()
-            try:
-                os.killpg(process.pid,signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError:
-                reason="cleanup-permission-denied"
+            # EOF does not guarantee that the root child has exited yet. Reap a
+            # completed command before considering group cleanup, preserving its
+            # real exit status on Darwin instead of signaling an empty group.
+            if reason == "complete":
+                try:
+                    process.wait(timeout=max(0, seconds-(time.monotonic()-started)))
+                except subprocess.TimeoutExpired:
+                    reason="deadline"
+            cleanup="not-required"
+            if reason != "complete":
+                try:
+                    os.killpg(process.pid,signal.SIGKILL)
+                    cleanup="group-killed"
+                except ProcessLookupError:
+                    cleanup="group-absent"
+                except PermissionError:
+                    cleanup="permission-denied"
             process.stdout.close()
             try:
                 process.wait(timeout=1)
             except subprocess.TimeoutExpired:
                 reason="reap-timeout"
-            output.write(("\nCAPTURE reason="+reason+" exit="+str(process.returncode)+" elapsed="+str(round(time.monotonic()-started,3))+"\n").encode())
+            output.write(("\nCAPTURE reason="+reason+" exit="+str(process.returncode)+" cleanup="+cleanup+" elapsed="+str(round(time.monotonic()-started,3))+"\n").encode())
     return reason
 
 def main():
