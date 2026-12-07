@@ -40,6 +40,7 @@ to 30 xcrun simctl bootstatus booted -b
 to 120 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
 CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
+printf '%s\n' "$CONTAINER" > build/keyboard-fixture/container-path.txt
 LAUNCH=$(to 120 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
 printf '%s\n' "$LAUNCH" | tee build/keyboard-fixture/launch.log
 PID=$(printf '%s\n' "$LAUNCH" | awk '/com.alaa.mirsa.keyboard.fixture:/{print $NF}')

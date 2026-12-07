@@ -27,6 +27,7 @@ static NSURL *KBFixtureOutput(NSString *name){
 }
 static void KBFixtureStage(NSString *stage){
     NSDictionary *state=@{@"stage":stage,@"checks":@(checks),@"failures":failures?:@[]};
+    NSLog(@"MIRSA_FIXTURE_STAGE %@",state);
     [[NSJSONSerialization dataWithJSONObject:state options:0 error:nil] writeToURL:KBFixtureOutput(@"KeyboardBarProgress.json") atomically:YES];
 }
 static void KBFixtureException(NSException *exception){
@@ -134,11 +135,27 @@ static void KBFixtureException(NSException *exception){
         CHECK(render.size.width==40&&ibeam.size.width<=40&&ibeam.size.height<=40);
     }
     KBFixtureStage(@"secure-traits");
-    UITextField *password=[UITextField new];password.secureTextEntry=YES;CHECK(!KBEligible(password));password.secureTextEntry=NO;password.textContentType=UITextContentTypePassword;CHECK(!KBEligible(password));
+    KBFixtureStage(@"secure-allocate-before");
+    UITextField *password=[UITextField new];
+    KBFixtureStage(@"secure-allocate-after");
+    KBFixtureStage(@"secure-enable-before");
+    password.secureTextEntry=YES;
+    KBFixtureStage(@"secure-enable-after");
+    CHECK(!KBEligible(password));
+    KBFixtureStage(@"secure-disable-before");
+    password.secureTextEntry=NO;
+    KBFixtureStage(@"secure-disable-after");
+    KBFixtureStage(@"secure-content-type-before");
+    password.textContentType=UITextContentTypePassword;
+    KBFixtureStage(@"secure-content-type-after");
+    CHECK(!KBEligible(password));
     KBFixtureStage(@"custom-accessory");
     UITextField *custom=[UITextField new];UIView *original=[UIView new];custom.inputAccessoryView=original;[KBController attach:custom];CHECK(custom.inputAccessoryView==original);
     // Configure while inactive, then allow UIKit to establish one real editing session.
-    [KBController attach:field];[field becomeFirstResponder];
+    [KBController attach:field];
+    KBFixtureStage(@"first-edit-before");
+    [field becomeFirstResponder];
+    KBFixtureStage(@"first-edit-after");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{[self holdStep:0 field:field];});
 }
 - (void)holdStep:(NSUInteger)i field:(UITextField *)field{
@@ -185,7 +202,11 @@ static void KBFixtureException(NSException *exception){
     UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(10,100,root.bounds.size.width-20,100)];[root addSubview:tv];
     __block BOOL shown=NO;
     id token=[NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;shown=YES;}];
-    [tv becomeFirstResponder];[KBController attach:tv];
+    KBFixtureStage(mode?@"double-first-responder-before":@"single-first-responder-before");
+    [tv becomeFirstResponder];
+    KBFixtureStage(mode?@"double-first-responder-after":@"single-first-responder-after");
+    [KBController attach:tv];
+    KBFixtureStage(mode?@"double-attach-after":@"single-attach-after");
     __weak KBFixtureApp *weakSelf=self;
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:6];
     [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
