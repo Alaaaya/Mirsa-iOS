@@ -58,12 +58,17 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     let root: URL
     let extraction: URL
     let app: URL
-    let entries: [Entry]
+    let executable: String?
+    private let scanner: Scanner
+    private let scanLock = NSLock()
+    private var loaded: [Entry] = []
+    private var skipped = 0
+    private var scanFinished = false
     private let lock = NSLock()
     private var replacements: [String: URL] = [:]
 
-    private init(root: URL, extraction: URL, app: URL, entries: [Entry]) {
-        self.root = root; self.extraction = extraction; self.app = app; self.entries = entries
+    private init(root: URL, extraction: URL, app: URL, executable: String?, scanner: Scanner) {
+        self.root = root; self.extraction = extraction; self.app = app; self.executable = executable; self.scanner = scanner
     }
     deinit { MirsaManagedTmp.end(root) }
     static func fail(_ key: SigningSoundText.Key) -> Error { SideloadError.message(SigningSoundText.text(key)) }
@@ -89,7 +94,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         return cursor
     }
 
-    static func metadata(_ url: URL, headerOnly: Bool = false, beforeDecode: ((AVAudioFrameCount, Double) throws -> Void)? = nil) throws -> Metadata {
+    static func metadata(_ url: URL, beforeDecode: ((AVAudioFrameCount, Double) throws -> Void)? = nil) throws -> Metadata {
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, size > 0, size <= maximumBytes else { throw fail(.limits) }
@@ -112,8 +117,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         guard asbd.mSampleRate.isFinite, (8000...96000).contains(asbd.mSampleRate),
               (1...2).contains(asbd.mChannelsPerFrame), file.length > 0,
               Double(file.length) / asbd.mSampleRate <= maximumSeconds else { throw fail(.limits) }
-        // Listing reads headers only; replacement validation still decodes the whole bounded file.
-        if headerOnly { return Metadata(container: container, asbd: asbd, frames: file.length) }
+        // Decode the whole bounded file, not just its header, before accepting a preview.
         guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096) else { throw fail(.invalid) }
         var decoded: AVAudioFramePosition = 0
         while file.framePosition < file.length {
@@ -128,35 +132,106 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         return Metadata(container: container, asbd: asbd, frames: file.length)
     }
 
-    /// Lists originals lazily from headers only. Unreadable or oversized files are skipped one by one,
-    /// and reaching the enumeration cap keeps everything found so far. Only cancellation throws.
-    static func scan(app: URL, executable: String?, maximumVisited: Int = 50000) throws -> [Entry] {
-        var entries: [Entry] = []
-        guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { throw fail(.invalid) }
-        var visited = 0
-        for case let url as URL in walk {
-            try Task.checkCancellation()
-            visited += 1
-            guard visited <= maximumVisited else { break }
-            let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values.isSymbolicLink == true { walk.skipDescendants(); continue }
-            if values.isDirectory == true {
-                if ["Frameworks", "PlugIns", "Watch", "_CodeSignature"].contains(url.lastPathComponent) || ["framework", "appex"].contains(url.pathExtension.lowercased()) { walk.skipDescendants() }
-                continue
-            }
-            guard Self.extensions.contains(url.pathExtension.lowercased()) else { continue }
-            let relative = String(url.path.dropFirst(app.path.count + 1))
-            guard relative != executable else { continue }
-            do {
-                let checked = try safeFile(relative, inside: app)
-                let meta = try metadata(checked, headerOnly: true)
-                entries.append(Entry(id: relative, original: checked, seconds: meta.seconds,
-                                     format: "\(meta.label) · \(Int(meta.asbd.mSampleRate)) Hz · \(meta.asbd.mChannelsPerFrame) ch", editable: meta.writable))
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch { continue }
+    /// Header-only description of an original for LISTING. Applies no replacement limits (size, duration,
+    /// rate, channels); those only decide whether the entry is editable. Throws only for this one file.
+    static func listingMetadata(_ url: URL) throws -> (meta: Metadata, size: Int) {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size > 0 else { throw fail(.invalid) }
+        var handle: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &handle) == noErr, let handle else { throw fail(.invalid) }
+        defer { AudioFileClose(handle) }
+        var container: AudioFileTypeID = 0
+        var count = UInt32(MemoryLayout<AudioFileTypeID>.size)
+        guard AudioFileGetProperty(handle, kAudioFilePropertyFileFormat, &count, &container) == noErr else { throw fail(.invalid) }
+        if [kAudioFileMPEG4Type, kAudioFileM4AType].contains(container) {
+            let asset = AVURLAsset(url: url)
+            guard asset.tracks(withMediaType: .video).isEmpty,
+                  asset.tracks(withMediaType: .audio).count == 1 else { throw fail(.unsupported) }
         }
-        return entries.sorted { $0.id < $1.id }
+        let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
+        var asbd = AudioStreamBasicDescription()
+        count = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+        guard AudioFileGetProperty(handle, kAudioFilePropertyDataFormat, &count, &asbd) == noErr,
+              asbd.mSampleRate.isFinite, asbd.mSampleRate > 0, asbd.mChannelsPerFrame > 0, file.length > 0 else { throw fail(.invalid) }
+        return (Metadata(container: container, asbd: asbd, frames: file.length), size)
+    }
+
+    /// One entry, validated with component-level path checks. Over-limit files are listed but not editable.
+    static func makeEntry(_ relative: String, inside app: URL) throws -> Entry {
+        let checked = try safeFile(relative, inside: app)
+        let (meta, size) = try listingMetadata(checked)
+        let withinLimits = size <= maximumBytes && meta.seconds <= maximumSeconds
+            && (8000...96000).contains(meta.asbd.mSampleRate) && (1...2).contains(meta.asbd.mChannelsPerFrame)
+        return Entry(id: relative, original: checked, seconds: meta.seconds,
+                     format: "\(meta.label) · \(Int(meta.asbd.mSampleRate)) Hz · \(meta.asbd.mChannelsPerFrame) ch",
+                     editable: withinLimits && meta.writable)
+    }
+
+    /// Streams the app tree incrementally with no total cap. Each call is bounded by a page of entries
+    /// and a visit budget, so it never blocks for long; call again to continue. Per-file failures
+    /// only increment 'skipped'. Only a missing root or cancellation throws.
+    final class Scanner {
+        let app: URL
+        let executable: String?
+        private let walk: FileManager.DirectoryEnumerator
+        private(set) var finished = false
+        private(set) var skipped = 0
+        init(app: URL, executable: String?) throws {
+            self.app = app; self.executable = executable
+            guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: []) else { throw SigningSoundWorkspace.fail(.invalid) }
+            self.walk = walk
+        }
+        func next(limit: Int, visitBudget: Int) throws -> [Entry] {
+            var page: [Entry] = []
+            var visited = 0
+            while page.count < limit, visited < visitBudget {
+                try Task.checkCancellation()
+                guard let url = walk.nextObject() as? URL else { finished = true; break }
+                visited += 1
+                guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { skipped += 1; continue }
+                if values.isSymbolicLink == true { walk.skipDescendants(); continue }
+                if values.isDirectory == true {
+                    if ["Frameworks", "PlugIns", "Watch", "_CodeSignature"].contains(url.lastPathComponent) || ["framework", "appex"].contains(url.pathExtension.lowercased()) { walk.skipDescendants() }
+                    continue
+                }
+                guard SigningSoundWorkspace.extensions.contains(url.pathExtension.lowercased()) else { continue }
+                let relative = String(url.path.dropFirst(app.path.count + 1))
+                guard relative != executable else { continue }
+                do { page.append(try SigningSoundWorkspace.makeEntry(relative, inside: app)) }
+                catch is CancellationError { throw CancellationError() }
+                catch { skipped += 1 }
+            }
+            return page.sorted { $0.id < $1.id }
+        }
+    }
+
+    /// Entries loaded so far (first page after open; more via loadMore).
+    var entries: [Entry] { lock.lock(); defer { lock.unlock() }; return loaded }
+    var skippedCount: Int { lock.lock(); defer { lock.unlock() }; return skipped }
+    var hasMore: Bool { lock.lock(); defer { lock.unlock() }; return !scanFinished }
+
+    /// Loads the next page, continuing the enumeration where it stopped. Returns the number added.
+    @discardableResult
+    func loadMore(limit: Int = 100) throws -> Int {
+        scanLock.lock(); defer { scanLock.unlock() }
+        var added = 0
+        while added == 0 {
+            lock.lock(); let done = scanFinished; lock.unlock()
+            if done { break }
+            let page = try scanner.next(limit: limit, visitBudget: 20000)
+            lock.lock()
+            loaded.append(contentsOf: page); skipped = scanner.skipped; scanFinished = scanner.finished
+            lock.unlock()
+            added = page.count
+        }
+        return added
+    }
+
+    /// Direct lookup for recipes and auto-update, independent of which page is loaded.
+    func entry(id: String) throws -> Entry {
+        guard id != executable else { throw Self.fail(.unsupported) }
+        return try Self.makeEntry(id, inside: app)
     }
 
     static func open(_ ipa: URL) throws -> SigningSoundWorkspace {
@@ -168,8 +243,10 @@ final class SigningSoundWorkspace: @unchecked Sendable {
             let app = try IPAEditorService.app(in: extraction)
             let info = try IPAEditorService.info(in: app)
             let executable = info["CFBundleExecutable"] as? String
-            let entries = try scan(app: app, executable: executable)
-            return SigningSoundWorkspace(root: root, extraction: extraction, app: app, entries: entries)
+            let scanner = try Scanner(app: app, executable: executable)
+            let workspace = SigningSoundWorkspace(root: root, extraction: extraction, app: app, executable: executable, scanner: scanner)
+            try workspace.loadMore()
+            return workspace
         } catch { MirsaManagedTmp.end(root); throw error }
     }
 
@@ -196,7 +273,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         try SigningSoundStore.validate(recipe)
         for choice in recipe {
             try Task.checkCancellation()
-            guard let entry = entries.first(where: { $0.id == choice.targetPath }) else { throw Self.fail(.missingReplacement) }
+            guard let entry = try? entry(id: choice.targetPath) else { throw Self.fail(.missingReplacement) }
             try replace(entry, with: SigningSoundStore.resource(choice))
         }
     }
@@ -204,7 +281,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     /// Trim from the end or append silence to exactly the original decoded frame count.
     /// No speed/pitch changes. AAC packetization is checked after the encoder closes.
     func replace(_ entry: Entry, with source: URL, persist: Bool = false) throws {
-        guard entries.contains(where: { $0.id == entry.id }), entry.editable else { throw Self.fail(.unsupported) }
+        guard entry.editable, try Self.makeEntry(entry.id, inside: app).editable, entry.id != executable else { throw Self.fail(.unsupported) }
         lock.lock(); let count = replacements.keys.filter { $0 != entry.id }.count; lock.unlock()
         guard count < Self.maximumReplacementCount else { throw Self.fail(.limits) }
         let original = try Self.safeFile(entry.id, inside: app)

@@ -47,6 +47,14 @@ import UniformTypeIdentifiers
             workspace = opened
         }
     }
+    /// Continues the streamed listing; each page is bounded and cancellable.
+    func loadMore() {
+        guard let workspace else { return }
+        perform {
+            let worker = Task.detached { try workspace.loadMore() }
+            _ = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+        }
+    }
     func play(_ url: URL) {
         speech.stopPreview()
         do {
@@ -249,6 +257,17 @@ struct SigningSoundEditor: View {
                                 .mirsaCard(radius: MirsaRadius.m)
                         }
                         ForEach(workspace.entries) { entry in row(entry, workspace: workspace) }
+                        if workspace.skippedCount > 0 {
+                            Text(String(format: SigningSoundText.text(.skipped), workspace.skippedCount))
+                                .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
+                        }
+                        if workspace.hasMore && !model.busy {
+                            Button { model.loadMore() } label: {
+                                Label(SigningSoundText.text(.loadMore), systemImage: "arrow.down.circle")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(MirsaPalette.accentSoft)
+                                    .frame(maxWidth: .infinity).padding(14)
+                            }.buttonStyle(.plain).mirsaCard(radius: MirsaRadius.m)
+                        }
                     }
                 }.padding(20)
             }

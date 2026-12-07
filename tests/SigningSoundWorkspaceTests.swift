@@ -45,41 +45,90 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         try IPAEditorService.run("pack", input: stage, output: ipa)
         return (root, ipa)
     }
-    func testListingKeepsFoundSoundsPastCandidateAndVisitLimits() throws {
+    private func drain(_ scanner: SigningSoundWorkspace.Scanner, limit: Int = 100, visitBudget: Int = 5000) throws -> (entries: [SigningSoundWorkspace.Entry], calls: Int) {
+        var all: [SigningSoundWorkspace.Entry] = []
+        var calls = 0
+        while !scanner.finished { all += try scanner.next(limit: limit, visitBudget: visitBudget); calls += 1 }
+        return (all, calls)
+    }
+
+    func testListingPagesPast250SoundsWithoutAnyCap() throws {
         let root = try directory()
         let app = root.appendingPathComponent("Big.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         let template = app.appendingPathComponent("s0.wav")
-        try audio(template)
+        try audio(template, frames: 800)
         for n in 1..<300 { try FileManager.default.copyItem(at: template, to: app.appendingPathComponent("s\(n).wav")) }
-        for n in 0..<600 { try Data([1]).write(to: app.appendingPathComponent("r\(n).bin")) }
-        XCTAssertEqual(try SigningSoundWorkspace.scan(app: app, executable: nil).count, 300)
-        let capped = try SigningSoundWorkspace.scan(app: app, executable: nil, maximumVisited: 100)
-        XCTAssertFalse(capped.isEmpty)
-        XCTAssertLessThan(capped.count, 100)
+        let result = try drain(try SigningSoundWorkspace.Scanner(app: app, executable: nil), limit: 100)
+        XCTAssertEqual(result.entries.count, 300)
+        XCTAssertGreaterThanOrEqual(result.calls, 3)
+        XCTAssertEqual(Set(result.entries.map(\.id)).count, 300)
     }
 
-    func testListingSkipsOversizedFileButKeepsNeighbors() throws {
+    func testListingFindsAudioAfterMoreThan50000Resources() throws {
+        let root = try directory()
+        let app = root.appendingPathComponent("Huge.app")
+        let junk = app.appendingPathComponent("a-junk")
+        let late = app.appendingPathComponent("z-late")
+        for dir in [junk, late] { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        for n in 0..<50_100 { FileManager.default.createFile(atPath: junk.appendingPathComponent("r\(n).bin").path, contents: Data([1])) }
+        try audio(late.appendingPathComponent("late.wav"), frames: 800)
+        let result = try drain(try SigningSoundWorkspace.Scanner(app: app, executable: nil), limit: 100, visitBudget: 5000)
+        XCTAssertEqual(result.entries.map(\.id), ["z-late/late.wav"])
+        XCTAssertGreaterThan(result.calls, 10, "enumeration must continue across bounded calls")
+    }
+
+    func testListingKeepsOverLimitFilesNonEditableAndCountsUnreadable() throws {
         let root = try directory()
         let app = root.appendingPathComponent("Mixed.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        try audio(app.appendingPathComponent("a.wav"))
+        try audio(app.appendingPathComponent("a.wav"), frames: 800)
         try audio(app.appendingPathComponent("long.wav"), frames: 8000 * 61)
-        try audio(app.appendingPathComponent("z.wav"))
-        try Data(repeating: 0, count: SigningSoundWorkspace.maximumBytes + 1).write(to: app.appendingPathComponent("huge.wav"))
-        XCTAssertEqual(try SigningSoundWorkspace.scan(app: app, executable: nil).map(\.id), ["a.wav", "z.wav"])
+        try audio(app.appendingPathComponent("z.wav"), frames: 800)
+        try Data(repeating: 0, count: 1000).write(to: app.appendingPathComponent("broken.wav"))
+        let scanner = try SigningSoundWorkspace.Scanner(app: app, executable: nil)
+        let entries = try drain(scanner).entries
+        XCTAssertEqual(entries.map(\.id), ["a.wav", "long.wav", "z.wav"])
+        XCTAssertEqual(entries.first(where: { $0.id == "long.wav" })?.editable, false)
+        XCTAssertEqual(entries.first(where: { $0.id == "a.wav" })?.editable, true)
+        XCTAssertEqual(scanner.skipped, 1)
     }
 
-    func testListingCancellationStillThrows() async throws {
+    func testMissingRootThrowsButCancellationIsDistinct() async throws {
+        XCTAssertThrowsError(try SigningSoundWorkspace.Scanner(app: URL(fileURLWithPath: "/nonexistent-\(UUID().uuidString)"), executable: nil))
         let root = try directory()
         let app = root.appendingPathComponent("C.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
-        try audio(app.appendingPathComponent("a.wav"))
+        try audio(app.appendingPathComponent("a.wav"), frames: 800)
         let task = Task { () -> Int in
             withUnsafeCurrentTask { $0?.cancel() }
-            return try SigningSoundWorkspace.scan(app: app, executable: nil).count
+            return try SigningSoundWorkspace.Scanner(app: app, executable: nil).next(limit: 10, visitBudget: 100).count
         }
         do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+    }
+
+    func testReplacementCountLimitRejects251stSound() throws {
+        let root = try directory()
+        let stage = root.appendingPathComponent("archive")
+        let app = stage.appendingPathComponent("Payload/Many.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleIdentifier": "com.mirsa.many", "CFBundleExecutable": "Many", "CFBundleVersion": "1"]
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: app.appendingPathComponent("Info.plist"))
+        try Data([0xcf, 0xfa, 0xed, 0xfe]).write(to: app.appendingPathComponent("Many"))
+        let template = app.appendingPathComponent("s0.wav")
+        try audio(template, frames: 800)
+        for n in 1...250 { try FileManager.default.copyItem(at: template, to: app.appendingPathComponent("s\(n).wav")) }
+        let ipa = root.appendingPathComponent("many.ipa")
+        try IPAEditorService.run("pack", input: stage, output: ipa)
+        let workspace = try SigningSoundWorkspace.open(ipa)
+        while workspace.hasMore { try workspace.loadMore() }
+        XCTAssertEqual(workspace.entries.count, 251)
+        let source = root.appendingPathComponent("new.wav")
+        try audio(source, frames: 800)
+        let ordered = workspace.entries
+        for entry in ordered.prefix(250) { try workspace.replace(entry, with: source) }
+        XCTAssertThrowsError(try workspace.replace(ordered[250], with: source))
+        XCTAssertNoThrow(try workspace.replace(ordered[0], with: source), "re-replacing an already selected sound is not a new one")
     }
 
     func testMetadataCallsBudgetBeforeReadingAndPropagatesItsFailure() throws {

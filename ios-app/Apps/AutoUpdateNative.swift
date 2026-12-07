@@ -115,9 +115,8 @@ enum AutoUpdateRecipeCapture {
 
     private static func appendSounds(_ sounds: SigningSoundWorkspace?, bundleID: String,
                                      assets: inout [AutoUpdateRecipe.Asset]) throws {
-        for entry in sounds?.entries ?? [] {
-            guard let file = sounds?.replacement(entry) else { continue }
-            assets.append(try store.storeTree(bundleID: bundleID, role: "sound", name: entry.id, from: file))
+        for (name, file) in (sounds?.selectedReplacements() ?? [:]).sorted(by: { $0.key < $1.key }) {
+            assets.append(try store.storeTree(bundleID: bundleID, role: "sound", name: name, from: file))
         }
     }
 
@@ -241,7 +240,7 @@ final class AutoUpdateNativeBackend: AutoUpdateBackend {
             let workspace = try SigningSoundWorkspace.open(source)
             soundWorkspace = workspace
             for asset in soundAssets {
-                guard let entry = workspace.entries.first(where: { $0.id == asset.name }), entry.editable else { throw AutoUpdateFailure.missingAsset(asset.name) }
+                guard let entry = try? workspace.entry(id: asset.name), entry.editable else { throw AutoUpdateFailure.missingAsset(asset.name) }
                 try workspace.replace(entry, with: try store.assetURL(bundleID: recipe.bundleID, asset))
             }
             importSource = try workspace.signingInput()
