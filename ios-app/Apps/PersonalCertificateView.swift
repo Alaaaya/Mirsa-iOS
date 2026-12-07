@@ -796,11 +796,12 @@ enum PersonalCertificateSigner {
                      control: PersonalSigningControl = PersonalSigningControl(), allowEncryptedSigning: Bool = false,
                      progress: @escaping (PersonalSigningEvent) -> Void = { _ in }) throws -> Result {
         // Patch #66 — per-phase timing for the signing log ([mirsa-time]).
-        let signStarted = Date()
+        let signStarted = ProcessInfo.processInfo.systemUptime
         var phaseStarted = signStarted
         func logPhase(_ name: String) {
-            print("[mirsa-time] \(name) \(String(format: "%.1f", Date().timeIntervalSince(phaseStarted)))s (total \(String(format: "%.1f", Date().timeIntervalSince(signStarted)))s)")
-            phaseStarted = Date()
+            let now = ProcessInfo.processInfo.systemUptime
+            print("[mirsa-time] \(name) \(String(format: "%.3f", now - phaseStarted))s (total \(String(format: "%.3f", now - signStarted))s)")
+            phaseStarted = now
         }
         try control.checkpoint()
         progress(PersonalSigningEvent(stage: .preparing))
@@ -985,6 +986,10 @@ enum PersonalCertificateSigner {
             (signedInfo["CFBundleIdentifier"] as? String) != (info["CFBundleIdentifier"] as? String),
             verification: PersonalProfileVerification.parse(result ?? [:]))
         r.signedInfoPlist = try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .binary, options: 0)
+        logPhase("verify")
+        let inputBytes = (try? fm.attributesOfItem(atPath: ipa.path)[.size] as? NSNumber)?.uint64Value ?? 0
+        let outputBytes = (try? fm.attributesOfItem(atPath: output.path)[.size] as? NSNumber)?.uint64Value ?? 0
+        print("[mirsa-time] archive-bytes input=\(inputBytes) output=\(outputBytes)")
         if install {
             // Real device install of the just-signed bundle. The packed IPA is kept on failure.
             SigningCrashRecordStore.update(crashRecord, step: "installing")

@@ -376,13 +376,11 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     let result = (|| {
         for (i, p) in files.into_iter().enumerate() {
             if i % 200 == 0 {
-                let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy();
                 eprintln!(
-                    "[mirsa-pack] file {}/{} mem={:?}MB current={}",
+                    "[mirsa-pack] file {}/{} mem={:?}MB",
                     i,
                     total,
-                    resident_mb(),
-                    rel
+                    resident_mb()
                 );
             }
             let name = p
@@ -423,7 +421,7 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
         Ok(())
     })();
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
-    eprintln!("[mirsa-time] pack {:.1}s level={}", pack_started.elapsed().as_secs_f32(), level);
+    eprintln!("[mirsa-time] pack {:.3}s level={} bytes={}", pack_started.elapsed().as_secs_f64(), level, fs::metadata(output).map(|m| m.len()).unwrap_or(0));
     if result.is_err() {
         let _ = fs::remove_file(output);
     }
