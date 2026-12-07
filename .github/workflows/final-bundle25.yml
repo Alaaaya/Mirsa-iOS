@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.32"
+  MIRSA_RELEASE_BUILD: "8.544.33"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -181,6 +181,7 @@ jobs:
           python3 scripts/test-keyboard-library-signatures.py
           python3 keyboard-bar/test_source.py
           python3 keyboard-bar/test_settings.py
+          python3 keyboard-bar/test_geometry.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
       - name: Verify authorized inspector exact source and native asset proof

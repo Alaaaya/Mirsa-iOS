@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <math.h>
+#import <os/log.h>
+#import "Geometry.h"
 
 // Mirsa keyboard bar. Original code. Main-thread UIKit only. No network, no selectors from data,
 // no automatic pasteboard content reads. Paste goes directly to the native field via UIPasteControl.
@@ -281,21 +283,8 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 
 static KBBar *KBShared;
 static CGRect KBKeyboardScreenFrame; // last docked keyboard frame in screen coordinates, CGRectNull when hidden/unknown
-// The bar keeps KBBarPad of padding below its last capsule. UIKeyboard frame notifications may report a rect that already includes the
-// input accessory (bar origin at the rect top) or only the keyboard (bar above the rect). Both are handled from the measured rects,
-// the target is the real keyboard top and the capsule bottom is moved onto it. No distance cutoff: the capsule always lands on that edge.
+// Interior spacing only; never added to keyboard alignment.
 static const CGFloat KBBarPad=4;
-static CGFloat KBKeyboardTargetTop(CGRect keyboard,CGRect barScreen){
-    BOOL includesAccessory=CGRectGetMinY(barScreen)>=keyboard.origin.y-0.5;
-    return includesAccessory?keyboard.origin.y+barScreen.size.height:keyboard.origin.y;
-}
-static CGFloat KBFlushShift(CGRect keyboard,CGRect barScreen,CGSize screen){
-    if(CGRectIsNull(keyboard)||CGRectIsEmpty(keyboard)||CGRectIsEmpty(barScreen))return 0;
-    if(keyboard.origin.y>=screen.height-0.5)return 0;                       // hidden or offscreen
-    if(keyboard.size.width<screen.width-1||keyboard.origin.x>1)return 0;      // floating/undocked: left to the system, not handled
-    if(CGRectGetMinX(barScreen)>=CGRectGetMaxX(keyboard)||CGRectGetMaxX(barScreen)<=CGRectGetMinX(keyboard))return 0;
-    return KBKeyboardTargetTop(keyboard,barScreen)-CGRectGetMaxY(barScreen)+KBBarPad;
-}
 static __weak UIResponder *KBActiveField;
 
 @implementation KBBar {
@@ -391,7 +380,7 @@ static __weak UIResponder *KBActiveField;
         [(single?_tools:_emojiStack) addArrangedSubview:button];
     }
     _emojiCap.hidden=single||!emoji||!list.count;
-    CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4)+KBBarPad;
+    CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4);
     CGRect frame=self.frame;frame.size.height=height;self.frame=frame;
     [self invalidateIntrinsicContentSize];[self setNeedsLayout];[self.superview setNeedsLayout];[self updateStates];
 }
@@ -418,18 +407,23 @@ static __weak UIResponder *KBActiveField;
     _toolCap.backgroundColor=KBBarColor();_emojiCap.backgroundColor=KBBarColor();
     UIColor *foreground=KBForeground(self.traitCollection);
     for(UIButton *button in _buttons.allValues){button.tintColor=foreground;[button setTitleColor:foreground forState:UIControlStateNormal];}
-    CGFloat width=MAX(0,self.bounds.size.width-12),y=KBBarPad;
+    // Resolve row count and height before measuring, including rotation to compact layout.
+    BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
+    if(compact!=_compact){_compact=compact;[self reload];}
+    CGFloat width=MAX(0,self.bounds.size.width-12),y=CGRectGetMinY(self.bounds)+KBBarPad;
     {
         CGFloat shift=0;UIWindow *w=self.window;
         if(w&&w.screen){
-            CGRect inWindow=[self convertRect:self.bounds toView:nil];
-            CGRect onScreen=[w convertRect:inWindow toCoordinateSpace:w.screen.coordinateSpace];
-            shift=KBFlushShift(KBKeyboardScreenFrame,onScreen,w.screen.bounds.size);
+            CGRect keyboard=CGRectIsNull(KBKeyboardScreenFrame)?CGRectNull:[w convertRect:KBKeyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace];
+            CGRect bar=[self convertRect:self.bounds toView:w];
+            shift=KBFlushShift(keyboard,bar,w.bounds);
+            static os_log_t geometryLog;static dispatch_once_t once;
+            dispatch_once(&once,^{geometryLog=os_log_create("com.alaa.mirsa.keyboard","geometry");});
+            os_log_debug(geometryLog,"keyboard=%{public}@ bar=%{public}@ windowBounds=%{public}@",
+                         NSStringFromCGRect(keyboard),NSStringFromCGRect(bar),NSStringFromCGRect(w.bounds));
         }
         _shift=shift;y+=shift;
     }
-    BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
-    if(compact!=_compact){_compact=compact;[self reload];}
     _toolCap.clipsToBounds=YES;_emojiCap.clipsToBounds=YES;
     if(!_emojiCap.hidden){_emojiCap.frame=CGRectMake(6,y,width,KBRowHeight);y+=KBRowHeight+4;}
     _toolCap.frame=CGRectMake(6,y,width,KBRowHeight);

@@ -203,7 +203,7 @@ static void KBFixtureException(NSException *exception){
     CGRect barScreen=[win convertRect:[KBShared convertRect:KBShared.bounds toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
     UIView *cap=[KBShared valueForKey:@"toolCap"];
     CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
-    CGFloat target=KBKeyboardTargetTop(K,barScreen);
+    CGFloat target=CGRectGetMinY(K);
     CHECK(fabs(CGRectGetMaxY(capScreen)-target)<0.6);
     // Independent edge: the window's keyboardLayoutGuide is computed by UIKit from the live keyboard, not from our notification heuristic.
     CGFloat guideTop=CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]);
