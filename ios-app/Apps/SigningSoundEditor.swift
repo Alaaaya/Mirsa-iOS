@@ -271,7 +271,7 @@ struct SigningSoundEditor: View {
                     }
                 }.padding(20)
             }
-            .background(AuroraBackground().ignoresSafeArea())
+            .mirsaListBackground()
             .navigationTitle(SigningSoundText.text(.title))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(SigningSoundText.text(.done)) { model.stop(); dismiss() }.disabled(model.busy) } }
@@ -341,7 +341,7 @@ struct SigningSoundEditor: View {
                         .disabled(!validVoiceText || model.selectedVoiceIdentifier == nil || model.busy || model.previewGenerating)
                     }.padding(20)
                 }
-                .background(AuroraBackground().ignoresSafeArea())
+                .scrollContentBackground(.hidden)
                 .mirsaSheetBackground()
                 .navigationTitle(SigningSoundText.text(.voice))
                 .navigationBarTitleDisplayMode(.inline)
