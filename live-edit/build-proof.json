@@ -1,13 +1,13 @@
 {
   "scope": "native arm64 Apple SDK compile/link only, no simulator or device runtime clearance",
-  "sourceCommit": "8285de16ee1e2411cfca6421ad792aad2c2e15e0",
-  "buildCheckout": "114a6bd1784e0a171c1cf0dcb7edf35bbae18734",
-  "buildRun": "47727374971",
+  "sourceCommit": "11fc2d1fcea66c554c84e4fd76aa0560c154e8c6",
+  "buildCheckout": "2765c7c9aaa07ecbe0fed1ffd65d83d989399e6a",
+  "buildRun": "47735906828",
   "files": {
-    "live-edit/LiveEdit.m": "864dd8690aad0dfa018c6b130196ee1e1d82fa287ecdb53b7209f7a525bc3436",
+    "live-edit/LiveEdit.m": "0fbcf2ff49ccad0c8597951061a8bc23ad3252ad77187f59f89d31a98468c102",
     "live-edit/Strings.inc": "ed0d64423d29e26c0bd5ac777d365f72d2dbde8dc768b9cd3968f76d509ac40a",
     "live-edit/strings.json": "b472cc4390f00095a5c99733709c67e3372e40589dbb66fd7572452b265c79c3",
     "live-edit/build.sh": "4e478b9e498ea3b26e842507ae8f45452bc6dc046e28705398e687359d666b9a",
-    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "5690393e47dbe69717a2dc733989c5fcc198d9a45d2cc00860a348383b391ed0"
+    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "d88039b80bc2ddd21c328c909f5e1a6e678902511cbc01e5048579d9334224eb"
   }
 }
