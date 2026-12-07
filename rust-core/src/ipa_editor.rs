@@ -26,6 +26,80 @@ use std::{
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 type Result<T> = std::result::Result<T, String>;
+// Diagnostics only. Keep .40 IO/buffering/compression/proof behavior unchanged.
+// Aggregate by phase, never print filenames or emit a log line per syscall.
+#[derive(Clone, Default)]
+struct ArchiveDiagnostics { seconds: [f64; 16], calls: [u64; 16], bytes: [u64; 16] }
+thread_local! {
+    static ARCHIVE_DIAGNOSTICS: std::cell::RefCell<Option<ArchiveDiagnostics>> = const { std::cell::RefCell::new(None) };
+}
+fn diagnostic_record(index: usize, started: std::time::Instant, bytes: u64) {
+    ARCHIVE_DIAGNOSTICS.with(|s| {
+        if let Some(s) = s.borrow_mut().as_mut() {
+            s.seconds[index] += started.elapsed().as_secs_f64();
+            s.calls[index] += 1; s.bytes[index] += bytes;
+        }
+    });
+}
+struct ArchiveDiagnosticScope { operation: &'static str, started: std::time::Instant, previous: Option<ArchiveDiagnostics> }
+impl ArchiveDiagnosticScope {
+    fn begin(operation: &'static str) -> Self {
+        let previous = ARCHIVE_DIAGNOSTICS.with(|s| s.replace(Some(ArchiveDiagnostics::default())));
+        Self { operation, started: std::time::Instant::now(), previous }
+    }
+}
+impl Drop for ArchiveDiagnosticScope {
+    fn drop(&mut self) {
+        let stats = ARCHIVE_DIAGNOSTICS.with(|s| s.replace(self.previous.take()));
+        if let Some(s) = stats {
+            let names = ["source-read", "source-seek", "source-open", "source-close",
+                "output-write", "output-seek", "output-flush", "output-close",
+                "directory-create", "entry-open", "permissions", "enumeration",
+                "validation", "stream-crc-or-compress", "finalize", "output-open"];
+            for (i, name) in names.iter().enumerate() {
+                eprintln!("[mirsa-time] io41 op={} phase={} seconds={:.6} calls={} bytes={}",
+                    self.operation, name, s.seconds[i], s.calls[i], s.bytes[i]);
+            }
+            eprintln!("[mirsa-time] io41 op={} total={:.6}s counters=nested-not-additive", self.operation, self.started.elapsed().as_secs_f64());
+        }
+    }
+}
+// Transparent File adapter. No extra reads, writes, flushes, fsync or buffering.
+struct DiagnosticFile { file: Option<File>, output: bool }
+impl DiagnosticFile {
+    fn new(file: File, output: bool) -> Self { Self { file: Some(file), output } }
+}
+impl Read for DiagnosticFile {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().read(b);
+        diagnostic_record(0, t, result.as_ref().copied().unwrap_or(0) as u64); result
+    }
+}
+impl Seek for DiagnosticFile {
+    fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
+        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().seek(p);
+        diagnostic_record(if self.output { 5 } else { 1 }, t, 0); result
+    }
+}
+impl io::Write for DiagnosticFile {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().write(b);
+        diagnostic_record(4, t, result.as_ref().copied().unwrap_or(0) as u64); result
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        let t = std::time::Instant::now(); let result = io::Write::flush(self.file.as_mut().unwrap());
+        diagnostic_record(6, t, 0); result
+    }
+}
+impl Drop for DiagnosticFile {
+    fn drop(&mut self) {
+        let t = std::time::Instant::now(); drop(self.file.take());
+        diagnostic_record(if self.output { 7 } else { 3 }, t, 0);
+    }
+}
+fn diagnostic_phase<T>(index: usize, body: impl FnOnce() -> T) -> T {
+    let t = std::time::Instant::now(); let result = body(); diagnostic_record(index, t, 0); result
+}
 // Package-code limits (Debian packages, injected libraries, package roots).
 // Deliberately tight: a tweak package or a dylib is never this big. Do not
 // raise these to fit apps; app trees use the IPA limits below instead.
@@ -106,18 +180,21 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
         return Err(format!("Limit exceeded: archive entry is {} (limit {})", human_bytes(size), human_bytes(limit)));
     }
     if let Some(p) = path.parent() {
-        fs::create_dir_all(p).map_err(err)?;
+        diagnostic_phase(8, || fs::create_dir_all(p)).map_err(err)?;
     }
+    let entry_open_started = std::time::Instant::now();
     let out = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(err)?;
+    diagnostic_record(9, entry_open_started, 0);
+    let out = DiagnosticFile::new(out, true);
     // Bounded output buffering avoids one filesystem write per inflater chunk.
     // Read through EOF as before, so the ZIP reader still verifies its CRC.
     use std::io::Write;
     let mut out = io::BufWriter::with_capacity(1 << 20, out);
-    let copied = io::copy(&mut reader.by_ref().take(size + 1), &mut out).map_err(err)?;
+    let copied = diagnostic_phase(13, || io::copy(&mut reader.by_ref().take(size + 1), &mut out)).map_err(err)?;
     out.flush().map_err(err)?;
     if copied != size {
         return Err("Truncated or oversized archive entry".into());
@@ -125,17 +202,17 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(
+        diagnostic_phase(10, || fs::set_permissions(
             path,
             fs::Permissions::from_mode(if mode & 0o111 != 0 { 0o755 } else { 0o644 }),
-        )
+        ))
         .map_err(err)?;
     }
     Ok(())
 }
 /// Validate the whole central directory even for selective reads. No skipped
 /// resource can hide traversal, links, case aliases or an expansion bomb.
-fn validate_zip(zip: &mut ZipArchive<File>) -> Result<()> {
+fn validate_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<()> {
     if zip.len() > ENTRY_LIMIT { return Err("Too many archive entries".into()); }
     let mut seen = HashSet::new();
     let mut spellings = BTreeMap::new();
@@ -187,8 +264,11 @@ fn extract_inspection(input: &Path, dest: &Path) -> Result<()> {
     extract_zip_mode(input, dest, true)
 }
 fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
-    let mut zip = ZipArchive::new(File::open(input).map_err(err)?).map_err(err)?;
-    validate_zip(&mut zip)?;
+    let _diagnostics = ArchiveDiagnosticScope::begin(if inspection { "extract-inspection" } else { "extract" });
+    let source = diagnostic_phase(2, || File::open(input)).map_err(err)?;
+    let mut zip = diagnostic_phase(11, || ZipArchive::new(DiagnosticFile::new(source, false))).map_err(err)?;
+    eprintln!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0));
+    diagnostic_phase(12, || validate_zip(&mut zip))?;
     let mut selected = HashSet::new();
     if inspection {
         let mut app = None;
@@ -230,14 +310,14 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
         let f = zip.by_index(executable_index).map_err(err)?;
         if f.is_dir() || f.size() > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: app executable is {} (limit {})", human_bytes(f.size()), human_bytes(IPA_EXECUTABLE_LIMIT))); }
     }
-    fresh_dir(dest)?;
+    diagnostic_phase(8, || fresh_dir(dest))?;
     let result = (|| {
         for i in 0..zip.len() {
             let mut f = zip.by_index(i).map_err(err)?;
             let rel = relative(f.name())?;
             if inspection && !selected.contains(&rel) { continue; }
             let out = dest.join(rel);
-            if f.is_dir() { fs::create_dir_all(out).map_err(err)?; }
+            if f.is_dir() { diagnostic_phase(8, || fs::create_dir_all(out)).map_err(err)?; }
             else {
                 let size = f.size();
                 let mode = f.unix_mode().unwrap_or(0o644);
@@ -360,19 +440,21 @@ fn resident_mb() -> Option<u64> {
 /// The [mirsa-time] line reports the pack duration for the signing log.
 fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     if !(0..=9).contains(&level) { return Err("Invalid archive compression level".into()); }
+    let _diagnostics = ArchiveDiagnosticScope::begin("pack");
     let pack_started = std::time::Instant::now();
     let mut files = Vec::new();
-    walk(root, &mut files)?;
-    files.sort();
+    diagnostic_phase(11, || { walk(root, &mut files)?; files.sort(); Ok::<_, String>(()) })?;
     if !root.join("Payload").is_dir() {
         return Err("Payload is missing".into());
     }
+    let open_started = std::time::Instant::now();
     let file = fs::OpenOptions::new()
         .create_new(true)
         .write(true)
         .open(output)
         .map_err(err)?;
-    let mut zip = ZipWriter::new(file);
+    diagnostic_record(15, open_started, 0);
+    let mut zip = ZipWriter::new(DiagnosticFile::new(file, true));
     let total = files.len();
     // #43: memory log every 200 files — the 2456MB jetsam needs a footprint
     // timeline, not just the final number in the crash record. The start
@@ -419,12 +501,12 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
                 // 1 MiB chunks (#38): io::copy's 8 KiB default makes
                 // thousands of tiny deflater calls on a 4-6 GB tree.
                 // Content still streams — nothing here holds a whole file.
-                let mut reader =
-                    io::BufReader::with_capacity(1 << 20, File::open(&p).map_err(err)?);
-                io::copy(&mut reader, &mut zip).map_err(err)?;
+                let file = diagnostic_phase(2, || File::open(&p)).map_err(err)?;
+                let mut reader = io::BufReader::with_capacity(1 << 20, DiagnosticFile::new(file, false));
+                diagnostic_phase(13, || io::copy(&mut reader, &mut zip)).map_err(err)?;
             }
         }
-        zip.finish().map_err(err)?;
+        diagnostic_phase(14, || zip.finish()).map_err(err)?;
         Ok(())
     })();
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
@@ -1660,6 +1742,25 @@ unsafe fn editor_run_with_progress(request: *const c_char, sink: Option<crate::s
 }
 #[cfg(test)]
 mod tests {
+#[test] fn diagnostics_io_roundtrip_and_unchanged_pack_modes() {
+ let t=tempfile::tempdir().unwrap();let root=t.path().join("root");let app=root.join("Payload/Test.app");
+ fs::create_dir_all(&app).unwrap();let mut seed=123456789u32;let content:Vec<u8>=(0..2*1024*1024).map(|_|{seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;seed as u8}).collect();fs::write(app.join("payload.bin"),&content).unwrap();
+ for level in [0,6,9] {
+ let out=t.path().join(format!("level{level}.ipa"));pack(&root,&out,level).unwrap();
+ let mut zip=ZipArchive::new(File::open(&out).unwrap()).unwrap();let mut f=zip.by_name("Payload/Test.app/payload.bin").unwrap();
+ assert_eq!(f.compression(),if level==0 {zip::CompressionMethod::Stored}else{zip::CompressionMethod::Deflated});
+ let mut bytes=Vec::new();f.read_to_end(&mut bytes).unwrap();assert_eq!(bytes,content);drop(f);drop(zip);
+ let dest=t.path().join(format!("extract{level}"));extract_zip(&out,&dest).unwrap();assert_eq!(fs::read(dest.join("Payload/Test.app/payload.bin")).unwrap(),content);
+ }
+}
+#[test] fn diagnostics_close_flush_seek_and_thread_isolation() {
+ let scope=ArchiveDiagnosticScope::begin("fixture");let t=tempfile::tempdir().unwrap();let p=t.path().join("file");
+ { use std::io::Write;let mut f=DiagnosticFile::new(File::create(&p).unwrap(),true);f.write_all(b"abc").unwrap();f.flush().unwrap();f.seek(SeekFrom::Start(0)).unwrap(); }
+ ARCHIVE_DIAGNOSTICS.with(|s|{let s=s.borrow();let s=s.as_ref().unwrap();assert_eq!(s.bytes[4],3);assert!(s.calls[4]>0);assert_eq!(s.calls[5],1);assert_eq!(s.calls[6],1);assert_eq!(s.calls[7],1);});
+ std::thread::spawn(||{ARCHIVE_DIAGNOSTICS.with(|s|assert!(s.borrow().is_none()));}).join().unwrap();drop(scope);
+ ARCHIVE_DIAGNOSTICS.with(|s|assert!(s.borrow().is_none()));
+}
+
     #[test]
     fn extract_concurrent_independent_children_and_cleanup_after_use() {
         let root = std::env::temp_dir().join(format!("extract-conc-{}",std::process::id()));

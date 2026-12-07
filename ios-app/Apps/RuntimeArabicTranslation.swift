@@ -167,17 +167,58 @@ struct RuntimeTranslationStageError: Error {
 /// Hash sidecars migrate/delete alongside that original and are checked before every preparation.
 enum RuntimeOriginalIPA {
     static func manifest(for ipa: URL) -> URL { ipa.appendingPathExtension("mirsa-original.sha256") }
+    /// Diagnostics only. No new coordination, copy, protection or durability policy.
+    static func diagnosticSpan<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
+        let started = ProcessInfo.processInfo.systemUptime
+        defer { print("[mirsa-time] diag41 \(name) \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - started))s") }
+        return try body()
+    }
+    static func diagnosticEnvironment(_ ipa: URL, stage: URL, label: String) {
+        let started = ProcessInfo.processInfo.systemUptime
+        let input = try? FileManager.default.attributesOfItem(atPath: ipa.path)
+        let temp = try? FileManager.default.attributesOfItem(atPath: stage.path)
+        let free = (try? stage.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        let bytes = (input?[.size] as? NSNumber)?.uint64Value ?? 0
+        let protection = (input?[.protectionKey]).map { String(describing: $0) } ?? "unknown"
+        let tempProtection = (temp?[.protectionKey]).map { String(describing: $0) } ?? "unknown"
+        print("[mirsa-time] diag41 environment label=\(label) ipa-bytes=\(bytes) free-bytes=\(free ?? -1) source-protection=\(protection) stage-protection=\(tempProtection) explicit-coordination=none source-copy=none-direct-read query=\(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - started))s")
+    }
     static func hash(_ url: URL) throws -> String {
+        let started = ProcessInfo.processInfo.systemUptime
         let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw RuntimeTranslationError.changedOriginal }
+        let metadataSeconds = ProcessInfo.processInfo.systemUptime - started
+        let openStarted = ProcessInfo.processInfo.systemUptime
         let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
+        let openSeconds = ProcessInfo.processInfo.systemUptime - openStarted
+        var readSeconds = 0.0, shaSeconds = 0.0
+        var byteCount = 0, reads = 0
+        defer {
+            let closeStarted = ProcessInfo.processInfo.systemUptime
+            try? handle.close()
+            let closeSeconds = ProcessInfo.processInfo.systemUptime - closeStarted
+            if byteCount >= 1_048_576 || ProcessInfo.processInfo.systemUptime - started >= 0.05 {
+                print("[mirsa-time] diag41 hash bytes=\(byteCount) reads=\(reads) metadata=\(String(format: "%.6f", metadataSeconds))s open=\(String(format: "%.6f", openSeconds))s read=\(String(format: "%.6f", readSeconds))s sha=\(String(format: "%.6f", shaSeconds))s close=\(String(format: "%.6f", closeSeconds))s total=\(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - started))s")
+            }
+        }
         var digest = SHA256()
-        while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty { digest.update(data: block) }
+        while true {
+            let readStarted = ProcessInfo.processInfo.systemUptime
+            let block = try handle.read(upToCount: 1_048_576)
+            readSeconds += ProcessInfo.processInfo.systemUptime - readStarted
+            reads += 1
+            guard let block, !block.isEmpty else { break }
+            byteCount += block.count
+            let shaStarted = ProcessInfo.processInfo.systemUptime
+            digest.update(data: block)
+            shaSeconds += ProcessInfo.processInfo.systemUptime - shaStarted
+        }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
     @discardableResult static func pin(_ ipa: URL) throws -> String {
         let actual = try hash(ipa), sidecar = manifest(for: ipa)
+        let sidecarStarted = ProcessInfo.processInfo.systemUptime
+        defer { print("[mirsa-time] diag41 pin-sidecar-read-or-atomic-protected-write \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - sidecarStarted))s") }
         if FileManager.default.fileExists(atPath: sidecar.path) {
             let values = try sidecar.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
             guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 128,

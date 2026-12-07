@@ -497,7 +497,7 @@ enum PersonalInjectionProof {
     /// throw the stage is deleted here.
     static func verifyPacked(_ archive: URL, app: URL, snapshot: Snapshot) throws -> URL? {
         guard !snapshot.dependencies.isEmpty || !snapshot.resources.isEmpty else { return nil }
-        let stage = try MirsaManagedTmp.begin("injection-packed-proof")
+        let stage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-injection-packed-proof-including-registry-lock") { try MirsaManagedTmp.begin("injection-packed-proof") }
         do {
             let root = stage.appendingPathComponent("archive")
             try IPAEditorService.run("extract", input: archive, output: root)
@@ -593,10 +593,11 @@ enum PersonalCertificateSigner {
         // Patch #76 (S-6): refuse up front when the disk cannot hold the
         // signing (extract + inject + pack + verify), instead of failing
         // mid-operation with a cryptic ENOSPC.
-        try ensureSigningRoom(for: ipa, at: stage)
+        RuntimeOriginalIPA.diagnosticEnvironment(ipa, stage: stage, label: "prepare")
+        try RuntimeOriginalIPA.diagnosticSpan("prepare-free-space-guard") { try ensureSigningRoom(for: ipa, at: stage) }
         let fm = FileManager.default
         let prepareStarted = ProcessInfo.processInfo.systemUptime
-        let originalSHA = try RuntimeOriginalIPA.pin(ipa)
+        let originalSHA = try RuntimeOriginalIPA.diagnosticSpan("prepare-source-pin") { try RuntimeOriginalIPA.pin(ipa) }
         let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)
         let extractStarted = ProcessInfo.processInfo.systemUptime
         print("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
@@ -725,10 +726,10 @@ enum PersonalCertificateSigner {
     /// Configuration-only export: same edits, NO signing. Caller must label the result unsigned.
     static func exportConfigurationOnly(ipa: URL, options: PersonalProjectOptions) throws -> URL {
         let fm = FileManager.default
-        let stage = try MirsaManagedTmp.begin("personal-config")
+        let stage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-personal-config-including-registry-lock") { try MirsaManagedTmp.begin("personal-config") }
         defer { MirsaManagedTmp.end(stage) }
-        try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-        let hashes = try PersonalInjectionProof.componentHashes(options)
+        try RuntimeOriginalIPA.diagnosticSpan("temp-directory-file-protection") { try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete]) }
+        let hashes = try RuntimeOriginalIPA.diagnosticSpan("initial-component-hashes") { try PersonalInjectionProof.componentHashes(options) }
         let (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, sourceComponentHashes: hashes)
         guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty else {
             throw SideloadError.message(PersonalSigningFileError.localized("Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
@@ -776,10 +777,10 @@ enum PersonalCertificateSigner {
         guard !filename.isEmpty, filename.count <= 120, !filename.contains("/"), !filename.contains("\\"),
               !filename.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
               filename != ".", filename != ".." else { throw SideloadError.message("اسم ملف التصدير غير صالح.") }
-        let exports = try MirsaManagedTmp.begin("signed-export")
+        let exports = try RuntimeOriginalIPA.diagnosticSpan("temp-create-signed-export-including-registry-lock") { try MirsaManagedTmp.begin("signed-export") }
         var exported = false
         defer { if !exported { MirsaManagedTmp.end(exports) } }
-        try fm.createDirectory(at: exports, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        try RuntimeOriginalIPA.diagnosticSpan("temp-directory-file-protection") { try fm.createDirectory(at: exports, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete]) }
         let ext = options.exportExtension == "tipa" ? "tipa" : "ipa"
         let output = exports.appendingPathComponent(filename + suffix + "." + ext)
         do { try IPAEditorService.run("pack", input: root, output: output) }
@@ -811,7 +812,7 @@ enum PersonalCertificateSigner {
         try control.checkpoint()
         progress(PersonalSigningEvent(stage: .preparing))
         let fm = FileManager.default
-        let hashes = try PersonalInjectionProof.componentHashes(options)
+        let hashes = try RuntimeOriginalIPA.diagnosticSpan("initial-component-hashes") { try PersonalInjectionProof.componentHashes(options) }
         // #54: reuse the stage prepared for the encryption-consent retry
         // instead of extracting + translating + injecting a second time.
         let cached = PreparedSigningCache.shared.take(ipa: ipa, revision: options.draftRevision)
@@ -820,11 +821,13 @@ enum PersonalCertificateSigner {
         if let cached {
             stage = cached.stage
         } else {
-            stage = try MirsaManagedTmp.begin("sign")
-            try fm.createDirectory(at: stage, withIntermediateDirectories: true,
-                                   attributes: [.protectionKey: FileProtectionType.complete])
+            stage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-sign-including-registry-lock") { try MirsaManagedTmp.begin("sign") }
+            try RuntimeOriginalIPA.diagnosticSpan("temp-directory-file-protection") {
+                try fm.createDirectory(at: stage, withIntermediateDirectories: true,
+                                       attributes: [.protectionKey: FileProtectionType.complete])
+            }
         }
-        defer { if !keepStage { MirsaManagedTmp.end(stage) } }
+        defer { if !keepStage { RuntimeOriginalIPA.diagnosticSpan("cleanup-sign-including-sweep") { MirsaManagedTmp.end(stage) } } }
         let root: URL
         let app: URL
         let info: [String: Any]
@@ -950,6 +953,8 @@ enum PersonalCertificateSigner {
         try PersonalInjectionProof.verify(injectionProof, app: app)
         progress(PersonalSigningEvent(stage: .packaging))
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
+        logPhase("post-sign-proof")
+        RuntimeOriginalIPA.diagnosticEnvironment(ipa, stage: stage, label: "before-archive")
         let output = try pack(root: root, options: options)
         logPhase("pack")
         var handedOff = false
@@ -957,8 +962,8 @@ enum PersonalCertificateSigner {
         // Patch #74 (S-5): one extract for the packed proof AND the final
         // runtime proof — verifyPacked returns its stage instead of deleting
         // it, and the final proof reuses the same unpacked app.
-        let packedStage = try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)
-        defer { if let packedStage { MirsaManagedTmp.end(packedStage) } }
+        let packedStage = try RuntimeOriginalIPA.diagnosticSpan("packed-injection-proof-including-extraction") { try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof) }
+        defer { if let packedStage { RuntimeOriginalIPA.diagnosticSpan("cleanup-packed-proof-including-sweep") { MirsaManagedTmp.end(packedStage) } } }
         if options.translateToArabic || options.backgroundNotifications {
             var fallbackStage: URL?
             defer { if let fallbackStage { MirsaManagedTmp.end(fallbackStage) } }
@@ -968,7 +973,7 @@ enum PersonalCertificateSigner {
             } else {
                 // No tweaks, so verifyPacked skipped its extract — extract
                 // once here for the final proof only.
-                fallbackStage = try MirsaManagedTmp.begin("runtime-final-packed-proof")
+                fallbackStage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-runtime-final-packed-proof-including-registry-lock") { try MirsaManagedTmp.begin("runtime-final-packed-proof") }
                 let unpacked = fallbackStage!.appendingPathComponent("archive")
                 try IPAEditorService.run("extract", input: output, output: unpacked)
                 finalApp = try IPAEditorService.app(in: unpacked)
@@ -983,9 +988,9 @@ enum PersonalCertificateSigner {
                 try BackgroundNotifications.verifyInstalled(app: finalApp, methods: options.backgroundMethods)
             }
         }
-        try SigningAddons.verifyPacked(output, options: options)
-        if options.liveEdit { try LiveEditSigning.verifyPacked(output) }
-        try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA)
+        try RuntimeOriginalIPA.diagnosticSpan("packed-addon-proof") { try SigningAddons.verifyPacked(output, options: options) }
+        if options.liveEdit { try RuntimeOriginalIPA.diagnosticSpan("packed-inspector-proof") { try LiveEditSigning.verifyPacked(output) } }
+        try RuntimeOriginalIPA.diagnosticSpan("output-hash-and-proof-record") { try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA) }
         let signedInfo = try IPAEditorService.info(in: app)
         var r = Result(url: output, bundleIdentifierChanged:
             (signedInfo["CFBundleIdentifier"] as? String) != (info["CFBundleIdentifier"] as? String),
