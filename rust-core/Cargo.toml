@@ -51,7 +51,7 @@ unicode-normalization = "0.1"
 tar = "0.4"
 flate2 = "1"
 lzma-rust2 = { version = "0.22", default-features = false, features = ["std", "xz"] }
-sha2 = { version = "0.10", features = ["oid"] }
+sha2 = { version = "0.10", features = ["oid", "asm-aarch64"] }
 sha1 = { version = "0.10", features = ["oid"] }
 cms = "=0.2.3"
 hex = "0.4"

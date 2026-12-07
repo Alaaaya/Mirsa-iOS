@@ -110,6 +110,22 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
 fn checked_write_hashed<R: Read>(reader: R, path: &Path, size: u64, mode: u32, limit: u64) -> Result<[u8; 32]> {
     checked_write_internal(reader, path, size, mode, limit, true)
 }
+// Inflate/hash/write in bounded 1 MiB blocks rather than generic io::copy's
+// 8 KiB fallback through HashReader. Read to EOF, including the extra byte
+// limit sentinel, so neither CRC completion nor overrun checks are skipped.
+fn copy_archive_blocks<R: Read, W: io::Write>(reader: &mut R, writer: &mut W) -> io::Result<u64> {
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 { return Ok(total); }
+        writer.write_all(&buffer[..count])?;
+        total = total.checked_add(count as u64).ok_or_else(|| io::Error::other("Archive copy overflow"))?;
+    }
+}
 fn checked_write_internal<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32, limit: u64, hash_bytes: bool) -> Result<[u8; 32]> {
     if size > limit {
         return Err(format!("Limit exceeded: archive entry is {} (limit {})", human_bytes(size), human_bytes(limit)));
@@ -127,7 +143,7 @@ fn checked_write_internal<R: Read>(mut reader: R, path: &Path, size: u64, mode: 
     use std::io::Write;
     let mut out = io::BufWriter::with_capacity(1 << 20, out);
     let mut hashing = HashReader { inner: reader.by_ref().take(size + 1), digest: Sha256::new(), enabled: hash_bytes };
-    let copied = io::copy(&mut hashing, &mut out).map_err(err)?;
+    let copied = copy_archive_blocks(&mut hashing, &mut out).map_err(err)?;
     out.flush().map_err(err)?;
     if copied != size {
         return Err("Truncated or oversized archive entry".into());
@@ -145,7 +161,7 @@ fn checked_write_internal<R: Read>(mut reader: R, path: &Path, size: u64, mode: 
 }
 /// Validate the whole central directory even for selective reads. No skipped
 /// resource can hide traversal, links, case aliases or an expansion bomb.
-fn validate_zip(zip: &mut ZipArchive<File>) -> Result<()> {
+fn validate_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<()> {
     if zip.len() > ENTRY_LIMIT { return Err("Too many archive entries".into()); }
     let mut seen = HashSet::new();
     let mut spellings = BTreeMap::new();
@@ -228,28 +244,94 @@ fn take_repack(root: &Path) -> Result<Option<RepackReceipt>> {
     prune_receipts(&mut q);
     Ok(q.iter().position(|r| r.root == root).and_then(|i| q.remove(i)))
 }
-fn extract_for_repack(input: &Path, dest: &Path, expected_sha256: &str) -> Result<()> {
-    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("Missing or invalid original IPA SHA256".into());
+struct OriginalCapture { snapshot: File, bytes: u64, digest: String, created: Instant }
+static ORIGINAL_CAPTURES: OnceLock<Mutex<VecDeque<(String, OriginalCapture)>>> = OnceLock::new();
+fn captures() -> &'static Mutex<VecDeque<(String, OriginalCapture)>> {
+    ORIGINAL_CAPTURES.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+fn open_original(input: &Path) -> Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC).open(input).map_err(err)?;
+    let meta = file.metadata().map_err(err)?;
+    if !meta.is_file() || meta.len() > IPA_TOTAL_LIMIT { return Err("Invalid original IPA file or size".into()); }
+    Ok(file)
+}
+// Descriptor source, private destination. A hard link is NEVER a snapshot.
+#[cfg(target_vendor = "apple")]
+fn clone_original(source: &File) -> Result<Option<File>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    unsafe extern "C" { fn fclonefileat(src: libc::c_int, dir: libc::c_int, name: *const c_char, flags: u32) -> libc::c_int; }
+    let dir = tempfile::tempdir().map_err(err)?;
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).map_err(err)?;
+    let dirfd = fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC).open(dir.path()).map_err(err)?;
+    let name = CString::new("snapshot").unwrap();
+    if unsafe { fclonefileat(source.as_raw_fd(), dirfd.as_raw_fd(), name.as_ptr(), 0) } != 0 {
+        // Unsupported filesystem, quota or other clone failure: same safe stream path.
+        return Ok(None);
     }
+    let path = dir.path().join("snapshot");
+    let file = open_original(&path)?;
+    fs::remove_file(path).map_err(err)?;
+    Ok(Some(file))
+}
+#[cfg(not(target_vendor = "apple"))]
+fn clone_original(_source: &File) -> Result<Option<File>> { Ok(None) }
+fn capture_original(input: &Path) -> Result<OriginalCapture> {
+    capture_original_mode(input, true)
+}
+fn capture_original_mode(input: &Path, allow_clone: bool) -> Result<OriginalCapture> {
     let started = Instant::now();
-    let source = File::open(input).map_err(err)?;
-    // Even archives too large for the receipt budget use the validated immutable
-    // snapshot for extraction, but drop it afterwards and use safe full packing.
-    let mut snapshot = tempfile::tempfile().map_err(err)?;
-    let mut reader = HashReader { inner: source.take(IPA_TOTAL_LIMIT + 1), digest: Sha256::new(), enabled: true };
-    let bytes = io::copy(&mut reader, &mut snapshot).map_err(err)?;
+    let source = open_original(input)?;
+    let (mut snapshot, bytes, digest, cloned) = if let Some(mut snapshot) = if allow_clone { clone_original(&source)? } else { None } {
+        let mut reader = HashReader { inner: (&mut snapshot).take(IPA_TOTAL_LIMIT + 1), digest: Sha256::new(), enabled: true };
+        let bytes = copy_archive_blocks(&mut reader, &mut io::sink()).map_err(err)?;
+        let digest = hex::encode(reader.digest.finalize());
+        (snapshot, bytes, digest, true)
+    } else {
+        let mut snapshot = tempfile::tempfile().map_err(err)?;
+        let mut reader = HashReader { inner: source.take(IPA_TOTAL_LIMIT + 1), digest: Sha256::new(), enabled: true };
+        let mut writer = io::BufWriter::with_capacity(1024 * 1024, &mut snapshot);
+        let bytes = copy_archive_blocks(&mut reader, &mut writer).map_err(err)?;
+        io::Write::flush(&mut writer).map_err(err)?; drop(writer);
+        (snapshot, bytes, hex::encode(reader.digest.finalize()), false)
+    };
     if bytes > IPA_TOTAL_LIMIT { return Err("Original IPA exceeds snapshot limit".into()); }
-    if !hex::encode(reader.digest.finalize()).eq_ignore_ascii_case(expected_sha256) {
+    snapshot.seek(SeekFrom::Start(0)).map_err(err)?;
+    eprintln!("[mirsa-time] source-capture-pin {:.3}s bytes={} clone={}", started.elapsed().as_secs_f64(), bytes, cloned);
+    Ok(OriginalCapture { snapshot, bytes, digest, created: Instant::now() })
+}
+fn register_capture(capture: OriginalCapture) -> Result<String> {
+    // Random private capability, not a caller-selected path or digest.
+    let nonce = tempfile::Builder::new().prefix("capture-").rand_bytes(24).tempdir().map_err(err)?;
+    let id = nonce.path().file_name().ok_or("Missing capability")?.to_string_lossy().into_owned();
+    let mut q = captures().lock().map_err(err)?;
+    q.retain(|(_, c)| c.created.elapsed() < Duration::from_secs(120));
+    while q.len() >= 4 || q.iter().map(|(_, c)| c.bytes).sum::<u64>() + capture.bytes > IPA_TOTAL_LIMIT { q.pop_front(); }
+    q.push_back((id.clone(), capture));
+    Ok(id)
+}
+fn consume_capture(id: &str) -> Result<OriginalCapture> {
+    let mut q = captures().lock().map_err(err)?;
+    q.retain(|(_, c)| c.created.elapsed() < Duration::from_secs(120));
+    q.iter().position(|(key, _)| key == id).and_then(|i| q.remove(i)).map(|(_, c)| c).ok_or("Missing or expired original capture".into())
+}
+fn extract_for_repack(input: &Path, dest: &Path, expected_sha256: &str) -> Result<()> {
+    extract_captured(capture_original(input)?, dest, expected_sha256)
+}
+fn extract_captured(capture: OriginalCapture, dest: &Path, expected_sha256: &str) -> Result<()> {
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) || !capture.digest.eq_ignore_ascii_case(expected_sha256) {
         return Err("Original IPA changed before extraction (SHA256 mismatch)".into());
     }
-    snapshot.seek(SeekFrom::Start(0)).map_err(err)?;
-    eprintln!("[mirsa-time] source-snapshot-hash {:.3}s bytes={}", started.elapsed().as_secs_f64(), bytes);
+    let OriginalCapture { snapshot, bytes, .. } = capture;
     let mut central_reader = snapshot.try_clone().map_err(err)?;
     let mut zip = ZipArchive::new(snapshot).map_err(err)?;
     validate_central_records(&mut central_reader, &mut zip)?;
+    // try_clone descriptors share an offset. Introduce buffering only AFTER
+    // the independent central-record reader has finished its seeks.
+    let mut zip = ZipArchive::new(io::BufReader::with_capacity(1 << 20, zip.into_inner())).map_err(err)?;
     let entries = extract_archive(&mut zip, dest, false, true)?;
-    let receipt = RepackReceipt { root: fs::canonicalize(dest).map_err(err)?, snapshot: zip.into_inner(), bytes,
+    let receipt = RepackReceipt { root: fs::canonicalize(dest).map_err(err)?, snapshot: zip.into_inner().into_inner(), bytes,
         created: Instant::now(), entries };
     if bytes <= REPACK_BUDGET {
         let mut q = receipts().lock().map_err(err)?;
@@ -263,7 +345,7 @@ fn extract_for_repack(input: &Path, dest: &Path, expected_sha256: &str) -> Resul
 // zip 2.4.2 indexes central records by name and silently collapses exact
 // duplicates. Require the retained header offsets to cover every consecutive
 // central record, so no unchecked duplicate can disappear before validate_zip.
-fn validate_central_records(file: &mut File, zip: &mut ZipArchive<File>) -> Result<()> {
+fn validate_central_records<R: Read + Seek>(file: &mut File, zip: &mut ZipArchive<R>) -> Result<()> {
     if zip.len() > ENTRY_LIMIT { return Err("Too many archive entries".into()); }
     let mut offsets = Vec::with_capacity(zip.len());
     for i in 0..zip.len() { offsets.push(zip.by_index(i).map_err(err)?.central_header_start()); }
@@ -296,9 +378,11 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
     let mut file = File::open(input).map_err(err)?;
     let mut zip = ZipArchive::new(file.try_clone().map_err(err)?).map_err(err)?;
     validate_central_records(&mut file, &mut zip)?;
+    // Central validation's shared FD seeks are complete before buffering.
+    let mut zip = ZipArchive::new(io::BufReader::with_capacity(1 << 20, zip.into_inner())).map_err(err)?;
     extract_archive(&mut zip, dest, inspection, false).map(|_| ())
 }
-fn extract_archive(zip: &mut ZipArchive<File>, dest: &Path, inspection: bool, capture: bool) -> Result<BTreeMap<String, RepackEntry>> {
+fn extract_archive<R: Read + Seek>(zip: &mut ZipArchive<R>, dest: &Path, inspection: bool, capture: bool) -> Result<BTreeMap<String, RepackEntry>> {
     let validation_started = Instant::now();
     validate_zip(zip)?;
     eprintln!("[mirsa-time] extract-validation {:.3}s", validation_started.elapsed().as_secs_f64());
@@ -487,7 +571,7 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     let pack_started = std::time::Instant::now();
     // Always consume the capability, including explicit recompression requests.
     let receipt = take_repack(root)?;
-    let mut source = if level == 0 { receipt.map(|r| ZipArchive::new(r.snapshot).map(|z| (z, r.entries))).transpose().map_err(err)? } else { None };
+    let mut source = if level == 0 { receipt.map(|r| ZipArchive::new(io::BufReader::with_capacity(1 << 20, r.snapshot)).map(|z| (z, r.entries))).transpose().map_err(err)? } else { None };
     let walk_started = Instant::now();
     let mut files = Vec::new();
     walk(root, &mut files)?;
@@ -545,7 +629,7 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
                     if let Some(entry) = entries.get(&name).filter(|e| e.size == m.len()) {
                         let started = Instant::now();
                         let mut reader = HashReader { inner: io::BufReader::with_capacity(1 << 20, File::open(&p).map_err(err)?), digest: Sha256::new(), enabled: true };
-                        let count = io::copy(&mut reader, &mut io::sink()).map_err(err)?;
+                        let count = copy_archive_blocks(&mut reader, &mut io::sink()).map_err(err)?;
                         let hash: [u8; 32] = reader.digest.finalize().into();
                         hash_time += started.elapsed();
                         if count == entry.size && hash == entry.hash {
@@ -1703,6 +1787,8 @@ struct Request {
     #[serde(default)]
     expected_sha256: String,
     #[serde(default)]
+    capture_id: String,
+    #[serde(default)]
     injections: Vec<tweak_targets::Injection>,
     #[serde(default)]
     order: Vec<String>,
@@ -1747,6 +1833,8 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         // Patch #72 (S-3): validate only inspects — read-only mapping, no copy.
         "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
         "extract_for_repack" => extract_for_repack(Path::new(&r.input), Path::new(&r.output), &r.expected_sha256),
+        "extract_captured" => extract_captured(consume_capture(&r.capture_id)?, Path::new(&r.output), &r.expected_sha256),
+        "release_capture" => consume_capture(&r.capture_id).map(|_| ()),
         "release_repack" => release_repack(Path::new(&r.input)),
         "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
@@ -1797,6 +1885,27 @@ fn editor_worker<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 's
     worker.join().unwrap_or_else(|_| Err("توقّف عامل التوقيع بسبب بيانات غير صالحة.".into()))
 }
 /// Returns an owned UTF-8 JSON result; release via existing al_string_free.
+/// Capture and hash an immutable FD once. No stage is created until Swift accepts its pin.
+/// # Safety
+/// input must be a valid NUL-terminated UTF-8 path.
+#[no_mangle]
+pub unsafe extern "C" fn al_ipa_capture(input: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| -> Result<(String, String)> {
+        if input.is_null() { return Err("Missing original".into()); }
+        let path = CStr::from_ptr(input).to_str().map_err(err)?.to_owned();
+        if path.len() > 16384 { return Err("Original path too long".into()); }
+        editor_worker(move || {
+            let capture = capture_original(Path::new(&path))?;
+            let digest = capture.digest.clone();
+            Ok((register_capture(capture)?, digest))
+        })
+    }).unwrap_or_else(|_| Err("Original capture failed".into()));
+    let json = match result {
+        Ok((id, digest)) => serde_json::json!({"ok":true,"capture_id":id,"sha256":digest}),
+        Err(error) => serde_json::json!({"ok":false,"error":error}),
+    };
+    CString::new(json.to_string()).unwrap().into_raw()
+}
 /// # Safety
 /// request must point to a valid NUL-terminated UTF-8 JSON string.
 #[no_mangle]
@@ -1830,6 +1939,101 @@ unsafe fn editor_run_with_progress(request: *const c_char, sink: Option<crate::s
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn capture_source_nofollow_regular_and_bound() {
+        use std::os::unix::fs::symlink;
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src"); fs::write(&src, b"abc").unwrap();
+        assert_eq!(capture_original(&src).unwrap().digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let link = t.path().join("link"); symlink(&src, &link).unwrap();
+        assert!(capture_original(&link).is_err()); assert!(capture_original(t.path()).is_err());
+        let huge = t.path().join("huge"); File::create(&huge).unwrap().set_len(IPA_TOTAL_LIMIT + 1).unwrap();
+        assert!(capture_original(&huge).is_err());
+        let fifo = CString::new(t.path().join("fifo").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(capture_original(Path::new(fifo.to_str().unwrap())).is_err());
+    }
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn capture_apple_descriptor_clone_same_inode_write_isolation() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src");
+        fs::write(&src, b"original clone bytes").unwrap();
+        let source = open_original(&src).unwrap();
+        let mut clone = clone_original(&source).unwrap().expect("Apple CI requires descriptor clone proof");
+        fs::write(&src, b"same inode mutation!").unwrap();
+        let mut bytes = Vec::new(); clone.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"original clone bytes");
+        assert_eq!(fs::read_dir(t.path()).unwrap().count(), 1, "no named snapshot leaked");
+    }
+    #[test]
+    fn capture_same_inode_write_and_path_swap_are_isolated() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src");
+        fs::write(&src, b"immutable original").unwrap();
+        let mut cap = capture_original(&src).unwrap();
+        // Retain same inode, not just replacement. Apple must exercise the COW FD clone.
+        fs::write(&src, b"modified original!").unwrap();
+        fs::rename(&src, t.path().join("renamed")).unwrap(); fs::write(&src, b"replacement").unwrap();
+        let mut bytes = Vec::new(); cap.snapshot.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes, b"immutable original");
+        assert_eq!(cap.digest, hex::encode(Sha256::digest(&bytes)));
+    }
+    #[test]
+    fn capture_forced_stream_fallback_isolation_and_crc_extraction() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::write(&src, include_bytes!("../tests/fixtures/incoming/SignedFixture.ipa")).unwrap();
+        let cap = capture_original_mode(&src, false).unwrap();
+        let digest = cap.digest.clone();
+        fs::write(&src, b"same inode replacement").unwrap();
+        fs::remove_file(&src).unwrap();
+        let dest = t.path().join("stage");
+        extract_captured(cap, &dest, &digest).unwrap();
+        assert!(dest.join("Payload/Fixture.app/Info.plist").is_file());
+        release_repack(&dest).unwrap();
+    }
+    #[test]
+    fn buffered_capture_rejects_crc_corruption() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src");
+        let mut bytes = include_bytes!("../tests/fixtures/incoming/SignedFixture.ipa").to_vec();
+        // Alter stored CRC in both local and central records. Parsing remains
+        // possible, but EOF extraction must detect the wrong payload CRC.
+        let local = bytes.windows(4).position(|v| v == b"PK\x03\x04").unwrap();
+        let central = bytes.windows(4).position(|v| v == b"PK\x01\x02").unwrap();
+        bytes[local + 14] ^= 1; bytes[central + 16] ^= 1;
+        fs::write(&src, bytes).unwrap();
+        let cap = capture_original(&src).unwrap(); let digest = cap.digest.clone();
+        let dest = t.path().join("stage");
+        assert!(extract_captured(cap, &dest, &digest).is_err());
+        assert!(!dest.exists());
+    }
+    #[test]
+    fn capture_one_use_capability_and_expiry() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src"); fs::write(&src, b"abc").unwrap();
+        let id = register_capture(capture_original(&src).unwrap()).unwrap();
+        assert!(consume_capture("caller invented capability").is_err());
+        assert_eq!(consume_capture(&id).unwrap().digest, hex::encode(Sha256::digest(b"abc")));
+        assert!(consume_capture(&id).is_err());
+        let mut cap = capture_original(&src).unwrap(); cap.created = Instant::now() - Duration::from_secs(121);
+        let expired = register_capture(cap).unwrap(); assert!(consume_capture(&expired).is_err());
+    }
+    #[test]
+    fn capture_mismatch_has_no_stage_and_consumes_handle() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src");
+        fs::write(&src, include_bytes!("../tests/fixtures/incoming/SignedFixture.ipa")).unwrap();
+        let cap = capture_original(&src).unwrap(); let id = register_capture(cap).unwrap();
+        let dest = t.path().join("stage");
+        assert!(extract_captured(consume_capture(&id).unwrap(), &dest, &"0".repeat(64)).is_err());
+        assert!(!dest.exists()); assert!(consume_capture(&id).is_err());
+    }
+    #[test]
+    fn capture_extract_uses_held_fd_not_source_path() {
+        let t = tempfile::tempdir().unwrap(); let src = t.path().join("src");
+        fs::write(&src, include_bytes!("../tests/fixtures/incoming/SignedFixture.ipa")).unwrap();
+        let cap = capture_original(&src).unwrap(); let digest = cap.digest.clone();
+        fs::write(&src, b"untrusted replacement").unwrap();
+        let dest = t.path().join("stage"); extract_captured(cap, &dest, &digest).unwrap();
+        assert!(dest.join("Payload/Fixture.app/Info.plist").is_file()); release_repack(&dest).unwrap();
+    }
     #[test]
     fn extract_concurrent_independent_children_and_cleanup_after_use() {
         let root = std::env::temp_dir().join(format!("extract-conc-{}",std::process::id()));

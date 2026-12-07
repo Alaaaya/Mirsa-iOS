@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import Darwin
 import CoreFoundation
 
 enum RuntimeArabicText {
@@ -167,27 +168,64 @@ struct RuntimeTranslationStageError: Error {
 /// Hash sidecars migrate/delete alongside that original and are checked before every preparation.
 enum RuntimeOriginalIPA {
     static func manifest(for ipa: URL) -> URL { ipa.appendingPathExtension("mirsa-original.sha256") }
+    private static func openRegular(_ url: URL, flags: Int32, limit: Int64) throws -> Int32 {
+        let fd = url.path.withCString { Darwin.open($0, flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, mode_t(0o600)) }
+        guard fd >= 0 else { throw RuntimeTranslationError.changedOriginal }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0, st.st_size <= limit else {
+            Darwin.close(fd); throw RuntimeTranslationError.changedOriginal
+        }
+        return fd
+    }
     static func hash(_ url: URL) throws -> String {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true else { throw RuntimeTranslationError.changedOriginal }
-        let handle = try FileHandle(forReadingFrom: url)
+        let fd = try openRegular(url, flags: O_RDONLY, limit: 16 * 1024 * 1024 * 1024)
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
-        var digest = SHA256()
-        while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty { digest.update(data: block) }
+        var digest = SHA256(), bytes: Int64 = 0
+        while let block = try handle.read(upToCount: 1_048_576), !block.isEmpty {
+            bytes += Int64(block.count)
+            guard bytes <= 16 * 1024 * 1024 * 1024 else { throw RuntimeTranslationError.changedOriginal }
+            digest.update(data: block)
+        }
         return digest.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    @discardableResult static func pin(_ ipa: URL) throws -> String {
-        let actual = try hash(ipa), sidecar = manifest(for: ipa)
-        if FileManager.default.fileExists(atPath: sidecar.path) {
-            let values = try sidecar.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-            guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 128,
-                  try String(contentsOf: sidecar, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines) == actual else {
-                throw RuntimeTranslationError.changedOriginal
-            }
-        } else {
-            if (try? FileManager.default.destinationOfSymbolicLink(atPath: sidecar.path)) != nil { throw RuntimeTranslationError.changedOriginal }
-            try Data((actual + "\n").utf8).write(to: sidecar, options: [.atomic, .completeFileProtection])
+    private static func readPin(_ sidecar: URL) throws -> String {
+        let fd = try openRegular(sidecar, flags: O_RDONLY, limit: 128)
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var data = Data()
+        while let block = try handle.read(upToCount: 129 - data.count), !block.isEmpty {
+            data.append(block)
+            guard data.count <= 128 else { throw RuntimeTranslationError.changedOriginal }
         }
+        guard let text = String(data: data, encoding: .utf8) else { throw RuntimeTranslationError.changedOriginal }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    // actual comes only from this process's native immutable capture or hash().
+    // Never replace an existing pin, including symlinks and concurrent creations.
+    static func acceptCapturedDigest(_ actual: String, for ipa: URL) throws {
+        guard actual.utf8.count == 64, actual.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            throw RuntimeTranslationError.changedOriginal
+        }
+        let sidecar = manifest(for: ipa)
+        let fd = sidecar.path.withCString { Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600)) }
+        if fd < 0 {
+            guard errno == EEXIST, try readPin(sidecar) == actual else { throw RuntimeTranslationError.changedOriginal }
+            return
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        // Failure leaves a fail-closed pin, never unlinks a potentially replaced path.
+        try handle.write(contentsOf: Data((actual + "\n").utf8))
+        try handle.synchronize()
+        #if os(iOS)
+        guard fcntl(fd, F_SETPROTECTIONCLASS, 1) == 0 else { throw RuntimeTranslationError.changedOriginal }
+        #endif
+        guard try readPin(sidecar) == actual else { throw RuntimeTranslationError.changedOriginal }
+    }
+    @discardableResult static func pin(_ ipa: URL) throws -> String {
+        let actual = try hash(ipa)
+        try acceptCapturedDigest(actual, for: ipa)
         return actual
     }
     static func verify(_ ipa: URL, expected: String) throws {

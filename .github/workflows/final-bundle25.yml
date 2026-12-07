@@ -257,8 +257,32 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core
+      - name: Test original pin FD security
+        run: python3 scripts/test-original-pin41.py
       - name: Test Rust validation
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47909963677
+          name: Mirsa-final25-private-device
+          path: build/prep-fixture40
+      - name: Measure paired native preparation and archive on real build 40
+        run: |
+          SOURCE=$(find build/prep-fixture40 -name '*.ipa' -type f | head -1)
+          test -n "$SOURCE"
+          python3 scripts/benchmark-prep41.py --source "$SOURCE" --out build/prep-performance41
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-prep-performance41
+          path: |
+            build/prep-performance41/host-prep-acceptance.json
+            build/prep-performance41/trials.json
+            build/prep-performance41/*.log
+            build/prep-performance41/src/main.rs
+            build/prep-performance41/Cargo.lock
+          if-no-files-found: warn
       - name: Build Rust device library
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"

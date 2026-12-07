@@ -530,14 +530,15 @@ private final class PreparedSigningCache: @unchecked Sendable {
         let root: URL
         let app: URL
         let info: [String: Any]
+        let originalSHA: String
     }
     private func key(ipa: URL, revision: String?) -> String { ipa.path + "|" + (revision ?? "") }
-    func store(ipa: URL, revision: String?, stage: URL, root: URL, app: URL, info: [String: Any]) {
+    func store(ipa: URL, revision: String?, stage: URL, root: URL, app: URL, info: [String: Any], originalSHA: String) {
         lock.lock(); defer { lock.unlock() }
         if let old = entry { MirsaManagedTmp.end(old.stage) }
-        entry = Entry(key: key(ipa: ipa, revision: revision), storedAt: Date(), stage: stage, root: root, app: app, info: info)
+        entry = Entry(key: key(ipa: ipa, revision: revision), storedAt: Date(), stage: stage, root: root, app: app, info: info, originalSHA: originalSHA)
     }
-    func take(ipa: URL, revision: String?) -> (stage: URL, root: URL, app: URL, info: [String: Any])? {
+    func take(ipa: URL, revision: String?) -> (stage: URL, root: URL, app: URL, info: [String: Any], originalSHA: String)? {
         lock.lock(); defer { lock.unlock() }
         guard let e = entry, e.key == key(ipa: ipa, revision: revision) else { return nil }
         entry = nil
@@ -545,7 +546,7 @@ private final class PreparedSigningCache: @unchecked Sendable {
             MirsaManagedTmp.end(e.stage)
             return nil
         }
-        return (e.stage, e.root, e.app, e.info)
+        return (e.stage, e.root, e.app, e.info, e.originalSHA)
     }
     func discardAll() {
         lock.lock(); defer { lock.unlock() }
@@ -596,7 +597,10 @@ enum PersonalCertificateSigner {
         try ensureSigningRoom(for: ipa, at: stage)
         let fm = FileManager.default
         let prepareStarted = ProcessInfo.processInfo.systemUptime
-        let originalSHA = try RuntimeOriginalIPA.pin(ipa)
+        let capture = try IPAEditorService.captureOriginal(ipa)
+        defer { try? IPAEditorService.run("release_capture", input: ipa, captureID: capture.id) }
+        try RuntimeOriginalIPA.acceptCapturedDigest(capture.digest, for: ipa)
+        let originalSHA = capture.digest
         print("[mirsa-time] source-pin \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - prepareStarted))s")
         let componentStarted = ProcessInfo.processInfo.systemUptime
         let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)
@@ -604,7 +608,7 @@ enum PersonalCertificateSigner {
         let extractStarted = ProcessInfo.processInfo.systemUptime
         print("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
-        try IPAEditorService.run("extract_for_repack", input: ipa, output: root, expectedSHA256: originalSHA)
+        try IPAEditorService.run("extract_captured", input: ipa, output: root, expectedSHA256: originalSHA, captureID: capture.id)
         var prepared = false
         defer { if !prepared { try? IPAEditorService.run("release_repack", input: root) } }
         print("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
@@ -854,6 +858,7 @@ enum PersonalCertificateSigner {
         if let cached {
             (root, app, info) = (cached.root, cached.app, cached.info)
             originalSHA = try RuntimeOriginalIPA.pin(ipa)
+            guard originalSHA == cached.originalSHA else { throw RuntimeTranslationError.changedOriginal }
             logPhase("cached-source-pin")
         } else {
             // Live Arabic translation progress during preparation: the sink
@@ -881,7 +886,7 @@ enum PersonalCertificateSigner {
         try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
         let encryption = try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
         if encryption.requiresConsent && !allowEncryptedSigning {
-            PreparedSigningCache.shared.store(ipa: ipa, revision: options.draftRevision, stage: stage, root: root, app: app, info: info)
+            PreparedSigningCache.shared.store(ipa: ipa, revision: options.draftRevision, stage: stage, root: root, app: app, info: info, originalSHA: originalSHA)
             keepStage = true
             throw encryption
         }

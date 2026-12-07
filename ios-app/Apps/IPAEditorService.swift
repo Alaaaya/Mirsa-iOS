@@ -5,16 +5,29 @@ import AirliftFFI
 @_silgen_name("al_ipa_editor_run")
 private func al_ipa_editor_run(_ request: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
+@_silgen_name("al_ipa_capture")
+private func al_ipa_capture(_ input: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
+
 /// All Rust operations block. Call only from a detached task.
 enum IPAEditorService {
+    static func captureOriginal(_ ipa: URL) throws -> (id: String, digest: String) {
+        guard let response = ipa.path.withCString({ al_ipa_capture($0) }) else { throw RuntimeTranslationError.changedOriginal }
+        defer { al_string_free(response) }
+        guard let result = try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8)) as? [String: Any],
+              result["ok"] as? Bool == true, let id = result["capture_id"] as? String, let digest = result["sha256"] as? String else {
+            throw RuntimeTranslationError.changedOriginal
+        }
+        return (id, digest)
+    }
     static let maximumFileSize: Int64 = 512 * 1024 * 1024
 
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
                     injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
-                    compressionLevel: Int64? = nil, expectedSHA256: String? = nil) throws {
+                    compressionLevel: Int64? = nil, expectedSHA256: String? = nil, captureID: String? = nil) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
+        if let captureID { request["capture_id"] = captureID }
         if let expectedSHA256 { request["expected_sha256"] = expectedSHA256 }
         // Fast reuses validated unchanged compressed entries, storing changed files.
         // Explicit standard/maximum recompress instead.
@@ -49,7 +62,7 @@ enum IPAEditorService {
             let result = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any]
             let detail = result?["error"] as? String ?? "IPA editor failed."
             if operation == "tweak_import" { throw SideloadError.message(IPATweakImportText.error(detail)) }
-            let archiveOperation = ["extract", "extract_for_repack", "extract_inspection", "deb", "package_roots"].contains(operation)
+            let archiveOperation = ["extract", "extract_for_repack", "extract_captured", "extract_inspection", "deb", "package_roots"].contains(operation)
             throw SideloadError.message(archiveOperation ? archiveError(detail) : editingError(detail))
         }
     }
