@@ -10,6 +10,10 @@ on:
         description: Skip only simulator UIKit runtime execution; device compile and all build gates remain mandatory
         type: boolean
         default: false
+      inspector_assets_only:
+        description: Build only authorized exact-source inspector assets without an IPA
+        type: boolean
+        default: false
       exact_launch_diagnostic:
         description: 'Read-only replay of exact signed fixture from failed run 45805899206. Never builds a release.'
         type: boolean
@@ -29,6 +33,41 @@ defaults:
 env:
   MIRSA_RELEASE_BUILD: "8.544.31"
 jobs:
+  inspector-assets:
+    if: ${{ inputs.inspector_assets_only == true }}
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+      - name: Build authorized inspector source without changes
+        run: |
+          python3 scripts/verify-authorized-inspector.py --source-only
+          bash live-edit/build.sh
+          python3 - <<'PYPROOF'
+          import hashlib,json,pathlib,subprocess,os
+          paths=['live-edit/LiveEdit.m','live-edit/Strings.inc','live-edit/strings.json','live-edit/build.sh','ios-app/LiveEditAssets/MirsaLiveEdit.dylib']
+          proof={'scope':'native arm64 Apple SDK compile/link only, no simulator or device runtime clearance','sourceCommit':'8285de16ee1e2411cfca6421ad792aad2c2e15e0','buildCheckout':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'buildRun':os.environ['GITHUB_RUN_ID'],'files':{p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in paths}}
+          pathlib.Path('live-edit/build-proof.json').write_text(json.dumps(proof,indent=2)+'\n')
+          PYPROOF
+          codesign --verify --strict ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+          python3 scripts/verify-authorized-inspector.py
+          git diff --exit-code -- live-edit/LiveEdit.m live-edit/Strings.inc live-edit/strings.json live-edit/build.sh live-edit/Tests.m
+      - uses: actions/upload-artifact@v4
+        with:
+          name: authorized-inspector-native-assets
+          path: |
+            ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+            live-edit/build-proof.json
+            build/authorized-inspector/
+          if-no-files-found: error
+
   exact-launch-diagnostic:
     if: ${{ inputs.exact_launch_diagnostic == true }}
     runs-on: macos-26
@@ -61,7 +100,7 @@ jobs:
             diagnostic-source/build/production-sign-proof/exact-*-Arabic-alert.png
 
   native-hook-smoke:
-    if: ${{ inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
+    if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +113,7 @@ jobs:
           python3 scripts/test-hook-localization.py
 
   backend:
-    if: ${{ inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
+    if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -116,7 +155,7 @@ jobs:
           if-no-files-found: error
 
   build:
-    if: ${{ always() && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
+    if: ${{ always() && inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
     needs: [simulator, backend, native-hook-smoke]
     runs-on: macos-26
     steps:
@@ -143,15 +182,15 @@ jobs:
           python3 keyboard-bar/test_settings.py
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
-      - name: Verify unchanged previously built inspector and its exact historical proof
+      - name: Verify authorized inspector exact source and native asset proof
         timeout-minutes: 3
-        run: python3 scripts/verify-frozen-inspector.py
+        run: python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
         if: always()
         timeout-minutes: 2
         with:
-          name: retained-inspector-build-proof
-          path: build/frozen-inspector/
+          name: authorized-inspector-build-proof
+          path: build/authorized-inspector/
           if-no-files-found: warn
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
         if: ${{ !cancelled() && inputs.compile_only != true }}
@@ -165,8 +204,8 @@ jobs:
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
           python3 scripts/run-fixture-bounded.py --seconds 240 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
           python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
-          # New inspector source build/execution explicitly deferred by user.
-          python3 scripts/verify-frozen-inspector.py
+          # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
+          python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
         if: always()
         timeout-minutes: 2
@@ -174,7 +213,7 @@ jobs:
           name: keyboard-fixture-diagnostics
           path: build/keyboard-fixture/
           if-no-files-found: ignore
-      - name: Rebuild owned device libraries and preserve frozen inspector assets
+      - name: Rebuild owned device libraries and verify authorized inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py
           python3 scripts/verify-native-fixture-uuid26.py
@@ -185,8 +224,8 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          # Retain old asset and matching old proof, do not claim current inspector source was built.
-          python3 scripts/verify-frozen-inspector.py
+          # Inspector asset built separately from authorized source, require exact committed proof.
+          python3 scripts/verify-authorized-inspector.py
           git diff --exit-code -- ios-app/LiveEditAssets live-edit/build-proof.json ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
@@ -273,7 +312,7 @@ jobs:
           if-no-files-found: error
 
   simulator:
-    if: ${{ inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
+    if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
     needs: [backend, native-hook-smoke]
     runs-on: macos-26
     steps:
@@ -304,7 +343,7 @@ jobs:
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
-      - name: Rebuild owned device libraries and preserve frozen inspector assets
+      - name: Rebuild owned device libraries and verify authorized inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py
           python3 scripts/verify-native-fixture-uuid26.py
@@ -315,8 +354,8 @@ jobs:
           (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
-          # Retain old asset and matching old proof, do not claim current inspector source was built.
-          python3 scripts/verify-frozen-inspector.py
+          # Inspector asset built separately from authorized source, require exact committed proof.
+          python3 scripts/verify-authorized-inspector.py
           git diff --exit-code -- ios-app/LiveEditAssets live-edit/build-proof.json ios-app/InspectorAssets
           bash ad-block/build.sh
           bash addons-lock-shot/build.sh
