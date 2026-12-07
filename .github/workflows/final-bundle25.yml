@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.38"
+  MIRSA_RELEASE_BUILD: "8.544.39"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -161,6 +161,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -182,7 +184,11 @@ jobs:
           python3 keyboard-bar/test_source.py
           python3 keyboard-bar/test_settings.py
           python3 keyboard-bar/test_geometry.py
+          python3 keyboard-bar/test_glass.py
+          SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+          python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function -c keyboard-bar/Tests.m -o /tmp/mirsa-keyboard-uikit-tests.o
+          nm -u /tmp/mirsa-keyboard-uikit-tests.o | grep -F '_OBJC_CLASS_$_UIGlassEffect'
       - name: Execute production sound encode and decode fixtures on Apple frameworks
         run: bash scripts/test-sound-apple.sh
       - name: Verify authorized inspector exact source and native asset proof
