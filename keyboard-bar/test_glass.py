@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Glass presentation and byte-exact .38 behavior scope, not runtime visual proof."""
+import pathlib, subprocess, unittest
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+BASE="fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0"
+def original(path):
+    return subprocess.check_output(["git","show",BASE+":"+path],cwd=ROOT).decode()
+class Glass(unittest.TestCase):
+    def setUp(self):
+        self.source=(ROOT/"keyboard-bar/KeyboardBar.m").read_text()
+    def test_real_available_interactive_material(self):
+        for token in ["UIBlurEffectStyleSystemMaterial","__IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_26_0","@available(iOS 26.0,*)","UIGlassEffectStyleRegular","nativeGlass.interactive=YES","_toolEffect.effect=effect;_emojiEffect.effect=effect;"]:
+            self.assertIn(token,self.source)
+        self.assertNotIn("nativeGlass.tintColor",self.source)
+    def test_semantic_accessibility_and_highlight(self):
+        self.assertIn('BOOL material=[@[@"automatic",@"adaptive",@"glass"] containsObject:KBPrefs()[@"colorMode"]];',self.source)
+        self.assertIn("BOOL glass=material&&!UIAccessibilityIsReduceTransparencyEnabled();",self.source)
+        self.assertIn("_toolCap.backgroundColor=glass?UIColor.clearColor:KBBarColor();",self.source)
+        self.assertIn("return UIColor.secondarySystemBackgroundColor;",self.source)
+        self.assertIn("configuration.baseBackgroundColor=UIColor.tertiarySystemFillColor;",self.source)
+        self.assertNotIn("UIColor.systemBlueColor",self.source)
+        self.assertNotIn("CAGradientLayer",self.source)
+    def test_all_nonpresentation_source_exact_38(self):
+        before=original("keyboard-bar/KeyboardBar.m")
+        after=self.source
+        # Only these four presentation spans may differ. All frame math, prefs,
+        # emoji construction/order, responder ownership and actions remain exact.
+        spans=[
+            ('        return [UIColor colorWithDynamicProvider:', '    if([p[@"colorMode"] isEqual:@"custom"])'),
+            ('        UIPasteControlConfiguration *configuration=', '        _paste=[[UIPasteControl alloc]'),
+            ('    BOOL glass=[KBPrefs()', '    for(UIButton *button in _buttons.allValues)')
+        ]
+        alternatives=[
+            '        return UIColor.secondarySystemBackgroundColor;',
+            spans[1][0],
+            '    BOOL material='
+        ]
+        for (start,end),replacementStart in zip(spans,alternatives):
+            a=before.index(start);b=before.index(end,a)
+            c=after.index(replacementStart);d=after.index(end,c)
+            before=before[:a]+"PRESENTATION\n"+before[b:]
+            after=after[:c]+"PRESENTATION\n"+after[d:]
+        self.assertEqual(before,after)
+    def test_frozen_geometry_emoji_tests_and_assets(self):
+        paths=["keyboard-bar/RowGeometry.h","keyboard-bar/Tests.m","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsView.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds","project.yml"]
+        result=subprocess.run(["git","diff","--exit-code",BASE,"--",*paths],cwd=ROOT,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stdout)
+if __name__=="__main__":
+    unittest.main(verbosity=2)

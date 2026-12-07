@@ -21,13 +21,7 @@ static UIColor *KBPurple(void){return [UIColor colorWithRed:0x2A/255.0 green:0x1
 static UIColor *KBBarColor(void){
     NSDictionary *p=KBPrefs();
     if([@[@"automatic",@"adaptive",@"glass"] containsObject:p[@"colorMode"]]){
-        return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
-            BOOL dark=KBHostAppearance==UIKeyboardAppearanceDark||(KBHostAppearance==UIKeyboardAppearanceDefault&&traits.userInterfaceStyle==UIUserInterfaceStyleDark);
-            UIColor *base=dark?[UIColor colorWithWhite:.10 alpha:1]:[UIColor colorWithWhite:.95 alpha:1];
-            UIColor *tint=[(KBHostTint?:UIColor.systemBlueColor) resolvedColorWithTraitCollection:traits];
-            CGFloat r=0,g=0,b=0,a=1;if(![tint getRed:&r green:&g blue:&b alpha:&a])return base;
-            CGFloat gray=dark?.10:.95;return [UIColor colorWithRed:gray*.88+r*.12 green:gray*.88+g*.12 blue:gray*.88+b*.12 alpha:1];
-        }];
+        return UIColor.secondarySystemBackgroundColor;
     }
     if([p[@"colorMode"] isEqual:@"custom"]){NSArray *v=p[@"customColor"];return [UIColor colorWithRed:[v[0] doubleValue] green:[v[1] doubleValue] blue:[v[2] doubleValue] alpha:1];}
     return KBPurple();
@@ -345,6 +339,10 @@ static BOOL KBSuspended;
     }
     if(@available(iOS 16.0,*)){
         UIPasteControlConfiguration *configuration=[UIPasteControlConfiguration new];configuration.displayMode=UIPasteControlDisplayModeIconOnly;
+        configuration.baseBackgroundColor=UIColor.tertiarySystemFillColor;
+        configuration.baseForegroundColor=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
+            return [@[@"automatic",@"adaptive",@"glass"] containsObject:KBPrefs()[@"colorMode"]]?[UIColor.labelColor resolvedColorWithTraitCollection:traits]:KBForeground(traits);
+        }];
         _paste=[[UIPasteControl alloc] initWithConfiguration:configuration];_paste.accessibilityLabel=KT(@"paste");
         [_paste.widthAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
     }
@@ -402,20 +400,21 @@ static BOOL KBSuspended;
     if([self.target conformsToProtocol:@protocol(UITextInputTraits)])KBHostAppearance=((id<UITextInputTraits>)self.target).keyboardAppearance;
     UIUserInterfaceStyle style=KBHostAppearance==UIKeyboardAppearanceDark?UIUserInterfaceStyleDark:KBHostAppearance==UIKeyboardAppearanceLight?UIUserInterfaceStyleLight:UIUserInterfaceStyleUnspecified;
     self.overrideUserInterfaceStyle=style;
-    BOOL glass=[KBPrefs()[@"colorMode"] isEqual:@"glass"]&&!UIAccessibilityIsReduceTransparencyEnabled();
+    BOOL material=[@[@"automatic",@"adaptive",@"glass"] containsObject:KBPrefs()[@"colorMode"]];
+    BOOL glass=material&&!UIAccessibilityIsReduceTransparencyEnabled();
     NSString *effectKey=[NSString stringWithFormat:@"%d/%ld",glass,(long)self.traitCollection.userInterfaceStyle];
     if(![_effectKey isEqual:effectKey]){
         _effectKey=effectKey;UIVisualEffect *effect=nil;
         if(glass){
             effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
 #if defined(__IPHONE_26_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_26_0
-            if(@available(iOS 26.0,*)){effect=[UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];}
+            if(@available(iOS 26.0,*)){UIGlassEffect *nativeGlass=[UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];nativeGlass.interactive=YES;effect=nativeGlass;}
 #endif
         }
         _toolEffect.effect=effect;_emojiEffect.effect=effect;
     }
-    _toolCap.backgroundColor=KBBarColor();_emojiCap.backgroundColor=KBBarColor();
-    UIColor *foreground=KBForeground(self.traitCollection);
+    _toolCap.backgroundColor=glass?UIColor.clearColor:KBBarColor();_emojiCap.backgroundColor=_toolCap.backgroundColor;
+    UIColor *foreground=material?UIColor.labelColor:KBForeground(self.traitCollection);
     for(UIButton *button in _buttons.allValues){button.tintColor=foreground;[button setTitleColor:foreground forState:UIControlStateNormal];}
     // Resolve row count and height before measuring, including rotation to compact layout.
     BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
