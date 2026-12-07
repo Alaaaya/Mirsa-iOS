@@ -144,13 +144,12 @@ actor MirsaStoreOnDeviceClient {
         if let previous = value.selected ?? pendingLoginID, previous != id {
             try await client(previous).stopDownloadsAndPurge()
         }
+        // A locked or malformed saved session is not an explicit logout.
+        // Resolve it before changing the persisted selection.
+        let account = try await client(id).currentAccount()
         pendingLoginID = nil
-        value.selected = nil
+        value.selected = account == nil ? nil : id
         try saveRegistry(value)
-        if try await client(id).currentAccount() != nil {
-            value.selected = id
-            try saveRegistry(value)
-        }
     }
     /// Removing the selected account leaves other saved sessions unselected.
     func removeAccount(id: String) async throws {
@@ -362,12 +361,9 @@ actor MirsaStoreOnDeviceClient {
         try checkSelection(local, generation: run)
         if let session = error as? MirsaStoreSessionError,
            session == .verificationRequired || session == .sessionExpired {
-            var value = try loadRegistry()
-            let id = value.selected
-            value.selected = nil
-            try saveRegistry(value)
-            pendingLoginID = session == .verificationRequired ? id : nil
-            generation &+= 1
+            // Preserve the selected account and durable credentials. The error
+            // requests authentication, not deletion or a registry logout.
+            pendingLoginID = session == .verificationRequired ? try loadRegistry().selected : nil
         }
         throw error
     }
@@ -429,6 +425,14 @@ actor MirsaStoreOnDeviceClient {
         } catch {
             try handleDownloadFailure(error, local: local, generation: run)
         }
+    }
+    func cancelVerification() async throws {
+        guard !switching else { throw MirsaStoreError.busy }
+        let selected = try loadRegistry().selected
+        if let id = pendingLoginID ?? selected {
+            await client(id).cancelVerification()
+        }
+        pendingLoginID = nil
     }
     func signOut() async throws {
         guard !switching else { throw MirsaStoreError.busy }

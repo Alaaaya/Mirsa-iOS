@@ -1,17 +1,17 @@
 import Foundation
 import ApplePackage
-struct MirsaStoreApp { var requestedCountry:String? = nil; var id: Int64 = 1; var bundleID = "test.app"; var software: Software { Software() }; init() {}; init(id:Int64,bundleID:String,name:String,version:String,price:Double?,artworkURL:String,requestedCountry:String? = nil) {self.id=id;self.bundleID=bundleID;self.requestedCountry=requestedCountry}; init(_ s: Software,requestedCountry:String? = nil) { id=s.id;bundleID=s.bundleID;self.requestedCountry=requestedCountry } }
+struct MirsaStoreApp { var platform:EntityType = .iPhone; var requestedCountry:String? = nil; var id: Int64 = 1; var bundleID = "test.app"; var software: Software { Software() }; init() {}; init(id:Int64,bundleID:String,name:String,version:String,price:Double?,artworkURL:String,requestedCountry:String? = nil, platform:EntityType = .iPhone) {self.platform=platform;self.id=id;self.bundleID=bundleID;self.requestedCountry=requestedCountry}; init(_ s: Software,requestedCountry:String? = nil) { id=s.id;bundleID=s.bundleID;self.requestedCountry=requestedCountry } }
 struct MirsaStoreAccount: Equatable { let email: String;let country:String;let name:String }
 enum MirsaStoreLogin: Equatable { case signedIn(MirsaStoreAccount), verificationRequired }
-enum MirsaStoreError: Error, Equatable { case busy, signedOut, invalidInput, invalidPackage, untrustedURL, serviceUnavailable, operationCancelled, invalidVerificationCode, verificationPasswordChanged, duplicateVerificationCode, verificationRequired, licenseRequired, freeAppsOnly, keychain(Int32) }
+enum MirsaStoreError: Error, Equatable { case macDownloadUnsupported, busy, signedOut, invalidInput, invalidPackage, untrustedURL, serviceUnavailable, operationCancelled, invalidVerificationCode, verificationPasswordChanged, duplicateVerificationCode, verificationRequired, licenseRequired, freeAppsOnly, keychain(Int32) }
 enum MirsaStoreSessionError: Error { case verificationRequired, sessionExpired }
 enum MirsaStoreReauthentication { static var report: (() -> Void)? }
 struct MirsaStorePurchaseAuthorization: Error {}
 struct MirsaStoreAuthDiagnostic: Error { var appleCode:String?; init(_ e: AuthenticationServiceError) {} }
 protocol MirsaStoreVault { func read(_ key:String)throws->Data?;func write(_ data:Data,key:String)throws;func remove(_ key:String)throws }
 final class MirsaStoreKeychain: MirsaStoreVault {
- var data:[String:Data]=[:]
- func read(_ key:String)throws->Data? { data[key] }
+ var data:[String:Data]=[:]; var failRead=false
+ func read(_ key:String)throws->Data? { if failRead { throw MirsaStoreError.keychain(-25308) };return data[key] }
  func write(_ value:Data,key:String)throws { data[key]=value }
  func remove(_ key:String)throws { data[key]=nil }
 }
@@ -85,3 +85,10 @@ enum StoreSearchQuery { case name(String),appID(String); static func parse(_ s:S
 extension MirsaStoreEngine { func catalogContains(app:Software,country:String)async throws->Bool? { nil };func versionMetadata(account:inout Account,app:Software,version:String)async throws->String { "1" } }
 
 enum MirsaStoreCommerceError: Error { case termsRequired, accountSetupRequired, subscriptionRequired, temporarilyUnavailable, accountRegionMismatch, appUnavailableInAccountRegion; static func availability(accountCountry:String,requestedCountry:String?,catalogPresent:Bool?) -> Self { .temporarilyUnavailable } }
+
+extension MirsaStoreEngine {
+ func search(term:String,country:String,limit:Int,platform:EntityType)async throws->[Software] { try await search(term:term,country:country,limit:limit) }
+ func lookup(bundleID:String,country:String,platform:EntityType)async throws->Software { try await lookup(bundleID:bundleID,country:country) }
+}
+
+enum StoreCatalogPresence { static func decode(_ data:Data,requested:Set<Int64>)throws->Set<Int64> { throw MirsaStoreError.serviceUnavailable } }

@@ -107,13 +107,16 @@ final class StoreActiveSelectionTests: XCTestCase {
                                     engine: SelectionEngine(), packages: SelectionPackages())
         let wrapper = MirsaStoreOnDeviceClient(gate: { true }, vault: vault,
                                               factory: { $0 == secondID ? second : empty })
-        let active = try await wrapper.selectedAccountID()
-        let accounts = try await wrapper.listAccounts()
-        XCTAssertNil(active)
-        XCTAssertEqual(accounts.map(\.id), [secondID])
-        try await wrapper.selectAccount(id: "legacy")
-        let stillNil = try await wrapper.selectedAccountID()
-        XCTAssertNil(stillNil)
+        let before = vault.records["native.accounts.registry"]
+        do { _ = try await wrapper.selectedAccountID(); XCTFail("Malformed account accepted") }
+        catch is DecodingError {}
+        do { _ = try await wrapper.listAccounts(); XCTFail("Malformed account listed") }
+        catch is DecodingError {}
+        do { try await wrapper.selectAccount(id: "legacy"); XCTFail("Malformed account selected") }
+        catch is DecodingError {}
+        XCTAssertEqual(vault.records["native.accounts.registry"], before)
+        let untouched = try await second.currentAccount()
+        XCTAssertNotNil(untouched)
     }
     func testRemovingActiveLeavesSavedAccountUnselectedAcrossRecreation() async throws {
         let vault = SelectionVault(), secondID = UUID().uuidString
@@ -228,8 +231,8 @@ final class StoreActiveSelectionTests: XCTestCase {
             } catch { XCTAssertEqual(error as? MirsaStoreSessionError, .verificationRequired) }
             let active = try await wrapper.selectedAccountID()
             let current = try await wrapper.currentAccount()
-            XCTAssertNil(active)
-            XCTAssertNil(current)
+            XCTAssertEqual(active, firstID)
+            XCTAssertNotNil(current)
             guard case .signedIn = try await wrapper.verify(code: "123456") else {
                 return XCTFail("Original challenge lost")
             }
@@ -240,7 +243,7 @@ final class StoreActiveSelectionTests: XCTestCase {
             XCTAssertNotNil(untouched)
         }
     }
-    func testExpiredDownloadClearsSelectionWithoutChoosingOtherSavedAccount() async throws {
+    func testExpiredDownloadPreservesSelectionAndOtherSavedAccount() async throws {
         for acquire in [false, true] {
             let vault = SelectionVault(), secondID = UUID().uuidString, engine = SelectionEngine()
             try registry(vault, ids: ["legacy", secondID], selected: "legacy")
@@ -257,11 +260,11 @@ final class StoreActiveSelectionTests: XCTestCase {
                 XCTFail("Expired session accepted")
             } catch { XCTAssertEqual(error as? MirsaStoreSessionError, .sessionExpired) }
             let active = try await wrapper.selectedAccountID()
-            XCTAssertNil(active)
+            XCTAssertEqual(active, "legacy")
             let recreated = MirsaStoreOnDeviceClient(gate: { true }, vault: vault,
                                                     factory: { $0 == "legacy" ? first : second })
             let persisted = try await recreated.selectedAccountID()
-            XCTAssertNil(persisted)
+            XCTAssertEqual(persisted, "legacy")
         }
     }
     func testLateDownloadFailureDoesNotClearNewSelection() async throws {

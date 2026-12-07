@@ -19,6 +19,7 @@ actor MirsaStoreClient {
         let accountID: String
     }
     private var rememberPassword = true
+    private var authenticationRequired = false
     private var prepared = false
     private var busy = false
     private var invalidating = false
@@ -50,6 +51,7 @@ actor MirsaStoreClient {
 
     func currentAccount() throws -> MirsaStoreAccount? {
         try prepare()
+        guard !authenticationRequired else { throw MirsaStoreSessionError.sessionExpired }
         return try loadAccount().map(summary)
     }
 
@@ -158,6 +160,11 @@ actor MirsaStoreClient {
         StoreResumeStore.clearAll()
     }
 
+    func cancelVerification() {
+        challenge = nil
+        try? vault.remove("challenge")
+    }
+
     func signOut() async throws {
         try await stopDownloadsAndPurge()
         try removeSession()
@@ -166,6 +173,8 @@ actor MirsaStoreClient {
     private func removeSession() throws {
         // Keep the stable machine identifier; deleting it on each logout changes identity.
         liveAccount = nil
+        authenticationRequired = false
+        try vault.remove("authenticationRequired")
         var deletionError: Error?
         do { try vault.remove("reauth") } catch { deletionError = error }
         do { try vault.remove("account") } catch { deletionError = error }
@@ -412,19 +421,27 @@ actor MirsaStoreClient {
             try check(run)
             if let auth = error as? AuthenticationError, case .verificationCodeRequired = auth {
                 // Keep only the bounded in-memory challenge so the code screen can continue it.
-                liveAccount = nil
-                try vault.remove("account")
+                try markAuthenticationRequired()
                 throw MirsaStoreSessionError.verificationRequired
             }
-            throw try endExpiredSession()
+            // Authentication transport/setup errors are not proof of token rejection.
+            // Preserve both records and report the actual recoverable failure.
+            throw safe(error)
         }
     }
 
     private func endExpiredSession() throws -> MirsaStoreSessionError {
         invalidateSession()
         StoreResumeStore.clearAll()
-        try removeSession()
+        try markAuthenticationRequired()
         return .sessionExpired
+    }
+
+    private func markAuthenticationRequired() throws {
+        // Persist the rejection across termination. Keep the original account and
+        // remembered credential intact; only an explicit sign-out removes them.
+        authenticationRequired = true
+        try vault.write(Data([1]), key: "authenticationRequired")
     }
 
     private func flushCookies(_ owner: Account) throws {
@@ -469,6 +486,8 @@ actor MirsaStoreClient {
             try vault.remove("reauth")
         }
         try persist(owner)
+        try vault.remove("authenticationRequired")
+        authenticationRequired = false
         challenge = nil
         try vault.remove("challenge")
         return .signedIn(result)
@@ -502,6 +521,7 @@ actor MirsaStoreClient {
             // Never opt a legacy password into remembered credentials implicitly.
             try persist(account)
         }
+        authenticationRequired = try vault.read("authenticationRequired") != nil
         machineGUID = guid
         engine.configure(guid: guid)
         prepared = true
@@ -573,14 +593,16 @@ actor MirsaStoreClient {
     private func loadAccount() throws -> Account? {
         if let liveAccount { return liveAccount }
         guard let data = try vault.read("account") else { return nil }
-        guard let owner = try? JSONDecoder().decode(Account.self, from: data),
+        let owner = try JSONDecoder().decode(Account.self, from: data)
+        guard
               !owner.email.isEmpty, !owner.passwordToken.isEmpty,
               !owner.directoryServicesIdentifier.isEmpty,
-              owner.directoryServicesIdentifier.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+              owner.directoryServicesIdentifier.utf8.allSatisfy({ (48...57).contains($0) }) else { throw MirsaStoreError.invalidInput }
         liveAccount = owner
         return owner
     }
     private func requiredAccount() throws -> Account {
+        guard !authenticationRequired else { throw MirsaStoreSessionError.sessionExpired }
         guard let account = try loadAccount() else { throw MirsaStoreError.signedOut }
         return account
     }
@@ -673,11 +695,10 @@ actor MirsaStoreClient {
             // was why a signed-in user was sent back to sign in for every app they never owned.
             if Self.purchaseNeedsPassword(diagnostic) { return MirsaStorePurchaseAuthorization() }
             if diagnostic.requiresReauthentication {
-                // Explicit owner policy: drop only the rejected Apple store session.
-                // Preserve stable machine identity, saved apps, signing accounts and all files.
+                // Reject the token without deleting the saved account or credentials.
                 invalidateSession()
                 StoreResumeStore.clearAll()
-                do { try removeSession() } catch { return MirsaStoreError.serviceUnavailable }
+                do { try markAuthenticationRequired() } catch { return MirsaStoreError.serviceUnavailable }
             }
             return diagnostic
         }

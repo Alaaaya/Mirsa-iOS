@@ -10,10 +10,14 @@ import ZIPFoundation
 
 private final class StoreTestVault: MirsaStoreVault {
     var data: [String: Data] = [:]
+    var failRead = false
     var failWrite = false
     var failDeleteAccount = false
     var removed: [String] = []
-    func read(_ key: String) throws -> Data? { data[key] }
+    func read(_ key: String) throws -> Data? {
+        if failRead { throw MirsaStoreError.keychain(-25308) }
+        return data[key]
+    }
     func write(_ data: Data, key: String) throws {
         if failWrite { throw MirsaStoreError.keychain(-1) }
         self.data[key] = data
@@ -142,6 +146,58 @@ private actor StoreAccountGatePause {
 }
 
 final class MirsaStoreClientTests: XCTestCase {
+    func testRelaunchAndTransientLockedKeychainNeverDeleteCredentials() async throws {
+        let vault = StoreTestVault()
+        let first = MirsaStoreClient(vault: vault, engine: StoreTestEngine())
+        _ = try await first.signIn(email: "owner@example.invalid", password: "fixture-password")
+        let saved = vault.data
+        vault.failRead = true
+        let relaunched = MirsaStoreClient(vault: vault, engine: StoreTestEngine())
+        do { _ = try await relaunched.currentAccount(); XCTFail("Locked Keychain accepted") }
+        catch MirsaStoreError.keychain {}
+        XCTAssertEqual(vault.data, saved)
+        vault.failRead = false
+        let restored = try await relaunched.currentAccount()
+        XCTAssertNotNil(restored)
+        XCTAssertEqual(vault.data["account"], saved["account"])
+        XCTAssertEqual(vault.data["reauth"], saved["reauth"])
+    }
+
+    func testMalformedAccountDoesNotBecomeMissingOrDeleteCredential() async throws {
+        let vault = StoreTestVault()
+        vault.data["account"] = Data("invalid fixture".utf8)
+        vault.data["reauth"] = Data("preserve fixture".utf8)
+        let client = MirsaStoreClient(vault: vault, engine: StoreTestEngine())
+        do { _ = try await client.currentAccount(); XCTFail("Malformed account accepted") }
+        catch is DecodingError {}
+        XCTAssertEqual(vault.data["account"], Data("invalid fixture".utf8))
+        XCTAssertEqual(vault.data["reauth"], Data("preserve fixture".utf8))
+    }
+
+    func testRejectedTokenSurvivesRelaunchWithoutAutomaticLogin() async throws {
+        let vault = StoreTestVault()
+        let first = MirsaStoreClient(vault: vault, engine: StoreTestEngine())
+        _ = try await first.signIn(email: "owner@example.invalid", password: "fixture-password")
+        let account = vault.data["account"], credential = vault.data["reauth"]
+        vault.data["authenticationRequired"] = Data([1])
+        let engine = StoreTestEngine()
+        let relaunched = MirsaStoreClient(vault: vault, engine: engine)
+        do { _ = try await relaunched.currentAccount(); XCTFail("Rejected session reported active") }
+        catch MirsaStoreSessionError.sessionExpired {}
+        do { _ = try await relaunched.downloadOwnedApp(MirsaStoreApp(testSoftware())); XCTFail("Rejected token used") }
+        catch MirsaStoreSessionError.sessionExpired {}
+        XCTAssertEqual(engine.authCreations, 0)
+        XCTAssertEqual(engine.manifests, 0)
+        XCTAssertEqual(vault.data["account"], account)
+        XCTAssertEqual(vault.data["reauth"], credential)
+        await relaunched.cancelVerification()
+        XCTAssertEqual(vault.data["account"], account)
+        XCTAssertEqual(vault.data["reauth"], credential)
+        try await relaunched.signOut()
+        XCTAssertNil(vault.data["account"])
+        XCTAssertNil(vault.data["reauth"])
+    }
+
     func testSignOutTerminatesPausedDownloadAndReleasesBusyBeforePurging() async throws {
         let packages = LifecycleTestPackages(started: expectation(description: "paused writer"))
         let client = MirsaStoreClient(vault: StoreTestVault(), engine: StoreTestEngine(), packages: packages)

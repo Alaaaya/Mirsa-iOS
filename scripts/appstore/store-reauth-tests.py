@@ -4,6 +4,7 @@ This is not an iOS SDK build. No network or account traffic is performed.
 """
 import argparse
 import os
+import sys
 import re
 from pathlib import Path
 import shutil
@@ -18,6 +19,7 @@ def main():
     parser.add_argument("--frontend", default=os.environ.get("SWIFT_FRONTEND") or shutil.which("swift-frontend") or "swift-frontend")
     parser.add_argument("--clang", default=os.environ.get("CLANG") or shutil.which("clang") or "clang")
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--native", action="store_true", help="Use the full installed Swift compiler, with mocked service boundaries")
     args = parser.parse_args()
     frontend = Path(shutil.which(args.frontend) or args.frontend).resolve()
     lib = frontend.parent.parent / "lib/swift/linux"
@@ -27,6 +29,32 @@ def main():
         for file in fixtures.glob("*.swift"):
             shutil.copy2(file, cwd / file.name)
         shutil.copy2(args.repo / "ios-app/AppStore/StoreClient.swift", cwd / "StoreClient.swift")
+        if sys.platform == "darwin" or args.native:
+            compiler = shutil.which("swiftc") or "swiftc"
+            for module in ("ApplePackage", "Security", "XCTest"):
+                run([compiler, "-emit-module", "-emit-object", "-parse-as-library",
+                     "-module-name", module, module + ".swift", "-o", module + ".o"], cwd)
+            common = [compiler, "-swift-version", "5", "-parse-as-library", "-I", cwd]
+            run([*common, "StoreClient.swift", "Stubs.swift", "Main.swift",
+                 "ApplePackage.o", "Security.o", "-o", "harness"], cwd)
+            run([cwd / "harness"], cwd)
+            wrapper = (args.repo / "ios-app/AppStore/StoreOnDeviceClient.swift").read_text()
+            (cwd / "StoreOnDeviceClient.swift").write_text(("import FoundationNetworking\n" if sys.platform != "darwin" else "") + wrapper)
+            selection = (args.repo / "tests/StoreActiveSelectionTests.swift").read_text()
+            selection = re.sub(r"#if canImport\(MirsaStoreKit\)[\s\S]*?#endif", "", selection)
+            (cwd / "Selection.swift").write_text(selection)
+            methods = re.findall(r"func (test\w+)\(", selection)
+            (cwd / "SelectionMain.swift").write_text(
+                "import Foundation\n@main struct Main { static func main()async throws { "
+                "let tests=StoreActiveSelectionTests();\n" +
+                "\n".join("try await tests." + method + "()" for method in methods) +
+                '\nprint("PASS ' + str(len(methods)) +
+                ' production account selection test bodies (fatal assertion adapter)") } }\n')
+            run([*common, "StoreClient.swift", "Stubs.swift", "StoreOnDeviceClient.swift",
+                 "Selection.swift", "SelectionMain.swift", "XCTest.o", "ApplePackage.o",
+                 "Security.o", "-o", "selection"], cwd)
+            run([cwd / "selection"], cwd)
+            return
         # Import-only modules for a reduced Linux toolchain. No C APIs cross these boundaries.
         imports = cwd / "imports"
         imports.mkdir()

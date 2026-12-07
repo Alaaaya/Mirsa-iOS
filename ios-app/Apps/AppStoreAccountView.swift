@@ -1311,7 +1311,7 @@ struct AppStoreAccountView: View {
 
     private func cancelVerification() {
         password = ""; code = ""; needsCode = false
-        Task { try? await client.signOut() }
+        Task { try? await client.cancelVerification() }
     }
 
     private func signOut() {

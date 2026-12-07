@@ -37,3 +37,5 @@ public struct StoreProductDiagnostic: Error {
  public init(stage: String = "manifest", license: Bool = false, expired: Bool = false, immediate: Bool = false) { self.stage=stage; requiresLicense=license; isSessionExpired=expired; requiresImmediateReauthentication=immediate }
 }
 public struct StorefrontMetadataMissing: Error {}
+
+public enum EntityType: String, Sendable { case iPhone, iPad, mac; public var catalogEntity: String { rawValue } }

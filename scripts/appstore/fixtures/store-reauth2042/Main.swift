@@ -30,8 +30,8 @@ func expired(_ action:()async throws->URL)async throws {
    let guid=e.guid; e.failures=[StoreProductDiagnostic(expired:true),StoreProductDiagnostic(expired:true)]
    try await expired { try await c.downloadOwnedApp(MirsaStoreApp()) }
    expect(e.authCalls == 2 && e.calls == 2,"refresh bounded")
-   expect(try! v.read("account") == nil,"expired account removed")
-   expect(try! v.read("reauth") == nil,"expired credential removed")
+   expect(try! v.read("account") != nil,"expired account retained")
+   expect(try! v.read("reauth") != nil,"expired credential retained")
    expect(String(data:try! v.read("machine")!,encoding:.utf8) == guid,"GUID survives")
    count += 1
   }
@@ -62,7 +62,7 @@ func expired(_ action:()async throws->URL)async throws {
   do {
    let (c,_,e)=setup();try await login(c);e.identity="999"
    e.failures=[StoreProductDiagnostic(expired:true)]
-   try await expired { try await c.downloadOwnedApp(MirsaStoreApp()) }
+   do { _=try await c.downloadOwnedApp(MirsaStoreApp());preconditionFailure("identity mismatch accepted") } catch {}
    expect(e.calls == 1,"different DSID must not retry manifest")
    count += 1
   }
@@ -116,6 +116,54 @@ func expired(_ action:()async throws->URL)async throws {
    e.failures=[StoreProductDiagnostic(expired:true)]
    try await expired { try await c.downloadOwnedApp(MirsaStoreApp()) }
    expect(e.authCalls == 1,"turning off forbids a later silent login")
+   count += 1
+  }
+  do {
+   let (c,v,_)=setup();try await login(c)
+   let bytes=v.data
+   let engine=ApplePackageStoreEngine()
+   let restarted=MirsaStoreClient(vault:v,engine:engine,defaults:UserDefaults(suiteName:UUID().uuidString)!)
+   v.failRead=true
+   do { _=try await restarted.currentAccount();preconditionFailure("locked storage accepted") } catch MirsaStoreError.keychain(_) {}
+   expect(v.data == bytes,"locked storage modified credentials")
+   v.failRead=false
+   let restored=try await restarted.currentAccount()
+   expect(restored != nil,"retry did not restore account")
+   expect(engine.authCalls == 0,"storage retry triggered login")
+   count += 1
+  }
+  do {
+   let (_,v,_)=setup();v.data["account"]=Data("invalid fixture".utf8);v.data["reauth"]=Data("keep".utf8)
+   let bytes=v.data
+   let restarted=MirsaStoreClient(vault:v,engine:ApplePackageStoreEngine(),defaults:UserDefaults(suiteName:UUID().uuidString)!)
+   do { _=try await restarted.currentAccount();preconditionFailure("malformed account accepted") } catch is DecodingError {}
+   expect(v.data["account"] == bytes["account"] && v.data["reauth"] == bytes["reauth"],"malformed data removed credentials")
+   count += 1
+  }
+  do {
+   let (c,v,_)=setup();try await login(c);v.data["authenticationRequired"]=Data([1])
+   let account=v.data["account"], credential=v.data["reauth"]
+   let engine=ApplePackageStoreEngine()
+   let restarted=MirsaStoreClient(vault:v,engine:engine,defaults:UserDefaults(suiteName:UUID().uuidString)!)
+   do { _=try await restarted.currentAccount();preconditionFailure("rejected token accepted after restart") } catch MirsaStoreSessionError.sessionExpired {}
+   try await expired { try await restarted.downloadOwnedApp(MirsaStoreApp()) }
+   expect(engine.authCalls == 0 && engine.calls == 0,"rejected token reached commerce")
+   await restarted.cancelVerification()
+   expect(v.data["account"] == account && v.data["reauth"] == credential,"cancel verification deleted credentials")
+   try await restarted.signOut()
+   expect(v.data["account"] == nil && v.data["reauth"] == nil,"explicit logout failed to remove credentials")
+   count += 1
+  }
+  do {
+   let (c,v,e)=setup();try await login(c)
+   let account=v.data["account"], credential=v.data["reauth"]
+   e.failures=[StoreProductDiagnostic(expired:true)];e.authFailure=MirsaStoreError.serviceUnavailable
+   do { _=try await c.downloadOwnedApp(MirsaStoreApp());preconditionFailure("transport failure accepted") } catch {}
+   let before=try JSONDecoder().decode(Account.self,from:account!)
+   let after=try JSONDecoder().decode(Account.self,from:v.data["account"]!)
+   expect(after.email == before.email && after.passwordToken == before.passwordToken && v.data["reauth"] == credential,"transport failure deleted credentials")
+   e.authFailure=nil;e.failures=[StoreProductDiagnostic(expired:true)]
+   _=try await c.downloadOwnedApp(MirsaStoreApp())
    count += 1
   }
   print("PASS \(count) production actor offline recovery scenarios")
