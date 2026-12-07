@@ -873,6 +873,10 @@ struct InstallChoiceSheet: View {
     @State private var showLogin = false
     @State private var afterLogin: AppLocation?
     @State private var showCertificate = false
+    @State private var showCertificateLog = false
+    @State private var certificateSelectionPending = false
+    @State private var certificateChosen: PersonalIdentityVault.SavedIdentity?
+    @ObservedObject private var certificateSigning = PersonalSigningOperation.shared
     @State private var savingPersonal = false
     /// #48: while the default certificate is being resolved, and the error /
     /// kept IPA a failed direct install hands to the chooser.
@@ -922,11 +926,8 @@ struct InstallChoiceSheet: View {
                                icon: "key.fill", iconTint: Color(red: 0.95, green: 0.7, blue: 0.2),
                                title: personalText("Install with certificate", "تثبيت عبر الشهادة"),
                                sub: personalText("Saved P12, no Apple ID. ∞ does not bypass certificate, profile or device limits.", "شهادتك المحفوظة، بدون Apple ID. علامة ∞ ما بتتجاوز حدود الشهادة أو البروفايل أو الجهاز."),
-                               trailing: "∞", disabled: store.busy != nil || resolvingDefault) {
+                               trailing: "∞", disabled: (store.busy != nil && !certificateSigning.running) || resolvingDefault) {
                         installWithCertificate()
-                    }
-                    .sheet(isPresented: $showCertificate) {
-                        CertificateInstallSheet(pending: current, store: store, onDone: { store.cancelPending(); dismiss() }, initialMessage: certificateError, initialRetainedURL: certificateRetainedURL)
                     }
                     .onChange(of: showCertificate) { _, shown in
                         if !shown { certificateError = nil; certificateRetainedURL = nil }
@@ -966,6 +967,7 @@ struct InstallChoiceSheet: View {
                     .appsGlass(cornerRadius: 22)
 
                     Button(L.t("choice.cancel")) { store.cancelPending(); dismiss() }
+                        .disabled(certificateSigning.running)
                         .font(.headline)
                         .foregroundStyle(.white.opacity(0.8))
                         .padding(.vertical, 8)
@@ -977,10 +979,34 @@ struct InstallChoiceSheet: View {
         .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
-        .interactiveDismissDisabled(savingPersonal)
+        .interactiveDismissDisabled(savingPersonal || certificateSigning.running)
         .disabled(savingPersonal)
         .onChange(of: store.error) { _, error in
             if error != nil { savingPersonal = false }
+        }
+        .fullScreenCover(isPresented: $showCertificateLog, onDismiss: {
+            if certificateSelectionPending {
+                certificateSelectionPending = false
+                showCertificate = true
+            }
+        }) {
+            ProjectInstallLogView(signing: certificateSigning, projectID: current.id, appName: current.name) {
+                showCertificateLog = false
+            }
+        }
+        .sheet(isPresented: $showCertificate, onDismiss: {
+            if let identity = certificateChosen {
+                certificateChosen = nil
+                installWithCertificate(identity: identity)
+            }
+        }) {
+            CertificateInstallSheet(pending: current, store: store, onDone: {
+                store.cancelPending()
+                dismiss()
+            }, initialMessage: certificateError, initialRetainedURL: certificateRetainedURL, onSelect: { identity in
+                certificateChosen = identity
+                showCertificate = false
+            })
         }
         .sheet(isPresented: $showEditor) {
             IPAEditorView(pending: current, store: store)
@@ -1001,6 +1027,7 @@ struct InstallChoiceSheet: View {
     }
 
     private func dismissThen(_ l: AppLocation) {
+        guard store.busy == nil, !certificateSigning.running else { return }
         if store.account == nil && !store.hasSavedLogin {
             afterLogin = l
             showLogin = true
@@ -1010,9 +1037,26 @@ struct InstallChoiceSheet: View {
     }
 
     /// Sounds are edited once through the purple IPA editor, before any install type.
-    private func installWithCertificate() {
+    private func installWithCertificate(identity: PersonalIdentityVault.SavedIdentity? = nil) {
+        if certificateSigning.running {
+            if certificateSigning.state?.projectID == current.id { showCertificateLog = true }
+            return
+        }
+        guard store.busy == nil else { return }
         certificateError = nil; certificateRetainedURL = nil
-        showCertificate = true
+        let imported = current
+        // Create the same production log state synchronously, before resolving
+        // protected certificate storage. No intermediate spinner or picker.
+        certificateSigning.start(projectID: imported.id, title: imported.name,
+            input: imported.originalIPA, material: identity?.material, pairingPath: "",
+            options: CertificateInstall.signingOptions(appID: imported.bundleID),
+            certificateSlotID: identity?.id, pendingImport: imported, importStore: store, selectionRequired: {
+                if showCertificateLog {
+                    certificateSelectionPending = true
+                    showCertificateLog = false
+                } else { showCertificate = true }
+            })
+        showCertificateLog = true
     }
 
     private var appHeader: some View {

@@ -66,6 +66,30 @@ enum CertificateInstall {
         return deviceIncluded(identity, udid: udid) == true
     }
 
+    enum Route: Equatable {
+        case automatic(String), choose, unavailable
+    }
+    /// Selection is not an authorization verdict. The production signer still
+    /// validates the profile, entitlements, certificate and device before use.
+    static func route(usableIDs: [String], defaultID: String?, cancelled: Bool = false) -> Route {
+        guard !cancelled else { return .unavailable }
+        if let defaultID, usableIDs.contains(defaultID) { return .automatic(defaultID) }
+        if usableIDs.count == 1 { return .automatic(usableIDs[0]) }
+        return usableIDs.isEmpty ? .unavailable : .choose
+    }
+    static func resolve() async throws -> PersonalIdentityVault.SavedIdentity? {
+        try await PersonalIdentityVault.offMain {
+            let udid = try? OwnCertificateDevice.require()
+            let usable = try PersonalIdentityVault.savedIdentities().filter {
+                ($0.expiry.map { $0 > Date() } ?? true) && deviceIncluded($0, udid: udid) != false
+            }
+            switch route(usableIDs: usable.map(\.id), defaultID: try PersonalIdentityVault.explicitSelectedID()) {
+            case .automatic(let id): return usable.first { $0.id == id }
+            case .choose, .unavailable: return nil
+            }
+        }
+    }
+
     // Snapshot the import/source toggle before the asynchronous signing attempt.
     static func signingOptions(appID: String?) -> PersonalProjectOptions {
         var options = PersonalProjectOptions()
@@ -140,6 +164,7 @@ struct CertificateInstallSheet: View {
     let pending: PendingImport
     @ObservedObject var store: AppsStore
     let onDone: () -> Void
+    let onSelect: ((PersonalIdentityVault.SavedIdentity) -> Void)?
     /// Fast-path leftovers (#48): when the direct install with the default
     /// certificate fails, the chooser opens with the error (and the kept
     /// signed IPA, when there is one) instead of swallowing it.
@@ -163,10 +188,12 @@ struct CertificateInstallSheet: View {
     /// leftovers (initialMessage / initialRetainedURL), and the memberwise
     /// initializer does not accept them.
     init(pending: PendingImport, store: AppsStore, onDone: @escaping () -> Void,
-         initialMessage: String? = nil, initialRetainedURL: URL? = nil) {
+         initialMessage: String? = nil, initialRetainedURL: URL? = nil,
+         onSelect: ((PersonalIdentityVault.SavedIdentity) -> Void)? = nil) {
         self.pending = pending
         self.store = store
         self.onDone = onDone
+        self.onSelect = onSelect
         self.initialMessage = initialMessage
         self.initialRetainedURL = initialRetainedURL
     }
@@ -257,6 +284,7 @@ struct CertificateInstallSheet: View {
             message = personalText("This device is not in this profile. Installation is blocked. Add the device UDID in your Apple developer account and import the new profile.", "هالجهاز مو مضاف بهالبروفايل — التثبيت موقوف. أضف UDID الجهاز ببوابة Apple واستورد البروفايل الجديد.")
             return
         }
+        if let onSelect { onSelect(identity); return }
         working = true; message = nil
         Task {
             do {

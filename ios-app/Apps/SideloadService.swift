@@ -30,12 +30,19 @@ enum Keychain {
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
         ]
-        SecItemDelete(base as CFDictionary)
+        // A transient missing value is not consent to erase persisted credentials.
+        // Only explicit signOut() calls wipe(). Updating in place also keeps the
+        // old bytes intact if protected storage is unavailable or a write fails.
         guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        let changes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let status = SecItemUpdate(base as CFDictionary, changes as CFDictionary)
+        guard status == errSecItemNotFound else { return }
         var add = base
-        add[kSecValueData as String] = data
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
+        changes.forEach { add[$0.key] = $0.value }
+        _ = SecItemAdd(add as CFDictionary, nil)
     }
 
     /// Every item this app keeps (Apple ID login, signing key, session), for

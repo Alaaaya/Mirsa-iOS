@@ -129,6 +129,8 @@ enum PersonalIdentityVault {
         let list = try collection()
         return list.entries.first(where: { $0.id == list.selected })?.material ?? list.entries.first?.material
     }
+    /// An absent saved preference must not silently choose the first of several certificates.
+    static func explicitSelectedID() throws -> String? { try collection().selected }
     static func selectedID() throws -> String? {
         let list = try collection()
         return list.selected ?? list.entries.first?.id

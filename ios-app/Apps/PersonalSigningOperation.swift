@@ -166,13 +166,17 @@ final class PersonalSigningOperation: ObservableObject {
         control?.cancelByUser()
     }
 
-    func start(projectID: UUID, title: String, input: URL, material: PersonalIdentityVault.Material,
+    func start(projectID: UUID, title: String, input: URL, material: PersonalIdentityVault.Material?,
                pairingPath: String, options: PersonalProjectOptions, selectedTweakIDs: [UUID] = [],
-               linkedPlan: LinkedDeviceNotifications.Plan? = nil) {
+               linkedPlan: LinkedDeviceNotifications.Plan? = nil,
+               certificateSlotID: String? = nil, pendingImport: PendingImport? = nil,
+               importStore: AppsStore? = nil,
+               selectionRequired: (() -> Void)? = nil) {
         guard !running else { return }
         if let previous = state?.result?.url {
             MirsaManagedTmp.end(previous.deletingLastPathComponent())
         }
+        importStore?.busy = personalText("Signing with certificate", "عم نوقّع بالشهادة")
         let id = options.attemptID
         let control = PersonalSigningControl()
         self.control = control
@@ -193,9 +197,28 @@ final class PersonalSigningOperation: ObservableObject {
         }
         // Deliberately NOT attached to SwiftUI .task; leaving the screen cannot cancel it.
         Task {
+            defer { importStore?.busy = nil }
             do {
                 do {
-                    _ = try await CertificateOTA.install(source: input, sourceIsArchive: true, control: control, material: material, options: options, projectID: projectID,
+                    var resolvedMaterial = material
+                    var resolvedSlot = certificateSlotID
+                    if resolvedMaterial == nil {
+                        let identity = try await CertificateInstall.resolve()
+                        try control.checkpoint()
+                        try Task.checkCancellation()
+                        guard let identity else {
+                            self.state?.running = false
+                            MirsaOperationProgress.shared.finish(operation)
+                            self.finishActivity(success: false)
+                            self.endBackgroundTime()
+                            self.control = nil
+                            selectionRequired?()
+                            return
+                        }
+                        resolvedMaterial = identity.material
+                        resolvedSlot = identity.id
+                    }
+                    _ = try await CertificateOTA.install(source: input, sourceIsArchive: true, control: control, material: resolvedMaterial, options: options, projectID: pendingImport == nil ? projectID : nil,
                         signingProgress: { event in self.receive(event, id: id, operation: operation) },
                         retainedArchive: { url in
                             guard self.state?.id == id else { return }
@@ -203,7 +226,9 @@ final class PersonalSigningOperation: ObservableObject {
                             #if DEBUG
                             self.didRetainArchiveForTesting?()
                             #endif
-                        })
+                        }, certificateSlotID: resolvedSlot,
+                        autoUpdateSourceBundleID: pendingImport?.sourceBundleID ?? pendingImport?.bundleID,
+                        autoUpdatePendingImport: pendingImport)
                     if let current = self.state {
                         var done = current
                         done.addLog(State.source(for: done.stage), PersonalSigningLabels.stage(done.stage) + " (" + String(format: "%.1fs", Date().timeIntervalSince(done.stageStartedAt)) + ")")

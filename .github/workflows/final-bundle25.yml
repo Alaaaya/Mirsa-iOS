@@ -172,6 +172,7 @@ jobs:
         run: |
           python3 scripts/test-apps-error-recursion.py
           python3 scripts/test-install-sheet-background.py
+          python3 scripts/test-certificate-import-runtime.py
           python3 scripts/test_ui_language_policy.py
       - name: Reject missing or invalid packaged MP3 runtime dependencies
         run: |
