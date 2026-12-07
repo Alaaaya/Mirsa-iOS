@@ -342,7 +342,7 @@ static BOOL LEValidEdit(id obj) {
 
 // Selection frame: purple border, translucent fill, corner ticks and a class tag.
 @interface MirsaLiveEditHighlight : UIView
-@property(nonatomic,strong) UILabel *tag;
+@property(nonatomic,strong) UILabel *tagLabel;
 @end
 @implementation MirsaLiveEditHighlight
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -355,11 +355,11 @@ static BOOL LEValidEdit(id obj) {
             tick.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];
             tick.tag=100+i;[self addSubview:tick];
         }
-        _tag=[[UILabel alloc] initWithFrame:CGRectZero];
-        _tag.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];
-        _tag.textColor=UIColor.whiteColor;_tag.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
-        _tag.textAlignment=NSTextAlignmentCenter;_tag.layer.cornerRadius=4;_tag.clipsToBounds=YES;
-        [self addSubview:_tag];
+        _tagLabel=[[UILabel alloc] initWithFrame:CGRectZero];
+        _tagLabel.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];
+        _tagLabel.textColor=UIColor.whiteColor;_tagLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        _tagLabel.textAlignment=NSTextAlignmentCenter;_tagLabel.layer.cornerRadius=4;_tagLabel.clipsToBounds=YES;
+        [self addSubview:_tagLabel];
     }
     return self;
 }
@@ -368,10 +368,10 @@ static BOOL LEValidEdit(id obj) {
     CGFloat s=10;
     NSArray *points=@[[NSValue valueWithCGPoint:CGPointMake(-s/2,-s/2)],[NSValue valueWithCGPoint:CGPointMake(self.bounds.size.width-s/2,-s/2)],[NSValue valueWithCGPoint:CGPointMake(-s/2,self.bounds.size.height-s/2)],[NSValue valueWithCGPoint:CGPointMake(self.bounds.size.width-s/2,self.bounds.size.height-s/2)]];
     for(NSUInteger i=0;i<4;i++){UIView *tick=[self viewWithTag:100+i];CGPoint p=[points[i] CGPointValue];tick.frame=CGRectMake(p.x,p.y,s,s);}
-    [self.tag sizeToFit];
-    CGRect tagFrame=CGRectMake(0,-self.tag.bounds.size.height-6,self.tag.bounds.size.width+16,self.tag.bounds.size.height+6);
+    [self.tagLabel sizeToFit];
+    CGRect tagFrame=CGRectMake(0,-self.tagLabel.bounds.size.height-6,self.tagLabel.bounds.size.width+16,self.tagLabel.bounds.size.height+6);
     if(CGRectGetMinY(tagFrame)<0)tagFrame.origin.y=self.bounds.size.height+6;
-    self.tag.frame=tagFrame;
+    self.tagLabel.frame=tagFrame;
 }
 @end
 
@@ -751,7 +751,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     self.selected=v;[self updateInfo];if(self.observed.count<5000)[self.observed addObject:v];[self.highlight removeFromSuperview];
     MirsaLiveEditHighlight *frame=[[MirsaLiveEditHighlight alloc] initWithFrame:[self highlightFrameForView:v]];
     frame.accessibilityIdentifier=[LEName stringByAppendingString:@".highlight"];
-    frame.tag.text=NSStringFromClass(v.class);
+    frame.tagLabel.text=NSStringFromClass(v.class);
     self.highlight=frame;
     if(self.overlayWindow)[self.overlayWindow.rootViewController.view addSubview:frame];
     else [self.window addSubview:frame];
@@ -1108,20 +1108,30 @@ static void LEShare(UIViewController *from, NSURL *url) {
             [_stack addArrangedSubview:field];_placeholderField=field;
         }
         [_stack addArrangedSubview:[self sectionLabel:LT(@"textColor")]];
-        [_stack addArrangedSubview:[self colorRowForKey:@"textColor" current:LETextColor(target) hexField:&_textHexField]];
+        UITextField *textHex=nil;
+        [_stack addArrangedSubview:[self colorRowForKey:@"textColor" current:LETextColor(target) hexField:&textHex]];
+        _textHexField=textHex;
         [_stack addArrangedSubview:[self sectionLabel:LT(@"fontName")]];
         [_stack addArrangedSubview:[self fontRow]];
     }
     [_stack addArrangedSubview:[self sectionLabel:LT(@"color")]];
-    [_stack addArrangedSubview:[self colorRowForKey:@"color" current:target.backgroundColor hexField:&_bgHexField]];
+    UITextField *bgHex=nil;
+    [_stack addArrangedSubview:[self colorRowForKey:@"color" current:target.backgroundColor hexField:&bgHex]];
+    _bgHexField=bgHex;
     if(LEFont(target)){
         [_stack addArrangedSubview:[self sectionLabel:LT(@"size")]];
-        [_stack addArrangedSubview:[self sliderRowForKey:@"size" value:LEFont(target).pointSize min:6 max:120 slider:&_sizeSlider valueLabel:&_sizeValue]];
+        UISlider *sizeSlider=nil;UILabel *sizeValue=nil;
+        [_stack addArrangedSubview:[self sliderRowForKey:@"size" value:LEFont(target).pointSize min:6 max:120 slider:&sizeSlider valueLabel:&sizeValue]];
+        _sizeSlider=sizeSlider;_sizeValue=sizeValue;
     }
     [_stack addArrangedSubview:[self sectionLabel:LT(@"alpha")]];
-    [_stack addArrangedSubview:[self sliderRowForKey:@"alpha" value:target.alpha min:0 max:1 slider:&_alphaSlider valueLabel:&_alphaValue]];
+    UISlider *alphaSlider=nil;UILabel *alphaValue=nil;
+    [_stack addArrangedSubview:[self sliderRowForKey:@"alpha" value:target.alpha min:0 max:1 slider:&alphaSlider valueLabel:&alphaValue]];
+    _alphaSlider=alphaSlider;_alphaValue=alphaValue;
     [_stack addArrangedSubview:[self sectionLabel:LT(@"radius")]];
-    [_stack addArrangedSubview:[self sliderRowForKey:@"radius" value:target.layer.cornerRadius min:0 max:100 slider:&_radiusSlider valueLabel:&_radiusValue]];
+    UISlider *radiusSlider=nil;UILabel *radiusValue=nil;
+    [_stack addArrangedSubview:[self sliderRowForKey:@"radius" value:target.layer.cornerRadius min:0 max:100 slider:&radiusSlider valueLabel:&radiusValue]];
+    _radiusSlider=radiusSlider;_radiusValue=radiusValue;
     [_stack addArrangedSubview:[self sectionLabel:LT(@"hide")]];
     UISwitch *hideSwitch=[UISwitch new];hideSwitch.on=target.hidden;hideSwitch.onTintColor=[self accentColor];
     [hideSwitch addTarget:self action:@selector(hiddenChanged:) forControlEvents:UIControlEventValueChanged];
@@ -1239,7 +1249,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
 - (void)fontTapped:(UIButton *)button {
     UIView *target=self.target;if(!target)return;
     [self.editor change:@"fontName" value:button.accessibilityIdentifier view:target];
-    for(UIButton *b in _fontButtons)b.backgroundColor=[b==button?[self accentColor]:[self cardColor]];
+    for(UIButton *b in _fontButtons)b.backgroundColor=(b==button?[self accentColor]:[self cardColor]);
 }
 - (UIView *)frameRow {
     UIView *target=self.target;
