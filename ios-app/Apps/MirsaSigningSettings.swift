@@ -19,17 +19,17 @@ enum MirsaCompressionLevel: String, CaseIterable, Codable {
 
     var subtitle: String {
         switch self {
-        case .fast: return tr("Smallest size, fastest pack", "أصغر حجم، أسرع ضغط")
+        case .fast: return tr("No compression, faster export, larger file", "بدون ضغط، تصدير أسرع وملف أكبر")
         case .standard: return tr("Balanced size and speed", "توازن بين الحجم والسرعة")
         case .maximum: return tr("Best compression, slowest pack", "أفضل ضغط، أبطأ تعبئة")
         }
     }
 
-    /// Deflate level for the Rust pack (zip crate): 1 / 6 / 9.
+    /// STORE / standard deflate / maximum deflate for the existing ZIP writer.
     /// The Swift BundleZip has no level API, so fast stores everything there.
     var rustLevel: Int64 {
         switch self {
-        case .fast: return 1
+        case .fast: return 0
         case .standard: return 6
         case .maximum: return 9
         }

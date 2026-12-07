@@ -588,16 +588,21 @@ enum PersonalCertificateSigner {
     static func prepare(ipa: URL, stage: URL, options: PersonalProjectOptions, applyBundleID: Bool = true,
                         arabicTranslator: ArabicTranslating? = nil,
                         runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
-                        translationProgress: RuntimeTranslationProgressSink? = nil) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
+                        translationProgress: RuntimeTranslationProgressSink? = nil,
+                        sourceComponentHashes: [String: String]? = nil) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
         // Patch #76 (S-6): refuse up front when the disk cannot hold the
         // signing (extract + inject + pack + verify), instead of failing
         // mid-operation with a cryptic ENOSPC.
         try ensureSigningRoom(for: ipa, at: stage)
         let fm = FileManager.default
+        let prepareStarted = ProcessInfo.processInfo.systemUptime
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
-        let sourceComponents = try PersonalInjectionProof.componentHashes(options)
+        let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)
+        let extractStarted = ProcessInfo.processInfo.systemUptime
+        print("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
         try IPAEditorService.run("extract", input: ipa, output: root)
+        print("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
         let app = try IPAEditorService.app(in: root)
         ArabicLocalizationPipeline.lastNotice = nil
         let runtimeAllowed = options.translateToArabic
@@ -724,7 +729,7 @@ enum PersonalCertificateSigner {
         defer { MirsaManagedTmp.end(stage) }
         try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         let hashes = try PersonalInjectionProof.componentHashes(options)
-        let (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options)
+        let (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, sourceComponentHashes: hashes)
         guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty else {
             throw SideloadError.message(PersonalSigningFileError.localized("Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }
@@ -844,7 +849,7 @@ enum PersonalCertificateSigner {
                                               translation: update))
             }
             (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
-                                            translationProgress: translationSink)
+                                            translationProgress: translationSink, sourceComponentHashes: hashes)
         }
         logPhase("prepare")
         let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)

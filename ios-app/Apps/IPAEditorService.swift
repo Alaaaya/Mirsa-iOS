@@ -15,11 +15,12 @@ enum IPAEditorService {
                     compressionLevel: Int64? = nil) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
-        // Patch #66 — every pack uses the signing compression level
-        // (fast 1 / standard 6 / maximum 9); the Rust side defaults an
-        // absent level to 6. An explicit level overrides the setting.
+        // Fast uses ZIP STORE; explicit standard/maximum still use deflate.
+        // The opt-in flag keeps legacy absent/zero Rust requests compatible.
         if operation == "pack" {
-            request["compression_level"] = compressionLevel ?? MirsaSigningSettings.compressionLevel.rustLevel
+            let level = compressionLevel ?? MirsaSigningSettings.compressionLevel.rustLevel
+            request["compression_level"] = level
+            request["store_entries"] = level == 0
         }
         if let cancellation { request["cancellation_path"] = cancellation.path }
         if let executable { request["executable"] = executable }

@@ -108,12 +108,17 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
     if let Some(p) = path.parent() {
         fs::create_dir_all(p).map_err(err)?;
     }
-    let mut out = fs::OpenOptions::new()
+    let out = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(err)?;
+    // Bounded output buffering avoids one filesystem write per inflater chunk.
+    // Read through EOF as before, so the ZIP reader still verifies its CRC.
+    use std::io::Write;
+    let mut out = io::BufWriter::with_capacity(1 << 20, out);
     let copied = io::copy(&mut reader.by_ref().take(size + 1), &mut out).map_err(err)?;
+    out.flush().map_err(err)?;
     if copied != size {
         return Err("Truncated or oversized archive entry".into());
     }
@@ -350,10 +355,11 @@ fn resident_mb() -> Option<u64> {
     None
 }
 
-/// Patch #66 — `level` is the deflate level (1 = fast, 6 = standard,
-/// 9 = maximum); large already-compressed media is always Stored.
+/// Level 0 stores bytes without deflate; levels 1 through 9 compress.
+/// Large already-compressed media is always Stored.
 /// The [mirsa-time] line reports the pack duration for the signing log.
 fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
+    if !(0..=9).contains(&level) { return Err("Invalid archive compression level".into()); }
     let pack_started = std::time::Instant::now();
     let mut files = Vec::new();
     walk(root, &mut files)?;
@@ -397,13 +403,14 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
             };
             #[cfg(not(unix))]
             let mode = 0o755;
+            let stored = level == 0 || is_stored_media(&p, m.len());
             let opt = SimpleFileOptions::default()
-                .compression_method(if is_stored_media(&p, m.len()) {
+                .compression_method(if stored {
                     zip::CompressionMethod::Stored
                 } else {
                     zip::CompressionMethod::Deflated
                 })
-                .compression_level(if is_stored_media(&p, m.len()) { None } else { Some(level) })
+                .compression_level(if stored { None } else { Some(level) })
                 .unix_permissions(mode & 0o777);
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
@@ -1541,6 +1548,9 @@ struct Request {
     /// 6 = standard, 9 = maximum). 0/absent means the standard level.
     #[serde(default)]
     compression_level: i64,
+    /// Explicit opt-in preserves legacy zero/absent requests as level 6.
+    #[serde(default)]
+    store_entries: bool,
     #[serde(default)]
     executable: String,
     #[serde(default)]
@@ -1570,7 +1580,7 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
         "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
-        "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.compression_level == 0 { 6 } else { r.compression_level }),
+        "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.store_entries { 0 } else if r.compression_level == 0 { 6 } else { r.compression_level }),
         "deb" => extract_deb(Path::new(&r.input), Path::new(&r.output)),
         "tweak_import" => tweak_import::prepare(Path::new(&r.input), Path::new(&r.output), Path::new(&r.cancellation_path)),
         "deb_tweak" => extract_deb_bounded(Path::new(&r.input), Path::new(&r.output), 128 * 1024 * 1024, 128 * 1024 * 1024, 20_000),
@@ -2047,6 +2057,59 @@ mod integration_tests {
             fs::read(y.join("Payload/Test.app/Test")).unwrap(),
             b"binary"
         );
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn pack_store_opt_in_keeps_legacy_zero_deflated() {
+        let t = temporary();
+        let root = t.join("root");
+        fs::create_dir_all(root.join("Payload/Test.app")).unwrap();
+        fs::write(root.join("Payload/Test.app/Test"), b"signed binary and sealed resources").unwrap();
+        for (store, name, method) in [(true, "store.ipa", zip::CompressionMethod::Stored),
+                                     (false, "legacy.ipa", zip::CompressionMethod::Deflated)] {
+            let out = t.join(name);
+            let request: Request = serde_json::from_value(serde_json::json!({
+                "operation": "pack", "input": root, "output": out,
+                "compression_level": 0, "store_entries": store
+            })).unwrap();
+            run(request).unwrap();
+            let mut archive = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+            let mut entry = archive.by_name("Payload/Test.app/Test").unwrap();
+            assert_eq!(entry.compression(), method);
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, b"signed binary and sealed resources");
+            drop(entry); drop(archive);
+            extract_zip(&out, &t.join(name.to_owned()+".unpacked")).unwrap();
+        }
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn stored_archive_crc_corruption_still_rejected_and_cleaned() {
+        let t = temporary();
+        let root = t.join("root");
+        fs::create_dir_all(root.join("Payload/Test.app")).unwrap();
+        fs::write(root.join("Payload/Test.app/Test"), b"signed binary and sealed resources").unwrap();
+        let output = t.join("signed.ipa");
+        pack(&root, &output, 0).unwrap();
+        let mut archive = ZipArchive::new(File::open(&output).unwrap()).unwrap();
+        let offset = archive.by_name("Payload/Test.app/Test").unwrap().data_start() as usize;
+        drop(archive);
+        let mut bytes = fs::read(&output).unwrap(); bytes[offset] ^= 1;
+        fs::write(&output, bytes).unwrap();
+        let dest = t.join("unpacked");
+        assert!(extract_zip(&output, &dest).is_err());
+        assert!(!dest.exists());
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn pack_invalid_compression_level_creates_no_output() {
+        let t = temporary();
+        for level in [-1, 10] {
+            let out = t.join(format!("invalid{level}.ipa"));
+            assert!(pack(&t, &out, level).is_err());
+            assert!(!out.exists());
+        }
         fs::remove_dir_all(t).unwrap();
     }
     #[test]
