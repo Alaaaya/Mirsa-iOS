@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.33"
+  MIRSA_RELEASE_BUILD: "8.544.34"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -54,7 +54,7 @@ jobs:
           python3 - <<'PYPROOF'
           import hashlib,json,pathlib,subprocess,os
           paths=['live-edit/LiveEdit.m','live-edit/Strings.inc','live-edit/strings.json','live-edit/build.sh','ios-app/LiveEditAssets/MirsaLiveEdit.dylib']
-          proof={'scope':'native arm64 Apple SDK compile/link only, no simulator or device runtime clearance','sourceCommit':'8285de16ee1e2411cfca6421ad792aad2c2e15e0','buildCheckout':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'buildRun':os.environ['GITHUB_RUN_ID'],'files':{p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in paths}}
+          proof={'scope':'native arm64 Apple SDK compile/link only, no simulator or device runtime clearance','sourceCommit':'11fc2d1fcea66c554c84e4fd76aa0560c154e8c6','buildCheckout':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'buildRun':os.environ['GITHUB_RUN_ID'],'files':{p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in paths}}
           pathlib.Path('live-edit/build-proof.json').write_text(json.dumps(proof,indent=2)+'\n')
           PYPROOF
           codesign --verify --strict ios-app/LiveEditAssets/MirsaLiveEdit.dylib
