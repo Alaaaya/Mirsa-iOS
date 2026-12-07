@@ -3,6 +3,8 @@
 import hashlib
 import importlib.util
 import json
+import os
+import subprocess
 from pathlib import Path
 import re
 import sys
@@ -61,6 +63,71 @@ class SafetyTests(unittest.TestCase):
     def test_missing_command(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(capture.record(["/nonexistent-command"],Path(directory)/"x",1), "unavailable")
+
+    def test_command_zero_and_nonzero_classification(self):
+        previous = driver.EVIDENCE
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                driver.EVIDENCE = Path(directory)
+                self.assertTrue(driver.command("zero", [sys.executable, "-c", "print('ok')"], 2))
+                self.assertFalse(driver.command("seven", [sys.executable, "-c", "import sys;sys.exit(7)"], 2))
+        finally:
+            driver.EVIDENCE = previous
+
+    def test_exact_driver_fake_tools_preserves_fixture_failure(self):
+        # Test doubles only, not a native UIKit execution. Exercise the actual
+        # committed driver, capture helper, shell, wrapper and failure upload.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            container = root / "home/Library/Developer/CoreSimulator/Devices/FAKE/data/Containers/Data/Application/OWN"
+            (container / "Documents").mkdir(parents=True)
+            for name in ("scripts/sim-debug-once.py", "scripts/sim-debug-capture.py",
+                         "scripts/run-fixture-bounded.py", "scripts/emit-fixture-diagnostics.py",
+                         "keyboard-bar/simulator-tests.sh"):
+                target = root/name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes((ROOT/name).read_bytes())
+            binary = root/"bin"
+            binary.mkdir()
+            fake = binary/"xcrun"
+            fake.write_text("""#!/usr/bin/env python3
+import json,os,sys
+from pathlib import Path
+args=sys.argv[1:]
+with open(os.environ['TOOL_CALLS'],'a') as calls: calls.write(json.dumps(args)+'\\n')
+if args==['--sdk','iphonesimulator','--show-sdk-version']: print('26.7')
+elif args==['--sdk','iphonesimulator','--show-sdk-path']: print('/test-sdk')
+elif args[:3]==['simctl','list','devices']: print(json.dumps({'devices':{'fake-runtime':[{'udid':'FAKE','name':'iPhone fixture'}]}}))
+elif 'clang' in args: Path(args[args.index('-o')+1]).touch()
+elif args[:2]==['simctl','get_app_container']: print(os.environ['TEST_CONTAINER'])
+elif args[:2]==['simctl','launch']:
+ docs=Path(os.environ['TEST_CONTAINER'])/'Documents'
+ (docs/'KeyboardBarTests.json').write_text(json.dumps({'passed':False,'checks':117,'failures':['driver regression failure']}))
+ (docs/'KeyboardBarProgress.json').write_text(json.dumps({'stage':'driver-regression-stage','checks':117,'failures':['driver regression failure']}))
+ print('com.alaa.mirsa.keyboard.fixture: '+str(os.getppid()))
+elif args[:2]==['simctl','spawn']: print('test double only')
+""")
+            fake.chmod(0o755)
+            for name in ("codesign", "defaults", "sudo", "git"):
+                path = binary/name
+                path.write_text("#!/bin/sh\nexit 0\n")
+                path.chmod(0o755)
+            calls = root/"calls.jsonl"
+            env = dict(os.environ, PATH=str(binary)+os.pathsep+os.environ["PATH"],
+                       HOME=str(root/"home"), TEST_CONTAINER=str(container), TOOL_CALLS=str(calls))
+            result = subprocess.run([sys.executable,"scripts/sim-debug-once.py"],cwd=root,env=env,
+                                    stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=15)
+            self.assertEqual(result.returncode,1,(result.stdout,result.stderr))
+            upload = root/"sim-debug-upload"
+            self.assertTrue((upload/"outcome.json").exists(), (result.stderr, [(str(p.relative_to(root)), p.read_text(errors="replace")[:4096]) for p in (root/"sim-debug-evidence").glob("*") if p.is_file()]))
+            self.assertFalse(json.loads((upload/"outcome.json").read_text())["passed"])
+            self.assertEqual(json.loads((upload/"raw-result.json").read_text())["checks"],117)
+            self.assertIn("driver regression failure",(upload/"raw-keyboard-fixture.log").read_text())
+            commands=[json.loads(line) for line in calls.read_text().splitlines()]
+            self.assertEqual(sum(cmd[:2]==['simctl','launch'] for cmd in commands),1)
+            self.assertEqual(sum(cmd[:2]==['simctl','install'] for cmd in commands),1)
+            self.assertEqual(sum(cmd[:2]==['simctl','boot'] for cmd in commands),1)
+            self.assertTrue((upload/"upload-manifest.json").is_file())
 
     def test_exact_original_assertions_unchanged(self):
         source = (ROOT / "keyboard-bar/Tests.m").read_text()
