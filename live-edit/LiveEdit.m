@@ -10,6 +10,8 @@
 #import <sys/stat.h>
 #import <stdatomic.h>
 #import <time.h>
+#import <os/log.h>
+#import <dlfcn.h>
 
 // Live inspector for signed apps. Written from scratch for Mirsa: an in-process
 // UIKit inspector with a floating toolbar, tap selection, a searchable element
@@ -26,6 +28,27 @@ static atomic_uint_fast64_t LECaptureGeneration=0, LERawGeneration=0, LERawDeadl
 static atomic_uint LEPending=0;
 enum { LEMaxPending=12 };
 static NSMutableArray *LEFileLogEntries;
+// Diagnostics: every stage writes one public os_log line (subsystem
+// com.mirsa.liveedit, category inspector) and keeps the last 300 lines in
+// memory for the in-app "Diagnostics" page. Messages never carry user text,
+// file contents, network payloads or keychain values.
+static os_log_t LELogger(void) {
+    static os_log_t logger;static dispatch_once_t once;
+    dispatch_once(&once,^{logger=os_log_create("com.mirsa.liveedit","inspector");});
+    return logger;
+}
+static NSMutableArray<NSString *> *LELogRing;
+static void LELogRecord(NSString *line) {
+    os_log(LELogger(),"%{public}@",line);
+    void (^store)(void)=^{
+        if(!LELogRing)LELogRing=[NSMutableArray array];
+        static NSDateFormatter *f;if(!f){f=[NSDateFormatter new];f.dateFormat=@"HH:mm:ss.SSS";}
+        [LELogRing addObject:[NSString stringWithFormat:@"%@ %@",[f stringFromDate:[NSDate date]],line]];
+        while(LELogRing.count>300)[LELogRing removeObjectAtIndex:0];
+    };
+    if([NSThread isMainThread])store();else dispatch_async(dispatch_get_main_queue(),store);
+}
+#define LELOG(fmt, ...) LELogRecord([NSString stringWithFormat:@"[MirsaLiveEdit] " fmt, ##__VA_ARGS__])
 static uint64_t LENow(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 static BOOL LEAcquirePending(void) {
     unsigned n=atomic_load(&LEPending);
@@ -91,6 +114,13 @@ static BOOL LESecret(NSString *key) {
     for (NSString *word in @[@"pass",@"token",@"secret",@"auth",@"cookie",@"credential",@"session",@"apikey",@"api_key",@"pin",@"private"]) if ([s containsString:word]) return YES;
     return NO;
 }
+// Identifier words that mark a credential view. Narrower than LESecret so that
+// ordinary identifiers ("spinner", "author", "pinned") never block selection.
+static BOOL LESensitiveIdentifier(NSString *identifier) {
+    NSString *s=identifier.lowercaseString;
+    for(NSString *word in @[@"password",@"passcode",@"passwd",@"secret",@"token",@"credential",@"cvv",@"cardnumber",@"apikey",@"api_key"])if([s containsString:word])return YES;
+    return NO;
+}
 static BOOL LESafeView(UIView *v) {
     NSUInteger depth=0;
     for (UIView *p=v; p; p=p.superview) {
@@ -100,7 +130,7 @@ static BOOL LESafeView(UIView *v) {
         if([p isKindOfClass:UITextField.class])contentType=[(UITextField *)p textContentType];
         if([p isKindOfClass:UITextView.class])contentType=[(UITextView *)p textContentType];
         if(contentType && [@[UITextContentTypePassword,UITextContentTypeNewPassword,UITextContentTypeOneTimeCode,UITextContentTypeUsername,UITextContentTypeCreditCardNumber] containsObject:contentType])return NO;
-        if ([p.accessibilityIdentifier hasPrefix:LEName] || LESecret(p.accessibilityIdentifier ?: @"") || p.accessibilityIdentifier.length>256) return NO;
+        if ([p.accessibilityIdentifier hasPrefix:LEName] || LESensitiveIdentifier(p.accessibilityIdentifier ?: @"") || p.accessibilityIdentifier.length>256) return NO;
         NSString *name=NSStringFromClass(p.class).lowercaseString;
         if ([name containsString:@"keyboard"] || [name containsString:@"secure"] || [name containsString:@"password"]) return NO;
     }
@@ -269,7 +299,7 @@ static NSArray *LEPath(UIView *v) {
 static BOOL LEValidEdit(id obj) {
     if (![obj isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *e=obj; NSArray *p=e[@"path"]; NSDictionary *props=e[@"props"];
-    if (![p isKindOfClass:NSArray.class] || p.count==0 || p.count>40 || ![props isKindOfClass:NSDictionary.class] || props.count>10) return NO;
+    if (![p isKindOfClass:NSArray.class] || p.count==0 || p.count>40 || ![props isKindOfClass:NSDictionary.class] || props.count>16) return NO;
     if (![e[@"version"] isKindOfClass:NSString.class] || [e[@"version"] length]>128 || ![e[@"enabled"] isKindOfClass:NSNumber.class]) return NO;
     for (id part in p) {
         if (![part isKindOfClass:NSDictionary.class]) return NO;
@@ -325,19 +355,41 @@ static BOOL LEValidEdit(id obj) {
 
 // The inspector lives in its own overlay window above the app, never inside
 // an app window: its views can never be picked, walked or edited by mistake.
-// The root view passes touches through everywhere except on inspector controls.
-@interface MirsaLiveEditOverlayView : UIView
+//
+// Touch routing (the cause of "nothing works" in the previous build): a
+// UIWindow returns itself from hitTest when no subview takes the point, so an
+// alert-level overlay window swallowed every touch on the screen. The app
+// froze and the selection tap installed on the app window never fired.
+// Now the overlay window returns nil for its own background, and the root
+// view takes a touch only while selection mode is armed (toolbar expanded,
+// no inspector sheet open). Everywhere else touches reach the app.
+static BOOL LEOverlayCapturesTouches(void);
+@interface MirsaLiveEditOverlayWindow : UIWindow
 @end
-@implementation MirsaLiveEditOverlayView
+@implementation MirsaLiveEditOverlayWindow
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit=[super hitTest:point withEvent:event];
     return hit==self?nil:hit;
 }
 @end
+@interface MirsaLiveEditOverlayView : UIView
+@end
+@implementation MirsaLiveEditOverlayView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit=[super hitTest:point withEvent:event];
+    if(hit!=self)return hit;
+    return LEOverlayCapturesTouches()?self:nil;
+}
+@end
+static UIViewController *LEAppTopController(void);
 @interface MirsaLiveEditOverlayController : UIViewController
 @end
 @implementation MirsaLiveEditOverlayController
-- (void)loadView { self.view=[[MirsaLiveEditOverlayView alloc] initWithFrame:UIScreen.mainScreen.bounds]; }
+- (void)loadView { self.view=[[MirsaLiveEditOverlayView alloc] initWithFrame:UIScreen.mainScreen.bounds];self.view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;self.view.backgroundColor=UIColor.clearColor; }
+// The overlay never takes over the app's status bar or orientation.
+- (BOOL)prefersStatusBarHidden { UIViewController *top=LEAppTopController();return top?top.prefersStatusBarHidden:NO; }
+- (UIStatusBarStyle)preferredStatusBarStyle { UIViewController *top=LEAppTopController();return top?top.preferredStatusBarStyle:UIStatusBarStyleDefault; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { UIViewController *top=LEAppTopController();return top?top.supportedInterfaceOrientations:UIInterfaceOrientationMaskAll; }
 @end
 
 // Selection frame: purple border, translucent fill, corner ticks and a class tag.
@@ -382,7 +434,7 @@ static BOOL LEValidEdit(id obj) {
 - (instancetype)initWithEditor:(MirsaLiveEditController *)editor view:(UIView *)view;
 @end
 
-@interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate>
+@interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSMutableDictionary *> *edits;
 @property(nonatomic,strong) NSDictionary<NSString *,NSArray *> *editIndex;
 @property(nonatomic,strong) NSMapTable<UIView *,NSDictionary *> *originals;
@@ -411,7 +463,12 @@ static BOOL LEValidEdit(id obj) {
 @property(nonatomic,strong) NSURL *store;
 @property(nonatomic,strong) NSHashTable<UILabel *> *secretLabels;
 @property(nonatomic,strong) NSHashTable<UIAlertController *> *secretAlerts;
+@property(nonatomic) BOOL launcherShown;
+@property(nonatomic) BOOL userClosed;
+@property(nonatomic) NSUInteger refreshCount;
 - (void)refresh;
+- (BOOL)capturesTouches;
+- (void)presentInspector:(UIViewController *)controller;
 - (void)recordSnapshot:(NSDictionary *)safe raw:(NSDictionary *)raw;
 - (void)change:(NSString *)key value:(id)value view:(UIView *)view;
 - (void)previewChange:(NSString *)key value:(id)value view:(UIView *)view;
@@ -424,6 +481,12 @@ static BOOL LEValidEdit(id obj) {
 @end
 
 static MirsaLiveEditController *LE;
+static BOOL LEOverlayCapturesTouches(void) { return LE && [LE capturesTouches]; }
+static UIViewController *LEAppTopController(void) {
+    UIViewController *v=LE.window.rootViewController;
+    while(v.presentedViewController && ![v.presentedViewController isKindOfClass:UIAlertController.class])v=v.presentedViewController;
+    return v;
+}
 static void LEShare(UIViewController *from, NSURL *url) {
     UIActivityViewController *s=[[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
     s.popoverPresentationController.sourceView=from.view;
@@ -458,24 +521,30 @@ static void LEShare(UIViewController *from, NSURL *url) {
             if ([doc isKindOfClass:NSDictionary.class] && [doc[@"bundle"] isEqual:NSBundle.mainBundle.bundleIdentifier] && [doc[@"edits"] isKindOfClass:NSArray.class] && [doc[@"edits"] count]<=300)
                 for (id e in doc[@"edits"]) if(LEValidEdit(e)) [_edits addObject:[e mutableCopy]];
         }
+        LELOG(@"controller init: bundle=%@ version=%@ savedEdits=%lu store=%@",NSBundle.mainBundle.bundleIdentifier,LEVersion(),(unsigned long)_edits.count,_store?@"ok":@"missing");
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(background) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resignActive) name:UIApplicationWillResignActiveNotification object:nil];
-        _timer=[NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:UIApplicationDidBecomeActiveNotification object:nil];
+        // Common modes: keep re-applying edits and tracking the highlight while the app scrolls.
+        _timer=[NSTimer timerWithTimeInterval:1 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
     } return self;
 }
 - (void)purgeRaw { for(NSMutableDictionary *entry in self.networkEntries)[entry removeObjectForKey:@"raw"];for(UIAlertController *alert in self.secretAlerts)alert.message=@"••••"; }
 - (void)resignActive { [self purgeRaw];self.capture=NO;self.reveal=NO;self.revealUntil=nil;for(UILabel *label in self.secretLabels)label.text=@"••••";for(UIAlertController *alert in self.secretAlerts)alert.message=@"••••";[self.network removeAllObjects]; }
-- (void)background { [self resignActive];self.authGeneration++;self.authorizedContext=nil;[self close]; }
+- (void)background { LELOG(@"app entered background: closing inspector");[self resignActive];self.authGeneration++;self.authorizedContext=nil;[self close];self.launcherShown=NO; }
 - (void)secretMessage:(NSString *)s {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:LT(@"live") message:s preferredStyle:UIAlertControllerStyleAlert];[self.secretAlerts addObject:a];
     __weak UIAlertController *weakAlert=a;
     [a addAction:[UIAlertAction actionWithTitle:LT(@"done") style:UIAlertActionStyleCancel handler:^(UIAlertAction *x){(void)x;weakAlert.message=@"••••";}]];
-    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
+    [self presentInspector:a];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{a.message=@"••••";});
 }
 - (void)save {
     NSData *d=[NSJSONSerialization dataWithJSONObject:@{@"schema":@1,@"bundle":NSBundle.mainBundle.bundleIdentifier ?: @"",@"edits":self.edits} options:0 error:nil];
-    if (d.length<=1048576) [d writeToURL:self.store options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil];
+    NSError *error=nil;
+    if (d.length<=1048576 && [d writeToURL:self.store options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:&error]) return;
+    LELOG(@"save failed: bytes=%lu error=%@",(unsigned long)d.length,error.localizedDescription ?: @"too large or not serializable");
 }
 - (UIViewController *)presenter {
     UIViewController *v=self.window.rootViewController;
@@ -492,23 +561,45 @@ static void LEShare(UIViewController *from, NSURL *url) {
     }
     return [self presenter];
 }
+// Every inspector sheet and alert goes through here. The overlay window becomes
+// key while it shows something, so text fields in the properties page and in
+// alerts receive the keyboard. refresh hands key status back to the app window
+// as soon as nothing is presented any more.
+- (void)presentInspector:(UIViewController *)controller {
+    UIViewController *from=[self inspectorPresenter];
+    if(!from){LELOG(@"present failed: no presenter for %@",NSStringFromClass(controller.class));return;}
+    if(self.overlayWindow && !self.overlayWindow.isKeyWindow)[self.overlayWindow makeKeyWindow];
+    if(controller==self.navigation)controller.presentationController.delegate=self;
+    LELOG(@"present %@ from %@",NSStringFromClass(controller.class),NSStringFromClass(from.class));
+    [from presentViewController:controller animated:YES completion:nil];
+}
+- (void)restoreAppKeyWindow {
+    if(!self.overlayWindow || !self.overlayWindow.isKeyWindow || self.overlayWindow.rootViewController.presentedViewController)return;
+    if(self.window && !self.window.hidden){[self.window makeKeyWindow];LELOG(@"key window returned to app window");}
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    (void)presentationController;LELOG(@"inspector sheet dismissed by swipe");[self restoreAppKeyWindow];
+}
+- (BOOL)capturesTouches {
+    return self.selecting && self.bar && !self.bar.hidden && self.overlayWindow && !self.overlayWindow.rootViewController.presentedViewController;
+}
 - (void)message:(NSString *)s {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:LT(@"live") message:s preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"done") style:UIAlertActionStyleCancel handler:nil]];
-    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
+    [self presentInspector:a];
 }
 - (void)ask:(NSString *)title value:(NSString *)value completion:(void (^)(NSString *))block {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *t){ t.text=value; t.autocorrectionType=UITextAutocorrectionTypeNo; }];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){(void)action; block(a.textFields.firstObject.text ?: @"");}]];
-    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
+    [self presentInspector:a];
 }
 - (void)confirm:(NSString *)title completion:(void (^)(void))block {
     UIAlertController *a=[UIAlertController alertControllerWithTitle:title message:LT(@"confirm") preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"cancel") style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:LT(@"delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){(void)x;block();}]];
-    [[self inspectorPresenter] presentViewController:a animated:YES completion:nil];
+    [self presentInspector:a];
 }
 - (void)auth:(void (^)(void))block {
     LAContext *ctx=[LAContext new]; NSError *e=nil;
@@ -535,10 +626,10 @@ static void LEShare(UIViewController *from, NSURL *url) {
     else {
         self.navigation=[[UINavigationController alloc] initWithRootViewController:l];self.navigation.view.accessibilityIdentifier=[LEName stringByAppendingString:@".navigation"];self.navigation.navigationBar.tintColor=UIColor.systemPurpleColor;
         l.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
-        [[self inspectorPresenter] presentViewController:self.navigation animated:YES completion:nil];
+        [self presentInspector:self.navigation];
     }
 }
-- (void)dismiss { [self.navigation dismissViewControllerAnimated:YES completion:nil]; }
+- (void)dismiss { if(!self.navigation.presentingViewController)return;[self.navigation dismissViewControllerAnimated:YES completion:^{[self restoreAppKeyWindow];}]; }
 - (CGRect)highlightFrameForView:(UIView *)v {
     CGRect inWindow=[v convertRect:v.bounds toView:self.window];
     if(self.overlayWindow)return [self.overlayWindow convertRect:inWindow fromWindow:self.window];
@@ -549,18 +640,41 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if (self.dirty) { self.dirty=NO; [self save]; }
     NSMutableDictionary *index=[NSMutableDictionary dictionary];
     for(NSDictionary *e in self.edits)if([e[@"enabled"] boolValue] && [e[@"version"] isEqual:LEVersion()]){NSString *name=[e[@"path"] lastObject][@"class"];if(!index[name])index[name]=[NSMutableArray array];[index[name] addObject:e];}self.editIndex=index;
+    self.refreshCount++;
+    NSUInteger appWindows=0;UIWindow *launcherWindow=nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) if ([scene isKindOfClass:UIWindowScene.class] && scene.activationState==UISceneActivationStateForegroundActive) {
         for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-            if (w==self.overlayWindow || !w.isKeyWindow || !w.rootViewController || [NSStringFromClass(w.class) containsString:@"TextEffects"]) continue;
+            // App content windows only. The old check required isKeyWindow, which
+            // dropped the app window whenever the overlay or an alert was key.
+            NSString *cls=NSStringFromClass(w.class);
+            if (w==self.overlayWindow || [w isKindOfClass:MirsaLiveEditOverlayWindow.class] || w.hidden || !w.rootViewController || w.windowLevel>=UIWindowLevelStatusBar || [cls containsString:@"TextEffects"] || [cls containsString:@"Keyboard"]) continue;
+            appWindows++;
             if (![self.windows containsObject:w]) {
                 [self.windows addObject:w]; UITapGestureRecognizer *g=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(open:)];
                 g.numberOfTouchesRequired=3;g.numberOfTapsRequired=2;g.cancelsTouchesInView=NO;g.delegate=self; [w addGestureRecognizer:g];
+                LELOG(@"attached open gesture (3 fingers, double tap) to window %@ level=%.0f key=%d root=%@",cls,(double)w.windowLevel,w.isKeyWindow,NSStringFromClass(w.rootViewController.class));
             }
+            if(!launcherWindow || w.isKeyWindow)launcherWindow=w;
             [self walk:w budget:[NSMutableArray arrayWithObject:@0]];
         }
     }
+    if(self.refreshCount<=3 || self.refreshCount%60==0)LELOG(@"refresh #%lu: appWindows=%lu activeEdits=%lu observed=%lu overlay=%d",(unsigned long)self.refreshCount,(unsigned long)appWindows,(unsigned long)self.editIndex.count,(unsigned long)self.observed.count,self.overlayWindow!=nil);
+    if(!appWindows && self.refreshCount<=3)LELOG(@"refresh: no foreground app window yet (scenes=%lu)",(unsigned long)UIApplication.sharedApplication.connectedScenes.count);
+    // Show the collapsed launcher dot once per foreground session, so the
+    // inspector is reachable even where the system keeps the three-finger
+    // double tap for itself (iOS uses it for Undo in text contexts).
+#ifndef LE_TESTING
+    if(launcherWindow && !self.launcherShown && !self.userClosed && !self.bar){self.launcherShown=YES;[self showInspectorInWindow:launcherWindow expanded:NO];}
+#else
+    (void)launcherWindow;
+#endif
+    [self restoreAppKeyWindow];
     if (self.reveal && [self.revealUntil timeIntervalSinceNow]<=0) {self.reveal=NO;self.revealUntil=nil;[self purgeRaw];}
     if (self.selected && self.highlight.superview) {self.highlight.frame=[self highlightFrameForView:self.selected];[self.highlight setNeedsLayout];[self updateInfo];}
+}
+// The open gesture never competes with the app's own recognizers.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)other;return g!=self.selectionTap;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
     if (g==self.selectionTap) return self.selecting && !self.navigation.presentingViewController && ![t.view isDescendantOfView:self.bar] && ![t.view isDescendantOfView:self.dot];
@@ -642,11 +756,13 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)change:(NSString *)key value:(id)value { [self change:key value:value view:self.selected]; }
 - (void)change:(NSString *)key value:(id)value view:(UIView *)view {
-    if(!view || !LESafeView(view))return;
+    if(!view || !LESafeView(view)){LELOG(@"change %@ ignored: no view or protected view",key);return;}
     NSMutableDictionary *found=[self editForView:view create:YES];
-    if(!found){[self message:LT(@"limit")];return;}
-    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
-    if(LEValidEdit(found)){[self apply:p to:view];[self save];}
+    if(!found){LELOG(@"change %@ ignored: edit limit reached",key);[self message:LT(@"limit")];return;}
+    NSDictionary *before=found[@"props"];
+    NSMutableDictionary *p=[before mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
+    if(LEValidEdit(found)){[self apply:p to:view];[self save];LELOG(@"change %@ applied to %@ (props=%lu edits=%lu)",key,NSStringFromClass(view.class),(unsigned long)p.count,(unsigned long)self.edits.count);}
+    else {found[@"props"]=before;LELOG(@"change %@ rejected by validation on %@",key,NSStringFromClass(view.class));[self message:LT(@"invalid")];}
 }
 // Live preview: applies immediately and marks the edit dirty; the refresh
 // timer persists it within a second, so sliders and typing stay smooth.
@@ -654,19 +770,35 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if(!view || !LESafeView(view))return;
     NSMutableDictionary *found=[self editForView:view create:YES];
     if(!found)return;
-    NSMutableDictionary *p=[found[@"props"] mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
+    NSDictionary *before=found[@"props"];
+    NSMutableDictionary *p=[before mutableCopy];p[key]=value;if([key isEqual:@"text"] && [view isKindOfClass:UIButton.class])p[@"buttonState"]=@([(UIButton *)view state]);found[@"props"]=p;found[@"enabled"]=@YES;
     if(LEValidEdit(found)){[self apply:p to:view];self.dirty=YES;}
+    else found[@"props"]=before;
 }
 
 - (void)open:(UITapGestureRecognizer *)g {
-    if(self.bar){[self close];return;}self.window=(UIWindow *)g.view;
+    LELOG(@"open gesture recognized on %@ (state=%ld)",NSStringFromClass(g.view.class),(long)g.state);
+    if(g.state!=UIGestureRecognizerStateRecognized && g.state!=UIGestureRecognizerStateEnded)return;
+    if(self.bar && !self.bar.hidden){[self close];self.userClosed=YES;return;}
+    if(self.bar){[self expandToolbar];return;}
+    self.userClosed=NO;
+    [self showInspectorInWindow:(UIWindow *)g.view expanded:YES];
+}
+- (void)showInspectorInWindow:(UIWindow *)appWindow expanded:(BOOL)expanded {
+    if(self.bar || ![appWindow isKindOfClass:UIWindow.class])return;
+    self.window=appWindow;
     UIWindowScene *scene=(UIWindowScene *)self.window.windowScene;
     if(scene){
-        self.overlayWindow=[[UIWindow alloc] initWithWindowScene:scene];
+        self.overlayWindow=[[MirsaLiveEditOverlayWindow alloc] initWithWindowScene:scene];
+        self.overlayWindow.frame=scene.coordinateSpace.bounds;
         self.overlayWindow.windowLevel=UIWindowLevelAlert+1;
+        self.overlayWindow.backgroundColor=UIColor.clearColor;
+        self.overlayWindow.accessibilityIdentifier=[LEName stringByAppendingString:@".overlay"];
         self.overlayWindow.rootViewController=[MirsaLiveEditOverlayController new];
         self.overlayWindow.hidden=NO;
-    }
+        [self.overlayWindow layoutIfNeeded];
+        LELOG(@"overlay window created: frame=%@ level=%.0f scene=%@",NSStringFromCGRect(self.overlayWindow.frame),(double)self.overlayWindow.windowLevel,scene.session.persistentIdentifier);
+    } else LELOG(@"app window has no scene: inspector falls back to the app window itself");
     UIView *container=self.overlayWindow.rootViewController.view ?: self.window;
     CGFloat width=MIN(container.bounds.size.width-24,480);
     CGRect barFrame=CGRectMake((container.bounds.size.width-width)/2,container.bounds.size.height-container.safeAreaInsets.bottom-116,width,104);
@@ -689,17 +821,29 @@ static void LEShare(UIViewController *from, NSURL *url) {
     stack.frame=CGRectMake(0,0,stackWidth,50);scroll.contentSize=CGSizeMake(stackWidth,50);
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)];[bar addGestureRecognizer:pan];
     [container addSubview:bar];self.bar=bar;
-    UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(container.bounds.size.width-64,container.safeAreaInsets.top+16,44,44)];
+    // Right edge, a little above the middle: clear of navigation bars and tab bars.
+    UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(container.bounds.size.width-container.safeAreaInsets.right-56,floor(container.bounds.size.height*0.42),44,44)];
     dot.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:1];dot.layer.cornerRadius=22;dot.layer.borderWidth=2;dot.layer.borderColor=UIColor.whiteColor.CGColor;dot.hidden=YES;dot.accessibilityIdentifier=[LEName stringByAppendingString:@".dot"];dot.accessibilityLabel=LT(@"live");
     UITapGestureRecognizer *dotTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(expandToolbar)];[dot addGestureRecognizer:dotTap];
     UIPanGestureRecognizer *dotPan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragToolbar:)];[dot addGestureRecognizer:dotPan];
     [container addSubview:dot];self.dot=dot;
     self.selecting=YES;
-    self.selectionTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(select:)];self.selectionTap.delegate=self;self.selectionTap.cancelsTouchesInView=YES;[self.window addGestureRecognizer:self.selectionTap];
+    // Selection taps land on the overlay root view while selection is armed,
+    // so the app's own buttons do not fire while picking an element.
+    UIView *host=self.overlayWindow?self.overlayWindow.rootViewController.view:self.window;
+    self.selectionTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(select:)];self.selectionTap.delegate=self;self.selectionTap.cancelsTouchesInView=YES;[host addGestureRecognizer:self.selectionTap];
+    if(expanded)[self expandToolbar];else [self collapseToolbar];
+    LELOG(@"toolbar ready: bar=%@ dot=%@ expanded=%d host=%@ buttons=%lu",NSStringFromCGRect(bar.frame),NSStringFromCGRect(dot.frame),expanded,NSStringFromClass(host.class),(unsigned long)stack.arrangedSubviews.count);
 }
-- (void)expandToolbar { self.bar.hidden=NO;self.dot.hidden=YES; }
-- (void)collapseToolbar { self.bar.hidden=YES;self.dot.hidden=NO; }
-- (void)close { [self.overlayWindow setHidden:YES];self.overlayWindow=nil;[self.bar removeFromSuperview];self.bar=nil;[self.dot removeFromSuperview];self.dot=nil;[self.highlight removeFromSuperview];self.highlight=nil;if(self.selectionTap)[self.window removeGestureRecognizer:self.selectionTap];self.selectionTap=nil;self.selected=nil;[self dismiss]; }
+- (void)expandToolbar { self.bar.hidden=NO;self.dot.hidden=YES;self.highlight.hidden=NO;LELOG(@"toolbar expanded, selection %@",self.selecting?@"armed":@"paused"); }
+- (void)collapseToolbar { self.bar.hidden=YES;self.dot.hidden=NO;LELOG(@"toolbar collapsed to dot, touches pass to the app"); }
+- (void)close {
+    LELOG(@"close inspector");
+    if(self.navigation.presentingViewController)[self.navigation dismissViewControllerAnimated:NO completion:nil];
+    if(self.selectionTap)[self.selectionTap.view removeGestureRecognizer:self.selectionTap];self.selectionTap=nil;
+    [self.bar removeFromSuperview];self.bar=nil;[self.dot removeFromSuperview];self.dot=nil;[self.highlight removeFromSuperview];self.highlight=nil;self.selected=nil;
+    if(self.overlayWindow){BOOL wasKey=self.overlayWindow.isKeyWindow;self.overlayWindow.hidden=YES;self.overlayWindow=nil;if(wasKey && self.window && !self.window.hidden)[self.window makeKeyWindow];}
+}
 - (void)updateInfo {
     UIView *v=self.selected;if(!v){self.info.text=LT(@"tap");return;}
     self.info.text=[NSString stringWithFormat:@"%@\n%@",NSStringFromClass(v.class),NSStringFromCGRect(v.frame)];
@@ -718,7 +862,8 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)toolbar:(UIButton *)b {
     NSString *k=b.accessibilityIdentifier;
-    if([k isEqual:@"done"])[self close];
+    LELOG(@"toolbar button: %@",k);
+    if([k isEqual:@"done"]){[self close];self.userClosed=YES;}
     else if([k isEqual:@"selectView"]){self.selecting=!self.selecting;b.alpha=self.selecting?1:.45;}
     else if([k isEqual:@"underFinger"])[self pointChooser];
     else if([k isEqual:@"hierarchy"])[self hierarchy:self.window];
@@ -729,25 +874,37 @@ static void LEShare(UIViewController *from, NSURL *url) {
     else [self inspectorMenu];
 }
 - (void)inspectorMenu {
-    [self list:LT(@"menu") items:@[LT(@"explorer"),LT(@"hierarchy"),LT(@"edits"),LT(@"advanced"),LT(@"objects")] choose:^(NSUInteger n){
+    [self list:LT(@"menu") items:@[LT(@"explorer"),LT(@"hierarchy"),LT(@"edits"),LT(@"advanced"),LT(@"objects"),@"Diagnostics (os_log)"] choose:^(NSUInteger n){
         if(n==0){if(self.selected)[self properties];else [self message:LT(@"tap")];}
-        if(n==1)[self hierarchy:self.window];if(n==2)[self management];if(n==3)[self advanced];if(n==4)[self observedObjects];
+        if(n==1)[self hierarchy:self.window];if(n==2)[self management];if(n==3)[self advanced];if(n==4)[self observedObjects];if(n==5)[self diagnostics];
     }];
+}
+// Last 300 inspector log lines, newest first. Same text as os_log.
+- (void)diagnostics {
+    NSArray *lines=[[LELogRing copy] ?: @[] reverseObjectEnumerator].allObjects;
+    [self list:@"Diagnostics" items:lines.count?lines:@[@"(empty)"] choose:^(NSUInteger n){(void)n;}];
 }
 - (void)select:(UITapGestureRecognizer *)g {
     BOOL collapsed=self.bar.hidden;
     self.highlight.hidden=YES;self.bar.hidden=YES;self.dot.hidden=YES;
     NSUInteger remaining=5000;BOOL blocked=NO;NSMutableArray *views=[NSMutableArray array];
-    LECollect(self.window,[g locationInView:self.window],0,&remaining,1,views,&blocked);
+    // The tap lands on the overlay; convert it into the app window's space.
+    CGPoint point;
+    UIWindow *tapWindow=g.view.window;
+    if(tapWindow && self.window && tapWindow!=self.window)point=[self.window convertPoint:[g locationInView:tapWindow] fromWindow:tapWindow];
+    else point=[g locationInView:self.window];
+    LECollect(self.window,point,0,&remaining,1,views,&blocked);
+    LELOG(@"select at %@: candidates=%lu blocked=%d visited=%lu",NSStringFromCGPoint(point),(unsigned long)views.count,blocked,(unsigned long)(5000-remaining));
     self.pointViews=[NSPointerArray weakObjectsPointerArray];
     for(UIView *v in views)[self.pointViews addPointer:(__bridge void *)v];
     self.bar.hidden=collapsed;self.dot.hidden=!collapsed;self.highlight.hidden=NO;
     UIView *v=views.firstObject;
-    if(!v){[self message:LT(@"unsupported")];return;}
+    if(!v){LELOG(@"select: nothing selectable under the finger%@",blocked?@" (secure input blocks this point)":@"");[self message:LT(@"unsupported")];return;}
     [self chooseView:v];
 }
 - (void)chooseView:(UIView *)v {
-    if(!v || v==self.window || !LESafeView(v) || v.window!=self.window)return;
+    if(!v || v==self.window || !LESafeView(v) || v.window!=self.window){LELOG(@"chooseView rejected %@ (nil, window, protected or other window)",v?NSStringFromClass(v.class):@"nil");return;}
+    LELOG(@"selected %@ frame=%@ text=%d",NSStringFromClass(v.class),NSStringFromCGRect(v.frame),LETextView(v));
     self.selected=v;[self updateInfo];if(self.observed.count<5000)[self.observed addObject:v];[self.highlight removeFromSuperview];
     MirsaLiveEditHighlight *frame=[[MirsaLiveEditHighlight alloc] initWithFrame:[self highlightFrameForView:v]];
     frame.accessibilityIdentifier=[LEName stringByAppendingString:@".highlight"];
@@ -766,13 +923,14 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)properties {
     UIView *v=self.selected;if(!v || !LESafeView(v))return;
+    LELOG(@"open properties for %@",NSStringFromClass(v.class));
     MirsaLiveEditProperties *p=[[MirsaLiveEditProperties alloc] initWithEditor:self view:v];
     p.title=NSStringFromClass(v.class);
     if(self.navigation.presentingViewController)[self.navigation pushViewController:p animated:YES];
     else {
         self.navigation=[[UINavigationController alloc] initWithRootViewController:p];self.navigation.view.accessibilityIdentifier=[LEName stringByAppendingString:@".navigation"];self.navigation.navigationBar.tintColor=UIColor.systemPurpleColor;
         p.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:LT(@"done") style:UIBarButtonItemStyleDone target:self action:@selector(dismiss)];
-        [[self inspectorPresenter] presentViewController:self.navigation animated:YES completion:nil];
+        [self presentInspector:self.navigation];
     }
 }
 - (BOOL)matches:(NSDictionary *)e {
@@ -792,7 +950,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     NSMutableArray *rows=[NSMutableArray arrayWithObjects:LT(@"export"),LT(@"import"),nil];
     for(NSDictionary *e in snapshot)[rows addObject:[NSString stringWithFormat:@"%@ %@ %@",[e[@"enabled"] boolValue]?@"✓":@"○",[e[@"path"] lastObject][@"class"],[self matches:e]?@"":LT(@"missing")]];
     [self list:LT(@"edits") items:rows replace:YES choose:^(NSUInteger i){
-        if(i==0){[self exportEdits];return;}if(i==1){UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];p.delegate=self;[[self inspectorPresenter] presentViewController:p animated:YES completion:nil];return;}
+        if(i==0){[self exportEdits];return;}if(i==1){UIDocumentPickerViewController *p=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJSON] asCopy:YES];p.delegate=self;[self presentInspector:p];return;}
         NSMutableDictionary *e=[self managedEdit:snapshot row:i];if(!e){[self management];return;}
         [self list:LT(@"edits") items:@[LT(@"toggle"),LT(@"delete")] choose:^(NSUInteger n){
             if(n>1)return;
@@ -1401,12 +1559,19 @@ static NSURLSessionDataTask *LETask(id self,SEL cmd,NSURLRequest *request,void (
 }
 #ifndef LE_TESTING
 __attribute__((constructor)) static void LEStart(void) {
+    Dl_info info;const char *image=dladdr((const void *)&LEStart,&info) && info.dli_fname?info.dli_fname:"?";
+    NSString *config=[NSBundle.mainBundle pathForResource:@"MirsaLiveEdit" ofType:@"plist"];
+    LELOG(@"constructor: dylib loaded from %s into %@ (%@), config=%@, main thread=%d",image,NSBundle.mainBundle.bundleIdentifier,LEVersion(),config?@"found":@"MISSING",[NSThread isMainThread]);
     dispatch_async(dispatch_get_main_queue(),^{
+        LELOG(@"main queue running: starting controller (app state=%ld)",(long)UIApplication.sharedApplication.applicationState);
         LE=[MirsaLiveEditController new];
         LEInstallFileLog();
         Class cls=object_getClass(NSURLSession.sharedSession);SEL sel=@selector(dataTaskWithRequest:completionHandler:);
         Method method=class_getInstanceMethod(cls,sel);
         if(method){IMP old=method_getImplementation(method);LEDataTask=(void *)old;if(old!=(IMP)LETask){class_addMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));if(class_getMethodImplementation(cls,sel)!=(IMP)LETask)class_replaceMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));}}
+        LELOG(@"hooks installed: fileLog=ok network=%@ on %@",method?@"ok":@"missing",NSStringFromClass(cls));
+        // First pass right away instead of waiting a full timer tick.
+        dispatch_async(dispatch_get_main_queue(),^{[LE refresh];});
     });
 }
 
