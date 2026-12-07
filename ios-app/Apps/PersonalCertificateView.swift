@@ -597,12 +597,18 @@ enum PersonalCertificateSigner {
         let fm = FileManager.default
         let prepareStarted = ProcessInfo.processInfo.systemUptime
         let originalSHA = try RuntimeOriginalIPA.pin(ipa)
+        print("[mirsa-time] source-pin \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - prepareStarted))s")
+        let componentStarted = ProcessInfo.processInfo.systemUptime
         let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)
+        print("[mirsa-time] prepare-component-hash \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - componentStarted))s cached=\(sourceComponentHashes != nil)")
         let extractStarted = ProcessInfo.processInfo.systemUptime
         print("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
-        try IPAEditorService.run("extract", input: ipa, output: root)
+        try IPAEditorService.run("extract_for_repack", input: ipa, output: root, expectedSHA256: originalSHA)
+        var prepared = false
+        defer { if !prepared { try? IPAEditorService.run("release_repack", input: root) } }
         print("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
+        let editStarted = ProcessInfo.processInfo.systemUptime
         let app = try IPAEditorService.app(in: root)
         ArabicLocalizationPipeline.lastNotice = nil
         let runtimeAllowed = options.translateToArabic
@@ -713,6 +719,8 @@ enum PersonalCertificateSigner {
                 ArabicLocalizationPipeline.lastNotice = RuntimeTranslationRetry.notice
             }
         }
+        print("[mirsa-time] prepare-edit \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - editStarted))s")
+        let rehashStarted = ProcessInfo.processInfo.systemUptime
         guard try PersonalInjectionProof.componentHashes(options) == sourceComponents else { throw PersonalInjectionProof.failure }
         // Patch #73 (S-4): the throwaway capture() is gone — sign() (and
         // exportConfigurationOnly()) capture the same state right after
@@ -720,6 +728,8 @@ enum PersonalCertificateSigner {
         // Patch #74 (S-5): the IPA is hashed ONCE per signing (pin() above).
         // The re-hash here and in sign() is gone — the hash is passed through
         // prepare -> sign -> record instead of re-reading a ~1GB file.
+        print("[mirsa-time] prepare-component-recheck \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - rehashStarted))s")
+        prepared = true
         return (root, app, info, originalSHA)
     }
     /// Configuration-only export: same edits, NO signing. Caller must label the result unsigned.
@@ -730,6 +740,7 @@ enum PersonalCertificateSigner {
         try fm.createDirectory(at: stage, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         let hashes = try PersonalInjectionProof.componentHashes(options)
         let (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, sourceComponentHashes: hashes)
+        defer { try? IPAEditorService.run("release_repack", input: root) }
         guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty else {
             throw SideloadError.message(PersonalSigningFileError.localized("Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }
@@ -812,6 +823,7 @@ enum PersonalCertificateSigner {
         progress(PersonalSigningEvent(stage: .preparing))
         let fm = FileManager.default
         let hashes = try PersonalInjectionProof.componentHashes(options)
+        logPhase("initial-component-hash")
         // #54: reuse the stage prepared for the encryption-consent retry
         // instead of extracting + translating + injecting a second time.
         let cached = PreparedSigningCache.shared.take(ipa: ipa, revision: options.draftRevision)
@@ -824,7 +836,14 @@ enum PersonalCertificateSigner {
             try fm.createDirectory(at: stage, withIntermediateDirectories: true,
                                    attributes: [.protectionKey: FileProtectionType.complete])
         }
-        defer { if !keepStage { MirsaManagedTmp.end(stage) } }
+        defer {
+            if !keepStage {
+                let cleanupStarted = ProcessInfo.processInfo.systemUptime
+                try? IPAEditorService.run("release_repack", input: stage.appendingPathComponent("archive"))
+                MirsaManagedTmp.end(stage)
+                print("[mirsa-time] cleanup \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - cleanupStarted))s")
+            }
+        }
         let root: URL
         let app: URL
         let info: [String: Any]
@@ -835,6 +854,7 @@ enum PersonalCertificateSigner {
         if let cached {
             (root, app, info) = (cached.root, cached.app, cached.info)
             originalSHA = try RuntimeOriginalIPA.pin(ipa)
+            logPhase("cached-source-pin")
         } else {
             // Live Arabic translation progress during preparation: the sink
             // reports scan/refresh/Gemini counts, mapped to preparing-stage
@@ -856,6 +876,7 @@ enum PersonalCertificateSigner {
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
         let runtimeConfiguration = options.translateToArabic && FileManager.default.fileExists(atPath: app.appendingPathComponent("Frameworks/MirsaTranslations.json").path)
             ? try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) : nil
+        logPhase("pre-sign-proof")
         let reportURL = stage.appendingPathComponent("encryption.json")
         try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
         let encryption = try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
@@ -864,6 +885,7 @@ enum PersonalCertificateSigner {
             keepStage = true
             throw encryption
         }
+        logPhase("encryption")
         let profile = stage.appendingPathComponent("profile.mobileprovision")
         try material.profile.write(to: profile, options: [.atomic, .completeFileProtection])
         let (key, certificate) = try PersonalIdentityVault.identity(material)
@@ -913,6 +935,7 @@ enum PersonalCertificateSigner {
         let context = Unmanaged.passRetained(callback).toOpaque()
         defer { Unmanaged<PersonalSigningCallback>.fromOpaque(context).release() }
         let bytes = try JSONSerialization.data(withJSONObject: request)
+        logPhase("sign-setup")
         guard let text = String(data: bytes, encoding: .utf8),
               let response = text.withCString({ request in
                   personalEditorRunProgress(request, { context, completed, total in
@@ -948,6 +971,7 @@ enum PersonalCertificateSigner {
         // was computed once (pin() in prepare(), or pin() above on the cached
         // path) and is passed through to record() below.
         try PersonalInjectionProof.verify(injectionProof, app: app)
+        logPhase("post-sign-proof")
         progress(PersonalSigningEvent(stage: .packaging))
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
         let output = try pack(root: root, options: options)
@@ -985,7 +1009,9 @@ enum PersonalCertificateSigner {
         }
         try SigningAddons.verifyPacked(output, options: options)
         if options.liveEdit { try LiveEditSigning.verifyPacked(output) }
+        logPhase("packed-proof")
         try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA)
+        logPhase("output-hash-record")
         let signedInfo = try IPAEditorService.info(in: app)
         var r = Result(url: output, bundleIdentifierChanged:
             (signedInfo["CFBundleIdentifier"] as? String) != (info["CFBundleIdentifier"] as? String),

@@ -12,10 +12,12 @@ enum IPAEditorService {
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
                     injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
-                    compressionLevel: Int64? = nil) throws {
+                    compressionLevel: Int64? = nil, expectedSHA256: String? = nil) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
-        // Fast uses ZIP STORE; explicit standard/maximum still use deflate.
+        if let expectedSHA256 { request["expected_sha256"] = expectedSHA256 }
+        // Fast reuses validated unchanged compressed entries, storing changed files.
+        // Explicit standard/maximum recompress instead.
         // The opt-in flag keeps legacy absent/zero Rust requests compatible.
         if operation == "pack" {
             let level = compressionLevel ?? MirsaSigningSettings.compressionLevel.rustLevel
@@ -47,7 +49,7 @@ enum IPAEditorService {
             let result = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any]
             let detail = result?["error"] as? String ?? "IPA editor failed."
             if operation == "tweak_import" { throw SideloadError.message(IPATweakImportText.error(detail)) }
-            let archiveOperation = ["extract", "extract_inspection", "deb", "package_roots"].contains(operation)
+            let archiveOperation = ["extract", "extract_for_repack", "extract_inspection", "deb", "package_roots"].contains(operation)
             throw SideloadError.message(archiveOperation ? archiveError(detail) : editingError(detail))
         }
     }

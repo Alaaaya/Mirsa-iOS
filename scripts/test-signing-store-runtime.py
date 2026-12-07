@@ -33,8 +33,8 @@ assert 'if r.store_entries { 0 } else if r.compression_level == 0 { 6 }' in rust
 assert 'let stored = level == 0 || is_stored_media' in rust
 assert 'out.flush().map_err(err)?;' in rust
 assert 'reader.by_ref().take(size + 1)' in rust
-assert 'validate_zip(&mut zip)?' in rust
-assert 'checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?' in rust
+assert 'validate_zip(zip)?' in rust
+assert 'checked_write_hashed(&mut f, &out, size, mode, IPA_FILE_LIMIT)?' in rust
 signer=(ROOT/'ios-app/Apps/PersonalCertificateView.swift').read_text()
 assert 'let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)' in signer
 assert 'guard try PersonalInjectionProof.componentHashes(options) == sourceComponents' in signer
@@ -44,3 +44,8 @@ for gate in ['PersonalInjectionProof.capture','PersonalInjectionProof.verify(inj
              'RuntimeOriginalIPA.pin(ipa)','"strict_profile": options.strictProfile','"operation": "personal_sign"']:
  assert gate in signer,gate
 print('PASS STORE bridge, bounded CRC extraction and required signing proof contracts')
+
+assert '"extract_for_repack"' in signer and 'expectedSHA256: originalSHA' in signer
+assert 'zip.raw_copy_file_touch' in rust and 'count == entry.size && hash == entry.hash' in rust
+assert 'tempfile::tempfile()' in rust and 'SHA256 mismatch' in rust
+print("PASS private CRC-validated snapshot receipt and current-byte hash raw-copy contracts")

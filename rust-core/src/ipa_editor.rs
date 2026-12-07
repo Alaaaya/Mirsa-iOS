@@ -17,13 +17,16 @@ mod injection_methods;
 mod tweak_targets;
 use serde::Deserialize;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     ffi::{c_char, CStr, CString},
     fs::{self, File},
     io::{self, Cursor, Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
 };
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+use sha2::{Digest, Sha256};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type Result<T> = std::result::Result<T, String>;
 // Package-code limits (Debian packages, injected libraries, package roots).
@@ -102,6 +105,12 @@ fn checked_write<R: Read>(reader: R, path: &Path, size: u64, mode: u32) -> Resul
     checked_write_limit(reader, path, size, mode, FILE_LIMIT)
 }
 fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32, limit: u64) -> Result<()> {
+    checked_write_internal(&mut reader, path, size, mode, limit, false).map(|_| ())
+}
+fn checked_write_hashed<R: Read>(reader: R, path: &Path, size: u64, mode: u32, limit: u64) -> Result<[u8; 32]> {
+    checked_write_internal(reader, path, size, mode, limit, true)
+}
+fn checked_write_internal<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32, limit: u64, hash_bytes: bool) -> Result<[u8; 32]> {
     if size > limit {
         return Err(format!("Limit exceeded: archive entry is {} (limit {})", human_bytes(size), human_bytes(limit)));
     }
@@ -117,7 +126,8 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
     // Read through EOF as before, so the ZIP reader still verifies its CRC.
     use std::io::Write;
     let mut out = io::BufWriter::with_capacity(1 << 20, out);
-    let copied = io::copy(&mut reader.by_ref().take(size + 1), &mut out).map_err(err)?;
+    let mut hashing = HashReader { inner: reader.by_ref().take(size + 1), digest: Sha256::new(), enabled: hash_bytes };
+    let copied = io::copy(&mut hashing, &mut out).map_err(err)?;
     out.flush().map_err(err)?;
     if copied != size {
         return Err("Truncated or oversized archive entry".into());
@@ -131,7 +141,7 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
         )
         .map_err(err)?;
     }
-    Ok(())
+    Ok(hashing.digest.finalize().into())
 }
 /// Validate the whole central directory even for selective reads. No skipped
 /// resource can hide traversal, links, case aliases or an expansion bomb.
@@ -152,6 +162,7 @@ fn validate_zip(zip: &mut ZipArchive<File>) -> Result<()> {
                 if old != spelling { return Err("Case-colliding archive path component".into()); }
             }
         }
+        if f.is_dir() && f.size() != 0 { return Err("Directory entry has data".into()); }
         let mode = f.unix_mode().unwrap_or(0o100644);
         if !matches!(mode & 0o170000, 0 | 0o040000 | 0o100000) {
             return Err("Archive links and special files are not supported".into());
@@ -178,6 +189,101 @@ fn validate_zip(zip: &mut ZipArchive<File>) -> Result<()> {
     }
     Ok(())
 }
+// Receipts are process-private capabilities, never deserialized from Swift or disk.
+// The snapshot is unlinked at creation; no caller-visible pathname can rewrite it.
+// At most four receipts / 4 GiB compressed bytes survive; a 30-minute expiry
+// is enforced lazily on receipt operations (no idle timer).
+// Eviction, restart, abandonment or a missing receipt safely falls back to full packing.
+const REPACK_BUDGET: u64 = 4 * 1024 * 1024 * 1024;
+struct HashReader<R> { inner: R, digest: Sha256, enabled: bool }
+impl<R: Read> Read for HashReader<R> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        let count = self.inner.read(bytes)?;
+        if self.enabled { self.digest.update(&bytes[..count]); }
+        Ok(count)
+    }
+}
+struct RepackEntry { index: usize, size: u64, hash: [u8; 32] }
+struct RepackReceipt {
+    root: PathBuf, snapshot: File, bytes: u64, created: Instant,
+    entries: BTreeMap<String, RepackEntry>,
+}
+static REPACK_RECEIPTS: OnceLock<Mutex<VecDeque<RepackReceipt>>> = OnceLock::new();
+fn receipts() -> &'static Mutex<VecDeque<RepackReceipt>> {
+    REPACK_RECEIPTS.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+fn prune_receipts(q: &mut VecDeque<RepackReceipt>) {
+    q.retain(|r| r.created.elapsed() < Duration::from_secs(1800) && r.root.is_dir());
+}
+fn release_repack(root: &Path) -> Result<()> {
+    let root = fs::canonicalize(root).map_err(err)?;
+    let mut q = receipts().lock().map_err(err)?;
+    prune_receipts(&mut q);
+    q.retain(|r| r.root != root);
+    Ok(())
+}
+fn take_repack(root: &Path) -> Result<Option<RepackReceipt>> {
+    let root = fs::canonicalize(root).map_err(err)?;
+    let mut q = receipts().lock().map_err(err)?;
+    prune_receipts(&mut q);
+    Ok(q.iter().position(|r| r.root == root).and_then(|i| q.remove(i)))
+}
+fn extract_for_repack(input: &Path, dest: &Path, expected_sha256: &str) -> Result<()> {
+    if expected_sha256.len() != 64 || !expected_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Missing or invalid original IPA SHA256".into());
+    }
+    let started = Instant::now();
+    let source = File::open(input).map_err(err)?;
+    // Even archives too large for the receipt budget use the validated immutable
+    // snapshot for extraction, but drop it afterwards and use safe full packing.
+    let mut snapshot = tempfile::tempfile().map_err(err)?;
+    let mut reader = HashReader { inner: source.take(IPA_TOTAL_LIMIT + 1), digest: Sha256::new(), enabled: true };
+    let bytes = io::copy(&mut reader, &mut snapshot).map_err(err)?;
+    if bytes > IPA_TOTAL_LIMIT { return Err("Original IPA exceeds snapshot limit".into()); }
+    if !hex::encode(reader.digest.finalize()).eq_ignore_ascii_case(expected_sha256) {
+        return Err("Original IPA changed before extraction (SHA256 mismatch)".into());
+    }
+    snapshot.seek(SeekFrom::Start(0)).map_err(err)?;
+    eprintln!("[mirsa-time] source-snapshot-hash {:.3}s bytes={}", started.elapsed().as_secs_f64(), bytes);
+    let mut central_reader = snapshot.try_clone().map_err(err)?;
+    let mut zip = ZipArchive::new(snapshot).map_err(err)?;
+    validate_central_records(&mut central_reader, &mut zip)?;
+    let entries = extract_archive(&mut zip, dest, false, true)?;
+    let receipt = RepackReceipt { root: fs::canonicalize(dest).map_err(err)?, snapshot: zip.into_inner(), bytes,
+        created: Instant::now(), entries };
+    if bytes <= REPACK_BUDGET {
+        let mut q = receipts().lock().map_err(err)?;
+        prune_receipts(&mut q);
+        q.retain(|r| r.root != receipt.root);
+        while q.len() >= 4 || q.iter().map(|r| r.bytes).sum::<u64>() + bytes > REPACK_BUDGET { q.pop_front(); }
+        q.push_back(receipt);
+    }
+    Ok(())
+}
+// zip 2.4.2 indexes central records by name and silently collapses exact
+// duplicates. Require the retained header offsets to cover every consecutive
+// central record, so no unchecked duplicate can disappear before validate_zip.
+fn validate_central_records(file: &mut File, zip: &mut ZipArchive<File>) -> Result<()> {
+    if zip.len() > ENTRY_LIMIT { return Err("Too many archive entries".into()); }
+    let mut offsets = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() { offsets.push(zip.by_index(i).map_err(err)?.central_header_start()); }
+    offsets.sort_unstable();
+    let mut next = zip.central_directory_start();
+    for offset in offsets {
+        if offset != next { return Err("Duplicate or unindexed archive central record".into()); }
+        file.seek(SeekFrom::Start(offset)).map_err(err)?;
+        let mut header = [0u8; 46]; file.read_exact(&mut header).map_err(err)?;
+        if &header[..4] != b"PK\x01\x02" { return Err("Invalid archive central record".into()); }
+        let variable: u64 = [28, 30, 32].iter().map(|&i| u16::from_le_bytes([header[i], header[i+1]]) as u64).sum();
+        next = offset.checked_add(46 + variable).ok_or("Archive offset overflow")?;
+    }
+    file.seek(SeekFrom::Start(next)).map_err(err)?;
+    let mut signature = [0u8; 4];
+    if file.read_exact(&mut signature).is_ok() && &signature == b"PK\x01\x02" {
+        return Err("Duplicate or unindexed archive central record".into());
+    }
+    Ok(())
+}
 pub(crate) fn extract_zip(input: &Path, dest: &Path) -> Result<()> {
     extract_zip_mode(input, dest, false)
 }
@@ -187,8 +293,15 @@ fn extract_inspection(input: &Path, dest: &Path) -> Result<()> {
     extract_zip_mode(input, dest, true)
 }
 fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
-    let mut zip = ZipArchive::new(File::open(input).map_err(err)?).map_err(err)?;
-    validate_zip(&mut zip)?;
+    let mut file = File::open(input).map_err(err)?;
+    let mut zip = ZipArchive::new(file.try_clone().map_err(err)?).map_err(err)?;
+    validate_central_records(&mut file, &mut zip)?;
+    extract_archive(&mut zip, dest, inspection, false).map(|_| ())
+}
+fn extract_archive(zip: &mut ZipArchive<File>, dest: &Path, inspection: bool, capture: bool) -> Result<BTreeMap<String, RepackEntry>> {
+    let validation_started = Instant::now();
+    validate_zip(zip)?;
+    eprintln!("[mirsa-time] extract-validation {:.3}s", validation_started.elapsed().as_secs_f64());
     let mut selected = HashSet::new();
     if inspection {
         let mut app = None;
@@ -231,21 +344,32 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
         if f.is_dir() || f.size() > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: app executable is {} (limit {})", human_bytes(f.size()), human_bytes(IPA_EXECUTABLE_LIMIT))); }
     }
     fresh_dir(dest)?;
+    let extraction_started = Instant::now();
+    let mut entries = BTreeMap::new();
     let result = (|| {
         for i in 0..zip.len() {
             let mut f = zip.by_index(i).map_err(err)?;
             let rel = relative(f.name())?;
             if inspection && !selected.contains(&rel) { continue; }
+            let name = rel.to_str().ok_or("Invalid filename")?.replace('\\', "/");
             let out = dest.join(rel);
-            if f.is_dir() { fs::create_dir_all(out).map_err(err)?; }
+            if f.is_dir() {
+                let count = io::copy(&mut f.by_ref().take(1), &mut io::sink()).map_err(err)?;
+                if count != 0 { return Err("Directory entry has data".into()); }
+                fs::create_dir_all(out).map_err(err)?;
+            }
             else {
                 let size = f.size();
                 let mode = f.unix_mode().unwrap_or(0o644);
-                checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
+                if capture {
+                    let hash = checked_write_hashed(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
+                    if f.name() == name { entries.insert(name, RepackEntry { index: i, size, hash }); }
+                } else { checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?; }
             }
         }
-        Ok(())
+        Ok(entries)
     })();
+    eprintln!("[mirsa-time] extract-crc-hash-write {:.3}s", extraction_started.elapsed().as_secs_f64());
     if result.is_err() { let _ = fs::remove_dir_all(dest); }
     result
 }
@@ -361,9 +485,14 @@ fn resident_mb() -> Option<u64> {
 fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     if !(0..=9).contains(&level) { return Err("Invalid archive compression level".into()); }
     let pack_started = std::time::Instant::now();
+    // Always consume the capability, including explicit recompression requests.
+    let receipt = take_repack(root)?;
+    let mut source = if level == 0 { receipt.map(|r| ZipArchive::new(r.snapshot).map(|z| (z, r.entries))).transpose().map_err(err)? } else { None };
+    let walk_started = Instant::now();
     let mut files = Vec::new();
     walk(root, &mut files)?;
     files.sort();
+    eprintln!("[mirsa-time] archive-walk {:.3}s", walk_started.elapsed().as_secs_f64());
     if !root.join("Payload").is_dir() {
         return Err("Payload is missing".into());
     }
@@ -372,7 +501,12 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
         .write(true)
         .open(output)
         .map_err(err)?;
-    let mut zip = ZipWriter::new(file);
+    let mut zip = ZipWriter::new(io::BufWriter::with_capacity(1 << 20, file));
+    let mut hash_time = Duration::ZERO;
+    let mut raw_time = Duration::ZERO;
+    let mut changed_time = Duration::ZERO;
+    let mut reused = 0usize;
+    let mut changed = 0usize;
     let total = files.len();
     // #43: memory log every 200 files — the 2456MB jetsam needs a footprint
     // timeline, not just the final number in the crash record. The start
@@ -403,6 +537,30 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
             };
             #[cfg(not(unix))]
             let mode = 0o755;
+            // Hash the actual current bytes, not names, sizes or mtimes. Same-size
+            // changes must never reuse stale data. Only this matching canonical
+            // root's successful CRC extraction can authorize raw compressed bytes.
+            if !m.is_dir() {
+                if let Some((archive, entries)) = source.as_mut() {
+                    if let Some(entry) = entries.get(&name).filter(|e| e.size == m.len()) {
+                        let started = Instant::now();
+                        let mut reader = HashReader { inner: io::BufReader::with_capacity(1 << 20, File::open(&p).map_err(err)?), digest: Sha256::new(), enabled: true };
+                        let count = io::copy(&mut reader, &mut io::sink()).map_err(err)?;
+                        let hash: [u8; 32] = reader.digest.finalize().into();
+                        hash_time += started.elapsed();
+                        if count == entry.size && hash == entry.hash {
+                            let started = Instant::now();
+                            let original = archive.by_index(entry.index).map_err(err)?;
+                            let modified = original.last_modified().unwrap_or_default();
+                            zip.raw_copy_file_touch(original, modified, Some(mode & 0o777)).map_err(err)?;
+                            raw_time += started.elapsed();
+                            reused += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let copy_started = Instant::now();
             let stored = level == 0 || is_stored_media(&p, m.len());
             let opt = SimpleFileOptions::default()
                 .compression_method(if stored {
@@ -423,10 +581,18 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
                     io::BufReader::with_capacity(1 << 20, File::open(&p).map_err(err)?);
                 io::copy(&mut reader, &mut zip).map_err(err)?;
             }
+            changed_time += copy_started.elapsed();
+            if !m.is_dir() { changed += 1; }
         }
-        zip.finish().map_err(err)?;
+        let finalize_started = Instant::now();
+        let mut writer = zip.finish().map_err(err)?;
+        std::io::Write::flush(&mut writer).map_err(err)?;
+        eprintln!("[mirsa-time] archive-finalize {:.3}s", finalize_started.elapsed().as_secs_f64());
         Ok(())
     })();
+    eprintln!("[mirsa-time] archive-hash-compare {:.3}s", hash_time.as_secs_f64());
+    eprintln!("[mirsa-time] archive-raw-copy {:.3}s files={}", raw_time.as_secs_f64(), reused);
+    eprintln!("[mirsa-time] archive-changed-copy {:.3}s files={}", changed_time.as_secs_f64(), changed);
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
     eprintln!("[mirsa-time] pack {:.3}s level={} bytes={}", pack_started.elapsed().as_secs_f64(), level, fs::metadata(output).map(|m| m.len()).unwrap_or(0));
     if result.is_err() {
@@ -1535,6 +1701,8 @@ struct Request {
     existing_library_edits: Vec<existing_libraries::Edit>,
     operation: String,
     #[serde(default)]
+    expected_sha256: String,
+    #[serde(default)]
     injections: Vec<tweak_targets::Injection>,
     #[serde(default)]
     order: Vec<String>,
@@ -1578,6 +1746,8 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         },
         // Patch #72 (S-3): validate only inspects — read-only mapping, no copy.
         "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
+        "extract_for_repack" => extract_for_repack(Path::new(&r.input), Path::new(&r.output), &r.expected_sha256),
+        "release_repack" => release_repack(Path::new(&r.input)),
         "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
         "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.store_entries { 0 } else if r.compression_level == 0 { 6 } else { r.compression_level }),
@@ -2030,6 +2200,183 @@ mod integration_tests {
             ar.push(b'\n');
         }
         ar
+    }
+
+    static RAW_TEST_LOCK: Mutex<()> = Mutex::new(());
+    fn source_sha(path: &Path) -> String { hex::encode(Sha256::digest(fs::read(path).unwrap())) }
+    fn raw_fixture(t: &Path) -> PathBuf {
+        let ipa = t.join("source.ipa");
+        let data: Vec<u8> = (0..65536).map(|i| ((i * 31 + i / 251) % 251) as u8).collect();
+        zip_file(&ipa, &[("Payload/Test.app/keep", &data), ("Payload/Test.app/edit", b"before"),
+            ("Payload/Test.app/delete", b"remove"), ("Payload/Test.app/rename", b"rename"), ("Payload/Test.app/empty", b"")]);
+        ipa
+    }
+    fn compressed_payload(path: &Path, name: &str) -> (Vec<u8>, u32, u64, zip::CompressionMethod, u32) {
+        let mut zip = ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let entry = zip.by_name(name).unwrap();
+        let (offset, size, crc, length, method, mode) = (entry.data_start(), entry.compressed_size(),
+            entry.crc32(), entry.size(), entry.compression(), entry.unix_mode().unwrap_or(0) & 0o777);
+        let mut source = File::open(path).unwrap();
+        source.seek(SeekFrom::Start(offset)).unwrap();
+        let mut payload = vec![0; size as usize];
+        source.read_exact(&mut payload).unwrap();
+        (payload, crc, length, method, mode)
+    }
+    #[test]
+    fn rawcopy_unchanged_payload_crc_sizes_and_current_mode_exact() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let ipa = raw_fixture(&t); let root = t.join("x");
+        extract_for_repack(&ipa, &root, &source_sha(&ipa)).unwrap();
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(root.join("Payload/Test.app/keep"), fs::Permissions::from_mode(0o755)).unwrap(); }
+        let out = t.join("out.ipa"); pack(&root, &out, 0).unwrap();
+        let before = compressed_payload(&ipa, "Payload/Test.app/keep");
+        let after = compressed_payload(&out, "Payload/Test.app/keep");
+        assert_eq!((&before.0, before.1, before.2, before.3), (&after.0, after.1, after.2, after.3));
+        assert_eq!(after.3, zip::CompressionMethod::Deflated);
+        #[cfg(unix)] assert_eq!(after.4, 0o755);
+        assert_eq!(compressed_payload(&out, "Payload/Test.app/empty").2, 0);
+        extract_zip(&out, &t.join("verify")).unwrap();
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_same_size_edits_new_deleted_renamed_and_localized_resources() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let ipa = raw_fixture(&t); let root = t.join("x");
+        extract_for_repack(&ipa, &root, &source_sha(&ipa)).unwrap();
+        let app = root.join("Payload/Test.app");
+        fs::write(app.join("edit"), b"AFTER!").unwrap();
+        fs::remove_file(app.join("delete")).unwrap();
+        fs::rename(app.join("rename"), app.join("renamed")).unwrap();
+        fs::create_dir(app.join("ar.lproj")).unwrap();
+        fs::write(app.join("ar.lproj/Localizable.strings"), b"localized").unwrap();
+        fs::create_dir(app.join("Frameworks")).unwrap();
+        fs::write(app.join("Frameworks/Injected.dylib"), b"injected").unwrap();
+        let out = t.join("out.ipa"); pack(&root, &out, 0).unwrap();
+        let mut zip = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+        assert!(zip.by_name("Payload/Test.app/delete").is_err());
+        assert!(zip.by_name("Payload/Test.app/rename").is_err());
+        for (name, expected) in [("edit", &b"AFTER!"[..]), ("renamed", &b"rename"[..]),
+            ("ar.lproj/Localizable.strings", &b"localized"[..]), ("Frameworks/Injected.dylib", &b"injected"[..])] {
+            let mut entry = zip.by_name(&format!("Payload/Test.app/{name}")).unwrap();
+            assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
+            let mut bytes = Vec::new(); entry.read_to_end(&mut bytes).unwrap(); assert_eq!(bytes, expected);
+        }
+        drop(zip); extract_zip(&out, &t.join("verify")).unwrap();
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_source_path_mutation_cannot_change_private_snapshot() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let ipa = raw_fixture(&t); let original = compressed_payload(&ipa, "Payload/Test.app/keep");
+        let root = t.join("x"); extract_for_repack(&ipa, &root, &source_sha(&ipa)).unwrap();
+        fs::write(&ipa, b"replaced original path").unwrap();
+        let out = t.join("out.ipa"); pack(&root, &out, 0).unwrap();
+        let after = compressed_payload(&out, "Payload/Test.app/keep");
+        assert_eq!((original.0, original.1, original.2, original.3), (after.0, after.1, after.2, after.3));
+        extract_zip(&out, &t.join("verify")).unwrap(); fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_source_sha_mismatch_never_creates_tree_or_receipt() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let ipa = raw_fixture(&t); let root = t.join("x");
+        for sha in ["0".repeat(64), "".into(), "z".repeat(64)] {
+            assert!(extract_for_repack(&ipa, &root, &sha).is_err()); assert!(!root.exists());
+        }
+        fs::create_dir_all(root.join("Payload/Test.app")).unwrap();
+        fs::write(root.join("Payload/Test.app/keep"), b"safe fallback").unwrap();
+        assert!(take_repack(&root).unwrap().is_none());
+        pack(&root, &t.join("fallback.ipa"), 0).unwrap();
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_corrupt_crc_and_zero_byte_crc_cleanup_without_receipt() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary();
+        for empty in [false, true] {
+            let ipa = t.join("bad.ipa");
+            let mut zip = ZipWriter::new(File::create(&ipa).unwrap());
+            zip.start_file("Payload/Test.app/Test", SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            if !empty { zip.write_all(b"data").unwrap(); } zip.finish().unwrap();
+            let mut bytes = fs::read(&ipa).unwrap();
+            // Corrupt the central-directory CRC even for a zero-length entry.
+            let central = bytes.windows(4).position(|s| s == b"PK\x01\x02").unwrap();
+            bytes[central + 16] ^= 1; fs::write(&ipa, bytes).unwrap();
+            let root = t.join("x");
+            assert!(extract_for_repack(&ipa, &root, &source_sha(&ipa)).is_err());
+            assert!(!root.exists());
+        }
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_explicit_standard_maximum_disable_reuse_and_consume_receipt() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let original = raw_fixture(&t);
+        let source_root = t.join("source-tree"); extract_zip(&original, &source_root).unwrap();
+        let ipa = t.join("stored-source.ipa"); pack(&source_root, &ipa, 0).unwrap();
+        assert_eq!(compressed_payload(&ipa, "Payload/Test.app/keep").3, zip::CompressionMethod::Stored);
+        for level in [6, 9] {
+            let root = t.join(format!("x{level}")); extract_for_repack(&ipa, &root, &source_sha(&ipa)).unwrap();
+            let out = t.join(format!("out{level}.ipa")); pack(&root, &out, level).unwrap();
+            assert!(take_repack(&root).unwrap().is_none());
+            for name in ["keep", "empty", "edit"] {
+                assert_eq!(compressed_payload(&out, &format!("Payload/Test.app/{name}")).3, zip::CompressionMethod::Deflated);
+            }
+            extract_zip(&out, &t.join(format!("verify{level}"))).unwrap();
+        }
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_receipt_single_use_canonical_root_isolation_release_and_eviction() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary(); let ipa = raw_fixture(&t);
+        for i in 0..5 { extract_for_repack(&ipa, &t.join(format!("x{i}")), &source_sha(&ipa)).unwrap(); }
+        assert!(take_repack(&t.join("x0")).unwrap().is_none());
+        let root = t.join("x4");
+        release_repack(&root).unwrap(); assert!(take_repack(&root).unwrap().is_none());
+        let root = t.join("x3"); let out = t.join("out.ipa"); pack(&root, &out, 0).unwrap();
+        assert!(take_repack(&root).unwrap().is_none());
+        let out = t.join("second.ipa"); pack(&root, &out, 0).unwrap();
+        assert_eq!(compressed_payload(&out, "Payload/Test.app/keep").3, zip::CompressionMethod::Stored);
+        fs::create_dir_all(t.join("other/Payload/Test.app")).unwrap();
+        fs::write(t.join("other/Payload/Test.app/keep"), b"other tree").unwrap();
+        pack(&t.join("other"), &t.join("other.ipa"), 0).unwrap();
+        assert_eq!(compressed_payload(&t.join("other.ipa"), "Payload/Test.app/keep").3, zip::CompressionMethod::Stored);
+        fs::remove_dir_all(t).unwrap();
+    }
+    #[test]
+    fn rawcopy_validated_extraction_rejects_traversal_case_duplicates_symlink_bomb() {
+        let _lock = RAW_TEST_LOCK.lock().unwrap();
+        let t = temporary();
+        for kind in 0..6 {
+            let ipa = t.join(format!("bad{kind}.ipa"));
+            match kind {
+                0 => zip_file(&ipa, &[("../escape", b"bad")]),
+                1 => zip_file(&ipa, &[("Payload/Test.app/A/file", b"a"), ("Payload/Test.app/a/other", b"b")]),
+                2 => {
+                    zip_file(&ipa, &[("Payload/Test.app/first", b"a"), ("Payload/Test.app/other", b"b")]);
+                    let bytes = fs::read(&ipa).unwrap();
+                    let bytes = bytes.windows(5).enumerate().filter(|(_, s)| *s == b"other").map(|(i,_)| i).collect::<Vec<_>>()
+                        .into_iter().fold(bytes, |mut bytes, i| { bytes[i..i+5].copy_from_slice(b"first"); bytes });
+                    fs::write(&ipa, bytes).unwrap();
+                },
+                3 => {
+                    let mut zip = ZipWriter::new(File::create(&ipa).unwrap());
+                    zip.add_symlink("Payload/Test.app/link", "/etc/passwd", SimpleFileOptions::default()).unwrap();
+                    zip.finish().unwrap();
+                },
+                4 => {
+                    let mut zip = ZipWriter::new(File::create(&ipa).unwrap());
+                    zip.start_file("Payload/Test.app/bomb", SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(9))).unwrap();
+                    zip.write_all(&vec![0; 2 << 20]).unwrap(); zip.finish().unwrap();
+                },
+                _ => zip_file(&ipa, &[("Payload/Test.app/block", b"a"), ("Payload/Test.app/block/child", b"b")]),
+            }
+            let root = t.join(format!("x{kind}"));
+            assert!(extract_for_repack(&ipa, &root, &source_sha(&ipa)).is_err(), "kind={kind}");
+            assert!(!root.exists());
+        }
+        fs::remove_dir_all(t).unwrap();
     }
     #[test]
     fn archive_roundtrip_preserves_edits() {
