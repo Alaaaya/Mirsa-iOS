@@ -230,7 +230,7 @@ struct SigningSoundEditor: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    Text(SigningSoundText.text(.policy)).font(.footnote).foregroundStyle(.secondary)
+                    Text(SigningSoundText.text(.policy)).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                     if model.busy {
                         if model.preparingOnlineVoice {
                             ProgressView(SigningSoundText.text(.onlineProgress), value: model.onlineVoiceProgress)
@@ -240,9 +240,14 @@ struct SigningSoundEditor: View {
                         }
                         else { ProgressView() }
                     }
-                    if let message = model.message { Text(message).font(.footnote).foregroundStyle(.orange) }
+                    if let message = model.message { Text(message).font(MirsaFont.caption).foregroundStyle(MirsaPalette.warning).fixedSize(horizontal: false, vertical: true) }
                     if let workspace = model.workspace {
-                        if workspace.entries.isEmpty { ContentUnavailableView(SigningSoundText.text(.empty), systemImage: "waveform") }
+                        if workspace.entries.isEmpty {
+                            Label(SigningSoundText.text(.empty), systemImage: "waveform")
+                                .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                                .mirsaCard(radius: MirsaRadius.m)
+                        }
                         ForEach(workspace.entries) { entry in row(entry, workspace: workspace) }
                     }
                 }.padding(20)
@@ -299,7 +304,10 @@ struct SigningSoundEditor: View {
                                         .font(.footnote).tint(MirsaPalette.accent)
                                 }.padding(14)
                             }
-                            ForEach(model.voices) { voice in voiceRow(voice) }
+                            ForEach(Array(model.voices.enumerated()), id: \.element.id) { index, voice in
+                                Divider().overlay(MirsaPalette.accent.opacity(0.15)).padding(.leading, 14)
+                                voiceRow(voice)
+                            }
                         }.mirsaCard(radius: MirsaRadius.m)
                         if model.voices.isEmpty {
                             Text(SigningSoundText.text(.voiceUnavailable)).font(.footnote).foregroundStyle(.orange)
@@ -315,6 +323,7 @@ struct SigningSoundEditor: View {
                     }.padding(20)
                 }
                 .background(AuroraBackground().ignoresSafeArea())
+                .mirsaSheetBackground()
                 .navigationTitle(SigningSoundText.text(.voice))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SigningSoundText.text(.done)) { model.stopVoicePreview(); voiceEntry = nil } } }
@@ -361,7 +370,8 @@ struct SigningSoundEditor: View {
     }
     @ViewBuilder private func row(_ entry: SigningSoundWorkspace.Entry, workspace: SigningSoundWorkspace) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(entry.id).font(.subheadline.weight(.semibold)).lineLimit(3)
+            Text(entry.id).font(.subheadline.weight(.semibold)).lineLimit(2).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
             DisclosureGroup {
                 Text(entry.format).font(.caption2).foregroundStyle(.secondary)
             } label: {
@@ -374,11 +384,11 @@ struct SigningSoundEditor: View {
                 }
             }.font(.subheadline)
             if entry.editable {
-                HStack {
+                HStack(spacing: 14) {
                     Button(SigningSoundText.text(.choose)) { picked = entry; importing = true }
                     Button(SigningSoundText.text(.voice)) { text = ""; voiceEntry = entry }
                     if workspace.replacement(entry) != nil { Button(SigningSoundText.text(.reset)) { model.reset(entry) } }
-                }.font(.caption)
+                }.font(.caption.weight(.semibold)).foregroundStyle(MirsaPalette.accentSoft).buttonStyle(.plain)
             } else { Text(SigningSoundText.text(.unsupported)).font(.caption).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14)
