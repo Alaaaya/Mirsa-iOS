@@ -180,12 +180,13 @@ final class SigningSoundWorkspace: @unchecked Sendable {
         private(set) var finished = false
         private(set) var skipped = 0
         init(app: URL, executable: String?) throws {
-            self.app = app; self.executable = executable
             let rootValues = try app.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard rootValues.isDirectory == true, rootValues.isSymbolicLink != true else { throw SigningSoundWorkspace.fail(.invalid) }
+            self.app = app.resolvingSymlinksInPath().standardizedFileURL
+            self.executable = executable
             let errors = ReadErrors()
             self.readErrors = errors
-            guard let walk = FileManager.default.enumerator(at: app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [], errorHandler: { _, _ in errors.count += 1; return true }) else { throw SigningSoundWorkspace.fail(.invalid) }
+            guard let walk = FileManager.default.enumerator(at: self.app, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [], errorHandler: { _, _ in errors.count += 1; return true }) else { throw SigningSoundWorkspace.fail(.invalid) }
             self.walk = walk
         }
         func next(limit: Int, visitBudget: Int) throws -> [Entry] {
@@ -202,7 +203,11 @@ final class SigningSoundWorkspace: @unchecked Sendable {
                     continue
                 }
                 guard SigningSoundWorkspace.extensions.contains(url.pathExtension.lowercased()) else { continue }
-                let relative = String(url.path.dropFirst(app.path.count + 1))
+                let components = url.standardizedFileURL.pathComponents
+                let rootComponents = app.pathComponents
+                guard components.count > rootComponents.count,
+                      Array(components.prefix(rootComponents.count)) == rootComponents else { skipped += 1; continue }
+                let relative = components.dropFirst(rootComponents.count).joined(separator: "/")
                 guard relative != executable else { continue }
                 do { page.append(try SigningSoundWorkspace.makeEntry(relative, inside: app)) }
                 catch is CancellationError { throw CancellationError() }

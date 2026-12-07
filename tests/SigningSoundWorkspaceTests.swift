@@ -52,6 +52,21 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         return (all, calls)
     }
 
+    func testListingUsesCanonicalComponentsNotAliasPrefixLength() throws {
+        let root = try directory()
+        let app = root.appendingPathComponent("Alias.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try audio(app.appendingPathComponent("tone.wav"), frames: 800)
+        for spelling in [app, app.resolvingSymlinksInPath()] {
+            let result = try drain(try SigningSoundWorkspace.Scanner(app: spelling, executable: nil))
+            XCTAssertEqual(result.entries.map(\.id), ["tone.wav"])
+            XCTAssertEqual(result.entries.first?.original.resolvingSymlinksInPath(), app.appendingPathComponent("tone.wav").resolvingSymlinksInPath())
+        }
+        let link = root.appendingPathComponent("Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: app)
+        XCTAssertThrowsError(try SigningSoundWorkspace.Scanner(app: link, executable: nil))
+    }
+
     func testListingPagesPast250SoundsWithoutAnyCap() throws {
         let root = try directory()
         let app = root.appendingPathComponent("Big.app")
