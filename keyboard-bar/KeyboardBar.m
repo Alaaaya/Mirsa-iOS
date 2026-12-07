@@ -2,7 +2,6 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <os/log.h>
-#import "Geometry.h"
 
 // Mirsa keyboard bar. Original code. Main-thread UIKit only. No network, no selectors from data,
 // no automatic pasteboard content reads. Paste goes directly to the native field via UIPasteControl.
@@ -272,6 +271,7 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 // ---- bar ----
 @interface KBBar : UIView
 @property(weak) UIResponder *target;
+@property(weak) UIWindow *ownerWindow;
 - (void)reload;
 - (CGFloat)flushShift;
 - (void)stopRepeat;
@@ -286,12 +286,16 @@ static CGRect KBKeyboardScreenFrame; // last docked keyboard frame in screen coo
 // Interior spacing only; never added to keyboard alignment.
 static const CGFloat KBBarPad=4;
 static __weak UIResponder *KBActiveField;
+static __weak UIResponder *KBResumeField;
+static __weak UIWindow *KBKeyboardWindow;
+static char KBResponderBarKey;
+static BOOL KBSuspended;
 
 @implementation KBBar {
     UIStackView *_tools;UIScrollView *_emoji;UIStackView *_emojiStack;
     NSMutableDictionary<NSString*,UIButton*> *_buttons;
     UIScrollView *_content; UIView *_toolCap,*_emojiCap; UIButton *_gear,*_hide; UIVisualEffectView *_toolEffect,*_emojiEffect; NSString *_effectKey;
-    CGFloat _shift; CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
+    CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
 }
 - (instancetype)init{
     self=[super initWithFrame:CGRectMake(0,0,320,KBRowHeight+8)];
@@ -411,18 +415,17 @@ static __weak UIResponder *KBActiveField;
     BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
     if(compact!=_compact){_compact=compact;[self reload];}
     CGFloat width=MAX(0,self.bounds.size.width-12),y=CGRectGetMinY(self.bounds)+KBBarPad;
-    {
-        CGFloat shift=0;UIWindow *w=self.window;
-        if(w&&w.screen){
-            CGRect keyboard=CGRectIsNull(KBKeyboardScreenFrame)?CGRectNull:[w convertRect:KBKeyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace];
-            CGRect bar=[self convertRect:self.bounds toView:w];
-            shift=KBFlushShift(keyboard,bar,w.bounds);
-            static os_log_t geometryLog;static dispatch_once_t once;
-            dispatch_once(&once,^{geometryLog=os_log_create("com.alaa.mirsa.keyboard","geometry");});
-            os_log_debug(geometryLog,"keyboard=%{public}@ bar=%{public}@ windowBounds=%{public}@",
-                         NSStringFromCGRect(keyboard),NSStringFromCGRect(bar),NSStringFromCGRect(w.bounds));
-        }
-        _shift=shift;y+=shift;
+    // Native accessory placement belongs entirely to UIKit, including predictive rows.
+    // Keyboard frame notifications are diagnostics only, never layout inputs.
+    UIWindow *w=self.window,*owner=host.window;
+    if(w&&w.screen){
+        CGRect keyboard=(KBKeyboardWindow==owner&&!CGRectIsNull(KBKeyboardScreenFrame))?[w convertRect:KBKeyboardScreenFrame fromCoordinateSpace:w.screen.coordinateSpace]:CGRectNull;
+        CGRect bar=[self convertRect:self.bounds toView:w];
+        static os_log_t geometryLog;static dispatch_once_t once;
+        dispatch_once(&once,^{geometryLog=os_log_create("com.alaa.mirsa.keyboard","geometry");});
+        os_log_debug(geometryLog,"endFrame=%{public}@ keyboard=%{public}@ bar=%{public}@ windowBounds=%{public}@ window=%{public}p ownerWindow=%{public}p scene=%{public}p attached=%{public}d",
+                     NSStringFromCGRect(KBKeyboardScreenFrame),NSStringFromCGRect(keyboard),NSStringFromCGRect(bar),NSStringFromCGRect(w.bounds),
+                     (__bridge void*)w,(__bridge void*)owner,(__bridge void*)owner.windowScene,(int)(self.target.isFirstResponder&&self.target==KBActiveField));
     }
     _toolCap.clipsToBounds=YES;_emojiCap.clipsToBounds=YES;
     if(!_emojiCap.hidden){_emojiCap.frame=CGRectMake(6,y,width,KBRowHeight);y+=KBRowHeight+4;}
@@ -442,13 +445,8 @@ static __weak UIResponder *KBActiveField;
     }
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];[self setNeedsLayout];}
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event{
-    if([super pointInside:point withEvent:event])return YES;
-    if(_shift==0)return NO;
-    CGRect r=self.bounds;if(_shift>0)r.size.height+=_shift;else{r.origin.y+=_shift;r.size.height-=_shift;}
-    return CGRectContainsPoint(r,point);
-}
-- (CGFloat)flushShift{return _shift;}
+// Retained for fixture diagnostics. Native accessories never receive a shift.
+- (CGFloat)flushShift{return 0;}
 - (CGSize)intrinsicContentSize{return CGSizeMake(UIViewNoIntrinsicMetric,self.frame.size.height);}
 - (void)updateStates{
     [self setNeedsLayout];
@@ -683,40 +681,85 @@ static __weak UIResponder *KBActiveField;
 @implementation KBController
 + (void)attach:(UIResponder *)r{
     if(KBActiveField&&KBActiveField!=r)[self detach:KBActiveField];
-    if(!KBEligible(r))return; // Disabled content retains settings access; module removal remains signing-only.
-    UIView *v=(UIView*)r;
-    if(v.inputAccessoryView!=nil && v.inputAccessoryView!=KBShared)return; // custom bars are never overridden
-    if(!KBShared)KBShared=[KBBar new];
-    KBShared.target=r;KBActiveField=r;
+    if(!r.isFirstResponder||!KBEligible(r))return;
+    // Query the public getter. Never assign the host's inputAccessoryView property.
+    UIView *accessory=((UIView*)r).inputAccessoryView;
+    if(accessory!=KBShared||KBActiveField!=r)return;
     [KBShared updateStates];
-    CGRect f=KBShared.frame;f.size.width=v.window?v.window.bounds.size.width:UIScreen.mainScreen.bounds.size.width;KBShared.frame=f;
-    if(v.inputAccessoryView!=KBShared){
-        if([r isKindOfClass:UITextField.class])((UITextField*)r).inputAccessoryView=KBShared;else ((UITextView*)r).inputAccessoryView=KBShared;
-        [v reloadInputViews];
-    }
-
 }
 + (void)detach:(UIResponder *)r{
     if(r&&r!=KBActiveField)return;
-    UIResponder *f=KBActiveField;
-    if(f&&KBShared&&((UIView*)f).inputAccessoryView==KBShared){
-        if([f isKindOfClass:UITextField.class])((UITextField*)f).inputAccessoryView=nil;else if([f isKindOfClass:UITextView.class])((UITextView*)f).inputAccessoryView=nil;
-    }
     [KBShared stopRepeat];KBShared.target=nil;KBActiveField=nil;
+    KBKeyboardScreenFrame=CGRectNull;KBKeyboardWindow=nil;
 }
 + (void)began:(NSNotification *)n{[self attach:n.object];}
 + (void)ended:(NSNotification *)n{[self detach:n.object];}
-+ (void)background:(NSNotification *)n{(void)n;[self detach:nil];}
++ (void)background:(NSNotification *)n{(void)n;if(KBActiveField)KBResumeField=KBActiveField;KBSuspended=YES;[self detach:nil];}
++ (void)foreground:(NSNotification *)n{(void)n;KBSuspended=NO;UIResponder *field=KBResumeField;KBResumeField=nil;if(field.isFirstResponder&&((UIView*)field).window)[field reloadInputViews];}
 + (void)configChanged:(NSNotification *)n{(void)n;[KBShared reload];}
 + (void)selection:(NSNotification *)n{if(n.object==KBActiveField)[KBShared updateStates];}
-+ (void)keyboardHidden:(NSNotification *)n{(void)n;KBKeyboardScreenFrame=CGRectNull;[KBShared stopRepeat];[KBShared setNeedsLayout];}
++ (void)keyboardHidden:(NSNotification *)n{(void)n;KBKeyboardScreenFrame=CGRectNull;KBKeyboardWindow=nil;[KBShared stopRepeat];[KBShared setNeedsLayout];}
 + (void)keyboardChanged:(NSNotification *)n{
+    UIWindow *owner=((UIView*)KBActiveField).window;
+    if(!owner)return;
+    NSNumber *local=n.userInfo[UIKeyboardIsLocalUserInfoKey];
+    if(local&&!local.boolValue)return;
+    if([n.object isKindOfClass:UIWindowScene.class]&&n.object!=owner.windowScene)return;
     NSValue *value=n.userInfo[UIKeyboardFrameEndUserInfoKey];
-    if([value isKindOfClass:NSValue.class])KBKeyboardScreenFrame=value.CGRectValue;
-    if(KBShared.window)[KBShared setNeedsLayout];
-if(KBActiveField&&!KBEligible(KBActiveField))[self detach:nil];[KBShared setNeedsLayout];}
+    if([value isKindOfClass:NSValue.class]){KBKeyboardScreenFrame=value.CGRectValue;KBKeyboardWindow=owner;}
+    if(KBActiveField&&!KBEligible(KBActiveField))[self detach:nil];
+    [KBShared setNeedsLayout];
+}
 @end
 
+// One bar per responder, never moved between windows/scenes. KBShared is only the
+// currently active bar used by existing actions and hold cleanup.
+static UIView *KBAccessoryForResponder(UIResponder *field,UIView *original){
+    if(!NSThread.isMainThread)return original;
+    if(original!=nil){
+        // App-owned accessories keep their exact identity, hierarchy and placement.
+        // No fallback overlay is needed: preserve the pre-existing custom-bar policy.
+        if(field==KBActiveField)[KBController detach:field];
+        return original;
+    }
+    if(KBSuspended||!field.isFirstResponder||!((UIView*)field).window||!KBEligible(field)){
+        if(field==KBActiveField)[KBController detach:field];
+        return nil;
+    }
+    if(KBActiveField&&KBActiveField!=field)[KBController detach:KBActiveField];
+    KBBar *bar=objc_getAssociatedObject(field,&KBResponderBarKey);
+    UIWindow *owner=((UIView*)field).window;
+    if(bar&&bar.ownerWindow!=owner){
+        [bar stopRepeat];bar.target=nil;
+        if(field==KBActiveField)[KBController detach:field];
+        bar=nil;
+    }
+    if(!bar){bar=[KBBar new];bar.ownerWindow=owner;objc_setAssociatedObject(field,&KBResponderBarKey,bar,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+    KBShared=bar;KBActiveField=field;bar.target=field;
+    return bar;
+}
+static void KBObserveAccessory(Class cls){
+    SEL selector=@selector(inputAccessoryView);
+    Method method=class_getInstanceMethod(cls,selector);
+    if(!method)return;
+    IMP original=method_getImplementation(method);
+    if(!original)return;
+    const char *types=method_getTypeEncoding(method);
+    IMP replacement=imp_implementationWithBlock(^UIView *(UIResponder *field){
+        UIView *accessory=((UIView*(*)(id,SEL))original)(field,selector);
+        return KBAccessoryForResponder(field,accessory);
+    });
+    // class_replaceMethod adds an own override if inherited. Never mutate the
+    // superclass Method or exchange selectors, so sibling classes are unaffected.
+    class_replaceMethod(cls,selector,replacement,types);
+}
+
+static void KBRefreshSecureResponder(UIResponder *field){
+    if(field==KBActiveField&&!KBEligible(field)){
+        [KBController detach:field];
+        [field reloadInputViews];
+    }
+}
 static void KBObserveSelection(Class cls){
     SEL selector=@selector(setSelectedTextRange:);Method method=class_getInstanceMethod(cls,selector);if(!method)return;
     IMP original=method_getImplementation(method);
@@ -727,13 +770,15 @@ static void KBObserveSelection(Class cls){
     class_replaceMethod(cls,selector,replacement,method_getTypeEncoding(method));
 }
 static void KBObserveSecureTraits(Class cls){
-    SEL secure=@selector(setSecureTextEntry:);Method sm=class_getInstanceMethod(cls,secure);IMP si=method_getImplementation(sm);
-    class_replaceMethod(cls,secure,imp_implementationWithBlock(^(UIResponder *field,BOOL value){((void(*)(id,SEL,BOOL))si)(field,secure,value);if(field==KBActiveField&&!KBEligible(field))[KBController detach:field];}),method_getTypeEncoding(sm));
-    SEL content=@selector(setTextContentType:);Method cm=class_getInstanceMethod(cls,content);IMP ci=method_getImplementation(cm);
-    class_replaceMethod(cls,content,imp_implementationWithBlock(^(UIResponder *field,NSString *value){((void(*)(id,SEL,id))ci)(field,content,value);if(field==KBActiveField&&!KBEligible(field))[KBController detach:field];}),method_getTypeEncoding(cm));
+    SEL secure=@selector(setSecureTextEntry:);Method sm=class_getInstanceMethod(cls,secure);
+    if(sm){IMP si=method_getImplementation(sm);if(si)class_replaceMethod(cls,secure,imp_implementationWithBlock(^(UIResponder *field,BOOL value){((void(*)(id,SEL,BOOL))si)(field,secure,value);KBRefreshSecureResponder(field);}),method_getTypeEncoding(sm));}
+    SEL content=@selector(setTextContentType:);Method cm=class_getInstanceMethod(cls,content);
+    if(cm){IMP ci=method_getImplementation(cm);if(ci)class_replaceMethod(cls,content,imp_implementationWithBlock(^(UIResponder *field,NSString *value){((void(*)(id,SEL,id))ci)(field,content,value);KBRefreshSecureResponder(field);}),method_getTypeEncoding(cm));}
 }
 __attribute__((constructor)) static void MirsaKeyboardBarInit(void){
     dispatch_async(dispatch_get_main_queue(),^{
+        KBKeyboardScreenFrame=CGRectNull;
+        KBObserveAccessory(UITextField.class);KBObserveAccessory(UITextView.class);
         KBObserveSelection(UITextField.class);KBObserveSelection(UITextView.class);
         KBObserveSecureTraits(UITextField.class);KBObserveSecureTraits(UITextView.class);
         NSNotificationCenter *nc=NSNotificationCenter.defaultCenter;
@@ -748,7 +793,9 @@ __attribute__((constructor)) static void MirsaKeyboardBarInit(void){
         [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIKeyboardDidChangeFrameNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(keyboardChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(background:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(background:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [nc addObserver:KBController.class selector:@selector(foreground:) name:UIApplicationDidBecomeActiveNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:MirsaKeyboardBarConfigDidChange object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:UIContentSizeCategoryDidChangeNotification object:nil];
         [nc addObserver:KBController.class selector:@selector(configChanged:) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];

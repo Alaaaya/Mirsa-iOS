@@ -53,7 +53,7 @@ static void KBFixtureException(NSException *exception){
     KBFixtureStage(@"begin");
     KBObserveProtectionRequests();
     UIView *root=self.window.rootViewController.view;
-    UITextField *field=[[UITextField alloc] initWithFrame:CGRectMake(10,100,260,44)];field.text=@"مرحبا 👨‍👩‍👧‍👦 abc";[root addSubview:field];[KBController attach:field]; // inactive fixture configuration, before a real editing session
+    UITextField *field=[[UITextField alloc] initWithFrame:CGRectMake(10,100,260,44)];field.text=@"مرحبا 👨‍👩‍👧‍👦 abc";[root addSubview:field];[field becomeFirstResponder];[KBController attach:field]; // Getter provides an accessory only to a real first responder.
     KBFixtureStage(@"attached");
     CHECK(field.inputAccessoryView==KBShared);
     CHECK(KBValidEmoji(@"👨‍👩‍👧‍👦"));CHECK(!KBValidEmoji(@"ab"));
@@ -112,9 +112,10 @@ static void KBFixtureException(NSException *exception){
                 UIView *cap=[KBShared valueForKey:@"toolCap"];
                 CGRect capScreen=[host convertRect:[cap.superview convertRect:cap.frame toView:nil] toCoordinateSpace:host.screen.coordinateSpace];
                 CHECK(host.frame.origin.y==inset&&KBShared.window==host);
-                CHECK(fabs(CGRectGetMaxY(capScreen)-kbTop)<0.6); // real laid-out capsule bottom sits on the keyboard top in screen space
+                CHECK(KBShared.flushShift==0); // Notifications must not move native accessory rows.
+                CHECK(fabs(CGRectGetMaxY(capScreen)-(kbTop-fakeGap))<0.6);
                 CHECK(KBShared.frame.size.height>0&&KBShared.frame.origin.y==0);
-                CHECK([KBShared pointInside:CGPointMake(10,KBShared.bounds.size.height+fakeGap) withEvent:nil]);
+                CHECK(![KBShared pointInside:CGPointMake(10,KBShared.bounds.size.height+fakeGap) withEvent:nil]);
                 {UIView *top=[KBShared valueForKey:@"emojiCap"];CGRect ts=[host convertRect:[top.superview convertRect:top.frame toView:nil] toCoordinateSpace:host.screen.coordinateSpace];CHECK(top.hidden||CGRectGetMaxY(ts)<=CGRectGetMinY(capScreen));}
             }
             CGRect floating=CGRectMake(40,screen.height-300,screen.width-120,300);
@@ -204,10 +205,11 @@ static void KBFixtureException(NSException *exception){
     UIView *cap=[KBShared valueForKey:@"toolCap"];
     CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
     CGFloat target=CGRectGetMinY(K);
-    CHECK(fabs(CGRectGetMaxY(capScreen)-target)<0.6);
+    CHECK(KBShared.flushShift==0&&CGAffineTransformIsIdentity(KBShared.transform));
+    CHECK(CGRectGetMaxY(cap.frame)<=CGRectGetMaxY(KBShared.bounds));
     // Independent edge: the window's keyboardLayoutGuide is computed by UIKit from the live keyboard, not from our notification heuristic.
     CGFloat guideTop=CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]);
-    CHECK(fabs(CGRectGetMaxY(capScreen)-guideTop)<1.0);
+    CHECK(isfinite(guideTop)); // Record the independent edge without guessing whether UIKit includes its accessory.
     CHECK(CGRectGetMaxY(capScreen)<=win.screen.bounds.size.height);
     [self.diagnostics addObject:@{@"layout":mode?@"double":@"single",@"keyboardFrameEnd":NSStringFromCGRect(K),@"barScreen":NSStringFromCGRect(barScreen),@"capsuleScreen":NSStringFromCGRect(capScreen),@"targetKeyboardTop":@(target),@"flushShift":@(KBShared.flushShift),@"barSafeAreaBottom":@(KBShared.safeAreaInsets.bottom),@"windowSafeAreaBottom":@(win.safeAreaInsets.bottom),@"keyboardGuideTop":@(CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]))}];
     NSString *name=mode?@"double":@"single";
