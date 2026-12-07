@@ -268,7 +268,9 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
     let source = diagnostic_phase(2, || File::open(input)).map_err(err)?;
     let mut zip = diagnostic_phase(11, || ZipArchive::new(DiagnosticFile::new(source, false))).map_err(err)?;
     eprintln!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0));
-    diagnostic_phase(12, || validate_zip(&mut zip))?;
+    let validation_started = std::time::Instant::now();
+    validate_zip(&mut zip)?;
+    diagnostic_record(12, validation_started, 0);
     let mut selected = HashSet::new();
     if inspection {
         let mut app = None;
