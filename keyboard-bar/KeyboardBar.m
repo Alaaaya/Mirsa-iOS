@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import <math.h>
 #import <os/log.h>
+#import "RowGeometry.h"
 
 // Mirsa keyboard bar. Original code. Main-thread UIKit only. No network, no selectors from data,
 // no automatic pasteboard content reads. Paste goes directly to the native field via UIPasteControl.
@@ -274,6 +275,7 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 @property(weak) UIWindow *ownerWindow;
 - (void)reload;
 - (CGFloat)flushShift;
+- (NSArray *)frameDump;
 - (void)stopRepeat;
 - (void)updateStates;
 @end
@@ -284,7 +286,7 @@ static void KBHaptic(void){if([KBPrefs()[@"haptics"] boolValue]){UIImpactFeedbac
 static KBBar *KBShared;
 static CGRect KBKeyboardScreenFrame; // last docked keyboard frame in screen coordinates, CGRectNull when hidden/unknown
 // Interior spacing only; never added to keyboard alignment.
-static const CGFloat KBBarPad=4;
+
 static __weak UIResponder *KBActiveField;
 static __weak UIResponder *KBResumeField;
 static __weak UIWindow *KBKeyboardWindow;
@@ -296,6 +298,7 @@ static BOOL KBSuspended;
     UIStackView *_tools;UIScrollView *_emoji;UIStackView *_emojiStack;
     NSMutableDictionary<NSString*,UIButton*> *_buttons;
     UIScrollView *_content; UIView *_toolCap,*_emojiCap; UIButton *_gear,*_hide; UIVisualEffectView *_toolEffect,*_emojiEffect; NSString *_effectKey;
+    CGFloat _preferredHeight;
     CGFloat _panRemainder; BOOL _compact; UIView *_paste; NSTimer *_repeat; __weak UILongPressGestureRecognizer *_heldArrow; int _repeatDir;
 }
 - (instancetype)init{
@@ -324,14 +327,14 @@ static BOOL KBSuspended;
 }
 - (UIView *)capsule{
     UIView *v=[UIView new];v.backgroundColor=KBBarColor();v.layer.cornerRadius=KBRowHeight/2;v.layer.cornerCurve=kCACornerCurveContinuous;
-    v.translatesAutoresizingMaskIntoConstraints=NO;return v;
+    v.translatesAutoresizingMaskIntoConstraints=YES;return v;
 }
 - (void)build{
     _toolCap=[self capsule];_emojiCap=[self capsule];
     [self addSubview:_toolCap];[self addSubview:_emojiCap];
-    _content=[UIScrollView new];_content.showsHorizontalScrollIndicator=NO;[_toolCap addSubview:_content];
+    _content=[UIScrollView new];_content.showsHorizontalScrollIndicator=NO;_content.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;[_toolCap addSubview:_content];
     _tools=[UIStackView new];_tools.axis=UILayoutConstraintAxisHorizontal;_tools.spacing=2;[_content addSubview:_tools];
-    _emoji=[UIScrollView new];_emoji.showsHorizontalScrollIndicator=NO;[_emojiCap addSubview:_emoji];
+    _emoji=[UIScrollView new];_emoji.showsHorizontalScrollIndicator=NO;_emoji.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;[_emojiCap addSubview:_emoji];
     _emojiStack=[UIStackView new];_emojiStack.axis=UILayoutConstraintAxisHorizontal;_emojiStack.spacing=2;_emojiStack.distribution=UIStackViewDistributionFillEqually;[_emoji addSubview:_emojiStack];
     NSDictionary *symbols=@{@"selectAll":@"character.cursor.ibeam",@"cut":@"scissors",@"copy":@"doc.on.doc",@"paste":@"doc.on.clipboard",@"undo":@"arrow.uturn.backward",@"redo":@"arrow.uturn.forward",@"left":@"chevron.left",@"right":@"chevron.right",@"start":@"arrow.left.to.line",@"end":@"arrow.right.to.line",@"snippets":@"text.badge.plus"};
     for(NSString *key in KBToolKeys()){
@@ -377,16 +380,18 @@ static BOOL KBSuspended;
     NSMutableArray *list=[NSMutableArray array];
     if([prefs[@"autoRecent"] boolValue])for(NSString *e in prefs[@"recent"])[list addObject:e];
     for(NSString *e in prefs[@"chosen"])if(![list containsObject:e])[list addObject:e];
+    NSUInteger emojiIndex=0;
     if(emoji)for(NSString *e in list){
         UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];button.titleLabel.font=[UIFont systemFontOfSize:24];[button setTitle:e forState:UIControlStateNormal];
         button.accessibilityLabel=e;button.accessibilityTraits=UIAccessibilityTraitKeyboardKey;
         [button.widthAnchor constraintGreaterThanOrEqualToConstant:44].active=YES;
         [button addTarget:self action:@selector(emojiTap:) forControlEvents:UIControlEventTouchUpInside];
-        [(single?_tools:_emojiStack) addArrangedSubview:button];
+        if(single)[_tools insertArrangedSubview:button atIndex:emojiIndex++];else [_emojiStack addArrangedSubview:button];
     }
     _emojiCap.hidden=single||!emoji||!list.count;
-    CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4);
-    CGRect frame=self.frame;frame.size.height=height;self.frame=frame;
+    _preferredHeight=KBRowsHeight(KBRowHeight,!_emojiCap.hidden);
+    CGRect frame=self.frame;frame.size.height=_preferredHeight;self.frame=frame;
+    _emojiCap.accessibilityIdentifier=@"emojiRow";_toolCap.accessibilityIdentifier=@"toolsRow";
     [self invalidateIntrinsicContentSize];[self setNeedsLayout];[self.superview setNeedsLayout];[self updateStates];
 }
 - (void)layoutSubviews{
@@ -415,7 +420,8 @@ static BOOL KBSuspended;
     // Resolve row count and height before measuring, including rotation to compact layout.
     BOOL compact=self.bounds.size.width<350||self.window.bounds.size.width>self.window.bounds.size.height;
     if(compact!=_compact){_compact=compact;[self reload];}
-    CGFloat width=MAX(0,self.bounds.size.width-12),y=CGRectGetMinY(self.bounds)+KBBarPad;
+    CGFloat width=MAX(0,self.bounds.size.width-12);
+    KBRowsGeometry rows=KBRowsMake(self.bounds.origin.x,self.bounds.origin.y,self.bounds.size.width,self.bounds.size.height,KBRowHeight,!_emojiCap.hidden);
     // Native accessory placement belongs entirely to UIKit, including predictive rows.
     // Keyboard frame notifications are diagnostics only, never layout inputs.
     UIWindow *w=self.window,*owner=host.window;
@@ -429,8 +435,8 @@ static BOOL KBSuspended;
                      (__bridge void*)w,(__bridge void*)owner,(__bridge void*)owner.windowScene,(int)(self.target.isFirstResponder&&self.target==KBActiveField));
     }
     _toolCap.clipsToBounds=YES;_emojiCap.clipsToBounds=YES;
-    if(!_emojiCap.hidden){_emojiCap.frame=CGRectMake(6,y,width,KBRowHeight);y+=KBRowHeight+4;}
-    _toolCap.frame=CGRectMake(6,y,width,KBRowHeight);
+    _emojiCap.frame=CGRectMake(rows.emoji.x,rows.emoji.y,rows.emoji.width,rows.emoji.height);
+    _toolCap.frame=CGRectMake(rows.tools.x,rows.tools.y,rows.tools.width,rows.tools.height);
     _toolEffect.frame=_toolCap.bounds;_emojiEffect.frame=_emojiCap.bounds;
     _gear.frame=CGRectMake(MAX(0,width-44),0,44,KBRowHeight);
     _hide.frame=CGRectMake(MAX(0,width-88),0,44,KBRowHeight);
@@ -443,12 +449,26 @@ static BOOL KBSuspended;
         stack.frame=CGRectMake(0,0,contentWidth,KBRowHeight);
         ((UIScrollView*)stack.superview).contentSize=CGSizeMake(contentWidth,KBRowHeight);
         stack.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;
+        [stack setNeedsLayout];[stack layoutIfNeeded];
     }
+    os_log_debug(OS_LOG_DEFAULT,"attachment=nativeAccessory accessoryMatches=%{public}d superviewClass=%{public}@ responderClass=%{public}@ barFrame=%{public}@ barBounds=%{public}@ preferredHeight=%{public}.2f rows=%{public}@",
+                 (int)(self.target&&((UIView*)self.target).inputAccessoryView == self),NSStringFromClass(self.superview.class),NSStringFromClass(self.target.class),NSStringFromCGRect(self.frame),NSStringFromCGRect(self.bounds),(double)_preferredHeight,[self frameDump]);
+}
+- (NSArray *)frameDump{
+    NSMutableArray *dump=[NSMutableArray array];
+    for(UIView *row in @[_toolCap,_emojiCap]){
+        NSMutableArray *items=[NSMutableArray array];
+        UIStackView *stack=row==_toolCap?_tools:_emojiStack;
+        for(UIView *item in stack.arrangedSubviews)[items addObject:@{@"frame":NSStringFromCGRect([item convertRect:item.bounds toView:self]),@"hidden":@(item.hidden),@"alpha":@(item.alpha)}];
+        [dump addObject:@{@"row":row.accessibilityIdentifier?:@"row",@"frame":NSStringFromCGRect(row.frame),@"bounds":NSStringFromCGRect(row.bounds),@"hidden":@(row.hidden),@"alpha":@(row.alpha),@"items":items}];
+    }
+    return dump;
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous{[super traitCollectionDidChange:previous];[self setNeedsLayout];}
 // Retained for fixture diagnostics. Native accessories never receive a shift.
 - (CGFloat)flushShift{return 0;}
-- (CGSize)intrinsicContentSize{return CGSizeMake(UIViewNoIntrinsicMetric,self.frame.size.height);}
+- (CGSize)intrinsicContentSize{return CGSizeMake(UIViewNoIntrinsicMetric,_preferredHeight);}
+- (CGSize)sizeThatFits:(CGSize)size{return CGSizeMake(size.width,_preferredHeight);}
 - (void)updateStates{
     [self setNeedsLayout];
     UIResponder *r=self.target;if(!r)return;

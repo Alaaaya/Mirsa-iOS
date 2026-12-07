@@ -16,7 +16,7 @@ class Settings(unittest.TestCase):
   self.assertIn('KBValidatedTools(tools,NO)',S)
   self.assertIn('KBValidatedTools(saved[@"toolOrder"]?:seed[@"toolOrder"],YES)',S)
   self.assertIn('prefs[@"enabledTools"] containsObject:key',S)
-  self.assertIn('[(single?_tools:_emojiStack) addArrangedSubview:button]',S)
+  self.assertIn('if(single)[_tools insertArrangedSubview:button atIndex:emojiIndex++]',S)
   self.assertIn('_emojiCap.hidden=single||!emoji||!list.count',S)
   self.assertIn('width-44),0,44,KBRowHeight',S)
   self.assertIn('width-88),0,44,KBRowHeight',S)

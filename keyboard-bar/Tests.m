@@ -51,6 +51,32 @@ static void KBFixtureException(NSException *exception){
 }
 - (void)run{
     KBFixtureStage(@"begin");
+    // Uses the real production view, not a second layout implementation.
+    NSMutableArray *hierarchies=[NSMutableArray array];
+    NSDictionary *savedPrefs=[KBPrefs() copy];
+    for(NSString *mode in @[@"single",@"double"]){
+        KBPrefs()[@"layout"]=mode;KBPrefs()[@"mode"]=@"both";KBPrefs()[@"enabled"]=@YES;KBPrefs()[@"emojiEnabled"]=@YES;KBPrefs()[@"chosen"]=@[@"😀",@"❤️"];
+        KBBar *bar=[KBBar new];[bar reload];
+        CGFloat preferred=bar.intrinsicContentSize.height;
+        bar.frame=CGRectMake(0,0,390,preferred);[bar layoutIfNeeded];
+        preferred=bar.intrinsicContentSize.height;
+        for(NSNumber *extra in @[@0,@80,@160]){
+            bar.frame=CGRectMake(0,0,390,preferred+extra.doubleValue);[bar setNeedsLayout];[bar layoutIfNeeded];
+            UIView *tools=[bar valueForKey:@"toolCap"],*emoji=[bar valueForKey:@"emojiCap"];
+            CHECK(fabs(CGRectGetMaxY(tools.frame)-CGRectGetMaxY(bar.bounds))<0.01);
+            CHECK(bar.intrinsicContentSize.height==preferred);
+            CHECK([bar sizeThatFits:CGSizeMake(390,1000)].height==preferred);
+            CHECK(emoji.hidden==[mode isEqual:@"single"]);
+            if(!emoji.hidden)CHECK(CGRectGetMaxY(emoji.frame)<=CGRectGetMinY(tools.frame));
+            NSArray *dump=[bar frameDump];CHECK(dump.count==2);
+            [hierarchies addObject:@{@"mode":mode,@"container":NSStringFromCGRect(bar.bounds),@"hierarchy":dump}];
+            UIStackView *stack=[bar valueForKey:@"tools"];
+            if([mode isEqual:@"single"])CHECK([[(UIButton*)stack.arrangedSubviews.firstObject titleForState:UIControlStateNormal] isEqual:@"😀"]);
+        }
+    }
+    [[NSJSONSerialization dataWithJSONObject:hierarchies options:NSJSONWritingPrettyPrinted error:nil] writeToURL:KBFixtureOutput(@"RowFrameDump.json") atomically:YES];
+    [KBPrefs() setDictionary:savedPrefs];
+
     KBObserveProtectionRequests();
     UIView *root=self.window.rootViewController.view;
     UITextField *field=[[UITextField alloc] initWithFrame:CGRectMake(10,100,260,44)];field.text=@"مرحبا 👨‍👩‍👧‍👦 abc";[root addSubview:field];[field becomeFirstResponder];[KBController attach:field]; // Getter provides an accessory only to a real first responder.

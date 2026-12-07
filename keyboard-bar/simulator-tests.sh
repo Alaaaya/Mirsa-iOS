@@ -67,10 +67,11 @@ while time.monotonic()-start < 60:
  time.sleep(1)
 else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 610-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
-assert result.get('passed') == 1 and not result.get('failures') and result.get('checks') == 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
+assert result.get('passed') == 1 and not result.get('failures') and result.get('checks',0) >= 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT
 then
   cp "$CONTAINER/Documents/KeyboardBarTests.json" build/keyboard-fixture/result.json
+  cp "$CONTAINER/Documents/RowFrameDump.json" build/keyboard-fixture/row-frame-dump.json
 else
   test ! -f "$CONTAINER/Documents/KeyboardBarProgress.json" || cp "$CONTAINER/Documents/KeyboardBarProgress.json" build/keyboard-fixture/progress.json
   test ! -f "$CONTAINER/Documents/KeyboardBarTests.json" || cp "$CONTAINER/Documents/KeyboardBarTests.json" build/keyboard-fixture/result.json

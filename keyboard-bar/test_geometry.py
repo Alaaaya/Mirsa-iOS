@@ -9,7 +9,7 @@ class Ownership(unittest.TestCase):
   layout=S.split("- (void)layoutSubviews{",1)[1].split("- (void)traitCollectionDidChange:",1)[0]
   for forbidden in ("KBFlushShift", "y+=", "self.frame=", ".transform=", "safeAreaInsets", "keyboardLayoutGuide"):
    if forbidden=="y+=":
-    self.assertEqual(layout.count(forbidden),1) # only advances from emoji row to tools row
+    self.assertEqual(layout.count(forbidden),0) # only advances from emoji row to tools row
    else:self.assertNotIn(forbidden,layout)
   self.assertNotIn("inputAccessoryView=",S)
   self.assertNotIn("setInputAccessoryView:",S)
@@ -46,14 +46,14 @@ class Ownership(unittest.TestCase):
   self.assertIn("n.object!=owner.windowScene",S)
   self.assertIn("if(local&&!local.boolValue)return",S)
   logs=[line for line in S.splitlines() if "os_log_debug(" in line]
-  self.assertEqual(len(logs),1)
+  self.assertEqual(len(logs),2)
   for fragment in ("endFrame=", "windowBounds=", "window=", "ownerWindow=", "scene=", "attached="):
    self.assertIn(fragment,logs[0])
   self.assertNotIn("text",logs[0].lower())
  def test_hide_rows_and_custom_noninterference(self):
   self.assertIn("KBKeyboardScreenFrame=CGRectNull;KBKeyboardWindow=nil;[KBShared stopRepeat]",S)
   self.assertIn("_emojiCap.hidden=single||!emoji||!list.count",S)
-  self.assertIn("CGFloat height=(_emojiCap.hidden?1:2)*(KBRowHeight+4)",S)
+  self.assertIn("_preferredHeight=KBRowsHeight(KBRowHeight,!_emojiCap.hidden)",S)
   self.assertIn("KBSuspended=YES;[self detach:nil]",S)
   self.assertIn("KBRefreshSecureResponder(field)",S)
   self.assertIn("if(sm)",S)
@@ -61,6 +61,36 @@ class Ownership(unittest.TestCase):
   # No fallback geometry is necessary when we leave the app's custom accessory alone.
   self.assertNotIn("addSubview:KBShared",S)
   self.assertNotIn("UIScreen.mainScreen",S.split("// ---- install / lifecycle ----",1)[1])
+ def test_executed_production_row_geometry(self):
+  source=r'''
+#include "RowGeometry.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+int main(void){
+ for(int mode=0;mode<2;mode++)for(int h=44;h<=80;h+=12)for(int origin=0;origin<=37;origin+=37){
+  double preferred=KBRowsHeight(h,mode);
+  for(int extra=0;extra<=160;extra+=80){
+   KBRowsGeometry rows=KBRowsMake(11,origin,390,preferred+extra,h,mode);
+   assert(fabs(rows.tools.y+rows.tools.height-(origin+preferred+extra))<0.0001);
+   assert(rows.tools.height==h);
+   assert(mode ? rows.emoji.height==h : rows.emoji.height==0);
+   if(mode)assert(rows.emoji.y+rows.emoji.height+4==rows.tools.y);
+   if(!extra)assert((mode?rows.emoji.y:rows.tools.y)==origin+4);
+   printf("mode=%d container=(11,%d,390,%.0f) tools=(%.0f,%.0f,%.0f,%.0f) emoji=(%.0f,%.0f,%.0f,%.0f) bottomPASS\n",mode,origin,preferred+extra,rows.tools.x,rows.tools.y,rows.tools.width,rows.tools.height,rows.emoji.x,rows.emoji.y,rows.emoji.width,rows.emoji.height);
+  }
+ }
+ return 0;
+}
+'''
+  with tempfile.TemporaryDirectory() as d:
+   p=pathlib.Path(d);(p/"rows.c").write_text(source)
+   subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror","-I",str(ROOT),str(p/"rows.c"),"-o",str(p/"rows")],check=True)
+   subprocess.run([str(p/"rows")],check=True)
+  self.assertIn("KBRowsMake(self.bounds.origin.x",S)
+  self.assertIn("_toolCap.frame=CGRectMake(rows.tools.x",S)
+  self.assertIn("_preferredHeight);}",S)
+  self.assertNotIn("UIViewNoIntrinsicMetric,self.frame.size.height",S)
  def test_native_runtime_ownership(self):
   if sys.platform!="darwin":
    self.skipTest("Apple Foundation/runtime required; executed by the macOS compile-only gate")
