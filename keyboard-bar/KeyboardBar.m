@@ -289,6 +289,7 @@ static __weak UIResponder *KBActiveField;
 static __weak UIResponder *KBResumeField;
 static __weak UIWindow *KBKeyboardWindow;
 static char KBResponderBarKey;
+static char KBAttachReloadKey;
 static BOOL KBSuspended;
 
 @implementation KBBar {
@@ -686,6 +687,13 @@ static BOOL KBSuspended;
     UIView *accessory=((UIView*)r).inputAccessoryView;
     if(accessory!=KBShared||KBActiveField!=r)return;
     [KBShared updateStates];
+    // UIKit may query the getter before isFirstResponder becomes true. Refresh
+    // once at editing-began, not from inside the getter or a frame notification.
+    if(![objc_getAssociatedObject(r,&KBAttachReloadKey) boolValue]){
+        objc_setAssociatedObject(r,&KBAttachReloadKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        @try{[r reloadInputViews];}
+        @finally{objc_setAssociatedObject(r,&KBAttachReloadKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+    }
 }
 + (void)detach:(UIResponder *)r{
     if(r&&r!=KBActiveField)return;

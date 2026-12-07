@@ -33,6 +33,11 @@ class Ownership(unittest.TestCase):
   self.assertIn("!((UIView*)field).window",provider)
   self.assertIn("objc_getAssociatedObject(field,&KBResponderBarKey)",provider)
   self.assertNotIn("inputAccessoryView",provider)
+  self.assertNotIn("reloadInputViews",provider)
+  attach=S.split("+ (void)attach:",1)[1].split("+ (void)detach:",1)[0]
+  self.assertIn("KBAttachReloadKey",attach)
+  self.assertIn("@finally",attach)
+  self.assertEqual(attach.count("reloadInputViews"),1)
  def test_geometry_logs_only(self):
   self.assertIn("UIKeyboardFrameEndUserInfoKey",S)
   self.assertIn("KBKeyboardWindow==owner",S)
