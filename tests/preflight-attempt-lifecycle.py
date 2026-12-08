@@ -22,6 +22,13 @@ assert "sign(ignoringPreflight:" not in source
 program = r"""
 import Foundation
 
+// The actual ownership implementation requires this app-only dependency.
+// No draft store is loaded by this entry-point fixture.
+@MainActor enum PersonalProjectDraftWriter {
+    static var flushes = 0
+    static func flushAll() throws { flushes += 1 }
+}
+
 func personalText(_ en: String, _ ar: String) -> String { en }
 final class ControlledScan: @unchecked Sendable {
     let lock = NSLock()
@@ -90,6 +97,47 @@ program += r"""
 }
 @main struct Tests {
     @MainActor static func main() async {
+        let ownership = PortableBackup43Ownership.shared
+        if CommandLine.arguments.contains("--failed-startup") {
+            enum RecoveryFailure: Error { case fixture }
+            var recoveryCalls = 0
+            try! ownership.configureStartupRecovery {
+                recoveryCalls += 1
+                throw RecoveryFailure.fixture
+            }
+            for preflight in [true, false, true] {
+                let denied = Editor()
+                denied.app = "failed-startup"
+                denied.draft.executablePreflight = preflight
+                denied.sign()
+                assert(denied.signing.starts == 0 && !denied.signing.running)
+                assert(denied.preflightTask == nil && !denied.preflightAttempt.isPending)
+                assert(!denied.configBusy && denied.preflightReview == nil)
+                assert(denied.message != nil && !scans.has(denied.app))
+            }
+            assert(recoveryCalls == 1) // Failure is sticky, never silently retried.
+            assert(PersonalProjectDraftWriter.flushes == 0)
+            print("PASS actual ownership failed startup recovery denies scan and signing")
+            return
+        }
+        var recoveryCalls = 0
+        try! ownership.configureStartupRecovery { recoveryCalls += 1 }
+        try! await ownership.beginExclusiveAccess()
+        try! ownership.requireExclusiveAccess()
+        for preflight in [true, false] {
+            let denied = Editor()
+            denied.app = "exclusive-denied"
+            denied.draft.executablePreflight = preflight
+            denied.sign()
+            assert(denied.signing.starts == 0 && !denied.signing.running)
+            assert(denied.preflightTask == nil && !denied.preflightAttempt.isPending)
+            assert(!denied.configBusy && denied.preflightReview == nil)
+            assert(denied.message != nil && !scans.has(denied.app))
+        }
+        assert(recoveryCalls == 1 && PersonalProjectDraftWriter.flushes == 1)
+        ownership.endExclusiveAccess()
+        print("PASS actual ownership exclusive access denies scan and signing")
+
         var gate = PersonalPreflightAttempt()
         let first = gate.begin()!
         assert(gate.begin() == nil)
@@ -173,5 +221,7 @@ with tempfile.TemporaryDirectory(prefix="preflight-lifecycle-") as tmp:
     binary = Path(tmp) / "lifecycle"
     swift.write_text(program)
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "swiftc",
-                    "-swift-version", "5", "-parse-as-library", str(swift), "-o", str(binary)], check=True)
+                    "-swift-version", "5", "-parse-as-library", str(swift),
+                    str(root / "ios-app/Apps/PortableBackup43Ownership.swift"), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
+    subprocess.run([str(binary), "--failed-startup"], check=True)
