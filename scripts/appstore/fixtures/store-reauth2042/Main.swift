@@ -166,6 +166,65 @@ func expired(_ action:()async throws->URL)async throws {
    _=try await c.downloadOwnedApp(MirsaStoreApp())
    count += 1
   }
+  do {
+   let (c,_,e)=setup();try await login(c)
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   try await c.acquireFreeApp(MirsaStoreApp())
+   expect(e.authCalls == 2 && e.acquisitions == 2,"first Get must use remembered password exactly once")
+   count += 1
+  }
+  do {
+   let (c,v,e)=setup();try await login(c)
+   let saved=v.data["reauth"]
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true),StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   do { try await c.acquireFreeApp(MirsaStoreApp());preconditionFailure("second prompt must be manual") }
+   catch is MirsaStorePurchaseAuthorization {}
+   expect(e.authCalls == 2 && e.acquisitions == 2,"purchase retry is bounded")
+   expect((try! JSONSerialization.jsonObject(with:v.data["reauth"]!) as! NSDictionary) == (try! JSONSerialization.jsonObject(with:saved!) as! NSDictionary) && v.data["authenticationRequired"] == nil,"manual purchase prompt preserves sign-in")
+   count += 1
+  }
+  do {
+   let (c,v,e)=setup();try await login(c);try v.remove("reauth")
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   do { try await c.acquireFreeApp(MirsaStoreApp());preconditionFailure("missing saved password must be manual") }
+   catch is MirsaStorePurchaseAuthorization {}
+   expect(e.authCalls == 1 && e.acquisitions == 1 && v.data["authenticationRequired"] == nil,"missing password does not expire session")
+   count += 1
+  }
+  do {
+   let (c,_,e)=setup();try await login(c)
+   e.failures=[StoreProductDiagnostic(license:true)]
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   _=try await c.acquireFreeAppAndDownload(MirsaStoreApp())
+   expect(e.authCalls == 2 && e.acquisitions == 2 && e.calls == 2,"combined explicit Get shares remembered retry")
+   count += 1
+  }
+  do {
+   let (c,_,e)=setup();_ = try await c.signIn(email:"owner@example.test",password:"secret",rememberPassword:false)
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   do { try await c.acquireFreeApp(MirsaStoreApp());preconditionFailure("disabled remember must be manual") }
+   catch is MirsaStorePurchaseAuthorization {}
+   expect(e.authCalls == 1 && e.acquisitions == 1,"remember disabled cannot authenticate silently")
+   count += 1
+  }
+  do {
+   let (c,v,e)=setup();try await login(c);let saved=v.data
+   v.failRead=true;e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   do { try await c.acquireFreeApp(MirsaStoreApp());preconditionFailure("locked vault must be manual") }
+   catch is MirsaStorePurchaseAuthorization {}
+   expect(e.authCalls == 1 && e.acquisitions == 1 && v.data["reauth"] == saved["reauth"] && v.data["authenticationRequired"] == nil,"locked purchase vault preserves sign-in")
+   count += 1
+  }
+  do {
+   let (c,v,e)=setup();try await login(c)
+   var saved=try JSONSerialization.jsonObject(with:v.data["reauth"]!) as! [String:Any]
+   saved["accountID"]="999";v.data["reauth"]=try JSONSerialization.data(withJSONObject:saved)
+   e.acquireFailures=[StoreProductDiagnostic(stage:"licence/acquire",immediate:true)]
+   do { try await c.acquireFreeApp(MirsaStoreApp());preconditionFailure("wrong saved owner must be manual") }
+   catch is MirsaStorePurchaseAuthorization {}
+   expect(e.authCalls == 1 && e.acquisitions == 1,"different saved account must never authenticate")
+   count += 1
+  }
   print("PASS \(count) production actor offline recovery scenarios")
  }
 }

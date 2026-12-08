@@ -9,7 +9,7 @@ import Foundation
 @MainActor
 final class MirsaNativeRefresh {
     static let shared = MirsaNativeRefresh()
-    static let isReady = true
+    static let isReady = false
     private init() {}
     static var statusMessage: String {
         tr5("Mirsa renews itself last. iOS closes Mirsa when the renewed copy is installed; reopen Mirsa to see the result.",
@@ -20,6 +20,9 @@ final class MirsaNativeRefresh {
     }
     /// Re-sign + reinstall the running bundle. Throws on any recorded failure.
     func refresh(store: AppsStore, vm: AppViewModel) async throws {
+        guard Self.isReady else {
+            throw MirsaNativeRefreshError.failed("Self-renewal is paused while update session preservation is verified. Other app renewals are unchanged.")
+        }
         MirsaSelfRenewReceipt.recordPending(expiry: store.ownExpiry,
                                             profileUUID: MirsaSelfRenewReceipt.currentProfileUUID())
         store.error = nil

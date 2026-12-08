@@ -11,23 +11,27 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 certificate = (ROOT / "ios-app/Apps/CertificateInstall.swift").read_text()
 storage = (ROOT / "ios-app/Apps/SideloadService.swift").read_text()
 route = certificate[certificate.index("    enum Route:"):certificate.index("    static func resolve()")]
-start = storage.index("    static func set(")
+start = storage.index("enum Keychain {")
 write = storage[start:storage.index("    /// Every item", start)]
 source = r'''
 import Foundation
+typealias OSStatus = Int32
 typealias CFDictionary = [String: Any]
 let kSecClass = "class", kSecClassGenericPassword = "generic"
 let kSecAttrService = "service", kSecAttrAccount = "account"
 let kSecValueData = "data", kSecAttrAccessible = "accessible"
 let kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly = "after-unlock-device-only"
 let errSecSuccess: Int32 = 0, errSecItemNotFound: Int32 = -25300
+let errSecDuplicateItem: Int32 = -25299, errSecDecode: Int32 = -26275
+let kSecReturnData = "returnData", kSecMatchLimit = "matchLimit", kSecMatchLimitOne = "one"
+func SecItemCopyMatching(_ q: CFDictionary, _ out: UnsafeMutablePointer<AnyObject?>) -> OSStatus { errSecItemNotFound }
 var status: Int32 = 0
 var stored = Data("old".utf8)
 var updates = 0, additions = 0, deletions = 0
 func SecItemUpdate(_ query: CFDictionary, _ changes: CFDictionary) -> Int32 {
     updates += 1
-    precondition(query[kSecAttrService] as? String == "test")
-    precondition(changes[kSecAttrAccessible] as? String == kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
+    precondition(query[kSecAttrService] as? String == "com.aircard.sideloader")
+    precondition(changes[kSecAttrAccessible] == nil)
     if status == 0 { stored = changes[kSecValueData] as! Data }
     return status
 }
@@ -42,7 +46,7 @@ func SecItemDelete(_ query: CFDictionary) -> Int32 {
     return 0
 }
 '''
-source += "\nenum Keychain { static let service = \"test\"\n" + write + "}\n"
+source += "\n" + write + "}\n"
 source += "\nenum CertificateInstall {\n" + route + "}\n"
 source += r'''
 precondition(CertificateInstall.route(usableIDs: ["a","b"], defaultID:"b") == .automatic("b"))

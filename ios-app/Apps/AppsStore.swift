@@ -382,8 +382,8 @@ final class AppsStore: ObservableObject {
         defer { busy = nil }
         do {
             _ = try await Task.detached { try SideloadService.login(email: email, password: password) }.value
-            Keychain.set("appleid.email", email)
-            Keychain.set("appleid.password", password)
+            try Keychain.write("appleid.email", email)
+            try Keychain.write("appleid.password", password)
             await refreshAccount()
             scheduleBackgroundRefresh()
         } catch {
@@ -395,11 +395,12 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func ensureSession() async -> Bool {
         if SideloadService.isLoggedIn { return true }
-        guard let e = Keychain.get("appleid.email"), let p = Keychain.get("appleid.password") else {
-            error = L.t("err.notSignedIn")
-            return false
-        }
         do {
+            guard let e = try Keychain.read("appleid.email"), let p = try Keychain.read("appleid.password") else {
+                error = L.t("err.notSignedIn")
+                print("[mirsa-session] stage=restore outcome=credential-not-found")
+                return false
+            }
             _ = try await Task.detached { try SideloadService.login(email: e, password: p) }.value
             return true
         } catch {

@@ -193,7 +193,7 @@ actor MirsaStoreClient {
             try check(run)
             guard fresh.id == app.id else { throw MirsaStoreError.invalidPackage }
             try MirsaStorePolicy.requireFree(fresh.price)
-            try await engine.acquire(account: &owner, app: fresh)
+            try await acquireFreeLicense(account: &owner, app: fresh, run: run)
             try check(run)
             try persist(owner)
         } catch {
@@ -378,7 +378,7 @@ actor MirsaStoreClient {
                 if !purchased, allowLicenseAcquisition, Self.licenceMissing(error) {
                     // Only an explicit free Get permits acquisition; owned downloads never buy.
                     try MirsaStorePolicy.requireFree(app.price)
-                    do { try await engine.acquire(account: &account, app: app) }
+                    do { try await acquireFreeLicense(account: &account, app: app, run: run) }
                     catch { try check(run); try persist(account); throw error }
                     try check(run)
                     try flushCookies(account)
@@ -394,6 +394,29 @@ actor MirsaStoreClient {
                 }
                 throw error
             }
+        }
+    }
+
+    /// Only the already-authorized free Get uses this path. Owned downloads never acquire.
+    private func acquireFreeLicense(account: inout Account, app: Software, run: UInt64) async throws {
+        do { try await engine.acquire(account: &account, app: app) }
+        catch {
+            let original = error
+            try check(run)
+            guard let diagnostic = original as? StoreProductDiagnostic,
+                  Self.purchaseNeedsPassword(diagnostic), rememberPassword else { throw original }
+            // A missing/locked vault returns the existing manual confirmation, not session invalidation.
+            do {
+                guard let bytes = try vault.read("reauth"),
+                      let saved = try? JSONDecoder().decode(SavedLogin.self, from: bytes),
+                      saved.accountID == account.directoryServicesIdentifier,
+                      saved.email == account.email, !saved.password.isEmpty else { throw original }
+            } catch { throw original }
+            try await renewSignIn(account: &account, run: run)
+            try check(run)
+            // Exactly one retry for the same account, app and explicit free Get.
+            try await engine.acquire(account: &account, app: app)
+            try check(run)
         }
     }
 

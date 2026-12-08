@@ -40,7 +40,8 @@ class InstalledSourceChecks(unittest.TestCase):
         self.assertIn("openAppWhenRun = true",section(s,"struct RefreshAllAppsIntent","struct OpenAppInMirsaIntent"))
     def test_self_renew_uses_existing_installself_without_false_success(self):
         s=read("ios-app/Apps/MirsaNativeRefresh.swift")
-        self.assertIn("static let isReady = true",s)
+        self.assertIn("static let isReady = false",s)
+        self.assertLess(s.index("guard Self.isReady else"), s.index("MirsaSelfRenewReceipt.recordPending"))
         self.assertIn("includeLegacySelf: false",s)          # no second, hidden self path
         self.assertEqual(s.count("await store.installSelf(vm: vm, from: nil, feedback: false)"),1)
         self.assertNotIn("succeeded: true",s)

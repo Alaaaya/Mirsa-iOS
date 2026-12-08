@@ -56,7 +56,7 @@ enum MirsaStorePolicy {
 }
 final class ApplePackageStoreEngine: MirsaStoreEngine, MirsaStoreAuthentication {
  var guid = ""; var calls = 0; var authCalls = 0;var acquisitions = 0;var failures:[Error] = []
- var authFailure:Error?;var identity = "123"
+ var authFailure:Error?;var identity = "123"; var acquireFailures: [Error] = []
  func configure(guid:String) { self.guid=guid }
  func authentication()async throws->any MirsaStoreAuthentication { authCalls += 1; return self }
  func authenticate(email:String,password:String,code:String)async throws->Account {
@@ -65,7 +65,7 @@ final class ApplePackageStoreEngine: MirsaStoreEngine, MirsaStoreAuthentication 
  }
  func search(term:String,country:String,limit:Int)async throws->[Software] { [] }
  func lookup(bundleID:String,country:String)async throws->Software { Software() }
- func acquire(account:inout Account,app:Software)async throws { acquisitions += 1 }
+ func acquire(account:inout Account,app:Software)async throws { acquisitions += 1; if !acquireFailures.isEmpty { throw acquireFailures.removeFirst() } }
  func manifest(account:inout Account,app:Software,version:String?)async throws->DownloadOutput {
   calls += 1
   if !failures.isEmpty { throw failures.removeFirst() }

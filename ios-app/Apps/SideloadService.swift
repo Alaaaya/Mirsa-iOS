@@ -10,40 +10,77 @@ import AirliftFFI
 enum Keychain {
     static let service = "com.aircard.sideloader"
 
-    static func get(_ key: String) -> String? {
-        let q: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var out: AnyObject?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
-              let data = out as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+    struct Failure: LocalizedError {
+        let operation: String
+        let status: OSStatus
+        var errorDescription: String? { "Saved sign-in storage failed (\(operation), OSStatus \(status)). Your saved data was not deleted." }
     }
 
-    static func set(_ key: String, _ value: String?) {
-        let base: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-        ]
-        // A transient missing value is not consent to erase persisted credentials.
-        // Only explicit signOut() calls wipe(). Updating in place also keeps the
-        // old bytes intact if protected storage is unavailable or a write fails.
-        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
-        let changes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-        let status = SecItemUpdate(base as CFDictionary, changes as CFDictionary)
-        guard status == errSecItemNotFound else { return }
-        var add = base
-        changes.forEach { add[$0.key] = $0.value }
-        _ = SecItemAdd(add as CFDictionary, nil)
+    /// Injectable native boundary. Tests never touch the device's real Keychain.
+    struct SecurityOperations {
+        var copy: (CFDictionary, UnsafeMutablePointer<AnyObject?>) -> OSStatus
+        var update: (CFDictionary, CFDictionary) -> OSStatus
+        var add: (CFDictionary) -> OSStatus
+        static let live = SecurityOperations(
+            copy: { SecItemCopyMatching($0, $1) },
+            update: { SecItemUpdate($0, $1) },
+            add: { SecItemAdd($0, nil) })
     }
+
+    private static func base(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: key]
+    }
+
+    private static func failure(_ operation: String, _ key: String, _ status: OSStatus) -> Failure {
+        let category: String
+        switch key {
+        case "appleid.email": category = "appleEmail"
+        case "appleid.password": category = "applePassword"
+        default: category = key.hasPrefix("kv.") ? "sdkStorage" : "other"
+        }
+        // Fixed categories and numeric statuses only. Never include keys or values.
+        print("[mirsa-session] operation=\(operation) category=\(category) OSStatus=\(status)")
+        return Failure(operation: operation, status: status)
+    }
+
+    static func read(_ key: String, using security: SecurityOperations = .live) throws -> String? {
+        var query = base(key)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var output: AnyObject?
+        let status = security.copy(query as CFDictionary, &output)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw failure("read", key, status) }
+        guard let data = output as? Data, let value = String(data: data, encoding: .utf8) else {
+            throw failure("decode", key, errSecDecode)
+        }
+        return value
+    }
+
+    static func get(_ key: String) -> String? { try? read(key) }
+
+    static func write(_ key: String, _ value: String?, using security: SecurityOperations = .live) throws {
+        // Only explicit signOut() may erase credentials. Preserve old bytes on every failure.
+        guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
+        let query = base(key)
+        // Existing items keep their accessibility and group. Do not migrate attributes while updating a value.
+        let changes: [String: Any] = [kSecValueData as String: data]
+        var status = security.update(query as CFDictionary, changes as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw failure("update", key, status) }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        status = security.add(add as CFDictionary)
+        if status == errSecDuplicateItem {
+            // Another writer created it between update and add. Retry once, never delete or loop.
+            status = security.update(query as CFDictionary, changes as CFDictionary)
+            guard status == errSecSuccess else { throw failure("update-after-duplicate", key, status) }
+        } else if status != errSecSuccess { throw failure("add", key, status) }
+    }
+
+    static func set(_ key: String, _ value: String?) { try? write(key, value) }
 
     /// Every item this app keeps (Apple ID login, signing key, session), for
     /// handing over from Mirsa Setup to the Mirsa it installs.
