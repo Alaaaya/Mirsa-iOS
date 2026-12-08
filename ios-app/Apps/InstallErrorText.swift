@@ -47,7 +47,7 @@ enum InstallErrorText {
             return arabic ? "وصّل على الواي فاي وشغّل LocalDevVPN وتأكد من ملف الاقتران، وبعدين جرّب." : "Connect to Wi-Fi, enable LocalDevVPN and check the pairing file, then retry."
         }
         if text.contains("maximum") && text.contains("app") || text.contains("applicationlimit") {
-            return arabic ? "وصلت لحد التطبيقات المسموح. احذف تطبيق موقّع بنفس Apple ID وبعدين جرّب." : "The app limit was reached. Remove an app signed with this Apple ID, then retry."
+            return arabic ? "وصلت لحد التطبيقات المسموح لهالـApple ID. راجع خانات التطبيقات الموقّعة قبل ما تعيد المحاولة؛ هالعملية ما شالت أي تطبيق." : "The Apple ID app limit was reached. Review signed-app slots before retrying. This operation did not remove an app."
         }
         if text.contains("provision") || text.contains("certificate") {
             return arabic ? "راجع حالة شهادة Apple ID والتوقيع داخل مرسى، وبعدين أعد التوقيع والتثبيت." : "Check the Apple ID certificate and signing status in Mirsa, then sign and install again."

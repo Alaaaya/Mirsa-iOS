@@ -28,7 +28,7 @@ final class InstallErrorTextTests: XCTestCase {
     func testNextStepMatchesRecordedCauseNotBlanketVPNAdvice() {
         for (cause, expected) in [("session expired 1100", "Apple ID"),
                                    ("RemoteXPC timed out", "LocalDevVPN"),
-                                   ("maximum apps reached", "احذف"),
+                                   ("maximum apps reached", "خانات"),
                                    ("provisioning failed", "شهادة"),
                                    ("cancelled", "انلغت"),
                                    ("unknown error 42", "انسخ السجل")] {
