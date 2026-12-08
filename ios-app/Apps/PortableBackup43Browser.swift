@@ -110,7 +110,7 @@ struct PortableBackup43Sheet: View {
             defer { configuration.endExclusiveAccess() }
             let roots = try await configuration.exportRoots(selected)
             try validateRoots(roots)
-            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portable43-export-" + UUID().uuidString)
+            let folder = PortableBackup43AppleFiles.systemURL(FileManager.default.temporaryDirectory).appendingPathComponent("portable43-export-" + UUID().uuidString)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
             let output = folder.appendingPathComponent("Mirsa-\(UUID().uuidString.prefix(8)).mirsabackup")
             do {

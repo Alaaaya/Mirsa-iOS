@@ -20,6 +20,15 @@ enum PortableBackup43 {
     static let maxManifest = 2 * 1024 * 1024
     static let maxEntries = 10_000
     static let fm = FileManager.default
+    /// Normalize only the OS-owned alias, never user-controlled directory links.
+    static func systemContainerURL(_ url: URL) -> URL {
+        #if os(iOS)
+        if url.path.hasPrefix("/var/"), URL(fileURLWithPath: "/var").resolvingSymlinksInPath().path == "/private/var" {
+            return URL(fileURLWithPath: "/private" + url.path)
+        }
+        #endif
+        return url
+    }
 
     static func safePath(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -140,7 +149,7 @@ enum PortableBackup43 {
         return result.sorted { $0.0 < $1.0 }
     }
     static func export(roots: [Section: URL], to destination: URL, digest: Digest) throws {
-        let staging = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("portable43-" + UUID().uuidString)
+        let staging = systemContainerURL(fm.temporaryDirectory).appendingPathComponent("portable43-" + UUID().uuidString)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
         var entries: [Entry] = [], payloads: [URL] = [], total = 0
@@ -177,12 +186,12 @@ enum PortableBackup43 {
     /// The transaction directory survives a failed rollback for explicit recovery; never silently discard it.
     struct Journal: Codable { let version: Int; let roots: [String: String] }
     static func transactionBase(_ supplied: URL?) throws -> URL {
-        let base = supplied ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MirsaPortableTransactions43", isDirectory: true)
-        try fm.createDirectory(at: base, withIntermediateDirectories: true)
-        let canonical = base.resolvingSymlinksInPath()
-        try checkedRoot(canonical)
-        return canonical
+        let base = systemContainerURL(supplied ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MirsaPortableTransactions43", isDirectory: true))
+        try checkedRoot(base.deletingLastPathComponent())
+        if !fm.fileExists(atPath: base.path) { try fm.createDirectory(at: base, withIntermediateDirectories: false) }
+        try checkedRoot(base)
+        return base
     }
     static func syncFile(_ file: URL) throws {
         let fd = try regularDescriptor(file); defer { close(fd) }

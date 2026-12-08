@@ -93,6 +93,13 @@ try fm.removeItem(at: target.appendingPathComponent("escape"))
 try fm.linkItem(at: source.appendingPathComponent("nested/file.txt"), to: source.appendingPathComponent("hardlink"))
 fails { try PortableBackup43.export(roots: [.workspaces: source], to: base.appendingPathComponent("hardlink-backup"), digest: digest) }
 try fm.removeItem(at: source.appendingPathComponent("hardlink"))
+// Journal roots may not hide a link or an ancestor link by canonicalizing it.
+let journalOutside = try directory("journal-outside")
+let journalLink = base.appendingPathComponent("journal-link")
+try fm.createSymbolicLink(at: journalLink, withDestinationURL: journalOutside)
+fails { _ = try PortableBackup43.transactionBase(journalLink) }
+fails { _ = try PortableBackup43.transactionBase(journalLink.appendingPathComponent("nested")) }
+require(!fm.fileExists(atPath: journalOutside.appendingPathComponent("nested").path))
 // Roll back every earlier root if a later root cannot be installed.
 try put(target, "nested/file.txt", Data("before-rollback".utf8)); try put(secondTarget, "list.json", Data("before-list".utf8))
 fails { try PortableBackup43.restore(from: backup, roots: [.workspaces: target, .lists: secondTarget], digest: digest, beforeSwap: { if $0 == 1 { throw PortableBackup43.Failure.invalid } }) }

@@ -38,7 +38,7 @@ enum PortableBackup43AppleFiles {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
-        let directory = fm.temporaryDirectory.appendingPathComponent("portable43-provider-" + UUID().uuidString)
+        let directory = systemURL(fm.temporaryDirectory).appendingPathComponent("portable43-provider-" + UUID().uuidString)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false,
                                attributes: [.protectionKey: FileProtectionType.complete])
         let output = directory.appendingPathComponent("input.mirsabackup")
