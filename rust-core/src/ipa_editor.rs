@@ -17,6 +17,8 @@ mod injection_methods;
 mod tweak_targets;
 #[path = "plugin_replacement.rs"]
 mod plugin_replacement;
+#[path = "archive_reuse.rs"]
+mod archive_reuse;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -277,12 +279,22 @@ fn extract_inspection(input: &Path, dest: &Path) -> Result<()> {
     extract_zip_mode(input, dest, true)
 }
 fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
+    extract_zip_options(input, dest, inspection, false)
+}
+fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool) -> Result<()> {
     let _diagnostics = ArchiveDiagnosticScope::begin(if inspection { "extract-inspection" } else { "extract" });
     let source = diagnostic_phase(2, || File::open(input)).map_err(err)?;
+    // A private, unlinked snapshot prevents source-path replacement or mutation
+    // after CRC validation from changing the compressed bytes later reused.
+    let source = if reuse && !inspection { archive_reuse::snapshot(source)? } else { source };
+    let retained = if reuse && !inspection { Some(source.try_clone().map_err(err)?) } else { None };
+    let mut headers = source.try_clone().map_err(err)?;
+    let mut provenance = BTreeMap::new();
     let mut zip = diagnostic_phase(11, || ZipArchive::new(DiagnosticFile::new(source, false))).map_err(err)?;
     diagnostic_line(format!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0)));
     let validation_started = std::time::Instant::now();
     validate_zip(&mut zip)?;
+    archive_reuse::validate_headers(&mut zip, &mut headers)?;
     diagnostic_record(12, validation_started, 0);
     let mut selected = HashSet::new();
     if inspection {
@@ -331,13 +343,79 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
             let mut f = zip.by_index(i).map_err(err)?;
             let rel = relative(f.name())?;
             if inspection && !selected.contains(&rel) { continue; }
-            let out = dest.join(rel);
+            let out = dest.join(&rel);
             if f.is_dir() { diagnostic_phase(8, || fs::create_dir_all(out)).map_err(err)?; }
             else {
                 let size = f.size();
                 let mode = f.unix_mode().unwrap_or(0o644);
-                checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
+                if retained.is_some() {
+                    let mut hashing = archive_reuse::HashingReader::new(&mut f);
+                    checked_write_limit(&mut hashing, &out, size, mode, IPA_FILE_LIMIT)?;
+                    provenance.insert(rel, archive_reuse::Entry {
+                        index: i, digest: hashing.digest(), size,
+                    });
+                } else {
+                    checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
+                }
             }
+        }
+        Ok(())
+    })();
+    if result.is_err() { let _ = fs::remove_dir_all(dest); }
+    else if let Some(source) = retained {
+        archive_reuse::remember(dest, source, provenance)?;
+    }
+    result
+}
+/// Deliberately partial proof stage. Never used as a full signing/translation tree.
+fn extract_proof(input: &Path, dest: &Path, paths: &[String]) -> Result<()> {
+    let source = File::open(input).map_err(err)?;
+    let mut headers = source.try_clone().map_err(err)?;
+    let mut zip = ZipArchive::new(source).map_err(err)?;
+    validate_zip(&mut zip)?;
+    archive_reuse::validate_headers(&mut zip, &mut headers)?;
+    let mut apps = HashSet::new();
+    for i in 0..zip.len() {
+        let f = zip.by_index(i).map_err(err)?;
+        let p = relative(f.name())?;
+        let mut parts = p.components();
+        if parts.next().is_some_and(|c| c.as_os_str() == "Payload") {
+            if let Some(app) = parts.next() {
+                if Path::new(app.as_os_str()).extension().and_then(|s| s.to_str()) == Some("app") {
+                    apps.insert(Path::new("Payload").join(app.as_os_str()));
+                }
+            }
+        }
+    }
+    if apps.len() != 1 { return Err("IPA must contain exactly one Payload app".into()); }
+    let app = apps.into_iter().next().unwrap();
+    if paths.len() > ENTRY_LIMIT { return Err("Too many proof paths".into()); }
+    let mut selected = HashSet::new();
+    selected.insert(app.join("Info.plist"));
+    for path in paths {
+        selected.insert(app.join(relative(path)?));
+    }
+    let mut indices = Vec::new();
+    let mut bytes = 0u64;
+    for i in 0..zip.len() {
+        let f = zip.by_index(i).map_err(err)?;
+        if selected.remove(&relative(f.name())?) {
+            if f.is_dir() { return Err("Proof paths must be regular files".into()); }
+            let limit = if relative(f.name())? == app.join("Info.plist") { IPA_PLIST_LIMIT } else { IPA_FILE_LIMIT };
+            if f.size() > limit { return Err("Proof entry exceeds size limit".into()); }
+            bytes = bytes.checked_add(f.size()).ok_or("Proof size overflow")?;
+            if bytes > IPA_TOTAL_LIMIT { return Err("Proof total exceeds size limit".into()); }
+            indices.push(i);
+        }
+    }
+    if !selected.is_empty() { return Err("Selected proof file is missing".into()); }
+    fresh_dir(dest)?;
+    let result = (|| {
+        for i in indices {
+            let mut f = zip.by_index(i).map_err(err)?;
+            let out = dest.join(relative(f.name())?);
+            let size = f.size(); let mode = f.unix_mode().unwrap_or(0o644);
+            checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
         }
         Ok(())
     })();
@@ -454,6 +532,9 @@ fn resident_mb() -> Option<u64> {
 /// Large already-compressed media is always Stored.
 /// The [mirsa-time] line reports the pack duration for the signing log.
 fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
+    pack_options(root, output, level, false, Path::new(""))
+}
+fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellation: &Path) -> Result<()> {
     if !(0..=9).contains(&level) { return Err("Invalid archive compression level".into()); }
     let _diagnostics = ArchiveDiagnosticScope::begin("pack");
     let pack_started = std::time::Instant::now();
@@ -462,15 +543,15 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     if !root.join("Payload").is_dir() {
         return Err("Payload is missing".into());
     }
+    let mut original = if reuse { archive_reuse::take(root)? } else { None };
+    if output.exists() { return Err("Output already exists".into()); }
     let open_started = std::time::Instant::now();
-    let file = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(output)
-        .map_err(err)?;
+    let staged = tempfile::NamedTempFile::new_in(output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))).map_err(err)?;
+    let file = staged.reopen().map_err(err)?;
     diagnostic_record(15, open_started, 0);
     let mut zip = ZipWriter::new(DiagnosticFile::new(file, true));
     let total = files.len();
+    let mut raw_copied = 0u64;
     let mut rewritten = 0u64;
     let mut stored_entries = 0u64;
     let mut source_bytes = 0u64;
@@ -481,6 +562,7 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     eprintln!("[mirsa-pack] start files={} mem={:?}MB", total, resident_mb());
     let result = (|| {
         for (i, p) in files.into_iter().enumerate() {
+            archive_reuse::check_cancel(cancellation)?;
             if i % 200 == 0 {
                 eprintln!(
                     "[mirsa-pack] file {}/{} mem={:?}MB",
@@ -495,7 +577,11 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
                 .to_str()
                 .ok_or("Invalid filename")?
                 .replace('\\', "/");
-            let m = fs::metadata(&p).map_err(err)?;
+            let m = fs::symlink_metadata(&p).map_err(err)?;
+            if m.file_type().is_symlink() || !(m.is_file() || m.is_dir()) {
+                return Err("Links and special files are unsupported".into());
+            }
+            relative(&name)?;
             #[cfg(unix)]
             let mode = {
                 use std::os::unix::fs::PermissionsExt;
@@ -515,6 +601,12 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
             } else {
+                if let Some(original) = original.as_mut() {
+                    if original.copy_unchanged(root, &p, &name, mode, &mut zip, cancellation)? {
+                        raw_copied += 1;
+                        continue;
+                    }
+                }
                 zip.start_file(name, opt).map_err(err)?;
                 rewritten += 1;
                 stored_entries += u64::from(stored);
@@ -528,15 +620,14 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
             }
         }
         diagnostic_phase(14, || zip.finish()).map_err(err)?;
+        archive_reuse::check_cancel(cancellation)?;
+        staged.persist_noclobber(output).map_err(err)?;
         Ok(())
     })();
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
-    diagnostic_line(format!("[mirsa-time] pack entries={} raw-copy=0 rewrite={} stored={} deflated={} source-bytes={} output-bytes={}",
-        total, rewritten, stored_entries, rewritten - stored_entries, source_bytes, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));
+    diagnostic_line(format!("[mirsa-time] pack entries={} raw-copy={} rewrite={} stored={} deflated={} source-bytes={} output-bytes={}",
+        total, raw_copied, rewritten, stored_entries, rewritten - stored_entries, source_bytes, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));
     diagnostic_line(format!("[mirsa-time] pack {:.3}s level={} bytes={}", pack_started.elapsed().as_secs_f64(), level, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));
-    if result.is_err() {
-        let _ = fs::remove_file(output);
-    }
     result
 }
 
@@ -1639,6 +1730,9 @@ struct Request {
     #[serde(default)]
     existing_library_edits: Vec<existing_libraries::Edit>,
     operation: String,
+    /// Opt in on BOTH full extract and pack; absent keeps legacy behavior.
+    #[serde(default)]
+    reuse_compressed_entries: bool,
     #[serde(default)]
     injections: Vec<tweak_targets::Injection>,
     #[serde(default)]
@@ -1683,9 +1777,11 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         },
         // Patch #72 (S-3): validate only inspects — read-only mapping, no copy.
         "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
-        "extract" => extract_zip(Path::new(&r.input), Path::new(&r.output)),
+        "extract" => extract_zip_options(Path::new(&r.input), Path::new(&r.output), false, r.reuse_compressed_entries),
+        "release_archive_reuse" => archive_reuse::release(Path::new(&r.input)),
+        "extract_proof" => extract_proof(Path::new(&r.input), Path::new(&r.output), &r.order),
         "extract_inspection" => extract_inspection(Path::new(&r.input), Path::new(&r.output)),
-        "pack" => pack(Path::new(&r.input), Path::new(&r.output), if r.store_entries { 0 } else if r.compression_level == 0 { 6 } else { r.compression_level }),
+        "pack" => pack_options(Path::new(&r.input), Path::new(&r.output), if r.store_entries { 0 } else if r.compression_level == 0 { 6 } else { r.compression_level }, r.reuse_compressed_entries, Path::new(&r.cancellation_path)),
         "deb" => extract_deb(Path::new(&r.input), Path::new(&r.output)),
         "tweak_import" => tweak_import::prepare(Path::new(&r.input), Path::new(&r.output), Path::new(&r.cancellation_path)),
         "deb_tweak" => extract_deb_bounded(Path::new(&r.input), Path::new(&r.output), 128 * 1024 * 1024, 128 * 1024 * 1024, 20_000),
