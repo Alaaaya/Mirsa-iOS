@@ -190,7 +190,8 @@ enum PortableBackup43 {
     }
     /// Must run under the host writer lease BEFORE native stores open, with the full configured root map.
     /// No live paths are trusted from disk unless they exactly match that host allowlist.
-    static func recoverTransactions(roots: [Section: URL], transactionRoot: URL? = nil) throws {
+    static func recoverTransactions(roots: [Section: URL], transactionRoot: URL? = nil,
+                                    afterRecoveryStep: ((String) -> Void)? = nil) throws {
         let base = try transactionBase(transactionRoot)
         for directory in try fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) {
             guard directory.lastPathComponent.hasPrefix("txn-"), UUID(uuidString: String(directory.lastPathComponent.dropFirst(4))) != nil else { throw Failure.invalid }
@@ -213,8 +214,12 @@ enum PortableBackup43 {
                     let old = directory.appendingPathComponent("old-" + section.rawValue), target = verified[section]!
                     if fm.fileExists(atPath: old.path) {
                         try checkedRoot(old)
-                        if fm.fileExists(atPath: target.path) { try checkedRoot(target); try fm.removeItem(at: target) }
+                        if fm.fileExists(atPath: target.path) {
+                            try checkedRoot(target); try fm.removeItem(at: target)
+                            afterRecoveryStep?("remove-target")
+                        }
                         try fm.moveItem(at: old, to: target)
+                        afterRecoveryStep?("restore-old")
                     }
                 }
             }
@@ -224,7 +229,7 @@ enum PortableBackup43 {
     static func restore(from source: URL, roots: [Section: URL], digest: Digest,
                         validateStaged: ((Section, URL) throws -> Void)? = nil,
                         transactionRoot: URL? = nil,
-                        beforeSwap: ((Int) throws -> Void)? = nil) throws {
+                        beforeSwap: ((Int) throws -> Void)? = nil, afterCommit: (() -> Void)? = nil) throws {
         let inputFD = try regularDescriptor(source)
         guard inputFD >= 0 else { throw Failure.forbidden }
         let input = FileHandle(fileDescriptor: inputFD, closeOnDealloc: true)
@@ -290,6 +295,7 @@ enum PortableBackup43 {
             let committed = transaction.appendingPathComponent("committed")
             try Data("COMMITTED43\n".utf8).write(to: committed, options: .atomic)
             try? syncFile(committed)
+            afterCommit?()
         } catch {
             let original = error
             do {

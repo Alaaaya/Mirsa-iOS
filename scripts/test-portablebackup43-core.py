@@ -10,6 +10,16 @@ if CommandLine.arguments.count == 6 && CommandLine.arguments[1] == "interrupt" {
         digest:digest, transactionRoot:URL(fileURLWithPath:CommandLine.arguments[5]), beforeSwap:{ index in if index == 1 { _exit(73) } })
     fatalError("did not interrupt")
 }
+if CommandLine.arguments.count == 6 && CommandLine.arguments[1] == "recover-interrupt" {
+    try PortableBackup43.recoverTransactions(roots:[.workspaces:URL(fileURLWithPath:CommandLine.arguments[2]), .lists:URL(fileURLWithPath:CommandLine.arguments[3])],
+        transactionRoot:URL(fileURLWithPath:CommandLine.arguments[4]), afterRecoveryStep:{ step in if step == CommandLine.arguments[5] { _exit(74) } })
+    fatalError("did not interrupt recovery")
+}
+if CommandLine.arguments.count == 6 && CommandLine.arguments[1] == "commit-interrupt" {
+    try PortableBackup43.restore(from:URL(fileURLWithPath:CommandLine.arguments[2]),roots:[.workspaces:URL(fileURLWithPath:CommandLine.arguments[3]), .lists:URL(fileURLWithPath:CommandLine.arguments[4])],
+        digest:digest,transactionRoot:URL(fileURLWithPath:CommandLine.arguments[5]),afterCommit:{ _exit(75) })
+    fatalError("did not interrupt commit")
+}
 var checks = 0
 func require(_ value: @autoclosure () throws -> Bool, line: Int = #line) rethrows { let answer = try value(); if !answer { fatalError("failed check at line \(line)") }; checks += 1 }
 func fails(_ body: () throws -> Void) { do { try body(); fatalError("accepted invalid input") } catch { checks += 1 } }
@@ -99,6 +109,26 @@ try require(Data(contentsOf:recoveryA.appendingPathComponent("old-a.txt"))==Data
 try require(Data(contentsOf:recoveryB.appendingPathComponent("list.json"))==Data("old-b".utf8))
 try require(fm.contentsOfDirectory(atPath:transactions.path).isEmpty)
 try PortableBackup43.recoverTransactions(roots:[.workspaces:recoveryA,.lists:recoveryB], transactionRoot:transactions)
+func terminated(_ arguments:[String], _ code:Int32) throws {
+    let process=Process();process.executableURL=URL(fileURLWithPath:CommandLine.arguments[0]);process.arguments=arguments
+    try process.run();process.waitUntilExit();require(process.terminationStatus == code)
+}
+for mode in ["remove-target","restore-old"] {
+    let a=try directory(mode+"-a"),b=try directory(mode+"-b"),tx=try directory(mode+"-tx")
+    try put(a,"original.txt",Data("a".utf8));try put(b,"list.json",Data("b".utf8))
+    try terminated(["interrupt",backup.path,a.path,b.path,tx.path],73)
+    try terminated(["recover-interrupt",a.path,b.path,tx.path,mode],74)
+    try PortableBackup43.recoverTransactions(roots:[.workspaces:a,.lists:b],transactionRoot:tx)
+    try require(Data(contentsOf:a.appendingPathComponent("original.txt"))==Data("a".utf8))
+    try require(Data(contentsOf:b.appendingPathComponent("list.json"))==Data("b".utf8))
+    try require(fm.contentsOfDirectory(atPath:tx.path).isEmpty)
+}
+let committedA=try directory("committed-a"), committedB=try directory("committed-b"), committedTX=try directory("committed-tx")
+try terminated(["commit-interrupt",backup.path,committedA.path,committedB.path,committedTX.path],75)
+try PortableBackup43.recoverTransactions(roots:[.workspaces:committedA,.lists:committedB],transactionRoot:committedTX)
+try require(Data(contentsOf:committedA.appendingPathComponent("nested/file.txt"))==Data("original".utf8))
+try require(Data(contentsOf:committedB.appendingPathComponent("list.json"))==Data("[]".utf8))
+try require(fm.contentsOfDirectory(atPath:committedTX.path).isEmpty)
 print("PASS \(checks) production portable backup checks")
 '''
 with tempfile.TemporaryDirectory(prefix='portable43-driver-') as tmp:
