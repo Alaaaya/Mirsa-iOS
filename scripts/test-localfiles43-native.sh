@@ -13,6 +13,7 @@ xcrun --sdk macosx swiftc -sdk "$sdk" -swift-version 5 \
   ios-app/Apps/LocalFileServer43Core.swift \
   ios-app/Apps/LocalFileServer43HTTP.swift \
   ios-app/Apps/LocalFileServer43Transport.swift \
+  ios-app/Apps/PortableBackup43Ownership.swift \
   scripts/test-localfiles43-native.swift -o "$work/native-server"
 xcrun --sdk macosx swiftc -sdk "$sdk" -swift-version 5 \
   ios-app/Apps/LocalFileServer43Core.swift \

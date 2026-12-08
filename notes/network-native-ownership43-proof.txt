@@ -1,0 +1,11 @@
+Verified on guard with Swift 6.0.3 using production Foundation/POSIX implementations, mirrored from this worktree with matching SHA256 for core, ownership, AppsExtras and the new regression fixture.
+
+The existing localfiles runtime suite passes 73 checks and rendered browser JavaScript syntax. The bounded copy/cancellation suite passes all 9 checks. Portable ownership passes 22 checks, actual production draft flushing passes and native hook parsing passes. The new network ownership suite passes 42 checks. AppsExtras and the native socket fixture parse successfully.
+
+The new suite instantiates the actual production session before taking actual portable exclusive ownership. PUT, COPY, MOVE, DELETE and MKCOL return 423 without changing disk. Releasing ownership lets ordinary operations succeed. An actual blocked FIFO-backed PUT prevents portable exclusive entry until its source read and publication finish. Idle sessions do not hold a lease. A GET response retains its original open-file snapshot after path replacement.
+
+Default root policy protects all Application Support, including the personal list and staged roots, settings and transaction journal. It also protects Documents/Projects and Documents/PortableFiles43. Every protected root, ancestor and descendant is forbidden. Canonicalization resolves existing prefixes even for missing final components, fails closed on broken/unreadable links and compares path components. The test exercises aliases in both directions and a missing child below a link. Storage startup validates both the selected URL and actual opened descriptor. Each operation revalidates the descriptor location and identity, and mutation publication revalidates again. A previously opened ordinary session renamed into protected Projects rejects reads and all five mutation methods.
+
+The native socket fixture and Python TCP suite now include an already-running listener exclusive-ownership regression. This Apple Network.framework test was added for the next macOS run, not run on Linux. No Apple SDK typecheck, physical provider/device test or IPA claim. Parent must cherry-pick this commit and rerun native CI.
+
+No inspector or LiveEdit edits, pushes, dispatches or user notifications.

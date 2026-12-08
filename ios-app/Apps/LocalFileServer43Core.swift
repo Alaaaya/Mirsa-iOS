@@ -12,6 +12,70 @@ struct LocalFileServer43Failure: Error {
     init(_ status: Int) { self.status = status }
 }
 
+/// Synchronous request-scoped leases bridge the socket queue and native main-actor
+/// ownership. Exclusive entry never waits on a socket or holds a lock across await.
+final class LocalFileServer43NativeFence {
+    static let shared = LocalFileServer43NativeFence()
+    private let lock = NSLock()
+    private var exclusive = false
+    private var writers = 0
+    func beginMutation() throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !exclusive else { throw LocalFileServer43Failure(423) }
+        writers += 1
+    }
+    func endMutation() { lock.lock(); writers -= 1; lock.unlock() }
+    func beginExclusive() throws {
+        lock.lock(); defer { lock.unlock() }
+        guard !exclusive, writers == 0 else { throw LocalFileServer43Failure(423) }
+        exclusive = true
+    }
+    func endExclusive() { lock.lock(); exclusive = false; lock.unlock() }
+}
+
+/// Share user folders, never native state or an ancestor exposing that state.
+/// Resolve aliases on BOTH sides, with path components rather than string prefixes.
+enum LocalFileServer43RootPolicy {
+    static var protectedRoots: [URL] {
+        let fm = FileManager.default
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        let documents = fm.urls(for: .documentDirectory, in: .userDomainMask)
+        guard !support.isEmpty, !documents.isEmpty else { return [] }
+        return support + documents.flatMap { base in
+            ["Projects", "PortableFiles43"].map { base.appendingPathComponent($0) }
+        }
+    }
+    private static func canonicalComponents(_ url: URL) throws -> [String] {
+        var cursor = url.standardizedFileURL
+        var missing: [String] = []
+        while true {
+            if let resolved = realpath(cursor.path, nil) {
+                defer { free(resolved) }
+                return URL(fileURLWithPath: String(cString: resolved)).pathComponents + missing.reversed()
+            }
+            // Missing future roots are still protected. Never accept an unreadable,
+            // dangling or cyclic link as merely a nonexistent tail.
+            guard errno == ENOENT else { throw LocalFileServer43Failure(403) }
+            var info = stat()
+            guard lstat(cursor.path, &info) != 0, errno == ENOENT,
+                  cursor.path != "/" else { throw LocalFileServer43Failure(403) }
+            missing.append(cursor.lastPathComponent)
+            cursor.deleteLastPathComponent()
+        }
+    }
+    static func validate(_ root: URL, protectedRoots: [URL] = protectedRoots) throws {
+        guard root.isFileURL, !protectedRoots.isEmpty else { throw LocalFileServer43Failure(403) }
+        let selected = try canonicalComponents(root)
+        for protected in protectedRoots {
+            guard protected.isFileURL else { throw LocalFileServer43Failure(403) }
+            let native = try canonicalComponents(protected)
+            guard !selected.starts(with: native), !native.starts(with: selected) else {
+                throw LocalFileServer43Failure(403)
+            }
+        }
+    }
+}
+
 /// Revocation is visible immediately, even while the serial socket queue is busy copying.
 /// The same lock fences final publication against invalidate returning.
 final class LocalFileServer43Lifetime {
@@ -41,10 +105,39 @@ final class LocalFileServer43Storage {
         self.lifetime = lifetime
         self.copyBudget = copyBudget
         self.copySeconds = copySeconds
-        root = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard root >= 0 else { throw LocalFileServer43Failure(403) }
+        try LocalFileServer43RootPolicy.validate(url)
+        let opened = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard opened >= 0 else { throw LocalFileServer43Failure(403) }
+        do { try Self.validateRoot(opened) } catch { close(opened); throw error }
+        root = opened
     }
     deinit { close(root) }
+
+    /// Check the opened descriptor, not a stale selection URL. Renaming an idle
+    /// shared directory into protected state must revoke the existing session too.
+    private func validateRoot() throws { try Self.validateRoot(root) }
+    private static func validateRoot(_ root: Int32) throws {
+        let path: String
+        #if canImport(Darwin)
+        var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(root, F_GETPATH, &buffer) == 0 else { throw LocalFileServer43Failure(403) }
+        path = String(cString: buffer)
+        #else
+        guard let actual = try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/fd/" + String(root)),
+              !actual.hasSuffix(" (deleted)") else { throw LocalFileServer43Failure(403) }
+        path = actual
+        #endif
+        try LocalFileServer43RootPolicy.validate(URL(fileURLWithPath: path))
+        var opened = stat(), current = stat()
+        guard fstat(root, &opened) == 0, lstat(path, &current) == 0,
+              opened.st_dev == current.st_dev, opened.st_ino == current.st_ino,
+              (current.st_mode & S_IFMT) == S_IFDIR else { throw LocalFileServer43Failure(403) }
+    }
+    private func beginMutation() throws {
+        try LocalFileServer43NativeFence.shared.beginMutation()
+        do { try validateRoot(); try lifetime.check() }
+        catch { LocalFileServer43NativeFence.shared.endMutation(); throw error }
+    }
 
     static func components(_ encoded: String) throws -> [String] {
         guard encoded.hasPrefix("/"), !encoded.contains("#"),
@@ -60,6 +153,7 @@ final class LocalFileServer43Storage {
     }
 
     private func directory(_ parts: [String]) throws -> Int32 {
+        try validateRoot()
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw LocalFileServer43Failure(500) }
         for part in parts {
@@ -93,6 +187,7 @@ final class LocalFileServer43Storage {
         let size: Int64
     }
     func entry(_ parts: [String]) throws -> Entry {
+        try validateRoot()
         if parts.isEmpty { return Entry(name: "", directory: true, size: 0) }
         let (dir, name) = try parent(parts)
         defer { close(dir) }
@@ -119,13 +214,18 @@ final class LocalFileServer43Storage {
         return entries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
     func mkdir(_ parts: [String]) throws {
+        try beginMutation()
+        defer { LocalFileServer43NativeFence.shared.endMutation() }
         let (fd, name) = try parent(parts)
         defer { close(fd) }
         try lifetime.publish {
+            try validateRoot()
             guard mkdirat(fd, name, 0o700) == 0 else { throw LocalFileServer43Failure(409) }
         }
     }
     func put(_ parts: [String], source: URL) throws {
+        try beginMutation()
+        defer { LocalFileServer43NativeFence.shared.endMutation() }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         try atomicCopy(parts, input: input)
@@ -164,19 +264,25 @@ final class LocalFileServer43Storage {
         try check()
         // Atomic no-overwrite publication and revocation are ordered by one lock.
         try lifetime.publish {
+            try validateRoot()
             guard linkat(fd, temporary, fd, name, 0) == 0 else { throw LocalFileServer43Failure(412) }
         }
     }
     func remove(_ parts: [String]) throws {
+        try beginMutation()
+        defer { LocalFileServer43NativeFence.shared.endMutation() }
         let info = try entry(parts)
         let (fd, name) = try parent(parts)
         defer { close(fd) }
         // Collections must be empty. No recursive delete outside the visible selection.
         try lifetime.publish {
+            try validateRoot()
             guard unlinkat(fd, name, info.directory ? AT_REMOVEDIR : 0) == 0 else { throw LocalFileServer43Failure(409) }
         }
     }
     func transfer(_ from: [String], to: [String], move: Bool) throws {
+        try beginMutation()
+        defer { LocalFileServer43NativeFence.shared.endMutation() }
         guard from != to, !to.starts(with: from) else { throw LocalFileServer43Failure(409) }
         try lifetime.check()
         let info = try entry(from)
@@ -186,6 +292,7 @@ final class LocalFileServer43Storage {
             let (destination, destinationName) = try parent(to)
             defer { close(destination) }
             try lifetime.publish {
+            try validateRoot()
             #if canImport(Darwin)
             let result = renameatx_np(source, sourceName, destination, destinationName, UInt32(RENAME_EXCL))
             #else

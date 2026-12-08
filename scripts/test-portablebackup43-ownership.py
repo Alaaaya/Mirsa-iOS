@@ -13,7 +13,7 @@ if not swiftc:
 with tempfile.TemporaryDirectory(prefix="ownership43-") as temporary:
     temp = Path(temporary)
     ownership = root / "ios-app/Apps/PortableBackup43Ownership.swift"
-    subprocess.run([swiftc, "-swift-version", "5", "-parse-as-library", str(ownership),
+    subprocess.run([swiftc, "-swift-version", "5", "-parse-as-library", str(ownership), str(root / "ios-app/Apps/LocalFileServer43Core.swift"),
                     str(root / "tests/PortableBackup43OwnershipTests.swift"), "-o", str(temp/"ownership")], check=True)
     subprocess.run([str(temp/"ownership")], check=True)
     production = (root/"ios-app/Apps/PersonalProjectPerformance.swift").read_text()
@@ -71,7 +71,7 @@ struct PersonalProjectDraft: Codable { var name = "" }
 }
 """
     (temp/"Draft.swift").write_text(shim+writer+harness)
-    subprocess.run([swiftc, "-swift-version", "5", "-parse-as-library", str(ownership),
+    subprocess.run([swiftc, "-swift-version", "5", "-parse-as-library", str(ownership), str(root / "ios-app/Apps/LocalFileServer43Core.swift"),
                     str(temp/"Draft.swift"), "-o", str(temp/"draft")], check=True)
     subprocess.run([str(temp/"draft")], check=True)
     files = ["IPATweakLibrary", "PersonalAppsHub", "PersonalProjectPerformance",

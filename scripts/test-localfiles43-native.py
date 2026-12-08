@@ -77,6 +77,20 @@ def main():
             request("MKCOL", "/folder", status=201)
             payload = bytes(range(256)) * 1025
             request("PUT", "/folder/source.bin", payload, status=201)
+            # Same live listener survives exclusive restore ownership, but no mutation does.
+            process.stdin.write("exclusive\n"); process.stdin.flush()
+            assert line(process) == "EXCLUSIVE"
+            request("PUT", "/blocked", b"blocked", status=423)
+            request("COPY", "/folder/source.bin", headers={"Destination": prefix + "/copy"}, status=423)
+            request("MOVE", "/folder/source.bin", headers={"Destination": prefix + "/moved"}, status=423)
+            request("DELETE", "/folder/source.bin", status=423)
+            request("MKCOL", "/blocked", status=423)
+            assert (root / "folder/source.bin").read_bytes() == payload
+            assert sorted(p.name for p in root.iterdir()) == ["folder"]
+            process.stdin.write("release\n"); process.stdin.flush()
+            assert line(process) == "RELEASED"
+            request("PUT", "/after-exclusive", b"ok", status=201)
+            request("DELETE", "/after-exclusive", status=204)
             body, headers = request("GET", "/folder/source.bin")
             assert body == payload and headers["Content-Disposition"] == "attachment"
             body, headers = request("HEAD", "/folder/source.bin")

@@ -84,6 +84,7 @@ final class PortableBackup43Ownership {
         guard access == .normal, mutations.isEmpty else { throw OwnershipError.busy }
         // Set the fence before flushing. Flush callbacks cannot start imports,
         // signing, or schedule another draft.
+        try LocalFileServer43NativeFence.shared.beginExclusive()
         access = .flushing
         do {
             try flushDrafts()
@@ -92,6 +93,7 @@ final class PortableBackup43Ownership {
             access = .exclusive
         } catch {
             access = .normal
+            LocalFileServer43NativeFence.shared.endExclusive()
             throw error
         }
     }
@@ -100,7 +102,10 @@ final class PortableBackup43Ownership {
     func failClosedAfterRestore() { startup = .failed }
 
     func endExclusiveAccess() {
-        if access == .exclusive { access = .normal }
+        if access == .exclusive {
+            access = .normal
+            LocalFileServer43NativeFence.shared.endExclusive()
+        }
     }
 
     func requireExclusiveAccess() throws {

@@ -267,7 +267,13 @@ final class WebUploadServer: ObservableObject {
         guard running, let port, let host = Self.wifiIPv4() else { return nil }
         return "http://\(host):\(port)/s/\(token)/"
     }
-    func selectRoot(_ url: URL) { stop(); selectedRoot = url }
+    func selectRoot(_ url: URL) {
+        stop(); selectedRoot = nil
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do { try LocalFileServer43RootPolicy.validate(url); selectedRoot = url; failure = nil }
+        catch { failure = tr("Native app folders cannot be shared", "مجلدات بيانات التطبيق ما فيك تشاركها") }
+    }
     func selectAppFolder() {
         do {
             let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]

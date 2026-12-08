@@ -2,6 +2,8 @@ import Foundation
 import Network
 import Darwin
 
+@MainActor enum PersonalProjectDraftWriter { static func flushAll() throws {} }
+
 /// Executable fixture only. No transport stubs or alternative HTTP implementation.
 @main
 enum NativeLocalFiles43Fixture {
@@ -39,6 +41,19 @@ enum NativeLocalFiles43Fixture {
                     server.stop()
                     // stop is serialized with listener operations; this delay is only a fixture barrier.
                     DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { emit("STOPPED") }
+                } else if command == "exclusive" {
+                    Task { @MainActor in
+                        do {
+                            try PortableBackup43Ownership.shared.configureStartupRecovery {}
+                            try await PortableBackup43Ownership.shared.beginExclusiveAccess()
+                            emit("EXCLUSIVE")
+                        } catch { emit("FAIL exclusive ownership \(error)") }
+                    }
+                } else if command == "release" {
+                    Task { @MainActor in
+                        PortableBackup43Ownership.shared.endExclusiveAccess()
+                        emit("RELEASED")
+                    }
                 } else if command == "quit" { exit(0) }
             }
             server.stop()

@@ -14,3 +14,5 @@ PY
   node --check "$work/browser.js"
   echo "PASS rendered browser JavaScript syntax"
 fi
+
+bash scripts/test-localfiles43-ownership.sh
