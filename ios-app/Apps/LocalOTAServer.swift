@@ -14,7 +14,7 @@ enum OTAUploadReason: String, Equatable {
         case .fileUnavailable: return "The signed IPA is not readable for local serving."
         case .serverStartFailed: return "The on-device server could not start."
         case .manifestUnreachable: return "The HTTPS install manifest was not reachable."
-        case .noInstallerRequest: return "Delete the old installed version and try again."
+        case .noInstallerRequest: return "iOS did not request the IPA from the local server. The cause is not yet known."
         }
     }
     var arabic: String {
@@ -23,7 +23,7 @@ enum OTAUploadReason: String, Equatable {
         case .fileUnavailable: return "ما قدرت اقرأ الـ IPA الموقّع للتشغيل المحلي."
         case .serverStartFailed: return "السيرفر المحلي ما اشتغل."
         case .manifestUnreachable: return "ملف التثبيت HTTPS ما انوصل."
-        case .noInstallerRequest: return "احذف النسخة القديمة وجرّب."
+        case .noInstallerRequest: return "iOS ما طلب ملف الـ IPA من السيرفر المحلي. السبب لسه مو معروف."
         }
     }
 }
