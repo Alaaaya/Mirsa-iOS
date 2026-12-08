@@ -14,3 +14,6 @@ nested method 99, and central/local encryption pipeline disagreement.
 These are local source changes to pinned 4.2.2, not claimed upstream fixes.
 Regression fixtures include last-byte-only tag mutations for AE-1/AE-2,
 empty and nonempty entries, and the unencrypted AE-2 CRC bypass with rollback.
+
+Reject declared AES extra-field lengths other than seven before upstream clamping,
+including a length of eight with only seven bytes available in either header.

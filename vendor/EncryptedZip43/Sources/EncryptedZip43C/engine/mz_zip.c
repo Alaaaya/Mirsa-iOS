@@ -322,6 +322,11 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
                 break;
             field_pos += 4;
 
+            /* AES metadata must be exact as declared, never repaired by clamping. */
+            if (field_type == MZ_ZIP_EXTENSION_AES &&
+                (field_length != 7 || field_length > file_info->extrafield_size - field_pos))
+                return MZ_FORMAT_ERROR;
+
             /* Don't allow field length to exceed size of remaining extrafield */
             if (field_length > (file_info->extrafield_size - field_pos))
                 field_length = (uint16_t)(file_info->extrafield_size - field_pos);

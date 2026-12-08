@@ -240,6 +240,18 @@ for empty_payload in (False, True):
         good.write_bytes(data)
         call('extract',good,fixtures/(good.stem+'-out'),password)
         checks.append('valid AE'+str(version)+' empty='+str(empty_payload))
+        for target,nlenoff,extraoff in [(local,26,30),(central,28,46)]:
+            oversized=bytearray(data)
+            nl,el=struct.unpack_from('<HH',oversized,target+nlenoff)
+            x=target+extraoff+nl
+            end=x+el
+            while x<end:
+                kind,length=struct.unpack_from('<HH',oversized,x)
+                if kind==0x9901: struct.pack_into('<H',oversized,x+2,8)
+                x+=4+length
+            malformed=fixtures/('oversized-aes-'+str(len(checks))+'.zip')
+            malformed.write_bytes(oversized)
+            rejection('declared AES extra length exceeds available header '+str(target),malformed)
         data[tag_end-1]^=1
         bad=fixtures/(good.stem+'-bad-tag.zip')
         bad.write_bytes(data)
