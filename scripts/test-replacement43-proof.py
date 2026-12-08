@@ -11,6 +11,9 @@ discovery = (root/"ios-app/Discovery/DiscoveryArchive.swift").read_text()
 u32 = discovery[discovery.index("    static func u32(",discovery.index("enum MachOInspector")):discovery.index("    /// Slice layout",discovery.index("enum MachOInspector"))]
 prefix = r'''
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 enum TestError: Error { case failed }
 func reject(_ body: () throws -> Void) { do { try body(); fatalError("bad proof accepted") } catch {} }
 struct Injection { var library: String }
@@ -18,18 +21,22 @@ struct PersonalProjectOptions { var injections: [Injection]; var libraries: [URL
 enum SigningSoundStore { static func appliedResources(in: URL) throws -> [String:String] { [:] } }
 enum RuntimeOriginalIPA {
     static func hash(_ file: URL) throws -> String {
+        #if canImport(CryptoKit)
+        return SHA256.hash(data: try Data(contentsOf: file)).map { String(format: "%02x", $0) }.joined()
+        #else
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/sha256sum"); p.arguments = [file.path]
         let pipe = Pipe(); p.standardOutput = pipe; try p.run()
         let result = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
         guard p.terminationStatus == 0 else { throw TestError.failed }
         return String(decoding: result, as: UTF8.self).split(separator: " ")[0].description
+        #endif
     }
 }
 enum IPAEditorService {
     static func dependenciesAll(in app: URL) throws -> [String:[String]] {
         var map = [String:[String]]()
         for file in try PersonalInjectionProof.files(app) where try PersonalInjectionProof.isMachO(file) {
-            map[PersonalInjectionProof.relative(file,app)] = try MachOViewer.report(for:file).flatMap { $0.libraries.map(\.name) }
+            map[try PersonalInjectionProof.relative(file,app)] = try MachOViewer.report(for:file).flatMap { $0.libraries.map(\.name) }
         }
         return map
     }
@@ -43,6 +50,28 @@ let fm = FileManager.default
 let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try fm.createDirectory(at:base,withIntermediateDirectories:true)
 defer { try? fm.removeItem(at:base) }
+// Force the same root alias mismatch as Apple's /var and /private/var,
+// even on Linux where the temporary directory normally has no alias.
+let canonicalRoot = base.appendingPathComponent("canonical")
+let aliasRoot = base.appendingPathComponent("alias")
+try fm.createDirectory(at:canonicalRoot,withIntermediateDirectories:true)
+try fm.createSymbolicLink(at:aliasRoot,withDestinationURL:canonicalRoot)
+let nested = canonicalRoot.appendingPathComponent("Frameworks/A.dylib")
+try fm.createDirectory(at:nested.deletingLastPathComponent(),withIntermediateDirectories:true)
+try Data("abc".utf8).write(to:nested)
+let knownHash = try RuntimeOriginalIPA.hash(nested)
+precondition(knownHash == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+let canonicalRelative = try PersonalInjectionProof.relative(nested,aliasRoot)
+precondition(canonicalRelative == "Frameworks/A.dylib")
+let aliasRelative = try PersonalInjectionProof.relative(aliasRoot.appendingPathComponent("Frameworks/A.dylib"),canonicalRoot)
+precondition(aliasRelative == "Frameworks/A.dylib")
+reject { _ = try PersonalInjectionProof.relative(canonicalRoot,aliasRoot) }
+reject { _ = try PersonalInjectionProof.relative(base.appendingPathComponent("canonical-other/file"),canonicalRoot) }
+reject { _ = try PersonalInjectionProof.relative(canonicalRoot.appendingPathComponent("../escape"),aliasRoot) }
+try Data("outside".utf8).write(to:base.appendingPathComponent("outside"))
+let escape = canonicalRoot.appendingPathComponent("escape")
+try fm.createSymbolicLink(at:escape,withDestinationURL:base)
+reject { _ = try PersonalInjectionProof.relative(escape.appendingPathComponent("outside"),aliasRoot) }
 func code(_ kind: UInt32, _ loads: [String], _ payload: UInt8) -> Data {
     var commands = Data()
     func word(_ n: UInt32) -> Data { var n=n.littleEndian; return withUnsafeBytes(of:&n) { Data($0) } }
@@ -59,7 +88,8 @@ func put(_ data: Data,_ root: URL,_ path: String) throws {
     try data.write(to:file)
 }
 for owner in ["Main","PlugIns/Widget.appex/Widget"] {
-    let signed=base.appendingPathComponent(UUID().uuidString)
+  for captureRoot in [canonicalRoot, aliasRoot] {
+    let signed=captureRoot.appendingPathComponent(UUID().uuidString)
     let packed=base.appendingPathComponent(UUID().uuidString)
     let dest = owner == "Main" ? "Frameworks/Original.dylib" : "PlugIns/Widget.appex/Frameworks/Original.dylib"
     let edge="@loader_path/Frameworks/Original.dylib"
@@ -91,8 +121,9 @@ for owner in ["Main","PlugIns/Widget.appex/Widget"] {
     try put(code(2,[edge],9),packed,owner)
     try fm.removeItem(at:packed.appendingPathComponent(dest))
     reject { try verifyPacked() }
+  }
 }
-print("PASS exact parent replacement capture, existing edges, signed snapshot hashes, stale/pre-sign bytes, missing roots, main and extension")
+print("PASS canonical/alias roots, bounded outside-path rejection, exact parent replacement capture, existing edges, signed snapshot hashes, stale/pre-sign bytes, missing roots, main and extension")
 '''
 with tempfile.TemporaryDirectory() as temp:
     mainfile=Path(temp)/"main.swift"

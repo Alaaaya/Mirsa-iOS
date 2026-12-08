@@ -366,7 +366,7 @@ enum PersonalInjectionProof {
             var dir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: source.path, isDirectory: &dir) else { throw failure }
             if dir.boolValue {
-                for file in try files(source) { result[id + "/" + relative(file, source)] = try RuntimeOriginalIPA.hash(file) }
+                for file in try files(source) { result[id + "/" + (try relative(file, source))] = try RuntimeOriginalIPA.hash(file) }
             } else { result[id] = try RuntimeOriginalIPA.hash(source) }
         }
         return result
@@ -399,8 +399,15 @@ enum PersonalInjectionProof {
         }
         return result
     }
-    static func relative(_ url: URL, _ app: URL) -> String {
-        String(url.path.dropFirst(app.path.count + 1))
+    static func relative(_ url: URL, _ app: URL) throws -> String {
+        // Foundation enumeration can expand /var to /private/var on Apple
+        // platforms. Compare canonical components, never raw prefix lengths.
+        let root = app.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        let file = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard file.count > root.count, file.starts(with: root) else { throw failure }
+        let path = file.dropFirst(root.count).joined(separator: "/")
+        guard !path.isEmpty else { throw failure }
+        return path
     }
     static func isMachO(_ url: URL) throws -> Bool {
         let handle = try FileHandle(forReadingFrom: url)
@@ -417,13 +424,13 @@ enum PersonalInjectionProof {
         for source in sources {
             let name = source.lastPathComponent
             requestedNames.insert(name)
-            let matches = all.filter { file in
-                let path = relative(file, app)
+            let matches = try all.filter { file in
+                let path = try relative(file, app)
                 return path.contains("/Frameworks/" + name + "/") || path.hasPrefix("Frameworks/" + name + "/") ||
                     path.hasSuffix("/Frameworks/" + name) || path == "Frameworks/" + name
             }
             guard !matches.isEmpty else { throw failure }
-            roots.formUnion(matches.map { relative($0, app) })
+            roots.formUnion(try matches.map { try relative($0, app) })
         }
         var deps: [String: [String]] = [:], resources = soundResources
         var linked = Set<String>()
@@ -432,7 +439,7 @@ enum PersonalInjectionProof {
         // same relative path capture() computes below.
         let allLoads = try IPAEditorService.dependenciesAll(in: app)
         for file in all {
-            let path = relative(file, app)
+            let path = try relative(file, app)
             if file.lastPathComponent == "MirsaLoadOrder.txt" {
                 let order = try String(contentsOf: file, encoding: .utf8)
                 guard order.hasSuffix("\n") else { throw failure }
@@ -509,7 +516,7 @@ enum PersonalInjectionProof {
         try SelectiveInjectionProof.verify(dependencies: snapshot.dependencies, resources: snapshot.resources,
             signedApp: app, packedApp: packed, hash: RuntimeOriginalIPA.hash,
             loads: { file in
-                guard let loads = allLoads[relative(file, packed)] else { throw failure }
+                guard let loads = allLoads[try relative(file, packed)] else { throw failure }
                 return loads
             })
         return nil
