@@ -104,9 +104,62 @@ assert 'cleanupBatch: cleanupBatch' in ota
 assert 'else { MirsaManagedTmp.endDeferred(stage) }' in signer
 assert 'cleanup-sign-including-sweep' not in signer
 assert 'Task { @MainActor in' in ota[ota.index('let archiveVersion'):ota.index('ready-for-ota-route-total')]
-assert 'try await Task.detached {\n                try CertificateInstall.retain' in ota
+assert 'return try CertificateInstall.retain' in ota
 assert 'postSignTiming("retain-move-and-proof-rehashes"' in ota
 assert 'postSignTiming("auto-update-intent"' in ota
 assert 'var occurredAt = Date()' in operation
 assert 'event.occurredAt.timeIntervalSince(stageStartedAt)' in operation
 print('PASS OTA ownership, deferred history, off-main unchanged retention validation and producer-time UI source gates')
+
+for span in ['pre-sign-capture-injection-proof','pre-sign-encryption-scan','pre-sign-p12-identity-import',
+             'pre-sign-build-request-and-extra-profiles','pre-sign-serialize-request']:
+    assert span in signer, span
+ffi = signer.index('personalEditorRunProgress(request,')
+assert signer.rfind('progress(PersonalSigningEvent(stage: .signing))', 0, ffi) > signer.index('pre-sign-serialize-request')
+for span in ['server-init','listener-start','manifest-build','https-manifest-preflight',
+             'system-installer-open','first-ipa-request-wait','local-handoff-total']:
+    assert span in ota, span
+assert 'await server.awaitFirstRequest(timeout: 15)' in ota
+assert 'uninstall' not in ota.lower()
+print('PASS pre-sign costly boundaries, signing event before FFI and local handoff system-open versus first-request wait spans')
+
+stage_state = operation[operation.index('    enum Stage:'):operation.index('    @Published private(set) var state:')]
+event = operation[operation.index('struct PersonalSigningEvent {'):operation.index('/// Shared only for cooperative')]
+ui_stubs = """
+import Foundation
+func personalText(_ en: String, _ ar: String) -> String { en }
+enum LinkedDeviceNotifications { struct Plan {} }
+enum PersonalCertificateSigner { struct Result {} }
+struct RuntimeTranslationProgress: Equatable {}
+struct OTAUploadReason: Equatable { var english = ""; var arabic = "" }
+enum PersonalSigningLabels {
+    static func stage(_ stage: PersonalSigningOperation.Stage) -> String { stage.rawValue }
+    static func translationProgress(_ progress: RuntimeTranslationProgress) -> String { "translation" }
+}
+final class PersonalSigningOperation {
+"""
+ui_checks = r"""
+var measured = PersonalSigningOperation.State(id: UUID(), projectID: UUID())
+let producerStart = Date(timeIntervalSince1970: 1000)
+var start = PersonalSigningEvent(stage: .preparing)
+start.occurredAt = producerStart
+precondition(measured.apply(start))
+var sign = PersonalSigningEvent(stage: .signing)
+sign.occurredAt = producerStart.addingTimeInterval(1.06)
+precondition(measured.apply(sign))
+precondition(measured.log.contains { $0.text == "preparing (1.1s)" })
+precondition(measured.stageStartedAt == sign.occurredAt)
+var pack = PersonalSigningEvent(stage: .packaging)
+pack.occurredAt = sign.occurredAt.addingTimeInterval(1)
+precondition(measured.apply(pack))
+precondition(measured.log.contains { $0.text == "signing (1.0s)" })
+let stageStart = measured.stageStartedAt
+precondition(measured.apply(PersonalSigningEvent(stage: .preparing, diagnosticLine: "late log")))
+precondition(measured.stageStartedAt == stageStart)
+print("PASS production UI producer timestamps, delayed delivery and first-work event publication")
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    p=Path(tmp); source=p/'main.swift'; binary=p/'test-ui'
+    source.write_text(ui_stubs + stage_state + '\n}\n' + event + ui_checks)
+    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(source),'-o',str(binary)],check=True)
+    subprocess.run([str(binary)],check=True,timeout=15)

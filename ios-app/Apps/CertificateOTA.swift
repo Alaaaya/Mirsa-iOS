@@ -101,7 +101,12 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         }
         let kept: URL
         do { kept = try await Task.detached {
-                try CertificateInstall.retain(signed.url, signedInfoPlist: signed.signedInfoPlist)
+                let previous = RuntimeOriginalIPA.installDiagnosticSink { line in
+                    let event = PersonalSigningEvent(stage: .packaging, diagnosticLine: line)
+                    Task { @MainActor in signingProgress?(event) }
+                }
+                defer { RuntimeOriginalIPA.restoreDiagnosticSink(previous) }
+                return try CertificateInstall.retain(signed.url, signedInfoPlist: signed.signedInfoPlist)
             }.value
             postSignTiming("retain-move-and-proof-rehashes", postSignStarted)
         }
@@ -170,7 +175,8 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         case .local:
             if let reason = try await tryLocalHandoff(file: kept, bundleID: bundleID, version: version, title: title, size: size,
                                                        control: control, promptShown: &promptShown,
-                                                       onServing: { signingProgress?(PersonalSigningEvent(stage: .serving)) }) {
+                                                       onServing: { signingProgress?(PersonalSigningEvent(stage: .serving)) },
+                                                       diagnostic: { line in signingProgress?(PersonalSigningEvent(stage: .serving, diagnosticLine: line)) }) {
                 if promptShown {
                     // The prompt was already shown once; never open it
                     // again for this attempt. Surface the reason (the
@@ -250,27 +256,54 @@ extension CertificateOTA {
     static func tryLocalHandoff(file: URL, bundleID: String, version: String, title: String, size: Int64,
                                 control: PersonalSigningControl? = nil,
                                 promptShown: inout Bool,
-                                onServing: (() -> Void)? = nil) async throws -> OTAUploadReason? {
-        guard let server = try? LocalOTAServer(file: file) else { return .fileUnavailable }
+                                onServing: (() -> Void)? = nil,
+                                diagnostic: ((String) -> Void)? = nil) async throws -> OTAUploadReason? {
+        let handoffStarted = ProcessInfo.processInfo.systemUptime
+        func trace(_ name: String, _ started: TimeInterval, result: String = "") {
+            let line = "[mirsa-time] ota " + name + " " + String(format: "%.6f", ProcessInfo.processInfo.systemUptime - started) + "s" + result
+            if let diagnostic { diagnostic(line) } else { RuntimeOriginalIPA.diagnosticLine(line) }
+        }
+        func begin(_ name: String) -> TimeInterval {
+            let now = ProcessInfo.processInfo.systemUptime
+            let line = "[mirsa-time] ota " + name + " begin"
+            if let diagnostic { diagnostic(line) } else { RuntimeOriginalIPA.diagnosticLine(line) }
+            return now
+        }
+        defer { trace("local-handoff-total", handoffStarted) }
+        let initStarted = begin("server-init")
+        guard let server = try? LocalOTAServer(file: file) else { trace("server-init", initStarted, result: " failed"); return .fileUnavailable }
+        trace("server-init", initStarted)
         var bg = UIBackgroundTaskIdentifier.invalid
         bg = UIApplication.shared.beginBackgroundTask(withName: "Mirsa local OTA") { server.stop() }
         let bgBox = OTABackgroundBox(bg)
         server.onStop = { bgBox.end() }
         var handedOff = false
         defer { if !handedOff { server.stop(); if OTARouteLog.active === server { OTARouteLog.active = nil } } }
-        guard let port = try? await server.start() else { server.stop(); return .serverStartFailed }
+        let listenStarted = begin("listener-start")
+        guard let port = try? await server.start() else { trace("listener-start", listenStarted, result: " failed"); server.stop(); return .serverStartFailed }
+        trace("listener-start", listenStarted)
+        let manifestStarted = begin("manifest-build")
         guard let base = localManifestEndpoint,
               let manifest = LocalOTAManifest.url(base: base, port: port, token: server.token,
                   bundleID: bundleID, version: version, title: title, bytes: size),
-              let target = try? OTAInstallLink.make(manifestURL: manifest),
-              await LocalOTAManifest.preflight(manifest, port: port) else { server.stop(); return .manifestUnreachable }
+              let target = try? OTAInstallLink.make(manifestURL: manifest) else { trace("manifest-build", manifestStarted, result: " failed"); server.stop(); return .manifestUnreachable }
+        trace("manifest-build", manifestStarted)
+        let preflightStarted = begin("https-manifest-preflight")
+        let reachable = await LocalOTAManifest.preflight(manifest, port: port)
+        trace("https-manifest-preflight", preflightStarted, result: reachable ? " reachable" : " unreachable")
+        guard reachable else { server.stop(); return .manifestUnreachable }
         OTARouteLog.active?.stop(); OTARouteLog.active = server
         onServing?()
         try control?.checkpoint()
         // open() returning true means the installer prompt was shown;
         // success here does NOT prove download.
-        if await UIApplication.shared.open(target) { promptShown = true }
+        let openStarted = begin("system-installer-open")
+        let opened = await UIApplication.shared.open(target)
+        if opened { promptShown = true }
+        trace("system-installer-open", openStarted, result: opened ? " accepted" : " not-accepted")
+        let requestStarted = begin("first-ipa-request-wait-limit-15s")
         let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop() }
+        trace("first-ipa-request-wait", requestStarted, result: got ? " received" : " no-request")
         try control?.checkpoint()
         guard got else { server.stop(); OTARouteLog.active = nil; return .noInstallerRequest }
         handedOff = true

@@ -867,12 +867,12 @@ enum PersonalCertificateSigner {
                                             translationProgress: translationSink, sourceComponentHashes: hashes)
         }
         logPhase("prepare")
-        let injectionProof = try PersonalInjectionProof.capture(app: app, options: options)
+        let injectionProof = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-capture-injection-proof") { try PersonalInjectionProof.capture(app: app, options: options) }
         let runtimeBundleID = options.bundleID ?? (info["CFBundleIdentifier"] as? String ?? "")
         let runtimeConfiguration = options.translateToArabic && FileManager.default.fileExists(atPath: app.appendingPathComponent("Frameworks/MirsaTranslations.json").path)
-            ? try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) : nil
+            ? try RuntimeOriginalIPA.diagnosticSpan("pre-sign-runtime-proof") { try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) } : nil
         let reportURL = stage.appendingPathComponent("encryption.json")
-        try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
+        try RuntimeOriginalIPA.diagnosticSpan("pre-sign-encryption-scan") { try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options) }
         let encryption = try RuntimeOriginalIPA.diagnosticParse(stage: "read-signing-encryption-report", file: "encryption.json") {
             try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
         }
@@ -882,9 +882,9 @@ enum PersonalCertificateSigner {
             throw encryption
         }
         let profile = stage.appendingPathComponent("profile.mobileprovision")
-        try material.profile.write(to: profile, options: [.atomic, .completeFileProtection])
-        let (key, certificate) = try PersonalIdentityVault.identity(material)
-        let request: [String: Any] = ["operation": "personal_sign", "input": app.path,
+        try RuntimeOriginalIPA.diagnosticSpan("pre-sign-profile-write") { try material.profile.write(to: profile, options: [.atomic, .completeFileProtection]) }
+        let (key, certificate) = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-p12-identity-import") { try PersonalIdentityVault.identity(material) }
+        let request: [String: Any] = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-build-request-and-extra-profiles") { ["operation": "personal_sign", "input": app.path,
                                       "profile": profile.path, "private_key": key.base64EncodedString(),
                                       "certificate": certificate.base64EncodedString(),
                                       "pairing_path": pairingPath,
@@ -902,7 +902,7 @@ enum PersonalCertificateSigner {
                                           let url = stage.appendingPathComponent("profile-extra-\(index).mobileprovision")
                                           try data.write(to: url, options: [.atomic, .completeFileProtection])
                                           return url.path
-                                      }]
+                                      }] }
         try control.checkpoint()
         // Crash-reason record (#26): if Mirsa is jetsammed mid-signing the
         // process dies without running any defer, so this file is the only
@@ -929,7 +929,10 @@ enum PersonalCertificateSigner {
         let callback = PersonalSigningCallback(control: control, report: progress)
         let context = Unmanaged.passRetained(callback).toOpaque()
         defer { Unmanaged<PersonalSigningCallback>.fromOpaque(context).release() }
-        let bytes = try JSONSerialization.data(withJSONObject: request)
+        let bytes = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-serialize-request") { try JSONSerialization.data(withJSONObject: request) }
+        logPhase("pre-sign-proof-encryption-identity-request")
+        // Report the actual FFI boundary, not the first completed-bundle tick.
+        progress(PersonalSigningEvent(stage: .signing))
         guard let text = String(data: bytes, encoding: .utf8),
               let response = text.withCString({ request in
                   personalEditorRunProgress(request, { context, completed, total in
@@ -1008,11 +1011,11 @@ enum PersonalCertificateSigner {
         try RuntimeOriginalIPA.diagnosticSpan("packed-addon-proof") { try SigningAddons.verifyPacked(output, options: options) }
         if options.liveEdit { try RuntimeOriginalIPA.diagnosticSpan("packed-inspector-proof") { try LiveEditSigning.verifyPacked(output) } }
         try RuntimeOriginalIPA.diagnosticSpan("output-hash-and-proof-record") { try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA) }
-        let signedInfo = try IPAEditorService.info(in: app)
+        let signedInfo = try RuntimeOriginalIPA.diagnosticSpan("post-sign-read-final-info") { try IPAEditorService.info(in: app) }
         var r = Result(url: output, bundleIdentifierChanged:
             (signedInfo["CFBundleIdentifier"] as? String) != (info["CFBundleIdentifier"] as? String),
             verification: PersonalProfileVerification.parse(result ?? [:]))
-        r.signedInfoPlist = try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .binary, options: 0)
+        r.signedInfoPlist = try RuntimeOriginalIPA.diagnosticSpan("post-sign-snapshot-final-info") { try PropertyListSerialization.data(fromPropertyList: signedInfo, format: .binary, options: 0) }
         logPhase("verify")
         let inputBytes = (try? fm.attributesOfItem(atPath: ipa.path)[.size] as? NSNumber)?.uint64Value ?? 0
         let outputBytes = (try? fm.attributesOfItem(atPath: output.path)[.size] as? NSNumber)?.uint64Value ?? 0
