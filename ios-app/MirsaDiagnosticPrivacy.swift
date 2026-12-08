@@ -66,6 +66,15 @@ enum MirsaDiagnosticPrivacy {
             case "reason", "ErrorDescription":
                 // Descriptions are still untrusted and pass every ordinary privacy
                 // rule. They cannot recursively smuggle another structured record.
+                let nativeReasons: Set<String> = ["dataAccessGroupsChanged", "dataAccessGroupsUnknown",
+                    "extensionMetadataMissing", "identityAndGroupsObserved", "identityMetadataMissing",
+                    "identityMismatch", "lookupUnavailable", "notInstalled", "signedEntitlementsUnknown",
+                    "signedExecutableUnknown", "signedInventoryUnknown", "signedMetadataMissing",
+                    "signedProfileDoesNotAuthorizeIdentity", "signedProfileUnknown"]
+                if key == "reason", nativeReasons.contains(value) {
+                    safe[key] = value
+                    continue
+                }
                 let limit = key == "reason" ? 256 : 512
                 if value.contains("MIRSA_") || value.utf8.count > 64 * 1024 {
                     safe[key] = "[description omitted]"

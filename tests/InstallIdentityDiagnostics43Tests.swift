@@ -41,6 +41,12 @@ final class InstallIdentityDiagnostics43Tests: XCTestCase {
         XCTAssertEqual(MirsaDiagnosticPrivacy.line(safe), safe)
     }
 
+    func testExactNativeStopReasonIsNotMistakenForAnOpaqueSecret() {
+        let raw = record(["decision": "stopUnknown",
+                          "reason": "signedProfileDoesNotAuthorizeIdentity"])
+        XCTAssertEqual(MirsaDiagnosticPrivacy.line(raw), raw)
+    }
+
     func testMissingIdentityIsExplicitUnknownNotAnInventedTeam() {
         let raw = record(["oldAppIdentity": "unknown", "oldSigningTeam": "unknown",
                           "newSigningTeam": "ACTUALTEAM", "decision": "stopUnknown"])
