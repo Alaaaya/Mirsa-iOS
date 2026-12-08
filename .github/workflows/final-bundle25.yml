@@ -183,6 +183,8 @@ jobs:
           python3 tests/preflight-attempt-lifecycle.py
           bash scripts/test-localfiles43.sh
           bash scripts/test-localfiles43-native.sh
+          if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then brew install sevenzip; fi
+          python3 scripts/test-encryptedzip43.py
           python3 scripts/test-collector-integrity42.py
           python3 scripts/appstore/session-preservation-tests.py
           python3 scripts/appstore/commerce-session-tests.py
