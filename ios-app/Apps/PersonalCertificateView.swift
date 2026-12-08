@@ -819,6 +819,7 @@ enum PersonalCertificateSigner {
         return url.path
     }
     static func sign(ipa: URL, material: PersonalIdentityVault.Material, pairingPath: String, options: PersonalProjectOptions = .init(), cachedUDID: String? = nil, install: Bool = false,
+                     installIntent: PersonalSigningInstallIntent43 = .signOnly,
                      control: PersonalSigningControl = PersonalSigningControl(), allowEncryptedSigning: Bool = false,
                      cleanupBatch: MirsaManagedTmp.CleanupBatch? = nil,
                      progress: @escaping (PersonalSigningEvent) -> Void = { _ in }) throws -> Result {
@@ -903,7 +904,7 @@ enum PersonalCertificateSigner {
         let profile = stage.appendingPathComponent("profile.mobileprovision")
         try RuntimeOriginalIPA.diagnosticSpan("pre-sign-profile-write") { try material.profile.write(to: profile, options: [.atomic, .completeFileProtection]) }
         let (key, certificate) = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-p12-identity-import") { try PersonalIdentityVault.identity(material) }
-        let request: [String: Any] = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-build-request-and-extra-profiles") { ["operation": "personal_sign", "input": app.path,
+        let request: [String: Any] = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-build-request-and-extra-profiles") { installIntent.applying(to: ["operation": "personal_sign", "input": app.path,
                                       "profile": profile.path, "private_key": key.base64EncodedString(),
                                       "certificate": certificate.base64EncodedString(),
                                       "pairing_path": pairingPath,
@@ -921,7 +922,7 @@ enum PersonalCertificateSigner {
                                           let url = stage.appendingPathComponent("profile-extra-\(index).mobileprovision")
                                           try data.write(to: url, options: [.atomic, .completeFileProtection])
                                           return url.path
-                                      }] }
+                                      }]) }
         try control.checkpoint()
         // Crash-reason record (#26): if Mirsa is jetsammed mid-signing the
         // process dies without running any defer, so this file is the only
