@@ -28,7 +28,7 @@ Private-certificate recovery encryption exists as isolated source but no product
 
 ## Verification
 
-On guard with Swift 6.0.3, production core has 78 runtime checks passing, explicit settings 13, inbox 23 (including fresh-process pending reads), ownership 22 and strict production draft writer runtime. Modified Swift source parses successfully, including native host/UI and writer callsites.
+On guard with Swift 6.0.3, production core has 78 runtime checks passing, explicit settings 13, inbox 23 (including fresh-process pending reads), ownership 22 and strict production draft writer runtime. Final native-schema adapter has 57 real-Codable/transaction checks; the aggregate host snapshot pre-write budget has 8 actual-production-helper checks. All were rerun personally on the final atomic worktree mirror with Swift 6.0.3. Modified Swift source parses successfully, including native host/UI and writer callsites.
 This is NOT Apple SDK typechecking, CryptoKit runtime validation, iOS/provider testing or a verified IPA. Parent must run native Apple SDK build and the native recovery envelope harness, then test local Files export/import, provider cancellation/failure, signing-vs-backup conflict, interrupted startup recovery and live-editor reload on device. No IPA delivered by this integration task.
 
 ## Parent hook and resolved integration conflict
@@ -38,3 +38,9 @@ The tracked patch adds beginMutation immediately on entry to PersonalEncryptionW
 The sole conflict against d700785 was PersonalProjectDetailView draft.onChange. Resolution keeps cancelReplacementDiscovery() FIRST, then the restoredDraftBaseline equality short-circuit, then normal draft scheduling. Both cancellation protection and no-autosave-on-restored-editor semantics are preserved.
 
 Apply the entire atomic range and tracked parent patch before compiling or publishing. Do not test or ship intermediate helper commits. PersonalCertificateView remains parent-owned and unchanged in this branch. Check patch applicability with git apply --check notes/portable-backup43-parent-signing-lease.patch.
+
+Schema component owner was 3a0857ad, complete. Exact original schema commits 9bba20e and e4c7a93 have been integrated as 67855e3 and 746ea9a. No pending schema work remains.
+
+Both native curated copies and their combined settings/ordinary-file output are bounded before writes (512 MiB total, 128 MiB/file, 10,000 files); partial snapshots clean up on failure. All portable runtime suites including actual CryptoKit envelope tests are now wired into final-bundle25.yml. That workflow still requires a NEW dispatch after this entire integration plus parent hook; the earlier d700785 native CI did not contain this backup code.
+
+Final source integration command is git cherry-pick d700785..mirsa/backup-native43-atomic, followed by git apply notes/portable-backup43-parent-signing-lease.patch. Apply the range as one integration unit, not helper-only. Verify the parent-owned patch before native CI. This task delivers source integration, not an IPA, and has not waited for artifact production.
