@@ -185,6 +185,19 @@ final class PersonalSigningOperation: ObservableObject {
                importStore: AppsStore? = nil,
                selectionRequired: (() -> Void)? = nil) {
         guard !running else { return }
+        let ownership = PortableBackup43Ownership.shared
+        let mutation: PortableBackup43Ownership.MutationLease
+        do { mutation = try ownership.beginMutation() }
+        catch {
+            var failed = State(id: options.attemptID, projectID: projectID, selectedTweakIDs: selectedTweakIDs,
+                               requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
+            failed.running = false
+            failed.stage = .failed
+            failed.error = error.localizedDescription
+            failed.addLog("System", error.localizedDescription, level: "E")
+            state = failed
+            return
+        }
         if let previous = state?.result?.url {
             MirsaManagedTmp.end(previous.deletingLastPathComponent())
         }
@@ -209,6 +222,7 @@ final class PersonalSigningOperation: ObservableObject {
         }
         // Deliberately NOT attached to SwiftUI .task; leaving the screen cannot cancel it.
         Task {
+            defer { ownership.endMutation(mutation) }
             defer { importStore?.busy = nil }
             do {
                 do {

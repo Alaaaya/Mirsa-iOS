@@ -148,6 +148,10 @@ enum ProjectAttachmentStore {
         }
     }
     static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp) async throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         let library = PersonalAppsLibrary.shared
         guard library.loadError == nil, library.apps.contains(where: { $0.id == app.id }),
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {

@@ -142,6 +142,9 @@ struct KeyboardBarSettingsView: View {
     }
     private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {
         do {
+            let ownership = PortableBackup43Ownership.shared
+            let mutation = try ownership.beginMutation()
+            defer { ownership.endMutation(mutation) }
             var draft = try ProjectAttachmentStore.draft(app)
             draft.keyboardBar = value
             try JSONEncoder().encode(draft).write(to: library.draftURL(app), options: [.atomic, .completeFileProtection])

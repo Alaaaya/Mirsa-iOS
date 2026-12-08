@@ -1166,6 +1166,12 @@ struct PersonalProjectDetailView: View {
         } else {
             guard !preflightAttempt.isPending else { return }
         }
+        let ownership = PortableBackup43Ownership.shared
+        let mutation: PortableBackup43Ownership.MutationLease
+        do { mutation = try ownership.beginMutation() }
+        catch { message = error.localizedDescription; return }
+        var mutationTransferred = false
+        defer { if !mutationTransferred { ownership.endMutation(mutation) } }
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
@@ -1173,7 +1179,9 @@ struct PersonalProjectDetailView: View {
             guard let attempt = preflightAttempt.begin() else { return }
             configBusy = true
             let input = library.url(app)
+            mutationTransferred = true
             preflightTask = Task { @MainActor in
+                defer { ownership.endMutation(mutation) }
                 let scan = Task.detached(priority: .userInitiated) {
                     do {
                         let report = try SigningTools43Preflight.scan(ipa: input)
@@ -1295,7 +1303,9 @@ struct PersonalProjectDetailView: View {
             return
         }
         configBusy = true
+        mutationTransferred = true
         Task {
+            defer { ownership.endMutation(mutation) }
             do {
                 output = try await Task.detached(priority: .userInitiated) {
                     try PersonalCertificateSigner.exportConfigurationOnly(ipa: input, options: signingOptions)

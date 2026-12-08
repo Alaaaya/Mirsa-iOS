@@ -17,16 +17,31 @@ final class PersonalAppsLibrary: ObservableObject {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MirsaPersonalApps", isDirectory: true)
         index = root.appendingPathComponent("library.json")
+        do { try reloadFromDisk() }
+        catch { loadError = error.localizedDescription }
+    }
+    /// Reads only after startup transaction recovery, also usable under the
+    /// parent's exclusive lease after validated restore publication.
+    func reloadFromDisk() throws {
         do {
+            try PortableBackup43Ownership.shared.requireRecovered()
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                 attributes: [.protectionKey: FileProtectionType.complete])
             var url = root
             var values = URLResourceValues(); values.isExcludedFromBackup = true
             try url.setResourceValues(values)
+            let restored: [PersonalLibraryApp]
             if FileManager.default.fileExists(atPath: index.path) {
-                apps = try JSONDecoder().decode([PersonalLibraryApp].self, from: Data(contentsOf: index))
-            }
-        } catch { loadError = error.localizedDescription }
+                restored = try JSONDecoder().decode([PersonalLibraryApp].self, from: Data(contentsOf: index))
+            } else { restored = [] }
+            guard Set(restored.map(\.id)).count == restored.count else { throw CocoaError(.fileReadCorruptFile) }
+            apps = restored
+            iconCache.removeAllObjects(); iconStamps.removeAll(); triedIcons.removeAll()
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+            throw error
+        }
     }
     func url(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: app.filename) }
     func iconURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "icon-\(app.id.uuidString).png") }
@@ -47,6 +62,10 @@ final class PersonalAppsLibrary: ObservableObject {
         return root.appendingPathComponent(name)
     }
     func browseDirectory(_ app: PersonalLibraryApp) throws -> URL {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let directory = try PersonalProjectFolder.directory(documents: documents, id: app.id)
         // Inspect legacy names directly, even when an interrupted migration already moved the IPA.
@@ -57,6 +76,10 @@ final class PersonalAppsLibrary: ObservableObject {
     }
 
     private func persist(_ list: [PersonalLibraryApp]) throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         guard loadError == nil else { throw SideloadError.message(personalText("Personal library could not be opened. Unlock your device and reopen Mirsa.", "المكتبة ما انفتحت. افتح قفل الجهاز وافتح ميرسا من جديد.")) }
         try JSONEncoder().encode(list).write(to: index, options: [.atomic, .completeFileProtection])
         apps = list
@@ -72,6 +95,10 @@ final class PersonalAppsLibrary: ObservableObject {
         try? persist(list)
     }
     func delete(_ app: PersonalLibraryApp) throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         try persist(apps.filter { $0.id != app.id })
         let fm = FileManager.default
         for u in [url(app), RuntimeOriginalIPA.manifest(for: url(app)), iconURL(app), draftURL(app)] { try? fm.removeItem(at: u) }
@@ -98,6 +125,10 @@ final class PersonalAppsLibrary: ObservableObject {
     }
     /// Legacy apps imported before icons were stored. Tried once per launch, bounded to 512 MB.
     func ensureIcon(for app: PersonalLibraryApp) async -> UIImage? {
+        let ownership = PortableBackup43Ownership.shared
+        guard let mutation = try? ownership.beginMutation() else { return nil }
+        defer { ownership.endMutation(mutation) }
+
         let previous = icon(for: app)
         let revisionKey = "mirsa.icon.resolver2." + app.id.uuidString
         let sourceStamp = Self.stamp(url(app))
@@ -294,6 +325,10 @@ final class PersonalAppsLibrary: ObservableObject {
     }
 
     func add(_ input: URL, signed: Bool, onAdded: ((PersonalLibraryApp) -> Void)? = nil) async throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         // Never overwrite an unreadable index with a partial library.
         guard loadError == nil else { throw SideloadError.message("Personal library could not be opened. Unlock your device and reopen Mirsa.") }
         let destination = root
@@ -699,6 +734,9 @@ struct PersonalAppsHub: View {
     }
     private func removeTweak(_ id: UUID, from app: PersonalLibraryApp) {
         do {
+            let ownership = PortableBackup43Ownership.shared
+            let mutation = try ownership.beginMutation()
+            defer { ownership.endMutation(mutation) }
             let data = try Data(contentsOf: library.draftURL(app))
             var draft = try JSONDecoder().decode(PersonalProjectDraft.self, from: data)
             draft.tweakIDs.removeAll { $0 == id }

@@ -21,6 +21,10 @@ final class PersonalProjectDraftWriter: ObservableObject {
         try $0.write(to: $1, options: [.atomic, .completeFileProtection])
     }) { self.delay = delay; self.write = write; Self.writers.add(self) }
     func schedule(_ draft: PersonalProjectDraft, to url: URL) {
+        let ownership = PortableBackup43Ownership.shared
+        guard let mutation = try? ownership.beginMutation() else { return }
+        defer { ownership.endMutation(mutation) }
+
         pending = (draft, url)
         task?.cancel()
         task = Task { [weak self, delay] in
@@ -32,6 +36,9 @@ final class PersonalProjectDraftWriter: ObservableObject {
     func flushStrict() throws {
         task?.cancel(); task = nil
         guard let (draft, url) = pending else { return }
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginDraftFlush()
+        defer { ownership.endMutation(mutation) }
         try write(JSONEncoder().encode(draft), url)
         pending = nil
     }

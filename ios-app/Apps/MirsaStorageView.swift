@@ -495,6 +495,10 @@ final class MirsaStorageEngine: ObservableObject {
     }
 
     private func deleteItem(_ item: MirsaStorageItem) throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         // Library APIs keep their indexes consistent; plain files just go away.
         if item.category == .projects, let id = item.libraryAppID,
            let app = PersonalAppsLibrary.shared.apps.first(where: { $0.id == id }) {

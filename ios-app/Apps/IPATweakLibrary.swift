@@ -36,6 +36,7 @@ final class PersonalProjectIntake: ObservableObject {
 final class IPATweakLibrary: ObservableObject {
     static let shared = IPATweakLibrary()
     @Published private(set) var items: [IPATweak] = []
+    @Published private(set) var loadError: String?
     @Published var importing = false
     @Published var pendingImport: IPATweakImportChoice?
     private var selectionContinuation: CheckedContinuation<[String]?, Never>?
@@ -72,20 +73,36 @@ final class IPATweakLibrary: ObservableObject {
             .appendingPathComponent("MirsaTweakLibrary", isDirectory: true)
     }
     private init() {
-        try? FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: Self.root.appendingPathComponent("index.json")),
-           let saved = try? JSONDecoder().decode([IPATweak].self, from: data) {
-            // Persisted index is not a source of arbitrary absolute paths.
-            items = saved.filter { item in
-                item.roots.allSatisfy { Self.safeRelative($0) } &&
-                item.roots.allSatisfy { FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(item.id.uuidString).appendingPathComponent($0).path) }
-            }
-        }
+        do { try reloadFromDisk() }
+        catch { loadError = error.localizedDescription; return }
         Task { await normalizeSavedItems() }
+    }
+    func reloadFromDisk() throws {
+        do {
+            try PortableBackup43Ownership.shared.requireRecovered()
+            try FileManager.default.createDirectory(at: Self.root, withIntermediateDirectories: true)
+            let index = Self.root.appendingPathComponent("index.json")
+            let saved = FileManager.default.fileExists(atPath: index.path)
+                ? try JSONDecoder().decode([IPATweak].self, from: Data(contentsOf: index)) : []
+            guard Set(saved.map(\.id)).count == saved.count,
+                  saved.allSatisfy({ item in
+                      !item.roots.isEmpty && item.roots.allSatisfy { Self.safeRelative($0) } &&
+                      item.roots.allSatisfy { FileManager.default.fileExists(atPath: Self.root.appendingPathComponent(item.id.uuidString).appendingPathComponent($0).path) }
+                  }) else { throw CocoaError(.fileReadCorruptFile) }
+            items = saved
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+            throw error
+        }
     }
     /// Upgrade old UUID labels and collapse exact duplicates without deleting
     /// old folders that may still be referenced by an already-open editor.
     private func normalizeSavedItems() async {
+        let ownership = PortableBackup43Ownership.shared
+        guard loadError == nil, let mutation = try? ownership.beginMutation() else { return }
+        defer { ownership.endMutation(mutation) }
+
         let snapshot = items
         let updated = await Task.detached { snapshot.map { original -> IPATweak in
             var item = original
@@ -105,9 +122,19 @@ final class IPATweakLibrary: ObservableObject {
         !p.split(separator: "/", omittingEmptySubsequences: false).contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
     }
     private func save() throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+        guard loadError == nil else { throw CocoaError(.fileWriteNoPermission) }
+
         try JSONEncoder().encode(items).write(to: Self.root.appendingPathComponent("index.json"), options: .atomic)
     }
     func delete(_ item: IPATweak) throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+        guard loadError == nil else { throw CocoaError(.fileWriteNoPermission) }
+
         let previous = items
         items.removeAll { $0.id == item.id }
         do { try save() } catch { items = previous; throw error }
@@ -136,6 +163,11 @@ final class IPATweakLibrary: ObservableObject {
     /// A single result is automatic; archives with several roots require explicit selection.
     @discardableResult
     func addFile(_ url: URL, allowSelection: Bool = false, displayName: String? = nil) async throws -> IPATweak {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+        guard loadError == nil else { throw CocoaError(.fileWriteNoPermission) }
+
         guard !importing else { throw SideloadError.message(IPATweakImportText.error("busy")) }
         importing = true
         defer { importing = false }
@@ -247,6 +279,11 @@ final class IPATweakLibrary: ObservableObject {
     }
 
     func addURL(_ string: String) async throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+        guard loadError == nil else { throw CocoaError(.fileWriteNoPermission) }
+
         guard !importing else { throw SideloadError.message("Wait for the current library import.") }
         guard let url = URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme?.lowercased() == "https", url.host != nil, url.user == nil, url.password == nil,
