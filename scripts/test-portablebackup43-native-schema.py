@@ -104,6 +104,28 @@ let sections: Set<Core.Section> = [.lists, .workspaces, .staged]
 let snapshot = try Native.snapshot(selectedProjectIDs: selected, selectedAdditionIDs: [a1],
                                   sections: sections, destination: base.appendingPathComponent("snapshot"), nativeRoots: roots)
 expect(snapshot.count == 3)
+#if os(macOS)
+if ["private/var", "/private/var"].contains((try? fm.destinationOfSymbolicLink(atPath: "/var")) ?? "") {
+    let physical = Core.systemContainerURL(base)
+    let alias = URL(fileURLWithPath: String(physical.path.dropFirst("/private".count)))
+    for (index, spelling) in [physical, alias].enumerated() {
+        let destination = spelling.appendingPathComponent("snapshot-alias-" + String(index))
+        let copy = try Native.snapshot(selectedProjectIDs: selected, selectedAdditionIDs: [a1], sections: sections,
+                                       destination: destination, nativeRoots: roots)
+        expect(copy.count == 3)
+        try expect(try Core.regularData(copy[.lists]!.appendingPathComponent("library.json")) == Core.regularData(snapshot[.lists]!.appendingPathComponent("library.json")))
+        let link = spelling.appendingPathComponent("snapshot-link-" + String(index))
+        try fm.createSymbolicLink(at: link, withDestinationURL: destination)
+        for bad in [link, link.appendingPathComponent("nested")] {
+            rejects { _ = try Native.snapshot(selectedProjectIDs: [], selectedAdditionIDs: [], sections: [],
+                                              destination: bad, nativeRoots: roots) }
+        }
+        expect(!fm.fileExists(atPath: destination.appendingPathComponent("nested").path))
+        try fm.removeItem(at: link)
+    }
+}
+#endif
+
 expect(!fm.fileExists(atPath: snapshot[.lists]!.appendingPathComponent("unexpected-application-data.json").path))
 try expect(try fm.contentsOfDirectory(atPath: snapshot[.lists]!.path) == ["library.json"])
 expect(!fm.fileExists(atPath: snapshot[.workspaces]!.appendingPathComponent(p3.uuidString).path))

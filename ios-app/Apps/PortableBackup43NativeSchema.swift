@@ -62,7 +62,8 @@ enum PortableBackup43NativeSchema {
             throw SchemaError.invalid("root")
         }
         var current = URL(fileURLWithPath: "/", isDirectory: true)
-        for part in url.pathComponents.dropFirst() {
+        // Snapshot destinations also arrive via /var; trustedRoots is not the only caller.
+        for part in PortableBackup43.systemContainerURL(url).pathComponents.dropFirst() {
             current.appendPathComponent(part, isDirectory: true)
             do {
                 let attrs = try fm.attributesOfItem(atPath: current.path)
