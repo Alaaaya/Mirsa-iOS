@@ -4,6 +4,7 @@ import Network
 import AppIntents
 import UserNotifications
 import UIKit
+import UniformTypeIdentifiers
 
 /// Bilingual helper for the extras below.
 func tr(_ en: String, _ ar: String) -> String { MirsaTr.pick(en, ar) }
@@ -247,37 +248,68 @@ final class GitHubWatcher: ObservableObject {
 @MainActor
 final class WebUploadServer: ObservableObject {
     static let shared = WebUploadServer()
-    static let port: UInt16 = 8080
     @Published var running = false
     @Published var received: String?
-    private var listener: NWListener?
+    @Published var selectedRoot: URL?
+    @Published var failure: String?
+    @Published private var port: UInt16?
+    private var transport: LocalFileServer43Transport?
+    private var token = ""
+    private var generation = UUID()
+    private var backgroundObserver: NSObjectProtocol?
 
-    var address: String? { Self.wifiIPv4().map { "http://\($0):\(Self.port)" } }
-
-    func toggle() { running ? stop() : start() }
-
-    func start() {
-        guard listener == nil, let l = try? NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: Self.port)!) else { return }
-        l.newConnectionHandler = { conn in
-            conn.start(queue: .global())
-            UploadConnection(conn).run()
-        }
-        l.stateUpdateHandler = { [weak self] st in
-            Task { @MainActor in
-                switch st {
-                case .ready: self?.running = true
-                case .failed, .cancelled: self?.running = false; self?.listener = nil
-                default: break
-                }
-            }
-        }
-        l.start(queue: .global())
-        listener = l
-        UIApplication.shared.isIdleTimerDisabled = true
+    private init() {
+        backgroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.stop() } }
     }
-
+    var address: String? {
+        guard running, let port, let host = Self.wifiIPv4() else { return nil }
+        return "http://\(host):\(port)/s/\(token)/"
+    }
+    func selectRoot(_ url: URL) { stop(); selectedRoot = url }
+    func selectAppFolder() {
+        do {
+            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("Shared Files", isDirectory: true)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            selectRoot(url)
+        } catch { failure = tr("Could not open folder", "ما قدرت افتح المجلد") }
+    }
+    func toggle() { running ? stop() : start() }
+    func start() {
+        guard transport == nil, let selectedRoot else { return }
+        guard let host = Self.wifiIPv4() else {
+            failure = tr("Connect to Wi-Fi first", "اتصل بالواي فاي أولاً"); return
+        }
+        do {
+            token = UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let id = UUID(); generation = id; failure = nil
+            let service = try LocalFileServer43Transport(root: selectedRoot, token: token)
+            service.ready = { [weak self] port in Task { @MainActor in
+                guard let self, self.generation == id else { return }
+                self.port = port; self.running = true
+            } }
+            service.failed = { [weak self] in Task { @MainActor in
+                guard let self, self.generation == id else { return }
+                self.stop(); self.failure = tr("Sharing stopped unexpectedly", "المشاركة توقفت بشكل غير متوقع")
+            } }
+            service.imported = { url, cleanup in Task { @MainActor in
+                defer { cleanup() }
+                guard WebUploadServer.shared.generation == id else { return }
+                WebUploadServer.shared.received = url.lastPathComponent
+                await AppsStore.shared.importIPA(from: url)
+            } }
+            transport = service
+            try service.start(host: host)
+            UIApplication.shared.isIdleTimerDisabled = true
+        } catch {
+            stop(); failure = tr("Could not start folder sharing", "ما قدرت شغّل مشاركة المجلد")
+        }
+    }
     func stop() {
-        listener?.cancel(); listener = nil; running = false
+        generation = UUID(); transport?.stop(); transport = nil
+        running = false; port = nil; token = ""
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
@@ -298,113 +330,6 @@ final class WebUploadServer: ObservableObject {
         return nil
     }
 
-    static let page = """
-    <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Mirsa</title><style>
-    body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,system-ui,sans-serif;color:#fff;
-    background:radial-gradient(circle at 20% 20%,#5b3cc4,transparent 50%),radial-gradient(circle at 80% 80%,#1f6fd1,transparent 50%),#0b0b14}
-    .c{width:min(92vw,460px);padding:32px;border-radius:28px;background:rgba(255,255,255,.08);backdrop-filter:blur(20px);text-align:center}
-    h1{margin:0 0 6px;font-size:30px}p{opacity:.7}
-    #d{margin-top:20px;padding:36px 16px;border:2px dashed rgba(255,255,255,.35);border-radius:20px;cursor:pointer}
-    #d.o{background:rgba(255,255,255,.1)}progress{width:100%;margin-top:16px;display:none}
-    </style></head><body><div class="c"><h1>Mirsa</h1><p>Drop an .ipa to install it on your iPhone</p>
-    <div id="d">Drop IPA here or click</div><input id="f" type="file" accept=".ipa" hidden><progress id="p" max="100"></progress><p id="s"></p></div>
-    <script>
-    const d=document.getElementById('d'),f=document.getElementById('f'),p=document.getElementById('p'),s=document.getElementById('s');
-    d.onclick=()=>f.click();f.onchange=()=>f.files[0]&&up(f.files[0]);
-    d.ondragover=e=>{e.preventDefault();d.classList.add('o')};d.ondragleave=()=>d.classList.remove('o');
-    d.ondrop=e=>{e.preventDefault();d.classList.remove('o');e.dataTransfer.files[0]&&up(e.dataTransfer.files[0])};
-    function up(file){if(!file.name.toLowerCase().endsWith('.ipa')){s.textContent='Only .ipa files';return}
-    const x=new XMLHttpRequest();x.open('POST','/upload?name='+encodeURIComponent(file.name));
-    p.style.display='block';x.upload.onprogress=e=>{p.value=e.loaded/e.total*100};
-    x.onload=()=>{s.textContent=x.status==200?'Sent. Continue on your iPhone.':'Failed ('+x.status+')'};
-    x.onerror=()=>s.textContent='Connection lost';x.send(file)}
-    </script></body></html>
-    """
-}
-
-/// One HTTP connection: GET / serves the page, POST /upload streams the body to disk.
-private final class UploadConnection {
-    let conn: NWConnection
-    var header = Data()
-    var file: FileHandle?
-    var fileURL: URL?
-    private var work: URL?
-    var remaining = 0
-    init(_ c: NWConnection) { conn = c }
-
-    func run() { readHeader() }
-
-    private func readHeader() {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [self] data, _, done, err in
-            if let data { header.append(data) }
-            if let r = header.range(of: Data("\r\n\r\n".utf8)) {
-                let head = String(decoding: header[..<r.lowerBound], as: UTF8.self)
-                let body = header[r.upperBound...]
-                handle(head: head, firstBody: Data(body))
-            } else if done || err != nil || header.count > 65_536 {
-                conn.cancel()
-            } else { readHeader() }
-        }
-    }
-
-    private func handle(head: String, firstBody: Data) {
-        let lines = head.components(separatedBy: "\r\n")
-        let req = lines.first?.split(separator: " ") ?? []
-        guard req.count >= 2 else { return send(400, "bad request") }
-        let method = String(req[0]), path = String(req[1])
-        if method == "GET" { return send(200, WebUploadServer.page, type: "text/html; charset=utf-8") }
-        guard method == "POST", path.hasPrefix("/upload") else { return send(404, "not found") }
-        let len = lines.first(where: { $0.lowercased().hasPrefix("content-length:") })
-            .flatMap { line in
-                // "Content-Length:" with no value has a single split part; never index past it.
-                line.split(separator: ":", maxSplits: 1).dropFirst().first.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            } ?? 0
-        guard len > 0 else { return send(411, "length required") }
-        guard let dir = try? MirsaManagedTmp.begin("web-upload") else { return send(500, "disk") }
-        work = dir
-        let url = dir.appendingPathComponent("Upload.ipa")
-        FileManager.default.createFile(atPath: url.path, contents: nil)
-        guard let fh = try? FileHandle(forWritingTo: url) else { MirsaManagedTmp.end(dir); work = nil; return send(500, "disk") }
-        file = fh; fileURL = url; remaining = len
-        write(firstBody)
-    }
-
-    private func write(_ d: Data) {
-        let chunk = d.prefix(remaining)
-        if !chunk.isEmpty { file?.write(chunk); remaining -= chunk.count }
-        if remaining <= 0 { return finish() }
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [self] data, _, done, err in
-            if let data { write(data) } else if done || err != nil { abort() }
-        }
-    }
-
-    private func abort() {
-        try? file?.close(); if let work { MirsaManagedTmp.end(work) }; work = nil
-        conn.cancel()
-    }
-
-    private func finish() {
-        try? file?.close()
-        send(200, "ok")
-        guard let u = fileURL, let dir = work else { return }
-        work = nil // ownership transferred to the importer task
-        Task { @MainActor in
-            defer { MirsaManagedTmp.end(dir) }
-            WebUploadServer.shared.received = u.lastPathComponent
-            await AppsStore.shared.importIPA(from: u)
-        }
-    }
-
-    deinit { if let work { MirsaManagedTmp.end(work) } }
-
-    private func send(_ code: Int, _ body: String, type: String = "text/plain; charset=utf-8") {
-        let b = Data(body.utf8)
-        let status = code == 200 ? "OK" : "Error"
-        var h = "HTTP/1.1 \(code) \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(b.count)\r\nConnection: close\r\n\r\n"
-        if code != 200 { h = h.replacingOccurrences(of: "Error", with: "Error") }
-        conn.send(content: Data(h.utf8) + b, completion: .contentProcessed { [conn] _ in conn.cancel() })
-    }
 }
 
 // MARK: - Shortcuts: install from a link
@@ -507,16 +432,28 @@ struct GitHubSourcesView: View {
 
 struct WebUploadView: View {
     @ObservedObject var server = WebUploadServer.shared
+    @State private var choosingFolder = false
     var body: some View {
         Form { Group {
             Section {
+                if let root = server.selectedRoot {
+                    Label(root.lastPathComponent, systemImage: "folder")
+                }
+                Button(tr("Choose shared folder", "اختار مجلد للمشاركة")) { choosingFolder = true }
+                    .disabled(server.running)
+                Button(tr("Use app shared folder", "استخدم مجلد المشاركة بالتطبيق")) { server.selectAppFolder() }
+                    .disabled(server.running)
                 Toggle(tr("Receive from computer", "استقبل من الكمبيوتر"), isOn: Binding(
                     get: { server.running }, set: { $0 ? server.start() : server.stop() }))
+                    .disabled(server.selectedRoot == nil)
+                if let failure = server.failure { Text(failure).foregroundStyle(.red) }
                 if server.running {
                     if let a = server.address {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(tr("Open this on your computer:", "افتح هاد بمتصفح الكمبيوتر:")).font(.footnote).foregroundStyle(.secondary)
-                            Text(a).font(.title3.weight(.bold).monospaced()).textSelection(.enabled)
+                            Text(a).font(.footnote.monospaced()).textSelection(.enabled)
+                            ShareLink(item: a) { Label(tr("Share session link", "شارك رابط الجلسة"), systemImage: "square.and.arrow.up") }
+                            Text(tr("Use the same URL for WebDAV. Files never leave the selected folder. The link grants access; keep it private. Sharing stops in the background.", "نفس الرابط لـ WebDAV. الوصول بس للمجلد المختار. الرابط بيعطي صلاحية، خليه خاص. المشاركة بتوقف بالخلفية.")).font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
                         Text(tr("Connect to Wi-Fi first", "اتصل بالواي فاي أولاً")).foregroundStyle(.orange)
@@ -532,6 +469,9 @@ struct WebUploadView: View {
         }.listRowBackground(MirsaPalette.row) }
         .mirsaScreen()
         .navigationTitle(tr("Upload from Computer", "رفع من الكمبيوتر"))
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { server.selectRoot(url) }
+        }
     }
 }
 
