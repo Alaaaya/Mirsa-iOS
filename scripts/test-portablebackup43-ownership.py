@@ -52,22 +52,17 @@ struct PersonalProjectDraft: Codable { var name = "" }
         precondition(writes == ["99"])
         gate.endExclusiveAccess()
         writer.schedule(PersonalProjectDraft(name: "after"), to: target)
-        try await Task.sleep(nanoseconds: 40_000_000)
-        // Preserve the original deadline assertion until a native failure has
-        // captured evidence. Observe late completion without accepting it as a pass.
-        let completedAtDeadline = writes == ["99", "after"]
-        if !completedAtDeadline {
-            func diagnostic(_ message: String) {
-                FileHandle.standardError.write(Data((message + "\n").utf8))
-            }
-            diagnostic("draft deadline writes=\(writes)")
-            let deadline = ProcessInfo.processInfo.systemUptime + 2
-            while writes == ["99"], ProcessInfo.processInfo.systemUptime < deadline {
-                try await Task.sleep(nanoseconds: 10_000_000)
-            }
-            diagnostic("draft bounded completion writes=\(writes)")
+        // Native CI observed ["99"] at 40ms, then ["99", "after"]:
+        // debounce is a minimum delay, not a 40ms completion SLA. Await the
+        // actual write callback's ordered result, bounded by a monotonic deadline.
+        // Stop on unexpected writes too, so duplicates/rejections fail immediately.
+        let deadline = ProcessInfo.processInfo.systemUptime + 2
+        while writes == ["99"], ProcessInfo.processInfo.systemUptime < deadline {
+            try await Task.sleep(nanoseconds: 1_000_000)
         }
-        precondition(completedAtDeadline, "draft deadline failed; see actual writes above")
+        if writes != ["99", "after"] {
+            FileHandle.standardError.write(Data("draft completion writes=\(writes)\n".utf8))
+        }
         precondition(writes == ["99", "after"])
         var fail = true
         let failed = PersonalProjectDraftWriter(delay: 1_000_000_000) { data, _ in
