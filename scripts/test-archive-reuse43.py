@@ -30,6 +30,7 @@ serde_json="1"
 zip={version="=2.4.2",default-features=false,features=["deflate"]}
 plist={version="=1.10.1",features=["enable_unstable_features_that_may_break_with_minor_version_bumps"]}
 sha2="0.10"
+hex="0.4"
 tempfile="3"
 memmap2="=0.9.12"
 tar="0.4"
