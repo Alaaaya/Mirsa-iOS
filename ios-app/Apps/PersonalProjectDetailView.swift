@@ -39,6 +39,7 @@ struct PersonalProjectDetailView: View {
     @State private var existingLibraries: [ExistingProjectLibrary] = []
     @State private var showDeps = false
     @State private var pickingEntitlements = false
+    @State private var preflightReview: String?
     @StateObject private var draftWriter = PersonalProjectDraftWriter()
     @State private var draftDestination: URL?
     @State private var scrolling = false
@@ -138,6 +139,10 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
+        .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } })) {
+            Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) { preflightReview = nil; sign(ignoringPreflight: true) }
+            Button(personalText("Cancel", "إلغاء"), role: .cancel) { preflightReview = nil }
+        } message: { Text(preflightReview ?? "") }
         .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil; eagerRetryOffered = false } })) {
             Button(personalText("OK", "تمام")) { resultAlert = nil; eagerRetryOffered = false }
             // #44: LoadControl eager failure with direct injection off —
@@ -799,6 +804,10 @@ struct PersonalProjectDetailView: View {
                 Button { pickingEntitlements = true } label: { Image(systemName: "square.and.arrow.down") }
             }.buttonStyle(.mirsaPress)
             entitlementPresetControls
+            Toggle(personalText("Original package executable advisory before signing", "فحص ملفات الحزمة الأصلية التنفيذية قبل التوقيع"), isOn: Binding(get: { draft.executablePreflight ?? false }, set: { draft.executablePreflight = $0 }))
+                .font(.subheadline)
+            Text(personalText("Optional. Checks encryption and obvious platform/architecture mismatches only. Not a malware scan. You can sign despite findings.", "اختياري. بيفحص التشفير واختلافات المنصة والمعمارية الواضحة بس. مو فحص برمجيات خبيثة، وفيك توقّع رغم التنبيهات."))
+                .font(.caption).foregroundStyle(.secondary)
         }
             )
     }
@@ -1023,10 +1032,28 @@ struct PersonalProjectDetailView: View {
         output = nil
     }
 
-    private func sign() {
+    private func sign(ignoringPreflight: Bool = false) {
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
+        if !ignoringPreflight && (draft.executablePreflight ?? false) {
+            configBusy = true
+            let input = library.url(app)
+            Task {
+                let review: String? = await Task.detached(priority: .userInitiated) {
+                    do {
+                        let report = try SigningTools43Preflight.scan(ipa: input)
+                        return report.needsReview ? report.summary : nil
+                    } catch {
+                        return personalText("The optional executable scan could not complete. No safety conclusion is available.", "الفحص الاختياري ما اكتمل. ما في نتيجة أمان مضمونة.") + "\n" + error.localizedDescription
+                    }
+                }.value
+                configBusy = false
+                if let review { preflightReview = review }
+                else { sign(ignoringPreflight: true) }
+            }
+            return
+        }
         draftWriter.flush()
         let material = selected?.material
         cleanOutput(); message = nil

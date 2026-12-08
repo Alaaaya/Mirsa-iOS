@@ -108,6 +108,7 @@ struct PersonalProjectDraft: Codable, Equatable {
     var customEntitlements: Data? = nil
     var customEntitlementsName: String? = nil
     var signingEntitlementPresets: SigningTools43EntitlementPresets? = nil
+    var executablePreflight: Bool? = nil
     /// Default is direct: new projects inject directly into the main executable, bypassing LoadControl.
     /// Stored values are never rewritten — a stored false still means LoadControl for that project.
     var directInjection: Bool? = true
