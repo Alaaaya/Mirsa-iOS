@@ -5,6 +5,8 @@ use x509_cert::der::Decode;
 use std::{path::{Path, PathBuf}, collections::{BTreeMap, HashMap}, time::{SystemTime, UNIX_EPOCH}};
 #[path = "personal_nested.rs"]
 mod nested;
+#[path = "install_identity.rs"]
+pub(crate) mod install_identity;
 #[path = "incoming_ipa.rs"]
 pub(crate) mod incoming_ipa;
 #[path = "personal_cms.rs"]

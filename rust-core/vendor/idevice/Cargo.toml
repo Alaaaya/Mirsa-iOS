@@ -11,6 +11,7 @@ keywords = ["lockdownd", "ios"]
 
 
 [dependencies]
+regex = { version = "1", optional = true }
 tokio = { version = "1", features = ["io-util", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, optional = true }
 rustls = { version = "0.23", default-features = false, features = [
@@ -153,6 +154,8 @@ sysmontap = ["dvt", "energy_monitor"]
 heartbeat = ["tokio/macros", "tokio/time"]
 house_arrest = ["afc"]
 installation_proxy = [
+  "dep:regex",
+  "_serde_json",
   "dep:async_zip",
   "dep:futures",
   "async_zip/tokio",

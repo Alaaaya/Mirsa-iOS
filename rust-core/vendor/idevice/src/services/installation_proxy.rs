@@ -29,6 +29,93 @@ impl InstallationProxyError {
     }
 }
 
+// Deliberately small diagnostic boundary. Never serialize the response plist,
+// nested arbitrary userInfo, paths or credentials. Only bounded OS identifiers,
+// numeric code and a denylist-redacted original OS description survive.
+fn safe_error_identifier(v: Option<&plist::Value>) -> String {
+    v.and_then(plist::Value::as_string).filter(|s| !s.is_empty() && s.len() <= 200
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')))
+        .unwrap_or("unknown").to_owned()
+}
+/// Bounded denylist-redacted OS description. Arbitrary response userInfo is never
+/// serialized. Swift applies its existing normalization/privacy rules again.
+pub fn privacy_safe_description(v: Option<&plist::Value>) -> String {
+    let Some(s) = v.and_then(plist::Value::as_string) else { return "unknown".into() };
+    // Redact BEFORE bounding. Never retain a cut-off credential or partial PEM.
+    if s.len() > 64 * 1024 { return "[oversized description omitted]".into(); }
+    if s.contains("-----BEGIN ") || s.contains("-----END ") {
+        return "[private material]".into();
+    }
+    // Encoded input is not partially decoded here. The final Swift boundary also
+    // normalizes encoded descriptions, but this producer fails closed first.
+    if s.contains('%') || s.contains(r"\u") { return "[encoded description omitted]".into(); }
+    // Strip complete ANSI CSI/OSC sequences before control normalization. Merely
+    // deleting ESC would leave split credential labels (pass[31mword) intact.
+    static ANSI: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let ansi = ANSI.get_or_init(|| regex::Regex::new(
+        r"\x1B(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1B]*(?:\x07|\x1B\\))"
+    ).expect("fixed ANSI diagnostic pattern"));
+    let stripped = ansi.replace_all(s, "");
+    // Newline/tab delimit tokens. Other format controls are removed so they
+    // cannot split a sensitive label into words that evade the denylist.
+    let mut text: String = stripped.chars().filter_map(|c| match c {
+        '\r' | '\n' | '\t' => Some(' '),
+        '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}' => None,
+        c if c.is_control() => None,
+        c => Some(c),
+    }).collect();
+    static RULES: std::sync::OnceLock<Vec<(regex::Regex, &'static str)>> = std::sync::OnceLock::new();
+    let rules = RULES.get_or_init(|| [
+        (r#"(?i)\b(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=].*"#, "[credential header]"),
+        (r#"(?i)\b(?:Bearer|Basic)\s+[^\s,;]+"#, "[credential]"),
+        (r#"(?i)\b(?:password|passwd|passphrase|secret|client[_ -]?secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|device[_ -]?token|token|pairing(?:data|record)?|private[_ -]?key|apple[_ -]?id|account(?:[_ -]?(?:id|name))?|user[_ -]?(?:id|name)|email|udid|ecid|serial(?:number)?|dsid|adsid|device[_ -]?(?:id|name)|session|uuid|path|relative|container)\b["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^,;]*)"#, "[private field]"),
+        (r#"(?i)\b[a-z][a-z0-9+.-]*://[^\s<>"']+"#, "[url]"),
+        (r#"["']/(?:[^"'\r\n]*)["']"#, "[path]"),
+        (r#"(?i)(?:[a-z]:\\|/(?:private/)?(?:var|Users|home|tmp|run|mnt|data|storage|Applications|Library|System|usr|opt|root|files|containers)(?:/|\b))[^\s<>"']*"#, "[path]"),
+        (r#"(?i)\b(?:Library|Documents|AppData|Containers|AirCardApps)/[^\s<>"']+"#, "[path]"),
+        (r"(?i)\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b", "[email]"),
+        (r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", "[id]"),
+        (r"\b(?:eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:sk|pk|ghp|github_pat|AIza|sb_secret)[_-]?[A-Za-z0-9_-]{8,})\b", "[credential]"),
+        (r"\b[A-Za-z0-9_+/=\-]{24,}\b", "[opaque]"),
+        (r"(?i)\b[0-9a-f]{8,}\b", "[id]"),
+        (r"\b[0-9]{7,}\b", "[id]"),
+    ].into_iter().map(|(p,r)| (regex::Regex::new(p).expect("fixed diagnostic privacy pattern"), r)).collect());
+    for (pattern, replacement) in rules {
+        text = pattern.replace_all(&text, *replacement).into_owned();
+    }
+    if text.is_empty() { "unknown".into() } else { text.chars().take(512).collect() }
+}
+/// Retain only an actual plist integer or a strictly shaped actual string.
+/// Decimal/hex strings are not parsed, trimmed, case-normalized or invented.
+/// Keep this shape in sync with MirsaDiagnosticPrivacy's ErrorCode boundary.
+pub fn privacy_safe_error_code(v: Option<&plist::Value>) -> String {
+    let Some(v) = v else { return "unknown".into() };
+    if let Some(n) = v.as_signed_integer() { return n.to_string(); }
+    if let Some(n) = v.as_unsigned_integer() { return n.to_string(); }
+    let Some(s) = v.as_string() else { return "unknown".into() };
+    let valid = if let Some(hex) = s.strip_prefix("0x") {
+        !hex.is_empty() && hex.len() <= 16 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+    } else {
+        let digits = s.strip_prefix('-').unwrap_or(s);
+        !digits.is_empty() && digits.len() <= 20 && digits.bytes().all(|b| b.is_ascii_digit())
+    };
+    if valid { s.into() } else { "unknown".into() }
+}
+fn operation_error(res: &Dictionary) -> Option<String> {
+    if !res.contains_key("Error") && !res.contains_key("ErrorDescription") && !res.contains_key("ErrorDetail") {
+        return None;
+    }
+    let detail = res.get("ErrorDetail").and_then(plist::Value::as_dictionary);
+    let get = |key: &str| res.get(key).or_else(|| detail.and_then(|d| d.get(key)));
+    let number = get("ErrorCode").or_else(|| res.get("ErrorDetail"));
+    let code = privacy_safe_error_code(number);
+    Some(format!("MIRSA_INSTALL_ERROR43|{}", serde_json::json!({
+        "Error": safe_error_identifier(get("Error")),
+        "ErrorDomain": safe_error_identifier(get("ErrorDomain").or_else(|| get("Domain"))),
+        "ErrorCode": code, "ErrorDescription": privacy_safe_description(get("ErrorDescription")),
+    })))
+}
+
 /// Client for interacting with the iOS installation proxy service
 ///
 /// This service provides access to information about installed applications
@@ -423,8 +510,8 @@ impl InstallationProxyClient {
         loop {
             let mut res = self.idevice.read_plist().await?;
 
-            if let Some(e) = res.remove("ErrorDescription").and_then(|x| x.into_string()) {
-                return Err(InstallationProxyError::OperationFailed(e.to_string()).into());
+            if let Some(error) = operation_error(&res) {
+                return Err(InstallationProxyError::OperationFailed(error).into());
             }
 
             if let Some(c) = res
@@ -453,5 +540,103 @@ impl crate::RsdService for InstallationProxyClient {
         let mut idevice = crate::Idevice::new(stream, "");
         idevice.rsd_checkin().await?;
         Ok(Self::new(idevice))
+    }
+}
+
+#[cfg(test)]
+mod identity43_error_tests {
+    use super::*;
+    #[test]
+    fn preserves_name_without_description_and_numeric_detail() {
+        let d = crate::plist!({"Error":"MismatchedApplicationIdentifierEntitlement", "ErrorDetail":-402620395i64});
+        let error = operation_error(d.as_dictionary().unwrap()).unwrap();
+        assert!(error.contains("MismatchedApplicationIdentifierEntitlement"));
+        assert!(error.contains("-402620395"));
+        assert!(error.contains(r#""ErrorDescription":"unknown""#));
+    }
+    #[test]
+    fn structured_domain_and_code_survive_without_arbitrary_data() {
+        let d = crate::plist!({"Error":"ApplicationVerificationFailed", "ErrorDetail": {
+            "ErrorDomain":"MIInstallerErrorDomain", "ErrorCode":64,
+            "ErrorDescription":"The application identifier does not match token=SECRET-token; /private/var/a user@example.com password=foo",
+            "UserInfo":"private secret"}});
+        let error = operation_error(d.as_dictionary().unwrap()).unwrap();
+        assert!(error.contains("MIInstallerErrorDomain"));
+        assert!(error.contains(r#""ErrorCode":"64""#));
+        assert!(error.contains("The application identifier does not match"));
+        for secret in ["SECRET", "/private", "example.com", "password", "UserInfo", "private secret"] {
+            assert!(!error.contains(secret));
+        }
+    }
+    #[test]
+    fn bounded_and_json_safe() {
+        let d = crate::plist!({"Error": "bad\nname\"", "ErrorDomain":"x".repeat(201), "ErrorDescription":"password=SECRET ".repeat(2000)});
+        let error = operation_error(d.as_dictionary().unwrap()).unwrap();
+        assert!(error.len() < 1024);
+        assert!(!error.contains('\n'));
+        assert!(!error.contains("secret"));
+        assert_eq!(error.matches("unknown").count(), 3);
+    }
+    #[test]
+    fn harmless_reason_and_json_punctuation_survive_verbatim() {
+        for reason in [
+            "The executable contains invalid entitlements",
+            "The maximum number of apps for free development profiles has been reached.",
+            "The executable \"App\" couldn't be verified (code 13).",
+        ] {
+            let error = operation_error(&crate::plist!({"Error":"ApplicationVerificationFailed", "ErrorDescription":reason}).as_dictionary().unwrap()).unwrap();
+            let payload: serde_json::Value = serde_json::from_str(error.strip_prefix("MIRSA_INSTALL_ERROR43|").unwrap()).unwrap();
+            assert_eq!(payload["ErrorDescription"], reason);
+            assert!(!error.contains('\n'));
+        }
+    }
+    #[test]
+    fn mixed_reason_preserved_and_private_fields_removed() {
+        let reason = "The executable contains invalid entitlements";
+        let input = format!("{reason}; password=short; token=abc; \"/private/var/mobile/My Folder/app\" https://example.com/private user@example.com");
+        let output = privacy_safe_description(Some(&plist::Value::String(input)));
+        assert!(output.starts_with(reason));
+        for secret in ["short", "abc", "private/var", "My Folder", "https://", "example.com"] {
+            assert!(!output.contains(secret), "{secret} survived in {output}");
+        }
+    }
+    #[test]
+    fn multiline_and_ansi_cannot_obfuscate_private_fields() {
+        for input in [
+            "error\npassword=short", "error\r\npassword=short", "error\tpassword=short",
+            "error pass\x1b[31mword=short", "error pass\x1b]0;title\x07word=short",
+            "error pass\x1b]0;title\x1b\\word=short", "error pass\u{200B}word=short",
+        ] {
+            let output = privacy_safe_description(Some(&plist::Value::String(input.into())));
+            assert!(!output.contains("short"), "secret survived in {output:?}");
+            assert!(!output.chars().any(char::is_control));
+            assert!(output.starts_with("error "));
+        }
+    }
+    #[test]
+    fn actual_integer_or_shaped_string_codes_preserve_exact_value() {
+        for code in ["0", "-0", "0001", "-402620395", "18446744073709551615",
+            "-12345678901234567890", "0x0", "0xAbCdEf0123456789"] {
+            let input = plist::Value::String(code.into());
+            assert_eq!(privacy_safe_error_code(Some(&input)), code);
+            let error = operation_error(crate::plist!({"Error":"X", "ErrorCode":code}).as_dictionary().unwrap()).unwrap();
+            let json: serde_json::Value = serde_json::from_str(error.strip_prefix("MIRSA_INSTALL_ERROR43|").unwrap()).unwrap();
+            assert_eq!(json["ErrorCode"], code);
+        }
+        assert_eq!(privacy_safe_error_code(Some(&plist::Value::Integer(i64::MIN.into()))), i64::MIN.to_string());
+        assert_eq!(privacy_safe_error_code(Some(&plist::Value::Integer(u64::MAX.into()))), u64::MAX.to_string());
+    }
+    #[test]
+    fn absent_unshaped_or_oversized_codes_are_unknown() {
+        assert_eq!(privacy_safe_error_code(None), "unknown");
+        assert_eq!(privacy_safe_error_code(Some(&plist::Value::Boolean(true))), "unknown");
+        for code in ["", "-", "+1", " 1", "1 ", "1\n", "1.0", "-0x1", "0X1", "0x",
+            "0xG", "123456789012345678901", "-123456789012345678901", "0x12345678901234567", "secret"] {
+            assert_eq!(privacy_safe_error_code(Some(&plist::Value::String(code.into()))), "unknown", "{code:?}");
+        }
+    }
+    #[test]
+    fn normal_completion_is_not_an_error() {
+        assert!(operation_error(&crate::plist!({"Status":"Complete", "PercentComplete":100}).as_dictionary().unwrap()).is_none());
     }
 }

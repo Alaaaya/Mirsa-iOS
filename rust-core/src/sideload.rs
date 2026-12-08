@@ -469,7 +469,7 @@ async fn install(
     };
     let pairing = std::fs::read(&pairing_path).map_err(|e| format!("Read pairing file: {e}"))?;
     progress(0.02, "Connecting to device");
-    let tunnel = exploit::connect_tunnel(&pairing, logger).await?;
+    let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
 
     // Work out the device UDID (needed to register it with the team).
     let (udid, name) = match &tunnel {
@@ -528,6 +528,7 @@ async fn install(
     let info = read_info(&signed);
     let bundle_id = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let expires = profile_expiry(&signed);
+    crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
 
     progress(0.5, "Installing");
     let p4 = progress.clone();
@@ -541,7 +542,11 @@ async fn install(
         }
     };
     // workspace owns only this operation; retained through the complete AFC upload.
-    res.map_err(|e| format!("Install failed: {e}"))?;
+    res.map_err(|e| {
+        let reason = e.to_string();
+        if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }
+        format!("Install failed: {reason}")
+    })?;
     progress(1.0, "Done");
 
     Ok(serde_json::json!({
@@ -911,7 +916,8 @@ async fn install_signed(
         }
     }
     progress(0.0, "Connecting");
-    let tunnel = exploit::connect_tunnel(&pairing, logger).await?;
+    let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
+    crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
     // Only real transfer/install callbacks report "Installing" with a fraction.
     let p4 = progress.clone();
     let cb = move |pct: u64| p4((pct as f64 / 100.0).min(1.0), "Installing");
@@ -923,7 +929,11 @@ async fn install_signed(
             isideload::sideload::install::install_app(&provider, &signed, cb).await
         }
     };
-    res.map_err(|e| format!("Install failed: {e}"))?;
+    res.map_err(|e| {
+        let reason = e.to_string();
+        if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }
+        format!("Install failed: {reason}")
+    })?;
     progress(1.0, "Done");
     Ok(serde_json::json!({
         "bundle_id": bundle_id,
