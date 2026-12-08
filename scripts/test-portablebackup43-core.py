@@ -42,8 +42,13 @@ try put(source, "nested/file.txt", Data("original".utf8)); try put(source, "cred
 try put(source, "key.p12", Data([1,2,3])); try put(second, "list.json", Data("[]".utf8))
 try put(target, "nested/file.txt", Data("old".utf8)); try put(target, "unrelated.txt", Data("preserve".utf8))
 try put(secondTarget, "list.json", Data("old-list".utf8))
+try put(second, "library.json", Data("[]".utf8))
 let backup = base.appendingPathComponent("test.mirsabackup")
 try PortableBackup43.export(roots: [.workspaces: source, .lists: second], to: backup, digest: digest)
+let inspected = try PortableBackup43.inspect(from: backup, digest: digest)
+require(inspected.indexes[.lists] == Data("[]".utf8))
+require(inspected.indexes[.staged] == nil)
+require(inspected.manifest.entries.contains { $0.section == .workspaces && $0.path == "nested/file.txt" })
 try PortableBackup43.restore(from: backup, roots: [.workspaces: target, .lists: secondTarget], digest: digest)
 try require(Data(contentsOf: target.appendingPathComponent("nested/file.txt")) == Data("original".utf8))
 try require(Data(contentsOf: target.appendingPathComponent("unrelated.txt")) == Data("preserve".utf8))
@@ -63,6 +68,7 @@ for mutate in 0..<3 {
     if mutate == 1 { bad.removeLast() }
     if mutate == 2 { bad.append(0) }
     let file = base.appendingPathComponent("bad\(mutate)"); try bad.write(to: file)
+    fails { _ = try PortableBackup43.inspect(from: file, digest: digest) }
     fails { try PortableBackup43.restore(from: file, roots: [.workspaces: target, .lists: secondTarget], digest: digest) }
     try require(Data(contentsOf: target.appendingPathComponent("nested/file.txt")) == Data("original".utf8))
 }

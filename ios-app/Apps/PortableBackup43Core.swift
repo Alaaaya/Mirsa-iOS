@@ -226,8 +226,38 @@ enum PortableBackup43 {
             try fm.removeItem(at: directory)
         }
     }
+    /// Verify the entire immutable provider snapshot before presenting native restore consent.
+    /// Only the two curated index payloads are returned; no live root is accessed.
+    static func inspect(from source: URL, digest: Digest) throws -> (manifest: Manifest, indexes: [Section: Data]) {
+        let fd = try regularDescriptor(source)
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_nlink == 1, info.st_size >= 12,
+              info.st_size <= maxTotal + maxManifest + 12 else { throw Failure.invalid }
+        guard try exact(input, 8) == magic else { throw Failure.invalid }
+        let length = try exact(input, 4).reduce(0) { ($0 << 8) | Int($1) }
+        guard length > 0, length <= maxManifest else { throw Failure.invalid }
+        let manifest = try JSONDecoder().decode(Manifest.self, from: exact(input, length))
+        try validate(manifest)
+        guard manifest.entries.reduce(12 + length, { $0 + $1.size }) == info.st_size else { throw Failure.invalid }
+        var indexes: [Section: Data] = [:]
+        for entry in manifest.entries {
+            let data = try exact(input, entry.size)
+            guard digest(data) == entry.sha256 else { throw Failure.integrity }
+            if (entry.section == .lists && entry.path == "library.json") ||
+                (entry.section == .staged && entry.path == "index.json") {
+                guard data.count <= 4 * 1024 * 1024 else { throw Failure.limit }
+                indexes[entry.section] = data
+            }
+        }
+        guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw Failure.invalid }
+        return (manifest, indexes)
+    }
     static func restore(from source: URL, roots: [Section: URL], digest: Digest,
                         validateStaged: ((Section, URL) throws -> Void)? = nil,
+                        validateStagedEntries: ((Section, URL, Set<String>) throws -> Void)? = nil,
                         transactionRoot: URL? = nil,
                         beforeSwap: ((Int) throws -> Void)? = nil, afterCommit: (() -> Void)? = nil) throws {
         let inputFD = try regularDescriptor(source)
@@ -274,6 +304,7 @@ enum PortableBackup43 {
         for section in sections {
             let staged = transaction.appendingPathComponent("new-" + section.rawValue)
             try validateStaged?(section, staged)
+            try validateStagedEntries?(section, staged, Set(manifest.entries.filter { $0.section == section }.map(\.path)))
             _ = try walkStrict(staged)
         }
         if sections.isEmpty { return }
