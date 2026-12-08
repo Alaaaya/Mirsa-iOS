@@ -65,6 +65,12 @@ enum TestError: Error { case expected }
         do { try await gate.beginExclusiveAccess(); fatalError("second writer forgotten") } catch { checks += 1 }
         gate.endMutation(two)
         try await gate.beginExclusiveAccess(); gate.endExclusiveAccess()
+        try await gate.beginExclusiveAccess()
+        gate.failClosedAfterRestore()
+        gate.endExclusiveAccess()
+        expectThrow { _ = try gate.beginMutation() }
+        expectThrow { try gate.requireRecovered() }
+        do { try await gate.beginExclusiveAccess(); fatalError("reload failure reopened") } catch { checks += 1 }
         print("ownership checks PASS \(checks)")
     }
 }

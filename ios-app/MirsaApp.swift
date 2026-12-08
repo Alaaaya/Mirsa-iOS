@@ -4,6 +4,7 @@ import AirliftFFI
 /// Entry point called from main.m once the Container loader has had its turn.
 @_cdecl("mirsa_swift_main")
 public func mirsaSwiftMain() {
+    MainActor.assumeIsolated { PortableBackup43Startup.prepare() }
     MirsaContainerCleanup.captureProcessStart()
     MirsaApp.main()
 }
@@ -17,6 +18,7 @@ struct MirsaApp: App {
     @State private var staleSigningCrash: SigningCrashRecord?
 
     init() {
+        guard PortableBackup43Startup.failure == nil else { return }
         // Route Rust tracing/idevice logs into the app's vm log array.
         al_log_init({ _, msg in
             guard let msg = msg else { return }
@@ -48,11 +50,13 @@ struct MirsaApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if let page = MirsaStyleShots.page { MirsaStyleShotHost(page: page) } else if MirsaUITestHarness.active { MirsaUITestHarnessView() } else if AppsStore.isSetupMode { SetupView() } else { ContentView() }
+                if let failure = PortableBackup43Startup.failure { PortableBackup43RecoveryBlockedView(reason: failure) }
+                else if let page = MirsaStyleShots.page { MirsaStyleShotHost(page: page) } else if MirsaUITestHarness.active { MirsaUITestHarnessView() } else if AppsStore.isSetupMode { SetupView() } else { ContentView() }
             }
             .overlay { MirsaCompletionSparkles() }
-            .background { OpenInProjectPresenter().frame(width: 0, height: 0) }
+            .background { if PortableBackup43Startup.failure == nil { OpenInProjectPresenter().frame(width: 0, height: 0) } }
             .onOpenURL { url in
+                guard PortableBackup43Startup.failure == nil else { return }
                 if url.scheme?.lowercased() == "mirsa" {
                     Task { await AppsStore.shared.resumeAfterLocalDevVPN(vm: vm) }
                 }
@@ -65,15 +69,16 @@ struct MirsaApp: App {
             .mirsaKeyboardDismissal()
             .mirsaLeftToRightChrome()
             .task {
+                guard PortableBackup43Startup.failure == nil else { return }
                 if scenePhase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
                 }
                 if !MirsaUITestHarness.active { await ForgeStore.shared.syncFixInbox() }
             }
-            .task { if !MirsaUITestHarness.active { await AppStoreSectionModel.shared.refresh() } }
+            .task { if PortableBackup43Startup.failure == nil, !MirsaUITestHarness.active { await AppStoreSectionModel.shared.refresh() } }
             // #26: a stale signing record means the previous run died
             // mid-signing (jetsam/OOM). Show it once, then it is gone.
-            .task { staleSigningCrash = SigningCrashRecordStore.consumeStale() }
+            .task { if PortableBackup43Startup.failure == nil { staleSigningCrash = SigningCrashRecordStore.consumeStale() } }
             .alert(MirsaTr.lit("Signing was interrupted"), isPresented: Binding(
                 get: { staleSigningCrash != nil },
                 set: { if !$0 { staleSigningCrash = nil } }
@@ -85,6 +90,7 @@ struct MirsaApp: App {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
+                guard PortableBackup43Startup.failure == nil else { return }
                 if phase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
                     OpenInProjectCoordinator.shared.presentNext()

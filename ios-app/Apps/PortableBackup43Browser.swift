@@ -10,8 +10,9 @@ struct PortableBackup43Configuration {
     let endExclusiveAccess: @MainActor () -> Void
     let exportRoots: @MainActor (Set<PortableBackup43.Section>) async throws -> [PortableBackup43.Section: URL]
     let restoreRoots: @MainActor (Set<PortableBackup43.Section>) async throws -> [PortableBackup43.Section: URL]
-    let validateStaged: (PortableBackup43.Section, URL) throws -> Void
-    let didRestore: @MainActor () -> Void
+    let makeValidator: @MainActor () -> (PortableBackup43.Section, URL, Set<String>) throws -> Void
+    let inspectRestore: @MainActor (URL, Set<PortableBackup43.Section>) async throws -> String
+    let didRestore: @MainActor () throws -> Void
 }
 
 extension PortableBackup43.Section {
@@ -34,6 +35,7 @@ struct PortableBackup43Sheet: View {
     @State private var picker: PortableBackup43Picker.Request?
     @State private var incoming: URL?
     @State private var confirming = false
+    @State private var restoreDescription = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -46,9 +48,10 @@ struct PortableBackup43Sheet: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section(tr("Include", "المحتويات")) {
-                    ForEach(PortableBackup43.Section.allCases.filter { configuration.available.contains($0) }, id: \.self) { section in
+                    ForEach(PortableBackup43.Section.allCases.filter { configuration.available.contains($0) && $0 != .lists }, id: \.self) { section in
                         Toggle(section.title43, isOn: Binding(get: { selected.contains(section) }, set: { enabled in
-                            if enabled { selected.insert(section) } else { selected.remove(section) }
+                            if enabled { selected.insert(section); if section == .workspaces { selected.insert(.lists) } }
+                            else { selected.remove(section); if section == .workspaces { selected.remove(.lists) } }
                         }))
                     }
                 }
@@ -64,7 +67,7 @@ struct PortableBackup43Sheet: View {
             .navigationTitle(tr("Portable backup", "النسخ القابلة للنقل"))
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button(tr("Done", "تم")) { dismiss() }.disabled(busy) } }
             .interactiveDismissDisabled(busy)
-            .onAppear { if selected.isEmpty { selected = configuration.available } }
+            .onAppear { if selected.isEmpty { selected = configuration.available.intersection([.settings]) } }
             .onDisappear { if !busy { clearIncoming() } }
             .sheet(item: $picker) { request in
                 PortableBackup43Picker(request: request) { result in
@@ -76,7 +79,13 @@ struct PortableBackup43Sheet: View {
                             defer { busy = false }
                             do {
                                 let snapshot = try await Task.detached { try PortableBackup43AppleFiles.snapshot(url) }.value
-                                incoming = snapshot; confirming = true
+                                do {
+                                    restoreDescription = try await configuration.inspectRestore(snapshot, selected)
+                                    incoming = snapshot; confirming = true
+                                } catch {
+                                    try? FileManager.default.removeItem(at: snapshot.deletingLastPathComponent())
+                                    throw error
+                                }
                             } catch { message = error.localizedDescription }
                         }
                     } else if case let .failure(error) = result { message = error.localizedDescription }
@@ -85,7 +94,7 @@ struct PortableBackup43Sheet: View {
             .confirmationDialog(tr("Restore the selected sections? Matching files will be replaced. Unrelated files stay as they are.", "ترجّع الأقسام المختارة؟ الملفات المطابقة بتنبدّل، وباقي الملفات بتضل متل ما هي."), isPresented: $confirming, titleVisibility: .visible) {
                 Button(tr("Restore", "استعادة"), role: .destructive) { Task { await restoreBackup() } }
                 Button(tr("Cancel", "إلغاء"), role: .cancel) { clearIncoming() }
-            }
+            } message: { Text(restoreDescription) }
         }
     }
     private func clearIncoming() {
@@ -117,12 +126,12 @@ struct PortableBackup43Sheet: View {
         do {
             try await configuration.beginExclusiveAccess()
             defer { configuration.endExclusiveAccess() }
-            let roots = try await configuration.restoreRoots(selected), validate = configuration.validateStaged
+            let roots = try await configuration.restoreRoots(selected), validate = configuration.makeValidator()
             try validateRoots(roots)
             try await Task.detached {
-                try PortableBackup43.restore(from: input, roots: roots, digest: PortableBackup43AppleFiles.hash, validateStaged: validate)
+                try PortableBackup43.restore(from: input, roots: roots, digest: PortableBackup43AppleFiles.hash, validateStagedEntries: validate)
             }.value
-            configuration.didRestore()
+            try configuration.didRestore()
             message = tr("Backup restored. Review additions before signing or installing.", "رجعت النسخة. راجع الإضافات قبل التوقيع أو التثبيت.")
         } catch { message = error.localizedDescription }
     }

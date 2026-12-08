@@ -96,6 +96,9 @@ final class PortableBackup43Ownership {
         }
     }
 
+    /// A committed restore with failed native reload must never leave stale writable stores.
+    func failClosedAfterRestore() { startup = .failed }
+
     func endExclusiveAccess() {
         if access == .exclusive { access = .normal }
     }

@@ -83,6 +83,11 @@ struct MirsaSigningSettingsView: View {
 
                 Section {
                     NavigationLink {
+                        PortableBackup43NativeView()
+                    } label: {
+                        Label(tr("Portable backup", "النسخ القابلة للنقل"), systemImage: "externaldrive")
+                    }
+                    NavigationLink {
                         MirsaStorageView()
                     } label: {
                         Label(tr("Storage", "التخزين"), systemImage: "internaldrive")
