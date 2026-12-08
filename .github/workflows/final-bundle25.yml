@@ -200,6 +200,7 @@ jobs:
           python3 scripts/test-portablebackup43-inbox.py
           python3 scripts/test-portablebackup43-ownership.py
           python3 scripts/test-portablebackup43-native-schema.py
+          python3 scripts/test-portablebackup43-native-budget.py
           python3 scripts/test-portablebackup43-apple.py
           python3 scripts/test-collector-integrity42.py
           python3 scripts/appstore/session-preservation-tests.py
