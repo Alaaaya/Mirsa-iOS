@@ -185,12 +185,55 @@ enum RuntimeOriginalIPA {
         print(line)
         (Thread.current.threadDictionary[diagnosticKey] as? DiagnosticSink)?.emit(line)
     }
+    /// Context only: do not relax required metadata/proof parsing or expose payloads/keys.
+    static func diagnosticParse<T>(stage: String, file: String, _ body: () throws -> T) rethrows -> T {
+        do { return try body() }
+        catch { diagnosticFailure(stage: stage, file: file, error: error); throw error }
+    }
+    static func diagnosticFailure(stage: String, file: String, error: Error) {
+        func safe(_ value: String) -> String {
+            String(value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }.prefix(384))
+        }
+        let schemaKeys: Set<String> = ["main_encrypted", "embedded_encrypted", "id", "kind", "label", "path", "name", "bundledPath", "target", "library", "dependencies", "resources"]
+        func codingPath(_ keys: [CodingKey]) -> String {
+            keys.map { key in
+                if let index = key.intValue { return "index-\(index)" }
+                return schemaKeys.contains(key.stringValue) ? key.stringValue : "<dynamic-key>"
+            }.joined(separator: ".")
+        }
+        var detail = "", category = "operation-failed"
+        switch error {
+        case let DecodingError.dataCorrupted(context):
+            category = "data-corrupted"; detail = " codingPath=\(codingPath(context.codingPath))"
+        case let DecodingError.keyNotFound(key, context):
+            category = "key-not-found"; detail = " codingPath=\(codingPath(context.codingPath + [key]))"
+        case let DecodingError.typeMismatch(_, context):
+            category = "type-mismatch"; detail = " codingPath=\(codingPath(context.codingPath))"
+        case let DecodingError.valueNotFound(_, context):
+            category = "value-not-found"; detail = " codingPath=\(codingPath(context.codingPath))"
+        default: break
+        }
+        let domains: Set<String> = [NSCocoaErrorDomain, NSURLErrorDomain, NSPOSIXErrorDomain, NSOSStatusErrorDomain, NSMachErrorDomain]
+        var current = error as NSError
+        for depth in 0..<3 {
+            // Error descriptions and arbitrary userInfo can contain payloads or keys.
+            // Emit only numeric codes, known domains and controlled schema categories.
+            let domain = domains.contains(current.domain) ? current.domain : "other"
+            let reason = current.domain == NSCocoaErrorDomain && current.code == 3840 ? "invalid-json-or-plist" : category
+            diagnosticLine("signing-parse-failure stage=\(safe(stage)) file=\(safe(file)) depth=\(depth) domain=\(domain) code=\(current.code) reason=\(reason)\(detail)")
+            detail = ""; category = "underlying-failure"
+            guard let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError else { break }
+            current = underlying
+        }
+    }
+
     static func manifest(for ipa: URL) -> URL { ipa.appendingPathExtension("mirsa-original.sha256") }
     /// Diagnostics only. No new coordination, copy, protection or durability policy.
     static func diagnosticSpan<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
         let started = ProcessInfo.processInfo.systemUptime
         defer { diagnosticLine("[mirsa-time] diag41 \(name) \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - started))s") }
-        return try body()
+        do { return try body() }
+        catch { diagnosticFailure(stage: name, file: "stage-operation", error: error); throw error }
     }
     static func diagnosticEnvironment(_ ipa: URL, stage: URL, label: String) {
         let started = ProcessInfo.processInfo.systemUptime

@@ -195,7 +195,9 @@ enum PersonalIdentityVault {
             throw SideloadError.message("P12 importer did not respond.")
         }
         defer { al_string_free(response) }
-        let result = try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8)) as? [String: Any]
+        let result = try RuntimeOriginalIPA.diagnosticParse(stage: "parse-p12-import-response", file: "<ffi-p12-response>", {
+            try JSONSerialization.jsonObject(with: Data(String(cString: response).utf8))
+        }) as? [String: Any]
         guard result?["ok"] as? Bool == true,
               let keyText = result?["key"] as? String, let key = Data(base64Encoded: keyText),
               let certText = result?["certificate"] as? String, let cert = Data(base64Encoded: certText) else {
@@ -865,7 +867,9 @@ enum PersonalCertificateSigner {
             ? try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID) : nil
         let reportURL = stage.appendingPathComponent("encryption.json")
         try IPAEditorService.run("signing_encryption", input: app, output: reportURL, signingOptions: options)
-        let encryption = try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
+        let encryption = try RuntimeOriginalIPA.diagnosticParse(stage: "read-signing-encryption-report", file: "encryption.json") {
+            try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
+        }
         if encryption.requiresConsent && !allowEncryptedSigning {
             PreparedSigningCache.shared.store(ipa: ipa, revision: options.draftRevision, stage: stage, root: root, app: app, info: info)
             keepStage = true
@@ -934,7 +938,9 @@ enum PersonalCertificateSigner {
         }
         defer { al_string_free(response) }
         let data = Data(String(cString: response).utf8)
-        let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let result = try RuntimeOriginalIPA.diagnosticParse(stage: "parse-personal-sign-response", file: "<ffi-sign-response>", {
+            try JSONSerialization.jsonObject(with: data)
+        }) as? [String: Any]
         guard result?["ok"] as? Bool == true else {
             throw SideloadError.message(PersonalSigningFileError.localized(result?["error"] as? String ?? "Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }

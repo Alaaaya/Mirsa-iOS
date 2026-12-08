@@ -110,7 +110,9 @@ enum SigningSoundStore {
         guard (try checked.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? Int.max <= 128 * 1024 else {
             throw SigningSoundWorkspace.fail(.limits)
         }
-        let hashes = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: checked))
+        let hashes = try RuntimeOriginalIPA.diagnosticParse(stage: "read-applied-sound-manifest", file: app.lastPathComponent + "/" + appliedManifestName) {
+            try JSONDecoder().decode([String: String].self, from: Data(contentsOf: checked))
+        }
         guard hashes.count <= 250 else { throw SigningSoundWorkspace.fail(.limits) }
         var total = 0
         for (path, hash) in hashes {

@@ -19,10 +19,21 @@ enum SigningAddons {
         return result
     }
     private static var failure: Error { SideloadError.message(SigningAddonsText.failure) }
-    private static func regular(_ url: URL) throws {
-        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+    private static func rejected(_ module: Module, _ reason: String) -> Error {
+        guard module.name == "MirsaInspector" else { return failure }
+        let detail = "addon=MirsaInspector " + reason
+        RuntimeOriginalIPA.diagnosticLine(detail)
+        return SideloadError.message(SigningAddonsText.failure + "\n" + detail)
+    }
+    private static func regular(_ url: URL, module: Module) throws {
+        let values: URLResourceValues
+        if module.name == "MirsaInspector" {
+            values = try RuntimeOriginalIPA.diagnosticParse(stage: "collector-resource-metadata", file: module.name + ".dylib") {
+                try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            }
+        } else { values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]) }
         guard values.isRegularFile == true, values.isSymbolicLink != true,
-              let size = values.fileSize, size > 0, size <= 4 * 1024 * 1024 else { throw failure }
+              let size = values.fileSize, size > 0, size <= 4 * 1024 * 1024 else { throw rejected(module, "reason=not-regular-or-symlink-or-size-limit") }
     }
     private static func executable(_ info: [String: Any]) throws -> String {
         guard let value = info["CFBundleExecutable"] as? String,
@@ -40,15 +51,28 @@ enum SigningAddons {
         }
         var assets: [URL] = []
         for module in selected {
-            guard let asset = Bundle.main.url(forResource: module.name, withExtension: "dylib", subdirectory: module.folder) else { throw failure }
-            try regular(asset)
+            guard let asset = Bundle.main.url(forResource: module.name, withExtension: "dylib", subdirectory: module.folder) else { throw rejected(module, "reason=bundled-resource-missing") }
+            try regular(asset, module: module)
             if let expected = module.digest {
-                let actual = SHA256.hash(data: try Data(contentsOf: asset)).map { String(format: "%02x", $0) }.joined()
-                guard actual == expected else { throw failure }
+                let bytes = try RuntimeOriginalIPA.diagnosticParse(stage: "collector-bundled-read", file: module.folder + "/" + module.name + ".dylib") { try Data(contentsOf: asset) }
+                let actual = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                if actual != expected {
+                    // Re-signing Mirsa can thin/re-sign resource dylibs too. A raw file
+                    // digest includes those mutable signature bytes. Pin every code and
+                    // load-command byte of the known collector slices instead, not a
+                    // writable adjacent manifest. No other add-on uses this fallback.
+                    do { try SigningCollectorIntegrity.verify(bytes) }
+                    catch {
+                        throw rejected(module, "reason=bundled-integrity-mismatch expected=\(expected) actual=\(actual) detail=\(error.localizedDescription)")
+                    }
+                    RuntimeOriginalIPA.diagnosticLine("addon=MirsaInspector integrity=verified-code signature-or-container-changed expected-file-sha256=\(expected) actual-file-sha256=\(actual)")
+                } else {
+                    RuntimeOriginalIPA.diagnosticLine("addon=MirsaInspector integrity=verified-original-file sha256=\(actual)")
+                }
             }
             let destination = frameworks.appendingPathComponent(module.name + ".dylib")
             guard !FileManager.default.fileExists(atPath: destination.path),
-                  (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw failure }
+                  (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw rejected(module, "reason=destination-already-exists-or-symlink") }
             assets.append(asset)
         }
         let language = AppLanguageStore.snapshot.rawValue
@@ -89,9 +113,11 @@ enum SigningAddons {
         for module in selected {
             let library = module.name + ".dylib"
             let target = frameworks.appendingPathComponent(library)
-            try regular(target)
-            guard loads.filter({ $0 == "@loader_path/Frameworks/" + library }).count == 1 else { throw failure }
-            try IPAEditorService.run("validate", input: target)
+            try regular(target, module: module)
+            let loadCount = loads.filter({ $0 == "@loader_path/Frameworks/" + library }).count
+            guard loadCount == 1 else { throw rejected(module, "reason=dependency-count actual=\(loadCount) expected=1") }
+            do { try IPAEditorService.run("validate", input: target) }
+            catch { throw rejected(module, "reason=injected-library-invalid detail=\(error.localizedDescription)") }
         }
     }
     static func verifyPacked(_ ipa: URL, options: PersonalProjectOptions) throws {
@@ -101,6 +127,100 @@ enum SigningAddons {
         let archive = stage.appendingPathComponent("archive")
         try IPAEditorService.run("extract", input: ipa, output: archive)
         try verify(app: IPAEditorService.app(in: archive), options: options)
+    }
+}
+
+
+/// Fixed-layout integrity pins for the existing, unchanged bundled collector only.
+/// This is NOT a general Mach-O parser. Unknown layouts/architectures fail closed.
+/// A signer may replace the trailing signature and resize __LINKEDIT, or thin FAT.
+/// Every other byte (including all load commands, imports and signature offset)
+/// remains covered by the compiled-in SHA-256 pins. No dylib is loaded or executed.
+enum SigningCollectorIntegrity {
+    private static func invalid(_ reason: String) -> Error {
+        NSError(domain: "MirsaCollectorIntegrity", code: 42, userInfo: [NSLocalizedDescriptionKey: reason])
+    }
+    private static func word(_ data: Data, _ offset: Int, big: Bool = false) throws -> UInt32 {
+        guard offset >= 0, offset <= data.count - 4 else { throw invalid("truncated-word") }
+        let bytes = data[offset..<offset + 4]
+        return big ? bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+            : bytes.reversed().reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+    }
+    private static func wide(_ data: Data, _ offset: Int) throws -> UInt64 {
+        UInt64(try word(data, offset)) | (UInt64(try word(data, offset + 4)) << 32)
+    }
+    static func verify(_ data: Data) throws {
+        guard data.count >= 32, data.count <= 4 * 1024 * 1024 else { throw invalid("file-size") }
+        if try word(data, 0, big: true) != 0xcafebabe {
+            try slice(data)
+            return
+        }
+        let count = Int(try word(data, 4, big: true))
+        guard (1...2).contains(count), data.count >= 8 + 20 * count else { throw invalid("fat-architecture-count") }
+        var ranges: [Range<Int>] = [], subtypes = Set<UInt32>()
+        for index in 0..<count {
+            let at = 8 + 20 * index
+            let cpu = try word(data, at, big: true), subtype = try word(data, at + 4, big: true)
+            let offset = Int(try word(data, at + 8, big: true)), size = Int(try word(data, at + 12, big: true))
+            let alignment = try word(data, at + 16, big: true)
+            guard alignment <= 14, offset % (1 << Int(alignment)) == 0 else { throw invalid("fat-alignment") }
+            guard cpu == 0x0100000c, subtypes.insert(subtype).inserted,
+                  offset >= 8 + 20 * count, size >= 32, offset <= data.count,
+                  size <= data.count - offset else { throw invalid("fat-slice-bounds-or-architecture") }
+            let range = offset..<offset + size
+            guard !ranges.contains(where: { $0.overlaps(range) }) else { throw invalid("fat-overlapping-slices") }
+            ranges.append(range)
+            let bytes = Data(data[range])
+            guard try word(bytes, 4) == cpu, word(bytes, 8) == subtype else { throw invalid("fat-header-slice-mismatch") }
+            try slice(bytes)
+        }
+        // Only zero alignment padding is permitted outside the verified slices.
+        var cursor = 8 + 20 * count
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            guard data[cursor..<range.lowerBound].allSatisfy({ $0 == 0 }) else { throw invalid("fat-nonzero-padding") }
+            cursor = range.upperBound
+        }
+        guard data[cursor..<data.count].allSatisfy({ $0 == 0 }) else { throw invalid("fat-nonzero-trailing-bytes") }
+    }
+    private static func slice(_ data: Data) throws {
+        guard data.count > 98336, try word(data, 0) == 0xfeedfacf,
+              word(data, 4) == 0x0100000c else { throw invalid("unsupported-or-truncated-slice") }
+        let link: Int, signature: Int, expected: String
+        switch try word(data, 8) {
+        case 0:
+            link = 2568; signature = 3336
+            expected = "2b397b2f1ede65532fba8cd780f03c2f46ebf0e6f7608466f71cc18ac4e98721"
+        case 0x80000002:
+            link = 2648; signature = 3416
+            expected = "2111fa7212adef528bf588a2cb0590b171055f3b389ee2291c09b42bdf7126f9"
+        default: throw invalid("unsupported-cpu-subtype")
+        }
+        // Pin the signature start, and validate the ONLY three normalized fields.
+        // __LINKEDIT must still end at EOF; VM capacity is bounded to 16 KiB pages.
+        let signatureBytes = UInt64(try word(data, signature + 12))
+        let fileSize = try wide(data, link + 48), vmSize = try wide(data, link + 32)
+        guard signatureBytes >= 12, signatureBytes == UInt64(data.count - 98336),
+              fileSize == UInt64(data.count - 81920) else { throw invalid("signature-or-linkedit-range") }
+        let maximumVM = ((max(fileSize, 35488) + 16383) / 16384) * 16384
+        guard vmSize >= fileSize,
+              vmSize % 4096 == 0, vmSize <= maximumVM else { throw invalid("signature-or-linkedit-range") }
+        let envelopeSize = UInt64(try word(data, 98340, big: true))
+        guard try word(data, 98336, big: true) == 0xfade0cc0,
+              envelopeSize >= 12, envelopeSize <= signatureBytes else { throw invalid("signature-envelope") }
+        let slots = UInt64(try word(data, 98344, big: true))
+        guard slots <= (envelopeSize - 12) / 8 else { throw invalid("signature-slot-count") }
+        for slot in 0..<Int(slots) {
+            let offset = UInt64(try word(data, 98352 + slot * 8, big: true))
+            guard offset >= 12 + slots * 8, offset <= envelopeSize - 8 else { throw invalid("signature-slot-offset") }
+            let size = UInt64(try word(data, 98336 + Int(offset) + 4, big: true))
+            guard size >= 8, size <= envelopeSize - offset else { throw invalid("signature-slot-size") }
+        }
+        var code = Data(data.prefix(98336))
+        for (offset, size) in [(link + 32, 8), (link + 48, 8), (signature + 12, 4)] {
+            code.replaceSubrange(offset..<offset + size, with: repeatElement(UInt8(0), count: size))
+        }
+        let actual = SHA256.hash(data: code).map { String(format: "%02x", $0) }.joined()
+        guard actual == expected else { throw invalid("code-or-load-command-sha256-mismatch expected=\(expected) actual=\(actual)") }
     }
 }
 

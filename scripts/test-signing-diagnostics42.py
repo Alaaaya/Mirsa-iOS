@@ -27,6 +27,7 @@ stage_state = operation[operation.index("    enum Stage:"):operation.index("    
 event = operation[operation.index("struct PersonalSigningEvent {"):operation.index("/// Shared only for cooperative")]
 receive = operation[operation.index("    func record("):operation.index("    private func finishActivity(")].replace("private func receive", "func receive")
 sink = runtime[runtime.index("    // Attempt-scoped"):runtime.index("    static func manifest(")]
+sink += runtime[runtime.index("    static func diagnosticSpan"):runtime.index("    static func diagnosticEnvironment")]
 source = """
 import Foundation
 func personalText(_ en: String, _ ar: String) -> String { en }
@@ -102,6 +103,49 @@ precondition(done.wait(timeout: .now() + 5) == .success)
 RuntimeOriginalIPA.restoreDiagnosticSink(previous)
 RuntimeOriginalIPA.diagnosticLine("outside must not leak")
 precondition(first == ["first", "restored"] && nested == ["nested"])
+var failures: [String] = []
+let priorErrors = RuntimeOriginalIPA.installDiagnosticSink { failures.append($0) }
+let original = NSError(domain: "FoundationFixture", code: 3840, userInfo: [NSDebugDescriptionErrorKey: "SECRET_SENTINEL_INVALID_REPORT", NSLocalizedDescriptionKey: "SECRET_SENTINEL_DESCRIPTION", NSLocalizedFailureReasonErrorKey: "SECRET_SENTINEL_REASON", NSUnderlyingErrorKey: NSError(domain: "FixtureUnderlying", code: 3)])
+do {
+    let _: Int = try RuntimeOriginalIPA.diagnosticParse(stage: "read-fixture-report", file: "report.json") { throw original }
+    preconditionFailure("must rethrow")
+} catch { precondition((error as NSError) === original) }
+precondition(failures.count == 2 && failures[0].contains("stage=read-fixture-report file=report.json"))
+precondition(failures[0].contains("domain=other code=3840"))
+precondition(failures[1].contains("domain=other code=3"))
+failures.removeAll()
+struct SecretKey: CodingKey { var stringValue: String { "SECRET_SENTINEL_KEY" }; var intValue: Int? { nil }; init() {}; init?(stringValue: String) { self.init() }; init?(intValue: Int) { self.init() } }
+struct RequiredReport: Decodable { let main_encrypted: Bool; let embedded_encrypted: Int }
+let good = try JSONDecoder().decode(RequiredReport.self, from: Data(#"{"main_encrypted":false,"embedded_encrypted":0}"#.utf8))
+precondition(!good.main_encrypted && good.embedded_encrypted == 0)
+do {
+    _ = try RuntimeOriginalIPA.diagnosticParse(stage: "read-signing-encryption-report", file: "encryption.json") {
+        try JSONDecoder().decode(RequiredReport.self, from: Data(#"{"main_encrypted":"invalid","embedded_encrypted":0}"#.utf8))
+    }
+    preconditionFailure("invalid required field must fail")
+} catch {}
+precondition(failures.contains { $0.contains("stage=read-signing-encryption-report") && $0.contains("codingPath=main_encrypted") })
+failures.removeAll()
+do {
+    _ = try RuntimeOriginalIPA.diagnosticParse(stage: "read-main-info-plist", file: "Fixture.app/Info.plist") {
+        try PropertyListSerialization.propertyList(from: Data("not plist".utf8), format: nil)
+    }
+    preconditionFailure("malformed metadata must fail")
+} catch {}
+precondition(failures.contains { $0.contains("file=Fixture.app/Info.plist") && $0.contains("domain=NSCocoaErrorDomain") })
+failures.removeAll()
+do {
+    let _: Int = try RuntimeOriginalIPA.diagnosticSpan("fixture-span") { throw original }
+    preconditionFailure("stage failure must fail")
+} catch { precondition((error as NSError) === original) }
+precondition(failures.contains { $0.contains("stage=fixture-span") })
+let leaked = DecodingError.dataCorrupted(.init(codingPath: [SecretKey()], debugDescription: "SECRET_SENTINEL_DEBUG"))
+RuntimeOriginalIPA.diagnosticFailure(stage: "safe-stage", file: "safe-file", error: leaked)
+RuntimeOriginalIPA.diagnosticFailure(stage: "safe-stage", file: "safe-file", error: original)
+precondition(!failures.joined().contains("SECRET_SENTINEL"))
+RuntimeOriginalIPA.restoreDiagnosticSink(priorErrors)
+print("PASS production parse diagnostics preserve original errors, safe context, underlying chain and exact decoding codingPath")
+
 print("PASS diagnostics42 production reducer Info visibility, late events, stage preservation and attempt-local synchronous sink")
 """
 with tempfile.TemporaryDirectory() as directory:

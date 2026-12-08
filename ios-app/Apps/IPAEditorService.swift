@@ -48,7 +48,7 @@ enum IPAEditorService {
            let lines = payload["diagnostics"] as? [String] {
             for line in lines { RuntimeOriginalIPA.diagnosticLine(line) }
         }
-        guard let result = try JSONSerialization.jsonObject(with: resultData) as? [String: Any],
+        guard let result = try RuntimeOriginalIPA.diagnosticParse(stage: "ffi-\(operation)-response-json", file: "<ffi-response>", { try JSONSerialization.jsonObject(with: resultData) }) as? [String: Any],
               result["ok"] as? Bool == true else {
             let result = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any]
             let detail = result?["error"] as? String ?? "IPA editor failed."
@@ -196,7 +196,7 @@ enum IPAEditorService {
         let out = scratch.appendingPathComponent("targets-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }
         try run("targets", input: app, output: out)
-        guard let list = try JSONSerialization.jsonObject(with: Data(contentsOf: out)) as? [[String: Any]] else { return [] }
+        guard let list = try RuntimeOriginalIPA.diagnosticParse(stage: "read-injection-targets", file: "targets.json", { try JSONSerialization.jsonObject(with: Data(contentsOf: out)) }) as? [[String: Any]] else { return [] }
         return list.compactMap { d in
             guard let id = d["id"] as? String, let kind = d["kind"] as? String else { return nil }
             return (id, kind, d["label"] as? String ?? id)
@@ -221,7 +221,7 @@ enum IPAEditorService {
         defer { try? FileManager.default.removeItem(at: out) }
         try run("dependencies", input: executable, output: out)
         guard let size = try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
-              let list = try JSONSerialization.jsonObject(with: Data(contentsOf: out)) as? [String] else { return [] }
+              let list = try RuntimeOriginalIPA.diagnosticParse(stage: "read-dependencies-json", file: "dependencies.json", { try JSONSerialization.jsonObject(with: Data(contentsOf: out)) }) as? [String] else { return [] }
         return list
     }
 
@@ -233,7 +233,7 @@ enum IPAEditorService {
         defer { try? FileManager.default.removeItem(at: out) }
         try run("dependencies_all", input: app, output: out)
         guard let size = try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 * 1024,
-              let map = try JSONSerialization.jsonObject(with: Data(contentsOf: out)) as? [String: [String]] else { return [:] }
+              let map = try RuntimeOriginalIPA.diagnosticParse(stage: "read-dependencies-all-json", file: "dependencies-all.json", { try JSONSerialization.jsonObject(with: Data(contentsOf: out)) }) as? [String: [String]] else { return [:] }
         return map
     }
 
@@ -244,7 +244,9 @@ enum IPAEditorService {
         guard let size = try out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 * 1024 else {
             throw SideloadError.message("Library inspection exceeds safe limits.")
         }
-        return try JSONDecoder().decode([ExistingProjectLibrary].self, from: Data(contentsOf: out))
+        return try RuntimeOriginalIPA.diagnosticParse(stage: "read-existing-libraries", file: "libraries.json") {
+            try JSONDecoder().decode([ExistingProjectLibrary].self, from: Data(contentsOf: out))
+        }
     }
 
     /// Export a bundled file from a fresh, unmodified extraction. Never follow paths outside the app.
@@ -289,19 +291,21 @@ enum IPAEditorService {
     }
 
     static func info(in app: URL) throws -> [String: Any] {
-        let plistURL = app.appendingPathComponent("Info.plist")
-        guard (try plistURL.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0 <= 4 * 1024 * 1024 else {
-            throw SideloadError.message(archiveError("App Info.plist exceeds 4 MiB."))
+        try RuntimeOriginalIPA.diagnosticParse(stage: "read-main-info-plist", file: app.lastPathComponent + "/Info.plist") {
+            let plistURL = app.appendingPathComponent("Info.plist")
+            guard (try plistURL.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0 <= 4 * 1024 * 1024 else {
+                throw SideloadError.message(archiveError("App Info.plist exceeds 4 MiB."))
+            }
+            let data = try Data(contentsOf: plistURL)
+            guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                  let id = info["CFBundleIdentifier"] as? String, validBundleID(id),
+                  let executable = info["CFBundleExecutable"] as? String,
+                  !executable.isEmpty, !executable.contains("/"), !executable.contains("\\"),
+                  executable != ".", executable != ".." else {
+                throw SideloadError.message(archiveError("Invalid app metadata, bundle identifier or executable path."))
+            }
+            return info
         }
-        let data = try Data(contentsOf: plistURL)
-        guard let info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let id = info["CFBundleIdentifier"] as? String, validBundleID(id),
-              let executable = info["CFBundleExecutable"] as? String,
-              !executable.isEmpty, !executable.contains("/"), !executable.contains("\\"),
-              executable != ".", executable != ".." else {
-            throw SideloadError.message(archiveError("Invalid app metadata, bundle identifier or executable path."))
-        }
-        return info
     }
 
     /// Copy the *unmodified extraction* every time. Reopening the editor never
