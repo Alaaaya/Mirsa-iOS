@@ -19,6 +19,16 @@ for file in SigningSoundWorkspace SigningSoundStore SigningSoundText SigningSoun
     cp "$ROOT/ios-app/Apps/$file.swift" "$WORK/Sources/Mirsa/"
 done
 cp "$ROOT/scripts/sound-fixture-support/PlatformSupport.swift" "$WORK/Sources/Mirsa/"
+# Include the exact production parse diagnostics now used by the sound manifest reader.
+# Extract only the Foundation-only portion, not the unrelated signing/UI graph.
+python3 - "$ROOT" "$WORK/Sources/Mirsa/RuntimeOriginalIPA.swift" <<'PYDIAGNOSTICS'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+source = (root / "ios-app/Apps/RuntimeArabicTranslation.swift").read_text()
+start = source.index("enum RuntimeOriginalIPA {")
+end = source.index("    static func manifest(", start)
+pathlib.Path(sys.argv[2]).write_text("import Foundation\n" + source[start:end] + "}\n")
+PYDIAGNOSTICS
 cp "$ROOT/tests/SigningSoundWorkspaceTests.swift" "$WORK/Tests/MirsaTests/"
 cp "$ROOT/tests/SigningSoundVoicePolicyTests.swift" "$ROOT/tests/ProjectDirectoryScanTests.swift" "$WORK/Tests/MirsaTests/"
 # The sound owner may supply additional AAC XCTest files.
