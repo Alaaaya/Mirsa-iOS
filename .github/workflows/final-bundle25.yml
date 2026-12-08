@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.42"
+  MIRSA_RELEASE_BUILD: "8.544.43"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -177,6 +177,7 @@ jobs:
           python3 scripts/test-signing-diagnostics41.py
           python3 scripts/test-signing-diagnostics42.py
           python3 scripts/test-developer-keychain42.py
+          python3 scripts/test-atomic-login43.py
           python3 scripts/test-collector-integrity42.py
           python3 scripts/appstore/session-preservation-tests.py
           python3 scripts/appstore/commerce-session-tests.py

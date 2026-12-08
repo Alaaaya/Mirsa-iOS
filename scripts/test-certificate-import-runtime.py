@@ -22,7 +22,7 @@ let kSecAttrService = "service", kSecAttrAccount = "account"
 let kSecValueData = "data", kSecAttrAccessible = "accessible"
 let kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly = "after-unlock-device-only"
 let errSecSuccess: Int32 = 0, errSecItemNotFound: Int32 = -25300
-let errSecDuplicateItem: Int32 = -25299, errSecDecode: Int32 = -26275
+let errSecDuplicateItem: Int32 = -25299, errSecDecode: Int32 = -26275, errSecParam: Int32 = -50
 let kSecReturnData = "returnData", kSecMatchLimit = "matchLimit", kSecMatchLimitOne = "one"
 func SecItemCopyMatching(_ q: CFDictionary, _ out: UnsafeMutablePointer<AnyObject?>) -> OSStatus { errSecItemNotFound }
 var status: Int32 = 0

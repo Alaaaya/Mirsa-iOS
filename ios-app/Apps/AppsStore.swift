@@ -124,7 +124,8 @@ final class AppsStore: ObservableObject {
         let j = b.appendingPathComponent(handoffName)
         if let d = try? Data(contentsOf: j),
            let o = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
-            Keychain.importAll(o)
+            do { try Keychain.importAll(o) }
+            catch { return } // Retry the handoff on next launch; never mark a failed credential commit complete.
         }
         let pf = b.appendingPathComponent(handoffPairingName)
         if fm.fileExists(atPath: pf.path) {
@@ -254,7 +255,7 @@ final class AppsStore: ObservableObject {
     var slotsUsed: Int { 1 + realApps.count }
     var slotsLeft: Int { max(0, realLimit - slotsUsed) }
 
-    var hasSavedLogin: Bool { Keychain.get("appleid.email") != nil && Keychain.get("appleid.password") != nil }
+    var hasSavedLogin: Bool { (try? Keychain.readLogin()) != nil }
 
     // MARK: Network precondition (reuses the Pairing tab's VPN check)
 
@@ -382,8 +383,7 @@ final class AppsStore: ObservableObject {
         defer { busy = nil }
         do {
             _ = try await Task.detached { try SideloadService.login(email: email, password: password) }.value
-            try Keychain.write("appleid.email", email)
-            try Keychain.write("appleid.password", password)
+            try Keychain.writeLogin(email: email, password: password)
             await refreshAccount()
             scheduleBackgroundRefresh()
         } catch {
@@ -396,12 +396,12 @@ final class AppsStore: ObservableObject {
     func ensureSession() async -> Bool {
         if SideloadService.isLoggedIn { return true }
         do {
-            guard let e = try Keychain.read("appleid.email"), let p = try Keychain.read("appleid.password") else {
+            guard let login = try Keychain.readLogin() else {
                 error = L.t("err.notSignedIn")
                 print("[mirsa-session] stage=restore outcome=credential-not-found")
                 return false
             }
-            _ = try await Task.detached { try SideloadService.login(email: e, password: p) }.value
+            _ = try await Task.detached { try SideloadService.login(email: login.email, password: login.password) }.value
             return true
         } catch {
             self.error = Self.withNextStep(error.localizedDescription)

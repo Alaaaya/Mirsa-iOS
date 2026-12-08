@@ -10,6 +10,45 @@ import AirliftFFI
 enum Keychain {
     static let service = "com.aircard.sideloader"
 
+    /// One native item is the commit boundary for the complete login pair.
+    struct Login: Codable, Equatable {
+        let email: String
+        let password: String
+    }
+    private static let loginKey = "appleid.credentials.v1"
+    private static let loginLock = NSRecursiveLock()
+
+    static var savedEmail: String? { (try? readLogin())?.email }
+
+    static func readLogin(using security: SecurityOperations = .live) throws -> Login? {
+        loginLock.lock()
+        defer { loginLock.unlock() }
+        if let value = try read(loginKey, using: security) {
+            guard let data = value.data(using: .utf8),
+                  let login = try? JSONDecoder().decode(Login.self, from: data),
+                  !login.email.isEmpty, !login.password.isEmpty else {
+                // Never fall back to stale legacy credentials after a failed committed-record read.
+                throw failure("decode", loginKey, errSecDecode)
+            }
+            return login
+        }
+        // Read-only compatibility for existing installations. Retain legacy items on migration.
+        guard let email = try read("appleid.email", using: security),
+              let password = try read("appleid.password", using: security),
+              !email.isEmpty, !password.isEmpty else { return nil }
+        return Login(email: email, password: password)
+    }
+
+    static func writeLogin(email: String, password: String, using security: SecurityOperations = .live) throws {
+        loginLock.lock()
+        defer { loginLock.unlock() }
+        guard !email.isEmpty, !password.isEmpty else { throw failure("encode", loginKey, errSecParam) }
+        let data = try JSONEncoder().encode(Login(email: email, password: password))
+        guard let encoded = String(data: data, encoding: .utf8) else { throw failure("encode", loginKey, errSecDecode) }
+        // SecItemUpdate (or Add) atomically commits both fields. No rollback writes or deletions.
+        try write(loginKey, encoded, using: security)
+    }
+
     struct Failure: LocalizedError {
         let operation: String
         let status: OSStatus
@@ -37,6 +76,7 @@ enum Keychain {
         switch key {
         case "appleid.email": category = "appleEmail"
         case "appleid.password": category = "applePassword"
+        case loginKey: category = "appleCredentials"
         default: category = key.hasPrefix("kv.") ? "sdkStorage" : "other"
         }
         // Fixed categories and numeric statuses only. Never include keys or values.
@@ -85,6 +125,8 @@ enum Keychain {
     /// Every item this app keeps (Apple ID login, signing key, session), for
     /// handing over from Mirsa Setup to the Mirsa it installs.
     static func exportAll() -> [String: String] {
+        loginLock.lock()
+        defer { loginLock.unlock() }
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -101,14 +143,43 @@ enum Keychain {
                let v = it[kSecValueData as String] as? Data,
                let sv = String(data: v, encoding: .utf8) { d[k] = sv }
         }
+        if let encoded = d[loginKey] {
+            guard let data = encoded.data(using: .utf8),
+                  let login = try? JSONDecoder().decode(Login.self, from: data),
+                  !login.email.isEmpty, !login.password.isEmpty else { return [:] }
+            // Older recipients still see a coherent pair, never the stale migration source.
+            d["appleid.email"] = login.email
+            d["appleid.password"] = login.password
+        }
         return d
     }
 
-    static func importAll(_ d: [String: String]) {
-        for (k, v) in d { set(k, v) }
+    static func importAll(_ d: [String: String], using security: SecurityOperations = .live) throws {
+        loginLock.lock()
+        defer { loginLock.unlock() }
+        let login: Login?
+        if let encoded = d[loginKey] {
+            guard let data = encoded.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(Login.self, from: data),
+                  !decoded.email.isEmpty, !decoded.password.isEmpty else {
+                throw failure("decode", loginKey, errSecDecode)
+            }
+            login = decoded
+        } else if let email = d["appleid.email"], let password = d["appleid.password"],
+                  !email.isEmpty, !password.isEmpty {
+            login = Login(email: email, password: password)
+        } else if d["appleid.email"] != nil || d["appleid.password"] != nil {
+            throw failure("decode", loginKey, errSecDecode)
+        } else { login = nil }
+        for (key, value) in d where key != loginKey && key != "appleid.email" && key != "appleid.password" {
+            try write(key, value, using: security)
+        }
+        if let login { try writeLogin(email: login.email, password: login.password, using: security) }
     }
 
     static func wipe() {
+        loginLock.lock()
+        defer { loginLock.unlock() }
         let q: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

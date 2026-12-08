@@ -13,7 +13,7 @@ import Security
 typealias OSStatus = Int32
 typealias CFDictionary = [String: Any]
 let errSecSuccess: OSStatus = 0, errSecItemNotFound: OSStatus = -25300
-let errSecDuplicateItem: OSStatus = -25299, errSecDecode: OSStatus = -26275
+let errSecDuplicateItem: OSStatus = -25299, errSecDecode: OSStatus = -26275, errSecParam: OSStatus = -50
 let kSecClass = "class", kSecClassGenericPassword = "generic", kSecAttrService = "service"
 let kSecAttrAccount = "account", kSecReturnData = "returnData", kSecMatchLimit = "limit"
 let kSecMatchLimitOne = "one", kSecMatchLimitAll = "all", kSecValueData = "data"
@@ -106,10 +106,11 @@ with tempfile.TemporaryDirectory() as directory:
     print(result.stdout,end='')
 store = (root/'ios-app/Apps/AppsStore.swift').read_text()
 restore = store.split('    func ensureSession()',1)[1].split('    func refreshAccount()',1)[0]
-assert 'try Keychain.read("appleid.email")' in restore and 'try Keychain.read("appleid.password")' in restore
+assert 'try Keychain.readLogin()' in restore
 assert 'Keychain.wipe' not in restore and 'Keychain.set' not in restore
 login = store.split('    func signIn(email:',1)[1].split('    func ensureSession()',1)[0]
-assert 'try Keychain.write("appleid.email", email)' in login and 'try Keychain.write("appleid.password", password)' in login
+assert 'try Keychain.writeLogin(email: email, password: password)' in login
+assert 'Keychain.write("appleid.email"' not in login and 'Keychain.write("appleid.password"' not in login
 refresh = (root/'ios-app/Apps/MirsaNativeRefresh.swift').read_text()
 assert 'static let isReady = false' in refresh
 assert refresh.index('guard Self.isReady else') < refresh.index('MirsaSelfRenewReceipt.recordPending')

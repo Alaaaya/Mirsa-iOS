@@ -247,7 +247,7 @@ final class EncryptedAppsStore: ObservableObject {
     /// Apple IDs the user signed in to Mirsa with: the sideloader login and the App Store login.
     nonisolated static func signedInAppleIDs() -> [String] {
         var out: [String] = []
-        if let d = Keychain.get("appleid.email"), !out.contains(where: { $0.caseInsensitiveCompare(d) == .orderedSame }) { out.append(d) }
+        if let d = Keychain.savedEmail, !out.contains(where: { $0.caseInsensitiveCompare(d) == .orderedSame }) { out.append(d) }
         return out
     }
 

@@ -1117,7 +1117,7 @@ struct InstallChoiceSheet: View {
 struct LoginSheet: View {
     @ObservedObject var store: AppsStore
     @Environment(\.dismiss) private var dismiss
-    @State private var email = Keychain.get("appleid.email") ?? ""
+    @State private var email = Keychain.savedEmail ?? ""
     @State private var password = ""
 
     var body: some View {
