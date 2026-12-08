@@ -113,6 +113,14 @@ enum FileTools43MachO {
                     for si in 0..<nsects {
                         let s = base + si * sectionSize
                         let flags = try u32(command, s + (wide ? 64 : 56)) & 0xFF
+                        // Relocations are file-backed even for a zero-fill section. Each
+                        // record is eight bytes; widen before multiplying the UInt32 count.
+                        let reloff = UInt64(try u32(command, s + (wide ? 56 : 48)))
+                        let nreloc = UInt64(try u32(command, s + (wide ? 60 : 52)))
+                        if nreloc > 0 {
+                            guard reloff > 0 else { throw Failure.malformed }
+                        }
+                        try bound(reloff, nreloc * 8)
                         if flags == 1 || flags == 0xC || flags == 0x12 { continue } // zero-fill has no file bytes
                         let off = UInt64(try u32(command, s + (wide ? 48 : 40)))
                         let len = wide ? try u64(command, s + 40) : UInt64(try u32(command, s + 36))

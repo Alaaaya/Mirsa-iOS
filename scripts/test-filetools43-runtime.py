@@ -78,6 +78,35 @@ check(fatEdit[0..<2048] == fat[0..<2048], "other fat slice unchanged")
 check(try FileTools43MachO.inspect(fatEdit)[1].dependencies.count == 1, "fat edited")
 put(1024, &fat, 36, big: true)
 fails("overlapping fat slices") { _ = try FileTools43MachO.inspect(fat) }
+// Relocation tables are payload, including on zero-fill sections. Preserve zero
+// records too: zero bytes are not proof that header growth may overwrite a table.
+for wide in [true, false] {
+    let section = (wide ? 32 + 72 : 28 + 56)
+    let ro = section + (wide ? 56 : 48), rn = section + (wide ? 60 : 52)
+    for zeroFill in [false, true] {
+        var reloc = fixture(wide: wide)
+        put(192, &reloc, ro); put(1, &reloc, rn)
+        if zeroFill { put(1, &reloc, section + (wide ? 64 : 56)) }
+        let inspected = try FileTools43MachO.inspect(reloc)
+        check(inspected[0].capacity == 192 - (wide ? 32 : 28), "relocation bounds header capacity")
+        fails("growth over zero relocation record") {
+            _ = try FileTools43MachO.edit(reloc, slice: 0, command: nil, path: "/relocation/table")
+        }
+        var roomy = reloc
+        put(400, &roomy, ro)
+        let changed = try FileTools43MachO.edit(roomy, slice: 0, command: nil, path: "/reloc")
+        check(changed[400..<408] == roomy[400..<408], "zero relocation preserved")
+        roomy[400] = 0x7f
+        let nonzero = try FileTools43MachO.edit(roomy, slice: 0, command: nil, path: "/reloc")
+        check(nonzero[400..<408] == roomy[400..<408], "nonzero relocation preserved")
+        for (offset, count): (UInt32, UInt32) in [(0, 1), (1020, 1), (192, UInt32.max), (UInt32.max, UInt32.max), (UInt32.max, 0), (8, 1)] {
+            var corrupt = reloc; put(offset, &corrupt, ro); put(count, &corrupt, rn)
+            fails("invalid section relocation bounds") { _ = try FileTools43MachO.inspect(corrupt) }
+            checks += 1
+        }
+    }
+}
+
 // Deterministic hostile bytes must throw, never trap.
 var seed: UInt64 = 17
 for _ in 0..<1000 {
