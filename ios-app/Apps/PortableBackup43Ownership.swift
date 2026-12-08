@@ -105,3 +105,8 @@ final class PortableBackup43Ownership {
         guard access == .exclusive else { throw OwnershipError.busy }
     }
 }
+
+
+extension Notification.Name {
+    static let mirsaPortableRestored43 = Notification.Name("mirsa.portable.restored43")
+}

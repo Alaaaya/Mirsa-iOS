@@ -76,7 +76,7 @@ struct PersonalProjectDraft: Codable { var name = "" }
     subprocess.run([str(temp/"draft")], check=True)
     files = ["IPATweakLibrary", "PersonalAppsHub", "PersonalProjectPerformance",
              "KeyboardBarSettingsView", "OpenInProjectAttachment", "PersonalSigningOperation",
-             "PersonalProjectDetailView", "MirsaStorageView"]
+             "PersonalProjectDetailView", "MirsaStorageView", "SigningQueue", "AutoUpdateNative", "CertificateOTA"]
     subprocess.run([swiftc, "-frontend", "-parse"] +
                    [str(root/f"ios-app/Apps/{name}.swift") for name in files], check=True)
     print("production native hook parse PASS (not Apple SDK typechecking)")

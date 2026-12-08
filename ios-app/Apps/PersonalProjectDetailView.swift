@@ -44,6 +44,8 @@ struct PersonalProjectDetailView: View {
     @State private var preflightTask: Task<Void, Never>?
     @StateObject private var draftWriter = PersonalProjectDraftWriter()
     @State private var draftDestination: URL?
+    /// Suppress the next change caused by a disk refresh, not the user's next edit.
+    @State private var restoredDraftBaseline: PersonalProjectDraft?
     @State private var scrolling = false
     @State private var workspace: ProjectFolderLocation?
     @State private var showProjectLogs = false
@@ -161,9 +163,17 @@ struct PersonalProjectDetailView: View {
             do { draft = try ProjectAttachmentStore.draft(app) }
             catch { message = OpenInAttachmentText.failed }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .mirsaPortableRestored43)) { _ in
+            reloadRestoredDraft()
+        }
         .onChange(of: signing.state?.running) { _ in consumeSigningResult() }
         .onChange(of: draft) { _ in
             cancelReplacementDiscovery()
+            if draft == restoredDraftBaseline {
+                restoredDraftBaseline = nil
+                return
+            }
+            restoredDraftBaseline = nil
             if loaded, let destination = draftDestination {
                 draftWriter.schedule(draft, to: destination)
                 let key = "mirsa.project.revision." + app.id.uuidString
@@ -1066,6 +1076,36 @@ struct PersonalProjectDetailView: View {
             }
         }
             )
+    }
+
+    /// Called after validated disk publication and native store reload. This is
+    /// deliberately synchronous and read-only, including while exclusive holds.
+    private func reloadRestoredDraft() {
+        guard library.loadError == nil, tweaks.loadError == nil,
+              library.apps.contains(where: { $0.id == app.id }) else {
+            loaded = false
+            draftDestination = nil
+            dismiss()
+            return
+        }
+        do {
+            let restored = try ProjectAttachmentStore.draft(app)
+            restoredDraftBaseline = restored
+            draftDestination = library.draftURL(app)
+            draft = restored
+            icon = library.icon(for: app)
+            bundleManager = nil
+            showSounds = false
+            workspace = nil
+            extensionCount = nil
+            deps = nil
+            existingLibraries = []
+            loaded = true
+        } catch {
+            loaded = false
+            draftDestination = nil
+            message = error.localizedDescription
+        }
     }
 
     private func load() async {

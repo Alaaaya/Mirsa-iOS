@@ -193,6 +193,10 @@ final class AutoUpdateNativeBackend: AutoUpdateBackend {
     func isOnWiFi() async -> Bool { await WiFiPathMonitor.shared.resolve() == .wifi }
 
     func update(recipe: AutoUpdateRecipe, store: AutoUpdateRecipeStore, isCancelled: @Sendable () -> Bool) async throws -> String {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         let lease = store.beginUse(bundleID: recipe.bundleID)
         defer { withExtendedLifetime(lease) {} }
         let apps = AppsStore.shared, encrypted = EncryptedAppsStore.shared

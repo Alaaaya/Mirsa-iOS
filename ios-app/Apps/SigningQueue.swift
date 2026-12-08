@@ -26,6 +26,10 @@ final class SigningQueue: ObservableObject {
     var activeCount: Int { items.filter { $0.state == .waiting || $0.state == .signing }.count }
 
     func enqueue(_ files: [URL], identity: PersonalIdentityVault.SavedIdentity, options: PersonalProjectOptions = .init(), cloneEach: Bool = false) throws {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         if let blocker = CertificateRevocationMonitor.shared.signingBlocker(identity) { throw SideloadError.message(blocker) }
         self.identity = identity
         for url in files {
@@ -69,10 +73,13 @@ final class SigningQueue: ObservableObject {
     private func drain() async {
         while let item = items.first(where: { $0.state == .waiting }), let identity {
             item.state = .signing; item.fraction = nil
-            let device = (try? OwnCertificateDevice.require()) ?? ""
-            let material = identity.material
-            let options = item.options, input = item.ipa, control = item.control
             do {
+                let ownership = PortableBackup43Ownership.shared
+                let mutation = try ownership.beginMutation()
+                defer { ownership.endMutation(mutation) }
+                let device = (try? OwnCertificateDevice.require()) ?? ""
+                let material = identity.material
+                let options = item.options, input = item.ipa, control = item.control
                 let result = try await PersonalEncryptionWarning.signWithConsent { consent in
                     try PersonalCertificateSigner.sign(ipa: input, material: material, pairingPath: "", options: options,
                                                        cachedUDID: device, control: control, allowEncryptedSigning: consent) { event in

@@ -46,6 +46,10 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
     }
     @discardableResult
     static func install(source: URL, sourceIsArchive: Bool = false, control: PersonalSigningControl = PersonalSigningControl(), material explicitMaterial: PersonalIdentityVault.Material? = nil, options explicitOptions: PersonalProjectOptions? = nil, projectID: UUID? = nil, progress: ((Double) -> Void)? = nil, signingProgress: ((PersonalSigningEvent) -> Void)? = nil, retainedArchive: ((URL) -> Void)? = nil, certificateSlotID: String? = nil, autoUpdateSourceBundleID: String? = nil, autoUpdatePendingImport: PendingImport? = nil) async throws -> PersonalProfileVerification {
+        let ownership = PortableBackup43Ownership.shared
+        let mutation = try ownership.beginMutation()
+        defer { ownership.endMutation(mutation) }
+
         try control.checkpoint()
         try Task.checkCancellation()
         signingProgress?(PersonalSigningEvent(stage: .preparing))
