@@ -171,7 +171,7 @@ enum SigningCollectorIntegrity {
             guard !ranges.contains(where: { $0.overlaps(range) }) else { throw invalid("fat-overlapping-slices") }
             ranges.append(range)
             let bytes = Data(data[range])
-            guard try word(bytes, 4) == cpu, word(bytes, 8) == subtype else { throw invalid("fat-header-slice-mismatch") }
+            guard try word(bytes, 4) == cpu, try word(bytes, 8) == subtype else { throw invalid("fat-header-slice-mismatch") }
             try slice(bytes)
         }
         // Only zero alignment padding is permitted outside the verified slices.
@@ -184,7 +184,7 @@ enum SigningCollectorIntegrity {
     }
     private static func slice(_ data: Data) throws {
         guard data.count > 98336, try word(data, 0) == 0xfeedfacf,
-              word(data, 4) == 0x0100000c else { throw invalid("unsupported-or-truncated-slice") }
+              try word(data, 4) == 0x0100000c else { throw invalid("unsupported-or-truncated-slice") }
         let link: Int, signature: Int, expected: String
         switch try word(data, 8) {
         case 0:
