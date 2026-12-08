@@ -12,11 +12,35 @@ struct LocalFileServer43Failure: Error {
     init(_ status: Int) { self.status = status }
 }
 
+/// Revocation is visible immediately, even while the serial socket queue is busy copying.
+/// The same lock fences final publication against invalidate returning.
+final class LocalFileServer43Lifetime {
+    private let lock = NSLock()
+    private var valid = true
+    var active: Bool { lock.lock(); defer { lock.unlock() }; return valid }
+    func invalidate() { lock.lock(); valid = false; lock.unlock() }
+    func check() throws {
+        guard active else { throw LocalFileServer43Failure(410) }
+    }
+    func publish(_ operation: () throws -> Void) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard valid else { throw LocalFileServer43Failure(410) }
+        try operation()
+    }
+}
+
 /// Descriptor-relative operations never follow links, including intermediate directories.
 /// A private serial session queue owns this object and all operations.
 final class LocalFileServer43Storage {
     private let root: Int32
-    init(root url: URL) throws {
+    let lifetime: LocalFileServer43Lifetime
+    private let copyBudget: Int
+    private let copySeconds: TimeInterval
+    init(root url: URL, lifetime: LocalFileServer43Lifetime = LocalFileServer43Lifetime(),
+         copyBudget: Int = LocalFileServer43Request.maximumBody, copySeconds: TimeInterval = 15) throws {
+        self.lifetime = lifetime
+        self.copyBudget = copyBudget
+        self.copySeconds = copySeconds
         root = open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw LocalFileServer43Failure(403) }
     }
@@ -84,6 +108,7 @@ final class LocalFileServer43Storage {
         defer { closedir(stream) }
         var entries: [Entry] = []
         while let item = readdir(stream) {
+            try lifetime.check()
             let name = withUnsafePointer(to: &item.pointee.d_name) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) }
             }
@@ -96,31 +121,50 @@ final class LocalFileServer43Storage {
     func mkdir(_ parts: [String]) throws {
         let (fd, name) = try parent(parts)
         defer { close(fd) }
-        guard mkdirat(fd, name, 0o700) == 0 else { throw LocalFileServer43Failure(409) }
+        try lifetime.publish {
+            guard mkdirat(fd, name, 0o700) == 0 else { throw LocalFileServer43Failure(409) }
+        }
     }
     func put(_ parts: [String], source: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        try atomicCopy(parts, input: input)
+    }
+    private func atomicCopy(_ parts: [String], input: FileHandle) throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + copySeconds
+        func check() throws {
+            try lifetime.check()
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw LocalFileServer43Failure(408) }
+        }
+        try check()
         let (fd, name) = try parent(parts)
         defer { close(fd) }
-        // Atomic no-overwrite publication avoids destroying local or concurrent writes.
         let temporary = ".mirsa-transfer-" + UUID().uuidString
         let out = openat(fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard out >= 0 else { throw LocalFileServer43Failure(507) }
         defer { close(out); unlinkat(fd, temporary, 0) }
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
-        while let data = try input.read(upToCount: 1 << 20), !data.isEmpty {
+        var written = 0
+        while true {
+            try check()
+            guard let data = try input.read(upToCount: 65_536), !data.isEmpty else { break }
+            // Count actual bytes, never trust a size snapshot of a growing local file.
+            guard data.count <= copyBudget - written else { throw LocalFileServer43Failure(507) }
             try data.withUnsafeBytes { buffer in
                 var offset = 0
                 while offset < buffer.count {
+                    try check()
                     let count = write(out, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
                     if count < 0 && errno == EINTR { continue }
                     guard count > 0 else { throw LocalFileServer43Failure(507) }
                     offset += count
+                    written += count
                 }
             }
         }
-        guard fsync(out) == 0, linkat(fd, temporary, fd, name, 0) == 0 else {
-            throw LocalFileServer43Failure(412)
+        try check()
+        // Atomic no-overwrite publication and revocation are ordered by one lock.
+        try lifetime.publish {
+            guard linkat(fd, temporary, fd, name, 0) == 0 else { throw LocalFileServer43Failure(412) }
         }
     }
     func remove(_ parts: [String]) throws {
@@ -128,37 +172,34 @@ final class LocalFileServer43Storage {
         let (fd, name) = try parent(parts)
         defer { close(fd) }
         // Collections must be empty. No recursive delete outside the visible selection.
-        guard unlinkat(fd, name, info.directory ? AT_REMOVEDIR : 0) == 0 else { throw LocalFileServer43Failure(409) }
+        try lifetime.publish {
+            guard unlinkat(fd, name, info.directory ? AT_REMOVEDIR : 0) == 0 else { throw LocalFileServer43Failure(409) }
+        }
     }
     func transfer(_ from: [String], to: [String], move: Bool) throws {
         guard from != to, !to.starts(with: from) else { throw LocalFileServer43Failure(409) }
+        try lifetime.check()
         let info = try entry(from)
         if move {
             let (source, sourceName) = try parent(from)
             defer { close(source) }
             let (destination, destinationName) = try parent(to)
             defer { close(destination) }
+            try lifetime.publish {
             #if canImport(Darwin)
             let result = renameatx_np(source, sourceName, destination, destinationName, UInt32(RENAME_EXCL))
             #else
             let result = localFilesRename43(source, sourceName, destination, destinationName, 1)
             #endif
             guard result == 0 else { throw LocalFileServer43Failure(412) }
+            }
             return
         }
         // COPY supports ordinary files. Collections are never recursively followed.
         guard !info.directory else { throw LocalFileServer43Failure(405) }
         let input = try read(from)
         defer { try? input.close() }
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else { throw LocalFileServer43Failure(507) }
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let output = try FileHandle(forWritingTo: temporary)
-        do {
-            while let data = try input.read(upToCount: 1 << 20), !data.isEmpty { try output.write(contentsOf: data) }
-            try output.close()
-        } catch { try? output.close(); throw error }
-        try put(to, source: temporary)
+        try atomicCopy(to, input: input)
     }
 }
 
@@ -201,13 +242,14 @@ struct LocalFileServer43Request {
 final class LocalFileServer43Session {
     let storage: LocalFileServer43Storage
     let token: String
-    private(set) var active = true
+    private let lifetime = LocalFileServer43Lifetime()
+    var active: Bool { lifetime.active }
     var authority = ""
     init(root: URL, token: String) throws {
-        storage = try LocalFileServer43Storage(root: root)
+        storage = try LocalFileServer43Storage(root: root, lifetime: lifetime)
         self.token = token
     }
-    func invalidate() { active = false }
+    func invalidate() { lifetime.invalidate() }
     func authorize(_ request: LocalFileServer43Request) throws -> String {
         guard active else { throw LocalFileServer43Failure(410) }
         guard !authority.isEmpty, request.headers["host"] == authority else { throw LocalFileServer43Failure(403) }
