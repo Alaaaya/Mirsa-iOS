@@ -189,6 +189,7 @@ jobs:
           python3 scripts/test-signing-hotpath43.py
           python3 scripts/test-archive-reuse43.py
           python3 scripts/test-signing-rawcopy43.py
+          python3 scripts/test-signing-archive-release43.py
           python3 scripts/test-selective-proof43.py
           python3 scripts/test-collector-integrity42.py
           python3 scripts/appstore/session-preservation-tests.py
