@@ -109,7 +109,7 @@ extension BundleFileManager {
 
     // MARK: copy / move
     @discardableResult
-    func stageCopy(_ path: String, toDirectory dir: String, name: String? = nil) throws -> String {
+    func stageCopy(_ path: String, toDirectory dir: String, name: String? = nil, password: String? = nil) throws -> String {
         _ = try BundlePath.components(path)
         guard exists(path), !path.isEmpty else { throw BundleFileError.notFound(path) }
         let n = name ?? BundlePath.lastComponent(path)
@@ -172,7 +172,7 @@ extension BundleFileManager {
         defer { try? FileManager.default.removeItem(at: tmp) }
         try snapshotAndRun({
             try materialize(path, to: tmp, budget: TreeBudget())
-            try BundleZipWriter.write(tree: tmp, rootName: BundlePath.lastComponent(path), to: u)
+            try BundleZipWriter.write(tree: tmp, rootName: BundlePath.lastComponent(path), to: u, password: password)
             stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])
         return BundlePath.join(dir, n)
@@ -181,7 +181,7 @@ extension BundleFileManager {
     /// Extracts into a NEW folder; archive entries are validated (no traversal, absolute paths, symlinks,
     /// duplicates/case collisions, bombs) and every extracted path passes the bundle destination guards.
     @discardableResult
-    func stageUnzip(_ path: String, intoDirectory dir: String, folderName: String? = nil) throws -> String {
+    func stageUnzip(_ path: String, intoDirectory dir: String, folderName: String? = nil, password: String? = nil) throws -> String {
         guard exists(path), try entry(path).kind != .directory else { throw BundleFileError.notFound(path) }
         var stem = BundlePath.lastComponent(path)
         if stem.lowercased().hasSuffix(".zip") || stem.lowercased().hasSuffix(".ipa") { stem = String(stem.dropLast(4)) }
@@ -190,7 +190,7 @@ extension BundleFileManager {
         let (b, u) = newBlobURL()
         try snapshotAndRun({
             let archive = try fileURL(of: path)
-            try BundleZipExtractor.extract(archive: archive, to: u)
+            try BundleZipExtractor.extract(archive: archive, to: u, password: password)
             try verifyTreeDestinations(u, base: dest)
             stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])

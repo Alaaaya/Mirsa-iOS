@@ -24,6 +24,7 @@ struct BundleFileBrowserView: View {
     @State private var notice: String?
     @State private var hexTarget: HexTarget?
     @State private var dumpTarget: DumpTarget?
+    @State private var zipTarget: FileTools43ZipTarget?
     enum CreateKind { case folder, file }
 
     // MARK: - Patch #63: file manager (multi-select, sort, hidden)
@@ -134,6 +135,11 @@ struct BundleFileBrowserView: View {
                 }, onSaved: { onChange(); reload() })
             }
         }
+        .sheet(item: $zipTarget) { target in
+            FileTools43ZipSheet(manager: manager, target: target, directory: directory) {
+                onChange(); reload()
+            }
+        }
         .sheet(item: $dumpTarget) { t in
             NavigationStack { ClassDumpView(url: t.url, title: t.title) }
         }
@@ -148,6 +154,17 @@ struct BundleFileBrowserView: View {
             notice = MirsaTr.ft("Download finished")
             reload()
         }
+    }
+
+    private func prepareExtraction(_ path: String) {
+        do {
+            let archive = try manager.fileURL(of: path)
+            if try BundleZipExtractor.requiresPassword(archive: archive) {
+                zipTarget = FileTools43ZipTarget(path: path, extracting: true)
+            } else {
+                run { try manager.stageUnzip(path, intoDirectory: directory) }
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder private func row(_ e: BundleEntry) -> some View {
@@ -210,9 +227,9 @@ struct BundleFileBrowserView: View {
             }
             Button { BundleFileManager.Clipboard.path = e.path; BundleFileManager.Clipboard.isCut = false; hasClipboard = true } label: { Label(MirsaTr.ft("Copy"), systemImage: "doc.on.doc") }
             if reason == nil { Button { BundleFileManager.Clipboard.path = e.path; BundleFileManager.Clipboard.isCut = true; hasClipboard = true } label: { Label(MirsaTr.ft("Cut"), systemImage: "scissors") } }
-            Button { run { try manager.stageZip(e.path, intoDirectory: directory) } } label: { Label(MirsaTr.ft("Compress to zip"), systemImage: "archivebox") }
+            Button { zipTarget = FileTools43ZipTarget(path: e.path, extracting: false) } label: { Label(MirsaTr.ft("Compress to zip"), systemImage: "archivebox") }
             if e.kind != .directory, e.name.lowercased().hasSuffix(".zip") || e.name.lowercased().hasSuffix(".ipa") {
-                Button { run { try manager.stageUnzip(e.path, intoDirectory: directory) } } label: { Label(MirsaTr.ft("Extract here"), systemImage: "archivebox.fill") }
+                Button { prepareExtraction(e.path) } label: { Label(MirsaTr.ft("Extract here"), systemImage: "archivebox.fill") }
             }
         }
         .swipeActions {
@@ -226,6 +243,17 @@ struct BundleFileBrowserView: View {
 
     /// Name on top, size (files) or item count (folders) underneath in
     /// small type. Names stay exactly as stored; only the icon is new.
+    private func prepareExtraction(_ path: String) {
+        do {
+            let archive = try manager.fileURL(of: path)
+            if try BundleZipExtractor.requiresPassword(archive: archive) {
+                zipTarget = FileTools43ZipTarget(path: path, extracting: true)
+            } else {
+                run { try manager.stageUnzip(path, intoDirectory: directory) }
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
     @ViewBuilder private func rowLabel(_ e: BundleEntry) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 2) {
