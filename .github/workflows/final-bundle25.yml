@@ -189,7 +189,7 @@ jobs:
           python3 scripts/test-encryptedzip43.py
           python3 scripts/test-filetools43-runtime.py
           python3 scripts/test-filetools43-archive-worker.py
-          bash scripts/test-filetools43-native-gate.sh
+          # Actual SwiftUI/UIKit typechecking runs in Build application after Rust and xcodegen.
           python3 scripts/test-signing-hotpath43.py
           python3 scripts/test-archive-reuse43.py
           python3 scripts/test-signing-rawcopy43.py
