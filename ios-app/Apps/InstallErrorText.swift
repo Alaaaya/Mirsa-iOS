@@ -7,11 +7,11 @@ enum InstallErrorText {
     /// different application-identifier entitlement. Do not auto-delete user apps.
     static func identifierConflictMessage(languageCode: String) -> String {
         switch languageCode {
-        case "ar": return "احذف النسخة القديمة أولاً، وبعدين جرّب تثبّت التطبيق من جديد."
-        case "de": return "Lösche zuerst die alte Version der App und versuche die Installation erneut."
-        case "kmr": return "Pêşî guhertoya kevn jê bibe, paşê dîsa appê saz bike."
-        case "ckb": return "سەرەتا وەشانی کۆن بسڕەوە، پاشان دووبارە ئەپەکە دابمەزرێنە."
-        default: return "Delete the old version of the app first, then try installing again."
+        case "ar": return "توقّف التحديث لأن هوية التوقيع مختلفة عن النسخة المثبتة. احتفظ بالنسخة الحالية وبياناتها، واستخدم ملف توقيع يسمح بنفس الهوية."
+        case "de": return "Das Update wurde wegen einer anderen Signierungsidentität gestoppt. Behalte die installierte App und ihre Daten. Verwende ein Profil, das ihre genaue Identität erlaubt."
+        case "kmr": return "Nûkirin ji ber nasnameya îmzeyê ya cuda hate rawestandin. Guhertoya heyî û daneyên wê biparêze; profîla destûrdar ji bo heman nasnameyê bi kar bîne."
+        case "ckb": return "نوێکردنەوە وەستا چونکە ناسنامەی واژۆ جیاوازە. ئەپی ئێستا و داتاکانی بپارێزە و پرۆفایلێکی ڕێگەپێدراو بۆ هەمان ناسنامە بەکاربهێنە."
+        default: return "The update stopped because its signing identity differs from the installed app. Keep the existing app and its data. Use a profile that authorizes its exact identity."
         }
     }
 
@@ -82,9 +82,13 @@ enum InstallErrorText {
     }
 
     static func sanitize(_ raw: String, arabic: Bool, languageCode: String? = nil) -> String {
-        if isIdentifierConflict(raw) {
-            return identifierConflictMessage(languageCode: languageCode ?? (arabic ? "ar" : "en"))
+        // Structured native diagnostics are scrubbed field-by-field by the
+        // common privacy boundary. Textual path shortening would corrupt JSON.
+        if raw.hasPrefix("MIRSA_IDENTITY43|") || raw.hasPrefix("MIRSA_INSTALL_ERROR43|") {
+            return MirsaDiagnosticPrivacy.line(raw)
         }
+        // Preserve the OS reason and observed identity fields. Recovery advice
+        // belongs in nextStep, never in place of the recorded error.
         if raw == "MIRSA_SOURCE_IPA_MISSING" {
             return arabic ? "ملف التثبيت الأصلي مو موجود. استورد ملف الـIPA أو حمّله من الرابط من جديد." : "The original IPA is missing. Import the IPA again or download it from its link."
         }

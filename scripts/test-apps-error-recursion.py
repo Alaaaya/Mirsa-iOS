@@ -74,7 +74,7 @@ final class AppsErrorBoundaryTests: XCTestCase {
 }
 """
 harness = harness.replace("BOUNDARY", boundary)
-source = sanitizer + "\n" + tests + "\n" + harness
+source = (root / "ios-app/MirsaDiagnosticPrivacy.swift").read_text() + "\n" + sanitizer + "\n" + tests + "\n" + harness
 with tempfile.TemporaryDirectory(prefix="mirsa-error-tests-") as folder:
     package = Path(folder)
     (package / "Package.swift").write_text("""// swift-tools-version: 5.9

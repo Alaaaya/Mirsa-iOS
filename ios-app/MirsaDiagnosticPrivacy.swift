@@ -40,9 +40,65 @@ enum MirsaDiagnosticPrivacy {
         }
         return lines(new)
     }
+    /// Strict native diagnostic records only. No arbitrary dictionary, OS userInfo,
+    /// profile, certificate or credential payload may bypass the generic scrubber.
+    private static func installationRecord(_ input: String) -> String? {
+        let identityPrefix = "MIRSA_IDENTITY43|"
+        let errorPrefix = "MIRSA_INSTALL_ERROR43|"
+        let identity = input.hasPrefix(identityPrefix)
+        let prefix = identity ? identityPrefix : errorPrefix
+        guard input.hasPrefix(prefix), input.utf8.count <= 8192,
+              let data = String(input.dropFirst(prefix.count)).data(using: .utf8),
+              let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: String],
+              !record.isEmpty else { return nil }
+        let identityKeys: Set<String> = ["bundleIdentity", "oldAppIdentity", "newAppIdentity",
+            "oldSigningTeam", "newSigningTeam"]
+        let keys = identity ? identityKeys.union(["decision", "reason", "keychainGroups", "applicationGroups"])
+            : Set(["Error", "ErrorDomain", "ErrorCode", "ErrorDescription"])
+        guard Set(record.keys).isSubset(of: keys) else { return nil }
+        var safe: [String: String] = [:]
+        for (key, value) in record {
+            switch key {
+            case "decision":
+                guard ["newInstall", "observedMatch", "stopMismatch", "stopUnknown"].contains(value) else { return nil }
+            case "keychainGroups", "applicationGroups":
+                guard ["unchanged", "changed", "unknown"].contains(value) else { return nil }
+            case "reason", "ErrorDescription":
+                // Descriptions are still untrusted and pass every ordinary privacy
+                // rule. They cannot recursively smuggle another structured record.
+                let limit = key == "reason" ? 256 : 512
+                if value.contains("MIRSA_") || value.utf8.count > 64 * 1024 {
+                    safe[key] = "[description omitted]"
+                } else {
+                    safe[key] = String(line(value).prefix(limit))
+                }
+                continue
+            case "ErrorCode":
+                guard value.range(of: #"^(?:unknown|-?[0-9]{1,20}|0x[0-9a-fA-F]{1,16})$"#,
+                                  options: .regularExpression) != nil else { return nil }
+            default:
+                guard value.range(of: #"^[A-Za-z0-9][A-Za-z0-9.-]{0,199}$"#,
+                                  options: .regularExpression) != nil else { return nil }
+                // ASCII syntax alone is not evidence that a field is safe.
+                // Reject recognizable credentials even in a forged record.
+                if value.range(of: #"(?i)^(?:(?:sk|pk|ghp|github.pat|sb.secret)[_-]|AIza[A-Za-z0-9-]{8}|eyJ[A-Za-z0-9_-]+[.])"#,
+                               options: .regularExpression) != nil {
+                    safe[key] = "unknown"
+                    continue
+                }
+            }
+            safe[key] = value
+        }
+        guard let encoded = try? JSONSerialization.data(withJSONObject: safe, options: [.sortedKeys]),
+              let json = String(data: encoded, encoding: .utf8),
+              (prefix + json).count <= maximumLine else { return nil }
+        return prefix + json
+    }
+
     static func line(_ input: String) -> String {
         // Oversized untrusted messages are not partially retained: a cut could split a credential.
         guard input.utf8.count <= 64 * 1024 else { return "[oversized diagnostic omitted]" }
+        if let record = installationRecord(input) { return record }
         var text = input.replacingOccurrences(of: #"\/"#, with: "/")
         for _ in 0..<2 {
             let decoded = text.removingPercentEncoding ?? text
@@ -65,9 +121,11 @@ enum MirsaDiagnosticPrivacy {
         let ends = text.contains("-----END ") || text == "[private material end]"
         if begins && !ends { return "[private material begin]" }
         if ends && !begins { return "[private material end]" }
+        text = text.replacingOccurrences(of: "MismatchedApplicationIdentifierEntitlement", with: "[install identity conflict]")
         for (regex, replacement) in patterns {
             text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: replacement)
         }
+        text = text.replacingOccurrences(of: "[install identity conflict]", with: "MismatchedApplicationIdentifierEntitlement")
         return String(text.prefix(maximumLine))
     }
 

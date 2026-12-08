@@ -2,20 +2,20 @@ import XCTest
 @testable import Mirsa
 
 final class InstallErrorTextTests: XCTestCase {
-    func testIdentifierConflictExplainsRemovalInAllFiveLanguagesWithoutGenericLogAdvice() {
+    func testIdentifierConflictPreservesReasonAndNeverSuggestsDeletingData() {
         let raw = "Install failed: MismatchedApplicationIdentifierEntitlement: installed app has a different application-identifier"
-        let words = ["ar": "احذف النسخة القديمة أولاً", "en": "Delete the old version", "de": "Lösche zuerst", "kmr": "Pêşî", "ckb": "سەرەتا"]
-        for (language, expected) in words {
+        for language in ["ar", "en", "de", "kmr", "ckb"] {
             let safe = InstallErrorText.sanitize(raw, arabic: language == "ar", languageCode: language)
-            XCTAssertTrue(safe.contains(expected))
-            XCTAssertFalse(safe.contains("MismatchedApplicationIdentifierEntitlement"))
+            XCTAssertTrue(safe.contains("MismatchedApplicationIdentifierEntitlement"))
             XCTAssertEqual(InstallErrorText.sanitize(safe, arabic: language == "ar", languageCode: language), safe)
-            XCTAssertEqual(InstallErrorText.nextStep(for: raw, arabic: language == "ar", languageCode: language), safe)
-            XCTAssertEqual(InstallErrorText.nextStep(for: safe, arabic: language == "ar", languageCode: language), safe)
+            let advice = InstallErrorText.nextStep(for: raw, arabic: language == "ar", languageCode: language)
+            XCTAssertEqual(advice, InstallErrorText.identifierConflictMessage(languageCode: language))
+            XCTAssertFalse(advice.contains("Delete"))
+            XCTAssertFalse(advice.contains("احذف"))
+            XCTAssertNotEqual(advice, safe)
         }
-        XCTAssertTrue(InstallErrorText.sanitize(raw.lowercased(), arabic: true).contains("احذف النسخة القديمة أولاً"))
-        XCTAssertEqual(InstallErrorText.sanitize("Install failed: unrelated entitlement failure", arabic: false),
-                       "Install failed: unrelated entitlement failure")
+        let timeout = "OTA: no IPA request observed after 15 seconds"
+        XCTAssertFalse(InstallErrorText.nextStep(for: timeout, arabic: false).contains("signing identity"))
     }
 
     func testOnlyExactChangedSelfBuildSuppressesInterruptedAlert() {
