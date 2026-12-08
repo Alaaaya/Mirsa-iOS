@@ -591,7 +591,8 @@ enum PersonalCertificateSigner {
                         arabicTranslator: ArabicTranslating? = nil,
                         runtimeTranslator: RuntimeDictionaryTranslating = RuntimeArabicBackendTranslator(),
                         translationProgress: RuntimeTranslationProgressSink? = nil,
-                        sourceComponentHashes: [String: String]? = nil) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
+                        sourceComponentHashes: [String: String]? = nil,
+                        reuseCompressedEntries: Bool = false) throws -> (root: URL, app: URL, info: [String: Any], originalSHA: String) {
         // Patch #76 (S-6): refuse up front when the disk cannot hold the
         // signing (extract + inject + pack + verify), instead of failing
         // mid-operation with a cryptic ENOSPC.
@@ -604,7 +605,7 @@ enum PersonalCertificateSigner {
         let extractStarted = ProcessInfo.processInfo.systemUptime
         RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
-        try IPAEditorService.run("extract", input: ipa, output: root)
+        try IPAEditorService.run("extract", input: ipa, output: root, reuseCompressedEntries: reuseCompressedEntries)
         RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
         let app = try RuntimeOriginalIPA.diagnosticSpan("prepare-enumerate-app") { try IPAEditorService.app(in: root) }
         ArabicLocalizationPipeline.lastNotice = nil
@@ -752,7 +753,7 @@ enum PersonalCertificateSigner {
         catch { MirsaManagedTmp.end(output.deletingLastPathComponent()); throw error }
         return output
     }
-    private static func pack(root: URL, options: PersonalProjectOptions, suffix: String = "") throws -> URL {
+    private static func pack(root: URL, options: PersonalProjectOptions, suffix: String = "", reuseCompressedEntries: Bool = false) throws -> URL {
         let fm = FileManager.default
         // Patch #66 — the output name comes from the global filename
         // template ([name] [displayName] [bundleId] [version] [timestamp]
@@ -785,7 +786,7 @@ enum PersonalCertificateSigner {
         try RuntimeOriginalIPA.diagnosticSpan("temp-directory-file-protection") { try fm.createDirectory(at: exports, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete]) }
         let ext = options.exportExtension == "tipa" ? "tipa" : "ipa"
         let output = exports.appendingPathComponent(filename + suffix + "." + ext)
-        do { try IPAEditorService.run("pack", input: root, output: output) }
+        do { try IPAEditorService.run("pack", input: root, output: output, reuseCompressedEntries: reuseCompressedEntries) }
         catch { throw error }
         exported = true
         return output
@@ -864,7 +865,7 @@ enum PersonalCertificateSigner {
                                               translation: update))
             }
             (root, app, info, originalSHA) = try prepare(ipa: ipa, stage: stage, options: options, applyBundleID: false,
-                                            translationProgress: translationSink, sourceComponentHashes: hashes)
+                                            translationProgress: translationSink, sourceComponentHashes: hashes, reuseCompressedEntries: true)
         }
         logPhase("prepare")
         let injectionProof = try RuntimeOriginalIPA.diagnosticSpan("pre-sign-capture-injection-proof") { try PersonalInjectionProof.capture(app: app, options: options) }
@@ -974,7 +975,9 @@ enum PersonalCertificateSigner {
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
         logPhase("post-sign-proof")
         RuntimeOriginalIPA.diagnosticEnvironment(ipa, stage: stage, label: "before-archive")
-        let output = try pack(root: root, options: options)
+        // Fresh prepare and consent-cache retries both preserve this exact root.
+        // Rust falls back safely if its bounded same-process snapshot was evicted.
+        let output = try pack(root: root, options: options, reuseCompressedEntries: true)
         RuntimeOriginalIPA.diagnosticEnvironment(output, stage: stage, label: "after-archive")
         logPhase("pack")
         var handedOff = false

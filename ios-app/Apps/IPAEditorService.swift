@@ -12,9 +12,14 @@ enum IPAEditorService {
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
                     injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
-                    compressionLevel: Int64? = nil) throws {
+                    compressionLevel: Int64? = nil, reuseCompressedEntries: Bool = false) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
+        // Paired extract/pack opt-in. Rust owns the same-process snapshot and
+        // byte-identity checks; absent stays legacy for every other caller.
+        if reuseCompressedEntries && (operation == "extract" || operation == "pack") {
+            request["reuse_compressed_entries"] = true
+        }
         // Fast uses ZIP STORE; explicit standard/maximum still use deflate.
         // The opt-in flag keeps legacy absent/zero Rust requests compatible.
         if operation == "pack" {
