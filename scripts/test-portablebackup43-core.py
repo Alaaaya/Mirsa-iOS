@@ -20,6 +20,7 @@ if CommandLine.arguments.count == 6 && CommandLine.arguments[1] == "commit-inter
         digest:digest,transactionRoot:URL(fileURLWithPath:CommandLine.arguments[5]),afterCommit:{ _exit(75) })
     fatalError("did not interrupt commit")
 }
+func checkpoint(_ name: String) { FileHandle.standardError.write(Data(("CHECKPOINT portable43 " + name + "\n").utf8)) }
 var checks = 0
 func require(_ value: @autoclosure () throws -> Bool, line: Int = #line) rethrows { let answer = try value(); if !answer { fatalError("failed check at line \(line)") }; checks += 1 }
 func fails(_ body: () throws -> Void) { do { try body(); fatalError("accepted invalid input") } catch { checks += 1 } }
@@ -44,12 +45,17 @@ try put(target, "nested/file.txt", Data("old".utf8)); try put(target, "unrelated
 try put(secondTarget, "list.json", Data("old-list".utf8))
 try put(second, "library.json", Data("[]".utf8))
 let backup = base.appendingPathComponent("test.mirsabackup")
+checkpoint("initial export begin")
 try PortableBackup43.export(roots: [.workspaces: source, .lists: second], to: backup, digest: digest)
+checkpoint("initial export end")
+checkpoint("inspect begin")
 let inspected = try PortableBackup43.inspect(from: backup, digest: digest)
 require(inspected.indexes[.lists] == Data("[]".utf8))
 require(inspected.indexes[.staged] == nil)
 require(inspected.manifest.entries.contains { $0.section == .workspaces && $0.path == "nested/file.txt" })
+checkpoint("initial restore begin")
 try PortableBackup43.restore(from: backup, roots: [.workspaces: target, .lists: secondTarget], digest: digest)
+checkpoint("initial restore end")
 try require(Data(contentsOf: target.appendingPathComponent("nested/file.txt")) == Data("original".utf8))
 try require(Data(contentsOf: target.appendingPathComponent("unrelated.txt")) == Data("preserve".utf8))
 require(!fm.fileExists(atPath: target.appendingPathComponent("key.p12").path))
@@ -81,6 +87,7 @@ fails { try PortableBackup43.validate(.init(version: 2, entries: [])) }
 fails { try PortableBackup43.validate(.init(version: 1, entries: [.init(section: .files, path: "ok", size: 0, sha256: "wrong")])) }
 fails { try PortableBackup43.validate(.init(version: 1, entries: (0..<5).map { entry("\($0)", PortableBackup43.maxFile) })) }
 fails { try PortableBackup43.validate(.init(version: 1, entries: (0...PortableBackup43.maxEntries).map { entry("\($0)") })) }
+checkpoint("parser and integrity completed")
 // Root escape through symlinks, including an ancestor, never reaches external content.
 let outside = try directory("outside"); try put(outside, "outside.txt", Data("outside".utf8))
 try fm.createSymbolicLink(at: source.appendingPathComponent("escape"), withDestinationURL: outside)
@@ -100,6 +107,7 @@ try fm.createSymbolicLink(at: journalLink, withDestinationURL: journalOutside)
 fails { _ = try PortableBackup43.transactionBase(journalLink) }
 fails { _ = try PortableBackup43.transactionBase(journalLink.appendingPathComponent("nested")) }
 require(!fm.fileExists(atPath: journalOutside.appendingPathComponent("nested").path))
+checkpoint("symlink and journal checks completed")
 // Roll back every earlier root if a later root cannot be installed.
 try put(target, "nested/file.txt", Data("before-rollback".utf8)); try put(secondTarget, "list.json", Data("before-list".utf8))
 fails { try PortableBackup43.restore(from: backup, roots: [.workspaces: target, .lists: secondTarget], digest: digest, beforeSwap: { if $0 == 1 { throw PortableBackup43.Failure.invalid } }) }
@@ -111,6 +119,7 @@ fails { try PortableBackup43.restore(from: backup, roots: [.workspaces: target, 
 // Bounded parser rejects huge declared manifest lengths before allocation.
 let huge = base.appendingPathComponent("huge"); try (PortableBackup43.magic + Data([255,255,255,255])).write(to: huge)
 fails { try PortableBackup43.restore(from: huge, roots: [.workspaces: target], digest: digest) }
+checkpoint("rollback completed; crash recovery begin")
 // Terminate a fresh process after its first live-root swap. Recover before native stores reopen.
 let recoveryA = try directory("recovery-a"), recoveryB = try directory("recovery-b"), transactions = try directory("transactions")
 try put(recoveryA,"old-a.txt",Data("old-a".utf8));try put(recoveryB,"list.json",Data("old-b".utf8))
@@ -126,7 +135,9 @@ func terminated(_ arguments:[String], _ code:Int32) throws {
     let process=Process();process.executableURL=URL(fileURLWithPath:CommandLine.arguments[0]);process.arguments=arguments
     try process.run();process.waitUntilExit();require(process.terminationStatus == code)
 }
+checkpoint("initial crash recovery completed")
 for mode in ["remove-target","restore-old"] {
+    checkpoint("recovery interruption " + mode)
     let a=try directory(mode+"-a"),b=try directory(mode+"-b"),tx=try directory(mode+"-tx")
     try put(a,"original.txt",Data("a".utf8));try put(b,"list.json",Data("b".utf8))
     try terminated(["interrupt",backup.path,a.path,b.path,tx.path],73)
@@ -136,6 +147,7 @@ for mode in ["remove-target","restore-old"] {
     try require(Data(contentsOf:b.appendingPathComponent("list.json"))==Data("b".utf8))
     try require(fm.contentsOfDirectory(atPath:tx.path).isEmpty)
 }
+checkpoint("committed crash recovery begin")
 let committedA=try directory("committed-a"), committedB=try directory("committed-b"), committedTX=try directory("committed-tx")
 try terminated(["commit-interrupt",backup.path,committedA.path,committedB.path,committedTX.path],75)
 try PortableBackup43.recoverTransactions(roots:[.workspaces:committedA,.lists:committedB],transactionRoot:committedTX)
