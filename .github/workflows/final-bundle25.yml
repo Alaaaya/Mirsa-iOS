@@ -178,6 +178,7 @@ jobs:
           python3 scripts/test-signing-diagnostics42.py
           python3 scripts/test-developer-keychain42.py
           python3 scripts/test-atomic-login43.py
+          python3 scripts/test-install-identity-diagnostics43.py
           python3 scripts/test-injection43-runtime.py
           python3 scripts/test-replacement43-async.py
           python3 scripts/test-replacement43-proof.py
