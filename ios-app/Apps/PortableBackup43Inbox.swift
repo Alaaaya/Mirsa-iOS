@@ -216,10 +216,15 @@ enum PortableBackup43Inbox {
         }
     }
     static func protect(_ directory: URL) throws {
-        #if !os(Linux)
+        // Complete data protection is supported by iOS-family platforms, not macOS.
+        // Keep errors fatal on supported platforms rather than publishing unprotected input.
+        #if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
         try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: directory.path)
         guard let walker = fm.enumerator(at: directory, includingPropertiesForKeys: nil) else { throw PortableBackup43.Failure.invalid }
         for case let url as URL in walker { try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path) }
+        #endif
+        // Backup exclusion remains enabled on macOS independently of data protection.
+        #if !os(Linux)
         var url = directory, values = URLResourceValues(); values.isExcludedFromBackup = true
         try url.setResourceValues(values)
         #endif

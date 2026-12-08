@@ -3,6 +3,22 @@
 import os, pathlib, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 source = '\n'.join((root/('ios-app/Apps/'+name)).read_text() for name in ['PortableBackup43Core.swift','PortableBackup43Inbox.swift'])
+# Platform regression: data protection must fail closed on every iOS-family target,
+# while macOS keeps backup exclusion without attempting unsupported protection attributes.
+inbox = (root/'ios-app/Apps/PortableBackup43Inbox.swift').read_text()
+protect = inbox.split('    static func protect(_ directory: URL) throws {', 1)[1]
+guard = '#if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)'
+assert guard in protect
+protection, exclusion = protect.split(guard, 1)[1].split('#endif', 1)
+assert protection.count('try fm.setAttributes([.protectionKey: FileProtectionType.complete]') == 2
+assert 'for case let url as URL in walker' in protection
+assert 'else { throw PortableBackup43.Failure.invalid }' in protection
+assert 'try?' not in protection and 'catch' not in protection
+assert '.protectionKey' not in exclusion
+assert '#if !os(Linux)' in exclusion
+assert 'values.isExcludedFromBackup = true' in exclusion
+assert 'try url.setResourceValues(values)' in exclusion
+print('PASS platform guards preserve recursive throwing iOS protection and macOS backup exclusion')
 tests = r'''
 func digest(_ file: URL) throws -> String {
     let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/openssl"); p.arguments = ["dgst", "-sha256", file.path]
