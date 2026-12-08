@@ -109,7 +109,14 @@ for n in 0..<250 {
     let login = try Keychain.readLogin(using: fresh.adapter)
     precondition(login == .init(email: "email\(n)", password: "password\(n)"))
 }
-print("PASS production atomic login pair, legacy preservation, update/add failure, duplicate race, corrupt/locked fail-closed and 250 complete commits")
+DispatchQueue.concurrentPerform(iterations: 250) { n in
+    do {
+        try Keychain.writeLogin(email: "email\(n)", password: "password\(n)", using: fresh.adapter)
+        guard let login = try Keychain.readLogin(using: fresh.adapter) else { preconditionFailure("missing committed pair") }
+        precondition(login.password == login.email.replacingOccurrences(of: "email", with: "password"))
+    } catch { preconditionFailure("unexpected concurrent storage failure") }
+}
+print("PASS production atomic login pair, legacy preservation, update/add failure, duplicate race, corrupt/locked fail-closed, 250 sequential and 250 concurrent commits")
 '''
 # Swift precondition's autoclosure cannot throw.
 checks = checks.replace('precondition(try Keychain.readLogin(using: s.adapter) == nil)', 'do { let login = try Keychain.readLogin(using: s.adapter); precondition(login == nil) }')
