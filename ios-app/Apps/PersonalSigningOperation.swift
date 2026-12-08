@@ -281,6 +281,7 @@ final class PersonalSigningOperation: ObservableObject {
 
     private func receive(_ event: PersonalSigningEvent, id: UUID, operation: UUID) {
         guard record(event, id: id), let next = state else { return }
+        guard event.diagnosticLine == nil else { return }
         let phase: MirsaOperationProgress.Phase
         let activity: MirsaInstallActivity.Phase
         switch event.stage {

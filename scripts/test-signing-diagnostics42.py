@@ -25,6 +25,7 @@ assert 'prepare-enumerate-app' in signer
 # Execute the actual production reducer, not a rewritten model. Peripheral labels/types are stubs.
 stage_state = operation[operation.index("    enum Stage:"):operation.index("    @Published private(set) var state:")]
 event = operation[operation.index("struct PersonalSigningEvent {"):operation.index("/// Shared only for cooperative")]
+receive = operation[operation.index("    func record("):operation.index("    private func finishActivity(")].replace("private func receive", "func receive")
 sink = runtime[runtime.index("    // Attempt-scoped"):runtime.index("    static func manifest(")]
 source = """
 import Foundation
@@ -37,8 +38,26 @@ enum PersonalSigningLabels {
     static func stage(_ stage: PersonalSigningOperation.Stage) -> String { stage.rawValue }
     static func translationProgress(_ progress: RuntimeTranslationProgress) -> String { "translation" }
 }
-struct PersonalSigningOperation {
-""" + stage_state + "\n}\n" + event + "\nenum RuntimeOriginalIPA {\n" + sink + "\n}\n" + r"""
+final class MirsaOperationProgress {
+    enum Phase { case preparing, signing, installing }
+    static let shared = MirsaOperationProgress()
+    var updates = 0
+    func update(_ id: UUID, phase: Phase, fraction: Double?, stageLabel: String) { updates += 1 }
+}
+final class MirsaInstallActivity {
+    enum Phase { case preparing, signing, installing }
+    static let shared = MirsaInstallActivity()
+    var operationID: UUID?; var phases = 0; var updates = 0
+    func setPhase(_ phase: Phase) { phases += 1 }
+    func updateProgress(_ fraction: Double?) { updates += 1 }
+}
+final class PersonalSigningOperation {
+""" + stage_state + """
+    var state: State?
+    var activityID: UUID?
+    var lastActivityStage: Stage?
+    init(_ state: State) { self.state = state }
+""" + receive + "\n}\n" + event + "\nenum RuntimeOriginalIPA {\n" + sink + "\n}\n" + r"""
 var state = PersonalSigningOperation.State(id: UUID(), projectID: UUID())
 precondition(state.apply(.signing(completed: 3, total: 5)))
 let before = state.log.count
@@ -53,6 +72,20 @@ precondition(state.stage == .packaging && state.fraction == 0.5)
 state.running = false
 precondition(state.apply(PersonalSigningEvent(stage: .preparing, diagnosticLine: "late cleanup")))
 precondition(!state.running && state.stage == .packaging && state.fraction == 0.5)
+let receiver = PersonalSigningOperation(state)
+let activityID = UUID()
+receiver.activityID = activityID
+MirsaInstallActivity.shared.operationID = activityID
+let logsBefore = receiver.state!.log.count
+receiver.receive(PersonalSigningEvent(stage: .preparing, diagnosticLine: "late info"), id: state.id, operation: UUID())
+precondition(receiver.state!.log.count == logsBefore + 1)
+precondition(MirsaOperationProgress.shared.updates == 0 && MirsaInstallActivity.shared.phases == 0 && MirsaInstallActivity.shared.updates == 0)
+receiver.receive(PersonalSigningEvent(stage: .preparing, diagnosticLine: "stale attempt"), id: UUID(), operation: UUID())
+precondition(receiver.state!.log.count == logsBefore + 1)
+receiver.state!.running = true
+receiver.receive(PersonalSigningEvent(stage: .serving), id: state.id, operation: UUID())
+precondition(receiver.state!.stage == .serving)
+precondition(MirsaOperationProgress.shared.updates == 1 && MirsaInstallActivity.shared.phases == 1 && MirsaInstallActivity.shared.updates == 1)
 var first: [String] = [], nested: [String] = []
 let previous = RuntimeOriginalIPA.installDiagnosticSink { first.append($0) }
 RuntimeOriginalIPA.diagnosticLine("first")
