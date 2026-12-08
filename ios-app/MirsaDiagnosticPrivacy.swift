@@ -81,7 +81,7 @@ enum MirsaDiagnosticPrivacy {
                                   options: .regularExpression) != nil else { return nil }
                 // ASCII syntax alone is not evidence that a field is safe.
                 // Reject recognizable credentials even in a forged record.
-                if value.range(of: #"(?i)^(?:(?:sk|pk|ghp|github.pat|sb.secret)[_-]|AIza[A-Za-z0-9-]{8}|eyJ[A-Za-z0-9_-]+[.])"#,
+                if value.range(of: #"(?i)(?<![A-Za-z0-9_])(?:(?:sk|pk|ghp|github.pat|sb.secret)[_-]|AIza[A-Za-z0-9-]{8}|eyJ[A-Za-z0-9_-]+[.])"#,
                                options: .regularExpression) != nil {
                     safe[key] = "unknown"
                     continue

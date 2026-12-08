@@ -67,7 +67,10 @@ final class InstallIdentityDiagnostics43Tests: XCTestCase {
         for credential in ["sk_FixtureCredential12345678901234567890",
                            "ghp_FixtureCredential12345678901234567890",
                            "sk-FixtureCredential12345678901234567890",
-                           "AIzaFixtureCredential12345678901234567890"] {
+                           "AIzaFixtureCredential12345678901234567890",
+                           "org.sk-FixtureCredential12345678901234567890",
+                           "org.AIzaFixtureCredential12345678901234567890",
+                           "org.eyJFixtureHeader.FixturePayload.FixtureSignature"] {
             for fields in [["oldAppIdentity": credential],
                            ["ErrorDomain": credential]] {
                 let prefix = fields["ErrorDomain"] == nil ? "MIRSA_IDENTITY43|" : "MIRSA_INSTALL_ERROR43|"
