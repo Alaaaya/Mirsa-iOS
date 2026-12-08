@@ -1,21 +1,28 @@
 #!/usr/bin/env python3
 """Compile the actual encrypted ZIP implementation and exercise hostile/interoperable fixtures.
 Requires cc, 7z, zip, a Swift frontend/toolchain, and clang. No account or network access.
-Apple-only crypto still requires the iOS compile gate; Linux tests use upstream OpenSSL.
+macOS runs production Apple CommonCrypto/Security through xcrun clang and swiftc.
+Linux uses upstream OpenSSL. The iOS app compile gate remains separate.
 """
 from pathlib import Path
-import subprocess, shutil, tempfile, os, zipfile, struct, json
+import subprocess, shutil, tempfile, os, zipfile, struct, json, sys
 
 r = Path(__file__).resolve().parents[1]
 temporary = tempfile.TemporaryDirectory(prefix="encryptedzip43-tests-")
 w = Path(temporary.name)
 src = r/'vendor/EncryptedZip43/Sources/EncryptedZip43C'
 engine = src/'engine'
-library = w/'libencryptedzip43.so'
-subprocess.run([os.environ.get('CC','cc'), '-shared','-fPIC','-O1',
+apple = sys.platform == 'darwin'
+library = w/('libencryptedzip43.dylib' if apple else 'libencryptedzip43.so')
+cc = ['xcrun','clang'] if apple else [os.environ.get('CC','cc')]
+subprocess.run([*cc, '-dynamiclib' if apple else '-shared','-fPIC','-O1',
  '-DHAVE_ZLIB','-DZLIB_COMPAT','-DHAVE_PKCRYPT','-DHAVE_WZAES','-D_DEFAULT_SOURCE',
  '-I',str(src/'include'),'-I',str(engine),str(src/'bridge.c'),str(src/'crypto.c'),
- *map(str,engine.glob('*.c')),'-lz','-lcrypto','-o',str(library)],check=True)
+ *map(str,engine.glob('*.c')),'-lz',
+ *(['-framework','Security','-framework','CoreFoundation'] if apple else ['-lcrypto']),
+ '-o',str(library)],check=True)
+seven = shutil.which('7zz') or shutil.which('7z')
+if not seven: raise SystemExit('Install 7zip (macOS: brew install sevenzip)')
 
 src=r/'vendor/EncryptedZip43/Sources/EncryptedZip43C'
 (w/'module.modulemap').write_text('module EncryptedZip43C { header "'+str(src/'include/EncryptedZip43.h')+'" export * }')
@@ -59,18 +66,23 @@ default: exit(2)
 }
 }
 ''')
-imports=w/'imports'; imports.mkdir(exist_ok=True)
-(imports/'empty.h').write_text('')
-(imports/'module.modulemap').write_text('\n'.join('module '+m+' [system] { header "empty.h" export * }' for m in ['Dispatch','CDispatch','_FoundationCShims','_FoundationICU']))
-f = os.environ.get('SWIFT_FRONTEND') or shutil.which('swift-frontend')
-if not f: raise SystemExit('Set SWIFT_FRONTEND to a working Swift frontend')
-clang = os.environ.get('CLANG') or shutil.which('clang')
-if not clang: raise SystemExit('Set CLANG to a working clang')
-resource=subprocess.check_output([clang,'-print-resource-dir'],text=True).strip()
-subprocess.run([f,'-emit-object','-whole-module-optimization','-parse-as-library','-swift-version','5','-I',str(w),'-I',str(imports),'-Xcc','-resource-dir','-Xcc',resource,*map(str,w.glob('*.swift')),'-o',str(w/'Harness.o')],check=True)
-lib=Path(f).parent.parent/'lib/swift/linux'
-subprocess.run([clang,str(lib/'x86_64/swiftrt.o'),str(w/'Harness.o'),str(library),'-L',str(lib),'-Wl,-rpath,'+str(lib),'-lswiftCore','-lswiftSwiftOnoneSupport','-lswift_Concurrency','-lswiftGlibc','-lFoundation','-lFoundationEssentials','-lFoundationInternationalization','-lswiftDispatch','-ldispatch','-o',str(w/'harness')],check=True)
-
+if apple:
+    # Real SDK modules and native Apple crypto; only app-boundary stubs above.
+    subprocess.run(['xcrun','swiftc','-parse-as-library','-swift-version','5',
+        '-I',str(w),*map(str,w.glob('*.swift')),str(library),
+        '-Xlinker','-rpath','-Xlinker',str(w),'-o',str(w/'harness')],check=True)
+else:
+    imports=w/'imports'; imports.mkdir(exist_ok=True)
+    (imports/'empty.h').write_text('')
+    (imports/'module.modulemap').write_text('\n'.join('module '+m+' [system] { header "empty.h" export * }' for m in ['Dispatch','CDispatch','_FoundationCShims','_FoundationICU']))
+    f = os.environ.get('SWIFT_FRONTEND') or shutil.which('swift-frontend')
+    if not f: raise SystemExit('Set SWIFT_FRONTEND to a working Swift frontend')
+    clang = os.environ.get('CLANG') or shutil.which('clang')
+    if not clang: raise SystemExit('Set CLANG to a working clang')
+    resource=subprocess.check_output([clang,'-print-resource-dir'],text=True).strip()
+    subprocess.run([f,'-emit-object','-whole-module-optimization','-parse-as-library','-swift-version','5','-I',str(w),'-I',str(imports),'-Xcc','-resource-dir','-Xcc',resource,*map(str,w.glob('*.swift')),'-o',str(w/'Harness.o')],check=True)
+    lib=Path(f).parent.parent/'lib/swift/linux'
+    subprocess.run([clang,str(lib/'x86_64/swiftrt.o'),str(w/'Harness.o'),str(library),'-L',str(lib),'-Wl,-rpath,'+str(lib),'-lswiftCore','-lswiftSwiftOnoneSupport','-lswift_Concurrency','-lswiftGlibc','-lFoundation','-lFoundationEssentials','-lFoundationInternationalization','-lswiftDispatch','-ldispatch','-o',str(w/'harness')],check=True)
 
 harness = w/'harness'
 fixtures = w/'fixtures'
@@ -129,13 +141,13 @@ checks.append('AES256 roundtrip, empty files/directories, Unicode names, binary 
 with zipfile.ZipFile(created) as z:
     assert all(e.flag_bits & 1 for e in z.infolist() if not e.is_dir())
     assert all(e.compress_type == 99 for e in z.infolist() if not e.is_dir())
-subprocess.run(['7z','t','-p'+password,str(created)],check=True,capture_output=True)
+subprocess.run([seven,'t','-p'+password,str(created)],check=True,capture_output=True)
 external_out = fixtures/'external-out'
-subprocess.run(['7z','x','-p'+password,'-o'+str(external_out),str(created)],check=True,capture_output=True)
+subprocess.run([seven,'x','-p'+password,'-o'+str(external_out),str(created)],check=True,capture_output=True)
 assert (external_out/'root/hello.txt').read_bytes() == (source/'hello.txt').read_bytes()
 checks.append('independent 7z decrypts and verifies native WinZip AES256 output')
 external = fixtures/'external-aes.zip'
-subprocess.run(['7z','a','-tzip','-mem=AES256','-p'+password,str(external),'.'],cwd=source,check=True,capture_output=True)
+subprocess.run([seven,'a','-tzip','-mem=AES256','-p'+password,str(external),'.'],cwd=source,check=True,capture_output=True)
 call('extract',external,fixtures/'external-native',password)
 assert (fixtures/'external-native/hello.txt').read_bytes() == (source/'hello.txt').read_bytes()
 checks.append('independent 7z AES256 fixture extracted and authenticated')
@@ -202,7 +214,7 @@ for empty_payload in (False, True):
     payload = b'' if empty_payload else b'ORIGINAL'
     (aes_source/'a.txt').write_bytes(payload)
     base = fixtures/(aes_source.name+'.zip')
-    subprocess.run(['7z','a','-tzip','-mx=0','-mem=AES256','-p'+password,str(base),'a.txt'],
+    subprocess.run([seven,'a','-tzip','-mx=0','-mem=AES256','-p'+password,str(base),'a.txt'],
                    cwd=aes_source,check=True,capture_output=True)
     for version in (1,2):
         data = bytearray(base.read_bytes())
