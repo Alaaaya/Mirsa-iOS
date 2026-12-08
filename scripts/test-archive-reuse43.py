@@ -46,7 +46,7 @@ base64="0.22"
     # Existing unrelated editor tests are excluded; dependency module tests
     # and archive_reuse's production pack/FFI tests remain included.
     editor = (rust / "ipa_editor.rs").read_text().split("#[cfg(test)]\nmod tests {",1)[0]
-    for name in ("archive_reuse", "tweak_import", "fat_macho", "existing_libraries", "load_control", "hook_engine", "injection_methods", "tweak_targets", "signing_progress", "runtime_libraries"):
+    for name in ("archive_reuse", "plugin_replacement", "tweak_import", "fat_macho", "existing_libraries", "load_control", "hook_engine", "injection_methods", "tweak_targets", "signing_progress", "runtime_libraries"):
         (target / "src" / (name + ".rs")).write_text((rust / (name + ".rs")).read_text())
     # Existing tweak_import module's external tests are part of compilation.
     for path in rust.glob("*_tests.rs"):
