@@ -40,6 +40,8 @@ struct PersonalProjectDetailView: View {
     @State private var showDeps = false
     @State private var pickingEntitlements = false
     @State private var preflightReview: String?
+    @State private var preflightAttempt = PersonalPreflightAttempt()
+    @State private var preflightTask: Task<Void, Never>?
     @StateObject private var draftWriter = PersonalProjectDraftWriter()
     @State private var draftDestination: URL?
     @State private var scrolling = false
@@ -139,10 +141,12 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
-        .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } })) {
-            Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) { preflightReview = nil; sign(ignoringPreflight: true) }
-            Button(personalText("Cancel", "إلغاء"), role: .cancel) { preflightReview = nil }
-        } message: { Text(preflightReview ?? "") }
+        .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
+            Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) {
+                sign(preflightContinuation: attempt)
+            }
+            Button(personalText("Cancel", "إلغاء"), role: .cancel) { cancelPreflight() }
+        } message: { _ in Text(preflightReview ?? "") }
         .alert(personalText("Result", "النتيجة"), isPresented: Binding(get: { resultAlert != nil }, set: { if !$0 { resultAlert = nil; eagerRetryOffered = false } })) {
             Button(personalText("OK", "تمام")) { resultAlert = nil; eagerRetryOffered = false }
             // #44: LoadControl eager failure with direct injection off —
@@ -171,7 +175,7 @@ struct PersonalProjectDetailView: View {
             }
         }
         .onChange(of: scenePhase) { phase in if phase != .active { draftWriter.flush() } }
-        .onDisappear { draftWriter.flush(); if !sharing { cleanOutput() } }
+        .onDisappear { cancelPreflight(); draftWriter.flush(); if !sharing { cleanOutput() } }
     }
 
     // MARK: Classic (default, original design)
@@ -1032,25 +1036,54 @@ struct PersonalProjectDetailView: View {
         output = nil
     }
 
-    private func sign(ignoringPreflight: Bool = false) {
+    /// Only the optional scan belongs to this screen. Global signing is deliberately
+    /// not canceled when navigation or an install-log presentation hides the editor.
+    private func cancelPreflight() {
+        guard preflightAttempt.isPending else { return }
+        preflightAttempt.cancel()
+        preflightTask?.cancel()
+        preflightTask = nil
+        preflightReview = nil
+        configBusy = false
+    }
+
+    private func sign(preflightContinuation: UUID? = nil) {
+        // A continuation must consume its own completed attempt exactly once.
+        // Check before readiness/UI updates so stale alert actions are inert.
+        if let attempt = preflightContinuation {
+            guard !configBusy, !signing.running,
+                  preflightAttempt.consume(attempt) else { return }
+            preflightReview = nil
+        } else {
+            guard !preflightAttempt.isPending else { return }
+        }
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
-        if !ignoringPreflight && (draft.executablePreflight ?? false) {
+        if preflightContinuation == nil && (draft.executablePreflight ?? false) {
+            guard let attempt = preflightAttempt.begin() else { return }
             configBusy = true
             let input = library.url(app)
-            Task {
-                let review: String? = await Task.detached(priority: .userInitiated) {
+            preflightTask = Task { @MainActor in
+                let scan = Task.detached(priority: .userInitiated) {
                     do {
                         let report = try SigningTools43Preflight.scan(ipa: input)
                         return report.needsReview ? report.summary : nil
                     } catch {
                         return personalText("The optional executable scan could not complete. No safety conclusion is available.", "الفحص الاختياري ما اكتمل. ما في نتيجة أمان مضمونة.") + "\n" + error.localizedDescription
                     }
-                }.value
+                }
+                let review: String? = await withTaskCancellationHandler {
+                    await scan.value
+                } onCancel: {
+                    scan.cancel()
+                }
+                guard !Task.isCancelled,
+                      preflightAttempt.complete(attempt, needsReview: review != nil) else { return }
+                preflightTask = nil
                 configBusy = false
                 if let review { preflightReview = review }
-                else { sign(ignoringPreflight: true) }
+                else { sign(preflightContinuation: attempt) }
             }
             return
         }
@@ -1279,3 +1312,40 @@ struct PersonalProjectDetailView: View {
         }
     }
 }
+
+
+// BEGIN TESTABLE PREFLIGHT ATTEMPT
+/// Value-only lifecycle gate, owned by the editor's main-actor state. A canceled
+/// detached scan may still finish, but its identity can never authorize signing.
+struct PersonalPreflightAttempt {
+    private enum Phase { case scanning, ready, review }
+    private var current: (id: UUID, phase: Phase)?
+    var isPending: Bool { current != nil }
+    var reviewID: UUID? {
+        guard let current, current.phase == .review else { return nil }
+        return current.id
+    }
+
+    mutating func begin() -> UUID? {
+        guard current == nil else { return nil }
+        let id = UUID()
+        current = (id, .scanning)
+        return id
+    }
+
+    mutating func complete(_ id: UUID, needsReview: Bool) -> Bool {
+        guard current?.id == id, current?.phase == .scanning else { return false }
+        current = (id, needsReview ? .review : .ready)
+        return true
+    }
+
+    mutating func consume(_ id: UUID) -> Bool {
+        guard current?.id == id,
+              current?.phase == .ready || current?.phase == .review else { return false }
+        current = nil
+        return true
+    }
+
+    mutating func cancel() { current = nil }
+}
+// END TESTABLE PREFLIGHT ATTEMPT
