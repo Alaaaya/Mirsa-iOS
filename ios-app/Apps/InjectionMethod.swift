@@ -227,3 +227,66 @@ enum InjectionMethodStore {
         }
     }
 }
+
+/// Ephemeral discovery only. Invalidating this gate never mutates saved staging.
+struct OriginalReplacementDiscovery: Sendable {
+    struct Context: Equatable, Sendable {
+        var projectID: UUID
+        var revision: String
+        var projectURL: URL
+        var componentID: String
+        var sourceURL: URL
+    }
+    struct Ticket: Equatable, Sendable {
+        var id = UUID()
+        var context: Context
+    }
+    struct Snapshot: Equatable, Sendable {
+        var ticket: Ticket
+        var projectFingerprint: String
+        var sourceFingerprint: String
+        var records: [OriginalPluginReplacement]
+    }
+    enum Invalid: Error { case changed }
+    private(set) var pending: Ticket?
+    private(set) var completed: Snapshot?
+    mutating func invalidate() { pending = nil; completed = nil }
+    mutating func begin(_ context: Context) -> Ticket {
+        invalidate()
+        let ticket = Ticket(context: context)
+        pending = ticket
+        return ticket
+    }
+    func accepts(_ ticket: Ticket, current: Context?) -> Bool {
+        pending == ticket && current == ticket.context
+    }
+    @discardableResult mutating func finish(_ snapshot: Snapshot, current: Context?) -> Bool {
+        guard accepts(snapshot.ticket, current: current) else { return false }
+        pending = nil; completed = snapshot
+        return true
+    }
+    func selectable(_ record: OriginalPluginReplacement, snapshot: Snapshot, current: Context?) -> Bool {
+        completed == snapshot && current == snapshot.ticket.context && snapshot.records.contains(record)
+    }
+    /// Runs on a worker. Fingerprints bracket discovery, including same-path edits.
+    static func discover(_ ticket: Ticket, hash: (URL) throws -> String,
+                         scan: () throws -> [OriginalPluginReplacement]) throws -> Snapshot {
+        try Task.checkCancellation()
+        let project = try hash(ticket.context.projectURL)
+        let source = try hash(ticket.context.sourceURL)
+        try Task.checkCancellation()
+        let records = try scan()
+        try Task.checkCancellation()
+        guard try hash(ticket.context.projectURL) == project,
+              try hash(ticket.context.sourceURL) == source,
+              records.allSatisfy({ $0.sourceSha256 == source }) else { throw Invalid.changed }
+        return Snapshot(ticket: ticket, projectFingerprint: project, sourceFingerprint: source, records: records)
+    }
+    /// Selection rechecks bytes too, not just URLs or modification dates.
+    static func checkSelection(_ snapshot: Snapshot, hash: (URL) throws -> String) throws {
+        try Task.checkCancellation()
+        guard try hash(snapshot.ticket.context.projectURL) == snapshot.projectFingerprint,
+              try hash(snapshot.ticket.context.sourceURL) == snapshot.sourceFingerprint else { throw Invalid.changed }
+        try Task.checkCancellation()
+    }
+}

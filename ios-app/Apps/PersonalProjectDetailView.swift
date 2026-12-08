@@ -163,6 +163,7 @@ struct PersonalProjectDetailView: View {
         }
         .onChange(of: signing.state?.running) { _ in consumeSigningResult() }
         .onChange(of: draft) { _ in
+            cancelReplacementDiscovery()
             if loaded, let destination = draftDestination {
                 draftWriter.schedule(draft, to: destination)
                 let key = "mirsa.project.revision." + app.id.uuidString
@@ -175,7 +176,10 @@ struct PersonalProjectDetailView: View {
             }
         }
         .onChange(of: scenePhase) { phase in if phase != .active { draftWriter.flush() } }
-        .onDisappear { cancelPreflight(); draftWriter.flush(); if !sharing { cleanOutput() } }
+        .onChange(of: app.id) { _ in cancelReplacementDiscovery() }
+        .onChange(of: library.url(app)) { _ in cancelReplacementDiscovery() }
+        .onChange(of: visibleComponents().map { $0.id + "|" + $0.url.path }) { _ in cancelReplacementDiscovery() }
+        .onDisappear { cancelPreflight(); cancelReplacementDiscovery(); draftWriter.flush(); if !sharing { cleanOutput() } }
     }
 
     // MARK: Classic (default, original design)
@@ -518,19 +522,33 @@ struct PersonalProjectDetailView: View {
             Label(targetsLoading ? tr("Reading app…", "عم أقرأ التطبيق…", ckb: "ئەپەکە دەخوێنرێتەوە…", kmr: "Sepan tê xwendin…") : tr("Reload targets", "إعادة تحميل الأهداف", ckb: "دووبارە بارکردنی ئامانجەکان", kmr: "Armancan ji nû ve bar bike"), systemImage: "arrow.clockwise")
         }.disabled(targetsLoading)
     }
-    @State private var replacementChoices: [String: [OriginalPluginReplacement]] = [:]
+    @State private var replacementDiscovery = OriginalReplacementDiscovery()
+    @State private var replacementTask: Task<Void, Never>?
     @State private var replacementLoading = false
+    private func replacementContext(_ componentID: String) -> OriginalReplacementDiscovery.Context? {
+        guard loaded, let component = visibleComponents().first(where: { $0.id == componentID }),
+              let revision = try? PersonalInjectionProof.revision(draft) else { return nil }
+        return .init(projectID: app.id, revision: revision, projectURL: library.url(app),
+                     componentID: componentID, sourceURL: component.url)
+    }
+    private func cancelReplacementDiscovery() {
+        replacementTask?.cancel()
+        replacementTask = nil
+        replacementDiscovery.invalidate()
+        replacementLoading = false
+    }
     @ViewBuilder private func replacementControls(_ comp: TweakComponent) -> some View {
         if comp.url.pathExtension == "dylib" && draft.originalPluginReplacements?[comp.id] == nil {
             Menu {
                 Button(personalText("Find compatible originals", "بحث عن إضافات أصلية متوافقة")) {
                     loadReplacementChoices(comp)
                 }.disabled(replacementLoading)
-                ForEach(replacementChoices[comp.id] ?? []) { record in
-                    Button(record.bundledPath + " · " + record.owner + " · " + record.loadPath) {
-                        var records = draft.originalPluginReplacements ?? [:]
-                        records[comp.id] = record
-                        draft.originalPluginReplacements = records
+                if let snapshot = replacementDiscovery.completed,
+                   snapshot.ticket.context == replacementContext(comp.id) {
+                    ForEach(snapshot.records) { record in
+                        Button(record.bundledPath + " · " + record.owner + " · " + record.loadPath) {
+                            selectReplacement(record, snapshot: snapshot)
+                        }.disabled(replacementLoading)
                     }
                 }
             } label: {
@@ -540,32 +558,62 @@ struct PersonalProjectDetailView: View {
         }
     }
     private func loadReplacementChoices(_ comp: TweakComponent) {
-        guard !replacementLoading else { return }
+        guard let context = replacementContext(comp.id) else { return }
+        cancelReplacementDiscovery()
+        let ticket = replacementDiscovery.begin(context)
         replacementLoading = true
-        replacementChoices[comp.id] = nil
-        let input = library.url(app)
-        let source = comp.url
-        let componentID = comp.id
-        Task {
-            do {
-                let choices = try await Task.detached(priority: .userInitiated) {
+        replacementTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try OriginalReplacementDiscovery.discover(ticket, hash: RuntimeOriginalIPA.hash) {
                     let stage = FileManager.default.temporaryDirectory.appendingPathComponent("replacement-\(UUID().uuidString)", isDirectory: true)
                     defer { try? FileManager.default.removeItem(at: stage) }
-                    try IPAEditorService.run("extract", input: input, output: stage)
+                    try IPAEditorService.run("extract", input: context.projectURL, output: stage)
+                    try Task.checkCancellation()
                     let original = try IPAEditorService.app(in: stage)
                     let out = stage.appendingPathComponent("replacement-options.json")
-                    try IPAEditorService.run("replacement_candidates", input: original, output: out, libraries: [source])
+                    try IPAEditorService.run("replacement_candidates", input: original, output: out, libraries: [context.sourceURL])
                     guard let size = try out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 * 1024 * 1024 else {
                         throw SideloadError.message("Replacement inventory exceeds limits.")
                     }
                     return try JSONDecoder().decode([OriginalPluginReplacement].self, from: Data(contentsOf: out))
-                }.value
-                replacementChoices[componentID] = choices
-                if choices.isEmpty {
+                }
+            }
+            do {
+                let snapshot = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                guard !Task.isCancelled, replacementDiscovery.finish(snapshot, current: replacementContext(comp.id)) else { return }
+                replacementLoading = false
+                replacementTask = nil
+                if snapshot.records.isEmpty {
                     message = personalText("No compatible original dylib found. Replacement requires thin arm64 code with the same install identity, dependencies and platform metadata. Framework packages are not supported.", "ما لقيت إضافة أصلية متوافقة. لازم dylib بمعمارية arm64 ونفس هوية التحميل والاعتماديات ومعلومات النظام. حزم framework غير مدعومة للاستبدال.")
                 }
-            } catch { message = error.localizedDescription }
-            replacementLoading = false
+            } catch {
+                guard !Task.isCancelled, replacementDiscovery.accepts(ticket, current: replacementContext(comp.id)) else { return }
+                cancelReplacementDiscovery()
+                message = error.localizedDescription
+            }
+        }
+    }
+    private func selectReplacement(_ record: OriginalPluginReplacement, snapshot: OriginalReplacementDiscovery.Snapshot) {
+        let id = snapshot.ticket.context.componentID
+        guard !replacementLoading, replacementDiscovery.selectable(record, snapshot: snapshot, current: replacementContext(id)) else { return }
+        replacementLoading = true
+        replacementTask = Task {
+            let worker = Task.detached(priority: .userInitiated) {
+                try OriginalReplacementDiscovery.checkSelection(snapshot, hash: RuntimeOriginalIPA.hash)
+            }
+            do {
+                try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
+                guard !Task.isCancelled, replacementDiscovery.selectable(record, snapshot: snapshot, current: replacementContext(id)) else { return }
+                // Do not reset any other component's persisted replacement.
+                var records = draft.originalPluginReplacements ?? [:]
+                records[id] = record
+                draft.originalPluginReplacements = records
+                cancelReplacementDiscovery()
+            } catch {
+                guard !Task.isCancelled, replacementDiscovery.selectable(record, snapshot: snapshot, current: replacementContext(id)) else { return }
+                cancelReplacementDiscovery()
+                message = personalText("Project or library changed. Find compatible originals again.", "المشروع أو الإضافة تغيّر. ابحث عن الإضافات المتوافقة من جديد.")
+            }
         }
     }
 
