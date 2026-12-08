@@ -109,11 +109,27 @@ final class PortableBackup43NativeHost: ObservableObject {
         return try await Task.detached {
             var roots = try PortableBackup43NativeSchema.snapshot(selectedProjectIDs: ids,
                 selectedAdditionIDs: additions, sections: sections, destination: directory)
+            var snapshotBytes = 0, snapshotFiles = 0
+            func consume(_ count: Int) throws {
+                guard count >= 0, count <= PortableBackup43.maxFile,
+                      snapshotFiles < PortableBackup43.maxEntries,
+                      count <= PortableBackup43.maxTotal - snapshotBytes else { throw PortableBackup43.Failure.limit }
+                snapshotBytes += count; snapshotFiles += 1
+            }
+            for root in roots.values {
+                for (_, file) in try PortableBackup43.walk(root) {
+                    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+                    guard let size = attributes[.size] as? NSNumber else { throw PortableBackup43.Failure.invalid }
+                    try consume(size.intValue)
+                }
+            }
             if sections.contains(.settings) {
                 try PortableBackup43Settings.validate(settings)
                 let root = directory.appendingPathComponent("settings")
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-                try JSONEncoder().encode(settings).write(to: root.appendingPathComponent("settings.json"), options: .atomic)
+                let data = try JSONEncoder().encode(settings)
+                try consume(data.count)
+                try data.write(to: root.appendingPathComponent("settings.json"), options: .atomic)
                 roots[.settings] = root
             }
             if sections.contains(.files) {
@@ -122,6 +138,7 @@ final class PortableBackup43NativeHost: ObservableObject {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
                 for file in selectedFiles {
                     let data = try PortableBackup43.regularData(file)
+                    try consume(data.count)
                     try data.write(to: root.appendingPathComponent(file.lastPathComponent), options: .withoutOverwriting)
                 }
                 roots[.files] = root
