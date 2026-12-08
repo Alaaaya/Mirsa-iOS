@@ -3,3 +3,14 @@ https://github.com/zlib-ng/minizip-ng
 Revision 7b2387161c542fa9f427352dcdef76097d0d692b
 Platform-detected mz_config.h supplies POSIX capabilities. Unmodified upstream engine sources; crypto source filenames have .inc suffix for platform selection.
 Store/Deflate, PKWARE read, WinZip AES read/write only. No custom cryptography.
+
+Local security patch (Dec 8 2026), engine/mz_zip.c:
+Close the crypto stream exactly once at read-close before descriptor seeks,
+propagate compression/crypto close errors, verify plaintext size and AE-1 CRC
+including empty entries. Writer already closed crypto once; retain that order
+and preserve compressor close errors. Reject malformed/duplicate AES extras,
+invalid strength/version requirements, missing encrypted flag or method 99,
+nested method 99, and central/local encryption pipeline disagreement.
+These are local source changes to pinned 4.2.2, not claimed upstream fixes.
+Regression fixtures include last-byte-only tag mutations for AE-1/AE-2,
+empty and nonempty entries, and the unencrypted AE-2 CRC bypass with rollback.

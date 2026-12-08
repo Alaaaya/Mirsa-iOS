@@ -208,6 +208,8 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
     uint32_t dos_date = 0;
     uint32_t field_pos = 0;
     uint16_t field_type = 0;
+    uint16_t header_method = 0;
+    uint8_t aes_seen = 0;
     uint16_t field_length = 0;
     uint32_t field_length_read = 0;
     uint16_t ntfs_attrib_id = 0;
@@ -245,6 +247,7 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
             err = mz_stream_read_uint16(stream, &file_info->flag);
         if (err == MZ_OK)
             err = mz_stream_read_uint16(stream, &file_info->compression_method);
+        header_method = file_info->compression_method;
         if (err == MZ_OK) {
             err = mz_stream_read_uint32(stream, &dos_date);
             file_info->modified_date = mz_zip_dosdate_to_time_t(dos_date);
@@ -414,7 +417,13 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
             }
 #ifdef HAVE_WZAES
             /* Read AES extra field */
-            else if ((field_type == MZ_ZIP_EXTENSION_AES) && (field_length == 7)) {
+            else if (field_type == MZ_ZIP_EXTENSION_AES) {
+                if (aes_seen || field_length != 7 ||
+                    !(file_info->flag & MZ_ZIP_FLAG_ENCRYPTED) ||
+                    header_method != MZ_COMPRESS_METHOD_AES ||
+                    file_info->version_needed < 51)
+                    return MZ_FORMAT_ERROR;
+                aes_seen = 1;
                 uint8_t value8 = 0;
                 /* Verify version info */
                 err = mz_stream_read_uint16(file_extra_stream, &value16);
@@ -434,6 +443,8 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
                 if (err == MZ_OK) {
                     err = mz_stream_read_uint8(file_extra_stream, &value8);
                     file_info->aes_strength = value8;
+                    if (value8 < 1 || value8 > 3)
+                        err = MZ_FORMAT_ERROR;
                 }
                 if (err == MZ_OK) {
                     err = mz_stream_read_uint16(file_extra_stream, &value16);
@@ -448,6 +459,13 @@ static int32_t mz_zip_entry_read_header(void *stream, uint8_t local, mz_zip_file
             field_pos += field_length;
         }
     }
+
+#ifdef HAVE_WZAES
+    if (err == MZ_OK && ((header_method == MZ_COMPRESS_METHOD_AES) != (aes_seen != 0)))
+        err = MZ_FORMAT_ERROR;
+    if (err == MZ_OK && aes_seen && file_info->compression_method == MZ_COMPRESS_METHOD_AES)
+        err = MZ_FORMAT_ERROR;
+#endif
 
     /* Get pointers to variable length data */
     mz_stream_mem_get_buffer(file_extra_stream, (const void **)&file_info->filename);
@@ -1919,6 +1937,14 @@ int32_t mz_zip_entry_read_open(void *handle, uint8_t raw, const char *password) 
         }
     }
 
+    /* Both headers must describe the same encryption and compression pipeline. */
+    if (err == MZ_OK &&
+        (((zip->file_info.flag ^ zip->local_file_info.flag) & MZ_ZIP_FLAG_ENCRYPTED) ||
+         zip->file_info.aes_version != zip->local_file_info.aes_version ||
+         zip->file_info.aes_strength != zip->local_file_info.aes_strength ||
+         zip->file_info.compression_method != zip->local_file_info.compression_method))
+        err = MZ_FORMAT_ERROR;
+
 #ifdef MZ_ZIP_NO_DECOMPRESSION
     if (!raw && zip->file_info.compression_method != MZ_COMPRESS_METHOD_STORE)
         err = MZ_SUPPORT_ERROR;
@@ -2087,13 +2113,19 @@ int32_t mz_zip_entry_write(void *handle, const void *buf, int32_t len) {
 int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compressed_size, int64_t *uncompressed_size) {
     mz_zip *zip = (mz_zip *)handle;
     int64_t total_in = 0;
+    int64_t total_out = 0;
     int32_t err = MZ_OK;
     uint8_t zip64 = 0;
 
     if (!zip || mz_zip_entry_is_open(zip) != MZ_OK)
         return MZ_PARAM_ERROR;
 
-    mz_stream_close(zip->compress_stream);
+    err = mz_stream_close(zip->compress_stream);
+    if (zip->crypt_stream) {
+        int32_t crypt_err = mz_stream_close(zip->crypt_stream);
+        if (err == MZ_OK)
+            err = crypt_err;
+    }
 
     mz_zip_print("Zip - Entry - Read Close\n");
 
@@ -2106,7 +2138,7 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
 
     mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_IN, &total_in);
 
-    if ((zip->file_info.flag & MZ_ZIP_FLAG_DATA_DESCRIPTOR) &&
+    if ((err == MZ_OK) && (zip->file_info.flag & MZ_ZIP_FLAG_DATA_DESCRIPTOR) &&
         ((zip->file_info.flag & MZ_ZIP_FLAG_MASK_LOCAL_INFO) == 0) && (crc32 || compressed_size || uncompressed_size)) {
         /* Check to see if data descriptor is zip64 bit format or not */
         if (mz_zip_extrafield_contains(zip->local_file_info.extrafield, zip->local_file_info.extrafield_size,
@@ -2129,8 +2161,11 @@ int32_t mz_zip_entry_read_close(void *handle, uint32_t *crc32, int64_t *compress
             err = mz_zip_entry_read_descriptor(zip->stream, zip64, crc32, compressed_size, uncompressed_size);
     }
 
-    /* If entire entry was not read verification will fail */
-    if ((err == MZ_OK) && (total_in == zip->file_info.compressed_size) && (!zip->entry_raw)) {
+    mz_stream_get_prop_int64(zip->compress_stream, MZ_STREAM_PROP_TOTAL_OUT, &total_out);
+    if (err == MZ_OK && !zip->entry_raw && total_out != zip->file_info.uncompressed_size)
+        err = MZ_CRC_ERROR;
+    /* Verify CRC for the complete plaintext, including empty AE-1 entries. */
+    if ((err == MZ_OK) && (!zip->entry_raw)) {
 #ifdef HAVE_WZAES
         /* AES zip version AE-1 will expect a valid crc as well */
         if (zip->file_info.aes_version <= 0x0001)
@@ -2159,7 +2194,7 @@ int32_t mz_zip_entry_write_close(void *handle, uint32_t crc32, int64_t compresse
     if (!zip || mz_zip_entry_is_open(zip) != MZ_OK)
         return MZ_PARAM_ERROR;
 
-    mz_stream_close(zip->compress_stream);
+    err = mz_stream_close(zip->compress_stream);
 
     if (!zip->entry_raw)
         crc32 = zip->entry_crc32;
@@ -2175,7 +2210,9 @@ int32_t mz_zip_entry_write_close(void *handle, uint32_t crc32, int64_t compresse
 
     if (zip->file_info.flag & MZ_ZIP_FLAG_ENCRYPTED) {
         mz_stream_set_base(zip->crypt_stream, zip->stream);
-        err = mz_stream_close(zip->crypt_stream);
+        int32_t crypt_err = mz_stream_close(zip->crypt_stream);
+        if (err == MZ_OK)
+            err = crypt_err;
 
         mz_stream_get_prop_int64(zip->crypt_stream, MZ_STREAM_PROP_TOTAL_OUT, &compressed_size);
     }

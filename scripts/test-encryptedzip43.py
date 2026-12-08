@@ -194,6 +194,63 @@ with zipfile.ZipFile(created) as z:
     data[start+30+n+e+20] ^= 1
 aes_corrupt.write_bytes(data)
 rejection('AES ciphertext/authentication tamper',aes_corrupt)
+
+# Authentication-only mutations must never publish even valid plaintext.
+for empty_payload in (False, True):
+    aes_source = fixtures/('tag-empty' if empty_payload else 'tag-content')
+    aes_source.mkdir()
+    payload = b'' if empty_payload else b'ORIGINAL'
+    (aes_source/'a.txt').write_bytes(payload)
+    base = fixtures/(aes_source.name+'.zip')
+    subprocess.run(['7z','a','-tzip','-mx=0','-mem=AES256','-p'+password,str(base),'a.txt'],
+                   cwd=aes_source,check=True,capture_output=True)
+    for version in (1,2):
+        data = bytearray(base.read_bytes())
+        with zipfile.ZipFile(base) as z:
+            info=z.infolist()[0]
+            local=info.header_offset
+            nl,el=struct.unpack_from('<HH',data,local+26)
+            tag_end=local+30+nl+el+info.compress_size
+        central=data.index(b'PK\x01\x02')
+        for off,nlenoff,extraoff in [(local,26,30),(central,28,46)]:
+            nl,el=struct.unpack_from('<HH',data,off+nlenoff)
+            x=off+extraoff+nl
+            end=x+el
+            while x<end:
+                kind,length=struct.unpack_from('<HH',data,x)
+                if kind==0x9901: struct.pack_into('<H',data,x+4,version)
+                x+=4+length
+        import zlib
+        crc=zlib.crc32(payload) if version==1 else 0
+        struct.pack_into('<I',data,local+14,crc)
+        struct.pack_into('<I',data,central+16,crc)
+        good=fixtures/(aes_source.name+'-AE'+str(version)+'.zip')
+        good.write_bytes(data)
+        call('extract',good,fixtures/(good.stem+'-out'),password)
+        checks.append('valid AE'+str(version)+' empty='+str(empty_payload))
+        data[tag_end-1]^=1
+        bad=fixtures/(good.stem+'-bad-tag.zip')
+        bad.write_bytes(data)
+        rejection('last-tag-only AE'+str(version)+' empty='+str(empty_payload),bad)
+        # Inconsistent AES metadata is rejected in either header.
+        for target in (local,central):
+            meta=bytearray(good.read_bytes())
+            flagoff=6 if target==local else 8
+            flags=struct.unpack_from('<H',meta,target+flagoff)[0]
+            struct.pack_into('<H',meta,target+flagoff,flags & ~1)
+            malformed=fixtures/('aes-flag-'+str(len(checks))+'.zip')
+            malformed.write_bytes(meta)
+            rejection('AES flag mismatch '+str(target),malformed)
+# AE2 marker attached to an unencrypted stored entry cannot suppress CRC checks.
+fake=fixtures/'fake-ae2.zip'
+zi=zipfile.ZipInfo('a.txt')
+zi.extra=struct.pack('<HHH2sBH',0x9901,7,2,b'AE',3,0)
+with zipfile.ZipFile(fake,'w') as z:
+    z.writestr('first.txt',b'previous valid entry')
+    z.writestr(zi,b'ORIGINAL')
+fake.write_bytes(fake.read_bytes().replace(b'ORIGINAL',b'TAMPERED'))
+rejection('unencrypted AE2 CRC bypass with rollback',fake)
+
 truncated = make_zip('truncated',[('data','hello')])
 truncated.write_bytes(truncated.read_bytes()[:-10])
 rejection('truncated archive',truncated)
