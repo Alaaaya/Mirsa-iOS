@@ -195,6 +195,12 @@ jobs:
           python3 scripts/test-signing-rawcopy43.py
           python3 scripts/test-signing-archive-release43.py
           python3 scripts/test-selective-proof43.py
+          python3 scripts/test-portablebackup43-core.py
+          python3 scripts/test-portablebackup43-settings.py
+          python3 scripts/test-portablebackup43-inbox.py
+          python3 scripts/test-portablebackup43-ownership.py
+          python3 scripts/test-portablebackup43-native-schema.py
+          python3 scripts/test-portablebackup43-apple.py
           python3 scripts/test-collector-integrity42.py
           python3 scripts/appstore/session-preservation-tests.py
           python3 scripts/appstore/commerce-session-tests.py
