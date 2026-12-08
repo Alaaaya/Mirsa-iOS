@@ -32,11 +32,35 @@ for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protecti
 b = pin[pin.index('    @discardableResult static func pin'):pin.index('    static func verify(_ ipa')]
 b = "\n".join(line for line in b.split("\n") if "sidecarStarted" not in line)
 assert hashlib.sha256(b.encode()).hexdigest() == 'e5aff881065d81441fe493dd7b35804536c0fb5b0c99826021197ca6f7419efa', "original source pin policy changed"
-for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'df792df5b71128cacdcc1f68b99f627a05a0521fea05c2d1f0fbd3de59ab561e', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '0d29fccce620d887512d8e7831993c686daa3be5eaf636aef8a3b821d5bc5e53'}.items():
+for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'df792df5b71128cacdcc1f68b99f627a05a0521fea05c2d1f0fbd3de59ab561e', 'rust-core/Cargo.toml': '3727cc8b5733e04de55780e65ff5274578060400674a50f91cc921010f5e0cfe', 'rust-core/Cargo.lock': '07572acd69a774c7b7ee9e2e1b9e7c1644d729631dc27108ba2c625d1f5660d4'}.items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
+# The reviewed local isideload patch changes resolution, not the dependency policy.
+# Pin only its dependency manifests here, not an assumed audit of all vendor code.
+for name, digest in {
+    "rust-core/vendor/isideload/Cargo.toml": "576483df1f142db7cf5fc5dad20ebbe240816da94b78687503acebc43d207af2",
+    "rust-core/vendor/isideload/Cargo.lock": "1118c8e60cfa2b273a5ed20f711222fb931388c9089c484874eab83b804aa6c7",
+}.items():
+    assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
+manifest = (root/"rust-core/Cargo.toml").read_text()
+local_patch = '[patch.crates-io]\nisideload = { path = "vendor/isideload" }\n'
+assert manifest.count(local_patch) == 1
+legacy_manifest = manifest.replace(local_patch, '[patch.crates-io]\n')
+assert hashlib.sha256(legacy_manifest.encode()).hexdigest() == "9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d", "unreviewed manifest delta"
 # Permit only the reviewed installation-proxy privacy filter dependency delta.
 # Removing these exact additions must reproduce the original whole-file lock pin.
 lock = (root/"rust-core/Cargo.lock").read_text()
+# Restore only the registry provenance removed by the local path patch.
+local_isideload = '[[package]]\nname = "isideload"\nversion = "0.5.2"\ndependencies = [\n'
+registry_isideload = '''[[package]]
+name = "isideload"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cab6348bffd8f32c9358b80c8723bc1da45ad97b0c1f30a1533ade22d4d9496"
+dependencies = [
+'''
+assert lock.count(local_isideload) == 1
+lock = lock.replace(local_isideload, registry_isideload)
+assert hashlib.sha256(lock.encode()).hexdigest() == "0d29fccce620d887512d8e7831993c686daa3be5eaf636aef8a3b821d5bc5e53", "unreviewed local dependency delta"
 idevice = lock[lock.index('[[package]]\nname = "idevice"\n'):lock.index('[[package]]\nname = "idevice-ffi"\n')]
 assert idevice.count(' "regex",\n') == 1
 regex_package = '''[[package]]
