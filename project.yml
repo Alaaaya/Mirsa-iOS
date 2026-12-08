@@ -17,6 +17,8 @@ settings:
     DEVELOPMENT_TEAM: ""
 
 packages:
+  EncryptedZip43:
+    path: vendor/EncryptedZip43
   SigningMP3Codec:
     path: vendor/SigningMP3Codec
   PrivateKits:
@@ -77,6 +79,8 @@ targets:
         buildPhase: resources
       - path: LiveActivityShared
     dependencies:
+      - package: EncryptedZip43
+        product: EncryptedZip43C
       - package: SigningMP3Codec
         product: SigningMP3Codec
         embed: true
