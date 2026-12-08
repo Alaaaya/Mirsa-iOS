@@ -64,6 +64,7 @@ extension BundleFileManager {
     }
     /// Copies the EFFECTIVE item (original or staged) into dest (file or whole tree). Symlinks are never followed.
     func materialize(_ path: String, to dest: URL, budget: TreeBudget, depth: Int = 0) throws {
+        try Task.checkCancellation()
         guard depth <= FileToolsLimits.maxDepth else { throw BundleFileError.tooLarge(depth) }
         let e = try entry(path)
         let fm = FileManager.default
@@ -79,6 +80,7 @@ extension BundleFileManager {
             let o = try FileHandle(forWritingTo: dest); defer { try? o.close() }
             var total = 0
             while let chunk = try i.read(upToCount: 1 << 20), !chunk.isEmpty {
+                try Task.checkCancellation()
                 total += chunk.count
                 guard total <= e.size + (1 << 20) else { throw BundleFileError.importTooLarge(total) }
                 try o.write(contentsOf: chunk)
@@ -109,7 +111,7 @@ extension BundleFileManager {
 
     // MARK: copy / move
     @discardableResult
-    func stageCopy(_ path: String, toDirectory dir: String, name: String? = nil, password: String? = nil) throws -> String {
+    func stageCopy(_ path: String, toDirectory dir: String, name: String? = nil) throws -> String {
         _ = try BundlePath.components(path)
         guard exists(path), !path.isEmpty else { throw BundleFileError.notFound(path) }
         let n = name ?? BundlePath.lastComponent(path)
@@ -163,7 +165,7 @@ extension BundleFileManager {
 
     // MARK: zip / unzip
     @discardableResult
-    func stageZip(_ path: String, intoDirectory dir: String, name: String? = nil) throws -> String {
+    func stageZip(_ path: String, intoDirectory dir: String, name: String? = nil, password: String? = nil) throws -> String {
         guard exists(path) else { throw BundleFileError.notFound(path) }
         let n = name ?? (BundlePath.lastComponent(path) + ".zip")
         _ = try checkDestination(dir, n)
@@ -252,5 +254,46 @@ extension BundleFileManager {
         }
         walk(directory, 0)
         return hits
+    }
+}
+
+/// Only serialized overlay snapshots cross executors. The live UI manager is never
+/// captured by a worker, and a completed operation is committed only if still current.
+struct FileTools43ArchiveRequest: Sendable {
+    let root: URL
+    let staging: URL
+    let overlay: Data
+    let path: String
+    let directory: String
+    let extracting: Bool
+    let password: String?
+}
+struct FileTools43ArchiveResult: Sendable {
+    let overlay: Data
+    let blobs: [URL]
+    func discard() { for url in blobs { try? FileManager.default.removeItem(at: url) } }
+}
+actor FileTools43ArchiveWorker {
+    func run(_ request: FileTools43ArchiveRequest) throws -> FileTools43ArchiveResult {
+        try Task.checkCancellation()
+        let original = try JSONDecoder().decode(BundleOverlay.self, from: request.overlay)
+        let local = try BundleFileManager(root: request.root, stagingDirectory: request.staging, overlay: original)
+        var outputs: [URL] = []
+        do {
+            if request.extracting {
+                try local.stageUnzip(request.path, intoDirectory: request.directory, password: request.password)
+            } else {
+                try local.stageZip(request.path, intoDirectory: request.directory, password: request.password)
+            }
+            outputs = local.overlay.ops.dropFirst(original.ops.count).compactMap {
+                if case let .importFile(_, _, blob) = $0 { return request.staging.appendingPathComponent(blob) }
+                return nil
+            }
+            try Task.checkCancellation()
+            return FileTools43ArchiveResult(overlay: try JSONEncoder().encode(local.overlay), blobs: outputs)
+        } catch {
+            for url in outputs { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
     }
 }

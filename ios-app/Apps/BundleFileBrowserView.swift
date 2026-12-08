@@ -156,17 +156,6 @@ struct BundleFileBrowserView: View {
         }
     }
 
-    private func prepareExtraction(_ path: String) {
-        do {
-            let archive = try manager.fileURL(of: path)
-            if try BundleZipExtractor.requiresPassword(archive: archive) {
-                zipTarget = FileTools43ZipTarget(path: path, extracting: true)
-            } else {
-                run { try manager.stageUnzip(path, intoDirectory: directory) }
-            }
-        } catch { self.error = error.localizedDescription }
-    }
-
     @ViewBuilder private func row(_ e: BundleEntry) -> some View {
         if selecting {
             // Patch #63: in selection mode a tap toggles the row instead of
@@ -249,7 +238,7 @@ struct BundleFileBrowserView: View {
             if try BundleZipExtractor.requiresPassword(archive: archive) {
                 zipTarget = FileTools43ZipTarget(path: path, extracting: true)
             } else {
-                run { try manager.stageUnzip(path, intoDirectory: directory) }
+                zipTarget = FileTools43ZipTarget(path: path, extracting: true, passwordRequired: false)
             }
         } catch { self.error = error.localizedDescription }
     }

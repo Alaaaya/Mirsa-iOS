@@ -4,9 +4,10 @@ struct FileTools43ZipTarget: Identifiable {
     let id = UUID()
     let path: String
     let extracting: Bool
+    var passwordRequired = true
 }
 
-/// Secrets exist only in the presentation and the synchronous operation lifetime.
+/// Secrets exist only in the presentation and the bounded background operation lifetime.
 struct FileTools43ZipSheet: View {
     let manager: BundleFileManager
     let target: FileTools43ZipTarget
@@ -18,8 +19,9 @@ struct FileTools43ZipSheet: View {
     @State private var confirmation = ""
     @State private var failure: String?
     @State private var busy = false
+    @State private var operation: Task<Void, Never>?
 
-    private var needsPassword: Bool { target.extracting || encrypted }
+    private var needsPassword: Bool { target.extracting ? target.passwordRequired : encrypted }
     private var valid: Bool {
         FileTools43ZipPassword.isValid(password,
             confirmation: target.extracting ? nil : confirmation, required: needsPassword)
@@ -57,34 +59,44 @@ struct FileTools43ZipSheet: View {
             .navigationTitle(target.extracting ? MirsaTr.ft("Extract here") : MirsaTr.ft("Compress to zip"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(MirsaTr.ft("Cancel")) { clear(); dismiss() }.disabled(busy)
+                    Button(MirsaTr.ft("Cancel")) { operation?.cancel(); clear(); dismiss() }
                 }
             }
         }
         .interactiveDismissDisabled(busy)
-        .onDisappear { clear() }
+        .onDisappear { operation?.cancel(); operation = nil; clear() }
     }
 
     private func clear() { password = ""; confirmation = "" }
 
-    private func perform() {
+    @MainActor private func perform() {
         guard valid, !busy else { return }
         busy = true
-        // No password is placed in an overlay, error string or durable storage.
         let secret: String? = needsPassword ? password : nil
         clear()
-        defer { busy = false }
         do {
-            if target.extracting {
-                try manager.stageUnzip(target.path, intoDirectory: directory, password: secret)
-            } else {
-                try manager.stageZip(target.path, intoDirectory: directory, password: secret)
+            let saved = manager.overlay
+            let request = FileTools43ArchiveRequest(root: manager.root,
+                staging: manager.stagingDirectory, overlay: try JSONEncoder().encode(saved),
+                path: target.path, directory: directory, extracting: target.extracting, password: secret)
+            operation = Task { @MainActor in
+                defer { busy = false; operation = nil }
+                do {
+                    let result = try await FileTools43ArchiveWorker().run(request)
+                    var committed = false
+                    defer { if !committed { result.discard() } }
+                    try Task.checkCancellation()
+                    guard manager.overlay == saved else {
+                        throw BundleFileError.conflict("The staged files changed. Please retry.")
+                    }
+                    manager.overlay = try JSONDecoder().decode(BundleOverlay.self, from: result.overlay)
+                    committed = true
+                    onChanged()
+                    dismiss()
+                } catch is CancellationError {
+                    // Disappearing sheets never publish an incomplete overlay.
+                } catch { failure = error.localizedDescription }
             }
-            onChanged()
-            dismiss()
-        } catch {
-            // Backend returns sanitized errors; keep the sheet open for retry.
-            failure = error.localizedDescription
-        }
+        } catch { busy = false; failure = error.localizedDescription }
     }
 }
