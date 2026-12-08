@@ -3,6 +3,40 @@
 import pathlib, subprocess, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE="fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0"
+# Exact reviewed integration additions, never a moving revision repin.
+REVIEWED43 = {
+    "ios-app/Apps/KeyboardBarSettingsView.swift": [
+        (
+            "    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n"
+            "        do {\n",
+            "    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n"
+            "        do {\n"
+            "            let ownership = PortableBackup43Ownership.shared\n"
+            "            let mutation = try ownership.beginMutation()\n"
+            "            defer { ownership.endMutation(mutation) }\n",
+        ),
+    ],
+    "project.yml": [
+        (
+            "packages:\n  SigningMP3Codec:\n",
+            "packages:\n  EncryptedZip43:\n"
+            "    path: vendor/EncryptedZip43\n  SigningMP3Codec:\n",
+        ),
+        (
+            "    dependencies:\n      - package: SigningMP3Codec\n",
+            "    dependencies:\n      - package: EncryptedZip43\n"
+            "        product: EncryptedZip43C\n      - package: SigningMP3Codec\n",
+        ),
+    ],
+}
+def reviewed43_expected(path):
+    expected = original(path)
+    for before, after in REVIEWED43[path]:
+        if expected.count(before) != 1:
+            raise AssertionError("Reviewed integration anchor must be unique: " + path)
+        expected = expected.replace(before, after, 1)
+    return expected
+
 def original(path):
     return subprocess.check_output(["git","show",BASE+":"+path],cwd=ROOT).decode()
 class Glass(unittest.TestCase):
@@ -42,8 +76,24 @@ class Glass(unittest.TestCase):
             after=after[:c]+"PRESENTATION\n"+after[d:]
         self.assertEqual(before,after)
     def test_frozen_geometry_emoji_tests_and_assets(self):
-        paths=["keyboard-bar/RowGeometry.h","keyboard-bar/Tests.m","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsView.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds","project.yml"]
+        paths=["keyboard-bar/RowGeometry.h","keyboard-bar/Tests.m","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds"]
         result=subprocess.run(["git","diff","--exit-code",BASE,"--",*paths],cwd=ROOT,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout)
+    def test_exact_reviewed43_integration_only(self):
+        # Whole-file equality permits only the anchored additions above. Moving,
+        # duplicating, removing or altering the lease/package still fails.
+        for path in REVIEWED43:
+            with self.subTest(path=path):
+                self.assertEqual(reviewed43_expected(path), (ROOT/path).read_text())
+
+    def test_reviewed43_allowlist_is_narrow(self):
+        for path, additions in REVIEWED43.items():
+            expected = reviewed43_expected(path)
+            for before, after in additions:
+                with self.subTest(path=path, addition=after):
+                    self.assertEqual(expected.count(after), 1)
+                    self.assertNotEqual(expected, expected.replace(after, before, 1))
+                    self.assertNotEqual(expected, expected.replace(after, after + after, 1))
+            self.assertNotEqual(expected, expected + "// unrelated change\n")
 if __name__=="__main__":
     unittest.main(verbosity=2)
