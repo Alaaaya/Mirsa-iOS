@@ -491,28 +491,26 @@ enum PersonalInjectionProof {
             guard try RuntimeOriginalIPA.hash(app.appendingPathComponent(path)) == sha else { throw failure }
         }
     }
-    /// Compare the actual final ZIP to signed staging bytes, not just filenames/notices.
-    /// Patch #74 (S-5): returns the unpacked stage (nil when there is nothing
-    /// to verify) instead of deleting it — the caller reuses the same
-    /// extraction for the final runtime proof instead of extracting a second
-    /// time. The caller owns the returned stage and must delete it. On any
-    /// throw the stage is deleted here.
+    /// Prove selected final bytes and Mach-O loads without expanding unrelated
+    /// media. Returns nil deliberately: a partial tree is NOT a runtime proof
+    /// stage. Translation/background proofs must take their full fallback path.
+    /// Requires Rust extract_proof (whole-directory validation, selected CRC).
     static func verifyPacked(_ archive: URL, app: URL, snapshot: Snapshot) throws -> URL? {
-        guard !snapshot.dependencies.isEmpty || !snapshot.resources.isEmpty else { return nil }
+        let paths = try SelectiveInjectionProof.paths(dependencies: snapshot.dependencies, resources: snapshot.resources)
+        guard !paths.isEmpty else { return nil }
         let stage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-injection-packed-proof-including-registry-lock") { try MirsaManagedTmp.begin("injection-packed-proof") }
-        do {
-            let root = stage.appendingPathComponent("archive")
-            try IPAEditorService.run("extract", input: archive, output: root)
-            let packed = try IPAEditorService.app(in: root)
-            try verify(snapshot, app: packed)
-            for path in Set(snapshot.dependencies.keys).union(snapshot.resources.keys) {
-                guard try RuntimeOriginalIPA.hash(app.appendingPathComponent(path)) == RuntimeOriginalIPA.hash(packed.appendingPathComponent(path)) else { throw failure }
-            }
-            return stage
-        } catch {
-            MirsaManagedTmp.end(stage)
-            throw error
-        }
+        defer { MirsaManagedTmp.end(stage) }
+        let root = stage.appendingPathComponent("archive")
+        try IPAEditorService.run("extract_proof", input: archive, output: root, order: paths)
+        let packed = try IPAEditorService.app(in: root)
+        let allLoads = try IPAEditorService.dependenciesAll(in: packed)
+        try SelectiveInjectionProof.verify(dependencies: snapshot.dependencies, resources: snapshot.resources,
+            signedApp: app, packedApp: packed, hash: RuntimeOriginalIPA.hash,
+            loads: { file in
+                guard let loads = allLoads[relative(file, packed)] else { throw failure }
+                return loads
+            })
+        return nil
     }
 }
 
