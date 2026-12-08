@@ -226,6 +226,49 @@ let noNativeRoots: [Core.Section:URL] = [:]
 let empty = try Native.snapshot(selectedProjectIDs: [], selectedAdditionIDs: [], sections: [.settings],
                                 destination: base.appendingPathComponent("settings-only"), nativeRoots: noNativeRoots)
 expect(empty.isEmpty)
+// Real sparse files exercise production bounds without enormous fixture writes.
+let bigRoots = try Native.trustedRoots(applicationSupport: folder("oversize/support"), documents: folder("oversize/docs"))
+let bigProjects = (0..<5).map { project(UUID(), "Large " + String($0)) }
+try encode(bigProjects, bigRoots[.lists]!.appendingPathComponent("library.json"))
+for item in bigProjects {
+    let file = bigRoots[.lists]!.appendingPathComponent(item.filename)
+    fm.createFile(atPath: file.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: UInt64(110 * 1024 * 1024)); try handle.close()
+}
+let byteDestination = base.appendingPathComponent("over-total-bytes")
+rejects {
+    _ = try Native.snapshot(selectedProjectIDs: Set(bigProjects.map(\.id)), selectedAdditionIDs: [],
+                            sections: [.lists,.workspaces], destination: byteDestination, nativeRoots: bigRoots)
+}
+try expect(fm.contentsOfDirectory(atPath: byteDestination.path).isEmpty)
+// The failed copy must free its partial bounded snapshot, not retain 440 MiB.
+let oversizedIPA = bigRoots[.lists]!.appendingPathComponent(bigProjects[0].filename)
+let largeHandle = try FileHandle(forWritingTo: oversizedIPA)
+try largeHandle.truncate(atOffset: UInt64(Core.maxFile) + 1); try largeHandle.close()
+let fileDestination = base.appendingPathComponent("over-file-bytes")
+rejects {
+    _ = try Native.snapshot(selectedProjectIDs: [bigProjects[0].id], selectedAdditionIDs: [],
+                            sections: [.lists,.workspaces], destination: fileDestination, nativeRoots: bigRoots)
+}
+try expect(fm.contentsOfDirectory(atPath: fileDestination.path).isEmpty)
+// index.json also consumes one slot, so 10,000 inert payload files exceed
+// the exact core container file bound before the last output can be written.
+let manyID = UUID()
+let manyItem = IPATweak(id: manyID, name: "Many resources", roots: ["Many.framework"], addedAt: Date(), packageOnlyCode: false)
+try encode([manyItem], bigRoots[.staged]!.appendingPathComponent("index.json"))
+let manyDirectory = bigRoots[.staged]!.appendingPathComponent(manyID.uuidString + "/Many.framework")
+try fm.createDirectory(at: manyDirectory, withIntermediateDirectories: true)
+for index in 0..<Core.maxEntries {
+    let file = manyDirectory.appendingPathComponent("resource-" + String(index) + ".bin")
+    guard fm.createFile(atPath: file.path, contents: Data()) else { fatalError("fixture file") }
+}
+let countDestination = base.appendingPathComponent("over-file-count")
+rejects {
+    _ = try Native.snapshot(selectedProjectIDs: [], selectedAdditionIDs: [manyID],
+                            sections: [.staged], destination: countDestination, nativeRoots: bigRoots)
+}
+try expect(fm.contentsOfDirectory(atPath: countDestination.path).isEmpty)
 print("PASS \(checks) native schema adapter checks, actual native Codable types + real production transaction restore")
 '''
 with tempfile.TemporaryDirectory(prefix="native43-swift-") as directory:

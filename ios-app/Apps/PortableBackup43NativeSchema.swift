@@ -19,6 +19,24 @@ enum PortableBackup43NativeSchema {
     private static let maxRecords = 2_000
     private static let jsonLimit = 4 * 1024 * 1024
 
+    /// Per-operation, never shared mutable global state. Bound the curated copy
+    /// itself, not merely the later container export, and consume before writing.
+    private final class SnapshotBudget {
+        private var bytes = 0
+        private var files = 0
+        func consume(_ count: Int) throws {
+            guard count >= 0, count <= PortableBackup43.maxFile,
+                  files < PortableBackup43.maxEntries,
+                  count <= PortableBackup43.maxTotal - bytes else { throw PortableBackup43.Failure.limit }
+            bytes += count
+            files += 1
+        }
+    }
+    private static func writeBytes(_ data: Data, to url: URL, budget: SnapshotBudget?) throws {
+        try budget?.consume(data.count)
+        try data.write(to: url, options: .atomic)
+    }
+
     /// Three nonoverlapping native roots. Host supplies its own dedicated settings
     /// and general-file roots. Resolving the system container prefix accommodates
     /// Apple's /var alias; every subsequently created component is checked.
@@ -63,11 +81,11 @@ enum PortableBackup43NativeSchema {
     private static func read<T: Decodable>(_ type: T.Type, _ url: URL) throws -> T {
         try JSONDecoder().decode(type, from: PortableBackup43.regularData(url, limit: jsonLimit))
     }
-    private static func write<T: Encodable>(_ value: T, _ url: URL) throws {
+    private static func write<T: Encodable>(_ value: T, _ url: URL, budget: SnapshotBudget? = nil) throws {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(value)
         guard data.count <= jsonLimit else { throw SchemaError.invalid("JSON limit") }
-        try data.write(to: url, options: .atomic)
+        try writeBytes(data, to: url, budget: budget)
     }
     private static func text(_ value: String, max: Int = 4096) throws {
         guard value.utf8.count <= max, !value.unicodeScalars.contains(where: { $0.value == 0 }) else {
@@ -231,6 +249,7 @@ enum PortableBackup43NativeSchema {
         }
         try ensureDirectory(destination)
         guard try fm.contentsOfDirectory(atPath: destination.path).isEmpty else { throw SchemaError.invalid("snapshot destination not empty") }
+        let budget = SnapshotBudget()
         var result: [Section: URL] = [:], complete = false
         defer { if !complete { for root in result.values { try? fm.removeItem(at: root) } } }
         for section in [Section.lists, .workspaces, .staged] where sections.contains(section) {
@@ -246,7 +265,7 @@ enum PortableBackup43NativeSchema {
             let chosen = existing.filter { selectedProjectIDs.contains($0.id) }
             let selectedItems = try nativeRoots[.staged].map { try additions($0).filter { selectedAdditionIDs.contains($0.id) } } ?? []
             guard Set(selectedItems.map(\.id)) == selectedAdditionIDs else { throw SchemaError.invalid("unknown selected additions") }
-            try write(chosen, result[.lists]!.appendingPathComponent("library.json"))
+            try write(chosen, result[.lists]!.appendingPathComponent("library.json"), budget: budget)
             for item in chosen {
                 let folder = projectRoot.appendingPathComponent(item.id.uuidString, isDirectory: true)
                 let migrated = fileExists(folder.appendingPathComponent(item.filename))
@@ -263,9 +282,9 @@ enum PortableBackup43NativeSchema {
                     }
                     let target = out.appendingPathComponent(name)
                     if name.hasSuffix(".json") {
-                        try write(draft(source, allowedItems: selectedItems), target)
+                        try write(draft(source, allowedItems: selectedItems), target, budget: budget)
                     } else {
-                        try PortableBackup43.regularData(source).write(to: target, options: .atomic)
+                        try writeBytes(PortableBackup43.regularData(source), to: target, budget: budget)
                     }
                 }
             }
@@ -274,18 +293,18 @@ enum PortableBackup43NativeSchema {
             let existing = try additions(root)
             guard selectedAdditionIDs.isSubset(of: Set(existing.map(\.id))) else { throw SchemaError.invalid("unknown selected addition") }
             let chosen = existing.filter { selectedAdditionIDs.contains($0.id) }
-            try write(chosen, out.appendingPathComponent("index.json"))
+            try write(chosen, out.appendingPathComponent("index.json"), budget: budget)
             for item in chosen {
                 for path in item.roots {
                     try copyPayload(root.appendingPathComponent(item.id.uuidString).appendingPathComponent(path),
-                                    to: out.appendingPathComponent(item.id.uuidString).appendingPathComponent(path))
+                                    to: out.appendingPathComponent(item.id.uuidString).appendingPathComponent(path), budget: budget)
                 }
             }
         }
         complete = true
         return result
     }
-    private static func copyPayload(_ source: URL, to target: URL) throws {
+    private static func copyPayload(_ source: URL, to target: URL, budget: SnapshotBudget) throws {
         let attrs = try fm.attributesOfItem(atPath: source.path)
         if attrs[.type] as? FileAttributeType == .typeDirectory {
             try PortableBackup43.checkedRoot(source)
@@ -303,11 +322,11 @@ enum PortableBackup43NativeSchema {
             for (relative, file) in files {
                 let destination = target.appendingPathComponent(relative)
                 try ensureDirectory(destination.deletingLastPathComponent())
-                try PortableBackup43.regularData(file).write(to: destination, options: .atomic)
+                try writeBytes(PortableBackup43.regularData(file), to: destination, budget: budget)
             }
         } else {
             try ensureDirectory(target.deletingLastPathComponent())
-            try PortableBackup43.regularData(source).write(to: target, options: .atomic)
+            try writeBytes(PortableBackup43.regularData(source), to: target, budget: budget)
         }
     }
 
