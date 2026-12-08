@@ -4,6 +4,12 @@ import os, pathlib, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 core = (root/'ios-app/Apps/PortableBackup43Core.swift').read_text()
 tests = r'''
+if CommandLine.arguments.count == 6 && CommandLine.arguments[1] == "interrupt" {
+    try PortableBackup43.restore(from: URL(fileURLWithPath:CommandLine.arguments[2]),
+        roots:[.workspaces:URL(fileURLWithPath:CommandLine.arguments[3]), .lists:URL(fileURLWithPath:CommandLine.arguments[4])],
+        digest:digest, transactionRoot:URL(fileURLWithPath:CommandLine.arguments[5]), beforeSwap:{ index in if index == 1 { _exit(73) } })
+    fatalError("did not interrupt")
+}
 var checks = 0
 func require(_ value: @autoclosure () throws -> Bool, line: Int = #line) rethrows { let answer = try value(); if !answer { fatalError("failed check at line \(line)") }; checks += 1 }
 func fails(_ body: () throws -> Void) { do { try body(); fatalError("accepted invalid input") } catch { checks += 1 } }
@@ -16,7 +22,7 @@ func digest(_ data: Data) -> String {
     return String(data: answer, encoding: .utf8)!.split(separator: " ").last!.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 let fm = FileManager.default
-let base = fm.temporaryDirectory.appendingPathComponent("portable43-tests-" + UUID().uuidString)
+let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("portable43-tests-" + UUID().uuidString)
 try fm.createDirectory(at: base, withIntermediateDirectories: false)
 defer { try? fm.removeItem(at: base) }
 func directory(_ name: String) throws -> URL { let u = base.appendingPathComponent(name); try fm.createDirectory(at: u, withIntermediateDirectories: true); return u }
@@ -82,6 +88,17 @@ fails { try PortableBackup43.restore(from: backup, roots: [.workspaces: target, 
 // Bounded parser rejects huge declared manifest lengths before allocation.
 let huge = base.appendingPathComponent("huge"); try (PortableBackup43.magic + Data([255,255,255,255])).write(to: huge)
 fails { try PortableBackup43.restore(from: huge, roots: [.workspaces: target], digest: digest) }
+// Terminate a fresh process after its first live-root swap. Recover before native stores reopen.
+let recoveryA = try directory("recovery-a"), recoveryB = try directory("recovery-b"), transactions = try directory("transactions")
+try put(recoveryA,"old-a.txt",Data("old-a".utf8));try put(recoveryB,"list.json",Data("old-b".utf8))
+let child=Process();child.executableURL=URL(fileURLWithPath:CommandLine.arguments[0])
+child.arguments=["interrupt",backup.path,recoveryA.path,recoveryB.path,transactions.path]
+try child.run();child.waitUntilExit();require(child.terminationStatus == 73)
+try PortableBackup43.recoverTransactions(roots:[.workspaces:recoveryA,.lists:recoveryB], transactionRoot:transactions)
+try require(Data(contentsOf:recoveryA.appendingPathComponent("old-a.txt"))==Data("old-a".utf8))
+try require(Data(contentsOf:recoveryB.appendingPathComponent("list.json"))==Data("old-b".utf8))
+try require(fm.contentsOfDirectory(atPath:transactions.path).isEmpty)
+try PortableBackup43.recoverTransactions(roots:[.workspaces:recoveryA,.lists:recoveryB], transactionRoot:transactions)
 print("PASS \(checks) production portable backup checks")
 '''
 with tempfile.TemporaryDirectory(prefix='portable43-driver-') as tmp:

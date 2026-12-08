@@ -140,7 +140,7 @@ enum PortableBackup43 {
         return result.sorted { $0.0 < $1.0 }
     }
     static func export(roots: [Section: URL], to destination: URL, digest: Digest) throws {
-        let staging = fm.temporaryDirectory.appendingPathComponent("portable43-" + UUID().uuidString)
+        let staging = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("portable43-" + UUID().uuidString)
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
         var entries: [Entry] = [], payloads: [URL] = [], total = 0
@@ -175,8 +175,55 @@ enum PortableBackup43 {
     }
     /// Validates the complete input before touching live data. Root replacement preserves unrelated files.
     /// The transaction directory survives a failed rollback for explicit recovery; never silently discard it.
+    struct Journal: Codable { let version: Int; let roots: [String: String] }
+    static func transactionBase(_ supplied: URL?) throws -> URL {
+        let base = supplied ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MirsaPortableTransactions43", isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        let canonical = base.resolvingSymlinksInPath()
+        try checkedRoot(canonical)
+        return canonical
+    }
+    static func syncFile(_ file: URL) throws {
+        let fd = try regularDescriptor(file); defer { close(fd) }
+        guard fsync(fd) == 0 else { throw Failure.integrity }
+    }
+    /// Must run under the host writer lease BEFORE native stores open, with the full configured root map.
+    /// No live paths are trusted from disk unless they exactly match that host allowlist.
+    static func recoverTransactions(roots: [Section: URL], transactionRoot: URL? = nil) throws {
+        let base = try transactionBase(transactionRoot)
+        for directory in try fm.contentsOfDirectory(at: base, includingPropertiesForKeys: nil) {
+            guard directory.lastPathComponent.hasPrefix("txn-"), UUID(uuidString: String(directory.lastPathComponent.dropFirst(4))) != nil else { throw Failure.invalid }
+            try checkedRoot(directory)
+            let record = directory.appendingPathComponent("journal.json")
+            // Staging never mutates live roots before the journal is persisted.
+            guard fm.fileExists(atPath: record.path) else { try fm.removeItem(at: directory); continue }
+            let journal = try JSONDecoder().decode(Journal.self, from: regularData(record, limit: 16384))
+            guard journal.version == 1, !journal.roots.isEmpty, journal.roots.count <= Section.allCases.count else { throw Failure.invalid }
+            var verified: [Section: URL] = [:]
+            for (name, path) in journal.roots {
+                guard let section = Section(rawValue: name), let target = roots[section], target.path == path else { throw Failure.forbidden }
+                try checkedRoot(target.deletingLastPathComponent())
+                verified[section] = target
+            }
+            let committed = directory.appendingPathComponent("committed")
+            let complete = try fm.fileExists(atPath: committed.path) && (try regularData(committed, limit: 64)) == Data("COMMITTED43\n".utf8)
+            if !complete {
+                for section in Section.allCases.reversed() where verified[section] != nil {
+                    let old = directory.appendingPathComponent("old-" + section.rawValue), target = verified[section]!
+                    if fm.fileExists(atPath: old.path) {
+                        try checkedRoot(old)
+                        if fm.fileExists(atPath: target.path) { try checkedRoot(target); try fm.removeItem(at: target) }
+                        try fm.moveItem(at: old, to: target)
+                    }
+                }
+            }
+            try fm.removeItem(at: directory)
+        }
+    }
     static func restore(from source: URL, roots: [Section: URL], digest: Digest,
                         validateStaged: ((Section, URL) throws -> Void)? = nil,
+                        transactionRoot: URL? = nil,
                         beforeSwap: ((Int) throws -> Void)? = nil) throws {
         let inputFD = try regularDescriptor(source)
         guard inputFD >= 0 else { throw Failure.forbidden }
@@ -197,7 +244,9 @@ enum PortableBackup43 {
         for a in paths { for b in paths where a != b { guard !a.hasPrefix(b + "/") else { throw Failure.forbidden } } }
         guard Set(paths).count == paths.count else { throw Failure.forbidden }
         for section in sections { try checkedRoot(roots[section]!) }
-        let transaction = fm.temporaryDirectory.appendingPathComponent("portable43-restore-" + UUID().uuidString)
+        let base = try transactionBase(transactionRoot)
+        guard try fm.contentsOfDirectory(atPath: base.path).isEmpty else { throw Failure.rollback(base) }
+        let transaction = base.appendingPathComponent("txn-" + UUID().uuidString)
         try fm.createDirectory(at: transaction, withIntermediateDirectories: false)
         var keep = false
         defer { if !keep { try? fm.removeItem(at: transaction) } }
@@ -217,7 +266,16 @@ enum PortableBackup43 {
             try data.write(to: destination, options: .atomic)
         }
         guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw Failure.invalid }
-        for section in sections { try validateStaged?(section, transaction.appendingPathComponent("new-" + section.rawValue)) }
+        for section in sections {
+            let staged = transaction.appendingPathComponent("new-" + section.rawValue)
+            try validateStaged?(section, staged)
+            _ = try walkStrict(staged)
+        }
+        if sections.isEmpty { return }
+        let journal = Journal(version: 1, roots: Dictionary(uniqueKeysWithValues: sections.map { ($0.rawValue, roots[$0]!.path) }))
+        let record = transaction.appendingPathComponent("journal.json")
+        try JSONEncoder().encode(journal).write(to: record, options: .atomic)
+        try syncFile(record)
         var movedOld: [Section] = [], movedNew = Set<Section>()
         do {
             for (index, section) in sections.enumerated() {
@@ -229,6 +287,9 @@ enum PortableBackup43 {
                 try fm.moveItem(at: transaction.appendingPathComponent("new-" + section.rawValue), to: target)
                 movedNew.insert(section)
             }
+            let committed = transaction.appendingPathComponent("committed")
+            try Data("COMMITTED43\n".utf8).write(to: committed, options: .atomic)
+            try? syncFile(committed)
         } catch {
             let original = error
             do {
