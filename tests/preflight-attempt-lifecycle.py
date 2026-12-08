@@ -222,6 +222,7 @@ with tempfile.TemporaryDirectory(prefix="preflight-lifecycle-") as tmp:
     swift.write_text(program)
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "swiftc",
                     "-swift-version", "5", "-parse-as-library", str(swift),
-                    str(root / "ios-app/Apps/PortableBackup43Ownership.swift"), "-o", str(binary)], check=True)
+                    str(root / "ios-app/Apps/PortableBackup43Ownership.swift"),
+                    str(root / "ios-app/Apps/LocalFileServer43Core.swift"), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
     subprocess.run([str(binary), "--failed-startup"], check=True)
