@@ -188,6 +188,8 @@ jobs:
           if ! command -v 7z >/dev/null && ! command -v 7zz >/dev/null; then brew install sevenzip; fi
           python3 scripts/test-encryptedzip43.py
           python3 scripts/test-filetools43-runtime.py
+          python3 scripts/test-filetools43-archive-worker.py
+          bash scripts/test-filetools43-native-gate.sh
           python3 scripts/test-signing-hotpath43.py
           python3 scripts/test-archive-reuse43.py
           python3 scripts/test-signing-rawcopy43.py
