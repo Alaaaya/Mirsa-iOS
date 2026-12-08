@@ -2780,10 +2780,59 @@ mod archive_inspection_tests {
     }
     #[test] fn selective_inspection_accepts_resource_over_old_512mib_cap_without_reading_it() {
         let t=temp();let ipa=t.join("a.ipa");
-        fixture(&ipa,&[("Payload/Test.app/Assets.car",b"not decompressed")],"Main");
-        // Metadata-only sparse resource fixture: a 600 MiB resource with a
-        // plausible 2 MiB compressed size, never opened by selective inspection.
-        patched_size(&ipa,600*1024*1024,2*1024*1024);
+        fixture(&ipa,&[],"Main");
+        // Write a real 600 MiB Deflate stream in bounded chunks, with truthful
+        // sizes and CRC. Selective inspection must never decompress this entry.
+        let file = fs::OpenOptions::new().read(true).write(true).open(&ipa).unwrap();
+        let mut writer = ZipWriter::new_append(file).unwrap();
+        writer.start_file("Payload/Test.app/Assets.car", SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(6))).unwrap();
+        // A deterministic incompressible prefix keeps this valid resource
+        // below the unchanged input compression-ratio limit.
+        let mut chunk = [0u8; 64 * 1024];
+        let mut state = 0x1234_5678_9abc_def0u64;
+        for byte in &mut chunk {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = state as u8;
+        }
+        for _ in 0..(1024 * 1024 / chunk.len()) {
+            writer.write_all(&chunk).unwrap();
+        }
+        chunk.fill(0);
+        for _ in 0..(599 * 1024 * 1024 / chunk.len()) {
+            writer.write_all(&chunk).unwrap();
+        }
+        drop(writer.finish().unwrap());
+
+        // Reserve a sparse 2 MiB data region before the central directory.
+        // Keep the genuine compressed size; the gap is not compressed input.
+        let bytes = fs::read(&ipa).unwrap();
+        let eocd = bytes.len() - 22; // This fixture has no ZIP comment.
+        assert_eq!(&bytes[eocd..eocd + 4], b"PK\x05\x06");
+        let central = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+        let mut tail = bytes[central..].to_vec();
+        let new_central = 2 * 1024 * 1024;
+        assert!(central < new_central);
+        let relative_eocd = eocd - central;
+        tail[relative_eocd + 16..relative_eocd + 20]
+            .copy_from_slice(&(new_central as u32).to_le_bytes());
+        let mut file = fs::OpenOptions::new().write(true).open(&ipa).unwrap();
+        file.set_len(new_central as u64).unwrap();
+        file.seek(SeekFrom::Start(new_central as u64)).unwrap();
+        file.write_all(&tail).unwrap();
+        drop(file);
+        let mut archive = ZipArchive::new(File::open(&ipa).unwrap()).unwrap();
+        let resource = archive.by_name("Payload/Test.app/Assets.car").unwrap();
+        assert_eq!(resource.size(), 600 * 1024 * 1024);
+        assert!(resource.size() <= resource.compressed_size() * 1000,
+            "Fixture must satisfy the unchanged input compression-ratio guard");
+        assert!(resource.data_start() + resource.compressed_size() <= new_central as u64,
+            "The genuine compressed stream must fit the sparse 2 MiB data region");
+        drop(resource);
+        drop(archive);
         extract_inspection(&ipa,&t.join("x")).unwrap();
         assert!(!t.join("x/Payload/Test.app/Assets.car").exists());
         fs::remove_dir_all(t).unwrap();
