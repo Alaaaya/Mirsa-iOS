@@ -22,8 +22,9 @@ enum PortableBackup43 {
     static let fm = FileManager.default
     /// Normalize only the OS-owned alias, never user-controlled directory links.
     static func systemContainerURL(_ url: URL) -> URL {
-        #if os(iOS)
-        if url.path.hasPrefix("/var/"), URL(fileURLWithPath: "/var").resolvingSymlinksInPath().path == "/private/var" {
+        #if os(iOS) || os(macOS)
+        let target = try? fm.destinationOfSymbolicLink(atPath: "/var")
+        if url.path.hasPrefix("/var/"), target == "private/var" || target == "/private/var" {
             return URL(fileURLWithPath: "/private" + url.path)
         }
         #endif
@@ -53,9 +54,12 @@ enum PortableBackup43 {
         section.rawValue + "/" + path.lowercased()
     }
     static func checkedRoot(_ root: URL) throws {
-        guard root.isFileURL, root.path.hasPrefix("/") else { throw Failure.forbidden }
+        guard root.isFileURL, root.path.hasPrefix("/"), !root.pathComponents.contains(".."),
+              !root.pathComponents.contains(".") else { throw Failure.forbidden }
         var current = URL(fileURLWithPath: "/", isDirectory: true)
-        for component in root.standardizedFileURL.pathComponents.dropFirst() {
+        // Foundation standardization can turn /private/var back into the /var symlink.
+        // Use only the explicit OS-prefix mapping, retaining every user component.
+        for component in systemContainerURL(root).pathComponents.dropFirst() {
             current.appendPathComponent(component)
             let attrs = try fm.attributesOfItem(atPath: current.path)
             guard attrs[.type] as? FileAttributeType == .typeDirectory else { throw Failure.forbidden }
@@ -67,7 +71,7 @@ enum PortableBackup43 {
         var parent = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard parent >= 0 else { throw Failure.forbidden }
         defer { close(parent) }
-        let parts = file.pathComponents.dropFirst()
+        let parts = systemContainerURL(file).pathComponents.dropFirst()
         for part in parts.dropLast() {
             let next = openat(parent, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             guard next >= 0 else { throw Failure.forbidden }
@@ -129,15 +133,28 @@ enum PortableBackup43 {
             }
         }
     }
-    static func walk(_ root: URL) throws -> [(String, URL)] {
-        try checkedRoot(root)
+    /// Bound names by components after OS-prefix mapping, never by blind byte slicing.
+    /// Do not resolve arbitrary links here: callers still inspect their original filesystem nodes.
+    static func relativePath(_ file: URL, in root: URL) throws -> String {
+        let base = systemContainerURL(root).pathComponents
+        let components = systemContainerURL(file).pathComponents
+        guard !base.contains(".."), !components.contains(".."),
+              !base.contains("."), !components.contains("."),
+              components.count > base.count, components.starts(with: base) else { throw Failure.forbidden }
+        let relative = components.dropFirst(base.count).joined(separator: "/")
+        guard safePath(relative) else { throw Failure.forbidden }
+        return relative
+    }
+    static func walk(_ suppliedRoot: URL) throws -> [(String, URL)] {
+        try checkedRoot(suppliedRoot)
+        let root = systemContainerURL(suppliedRoot)
         var enumerationError: Error?
         guard let walker = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [], errorHandler: { _, error in enumerationError = error; return false }) else { throw Failure.invalid }
         var result: [(String, URL)] = [], count = 0
         for case let file as URL in walker {
             count += 1
             guard count <= maxEntries * 2 else { throw Failure.limit }
-            let relative = String(file.path.dropFirst(root.path.count + 1))
+            let relative = try relativePath(file, in: root)
             let attrs = try fm.attributesOfItem(atPath: file.path)
             let type = attrs[.type] as? FileAttributeType
             guard type == .typeDirectory || type == .typeRegular else { throw Failure.forbidden }

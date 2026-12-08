@@ -154,6 +154,45 @@ try PortableBackup43.recoverTransactions(roots:[.workspaces:committedA,.lists:co
 try require(Data(contentsOf:committedA.appendingPathComponent("nested/file.txt"))==Data("original".utf8))
 try require(Data(contentsOf:committedB.appendingPathComponent("list.json"))==Data("[]".utf8))
 try require(fm.contentsOfDirectory(atPath:committedTX.path).isEmpty)
+
+// The physical /private/var spelling must not be standardized back into /var.
+// This executes on macOS CI and in the isolated Linux Apple-layout reproduction.
+#if os(macOS) || PORTABLE43_ALIAS_LAYOUT
+if ["private/var", "/private/var"].contains((try? fm.destinationOfSymbolicLink(atPath: "/var")) ?? "") {
+    let physical = URL(fileURLWithPath: "/private/var/tmp/portable43-alias-" + UUID().uuidString)
+    try fm.createDirectory(at: physical, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: physical) }
+    let alias = URL(fileURLWithPath: String(physical.path.dropFirst("/private".count)))
+    try put(physical, "nested/file.txt", Data("alias-payload".utf8))
+    for spelling in [physical, alias] {
+        try PortableBackup43.checkedRoot(spelling)
+        try require(PortableBackup43.regularData(spelling.appendingPathComponent("nested/file.txt")) == Data("alias-payload".utf8))
+        try require(PortableBackup43.walk(spelling).map { $0.0 } == ["nested/file.txt"])
+        let exported = base.appendingPathComponent("alias-" + UUID().uuidString)
+        try PortableBackup43.export(roots: [.files: spelling], to: exported, digest: digest)
+        try require(PortableBackup43.inspect(from: exported, digest: digest).manifest.entries.map { $0.path } == ["nested/file.txt"])
+        for other in [physical, alias] {
+            try require(PortableBackup43.relativePath(other.appendingPathComponent("nested/file.txt"), in: spelling) == "nested/file.txt")
+        }
+        fails { _ = try PortableBackup43.relativePath(spelling.appendingPathExtension("outside").appendingPathComponent("x"), in: spelling) }
+        fails { _ = try PortableBackup43.relativePath(outside.appendingPathComponent("outside.txt"), in: spelling) }
+        let rootLink = spelling.appendingPathComponent("root-link")
+        try fm.createSymbolicLink(at: rootLink, withDestinationURL: source)
+        fails { try PortableBackup43.checkedRoot(rootLink) }
+        fails { _ = try PortableBackup43.walk(rootLink) }
+        fails { _ = try PortableBackup43.regularData(rootLink.appendingPathComponent("nested/file.txt")) }
+        fails { try PortableBackup43.checkedRoot(rootLink.appendingPathComponent("nested")) }
+        fails { _ = try PortableBackup43.walk(spelling) }
+        try fm.removeItem(at: rootLink)
+        let leaf = spelling.appendingPathComponent("leaf-link")
+        try fm.createSymbolicLink(at: leaf, withDestinationURL: source.appendingPathComponent("nested/file.txt"))
+        fails { _ = try PortableBackup43.regularData(leaf) }
+        fails { _ = try PortableBackup43.walk(spelling) }
+        try fm.removeItem(at: leaf)
+    }
+    checkpoint("bidirectional OS-alias boundary and link regressions completed")
+}
+#endif
 print("PASS \(checks) production portable backup checks")
 '''
 with tempfile.TemporaryDirectory(prefix='portable43-driver-') as tmp:

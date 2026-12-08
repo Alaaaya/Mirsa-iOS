@@ -58,7 +58,7 @@ enum PortableBackup43NativeSchema {
         return roots
     }
     private static func ensureDirectory(_ url: URL) throws {
-        guard url.isFileURL, url.pathComponents == url.standardizedFileURL.pathComponents else {
+        guard url.isFileURL, !url.pathComponents.contains("."), !url.pathComponents.contains("..") else {
             throw SchemaError.invalid("root")
         }
         var current = URL(fileURLWithPath: "/", isDirectory: true)

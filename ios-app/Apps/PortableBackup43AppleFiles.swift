@@ -20,12 +20,7 @@ enum PortableBackup43AppleFiles {
     }
     /// The system /var alias is the only accepted ancestor alias. User-controlled links remain rejected.
     static func systemURL(_ url: URL) -> URL {
-        #if os(iOS)
-        if url.path.hasPrefix("/var/"), URL(fileURLWithPath: "/var").resolvingSymlinksInPath().path == "/private/var" {
-            return URL(fileURLWithPath: "/private" + url.path)
-        }
-        #endif
-        return url
+        PortableBackup43.systemContainerURL(url)
     }
     static func group() -> URL? {
         guard let name = Bundle.main.object(forInfoDictionaryKey: "MirsaSharedGroupIdentifier") as? String,
