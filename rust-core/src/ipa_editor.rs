@@ -15,6 +15,8 @@ mod hook_engine;
 mod injection_methods;
 #[path = "tweak_targets.rs"]
 mod tweak_targets;
+#[path = "plugin_replacement.rs"]
+mod plugin_replacement;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -1689,6 +1691,7 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "deb_tweak" => extract_deb_bounded(Path::new(&r.input), Path::new(&r.output), 128 * 1024 * 1024, 128 * 1024 * 1024, 20_000),
         "incoming_profile" => crate::personal_sign::incoming_ipa::inspect_profile(Path::new(&r.input),Path::new(&r.output)),
         "incoming_preview" => crate::personal_sign::incoming_ipa::inspect(Path::new(&r.input),Path::new(&r.output)),
+        "replacement_candidates" => plugin_replacement::candidates(Path::new(&r.input),Path::new(r.libraries.first().ok_or("Replacement source missing")?),Path::new(&r.output)),
         "existing_libraries" => existing_libraries::inspect(Path::new(&r.input),Path::new(&r.output)),
         "edit_existing_libraries" => existing_libraries::apply(Path::new(&r.input), &r.existing_library_edits),
         "dependencies" => {

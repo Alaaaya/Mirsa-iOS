@@ -385,7 +385,17 @@ struct PersonalProjectDetailView: View {
                     Button { moveComponent(comp.id, 1) } label: { Image(systemName: "arrow.down") }.disabled(index == comps.count - 1)
                 }.buttonStyle(.mirsaPress)
                 Divider()
-                methodControls(comp)
+                if let staged = draft.originalPluginReplacements?[comp.id] {
+                    Text(personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath)
+                        .font(.caption).textSelection(.enabled)
+                    Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(.secondary)
+                    Button(personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط")) {
+                        draft.originalPluginReplacements?.removeValue(forKey: comp.id)
+                    }
+                } else {
+                    methodControls(comp)
+                }
+                replacementControls(comp)
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
@@ -508,6 +518,57 @@ struct PersonalProjectDetailView: View {
             Label(targetsLoading ? tr("Reading app…", "عم أقرأ التطبيق…", ckb: "ئەپەکە دەخوێنرێتەوە…", kmr: "Sepan tê xwendin…") : tr("Reload targets", "إعادة تحميل الأهداف", ckb: "دووبارە بارکردنی ئامانجەکان", kmr: "Armancan ji nû ve bar bike"), systemImage: "arrow.clockwise")
         }.disabled(targetsLoading)
     }
+    @State private var replacementChoices: [String: [OriginalPluginReplacement]] = [:]
+    @State private var replacementLoading = false
+    @ViewBuilder private func replacementControls(_ comp: TweakComponent) -> some View {
+        if comp.url.pathExtension == "dylib" && draft.originalPluginReplacements?[comp.id] == nil {
+            Menu {
+                Button(personalText("Find compatible originals", "بحث عن إضافات أصلية متوافقة")) {
+                    loadReplacementChoices(comp)
+                }.disabled(replacementLoading)
+                ForEach(replacementChoices[comp.id] ?? []) { record in
+                    Button(record.bundledPath + " · " + record.owner + " · " + record.loadPath) {
+                        var records = draft.originalPluginReplacements ?? [:]
+                        records[comp.id] = record
+                        draft.originalPluginReplacements = records
+                    }
+                }
+            } label: {
+                Label(personalText("Replace original plugin…", "استبدال إضافة أصلية…"), systemImage: "arrow.triangle.2.circlepath")
+                    .font(.caption).frame(minHeight: 44)
+            }
+        }
+    }
+    private func loadReplacementChoices(_ comp: TweakComponent) {
+        guard !replacementLoading else { return }
+        replacementLoading = true
+        replacementChoices[comp.id] = nil
+        let input = library.url(app)
+        let source = comp.url
+        let componentID = comp.id
+        Task {
+            do {
+                let choices = try await Task.detached(priority: .userInitiated) {
+                    let stage = FileManager.default.temporaryDirectory.appendingPathComponent("replacement-\(UUID().uuidString)", isDirectory: true)
+                    defer { try? FileManager.default.removeItem(at: stage) }
+                    try IPAEditorService.run("extract", input: input, output: stage)
+                    let original = try IPAEditorService.app(in: stage)
+                    let out = stage.appendingPathComponent("replacement-options.json")
+                    try IPAEditorService.run("replacement_candidates", input: original, output: out, libraries: [source])
+                    guard let size = try out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 8 * 1024 * 1024 else {
+                        throw SideloadError.message("Replacement inventory exceeds limits.")
+                    }
+                    return try JSONDecoder().decode([OriginalPluginReplacement].self, from: Data(contentsOf: out))
+                }.value
+                replacementChoices[componentID] = choices
+                if choices.isEmpty {
+                    message = personalText("No compatible original dylib found. Replacement requires thin arm64 code with the same install identity, dependencies and platform metadata. Framework packages are not supported.", "ما لقيت إضافة أصلية متوافقة. لازم dylib بمعمارية arm64 ونفس هوية التحميل والاعتماديات ومعلومات النظام. حزم framework غير مدعومة للاستبدال.")
+                }
+            } catch { message = error.localizedDescription }
+            replacementLoading = false
+        }
+    }
+
     @ViewBuilder private func methodControls(_ comp: TweakComponent) -> some View {
         let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
         let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
@@ -1152,12 +1213,16 @@ struct PersonalProjectDetailView: View {
             options.draftRevision = try PersonalInjectionProof.revision(draft)
             let targets = draft.tweakTargets ?? [:]
             let methods = draft.injectionMethods ?? [:]
-            if comps.contains(where: { targets[$0.id] != nil || methods[$0.id] != nil }) {
-                guard injectionCaps.mainTarget != nil else { message = personalText("Load targets first.", "حمّل الأهداف أولاً."); return }
+            if comps.contains(where: { targets[$0.id] != nil || methods[$0.id] != nil || draft.originalPluginReplacements?[$0.id] != nil }) {
+                guard injectionCaps.mainTarget != nil || comps.allSatisfy({ draft.originalPluginReplacements?[$0.id] != nil }) else { message = personalText("Load targets first.", "حمّل الأهداف أولاً."); return }
                 // #53: name the failing tweak + method + target instead of one
                 // generic sentence for every PlanError (audit b-12).
                 var entries: [InjectionPlanEntry] = []
                 for c in comps {
+                    if let replacement = draft.originalPluginReplacements?[c.id] {
+                        entries.append(InjectionPlanEntry(id: c.id, library: c.url.path, target: replacement.owner, method: .direct, replacement: replacement))
+                        continue
+                    }
                     do {
                         entries.append(try InjectionMethodStore.entry(id: c.id, library: c.url.path, tweakTarget: targets[c.id], methods: draft.injectionMethods, legacyDirect: draft.directInjection,
                                                                        processTargets: draft.injectionProcessTargets, sharedTargets: draft.injectionSharedTargets, caps: injectionCaps))

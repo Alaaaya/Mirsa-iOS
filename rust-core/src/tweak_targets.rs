@@ -9,6 +9,7 @@ pub(super) struct Injection {
  #[serde(default)] pub(super) method: Option<String>,
  #[serde(default)] pub(super) targets: Vec<String>,
  #[serde(default, alias="sharedTarget")] pub(super) shared_target: Option<String>,
+ #[serde(default)] pub(super) replacement: Option<plugin_replacement::Replacement>,
 }
 fn json(out: &Path, value: &impl Serialize)->Result<()> { fs::write(out,serde_json::to_vec(value).map_err(err)?).map_err(|e| io_err(out, "write", e)) }
 fn executable(bundle:&Path)->Result<String>{
@@ -52,12 +53,18 @@ pub(super) fn package_roots(root:&Path,out:&Path)->Result<()> {
 }
 fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
  if items.is_empty() || items.len()>64 || order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
- let available=targets(app)?;let mut ids=HashSet::new();let mut groups:BTreeMap<(String,bool),Vec<String>>=BTreeMap::new();let mut destinations=HashSet::new();
+ let available=targets(app)?;let mut replacements=Vec::new();let mut ids=HashSet::new();let mut groups:BTreeMap<(String,bool),Vec<String>>=BTreeMap::new();let mut destinations=HashSet::new();
  let mut group_sequence=Vec::new();
  let mut sorted=items.to_vec();
  sorted.sort_by(|a,b|order.iter().position(|x|x==&a.id).unwrap_or(usize::MAX).cmp(&order.iter().position(|x|x==&b.id).unwrap_or(usize::MAX)).then(a.id.cmp(&b.id)));
  for item in sorted {
   if item.id.is_empty() || item.id.len()>4096 || !ids.insert(item.id){return Err("Duplicate or invalid stable tweak id".into())}
+  if let Some(record)=&item.replacement {
+   if item.method.as_deref()!=Some("direct")||!item.targets.is_empty()||item.shared_target.is_some()||item.target!=record.owner{return Err("replacement_conflicting_injection_options".into())}
+   let destination=plugin_replacement::validate(app,Path::new(&item.library),record)?;
+   if !destinations.insert(destination.to_string_lossy().to_lowercase()){return Err("duplicate_replacement_destination".into())}
+   replacements.push((item.library.clone(),record.clone()));continue
+  }
   let method=item.method.as_deref().unwrap_or(if loader{"load_control"}else{"direct"});
   if !matches!(method,"direct"|"load_control"|"shared_library"|"separate_extension"){return Err("unknown_injection_method".into())}
   let selected=if item.targets.is_empty(){vec![item.target.clone()]}else{item.targets.clone()};
@@ -97,6 +104,9 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
  // before hashing resources and enclosing frameworks/extensions before outer app.
  // Preserve first encounter ordering of method groups. A prepend pass is
  // executed in reverse so the final Mach-O command sequence stays ordered.
+ // Validation completes before any replacement. A colliding ordinary injection
+ // still fails above. All edits are confined to the disposable signing tree.
+ for (source,record) in &replacements {plugin_replacement::apply(app,Path::new(source),record)?;}
  if first {group_sequence.reverse();}
  for (id,use_loader) in group_sequence {
   let libraries=groups.remove(&(id.clone(),use_loader)).ok_or("Missing injection group")?;
@@ -210,7 +220,7 @@ pub(super) fn checked_ipa_tree(root: &Path) -> Result<()> {
  fn fixture(kind:u32)->Vec<u8>{let mut d=vec![0;4096];for(o,v)in[(0,0xfeedfacf),(4,0x100000c),(12,kind),(16,1),(20,152),(32,0x19),(36,152),(96,1),(152,1024)]{put32(&mut d,o,v)}d[80..88].copy_from_slice(&4096u64.to_le_bytes());d[144..152].copy_from_slice(&16u64.to_le_bytes());d}
  fn bundle(p:&Path,exe:&str,kind:u32){fs::create_dir_all(p).unwrap();fs::write(p.join(exe),fixture(kind)).unwrap();let mut d=plist::Dictionary::new();d.insert("CFBundleExecutable".into(),plist::Value::String(exe.into()));plist::Value::Dictionary(d).to_file_xml(p.join("Info.plist")).unwrap()}
  fn setup(tag:&str)->(PathBuf,PathBuf){let p=std::env::temp_dir().join(format!("mirsa-targets-{}-{tag}",std::process::id()));let _=fs::remove_dir_all(&p);let app=p.join("A.app");bundle(&app,"Main",2);(p,app)}
- fn item(id:&str,lib:&Path,target:&str)->Injection{Injection{id:id.into(),library:lib.to_string_lossy().into(),target:target.into(),method:None,targets:Vec::new(),shared_target:None}}
+ fn item(id:&str,lib:&Path,target:&str)->Injection{Injection{id:id.into(),library:lib.to_string_lossy().into(),target:target.into(),method:None,targets:Vec::new(),shared_target:None,replacement:None}}
  #[test]fn framework_tweak_with_nested_rpath_dependency_injects(){
  // #51: iGameGod shape — a framework tweak whose executable links an
  // @rpath dylib shipped INSIDE the framework. Must inject like a dylib.

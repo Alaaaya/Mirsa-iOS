@@ -57,6 +57,20 @@ requireThrow { _ = try presets.merging(custom:Data("not plist".utf8)) }
 let array = try PropertyListSerialization.data(fromPropertyList:["x"],format:.xml,options:0)
 requireThrow { _ = try presets.merging(custom:array) }
 requireThrow { _ = try presets.merging(custom:Data(repeating:65,count:65_537)) }
+
+let replacement = OriginalPluginReplacement(owner:"Main", loadPath:"@loader_path/Frameworks/A.dylib", bundledPath:"Frameworks/A.dylib", originalSha256:String(repeating:"a",count:64), sourceSha256:String(repeating:"b",count:64))
+let oldPlan = Data(#"{"id":"a","library":"/stage/A.dylib","target":"Main","method":"direct"}"#.utf8)
+let oldEntry = try JSONDecoder().decode(InjectionPlanEntry.self,from:oldPlan)
+precondition(oldEntry.replacement == nil && oldEntry.json["replacement"] == nil)
+var staged = InjectionPlanEntry(id:"a",library:"/stage/A.dylib",target:replacement.owner,method:.direct,replacement:replacement)
+let payload = staged.json["replacement"] as! [String:String]
+precondition(payload["owner"] == "Main" && payload["bundledPath"] == replacement.bundledPath)
+precondition(payload["sourceSha256"] == replacement.sourceSha256 && payload["originalSha256"] == replacement.originalSha256)
+let replacementData = try JSONEncoder().encode(staged)
+let restored = try JSONDecoder().decode(InjectionPlanEntry.self,from:replacementData)
+precondition(restored == staged)
+staged.replacement = nil
+precondition(staged.json["replacement"] == nil)
 let encoded = try JSONEncoder().encode(presets)
 try check(try JSONDecoder().decode(SigningTools43EntitlementPresets.self,from:encoded) == presets)
 presets = SigningTools43EntitlementPresets()

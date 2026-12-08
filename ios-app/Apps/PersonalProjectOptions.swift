@@ -128,6 +128,7 @@ struct PersonalProjectDraft: Codable, Equatable {
     var bundleOverlay: BundleOverlay? = nil
     var appliedTweakIDs: [UUID]? = nil
     var existingLibraryEdits: [ExistingLibraryEdit]? = nil
+    var originalPluginReplacements: [String: OriginalPluginReplacement]? = nil
 }
 
 /// Original IPA dependency provenance, not an assertion that a dependency was injected.

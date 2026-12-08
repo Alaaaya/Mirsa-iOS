@@ -130,6 +130,16 @@ struct InjectionCapabilities: Sendable, Equatable {
     }
 }
 
+/// A staged exact dependency identity, revalidated by Rust on the signing copy.
+struct OriginalPluginReplacement: Codable, Sendable, Equatable, Identifiable {
+    var owner: String
+    var loadPath: String
+    var bundledPath: String
+    var originalSha256: String
+    var sourceSha256: String
+    var id: String { owner + "|" + loadPath }
+}
+
 /// One inject_plan entry. targets/sharedTarget are optional and only emitted when set.
 struct InjectionPlanEntry: Codable, Sendable, Equatable {
     var id: String
@@ -138,11 +148,17 @@ struct InjectionPlanEntry: Codable, Sendable, Equatable {
     var method: InjectionMethod
     var targets: [String]? = nil
     var sharedTarget: String? = nil
+    var replacement: OriginalPluginReplacement? = nil
 
     var json: [String: Any] {
         var d: [String: Any] = ["id": id, "library": library, "target": target, "method": method.rawValue]
         if let targets { d["targets"] = targets }
         if let sharedTarget { d["sharedTarget"] = sharedTarget }
+        if let replacement {
+            d["replacement"] = ["owner": replacement.owner, "loadPath": replacement.loadPath,
+                                "bundledPath": replacement.bundledPath, "originalSha256": replacement.originalSha256,
+                                "sourceSha256": replacement.sourceSha256]
+        }
         return d
     }
 }
