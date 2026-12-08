@@ -1,0 +1,11 @@
+--- a/ios-app/Apps/PersonalCertificateView.swift
++++ b/ios-app/Apps/PersonalCertificateView.swift
+@@ -289,6 +289,8 @@
+         ])
+     }
+     @MainActor static func signWithConsent(_ operation: @escaping (Bool) throws -> PersonalCertificateSigner.Result) async throws -> PersonalCertificateSigner.Result {
++        let portableMutation = try PortableBackup43Ownership.shared.beginMutation()
++        defer { PortableBackup43Ownership.shared.endMutation(portableMutation) }
+         do { return try await signOnWorker { try operation(false) } }
+         catch let warning as PersonalEncryptionWarning {
+             guard await warning.confirm() else {

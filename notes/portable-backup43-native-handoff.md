@@ -1,6 +1,6 @@
 # Native portable backup integration (43)
 
-All changes on mirsa/backup-native43 in /home/kit/mirsa43-backup-native. Integrate this branch atomically, never ownership helper alone.
+Atomic integration branch mirsa/backup-native43-atomic in /home/kit/mirsa43-backup-atomic, based on parent d700785. Original component branch mirsa/backup-native43 is not the final integration range. Integrate this branch atomically, never ownership helper alone.
 
 ## Startup and writer ownership
 
@@ -8,7 +8,7 @@ mirsa_swift_main configures/requires synchronous transaction recovery before Mir
 
 PortableBackup43Ownership gates native mutation leases across async work. Native library/tweak imports, delete/persist, browse migration, icon extraction, draft writes, PersonalSigningOperation, queued install, auto-update and OTA flows are fenced. Strict draft flush is completed before exclusive backup access.
 
-Parent owns PersonalCertificateView.swift. Apply /tmp/mirsa43-backup-signing-lease.patch to PersonalCertificateSigner.signWithConsent in the parent integration, retaining the lease over awaited worker execution and encryption-consent retry. This file is intentionally untouched here. Helper API is beginMutation()/endMutation(token). Do not ship the native fence without the parent sign hook.
+Parent owns PersonalCertificateView.swift. Apply notes/portable-backup43-parent-signing-lease.patch (also copied to /tmp/mirsa43-backup-signing-lease.patch) to PersonalEncryptionWarning.signWithConsent in the parent integration, retaining the lease over awaited worker execution and encryption-consent retry. This file is intentionally untouched here. Helper API is beginMutation()/endMutation(token). Do not ship the native fence without the parent sign hook.
 
 ## Native host
 
@@ -28,5 +28,13 @@ Private-certificate recovery encryption exists as isolated source but no product
 
 ## Verification
 
-On guard with Swift 6.0.3, production core has 75 runtime checks passing, explicit settings 13, inbox 23 (including fresh-process pending reads), ownership 22 and strict production draft writer runtime. Modified Swift source parses successfully, including native host/UI and writer callsites.
+On guard with Swift 6.0.3, production core has 78 runtime checks passing, explicit settings 13, inbox 23 (including fresh-process pending reads), ownership 22 and strict production draft writer runtime. Modified Swift source parses successfully, including native host/UI and writer callsites.
 This is NOT Apple SDK typechecking, CryptoKit runtime validation, iOS/provider testing or a verified IPA. Parent must run native Apple SDK build and the native recovery envelope harness, then test local Files export/import, provider cancellation/failure, signing-vs-backup conflict, interrupted startup recovery and live-editor reload on device. No IPA delivered by this integration task.
+
+## Parent hook and resolved integration conflict
+
+The tracked patch adds beginMutation immediately on entry to PersonalEncryptionWarning.signWithConsent and defers endMutation. Scope encloses the first awaited signOnWorker, the encryption confirmation, and the retry worker. DispatchQueue workers complete their continuation before the async frame exits, so cancellation does not release the lease while synchronous signing still runs. Outer PersonalSigningOperation, queue install, automatic update and OTA operations also retain their own leases through final publication.
+
+The sole conflict against d700785 was PersonalProjectDetailView draft.onChange. Resolution keeps cancelReplacementDiscovery() FIRST, then the restoredDraftBaseline equality short-circuit, then normal draft scheduling. Both cancellation protection and no-autosave-on-restored-editor semantics are preserved.
+
+Apply the entire atomic range and tracked parent patch before compiling or publishing. Do not test or ship intermediate helper commits. PersonalCertificateView remains parent-owned and unchanged in this branch. Check patch applicability with git apply --check notes/portable-backup43-parent-signing-lease.patch.
