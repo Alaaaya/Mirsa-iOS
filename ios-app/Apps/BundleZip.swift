@@ -151,7 +151,12 @@ enum BundleZipWriter {
     /// non-media and stores large already-compressed media; maximum
     /// deflates everything, including large media.
     static func write(tree: URL, rootName: String, to dest: URL,
-                      level: MirsaCompressionLevel = MirsaSigningSettings.compressionLevel) throws {
+                      level: MirsaCompressionLevel = MirsaSigningSettings.compressionLevel,
+                      password: String? = nil) throws {
+        if let password {
+            try EncryptedZip43.write(tree: tree, rootName: rootName, to: dest, password: password, level: level)
+            return
+        }
         let fm = FileManager.default
         guard fm.createFile(atPath: dest.path, contents: nil) else { throw BundleFileError.conflict("cannot create archive") }
         let out = try FileHandle(forWritingTo: dest); defer { try? out.close() }
@@ -291,7 +296,11 @@ enum BundleZipWriter {
 
 /// Safe extraction on top of ZipReader (no zip64, bounded sizes, no symlinks, no traversal).
 enum BundleZipExtractor {
-    static func extract(archive: URL, to dest: URL) throws {
+    static func extract(archive: URL, to dest: URL, password: String? = nil) throws {
+        if let password {
+            try EncryptedZip43.extract(archive: archive, to: dest, password: password)
+            return
+        }
         let fm = FileManager.default
         var limits = IPALimits()
         limits.maxEntries = FileToolsLimits.maxTreeEntries
