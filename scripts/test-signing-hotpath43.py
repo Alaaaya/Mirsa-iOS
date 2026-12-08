@@ -9,6 +9,7 @@ ota = (root/'ios-app/Apps/CertificateOTA.swift').read_text()
 signer = (root/'ios-app/Apps/PersonalCertificateView.swift').read_text()
 stub = r"""
 import Foundation
+enum IPAEditorService { static func run(_ operation: String, input: URL) throws {} }
 enum MirsaContainerCleanup {
     struct Result { var bytes: Int64 = 0; var removed = 0 }
     enum Scope { case temporary, caches }
@@ -101,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
 assert 'defer { cleanupBatch.finish() }' in ota
 assert 'cleanupBatch.append(stage)' in ota
 assert 'cleanupBatch: cleanupBatch' in ota
-assert 'else { MirsaManagedTmp.endDeferred(stage) }' in signer
+assert 'else { MirsaManagedTmp.endDeferred(stage, archiveReuseRoot: archiveRoot) }' in signer
 assert 'cleanup-sign-including-sweep' not in signer
 assert 'Task { @MainActor in' in ota[ota.index('let archiveVersion'):ota.index('ready-for-ota-route-total')]
 assert 'return try CertificateInstall.retain' in ota

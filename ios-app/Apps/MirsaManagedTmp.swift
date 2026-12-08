@@ -16,12 +16,12 @@ enum MirsaManagedTmp {
     /// installer handoff (or failure/cancellation), not merely through signing.
     final class CleanupBatch: @unchecked Sendable {
         private let lock = NSLock()
-        private var pending: [URL] = []
+        private var pending: [(directory: URL, archiveReuseRoot: URL?)] = []
         private var finished = false
-        func append(_ dir: URL) {
+        func append(_ dir: URL, archiveReuseRoot: URL? = nil) {
             lock.lock()
-            if finished { lock.unlock(); MirsaManagedTmp.endDeferred(dir); return }
-            pending.append(dir)
+            if finished { lock.unlock(); MirsaManagedTmp.endDeferred(dir, archiveReuseRoot: archiveReuseRoot); return }
+            pending.append((dir, archiveReuseRoot))
             lock.unlock()
         }
         func finish() {
@@ -31,7 +31,7 @@ enum MirsaManagedTmp {
             let dirs = pending; pending.removeAll()
             lock.unlock()
             cleanupQueue.async {
-                for dir in dirs { MirsaManagedTmp.end(dir) }
+                for item in dirs { MirsaManagedTmp.end(item.directory, archiveReuseRoot: item.archiveReuseRoot) }
                 // One sweep per completed attempt, never one per workspace.
                 _ = MirsaManagedTmp.sweep(maxAge: 0)
             }
@@ -39,8 +39,8 @@ enum MirsaManagedTmp {
         deinit { finish() }
     }
 
-    static func endDeferred(_ dir: URL) {
-        cleanupQueue.async { end(dir) }
+    static func endDeferred(_ dir: URL, archiveReuseRoot: URL? = nil) {
+        cleanupQueue.async { end(dir, archiveReuseRoot: archiveReuseRoot) }
     }
     // Foundation can expose the same iOS workspace through /var or /private/var.
     // Every registry lookup, including directory enumeration, needs the same key.
@@ -84,7 +84,7 @@ enum MirsaManagedTmp {
         return dir
     }
 
-    static func end(_ dir: URL, root r: URL? = nil) {
+    static func end(_ dir: URL, root r: URL? = nil, archiveReuseRoot: URL? = nil) {
         guard let base = safeRoot(r ?? root), owned(dir, base: base),
               let checked = safeRoot(dir) else { return }
         let path = key(checked.path)
@@ -92,6 +92,13 @@ enum MirsaManagedTmp {
         guard !ending.contains(path) else { lock.unlock(); return }
         ending.insert(path)
         lock.unlock()
+        // Release the native private unlinked snapshot BEFORE root deletion,
+        // while Rust can still canonicalize the exact workspace identity.
+        // Signing callers provide this only through the utility cleanup queue.
+        // This optimization is best-effort and must never mask the attempt error.
+        if let archiveReuseRoot {
+            try? IPAEditorService.run("release_archive_reuse", input: archiveReuseRoot)
+        }
         // No traversal, recursive unlink or container scan under the registry lock.
         try? FileManager.default.removeItem(at: checked)
         lock.lock()

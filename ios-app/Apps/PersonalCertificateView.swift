@@ -533,24 +533,34 @@ private final class PreparedSigningCache: @unchecked Sendable {
     }
     private func key(ipa: URL, revision: String?) -> String { ipa.path + "|" + (revision ?? "") }
     func store(ipa: URL, revision: String?, stage: URL, root: URL, app: URL, info: [String: Any]) {
-        lock.lock(); defer { lock.unlock() }
-        if let old = entry { MirsaManagedTmp.end(old.stage) }
+        lock.lock()
+        let old = entry
         entry = Entry(key: key(ipa: ipa, revision: revision), storedAt: Date(), stage: stage, root: root, app: app, info: info)
+        lock.unlock()
+        // Replaced entries are definitively dead. Never do native or disk I/O
+        // under the cache lock or on the UI caller.
+        if let old, old.stage != stage {
+            MirsaManagedTmp.endDeferred(old.stage, archiveReuseRoot: old.root)
+        }
     }
     func take(ipa: URL, revision: String?) -> (stage: URL, root: URL, app: URL, info: [String: Any])? {
-        lock.lock(); defer { lock.unlock() }
-        guard let e = entry, e.key == key(ipa: ipa, revision: revision) else { return nil }
+        lock.lock()
+        guard let e = entry, e.key == key(ipa: ipa, revision: revision) else { lock.unlock(); return nil }
         entry = nil
+        lock.unlock()
         if Date().timeIntervalSince(e.storedAt) >= 600 {
-            MirsaManagedTmp.end(e.stage)
+            MirsaManagedTmp.endDeferred(e.stage, archiveReuseRoot: e.root)
             return nil
         }
+        // Consent retry transfers BOTH the live tree and native provenance.
         return (e.stage, e.root, e.app, e.info)
     }
     func discardAll() {
-        lock.lock(); defer { lock.unlock() }
-        if let old = entry { MirsaManagedTmp.end(old.stage) }
+        lock.lock()
+        let old = entry
         entry = nil
+        lock.unlock()
+        if let old { MirsaManagedTmp.endDeferred(old.stage, archiveReuseRoot: old.root) }
     }
 }
 
@@ -835,8 +845,9 @@ enum PersonalCertificateSigner {
         }
         defer {
             if !keepStage {
-                if let cleanupBatch { cleanupBatch.append(stage) }
-                else { MirsaManagedTmp.endDeferred(stage) }
+                let archiveRoot = stage.appendingPathComponent("archive", isDirectory: true)
+                if let cleanupBatch { cleanupBatch.append(stage, archiveReuseRoot: archiveRoot) }
+                else { MirsaManagedTmp.endDeferred(stage, archiveReuseRoot: archiveRoot) }
             }
         }
         let root: URL
