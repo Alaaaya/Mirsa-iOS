@@ -107,7 +107,8 @@ struct PersonalProjectDraft: Codable, Equatable {
     var iconPNG: Data? = nil
     var customEntitlements: Data? = nil
     var customEntitlementsName: String? = nil
-    /// Default is direct (LCSign-style): new projects inject directly into the main executable, bypassing LoadControl.
+    var signingEntitlementPresets: SigningTools43EntitlementPresets? = nil
+    /// Default is direct: new projects inject directly into the main executable, bypassing LoadControl.
     /// Stored values are never rewritten — a stored false still means LoadControl for that project.
     var directInjection: Bool? = true
     /// component id (uuid:path) -> InjectionMethod raw value. Absent = migrate from legacy directInjection.

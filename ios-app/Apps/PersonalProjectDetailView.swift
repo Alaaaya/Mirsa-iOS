@@ -361,6 +361,7 @@ struct PersonalProjectDetailView: View {
             tweakNotices
             let comps = visibleComponents()
             ForEach(Array(comps.enumerated()), id: \.element.id) { index, comp in
+                VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Button { removeComponent(comp) } label: {
                         Image(systemName: "minus.circle.fill").foregroundStyle(.red)
@@ -368,13 +369,16 @@ struct PersonalProjectDetailView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(comp.title).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         if comp.subtitle != comp.title { Text(comp.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                        methodControls(comp)
                     }
                     Spacer()
                     ShareLink(item: comp.url) { Image(systemName: "square.and.arrow.up") }
                     Button { moveComponent(comp.id, -1) } label: { Image(systemName: "arrow.up") }.disabled(index == 0)
                     Button { moveComponent(comp.id, 1) } label: { Image(systemName: "arrow.down") }.disabled(index == comps.count - 1)
-                }.buttonStyle(.mirsaPress).padding(10).background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }.buttonStyle(.mirsaPress)
+                Divider()
+                methodControls(comp)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }.lcCard()
     }
@@ -509,8 +513,12 @@ struct PersonalProjectDetailView: View {
                 .disabled(!injectionCaps.isEnabled(m, component: comp.id))
             }
         } label: {
-            Text((current?.title ?? tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")) + " ▾").font(.caption2).foregroundStyle(.secondary)
+            Label((current?.title ?? tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")), systemImage: "slider.horizontal.3")
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
         }
+        .accessibilityIdentifier("mirsa.injection.method." + comp.id)
         if let current {
             Text(configured ? current.explanation : tr("Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", "الافتراضي: يتم حقن الإضافات مباشرة في الملف التنفيذي الرئيسي، متجاوزة LoadControl؛ ولا يزال بإمكانك اختيار LoadControl يدوياً من القائمة.", ckb: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", kmr: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu."))
                 .font(.caption2).foregroundStyle(.secondary)
@@ -790,8 +798,29 @@ struct PersonalProjectDetailView: View {
                 }
                 Button { pickingEntitlements = true } label: { Image(systemName: "square.and.arrow.down") }
             }.buttonStyle(.mirsaPress)
+            entitlementPresetControls
         }
             )
+    }
+    private var entitlementPresetControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(personalText("Requested signing entitlements", "صلاحيات مطلوبة عند التوقيع")).font(.subheadline.weight(.semibold))
+            presetToggle(personalText("Debugger attachment", "إرفاق مصحّح الأخطاء"), \.debugger)
+            presetToggle(personalText("Increased memory limit", "زيادة حد الذاكرة"), \.increasedMemory)
+            presetToggle(personalText("Increased debugging memory", "زيادة ذاكرة تصحيح الأخطاء"), \.debuggingMemory)
+            presetToggle(personalText("Communication notifications", "إشعارات التواصل"), \.communicationNotifications)
+            Text(personalText("Requests, not guarantees. The profile and iOS decide what is allowed. Debugging memory is for development. Presets override matching custom keys only while enabled.", "هاي طلبات مو ضمان. البروفايل وiOS بيحددوا المسموح. ذاكرة التصحيح للتطوير. الخيارات المفعّلة بس بتتقدّم على نفس المفاتيح بالملف المخصص."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func presetToggle(_ title: String, _ key: WritableKeyPath<SigningTools43EntitlementPresets, Bool>) -> some View {
+        Toggle(title, isOn: Binding(get: {
+            (draft.signingEntitlementPresets ?? SigningTools43EntitlementPresets())[keyPath: key]
+        }, set: { value in
+            var presets = draft.signingEntitlementPresets ?? SigningTools43EntitlementPresets()
+            presets[keyPath: key] = value
+            draft.signingEntitlementPresets = presets
+        })).font(.subheadline)
     }
     private func settingSymbol(_ name: String, color: Color) -> some View {
         Image(systemName: name).font(.body).foregroundStyle(color)
@@ -1046,7 +1075,9 @@ struct PersonalProjectDetailView: View {
         options.useLoader = (draft.injectionMethods ?? [:]).isEmpty && draft.directInjection == false
         options.existingLibraryEdits = draft.existingLibraryEdits ?? []
         options.iconPNG = draft.iconPNG
-        options.customEntitlements = draft.customEntitlements
+        do {
+            options.customEntitlements = try (draft.signingEntitlementPresets ?? SigningTools43EntitlementPresets()).merging(custom: draft.customEntitlements)
+        } catch { message = error.localizedDescription; return }
         options.exportExtension = draft.exportExtension ?? "ipa"
         options.additionalProfiles = identities.filter { (draft.additionalProfileIDs ?? []).contains($0.id) }.map { $0.material.profile }
         let minimum = draft.minimumOS.trimmingCharacters(in: .whitespacesAndNewlines)
