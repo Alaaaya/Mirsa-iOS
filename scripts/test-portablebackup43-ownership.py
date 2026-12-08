@@ -32,7 +32,7 @@ final class NSHashTable<T: AnyObject> {
 }
 struct PersonalProjectDraft: Codable { var name = "" }
 """
-    harness = """
+    harness = r"""
 @main struct DraftTests {
     @MainActor static func main() async throws {
         let gate = PortableBackup43Ownership.shared
@@ -53,6 +53,21 @@ struct PersonalProjectDraft: Codable { var name = "" }
         gate.endExclusiveAccess()
         writer.schedule(PersonalProjectDraft(name: "after"), to: target)
         try await Task.sleep(nanoseconds: 40_000_000)
+        // Preserve the original deadline assertion until a native failure has
+        // captured evidence. Observe late completion without accepting it as a pass.
+        let completedAtDeadline = writes == ["99", "after"]
+        if !completedAtDeadline {
+            func diagnostic(_ message: String) {
+                FileHandle.standardError.write(Data((message + "\n").utf8))
+            }
+            diagnostic("draft deadline writes=\(writes)")
+            let deadline = ProcessInfo.processInfo.systemUptime + 2
+            while writes == ["99"], ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            diagnostic("draft bounded completion writes=\(writes)")
+        }
+        precondition(completedAtDeadline, "draft deadline failed; see actual writes above")
         precondition(writes == ["99", "after"])
         var fail = true
         let failed = PersonalProjectDraftWriter(delay: 1_000_000_000) { data, _ in
