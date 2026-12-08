@@ -38,10 +38,15 @@ enum EncryptedZip43 {
         let output = work.appendingPathComponent("archive.zip")
         let rootValues = try tree.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey])
         guard rootValues.isSymbolicLink != true else { throw Failure.unsafeEntry }
-        // Avoid enumerating our own staging output when called outside the overlay manager.
+        // Enumerate and derive names from one physical root. Foundation may return
+        // /private/var URLs for a caller's /var root on Apple platforms.
+        // Check the original root above before resolving aliases, never hide a root symlink.
+        let root = tree.resolvingSymlinksInPath().standardizedFileURL
+        // Avoid enumerating our own staging output, including through parent aliases.
         if rootValues.isDirectory == true {
-            let base = tree.standardizedFileURL.path + "/"
-            guard !work.standardizedFileURL.path.hasPrefix(base) else { throw Failure.unsafeEntry }
+            let base = root.pathComponents
+            let staging = work.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            guard !staging.starts(with: base) else { throw Failure.unsafeEntry }
         }
         var entries: [(String, URL, Bool)] = []
         var names = Set<String>()
@@ -58,16 +63,13 @@ enum EncryptedZip43 {
             total += size
             entries.append((dir ? name + "/" : name, url, dir))
         }
-        try add(rootName, tree)
+        try add(rootName, root)
         if rootValues.isDirectory == true {
             var enumerationError: Error?
-            guard let en = fm.enumerator(at: tree, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            guard let en = fm.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
                                          errorHandler: { _, error in enumerationError = error; return false }) else { throw Failure.io }
-            let prefix = tree.path.hasSuffix("/") ? tree.path : tree.path + "/"
             while let url = en.nextObject() as? URL {
-                guard url.path.hasPrefix(prefix) else { throw Failure.unsafeEntry }
-                let relative = String(url.path.dropFirst(prefix.count))
-                _ = try BundlePath.resolve(relative, in: tree)
+                let relative = try relativeEntry(url, in: root)
                 try add(rootName + "/" + relative, url)
             }
             if enumerationError != nil { throw Failure.io }
@@ -95,6 +97,29 @@ enum EncryptedZip43 {
             guard result == 0 else { throw Failure.io }
         }
         try publish(output, to: destination)
+    }
+
+    /// Canonical bounded derivation, with symlink checks before alias resolution.
+    /// Internal so the runtime harness can exercise both alias directions and outsiders.
+    static func relativeEntry(_ url: URL, in root: URL) throws -> String {
+        guard !BundlePath.isSymlink(root), !BundlePath.isSymlink(url) else { throw Failure.unsafeEntry }
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let candidate = url.resolvingSymlinksInPath().standardizedFileURL
+        let components = base.pathComponents
+        let parts = candidate.pathComponents
+        guard parts.count > components.count, parts.starts(with: components) else { throw Failure.unsafeEntry }
+        var original = url
+        while true {
+            guard !BundlePath.isSymlink(original) else { throw Failure.unsafeEntry }
+            if original.resolvingSymlinksInPath().standardizedFileURL.path == base.path { break }
+            let parent = original.deletingLastPathComponent()
+            guard parent.path != original.path else { throw Failure.unsafeEntry }
+            original = parent
+        }
+        let relative = parts.dropFirst(components.count).joined(separator: "/")
+        // Still reject a symlink in any entry component, not just a leaf symlink.
+        _ = try BundlePath.resolve(relative, in: base)
+        return relative
     }
 
     /// New directory is published only after every entry authenticates and CRC/size checks pass.

@@ -53,6 +53,7 @@ static func main() {
 let a = CommandLine.arguments
 do {
 switch a[1] {
+case "relative": print(try EncryptedZip43.relativeEntry(URL(fileURLWithPath: a[2]), in: URL(fileURLWithPath: a[3])))
 case "legacy-write": try BundleZipWriter.write(tree: URL(fileURLWithPath: a[2]), rootName: "Payload", to: URL(fileURLWithPath: a[3]), level: .fast)
 case "legacy-extract": try BundleZipExtractor.extract(archive: URL(fileURLWithPath: a[2]), to: URL(fileURLWithPath: a[3]))
 case "dispatch-write": try BundleZipWriter.write(tree: URL(fileURLWithPath: a[2]), rootName: "root", to: URL(fileURLWithPath: a[3]), level: .standard, password: a[4])
@@ -72,15 +73,14 @@ if apple:
         '-I',str(w),*map(str,w.glob('*.swift')),str(library),
         '-Xlinker','-rpath','-Xlinker',str(w),'-o',str(w/'harness')],check=True)
 else:
-    imports=w/'imports'; imports.mkdir(exist_ok=True)
-    (imports/'empty.h').write_text('')
-    (imports/'module.modulemap').write_text('\n'.join('module '+m+' [system] { header "empty.h" export * }' for m in ['Dispatch','CDispatch','_FoundationCShims','_FoundationICU']))
+    # Use the installed toolchain's real Foundation/Dispatch modules. Empty
+    # shadow modules conflict with complete Swift 6 toolchains.
     f = os.environ.get('SWIFT_FRONTEND') or shutil.which('swift-frontend')
     if not f: raise SystemExit('Set SWIFT_FRONTEND to a working Swift frontend')
     clang = os.environ.get('CLANG') or shutil.which('clang')
     if not clang: raise SystemExit('Set CLANG to a working clang')
     resource=subprocess.check_output([clang,'-print-resource-dir'],text=True).strip()
-    subprocess.run([f,'-emit-object','-whole-module-optimization','-parse-as-library','-swift-version','5','-I',str(w),'-I',str(imports),'-Xcc','-resource-dir','-Xcc',resource,*map(str,w.glob('*.swift')),'-o',str(w/'Harness.o')],check=True)
+    subprocess.run([f,'-emit-object','-whole-module-optimization','-parse-as-library','-swift-version','5','-I',str(w),'-Xcc','-resource-dir','-Xcc',resource,*map(str,w.glob('*.swift')),'-o',str(w/'Harness.o')],check=True)
     lib=Path(f).parent.parent/'lib/swift/linux'
     subprocess.run([clang,str(lib/'x86_64/swiftrt.o'),str(w/'Harness.o'),str(library),'-L',str(lib),'-Wl,-rpath,'+str(lib),'-lswiftCore','-lswiftSwiftOnoneSupport','-lswift_Concurrency','-lswiftGlibc','-lFoundation','-lFoundationEssentials','-lFoundationInternationalization','-lswiftDispatch','-ldispatch','-o',str(w/'harness')],check=True)
 
@@ -129,6 +129,54 @@ call('dispatch-write',source,dispatched,password)
 call('dispatch-extract',dispatched,fixtures/'dispatch-out',password)
 assert (fixtures/'dispatch-out/root/hello.txt').read_bytes() == (source/'hello.txt').read_bytes()
 checks.append('actual BundleZip optional-password entry points dispatch encrypted operations')
+# Parent-directory aliases are allowed, but links inside the selected tree are not.
+# On macOS these synthetic aliases also exercise the real /var -> /private/var
+# root mismatch because tempfile's caller spelling differs from Foundation enumeration.
+alias = fixtures/'parent-alias'
+alias.symlink_to(fixtures.resolve(), target_is_directory=True)
+physical = source.resolve()
+aliased = alias/'source'
+for label, root, entry in [
+    ('alias root physical entry', aliased, physical/'hello.txt'),
+    ('physical root alias entry', physical, aliased/'hello.txt'),
+]:
+    assert call('relative',entry,root) == 'hello.txt'
+    archive = fixtures/(label.replace(' ','-')+'.zip')
+    call('write',root,'root',archive,password)
+    extracted = fixtures/(archive.stem+'-out')
+    call('extract',archive,extracted,password)
+    assert (extracted/'root/hello.txt').read_bytes() == (source/'hello.txt').read_bytes()
+    checks.append(label+' bounded encrypted roundtrip')
+outside = fixtures/'source-outside'
+outside.mkdir()
+(outside/'secret').write_text('outside')
+for label, entry in [('sibling prefix',outside/'secret'), ('root itself',physical)]:
+    call('relative',entry,aliased,success=False)
+    checks.append('canonical boundary rejects '+label)
+for label,target in [('outside',outside),('inside',source/'empty')]:
+    link = source/('link-'+label)
+    link.symlink_to(target.resolve(),target_is_directory=True)
+    child = link/('secret' if label == 'outside' else 'child')
+    if label == 'inside': (source/'empty/child').write_text('inside')
+    call('relative',child,aliased,success=False)
+    rejected = fixtures/('writer-link-'+label+'.zip')
+    call('write',aliased,'root',rejected,password,success=False)
+    assert not rejected.exists()
+    link.unlink()
+    if label == 'inside': (source/'empty/child').unlink()
+    checks.append('canonical derivation and writer reject '+label+' descendant symlink')
+root_link = fixtures/'root-link'
+root_link.symlink_to(physical,target_is_directory=True)
+call('write',root_link,'root',fixtures/'root-link.zip',password,success=False)
+assert not (fixtures/'root-link.zip').exists()
+checks.append('selected symlink root rejected before canonicalization')
+# The staging directory must not enter its source tree through an alias.
+nested_output = aliased/'nested.zip'
+call('write',physical,'root',nested_output,password,success=False)
+assert not nested_output.exists()
+assert not list(source.glob('.encryptedzip43-*'))
+checks.append('aliased destination inside source rejected without staging residue')
+alias.unlink()
 created = fixtures/'created.zip'
 call('write',source,'root',created,password)
 assert call('probe',created) == 'encrypted'
