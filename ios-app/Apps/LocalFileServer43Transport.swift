@@ -26,9 +26,14 @@ final class LocalFileServer43Transport {
     }
     deinit { if securityScoped { root.stopAccessingSecurityScopedResource() } }
 
-    func start(host: String) throws {
+    // Internal injection permits real loopback socket tests on macOS without Wi-Fi.
+    // All app callers retain the Wi-Fi-only default.
+    func start(host: String, requiredInterfaceType: NWInterface.InterfaceType? = .wifi) throws {
         let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = .wifi
+        parameters.requiredInterfaceType = requiredInterfaceType
+        if requiredInterfaceType == nil {
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        }
         let listener = try NWListener(using: parameters, on: .any)
         self.listener = listener
         listener.stateUpdateHandler = { [weak self, weak listener] state in
@@ -62,6 +67,7 @@ final class LocalFileServer43Transport {
         listener.start(queue: queue)
     }
     func stop() {
+        session.invalidate()
         queue.async { [self] in
             guard !stopped else { return }
             stopped = true; session.invalidate()
