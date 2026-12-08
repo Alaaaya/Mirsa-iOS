@@ -42,6 +42,12 @@ enum IPAEditorService {
         }
         defer { al_string_free(response) }
         let resultData = Data(String(cString: response).utf8)
+        // Rust timing summaries travel with this exact synchronous request,
+        // including failures. Console output alone never reaches the processing log.
+        if let payload = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any],
+           let lines = payload["diagnostics"] as? [String] {
+            for line in lines { RuntimeOriginalIPA.diagnosticLine(line) }
+        }
         guard let result = try JSONSerialization.jsonObject(with: resultData) as? [String: Any],
               result["ok"] as? Bool == true else {
             let result = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any]

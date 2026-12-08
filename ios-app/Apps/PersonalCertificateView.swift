@@ -600,11 +600,11 @@ enum PersonalCertificateSigner {
         let originalSHA = try RuntimeOriginalIPA.diagnosticSpan("prepare-source-pin") { try RuntimeOriginalIPA.pin(ipa) }
         let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)
         let extractStarted = ProcessInfo.processInfo.systemUptime
-        print("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
+        RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
         try IPAEditorService.run("extract", input: ipa, output: root)
-        print("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
-        let app = try IPAEditorService.app(in: root)
+        RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
+        let app = try RuntimeOriginalIPA.diagnosticSpan("prepare-enumerate-app") { try IPAEditorService.app(in: root) }
         ArabicLocalizationPipeline.lastNotice = nil
         let runtimeAllowed = options.translateToArabic
         if options.translateToArabic, let arabicTranslator {
@@ -801,12 +801,16 @@ enum PersonalCertificateSigner {
     static func sign(ipa: URL, material: PersonalIdentityVault.Material, pairingPath: String, options: PersonalProjectOptions = .init(), cachedUDID: String? = nil, install: Bool = false,
                      control: PersonalSigningControl = PersonalSigningControl(), allowEncryptedSigning: Bool = false,
                      progress: @escaping (PersonalSigningEvent) -> Void = { _ in }) throws -> Result {
+        let previousDiagnostics = RuntimeOriginalIPA.installDiagnosticSink { line in
+            progress(PersonalSigningEvent(stage: .preparing, diagnosticLine: line))
+        }
+        defer { RuntimeOriginalIPA.restoreDiagnosticSink(previousDiagnostics) }
         // Patch #66 — per-phase timing for the signing log ([mirsa-time]).
         let signStarted = ProcessInfo.processInfo.systemUptime
         var phaseStarted = signStarted
         func logPhase(_ name: String) {
             let now = ProcessInfo.processInfo.systemUptime
-            print("[mirsa-time] \(name) \(String(format: "%.3f", now - phaseStarted))s (total \(String(format: "%.3f", now - signStarted))s)")
+            RuntimeOriginalIPA.diagnosticLine("[mirsa-time] \(name) \(String(format: "%.3f", now - phaseStarted))s (total \(String(format: "%.3f", now - signStarted))s)")
             phaseStarted = now
         }
         try control.checkpoint()
@@ -956,6 +960,7 @@ enum PersonalCertificateSigner {
         logPhase("post-sign-proof")
         RuntimeOriginalIPA.diagnosticEnvironment(ipa, stage: stage, label: "before-archive")
         let output = try pack(root: root, options: options)
+        RuntimeOriginalIPA.diagnosticEnvironment(output, stage: stage, label: "after-archive")
         logPhase("pack")
         var handedOff = false
         defer { if !handedOff { MirsaManagedTmp.end(output.deletingLastPathComponent()) } }
@@ -999,7 +1004,7 @@ enum PersonalCertificateSigner {
         logPhase("verify")
         let inputBytes = (try? fm.attributesOfItem(atPath: ipa.path)[.size] as? NSNumber)?.uint64Value ?? 0
         let outputBytes = (try? fm.attributesOfItem(atPath: output.path)[.size] as? NSNumber)?.uint64Value ?? 0
-        print("[mirsa-time] archive-bytes input=\(inputBytes) output=\(outputBytes)")
+        RuntimeOriginalIPA.diagnosticLine("[mirsa-time] archive-bytes input=\(inputBytes) output=\(outputBytes)")
         if install {
             // Real device install of the just-signed bundle. The packed IPA is kept on failure.
             SigningCrashRecordStore.update(crashRecord, step: "installing")

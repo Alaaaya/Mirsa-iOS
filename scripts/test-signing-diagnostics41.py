@@ -32,7 +32,7 @@ for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protecti
 b = pin[pin.index('    @discardableResult static func pin'):pin.index('    static func verify(_ ipa')]
 b = "\n".join(line for line in b.split("\n") if "sidecarStarted" not in line)
 assert hashlib.sha256(b.encode()).hexdigest() == 'e5aff881065d81441fe493dd7b35804536c0fb5b0c99826021197ca6f7419efa', "original source pin policy changed"
-for name, digest in {'ios-app/Apps/IPAEditorService.swift': '5ae3ceb13e9fde8ff634ab942f999ac12226116e2d911205e9dc829e6db0d6c2', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38'}.items():
+for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'b7fe5c12234e036512accf4133da8cb9568689a5e51416cc8ed0cbfc5e344da6', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38'}.items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
 if sys.platform == "darwin":
     # Typecheck the exact production Foundation/CryptoKit diagnostics and pin on the device SDK.

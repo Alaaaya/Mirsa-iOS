@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Flat dark palette shared by the project page and the install log. Plain colours only, no blur.
 enum LCPalette {
@@ -94,6 +95,19 @@ struct ProjectInstallLogView: View {
                         .frame(width: max(0, geo.size.width * min(1, max(0, state.overallFraction))))
                 }
             }.frame(height: 3)
+            HStack {
+                Text(personalText("Processing log", "سجل المعالجة")).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    UIPasteboard.general.string = state.log.map { line in
+                        Self.clock.string(from: line.time) + " " + line.level + " " + line.source + " " + line.text
+                    }.joined(separator: "\n")
+                } label: {
+                    Label(personalText("Copy log", "نسخ السجل"), systemImage: "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                }.buttonStyle(.plain).foregroundStyle(LCPalette.mint)
+                    .accessibilityIdentifier("mirsa.project.install-log.copy")
+            }
             logList(state)
             if state.running {
                 Button { confirmStop = true } label: {

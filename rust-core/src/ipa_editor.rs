@@ -33,6 +33,17 @@ struct ArchiveDiagnostics { seconds: [f64; 16], calls: [u64; 16], bytes: [u64; 1
 thread_local! {
     static ARCHIVE_DIAGNOSTICS: std::cell::RefCell<Option<ArchiveDiagnostics>> = const { std::cell::RefCell::new(None) };
 }
+thread_local! {
+    static DIAGNOSTIC_LINES: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+}
+fn diagnostic_line(line: String) {
+    eprintln!("{}", line);
+    DIAGNOSTIC_LINES.with(|lines| {
+        if let Some(lines) = lines.borrow_mut().as_mut() {
+            if lines.len() < 256 { lines.push(line); }
+        }
+    });
+}
 fn diagnostic_record(index: usize, started: std::time::Instant, bytes: u64) {
     ARCHIVE_DIAGNOSTICS.with(|s| {
         if let Some(s) = s.borrow_mut().as_mut() {
@@ -57,10 +68,10 @@ impl Drop for ArchiveDiagnosticScope {
                 "directory-create", "entry-open", "permissions", "enumeration",
                 "validation", "stream-crc-or-compress", "finalize", "output-open"];
             for (i, name) in names.iter().enumerate() {
-                eprintln!("[mirsa-time] io41 op={} phase={} seconds={:.6} calls={} bytes={}",
-                    self.operation, name, s.seconds[i], s.calls[i], s.bytes[i]);
+                diagnostic_line(format!("[mirsa-time] io41 op={} phase={} seconds={:.6} calls={} bytes={}",
+                    self.operation, name, s.seconds[i], s.calls[i], s.bytes[i]));
             }
-            eprintln!("[mirsa-time] io41 op={} total={:.6}s counters=nested-not-additive", self.operation, self.started.elapsed().as_secs_f64());
+            diagnostic_line(format!("[mirsa-time] io41 op={} total={:.6}s counters=nested-not-additive", self.operation, self.started.elapsed().as_secs_f64()));
         }
     }
 }
@@ -267,7 +278,7 @@ fn extract_zip_mode(input: &Path, dest: &Path, inspection: bool) -> Result<()> {
     let _diagnostics = ArchiveDiagnosticScope::begin(if inspection { "extract-inspection" } else { "extract" });
     let source = diagnostic_phase(2, || File::open(input)).map_err(err)?;
     let mut zip = diagnostic_phase(11, || ZipArchive::new(DiagnosticFile::new(source, false))).map_err(err)?;
-    eprintln!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0));
+    diagnostic_line(format!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0)));
     let validation_started = std::time::Instant::now();
     validate_zip(&mut zip)?;
     diagnostic_record(12, validation_started, 0);
@@ -458,6 +469,9 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
     diagnostic_record(15, open_started, 0);
     let mut zip = ZipWriter::new(DiagnosticFile::new(file, true));
     let total = files.len();
+    let mut rewritten = 0u64;
+    let mut stored_entries = 0u64;
+    let mut source_bytes = 0u64;
     // #43: memory log every 200 files — the 2456MB jetsam needs a footprint
     // timeline, not just the final number in the crash record. The start
     // reading is the baseline: if pack starts already high, the memory is
@@ -500,6 +514,9 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
             } else {
                 zip.start_file(name, opt).map_err(err)?;
+                rewritten += 1;
+                stored_entries += u64::from(stored);
+                source_bytes += m.len();
                 // 1 MiB chunks (#38): io::copy's 8 KiB default makes
                 // thousands of tiny deflater calls on a 4-6 GB tree.
                 // Content still streams — nothing here holds a whole file.
@@ -512,7 +529,9 @@ fn pack(root: &Path, output: &Path, level: i64) -> Result<()> {
         Ok(())
     })();
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
-    eprintln!("[mirsa-time] pack {:.3}s level={} bytes={}", pack_started.elapsed().as_secs_f64(), level, fs::metadata(output).map(|m| m.len()).unwrap_or(0));
+    diagnostic_line(format!("[mirsa-time] pack entries={} raw-copy=0 rewrite={} stored={} deflated={} source-bytes={} output-bytes={}",
+        total, rewritten, stored_entries, rewritten - stored_entries, source_bytes, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));
+    diagnostic_line(format!("[mirsa-time] pack {:.3}s level={} bytes={}", pack_started.elapsed().as_secs_f64(), level, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));
     if result.is_err() {
         let _ = fs::remove_file(output);
     }
@@ -1734,16 +1753,55 @@ unsafe fn editor_run_with_progress(request: *const c_char, sink: Option<crate::s
         if text.len() > 1024 * 1024 { return Err("Request too large".into()); }
         // Own all input before crossing threads. No borrowed C pointer escapes.
         let owned = text.to_owned();
-        editor_worker(move || crate::signing_progress::scope(sink, || run(serde_json::from_str(&owned).map_err(err)?)))
+        editor_worker(move || {
+            DIAGNOSTIC_LINES.with(|lines| { lines.replace(Some(Vec::new())); });
+            let result = crate::signing_progress::scope(sink, || run(serde_json::from_str(&owned).map_err(err)?));
+            let lines = DIAGNOSTIC_LINES.with(|lines| lines.take().unwrap_or_default());
+            Ok((result, lines))
+        })
     }).unwrap_or_else(|_| Err("تعذّر قراءة طلب التوقيع.".into()));
-    let json = match result {
+    let (result, diagnostics) = match result {
+        Ok(pair) => pair,
+        Err(error) => (Err(error), Vec::new()),
+    };
+    let mut json = match result {
         Ok(status) => serde_json::json!({"ok":true,"profile_verification":status.profile_verification,"warnings":status.warnings,"device_authorization":status.device_authorization}),
         Err(e) => serde_json::json!({"ok":false,"error":e}),
     };
+    json["diagnostics"] = serde_json::json!(diagnostics);
     CString::new(json.to_string()).unwrap().into_raw()
 }
 #[cfg(test)]
 mod tests {
+#[test] fn diagnostics42_real_ffi_pack_extract_and_failure_lines() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("root");
+    fs::create_dir_all(root.join("Payload/Test.app")).unwrap();
+    fs::write(root.join("Payload/Test.app/file"), b"diagnostic fixture").unwrap();
+    let output = t.path().join("test.ipa");
+    let packed = ffi_json(serde_json::json!({"operation":"pack","input":root,"output":output,"store_entries":true}));
+    assert_eq!(packed["ok"], true);
+    let lines = packed["diagnostics"].as_array().unwrap();
+    for phase in ["output-open", "output-write", "output-flush", "output-close", "enumeration", "finalize", "raw-copy=0 rewrite=1", "source-bytes=18"] {
+        assert!(lines.iter().any(|line|line.as_str().unwrap().contains(phase)), "missing {}", phase);
+    }
+    let extracted = ffi_json(serde_json::json!({"operation":"extract","input":output,"output":t.path().join("extracted")}));
+    assert_eq!(extracted["ok"], true);
+    assert!(extracted["diagnostics"].as_array().unwrap().iter().any(|line|line.as_str().unwrap().contains("phase=source-read")));
+    let failed = ffi_json(serde_json::json!({"operation":"extract","input":t.path().join("missing"),"output":t.path().join("fail")}));
+    assert_eq!(failed["ok"], false);
+    assert!(!failed["diagnostics"].as_array().unwrap().is_empty());
+    let unrelated = ffi_json(serde_json::json!({"operation":"unknown","input":""}));
+    assert!(unrelated["diagnostics"].as_array().unwrap().is_empty());
+}
+#[test] fn diagnostics42_capture_bounded_and_thread_local() {
+    DIAGNOSTIC_LINES.with(|lines|{lines.replace(Some(Vec::new()));});
+    for i in 0..300 { diagnostic_line(format!("bounded {}", i)); }
+    assert_eq!(DIAGNOSTIC_LINES.with(|lines|lines.borrow().as_ref().unwrap().len()),256);
+    std::thread::spawn(||assert!(DIAGNOSTIC_LINES.with(|lines|lines.borrow().is_none()))).join().unwrap();
+    DIAGNOSTIC_LINES.with(|lines|{lines.take();});
+}
+
 #[test] fn diagnostics_io_roundtrip_and_unchanged_pack_modes() {
  let t=tempfile::tempdir().unwrap();let root=t.path().join("root");let app=root.join("Payload/Test.app");
  fs::create_dir_all(&app).unwrap();let mut seed=123456789u32;let content:Vec<u8>=(0..2*1024*1024).map(|_|{seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;seed as u8}).collect();fs::write(app.join("payload.bin"),&content).unwrap();

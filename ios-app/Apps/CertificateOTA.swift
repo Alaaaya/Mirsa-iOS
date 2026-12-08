@@ -24,12 +24,13 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
                                                 control: PersonalSigningControl) throws -> URL {
         try control.checkpoint()
         if sourceIsArchive {
-            try CertificateInstall.validateIPA(source)
+            try RuntimeOriginalIPA.diagnosticSpan("prepare-read-source-ipa-validation") { try CertificateInstall.validateIPA(source) }
+            RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-source-copy=none archive-reused-directly")
             return source
         }
         let app = stage.appendingPathComponent("Payload/Mirsa.app", isDirectory: true)
         let input = stage.appendingPathComponent("input.ipa")
-        try FileManager.default.copyItem(at: source, to: app)
+        try RuntimeOriginalIPA.diagnosticSpan("prepare-copy-source-app") { try FileManager.default.copyItem(at: source, to: app) }
         try control.checkpoint()
         try IPAEditorService.run("pack", input: stage, output: input)
         return input
@@ -61,11 +62,18 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         else { throw SideloadError.message(personalText("Import your certificate first.", "استورد شهادتك بالأول.")) }
         let device = (try? OwnCertificateDevice.require()) ?? ""
         let fm = FileManager.default
+        let tempStarted = ProcessInfo.processInfo.systemUptime
         let stage = try MirsaManagedTmp.begin("ota")
+        signingProgress?(PersonalSigningEvent(stage: .preparing, diagnosticLine: "[mirsa-time] temp-create-ota-including-registry-lock \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - tempStarted))s"))
         defer { MirsaManagedTmp.end(stage) }
         try fm.createDirectory(at: stage.appendingPathComponent("Payload"), withIntermediateDirectories: true)
         let input = try await Task.detached {
-            try prepareSigningInput(source: source, sourceIsArchive: sourceIsArchive, stage: stage, control: control)
+            let previous = RuntimeOriginalIPA.installDiagnosticSink { line in
+                Task { @MainActor in signingProgress?(PersonalSigningEvent(stage: .preparing, diagnosticLine: line)) }
+            }
+            defer { RuntimeOriginalIPA.restoreDiagnosticSink(previous) }
+            RuntimeOriginalIPA.diagnosticEnvironment(source, stage: stage, label: "input")
+            return try prepareSigningInput(source: source, sourceIsArchive: sourceIsArchive, stage: stage, control: control)
         }.value
         try control.checkpoint()
         try Task.checkCancellation()

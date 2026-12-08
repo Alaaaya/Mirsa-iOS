@@ -106,6 +106,12 @@ final class PersonalSigningOperation: ObservableObject {
         /// measured stage or republish unchanged progress on every backend tick.
         @discardableResult
         mutating func apply(_ event: PersonalSigningEvent) -> Bool {
+            // Diagnostic-only events must not be discarded as unchanged progress,
+            // regress the stage, or reset measured bundle/byte counters.
+            if let line = event.diagnosticLine {
+                addLog("Diagnostics", line, level: "I")
+                return true
+            }
             guard running, event.stage.order >= stage.order else { return false }
             let sameStage = stage == event.stage
             let nextFraction: Double?
@@ -324,6 +330,7 @@ struct PersonalSigningEvent {
                              completed: completed, total: total)
     }
     let stage: PersonalSigningOperation.Stage
+    var diagnosticLine: String? = nil
     var fraction: Double? = nil
     var completed: UInt64 = 0
     var total: UInt64 = 0
