@@ -32,8 +32,21 @@ for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protecti
 b = pin[pin.index('    @discardableResult static func pin'):pin.index('    static func verify(_ ipa')]
 b = "\n".join(line for line in b.split("\n") if "sidecarStarted" not in line)
 assert hashlib.sha256(b.encode()).hexdigest() == 'e5aff881065d81441fe493dd7b35804536c0fb5b0c99826021197ca6f7419efa', "original source pin policy changed"
-for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'fd5e3dc11a70c5115e5cad14205b0fa3b0a8c85b03b3c86837243a57e15d97ea', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38'}.items():
+for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'df792df5b71128cacdcc1f68b99f627a05a0521fea05c2d1f0fbd3de59ab561e', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38'}.items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
+# Build43 permits only the reviewed paired extract/pack opt-in in this bridge.
+# Normalize that precise delta and retain the original build41 whole-file guard.
+bridge = (root/"ios-app/Apps/IPAEditorService.swift").read_text()
+assert bridge.count("reuseCompressedEntries: Bool = false") == 1
+opt_in = '''        // Paired extract/pack opt-in. Rust owns the same-process snapshot and
+        // byte-identity checks; absent stays legacy for every other caller.
+        if reuseCompressedEntries && (operation == "extract" || operation == "pack") {
+            request["reuse_compressed_entries"] = true
+        }
+'''
+assert bridge.count(opt_in) == 1
+legacy_bridge = bridge.replace(", reuseCompressedEntries: Bool = false", "").replace(opt_in, "")
+assert hashlib.sha256(legacy_bridge.encode()).hexdigest() == "fd5e3dc11a70c5115e5cad14205b0fa3b0a8c85b03b3c86837243a57e15d97ea", "unreviewed archive bridge delta"
 if sys.platform == "darwin":
     # Typecheck the exact production Foundation/CryptoKit diagnostics and pin on the device SDK.
     body = pin[pin.index("enum RuntimeOriginalIPA {"):pin.index("/// All filesystem edits are isolated")]
@@ -43,4 +56,4 @@ if sys.platform == "darwin":
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", "-typecheck", "-target", "arm64-apple-ios18.0", "-sdk", sdk, str(source)], check=True)
     print("PASS native device SDK production diagnostics and immutable source pin typecheck")
-print("PASS diagnostics41 retains exact40 archive settings, source pin, dependency policy and signing gates")
+print("PASS diagnostics41 retains source pin, dependencies and signing gates with reviewed build43 opt-in only")
