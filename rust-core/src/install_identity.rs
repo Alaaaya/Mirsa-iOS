@@ -1,6 +1,8 @@
 //! Read-only, fail-closed identity preflight on the owned FINAL signed snapshot.
 //! A match is observed metadata, not a promise of OS acceptance or data access.
 //! No identity is rewritten here. Profile grants are checked, never invented.
+#[path = "install_identity_plan.rs"]
+pub(super) mod plan;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};
