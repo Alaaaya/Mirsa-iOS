@@ -25,7 +25,16 @@ source += "\n" + next(line for line in (apps / "PersonalProjectOptions.swift").r
 source += "\n" + (apps / "BundleFileModel.swift").read_text()
 source += "\n" + (apps / "SigningTools43Entitlements.swift").read_text()
 source += '\nfunc personalText(_ en: String, _ ar: String) -> String { en }\n'
-source += "\n" + (apps / "PortableBackup43NativeSchema.swift").read_text()
+# Diagnostic-only instrumentation in the generated runtime fixture. Production
+# guards and thrown errors are unchanged; report the exact failing ancestor.
+native_source = (apps / "PortableBackup43NativeSchema.swift").read_text()
+native_source = native_source.replace(
+    'guard attrs[.type] as? FileAttributeType == .typeDirectory else { throw SchemaError.invalid("directory link/type") }',
+    r'''if attrs[.type] as? FileAttributeType != .typeDirectory {
+                    FileHandle.standardError.write(Data(("CHECKPOINT native-schema ensureDirectory input=" + url.path + " component=" + current.path + " type=" + String(describing: attrs[.type]) + " symlinkTarget=" + ((try? fm.destinationOfSymbolicLink(atPath: current.path)) ?? "<none>") + "\n").utf8))
+                }
+                guard attrs[.type] as? FileAttributeType == .typeDirectory else { throw SchemaError.invalid("directory link/type") }''')
+source += "\n" + native_source
 test = r'''
 typealias Native = PortableBackup43NativeSchema
 typealias Core = PortableBackup43
