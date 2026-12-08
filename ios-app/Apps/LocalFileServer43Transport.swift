@@ -30,7 +30,9 @@ final class LocalFileServer43Transport {
     // All app callers retain the Wi-Fi-only default.
     func start(host: String, requiredInterfaceType: NWInterface.InterfaceType? = .wifi) throws {
         let parameters = NWParameters.tcp
-        parameters.requiredInterfaceType = requiredInterfaceType
+        if let requiredInterfaceType {
+            parameters.requiredInterfaceType = requiredInterfaceType
+        }
         if requiredInterfaceType == nil {
             parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
         }
