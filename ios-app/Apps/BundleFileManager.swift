@@ -97,7 +97,10 @@ final class BundleFileManager {
         guard attrs[.type] as? FileAttributeType == .typeRegular else { throw BundleFileError.symlinkNotAllowed(path) }
         let head = try Self.head(url, 16)
         let kind: BundleFileKind
-        if head.starts(with: Data("bplist00".utf8)) { kind = .plist }
+        if let preview = FileTools43PreviewKind.detect(name) {
+            // SVG is editable source even when it starts with an XML declaration.
+            kind = preview == .svg ? .text : .binary
+        } else if head.starts(with: Data("bplist00".utf8)) { kind = .plist }
         else if Self.isText(try Self.head(url, 4096)) {
             kind = (name.hasSuffix(".plist") || Self.looksXMLPlist(head)) ? .plist : .text
         } else { kind = .binary }

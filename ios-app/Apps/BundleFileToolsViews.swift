@@ -143,7 +143,20 @@ struct CodeEditorView: View {
     @State private var showWarnings = false
     @Environment(\.dismiss) private var dismiss
 
+    @State private var showSVGSource = false
     var body: some View {
+        Group {
+            if FileTools43PreviewKind.detect(entry.name) == .svg && !showSVGSource {
+                FileTools43MediaView(manager: manager, entry: entry)
+            } else { editorBody }
+        }
+        .toolbar {
+            if FileTools43PreviewKind.detect(entry.name) == .svg {
+                Button(MirsaTr.ft(showSVGSource ? "Preview" : "Source")) { showSVGSource.toggle() }
+            }
+        }
+    }
+    private var editorBody: some View {
         VStack(spacing: 0) {
             if showFind {
                 VStack(spacing: 6) {
@@ -160,7 +173,7 @@ struct CodeEditorView: View {
             HStack(alignment: .top, spacing: 0) {
                 ScrollView { Text(gutter).font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary).padding(.vertical, 8).padding(.horizontal, 6) }
                     .scrollDisabled(true).frame(width: 44)
-                TextEditor(text: $text).font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
+                FileTools43CodeEditor(text: $text, filename: entry.name)
             }
             HStack {
                 Text(MirsaTr.ft("%d lines", lineCount)).font(.caption).foregroundStyle(.secondary)
@@ -218,12 +231,18 @@ enum XMLChecker {
 struct MachOView: View {
     let manager: BundleFileManager
     let entry: BundleEntry
+    var onChange: () -> Void = {}
     @State private var slices: [MachOSliceReport] = []
     @State private var error: String?
 
     var body: some View {
         List {
             if let error { Text(error).foregroundStyle(.red) }
+            Section {
+                NavigationLink {
+                    FileTools43DependencyView(manager: manager, entry: entry, onChange: onChange)
+                } label: { Label(MirsaTr.ft("Edit dependencies"), systemImage: "pencil") }
+            }
             Section(MirsaTr.ft("Architectures")) {
                 ForEach(slices) { s in Label(s.arch, systemImage: "cpu") }
             }
@@ -325,10 +344,21 @@ struct BinaryFileToolsView: View {
     let entry: BundleEntry
     var onChange: () -> Void = {}
     var body: some View {
+        Group {
+            if FileTools43PreviewKind.detect(entry.name) == .catalog {
+                FileTools43CatalogView(manager: manager, entry: entry)
+                    .toolbar { NavigationLink { rawTools } label: { Image(systemName: "number") } }
+            } else if FileTools43PreviewKind.detect(entry.name) != nil {
+                FileTools43MediaView(manager: manager, entry: entry)
+                    .toolbar { NavigationLink { rawTools } label: { Image(systemName: "number") } }
+            } else { rawTools }
+        }
+    }
+    private var rawTools: some View {
         List {
             Section { Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).foregroundStyle(.secondary) }
             NavigationLink { HexEditorView(manager: manager, entry: entry, onChange: onChange) } label: { Label(MirsaTr.ft("Hex editor"), systemImage: "number") }
-            NavigationLink { MachOView(manager: manager, entry: entry) } label: { Label(MirsaTr.ft("Mach-O info"), systemImage: "cpu") }
+            NavigationLink { MachOView(manager: manager, entry: entry, onChange: onChange) } label: { Label(MirsaTr.ft("Mach-O info"), systemImage: "cpu") }
         }.mirsaListBackground().navigationTitle(entry.name)
     }
 }
