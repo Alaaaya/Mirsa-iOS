@@ -93,6 +93,19 @@ final class InstallIdentityDiagnostics43Tests: XCTestCase {
         XCTAssertEqual(MirsaDiagnosticPrivacy.line(safe), safe)
     }
 
+    func testFullUsefulSystemReasonSurvivesBesideRedactedSecrets() {
+        let reason = "The executable contains invalid entitlements; password=FixtureSecret123; source=/private/var/mobile/fixture.app; url=https://example.invalid/?token=FixtureToken123"
+        let raw = record("MIRSA_INSTALL_ERROR43|",
+            ["Error": "ApplicationVerificationFailed", "ErrorDomain": "MIInstallerErrorDomain",
+             "ErrorCode": "-402620395", "ErrorDescription": reason])
+        let safe = MirsaDiagnosticPrivacy.line(InstallErrorText.sanitize(raw, arabic: false))
+        XCTAssertTrue(safe.contains("The executable contains invalid entitlements"))
+        for secret in ["FixtureSecret123", "/private/var/mobile", "example.invalid", "FixtureToken123"] {
+            XCTAssertFalse(safe.contains(secret))
+        }
+        XCTAssertEqual(MirsaDiagnosticPrivacy.line(safe), safe)
+    }
+
     func testLongRedactedDescriptionsNeverEraseObservedCoreFields() {
         for description in [String(repeating: "token=x;", count: 100),
                             String(repeating: "word ", count: 1000)] {
