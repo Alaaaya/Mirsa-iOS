@@ -116,6 +116,24 @@ fn operation_error(res: &Dictionary) -> Option<String> {
     })))
 }
 
+/// A dictionary is not proof of a successful Lookup when the OS also reports
+/// an error. No caller may interpret a failed lookup as an absent installation.
+fn lookup_result(mut res: Dictionary) -> Result<HashMap<String, plist::Value>, IdeviceError> {
+    if ["Error", "ErrorDomain", "ErrorCode", "ErrorDescription", "ErrorDetail"].iter().any(|key| res.contains_key(*key)) {
+        let error = operation_error(&res).unwrap_or_else(|| "Lookup failed with malformed OS error metadata".into());
+        return Err(InstallationProxyError::OperationFailed(error).into());
+    }
+    if let Some(status) = res.get("Status") {
+        if status.as_string() != Some("Complete") {
+            return Err(IdeviceError::UnexpectedResponse("Lookup did not complete".into()));
+        }
+    }
+    match res.remove("LookupResult") {
+        Some(plist::Value::Dictionary(values)) => Ok(values.into_iter().collect()),
+        _ => Err(IdeviceError::UnexpectedResponse("missing LookupResult dictionary in response".into())),
+    }
+}
+
 /// Client for interacting with the iOS installation proxy service
 ///
 /// This service provides access to information about installed applications
@@ -187,15 +205,8 @@ impl InstallationProxyClient {
         });
         self.idevice.send_plist(req).await?;
 
-        let mut res = self.idevice.read_plist().await?;
-        match res.remove("LookupResult") {
-            Some(plist::Value::Dictionary(res)) => {
-                Ok(res.into_iter().collect::<HashMap<String, plist::Value>>())
-            }
-            _ => Err(IdeviceError::UnexpectedResponse(
-                "missing LookupResult dictionary in response".into(),
-            )),
-        }
+        let res = self.idevice.read_plist().await?;
+        lookup_result(res)
     }
 
     /// Installs an application package on the device
@@ -638,5 +649,33 @@ mod identity43_error_tests {
     #[test]
     fn normal_completion_is_not_an_error() {
         assert!(operation_error(&crate::plist!({"Status":"Complete", "PercentComplete":100}).as_dictionary().unwrap()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod identity43_lookup_tests {
+    use super::*;
+    #[test] fn explicit_error_is_never_absence_even_with_empty_or_populated_dictionary() {
+        for populated in [false, true] {
+            for error in [plist::Value::String("LookupFailed".into()), plist::Value::Boolean(false), plist::Value::Integer(0.into())] {
+                let mut result = Dictionary::new();
+                if populated { result.insert("com.example.app".into(), Dictionary::new().into()); }
+                let mut response = Dictionary::new(); response.insert("LookupResult".into(), result.into());
+                response.insert("Status".into(), "Complete".into()); response.insert("Error".into(), error);
+                assert!(lookup_result(response).is_err());
+            }
+        }
+    }
+    #[test] fn only_successful_lookup_can_report_absence_or_population() {
+        let mut response = Dictionary::new(); response.insert("LookupResult".into(), Dictionary::new().into());
+        assert!(lookup_result(response.clone()).unwrap().is_empty());
+        for status in [plist::Value::Boolean(false), plist::Value::Integer(0.into()), Dictionary::new().into(),
+            plist::Value::Array(vec![]), "".into(), "complete".into(), "Error".into()] {
+            response.insert("Status".into(), status); assert!(lookup_result(response.clone()).is_err());
+        }
+        response.insert("Status".into(), "Complete".into()); assert!(lookup_result(response).unwrap().is_empty());
+        let mut values = Dictionary::new(); values.insert("com.example.app".into(), Dictionary::new().into());
+        let mut response = Dictionary::new(); response.insert("LookupResult".into(), values.into());
+        assert_eq!(lookup_result(response).unwrap().len(), 1);
     }
 }

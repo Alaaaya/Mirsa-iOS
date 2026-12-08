@@ -1,0 +1,140 @@
+//! Owned read-only Lookup captured before signing. Not a request-deserializable
+//! identity override. The same selected-profile planner serves both signers.
+use super::{nested, plan, installed};
+use crate::exploit::{AppDeviceTunnel, Logger};
+use plist::{Dictionary, Value};
+use std::{collections::{BTreeSet, HashMap}, path::Path};
+
+pub(crate) struct Snapshot {
+    main: String,
+    ids: BTreeSet<String>,
+    apps: HashMap<String, Value>,
+    intent: plan::Intent,
+}
+impl Snapshot {
+    pub(crate) fn apply(&self, id: &str, proposed: &Dictionary,
+        selected: &Dictionary, team: &str) -> Result<Dictionary, String> {
+        if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
+        let observed = plan::ObservedNode { bundle_id: id,
+            installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
+        plan::plan(self.intent, &observed, id, false, proposed, selected, team)
+            .map_err(|e| format!("Update signing stopped to preserve existing data: {e:?}. Nothing was uninstalled."))
+    }
+}
+fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
+    match intent {
+        "signOnly" => Ok(None), "freshInstall" => Ok(Some(plan::Intent::FreshInstall)),
+        "updateInstall" => Ok(Some(plan::Intent::UpdateInstall)),
+        _ => Err("Unknown install_intent. Use signOnly, freshInstall or updateInstall.".into()),
+    }
+}
+pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
+    requested: &str, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<Option<Snapshot>, String> {
+    // Native 'install' can discover intent only from a successful actual Lookup.
+    let intent = if requested == "install" { None } else {
+        let Some(intent) = parse_intent(requested)? else { return Ok(None) }; Some(intent)
+    };
+    let nodes = nested::inventory(root, opts)?;
+    let original = nodes.iter().find(|n| n.path == root).ok_or("Signed main bundle is unknown.")?.id.clone();
+    if requested == "updateInstall" && !opts.bundle_id.is_empty() && opts.bundle_id != original {
+        return Err("An in-place update cannot rename the installed bundle. Choose a separate fresh installation.".into());
+    }
+    let target = if opts.bundle_id.is_empty() { &original } else { &opts.bundle_id };
+    let mapping = nested::id_map(&nodes, &original, target)?;
+    let ids: BTreeSet<String> = nodes.iter().filter(|n| !n.framework)
+        .map(|n| mapping[&n.id].clone()).collect();
+    let mut client = tunnel.connect_installation_proxy(logger).await
+        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+    let apps = client.get_apps(Some("Any"), Some(ids.iter().cloned().collect())).await
+        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+    let intent = intent.unwrap_or_else(|| if apps.contains_key(target) {
+        plan::Intent::UpdateInstall
+    } else { plan::Intent::FreshInstall });
+    // Decide update-vs-fresh BEFORE upstream certificate/profile registration.
+    if intent == plan::Intent::UpdateInstall && !apps.contains_key(target) {
+        return Err("Update signing stopped: installed identity is unknown. An explicit update is not a fresh installation.".into());
+    }
+    if intent == plan::Intent::FreshInstall && apps.contains_key(target) {
+        return Err("Fresh installation stopped: this bundle is already installed. Choose an in-place update explicitly.".into());
+    }
+    Ok(Some(Snapshot { main: target.clone(), ids, apps, intent }))
+}
+pub(crate) fn capture_blocking(root: &Path, opts: &crate::personal_sign::Options) -> Result<Option<Snapshot>, String> {
+    // Detached/offline signing does not require an installed-app channel.
+    if parse_intent(&opts.install_intent)?.is_none() { return Ok(None); }
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Err("Update identity lookup requires an independent signing worker.".into());
+    }
+    if opts.pairing_path.is_empty() {
+        return Err("Update signing stopped: pair this device to observe the installed identity, or choose signOnly. No compatibility was inferred.".into());
+    }
+    let bytes = crate::personal_sign::read_pairing(&opts.pairing_path)?;
+    let logger = Logger { cb: None, ctx: std::ptr::null_mut() };
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    rt.block_on(async {
+        let mut tunnel = crate::exploit::connect_tunnel(&bytes, &logger).await
+            .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+        capture(root, opts, &opts.install_intent, &mut tunnel, &logger).await
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn intent_is_explicit_and_unknown_is_not_sign_only() {
+        assert!(parse_intent("signOnly").unwrap().is_none());
+        assert_eq!(parse_intent("freshInstall").unwrap(), Some(plan::Intent::FreshInstall));
+        assert_eq!(parse_intent("updateInstall").unwrap(), Some(plan::Intent::UpdateInstall));
+        for value in ["", "update", "install", "UPDATEINSTALL", "unknown"] { assert!(parse_intent(value).is_err()); }
+    }
+    #[test] fn sign_only_never_requires_pairing_but_update_does() {
+        let mut opts = crate::personal_sign::Options::default();
+        assert!(capture_blocking(Path::new("/nonexistent"), &opts).unwrap().is_none());
+        opts.install_intent = "updateInstall".into();
+        assert!(capture_blocking(Path::new("/nonexistent"), &opts).is_err());
+    }
+    fn identity(app: &str, team: &str) -> Dictionary {
+        let mut d = Dictionary::new();
+        d.insert("application-identifier".into(), app.into());
+        d.insert("com.apple.developer.team-identifier".into(), team.into()); d
+    }
+    fn entry(app: &str) -> Value {
+        let mut d = Dictionary::new(); d.insert("Entitlements".into(), identity(app, "TEAM").into()); d.into()
+    }
+    #[test] fn snapshot_restores_main_and_each_extension_from_its_actual_profile() {
+        let ids = ["com.example.app", "com.example.app.extension"];
+        let snapshot = Snapshot { main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
+            apps: ids.iter().map(|id| (id.to_string(), entry(&format!("OLD.{id}")))).collect(), intent: plan::Intent::UpdateInstall };
+        for id in ids {
+            let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"),
+                &identity(&format!("OLD.{id}"), "TEAM"), "TEAM").unwrap();
+            assert_eq!(planned["application-identifier"].as_string(), Some(format!("OLD.{id}").as_str()));
+        }
+        assert!(snapshot.apply(ids[1], &identity("NEW.com.example.app.extension", "TEAM"),
+            &identity("OLD.com.example.app", "TEAM"), "TEAM").is_err());
+        assert!(snapshot.apply("com.example.unobserved", &Dictionary::new(), &Dictionary::new(), "TEAM").is_err());
+    }
+    #[test] fn no_inference_from_prefix_or_main_identity_for_unknown_extension() {
+        let id = "com.example.app";
+        let snapshot = Snapshot { main: id.into(), ids: [id.into(), format!("{id}.extension")].into_iter().collect(),
+            apps: [(id.into(), entry("OLD.com.example.app"))].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+        assert!(snapshot.apply("com.example.app.extension", &identity("OLD.com.example.app.extension", "TEAM"),
+            &identity("OLD.*", "TEAM"), "TEAM").is_err());
+        let missing_team = Snapshot { main: id.into(), ids: [id.into()].into_iter().collect(),
+            apps: [(id.into(), Value::Dictionary(Dictionary::new()))].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+        assert!(missing_team.apply(id, &identity("OLD.com.example.app", "TEAM"), &identity("OLD.*", "TEAM"), "TEAM").is_err());
+    }
+
+    #[test] fn fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups() {
+        let id = "com.example.app";
+        let snapshot = Snapshot { main: id.into(), ids: [id.into()].into_iter().collect(), apps: HashMap::new(), intent: plan::Intent::FreshInstall };
+        let selected = identity("PREFIX.com.example.app", "TEAM");
+        assert!(snapshot.apply(id, &selected, &selected, "TEAM").is_ok());
+        for key in ["com.apple.developer.networking.multicast", "keychain-access-groups", "com.apple.security.application-groups"] {
+            let mut proposed = selected.clone();
+            proposed.insert(key.into(), if key == "com.apple.developer.networking.multicast" { true.into() }
+                else { Value::Array(vec!["ungranted.private.group".into()]) });
+            assert!(snapshot.apply(id, &proposed, &selected, "TEAM").is_err());
+        }
+    }
+
+}

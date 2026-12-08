@@ -3,6 +3,8 @@
 //! No identity is rewritten here. Profile grants are checked, never invented.
 #[path = "install_identity_plan.rs"]
 pub(super) mod plan;
+#[path = "install_signing_snapshot.rs"]
+pub(crate) mod signing;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};

@@ -49,8 +49,10 @@ pub(super) fn plan(
     if intent == Intent::SignOnly { return Ok(proposed.clone()); }
     if !observed.lookup_succeeded { return Err(PlanError::InstalledMetadataUnknown); }
     if intent == Intent::FreshInstall {
-        return if observed.installed.is_none() { Ok(proposed.clone()) }
-            else { Err(PlanError::ExistingInstallNeedsUpdateIntent) };
+        if observed.installed.is_some() { return Err(PlanError::ExistingInstallNeedsUpdateIntent); }
+        return if authorized(final_bundle_id, proposed, selected_profile, selected_profile_team) {
+            Ok(proposed.clone())
+        } else { Err(PlanError::SelectedProfileDoesNotAuthorizeInstalledIdentity) };
     }
     // An explicit update cannot turn an absent result into fresh-install intent.
     let old = observed.installed.map(Identity::installed).ok_or(PlanError::InstalledMetadataUnknown)?;
@@ -163,4 +165,20 @@ mod tests {
         assert_eq!(plan(Intent::UpdateInstall, &node, node.bundle_id, false,
             &Dictionary::new(), &Dictionary::new(), "TEAM").unwrap_err(), PlanError::InstalledMetadataUnknown);
     }
+    #[test] fn fresh_install_authorizes_all_capabilities_and_groups_with_selected_profile() {
+        let id = "com.example.app";
+        let node = ObservedNode { bundle_id: id, installed: None, lookup_succeeded: true };
+        let selected = ent("PREFIX.com.example.app", "TEAM");
+        assert!(plan(Intent::FreshInstall, &node, id, false, &selected, &selected, "TEAM").is_ok());
+        for key in ["com.apple.developer.networking.multicast", KEYCHAIN, GROUPS] {
+            let mut proposed = selected.clone();
+            proposed.insert(key.into(), if key == "com.apple.developer.networking.multicast" { true.into() }
+                else { Value::Array(vec!["ungranted.private.group".into()]) });
+            assert_eq!(plan(Intent::FreshInstall, &node, id, false, &proposed, &selected, "TEAM").unwrap_err(),
+                PlanError::SelectedProfileDoesNotAuthorizeInstalledIdentity);
+        }
+        assert!(plan(Intent::FreshInstall, &node, id, false, &selected, &selected, "OTHERTEAM").is_err());
+        assert!(plan(Intent::FreshInstall, &node, id, false, &ent("OTHER.com.example.app", "TEAM"), &selected, "TEAM").is_err());
+    }
+
 }

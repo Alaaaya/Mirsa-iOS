@@ -100,13 +100,15 @@ pub(crate) fn profile_with_verification(bytes: &[u8], index: usize) -> Result<(P
     if !trusted { status.warnings.push(serde_json::json!({"code":"profile_cms_unverified", "message":"تحذير: ما قدرنا نتحقق من توقيع البروفايل وثقة Apple. التوقيع رح يكمل، بس البروفايل غير موثّق.","profile_index":index})); }
     Ok((parsed,status))
 }
-#[derive(Default, serde::Deserialize)]
+#[derive(serde::Deserialize)]
 pub(crate) struct Options {
     #[serde(default)] pub allow_encrypted_signing: bool,
     #[serde(default)] pub profiles: Vec<String>,
     /// Explicit user override only. Empty preserves the IPA identity.
     #[serde(default)] pub bundle_id: String,
     #[serde(default)] pub pairing_path: String,
+    /// Separate detached/offline signing from an explicitly requested install.
+    #[serde(default = "default_install_intent")] pub install_intent: String,
     #[serde(default)] pub cached_only: bool,
     #[serde(default)] pub cached_udid: String,
     /// Off by default. When true, a profile that does not cover an app's ID is rejected
@@ -120,6 +122,11 @@ pub(crate) struct Options {
     #[serde(default)] pub remove_app_clips: bool,
     /// Optional plist of extra entitlements for the MAIN app only; still constrained by its profile.
     #[serde(default)] pub custom_entitlements_path: String,
+}
+
+fn default_install_intent() -> String { "signOnly".into() }
+impl Default for Options {
+    fn default() -> Self { serde_json::from_str("{}").expect("default signing options") }
 }
 
 struct Profile { data: Vec<u8>, parsed: ProvisioningProfile }
@@ -184,7 +191,7 @@ pub(crate) fn pairing_structure(bytes: &[u8]) -> Result<(), String> {
     if depth != 0 { return Err("ملف الاقتران غير مكتمل.".into()); }
     Ok(())
 }
-fn read_pairing(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_pairing(path: &str) -> Result<Vec<u8>, String> {
     use std::io::Read;
     let meta = std::fs::symlink_metadata(path).map_err(|_| "تعذّر قراءة ملف الاقتران.")?;
     if !meta.is_file() || meta.len() > PAIRING_LIMIT { return Err("ملف الاقتران غير صالح أو حجمه كبير.".into()); }
@@ -270,6 +277,7 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         if !opts.allow_encrypted_signing {return Err("Encryption warning requires explicit consent before signing.".into())}
         status.warnings.push(serde_json::json!({"code":"encryption_accepted","message":"Encrypted code was kept unchanged. Signing does not decrypt it; iOS may reject installation or launch."}));
     }
+    let installed_identity_plan = install_identity::signing::capture_blocking(app, opts)?;
     let mut nodes = nested::inventory(app, opts)?;
     let main = nodes.iter().position(|n| n.path == app).ok_or("التطبيق الرئيسي مو موجود.")?;
     let main_original = nodes[main].id.clone();
@@ -325,6 +333,9 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         let mut constrained = constrained;
         if fallback {
             constrained.insert("application-identifier".into(), compat_app_identifier(pattern, prefix, &id).into());
+        }
+        if let Some(plan) = &installed_identity_plan {
+            constrained = plan.apply(&id, &constrained, p.entitlements(), p.team_id())?;
         }
         assignments.insert(id.clone(), index);
         entitlements.insert(id.clone(), constrained);

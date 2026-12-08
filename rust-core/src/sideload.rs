@@ -453,6 +453,7 @@ async fn install(
     pairing_path: String,
     app_path: String,
     device_name: String,
+    install_intent: String,
     logger: &Logger,
     progress: impl Fn(f64, &str) + Send + Sync + Clone + 'static,
 ) -> Result<serde_json::Value, String> {
@@ -496,6 +497,14 @@ async fn install(
         }
     };
 
+    let identity_snapshot = crate::personal_sign::install_identity::signing::capture(
+        &prepared, &crate::personal_sign::Options::default(), &install_intent, &mut tunnel, logger).await?
+        .ok_or("Install identity intent is unknown.")?;
+    let identity_planner = |id: &str, profile: &apple_codesign_quick::ProvisioningProfile, proposed: &plist::Dictionary| {
+        identity_snapshot.apply(id, proposed, profile.entitlements(), profile.team_id())
+            .map_err(|e| rootcause::report!("{e}"))
+    };
+
     let mut guard = session_lock().lock().await;
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
     let team = s.team.clone();
@@ -510,7 +519,7 @@ async fn install(
     let p2 = progress.clone();
     let (signed, _special) = s
         .sideloader
-        .sign_app(
+        .sign_app_with_identity_plan(
             prepared,
             Some(team.clone()),
             false,
@@ -520,6 +529,7 @@ async fn install(
             }),
             None,
             Some(&udid),
+            Some(&identity_planner),
         )
         .await
         .map_err(|e| format!("Signing failed: {e}"))?;
@@ -851,7 +861,45 @@ pub unsafe extern "C" fn al_sl_install(
                 }
             }
         };
-        runtime().block_on(install(pairing, app, dev, &logger, progress))
+        runtime().block_on(install(pairing, app, dev, "install".into(), &logger, progress))
+    });
+    write_result(res, out_json, out_error)
+}
+
+/// Explicit update/fresh boundary for the native Apple-ID install pipeline.
+/// No uninstall, replacement override, or cached identity fallback is provided.
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_install_intent43(
+    pairing_path: *const c_char,
+    app_path: *const c_char,
+    device_name: *const c_char,
+    install_intent: *const c_char,
+    progress_cb: ALProgressCb,
+    log_cb: exploit::ALLogCallback,
+    ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let pairing = opt_str(pairing_path, "");
+    let app = opt_str(app_path, "");
+    let dev = opt_str(device_name, "iPhone");
+    let intent = opt_str(install_intent, "updateInstall");
+    let c = SendPtr(ctx as usize);
+    let pcb = progress_cb.map(|f| SendPtr(f as usize));
+    let res = guarded("al_sl_install_intent43", move || {
+        if !matches!(intent.as_str(), "freshInstall" | "updateInstall") {
+            return Err("Explicit install intent must be freshInstall or updateInstall.".into());
+        }
+        let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };
+        let progress = move |f: f64, stage: &str| {
+            if let Some(p) = pcb {
+                let cb: extern "C" fn(*mut c_void, f64, *const c_char) = unsafe { std::mem::transmute(p.0) };
+                if let Ok(s) = CString::new(stage) {
+                    cb(c.0 as *mut c_void, f, s.as_ptr());
+                }
+            }
+        };
+        runtime().block_on(install(pairing, app, dev, intent, &logger, progress))
     });
     write_result(res, out_json, out_error)
 }
