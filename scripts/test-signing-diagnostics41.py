@@ -32,8 +32,29 @@ for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protecti
 b = pin[pin.index('    @discardableResult static func pin'):pin.index('    static func verify(_ ipa')]
 b = "\n".join(line for line in b.split("\n") if "sidecarStarted" not in line)
 assert hashlib.sha256(b.encode()).hexdigest() == 'e5aff881065d81441fe493dd7b35804536c0fb5b0c99826021197ca6f7419efa', "original source pin policy changed"
-for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'df792df5b71128cacdcc1f68b99f627a05a0521fea05c2d1f0fbd3de59ab561e', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38'}.items():
+for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'df792df5b71128cacdcc1f68b99f627a05a0521fea05c2d1f0fbd3de59ab561e', 'rust-core/Cargo.toml': '9746df12f3c7db99ce1f62fe05bc2c4f0bc8c2ada4f6ef7cdefc164f0cf3d67d', 'rust-core/Cargo.lock': '0d29fccce620d887512d8e7831993c686daa3be5eaf636aef8a3b821d5bc5e53'}.items():
     assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
+# Permit only the reviewed installation-proxy privacy filter dependency delta.
+# Removing these exact additions must reproduce the original whole-file lock pin.
+lock = (root/"rust-core/Cargo.lock").read_text()
+idevice = lock[lock.index('[[package]]\nname = "idevice"\n'):lock.index('[[package]]\nname = "idevice-ffi"\n')]
+assert idevice.count(' "regex",\n') == 1
+regex_package = '''[[package]]
+name = "regex"
+version = "1.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
+dependencies = [
+ "aho-corasick",
+ "memchr",
+ "regex-automata",
+ "regex-syntax",
+]
+
+'''
+assert lock.count(regex_package) == 1
+legacy_lock = lock.replace(idevice, idevice.replace(' "regex",\n', '')).replace(regex_package, '')
+assert hashlib.sha256(legacy_lock.encode()).hexdigest() == "58aefd86be4b23fda647186de9f9b874ebea494a0fc964b58fa9cfb5ddedaf38", "unreviewed lockfile delta"
 # Build43 permits only the reviewed paired extract/pack opt-in in this bridge.
 # Normalize that precise delta and retain the original build41 whole-file guard.
 bridge = (root/"ios-app/Apps/IPAEditorService.swift").read_text()
