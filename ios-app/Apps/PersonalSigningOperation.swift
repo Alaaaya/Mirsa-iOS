@@ -81,6 +81,7 @@ final class PersonalSigningOperation: ObservableObject {
         }
         let startedAt = Date()
         var stageStartedAt = Date()
+        private var receivedWorkEvent = false
         var log: [LogLine] = [LogLine(time: Date(), level: "I", source: "System", text: PersonalSigningLabels.stage(.preparing))]
         mutating func addLog(_ source: String, _ text: String, level: String = "I") {
             log.append(LogLine(time: Date(), level: level, source: source, text: text))
@@ -113,6 +114,11 @@ final class PersonalSigningOperation: ObservableObject {
                 return true
             }
             guard running, event.stage.order >= stage.order else { return false }
+            let firstWorkEvent = !receivedWorkEvent
+            if firstWorkEvent {
+                stageStartedAt = event.occurredAt
+                receivedWorkEvent = true
+            }
             let sameStage = stage == event.stage
             let nextFraction: Double?
             if sameStage, let current = fraction {
@@ -123,13 +129,13 @@ final class PersonalSigningOperation: ObservableObject {
             // Translation progress lives only during .preparing; leaving the
             // stage clears it so the progress view never shows stale counts.
             let nextTranslation: RuntimeTranslationProgress? = event.stage == .preparing ? (event.translation ?? translation) : nil
-            guard stage != event.stage || fraction != nextFraction || nextReason != fallbackReason ||
+            guard firstWorkEvent || stage != event.stage || fraction != nextFraction || nextReason != fallbackReason ||
                     completedUnits != nextCompleted || totalUnits != event.total ||
                     translation != nextTranslation else { return false }
             if stage != event.stage {
-                let took = String(format: "%.1fs", Date().timeIntervalSince(stageStartedAt))
+                let took = String(format: "%.1fs", max(0, event.occurredAt.timeIntervalSince(stageStartedAt)))
                 addLog(Self.source(for: stage), PersonalSigningLabels.stage(stage) + " (" + took + ")")
-                stageStartedAt = Date()
+                stageStartedAt = max(stageStartedAt, event.occurredAt)
                 addLog(Self.source(for: event.stage), PersonalSigningLabels.stage(event.stage))
             } else if event.stage == .signing, event.total > 0, nextCompleted != completedUnits {
                 addLog("Signer", personalText("Signed bundles", "الحزم الموقّعة") + " \(nextCompleted)/\(event.total)")
@@ -338,6 +344,8 @@ struct PersonalSigningEvent {
     var fallbackReason: OTAUploadReason? = nil
     /// Live translation progress, only for .preparing events.
     var translation: RuntimeTranslationProgress? = nil
+    /// Producer time, captured before a MainActor hop, not notification delivery time.
+    var occurredAt = Date()
 }
 /// Shared only for cooperative cancellation checks, never secrets or file paths.
 final class PersonalSigningControl: @unchecked Sendable {

@@ -802,6 +802,7 @@ enum PersonalCertificateSigner {
     }
     static func sign(ipa: URL, material: PersonalIdentityVault.Material, pairingPath: String, options: PersonalProjectOptions = .init(), cachedUDID: String? = nil, install: Bool = false,
                      control: PersonalSigningControl = PersonalSigningControl(), allowEncryptedSigning: Bool = false,
+                     cleanupBatch: MirsaManagedTmp.CleanupBatch? = nil,
                      progress: @escaping (PersonalSigningEvent) -> Void = { _ in }) throws -> Result {
         let previousDiagnostics = RuntimeOriginalIPA.installDiagnosticSink { line in
             progress(PersonalSigningEvent(stage: .preparing, diagnosticLine: line))
@@ -833,7 +834,12 @@ enum PersonalCertificateSigner {
                                        attributes: [.protectionKey: FileProtectionType.complete])
             }
         }
-        defer { if !keepStage { RuntimeOriginalIPA.diagnosticSpan("cleanup-sign-including-sweep") { MirsaManagedTmp.end(stage) } } }
+        defer {
+            if !keepStage {
+                if let cleanupBatch { cleanupBatch.append(stage) }
+                else { MirsaManagedTmp.endDeferred(stage) }
+            }
+        }
         let root: URL
         let app: URL
         let info: [String: Any]
@@ -969,15 +975,15 @@ enum PersonalCertificateSigner {
         RuntimeOriginalIPA.diagnosticEnvironment(output, stage: stage, label: "after-archive")
         logPhase("pack")
         var handedOff = false
-        defer { if !handedOff { MirsaManagedTmp.end(output.deletingLastPathComponent()) } }
+        defer { if !handedOff { if let cleanupBatch { cleanupBatch.append(output.deletingLastPathComponent()) } else { MirsaManagedTmp.endDeferred(output.deletingLastPathComponent()) } } }
         // Patch #74 (S-5): one extract for the packed proof AND the final
         // runtime proof — verifyPacked returns its stage instead of deleting
         // it, and the final proof reuses the same unpacked app.
         let packedStage = try RuntimeOriginalIPA.diagnosticSpan("packed-injection-proof-including-extraction") { try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof) }
-        defer { if let packedStage { RuntimeOriginalIPA.diagnosticSpan("cleanup-packed-proof-including-sweep") { MirsaManagedTmp.end(packedStage) } } }
+        defer { if let packedStage { if let cleanupBatch { cleanupBatch.append(packedStage) } else { MirsaManagedTmp.endDeferred(packedStage) } } }
         if options.translateToArabic || options.backgroundNotifications {
             var fallbackStage: URL?
-            defer { if let fallbackStage { MirsaManagedTmp.end(fallbackStage) } }
+            defer { if let fallbackStage { if let cleanupBatch { cleanupBatch.append(fallbackStage) } else { MirsaManagedTmp.endDeferred(fallbackStage) } } }
             let finalApp: URL
             if let packedStage {
                 finalApp = try IPAEditorService.app(in: packedStage.appendingPathComponent("archive"))

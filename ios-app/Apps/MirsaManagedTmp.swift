@@ -8,6 +8,40 @@ enum MirsaManagedTmp {
     private static let lock = NSLock()
     private static var active = Set<String>()
     private static var served: [String: Date] = [:]
+    private static var ending = Set<String>()
+    private static let maintenance = NSLock()
+    private static let cleanupQueue = DispatchQueue(label: "mirsa.workspace.cleanup", qos: .utility)
+
+    /// Owned by the enclosing install attempt. Workspaces remain active through
+    /// installer handoff (or failure/cancellation), not merely through signing.
+    final class CleanupBatch: @unchecked Sendable {
+        private let lock = NSLock()
+        private var pending: [URL] = []
+        private var finished = false
+        func append(_ dir: URL) {
+            lock.lock()
+            if finished { lock.unlock(); MirsaManagedTmp.endDeferred(dir); return }
+            pending.append(dir)
+            lock.unlock()
+        }
+        func finish() {
+            lock.lock()
+            guard !finished else { lock.unlock(); return }
+            finished = true
+            let dirs = pending; pending.removeAll()
+            lock.unlock()
+            cleanupQueue.async {
+                for dir in dirs { MirsaManagedTmp.end(dir) }
+                // One sweep per completed attempt, never one per workspace.
+                _ = MirsaManagedTmp.sweep(maxAge: 0)
+            }
+        }
+        deinit { finish() }
+    }
+
+    static func endDeferred(_ dir: URL) {
+        cleanupQueue.async { end(dir) }
+    }
     // Foundation can expose the same iOS workspace through /var or /private/var.
     // Every registry lookup, including directory enumeration, needs the same key.
     private static func key(_ path: String) -> String {
@@ -37,79 +71,91 @@ enum MirsaManagedTmp {
 
     @discardableResult
     static func begin(_ label: String, root r: URL? = nil) throws -> URL {
-        lock.lock(); defer { lock.unlock() }
         guard let base = safeRoot(r ?? root) else { throw CocoaError(.fileWriteInvalidFileName) }
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         guard safeRoot(base)?.path == base.path else { throw CocoaError(.fileWriteInvalidFileName) }
         let safe = String(label.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(24))
         let dir = base.appendingPathComponent(safe + "-" + UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
-        active.insert(key(dir.path))
+        let path = key(dir.path)
+        // Reserve BEFORE mkdir, so a simultaneous manual sweep cannot claim it.
+        lock.lock(); active.insert(path); lock.unlock()
+        do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false) }
+        catch { lock.lock(); active.remove(path); lock.unlock(); throw error }
         return dir
     }
 
     static func end(_ dir: URL, root r: URL? = nil) {
-        lock.lock()
-        defer {
-            lock.unlock()
-            // Every completed sign/install workspace also sweeps stale legacy files.
-            // Keep the pre-process cutoff for unregistered in-flight producers.
-            if r == nil { _ = sweep(maxAge: 0) }
-        }
         guard let base = safeRoot(r ?? root), owned(dir, base: base),
               let checked = safeRoot(dir) else { return }
-        active.remove(key(checked.path)); served[key(checked.path)] = nil
+        let path = key(checked.path)
+        lock.lock()
+        guard !ending.contains(path) else { lock.unlock(); return }
+        ending.insert(path)
+        lock.unlock()
+        // No traversal, recursive unlink or container scan under the registry lock.
         try? FileManager.default.removeItem(at: checked)
+        lock.lock()
+        active.remove(path); served[path] = nil; ending.remove(path)
+        lock.unlock()
     }
 
     /// Transfers active ownership to a bounded consumer lease. Expiry is separate from active work.
     static func markServed(_ dir: URL, until: Date, root r: URL? = nil) {
-        lock.lock(); defer { lock.unlock() }
         guard let base = safeRoot(r ?? root), owned(dir, base: base), let checked = safeRoot(dir) else { return }
-        active.remove(key(checked.path))
-        served[key(checked.path)] = until
+        let path = key(checked.path)
+        lock.lock(); defer { lock.unlock() }
+        guard !ending.contains(path) else { return }
+        active.remove(path)
+        served[path] = until
     }
 
     /// Successful producer hands ownership to its caller; caller must end after copying/consuming.
     /// This stays active, so even manual cleaning cannot remove an in-flight consumer.
     static func isActive(_ path: String) -> Bool {
+        let path = key(path)
         lock.lock(); defer { lock.unlock() }
-        return active.contains(key(path)) || (served[key(path)].map { $0 > Date() } ?? false)
+        return active.contains(path) || ending.contains(path) || (served[path].map { $0 > Date() } ?? false)
     }
 
     static func isOwned(_ dir: URL, root r: URL? = nil) -> Bool {
-        lock.lock(); defer { lock.unlock() }
         guard let base = safeRoot(r ?? root) else { return false }
         return owned(dir, base: base)
     }
 
     @discardableResult
     static func sweep(maxAge: TimeInterval = 3600, now: Date = Date(), root r: URL? = nil) -> Int {
-        lock.lock(); defer { lock.unlock() }
+        // Serialize maintenance only, never block lease creation on a disk scan.
+        maintenance.lock(); defer { maintenance.unlock() }
         guard let base = safeRoot(r ?? root),
               let items = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey]) else {
             return r == nil ? containerScan(delete: true, maxAge: maxAge, now: now).removed : 0
         }
         var removed = 0
         for item in items {
-            guard owned(item, base: base), !active.contains(key(item.path)) else { continue }
-            if let until = served[key(item.path)], until > now { continue }
-            served[key(item.path)] = nil
+            guard owned(item, base: base) else { continue }
+            let path = key(item.path)
             let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
             guard now.timeIntervalSince(modified) > maxAge else { continue }
+            lock.lock()
+            guard !active.contains(path), !ending.contains(path),
+                  !(served[path].map { $0 > now } ?? false) else { lock.unlock(); continue }
+            ending.insert(path); served[path] = nil
+            lock.unlock()
             do { try FileManager.default.removeItem(at: item); removed += 1 } catch {}
+            lock.lock(); ending.remove(path); lock.unlock()
         }
-        if r == nil {
-            removed += containerScan(delete: true, maxAge: maxAge, now: now).removed
-        }
+        if r == nil { removed += containerScan(delete: true, maxAge: maxAge, now: now).removed }
         return removed
     }
 
-    // Runs under the registry lock shared with begin/end/markServed. A lease protects
-    // its ancestors and descendants; unknown new legacy files fail closed by ctime.
     private static func containerScan(delete: Bool, maxAge: TimeInterval, now: Date) -> MirsaContainerCleanup.Result {
         let fm = FileManager.default
-        let blocked = active.union(served.filter { $0.value > now }.map { $0.key })
+        lock.lock()
+        var blocked = active.union(ending).union(served.filter { $0.value > now }.map { $0.key })
+        lock.unlock()
+        // Managed workspaces are handled with per-path claims above. A legacy
+        // scanner must not act on a stale lease snapshot of that subtree.
+        blocked.insert(key(root.path))
         let cutoff = min(MirsaContainerCleanup.processStart.addingTimeInterval(-2),
                          now.addingTimeInterval(-max(0, maxAge)))
         var total = MirsaContainerCleanup.scan(root: fm.temporaryDirectory, scope: .temporary,
@@ -123,11 +169,12 @@ enum MirsaManagedTmp {
     }
 
     static func size(root r: URL? = nil) -> Int64 {
-        lock.lock(); defer { lock.unlock() }
-        if r == nil { return containerScan(delete: false, maxAge: 0, now: Date()).bytes }
+        if r == nil {
+            // The legacy scanner excludes managed storage to avoid racing its
+            // registry. Count it separately with the same no-symlink walk.
+            return containerScan(delete: false, maxAge: 0, now: Date()).bytes + size(root: root)
+        }
         guard let base = safeRoot(r ?? root) else { return 0 }
-        // Walk each directory explicitly so skipping a link never prunes siblings.
-        // Only real directories are enqueued; user-linked targets are never visited.
         let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey, .isRegularFileKey]
         var pending = [base]
         var bytes: Int64 = 0

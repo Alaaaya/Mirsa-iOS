@@ -63,9 +63,11 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         let device = (try? OwnCertificateDevice.require()) ?? ""
         let fm = FileManager.default
         let tempStarted = ProcessInfo.processInfo.systemUptime
+        let cleanupBatch = MirsaManagedTmp.CleanupBatch()
+        defer { cleanupBatch.finish() }
         let stage = try MirsaManagedTmp.begin("ota")
+        cleanupBatch.append(stage)
         signingProgress?(PersonalSigningEvent(stage: .preparing, diagnosticLine: "[mirsa-time] temp-create-ota-including-registry-lock \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - tempStarted))s"))
-        defer { MirsaManagedTmp.end(stage) }
         try fm.createDirectory(at: stage.appendingPathComponent("Payload"), withIntermediateDirectories: true)
         let input = try await Task.detached {
             let previous = RuntimeOriginalIPA.installDiagnosticSink { line in
@@ -87,13 +89,22 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         _ = options.strictProfile // Self-install requires a profile that actually covers this identity.
         let signingOptions = options
         let signed = try await PersonalEncryptionWarning.signWithConsent { consent in
-            try PersonalCertificateSigner.sign(ipa: input, material: material, pairingPath: "", options: signingOptions, cachedUDID: device, control: control, allowEncryptedSigning: consent) { event in
+            try PersonalCertificateSigner.sign(ipa: input, material: material, pairingPath: "", options: signingOptions, cachedUDID: device, control: control, allowEncryptedSigning: consent, cleanupBatch: cleanupBatch) { event in
                 Task { @MainActor in signingProgress?(event) }
             }
         }
         signingProgress?(PersonalSigningEvent(stage: .packaging, fraction: 1))
+        let postSignStarted = ProcessInfo.processInfo.systemUptime
+        func postSignTiming(_ name: String, _ start: TimeInterval) {
+            signingProgress?(PersonalSigningEvent(stage: .packaging, diagnosticLine:
+                "[mirsa-time] post-sign " + name + " " + String(format: "%.6f", ProcessInfo.processInfo.systemUptime - start) + "s"))
+        }
         let kept: URL
-        do { kept = try CertificateInstall.retain(signed.url, signedInfoPlist: signed.signedInfoPlist) }
+        do { kept = try await Task.detached {
+                try CertificateInstall.retain(signed.url, signedInfoPlist: signed.signedInfoPlist)
+            }.value
+            postSignTiming("retain-move-and-proof-rehashes", postSignStarted)
+        }
         catch { throw CertificateInstall.Failure.retained(CertificateInstall.retainedMessage(error, signed.url), signedURL: signed.url) }
         if let projectID,
            options.draftRevision == nil || UserDefaults.standard.string(forKey: "mirsa.project.revision." + projectID.uuidString) == options.draftRevision {
@@ -101,7 +112,9 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
             let relative = kept.path.replacingOccurrences(of: base.path + "/", with: "")
             UserDefaults.standard.set(relative, forKey: "mirsa.project.signed." + projectID.uuidString)
         }
+        let publicationStarted = ProcessInfo.processInfo.systemUptime
         retainedArchive?(kept)
+        postSignTiming("publish-retained-path", publicationStarted)
         var autoUpdateIntent: CertificateAutoUpdateIntent?
         var autoUpdateHandedOff = false
         defer { if !autoUpdateHandedOff { autoUpdateIntent?.rollback() } }
@@ -113,18 +126,32 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         // The signer already validated/extracted the input and read this exact
         // post-signing plist. Re-extracting our deflated output can reject valid
         // highly-compressible resources (and needlessly duplicates large apps).
+        let metadataStarted = ProcessInfo.processInfo.systemUptime
         let signedInfo = try signedMetadata(signed)
         guard let info = try PropertyListSerialization.propertyList(from: signedInfo, format: nil) as? [String: Any] else {
             throw SideloadError.message(personalText("Signed app metadata is invalid.", "معلومات التطبيق الموقّع غير صالحة."))
         }
         guard let bundleID = info["CFBundleIdentifier"] as? String,
               let version = info["CFBundleVersion"] as? String else { throw SideloadError.message(personalText("Missing application identity.", "هوية التطبيق ناقصة.")) }
+        postSignTiming("signed-metadata", metadataStarted)
+        let intentStarted = ProcessInfo.processInfo.systemUptime
         autoUpdateIntent = CertificateAutoUpdateIntent.stage(sourceBundleID: recipeSourceID, slotID: selectedSlotID,
             archive: kept, info: info, options: signingOptions, pending: autoUpdatePendingImport)
-        // Archive the actual retained signed bytes, before any OTA handoff or upload failure.
-        await MirsaVersionArchive.shared.archiveForInstall(kept, bundleID: bundleID,
-            name: (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bundleID,
-            version: (info["CFBundleShortVersionString"] as? String) ?? version, signed: true)
+        postSignTiming("auto-update-intent", intentStarted)
+        // The retained signed export is already durable and is the OTA source.
+        // Historical-version hashing/copying is not installation validation.
+        // Schedule it after handoff OR failure, without delaying either result.
+        let archiveName = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bundleID
+        let archiveVersion = (info["CFBundleShortVersionString"] as? String) ?? version
+        defer {
+            Task { @MainActor in
+                let started = ProcessInfo.processInfo.systemUptime
+                await MirsaVersionArchive.shared.archiveForInstall(kept, bundleID: bundleID,
+                    name: archiveName, version: archiveVersion, signed: true)
+                postSignTiming("history-archive-after-handoff-or-failure", started)
+            }
+        }
+        postSignTiming("ready-for-ota-route-total", postSignStarted)
         let size = ((try? fm.attributesOfItem(atPath: kept.path))?[.size] as? NSNumber)?.int64Value ?? 0
         let title = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bundleID
         // Local route: HTTPS manifest from our broker, IPA bytes served from 127.0.0.1 on this device.
