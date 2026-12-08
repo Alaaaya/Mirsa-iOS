@@ -161,7 +161,8 @@ with tempfile.TemporaryDirectory() as directory:
                     str(root/"ios-app/Apps/InjectionMethod.swift"),str(main),"-o",str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
 ui = (root/"ios-app/Apps/PersonalProjectDetailView.swift").read_text()
-assert ".onDisappear { cancelReplacementDiscovery();" in ui
+handler = ui.split(".onDisappear {", 1)[1].split("\n", 1)[0]
+assert "cancelPreflight();" in handler and "cancelReplacementDiscovery();" in handler
 assert ".onChange(of: draft) { _ in\n            cancelReplacementDiscovery()" in ui
 assert ".onChange(of: app.id)" in ui and ".onChange(of: library.url(app))" in ui
 assert "onCancel: { worker.cancel() }" in ui
