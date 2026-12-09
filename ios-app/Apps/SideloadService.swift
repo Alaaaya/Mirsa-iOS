@@ -326,7 +326,7 @@ enum SideloadService {
 
     final class ProgressBox { let f: (Double, String) -> Void; init(_ f: @escaping (Double, String) -> Void) { self.f = f } }
 
-    static func install(appPath: String, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
+    static func install(appPath: String, explicitIntent: String? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?
         var err: UnsafeMutablePointer<CChar>?
         let box = ProgressBox(progress)
@@ -339,18 +339,29 @@ enum SideloadService {
             UserDefaults.standard.removeObject(forKey: "mirsa.install.stage")
             UserDefaults.standard.removeObject(forKey: "mirsa.install.lastLog")
         }
-        let rc = al_sl_install(pairingPath(), appPath, "iPhone", { ctx, f, stage in
+        let progressCallback: @convention(c) (UnsafeMutableRawPointer?, Double, UnsafePointer<CChar>?) -> Void = { ctx, f, stage in
             guard let ctx else { return }
             let b = Unmanaged<ProgressBox>.fromOpaque(ctx).takeUnretainedValue()
             let s = stage.map { String(cString: $0) } ?? ""
             UserDefaults.standard.set(MirsaDiagnosticPrivacy.line("\(s) (\(Int(f * 100))%)"), forKey: "mirsa.install.stage")
             DispatchQueue.main.async { b.f(f, s) }
-        }, { _, msg in
+        }
+        let logCallback: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> Void = { _, msg in
             guard let msg else { return }
             let line = SideloadService.diagnosticStream.line(InstallErrorText.sanitize(String(cString: msg), arabic: L.isArabic))
             UserDefaults.standard.set(line, forKey: "mirsa.install.lastLog")
             DispatchQueue.main.async { AppViewModel.sharedLogSink?(line) }
-        }, ctx, &out, &err)
+        }
+        let rc: Int32
+        if let explicitIntent {
+            guard explicitIntent == "updateInstall" || explicitIntent == "freshInstall" else {
+                throw SideloadError.message("Unknown self install intent.")
+            }
+            rc = al_sl_install_intent43(pairingPath(), appPath, "iPhone", explicitIntent,
+                progressCallback, logCallback, ctx, &out, &err)
+        } else {
+            rc = al_sl_install(pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+        }
         let o = take(out), e = take(err)
         if rc != 0 { throw SideloadError.message(e ?? "Install failed") }
         return json(o)

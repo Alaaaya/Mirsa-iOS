@@ -15,6 +15,25 @@ pub(super) enum PlanError {
     SelectedProfileDoesNotAuthorizeInstalledIdentity,
 }
 
+impl PlanError {
+    /// Fixed diagnostic text only. Never include installed or profile values.
+    /// Short words survive the Swift privacy boundary without a token allowlist.
+    pub(super) fn update_signing_message(self) -> &'static str {
+        match self {
+            Self::BundleChangeNeedsExplicitIntent =>
+                "Update signing stopped to preserve existing data: A bundle change needs explicit intent. Nothing was uninstalled.",
+            Self::InstalledMetadataUnknown =>
+                "Update signing stopped to preserve existing data: Installed app identity metadata is unknown. Nothing was uninstalled.",
+            Self::ExistingInstallNeedsUpdateIntent =>
+                "Update signing stopped to preserve existing data: An existing app needs update intent. Nothing was uninstalled.",
+            Self::InstalledIdentityDoesNotMatchBundle =>
+                "Update signing stopped to preserve existing data: Installed app identity does not match the bundle. Nothing was uninstalled.",
+            Self::SelectedProfileDoesNotAuthorizeInstalledIdentity =>
+                "Update signing stopped to preserve existing data: The selected profile does not allow the installed app identity. Nothing was uninstalled.",
+        }
+    }
+}
+
 /// This is intentionally NOT Deserialize. A caller must supply the snapshot
 /// obtained through the paired read-only installation-proxy Lookup channel.
 pub(super) struct ObservedNode<'a> {

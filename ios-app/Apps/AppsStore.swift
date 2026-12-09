@@ -1229,19 +1229,25 @@ final class AppsStore: ObservableObject {
         do {
             try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
             try fm.copyItem(at: source ?? Bundle.main.bundleURL, to: copy)
-            // Normalise the bundle id so isideload appends the team id once.
+            // The executing app, not the downloaded build, names an update.
+            // Native paired Lookup must corroborate every node before signing.
+            try SelfInstallIdentity44.prepare(copy: copy, running: Bundle.main.bundleURL,
+                runningID: Bundle.main.bundleIdentifier, setup: Self.isSetupMode,
+                team: account?.teamID)
             let plistURL = copy.appendingPathComponent("Info.plist")
-            if let info = NSMutableDictionary(contentsOf: plistURL) {
-                info["CFBundleIdentifier"] = "com.alaa.mirsa"
-                info["CFBundleDisplayName"] = "Mirsa"
-                info["CFBundleName"] = "Mirsa"
-                info.removeObject(forKey: "MirsaSetupMode")
-                info["CFBundleURLTypes"] = LocalDevVPNRoute.mainURLTypes(
-                    info["CFBundleURLTypes"] as? [[String: Any]] ?? [])
-                if source != nil, let bg = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") {
-                    info["BGTaskSchedulerPermittedIdentifiers"] = bg
-                }
-                _ = info.write(to: plistURL, atomically: true)
+            guard let info = NSMutableDictionary(contentsOf: plistURL) else {
+                throw SideloadError.message("Self install stopped: main metadata is unavailable.")
+            }
+            info["CFBundleDisplayName"] = "Mirsa"
+            info["CFBundleName"] = "Mirsa"
+            info.removeObject(forKey: "MirsaSetupMode")
+            info["CFBundleURLTypes"] = LocalDevVPNRoute.mainURLTypes(
+                info["CFBundleURLTypes"] as? [[String: Any]] ?? [])
+            if source != nil, let bg = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") {
+                info["BGTaskSchedulerPermittedIdentifiers"] = bg
+            }
+            guard info.write(to: plistURL, atomically: true) else {
+                throw SideloadError.message("Self install stopped: metadata could not be saved.")
             }
             // Never carry an old handoff along; Setup writes a fresh one.
             try? fm.removeItem(at: copy.appendingPathComponent(Self.handoffName))
@@ -1268,8 +1274,9 @@ final class AppsStore: ObservableObject {
                 defaults.removeObject(forKey: "mirsa.install.selfPreviousBuild")
             }
             let path = copy.path
+            let selfIntent = Self.isSetupMode ? "freshInstall" : "updateInstall"
             let o = try await Task.detached {
-                try SideloadService.install(appPath: path) { f, stage in
+                try SideloadService.install(appPath: path, explicitIntent: selfIntent) { f, stage in
                     Task { @MainActor in
                         // The bridge mixes fixed milestones and transport callbacks under
                         // the same stage label. Keep icons indeterminate, never show synthetic %.

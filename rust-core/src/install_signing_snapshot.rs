@@ -18,7 +18,7 @@ impl Snapshot {
         let observed = plan::ObservedNode { bundle_id: id,
             installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
         plan::plan(self.intent, &observed, id, false, proposed, selected, team)
-            .map_err(|e| format!("Update signing stopped to preserve existing data: {e:?}. Nothing was uninstalled."))
+            .map_err(|e| e.update_signing_message().to_owned())
     }
 }
 fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {

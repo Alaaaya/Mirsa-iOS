@@ -130,7 +130,12 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         let main_app_id_str = if identity_planner.is_some() {
             main_bundle_id.clone()
         } else { format!("{}.{}", main_bundle_id, team.team_id) };
-        app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
+        // Planned identities are already exact Lookup targets. Even a no-op
+        // prefix rewrite rejects legitimate historical extension identifiers.
+        // Legacy generic signing retains its original team-suffix rewrite.
+        if identity_planner.is_none() {
+            app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
+        }
 
         let extensions_behavior = self
             .extensions_behavior
