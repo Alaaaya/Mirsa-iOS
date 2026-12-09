@@ -419,18 +419,20 @@ enum PersonalInjectionProof {
         let sources = options.injections.isEmpty ? options.libraries : options.injections.map { URL(fileURLWithPath: $0.library) }
         let soundResources = try SigningSoundStore.appliedResources(in: app)
         if sources.isEmpty { return Snapshot(dependencies: [:], resources: soundResources) }
-        let all = try files(app)
+        // Resolve each file once, not once per component and again per pass.
+        // files() rejects symlinks before these canonical paths are captured.
+        let all = try files(app).map { file in (file: file, path: try relative(file, app)) }
         var roots = Set<String>(), requestedNames = Set<String>()
         for source in sources {
             let name = source.lastPathComponent
             requestedNames.insert(name)
-            let matches = try all.filter { file in
-                let path = try relative(file, app)
+            let matches = all.filter { item in
+                let path = item.path
                 return path.contains("/Frameworks/" + name + "/") || path.hasPrefix("Frameworks/" + name + "/") ||
                     path.hasSuffix("/Frameworks/" + name) || path == "Frameworks/" + name
             }
             guard !matches.isEmpty else { throw failure }
-            roots.formUnion(try matches.map { try relative($0, app) })
+            roots.formUnion(matches.map(\.path))
         }
         var deps: [String: [String]] = [:], resources = soundResources
         var linked = Set<String>()
@@ -438,8 +440,7 @@ enum PersonalInjectionProof {
         // one call per binary (hundreds for TikTok). The map is keyed by the
         // same relative path capture() computes below.
         let allLoads = try IPAEditorService.dependenciesAll(in: app)
-        for file in all {
-            let path = try relative(file, app)
+        for (file, path) in all {
             if file.lastPathComponent == "MirsaLoadOrder.txt" {
                 let order = try String(contentsOf: file, encoding: .utf8)
                 guard order.hasSuffix("\n") else { throw failure }
@@ -457,16 +458,16 @@ enum PersonalInjectionProof {
                 }
                 resources[path] = try RuntimeOriginalIPA.hash(file)
             }
-            guard try isMachO(file) else {
+            // Reuse parsed Mach-O loads. For absent entries retain the
+            // independent magic check: a missing/new binary must fail closed.
+            guard let loads = allLoads[path] else {
+                guard try !isMachO(file) else { throw failure }
                 if roots.contains(path), !path.contains("/_CodeSignature/"),
                    file.lastPathComponent != "Info.plist", file.lastPathComponent != "embedded.mobileprovision" {
                     resources[path] = try RuntimeOriginalIPA.hash(file)
                 }
                 continue
             }
-            // A Mach-O missing from the batch is malformed — the per-file
-            // call used to throw for it, so the batch must fail the same way.
-            guard let loads = allLoads[path] else { throw failure }
             let relevant = loads.contains { dep in
                 dep.hasSuffix("/MirsaLoader.dylib") || requestedNames.contains { name in dep.hasSuffix("/" + name) || dep.contains("/" + name + "/") }
             }

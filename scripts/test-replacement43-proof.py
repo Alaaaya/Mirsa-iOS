@@ -33,11 +33,13 @@ enum RuntimeOriginalIPA {
     }
 }
 enum IPAEditorService {
+    static var omitted: String?
     static func dependenciesAll(in app: URL) throws -> [String:[String]] {
         var map = [String:[String]]()
         for file in try PersonalInjectionProof.files(app) where try PersonalInjectionProof.isMachO(file) {
             map[try PersonalInjectionProof.relative(file,app)] = try MachOViewer.report(for:file).flatMap { $0.libraries.map(\.name) }
         }
+        if let omitted { map.removeValue(forKey: omitted) }
         return map
     }
 }
@@ -98,6 +100,10 @@ for owner in ["Main","PlugIns/Widget.appex/Widget"] {
     try put(replacement,signed,dest)
     // Same-name standalone replacement is an existing edge, not a new load command.
     let options=PersonalProjectOptions(injections:[Injection(library:base.appendingPathComponent("Original.dylib").path)])
+    // A truncated or stale batch map must never downgrade a binary to a resource.
+    IPAEditorService.omitted=dest
+    reject { _=try PersonalInjectionProof.capture(app:signed,options:options) }
+    IPAEditorService.omitted=nil
     let snapshot=try PersonalInjectionProof.capture(app:signed,options:options)
     precondition(snapshot.dependencies[owner] == [edge])
     precondition(snapshot.dependencies[dest] == [])
