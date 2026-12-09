@@ -225,14 +225,14 @@ final class EncryptedAppsTests: XCTestCase {
     }
 
     /// MM:SS formatting and the remaining-time estimate.
-    func testDecryptTimeHelpers() {
+    func testDecryptTimeHelpers() throws {
         XCTAssertEqual(EncryptedAppsStore.mmss(0), "00:00")
         XCTAssertEqual(EncryptedAppsStore.mmss(65), "01:05")
         XCTAssertEqual(EncryptedAppsStore.mmss(3599), "59:59")
         XCTAssertEqual(EncryptedAppsStore.mmss(-5), "00:00")
         XCTAssertEqual(EncryptedAppsStore.mmss(99999), "99:59")
         // Half done after 60s: ~60s left.
-        XCTAssertEqual(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 0.5), 60, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 0.5)), 60, accuracy: 1e-9)
         // Too early for a stable estimate, and nothing left at completion.
         XCTAssertNil(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 0.02))
         XCTAssertNil(EncryptedAppsStore.estimatedRemaining(elapsed: 60, fraction: 1.0))
