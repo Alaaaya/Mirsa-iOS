@@ -30,6 +30,7 @@ jobs:
           set -euo pipefail
           python3 scripts/test-ota44-manifest.py
           python3 scripts/test-retain-proof44.py
+          python3 scripts/test-target-discovery44-runtime.py
           python3 scripts/appstore/encrypted-cellular-tests.py
       - name: Select Xcode
         run: |

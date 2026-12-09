@@ -181,6 +181,7 @@ jobs:
           python3 scripts/test-install-identity-diagnostics43.py
           python3 scripts/test-ota44-manifest.py
           python3 scripts/test-retain-proof44.py
+          python3 scripts/test-target-discovery44-runtime.py
           python3 scripts/appstore/encrypted-cellular-tests.py
           python3 scripts/test-personal-install-intent43.py
           python3 scripts/test-injection43-runtime.py
