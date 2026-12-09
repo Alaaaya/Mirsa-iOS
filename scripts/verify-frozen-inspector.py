@@ -2,9 +2,12 @@
 """Verify the explicitly retained old binary, never claim a build of current sources."""
 import hashlib,json,pathlib,subprocess,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-SOURCE='01ae98c08752c2590c8d466ab18460c9ba477b33'
+# Authorized Dec 10: pin the unchanged inspector shipped in delivered .44.
+# .44 IPA SHA256 e0c5e2d20af60f436a777aa8662c3aa69371d91f31a61a8bb413be197848d9c9.
+# Its bundled dylib matches this immutable source/proof snapshot and current asset.
+SOURCE='942fc1c26c61d9f5a00678131d1f95fb0969c593'
 ASSET='ios-app/LiveEditAssets/MirsaLiveEdit.dylib'
-EXPECTED='276d6caf76aa7641f909496128235276983dfd0e24e7942c842bc4c4c27369ac'
+EXPECTED='d88039b80bc2ddd21c328c909f5e1a6e678902511cbc01e5048579d9334224eb'
 def git(*args):return subprocess.check_output(['git',*args],cwd=ROOT)
 # CI checkout is shallow. Fetch only the exact immutable historical commit when absent.
 if subprocess.run(['git','cat-file','-e',SOURCE+':live-edit/build-proof.json'],cwd=ROOT,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
