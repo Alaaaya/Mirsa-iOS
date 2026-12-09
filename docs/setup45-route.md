@@ -133,3 +133,26 @@ Public old Setup 2.5 build 6.1.1 clones itself; changing the full-app feed alone
 does not upgrade its install executor. The new Setup executor must first be
 built/verified and then installed using the user's existing supported signer.
 No public URL, release/feed, installed device, or account has been changed.
+
+## Independent review corrections
+
+Setup validates entitlement application/team identifiers individually before
+corroborating them. Every explicitly present root ApplicationIdentifier and
+TeamIdentifier must also parse and match; a single-element TeamIdentifier
+array remains supported. Malformed explicit values never fall back to another
+metadata location. This stricter parser is local to Setup route selection.
+
+Before signing, Snapshot now keeps the relative path paired with the mapped
+bundle ID for the main app and each non-framework nested app/extension.
+Final preflight builds the same map from the actual signed inventory used for
+identity/profile authorization and compares it before upload. A child relocated
+from PlugIns/A.appex to PlugIns/B.appex stops even with unchanged ID, groups,
+team and Lookup metadata. Framework nodes are outside this installed-app
+identity inventory, as before.
+
+scripts/test-setup-runtime45.py now compiles/runs 32 offline Rust tests, including
+malformed entitlements with valid root metadata, malformed/conflicting root
+metadata with valid entitlements, valid corroboration, and same-ID relocation
+for both fresh and update routes. Packaging tests remain 8 PASS. This extracted
+harness is not a full SDK build. A local full-crate offline cargo check stops at
+missing cached aes-gcm before compilation, and no iOS SDK is available here.

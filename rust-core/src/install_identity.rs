@@ -10,7 +10,7 @@ mod setup_route45;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};
-use std::{collections::{BTreeSet, HashMap}, path::Path};
+use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}};
 
 const APP: &str = "application-identifier";
 const TEAM: &str = "com.apple.developer.team-identifier";
@@ -115,7 +115,7 @@ fn envelope(id: &str, old: Option<&Identity>, new: &Identity, decision: &Decisio
         "applicationGroups": group_status(&old.groups, &new.groups),
     }))
 }
-struct Signed { id: String, identity: Identity }
+struct Signed { id: String, relative_path: PathBuf, identity: Identity }
 fn authorized(id: &str, e: &Dictionary, allowed: &Dictionary, profile_team: &str) -> bool {
     let i = Identity::entitlements(e);
     i.app.as_deref().and_then(|a| a.split_once('.')).is_some_and(|(prefix, suffix)|
@@ -147,7 +147,9 @@ fn signed_identities(root: &Path) -> Result<Vec<Signed>, &'static str> {
         if identity.app.is_none() || identity.team.is_none() {
             return Err("signedMetadataMissing");
         }
-        result.push(Signed { id: node.id, identity });
+        let relative_path = node.path.strip_prefix(root)
+            .map_err(|_| "signedInventoryUnknown")?.to_path_buf();
+        result.push(Signed { id: node.id, relative_path, identity });
     }
     if result.is_empty() { return Err("signedInventoryUnknown"); }
     // Inventory is root-first today, but never make identity decisions from
@@ -196,7 +198,8 @@ async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger:
     if let Some(expected) = expected {
         // Strict route/inventory and signed identity checks consume ONE Lookup.
         let ids = signed.iter().map(|s| s.id.clone()).collect();
-        expected.check_setup_lookup(main, &ids, &apps)?;
+        let paths = signed.iter().map(|s| (s.relative_path.clone(), s.id.clone())).collect();
+        expected.check_setup_lookup(main, &ids, &paths, &apps)?;
     }
     let mut blocked = false;
     for s in &signed {
@@ -348,8 +351,8 @@ mod tests {
     }
     #[test]
     fn main_is_resolved_even_with_extension_first() {
-        let mut v = vec![Signed { id: "com.example.app.ext".into(), identity: Identity::default() },
-            Signed { id: "com.example.app".into(), identity: Identity::default() }];
+        let mut v = vec![Signed { relative_path: "PlugIns/Ext.appex".into(), id: "com.example.app.ext".into(), identity: Identity::default() },
+            Signed { relative_path: PathBuf::new(), id: "com.example.app".into(), identity: Identity::default() }];
         root_first(&mut v, "com.example.app").unwrap();
         assert_eq!(v[0].id, "com.example.app");
         assert!(root_first(&mut v, "com.missing").is_err());

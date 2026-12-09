@@ -22,7 +22,17 @@ helpers='mod nested { use plist::Value;\n'+function((src/'personal_sign.rs').rea
 helpers=helpers.replace('fn valid_id(', 'pub(super) fn valid_id(').replace('fn authorized(', 'pub(super) fn authorized(')
 snapshot=(src/'install_signing_snapshot.rs').read_text()
 snapshot_core=snapshot[snapshot.index('pub(crate) struct Snapshot'):snapshot.index('fn parse_intent(')]
-snapshot_module='mod snapshot { use super::{plan,installed,setup_route45}; use plist::{Dictionary,Value}; use std::collections::{BTreeSet,HashMap};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n#[test] '+function(snapshot,'final_lookup_enforces_expected_setup_route')+'\n#[test] '+function(snapshot,'setup_route_must_stay_stable_until_upload')+'\n}'
+snapshot_tests = [
+    'final_lookup_enforces_expected_setup_route',
+    'setup_route_must_stay_stable_until_upload',
+    'same_id_nested_relocation_stops_before_upload',
+    'snapshot_restores_main_and_each_extension_from_its_actual_profile',
+    'no_inference_from_prefix_or_main_identity_for_unknown_extension',
+    'fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups',
+    'intent_is_explicit_and_unknown_is_not_sign_only',
+]
+snapshot_module='mod snapshot { use super::{plan,installed,setup_route45}; use plist::{Dictionary,Value}; use std::{collections::{BTreeMap,BTreeSet,HashMap},path::PathBuf};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n'+function(snapshot,'entry')+'\n'+function(snapshot,'parse_intent')+'\n'+'\n'.join('#[test] '+function(snapshot,name) for name in snapshot_tests)+'\n}'
+
 with tempfile.TemporaryDirectory(prefix='setup-runtime45-') as tmp:
     p=Path(tmp);(p/'src').mkdir()
     (p/'Cargo.toml').write_text('[package]\nname="setup-runtime45"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nplist="=1.10.1"\n')
