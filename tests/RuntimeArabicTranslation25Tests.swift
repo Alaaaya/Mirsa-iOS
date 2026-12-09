@@ -43,7 +43,7 @@ private final class RuntimeRefreshCapProtocol27: URLProtocol {
                 let page = Array(all[cursor..<end])
                 let next: Any = end < count ? String(end) : NSNull()
                 data = try JSONSerialization.data(withJSONObject: [
-                    "bundleId": bundleID, "revision": revision, "entries": page,
+                    "bundleId": Self.bundleID, "revision": Self.revision, "entries": page,
                     "nextCursor": next, "total": count
                 ], options: [.sortedKeys])
             }
