@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.44"
+  MIRSA_RELEASE_BUILD: "8.544.45"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -178,6 +178,8 @@ jobs:
           python3 scripts/test-signing-diagnostics42.py
           python3 scripts/test-developer-keychain42.py
           python3 scripts/test-atomic-login43.py
+          python3 scripts/test-self-install44.py
+          python3 scripts/test-self-install-bridge44.py
           python3 scripts/test-install-identity-diagnostics43.py
           python3 scripts/test-ota44-manifest.py
           python3 scripts/test-retain-proof44.py
@@ -292,6 +294,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core
+      - name: Test self-update diagnostic privacy across Rust and Swift
+        run: python3 scripts/test-update-signing-reasons44.py
       - name: Test Rust validation
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
       - name: Build Rust device library
@@ -311,6 +315,7 @@ jobs:
           # strict in project.yml and all simulator gates, omit only in this spec.
           python3 scripts/prepare-device-build-spec26.py
           xcodegen generate --spec project.device.generated.yml
+          python3 scripts/verify-self-install-source45.py Mirsa.xcodeproj/project.pbxproj
           rm project.device.generated.yml
           mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
           cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
