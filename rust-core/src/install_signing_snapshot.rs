@@ -12,6 +12,19 @@ pub(crate) struct Snapshot {
     intent: plan::Intent,
 }
 impl Snapshot {
+    /// Recheck the Setup route after signing, immediately before native preflight.
+    /// Fresh cannot silently become update (or vice versa) during registration.
+    pub(crate) fn same_setup_route(&self, current: &Snapshot) -> Result<(), String> {
+        if self.main != current.main || self.ids != current.ids || self.intent != current.intent {
+            return Err("Setup installation stopped: observed target or nested inventory changed. Nothing was uninstalled.".into());
+        }
+        Ok(())
+    }
+    pub(crate) fn check_setup_lookup(&self, main: &str, ids: &BTreeSet<String>, apps: &HashMap<String, Value>) -> Result<(), String> {
+        let intent = super::setup_route45::select(main, ids, Ok(apps))?;
+        let current = Snapshot { main: main.into(), ids: ids.clone(), apps: HashMap::new(), intent };
+        self.same_setup_route(&current)
+    }
     pub(crate) fn apply(&self, id: &str, proposed: &Dictionary,
         selected: &Dictionary, team: &str) -> Result<Dictionary, String> {
         if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
@@ -31,7 +44,7 @@ fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
 pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
     requested: &str, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<Option<Snapshot>, String> {
     // Native 'install' can discover intent only from a successful actual Lookup.
-    let intent = if requested == "install" { None } else {
+    let intent = if requested == "install" || requested == "setupInstall45" { None } else {
         let Some(intent) = parse_intent(requested)? else { return Ok(None) }; Some(intent)
     };
     let nodes = nested::inventory(root, opts)?;
@@ -47,9 +60,11 @@ pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
         .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
     let apps = client.get_apps(Some("Any"), Some(ids.iter().cloned().collect())).await
         .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
-    let intent = intent.unwrap_or_else(|| if apps.contains_key(target) {
+    let intent = if requested == "setupInstall45" {
+        super::setup_route45::select(target, &ids, Ok(&apps))?
+    } else { intent.unwrap_or_else(|| if apps.contains_key(target) {
         plan::Intent::UpdateInstall
-    } else { plan::Intent::FreshInstall });
+    } else { plan::Intent::FreshInstall }) };
     // Decide update-vs-fresh BEFORE upstream certificate/profile registration.
     if intent == plan::Intent::UpdateInstall && !apps.contains_key(target) {
         return Err("Update signing stopped: installed identity is unknown. An explicit update is not a fresh installation.".into());
@@ -80,6 +95,36 @@ pub(crate) fn capture_blocking(root: &Path, opts: &crate::personal_sign::Options
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn setup_route_must_stay_stable_until_upload() {
+        let make = |intent, ids: &[&str]| Snapshot { main: "com.alaa.mirsa.TEAM".into(),
+            ids: ids.iter().map(|id| id.to_string()).collect(), apps: HashMap::new(), intent };
+        let id = "com.alaa.mirsa.TEAM";
+        let original = make(plan::Intent::FreshInstall, &[id]);
+        assert!(original.same_setup_route(&make(plan::Intent::FreshInstall, &[id])).is_ok());
+        assert!(original.same_setup_route(&make(plan::Intent::UpdateInstall, &[id])).is_err());
+        assert!(original.same_setup_route(&make(plan::Intent::FreshInstall, &[id, "com.alaa.mirsa.TEAM.widget"])).is_err());
+        let mut renamed = make(plan::Intent::FreshInstall, &[id]);
+        renamed.main = "com.alaa.mirsa.OTHER".into();
+        assert!(original.same_setup_route(&renamed).is_err());
+    }
+    #[test] fn final_lookup_enforces_expected_setup_route() {
+        let id = "com.alaa.mirsa.TEAM";
+        let ids = BTreeSet::from([id.to_owned()]);
+        let make = |intent| Snapshot { main: id.into(), ids: ids.clone(), apps: HashMap::new(), intent };
+        let mut e = identity(&format!("LEGACY.{id}"), "TEAM");
+        e.insert("keychain-access-groups".into(), Value::Array(vec![]));
+        e.insert("com.apple.security.application-groups".into(), Value::Array(vec![]));
+        let mut d = Dictionary::new();d.insert("CFBundleIdentifier".into(), id.into());
+        d.insert("Entitlements".into(), e.into());d.insert("PlugIns".into(), Dictionary::new().into());
+        let existing = HashMap::from([(id.into(), Value::Dictionary(d))]);
+        let absent = HashMap::new();
+        assert!(make(plan::Intent::FreshInstall).check_setup_lookup(id, &ids, &absent).is_ok());
+        assert!(make(plan::Intent::FreshInstall).check_setup_lookup(id, &ids, &existing).is_err());
+        assert!(make(plan::Intent::UpdateInstall).check_setup_lookup(id, &ids, &absent).is_err());
+        assert!(make(plan::Intent::UpdateInstall).check_setup_lookup(id, &ids, &existing).is_ok());
+        let mut changed = ids.clone();changed.insert(format!("{id}.extra"));
+        assert!(make(plan::Intent::UpdateInstall).check_setup_lookup(id, &changed, &existing).is_err());
+    }
     #[test] fn intent_is_explicit_and_unknown_is_not_sign_only() {
         assert!(parse_intent("signOnly").unwrap().is_none());
         assert_eq!(parse_intent("freshInstall").unwrap(), Some(plan::Intent::FreshInstall));

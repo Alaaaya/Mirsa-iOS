@@ -28,7 +28,7 @@ final class ProgressBox { let f: (Double, String) -> Void; init(_ f: @escaping (
 }
 let generic = try SideloadService.install(appPath: "/copy.app") { _, _ in }
 precondition(generic["route"] as? String == "legacy")
-for intent in ["updateInstall", "freshInstall"] {
+for intent in ["updateInstall", "freshInstall", "setupInstall45"] {
     let result = try SideloadService.install(appPath: "/copy.app", explicitIntent: intent) { _, _ in }
     precondition(result["route"] as? String == intent)
 }
@@ -36,7 +36,7 @@ var rejected = false
 do { _ = try SideloadService.install(appPath: "/copy.app", explicitIntent: "unknown") { _, _ in } }
 catch { rejected = true }
 precondition(rejected)
-print("PASS exact production Swift install method, actual C header ABI: legacy generic, explicit update/fresh, unknown blocked")
+print("PASS exact production Swift install method, actual C header ABI: legacy generic, explicit update/fresh/Setup lookup route, unknown blocked")
 """
 with tempfile.TemporaryDirectory() as d:
     d = Path(d)

@@ -538,7 +538,11 @@ async fn install(
     let info = read_info(&signed);
     let bundle_id = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let expires = profile_expiry(&signed);
-    crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
+    if install_intent == "setupInstall45" {
+        crate::personal_sign::install_identity::preflight_setup(&signed, &mut tunnel, logger, &identity_snapshot).await?;
+    } else {
+        crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
+    }
 
     progress(0.5, "Installing");
     let p4 = progress.clone();
@@ -887,8 +891,8 @@ pub unsafe extern "C" fn al_sl_install_intent43(
     let c = SendPtr(ctx as usize);
     let pcb = progress_cb.map(|f| SendPtr(f as usize));
     let res = guarded("al_sl_install_intent43", move || {
-        if !matches!(intent.as_str(), "freshInstall" | "updateInstall") {
-            return Err("Explicit install intent must be freshInstall or updateInstall.".into());
+        if !matches!(intent.as_str(), "freshInstall" | "updateInstall" | "setupInstall45") {
+            return Err("Explicit install intent must be freshInstall, updateInstall or setupInstall45.".into());
         }
         let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };
         let progress = move |f: f64, stage: &str| {

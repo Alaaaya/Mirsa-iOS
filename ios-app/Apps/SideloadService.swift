@@ -354,7 +354,7 @@ enum SideloadService {
         }
         let rc: Int32
         if let explicitIntent {
-            guard explicitIntent == "updateInstall" || explicitIntent == "freshInstall" else {
+            guard explicitIntent == "updateInstall" || explicitIntent == "freshInstall" || explicitIntent == "setupInstall45" else {
                 throw SideloadError.message("Unknown self install intent.")
             }
             rc = al_sl_install_intent43(pairingPath(), appPath, "iPhone", explicitIntent,

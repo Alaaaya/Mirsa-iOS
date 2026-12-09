@@ -54,7 +54,7 @@ print("PASS production Swift identity preparation: exact old suffix, non-prefix 
 # Throwing calls must execute outside precondition autoclosures.
 source = source.replace('precondition(try SelfInstallIdentity44.inventory(incoming) == actual)', 'let prepared = try SelfInstallIdentity44.inventory(incoming)\nprecondition(prepared == actual)')
 apps = (root / 'ios-app/Apps/AppsStore.swift').read_text().split('func installSelf(')[1].split('/// Turn the raw')[0]
-assert 'explicitIntent: selfIntent' in apps and 'Self.isSetupMode ? "freshInstall" : "updateInstall"' in apps
+assert 'explicitIntent: selfIntent' in apps and 'Self.isSetupMode ? "setupInstall45" : "updateInstall"' in apps
 assert 'SideloadService.uninstall' not in apps
 assert 'info["CFBundleIdentifier"] = "com.alaa.mirsa"' not in apps
 with tempfile.TemporaryDirectory() as d:

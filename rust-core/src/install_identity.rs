@@ -5,6 +5,8 @@
 pub(super) mod plan;
 #[path = "install_signing_snapshot.rs"]
 pub(crate) mod signing;
+#[path = "setup_install_route45.rs"]
+mod setup_route45;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};
@@ -177,12 +179,25 @@ fn stop(logger: &Logger, reason: &'static str) -> String {
     "Installation stopped to preserve existing data. Identity metadata is unknown or not authorized. A decision is needed; nothing was uninstalled.".to_owned()
 }
 pub(crate) async fn preflight(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<(), String> {
+    preflight_with_setup(root, tunnel, logger, None).await
+}
+pub(crate) async fn preflight_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger,
+    expected: &signing::Snapshot) -> Result<(), String> {
+    preflight_with_setup(root, tunnel, logger, Some(expected)).await
+}
+async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger,
+    expected: Option<&signing::Snapshot>) -> Result<(), String> {
     let signed = signed_identities(root).map_err(|r| stop(logger, r))?;
     let main = &signed[0].id;
     let mut client = tunnel.connect_installation_proxy(logger).await
         .map_err(|_| stop(logger, "lookupUnavailable"))?;
     let apps = client.get_apps(Some("Any"), Some(signed.iter().map(|s| s.id.clone()).collect()))
         .await.map_err(|_| stop(logger, "lookupUnavailable"))?;
+    if let Some(expected) = expected {
+        // Strict route/inventory and signed identity checks consume ONE Lookup.
+        let ids = signed.iter().map(|s| s.id.clone()).collect();
+        expected.check_setup_lookup(main, &ids, &apps)?;
+    }
     let mut blocked = false;
     for s in &signed {
         let old = installed(&apps, &s.id, main).map(Identity::installed);

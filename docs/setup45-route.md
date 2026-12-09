@@ -92,3 +92,44 @@ Tests exercise actual archive conversion, unchanged source/executables/assets,
 nested mapping, digest mismatch, old build rejection, existing output preservation,
 traversal and symlink rejection, foreign nested IDs and mismatched nested builds.
 No Apple SDK compile or device runtime claim (no runtime code changed).
+
+## Runtime existing-target resolution (local candidate only)
+
+Setup's installSelf now sends the narrow `setupInstall45` intent. The running
+Setup still derives the generic target from its actual profile through
+SelfInstallIdentity44; normal Mirsa continues explicit updateInstall unchanged.
+No team, application prefix, keychain group, or installed identity is supplied
+by a release manifest or assumed from the marketing version.
+
+Native capture queries paired installation-proxy Lookup for the computed main
+and nested IDs before device registration/signing. Successful absence selects
+fresh only if no orphaned requested nested node was reported. An existing main
+selects update only with explicit Entitlements including both group arrays,
+matching declared IDs and team, and an explicit complete PlugIns inventory equal
+to the candidate inventory. Missing PlugIns or group fields fail closed rather
+than treating missing fields as empty. Conflicting duplicate top-level/plugin
+metadata is rejected. This can stop on iOS metadata formats not yet supported;
+it is not a claim that a real device exposes those fields.
+
+The existing profile-constrained signing planner preserves observed main and
+nested application identifiers and groups only when the selected actual
+profile grants them. The final Setup preflight consumes ONE Lookup response
+for strict route/inventory comparison AND signed identity/group comparison.
+A previously absent target appearing, installed target disappearing, inventory
+change, lookup error, or identity conflict stops before upload. OS signature,
+profile/device authorization and trust remain enforced normally. No uninstall,
+keychain reset, login reset, certificate replacement, or profile bypass exists.
+
+Changed runtime files are ios-app/Apps/AppsStore.swift,
+ios-app/Apps/SideloadService.swift, rust-core/src/install_identity.rs,
+rust-core/src/install_signing_snapshot.rs, rust-core/src/sideload.rs and the new
+rust-core/src/setup_install_route45.rs. Production-module offline tests use
+scripts/test-setup-runtime45.py and tests/SetupRuntime45Tests.rs. This extracts
+unchanged production identity/authorization definitions for a small Rust
+harness, compiling the actual selector, snapshot methods and profile planner.
+It does not replace a full iOS SDK build or a real paired-device test.
+
+Public old Setup 2.5 build 6.1.1 clones itself; changing the full-app feed alone
+does not upgrade its install executor. The new Setup executor must first be
+built/verified and then installed using the user's existing supported signer.
+No public URL, release/feed, installed device, or account has been changed.
