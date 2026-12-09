@@ -60,7 +60,7 @@ struct PersonalProjectDetailView: View {
     }
     private func tweak(_ id: UUID) -> IPATweak? { tweaks.items.first { $0.id == id } }
 
-    var body: some View {
+    private var editorImportPresentation: some View {
         classicPage
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
@@ -116,6 +116,10 @@ struct PersonalProjectDetailView: View {
                 draft.customEntitlements = data; draft.customEntitlementsName = url.lastPathComponent
             }
         }
+    }
+
+    private var editorResultPresentation: some View {
+        editorImportPresentation
         .sheet(isPresented: $sharing, onDismiss: cleanOutput) {
             if let output { PersonalSignedShare(url: output) }
         }
@@ -157,6 +161,10 @@ struct PersonalProjectDetailView: View {
                 Button(personalText("Enable it and retry", "شغّلو وجرّب")) { enableDirectInjectionAndRetry() }
             }
         } message: { Text(resultAlert ?? "") }
+    }
+
+    var body: some View {
+        editorResultPresentation
         .task { await load(); await inspect(); consumeSigningResult() }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { note in
             guard note.object as? UUID == app.id else { return }
