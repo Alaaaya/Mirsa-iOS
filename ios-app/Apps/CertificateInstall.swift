@@ -136,9 +136,13 @@ enum CertificateInstall {
         try? dir.setResourceValues(values)
         let target = dir.appendingPathComponent(url.lastPathComponent)
         let proof = PersonalInjectionProof.sidecar(url)
-        if fm.fileExists(atPath: proof.path) { try PersonalInjectionProof.verifyRecord(url) }
+        // Verify the final retained bytes, not the same mutable path both
+        // before and after moving it. A pre-move hash cannot authorize a later
+        // inode and adds a full archive read without strengthening this check.
+        let hasProof = fm.fileExists(atPath: proof.path)
+        try Task.checkCancellation()
         try fm.moveItem(at: url, to: target)
-        if fm.fileExists(atPath: proof.path) {
+        if hasProof {
             do {
                 try fm.moveItem(at: proof, to: PersonalInjectionProof.sidecar(target))
                 try PersonalInjectionProof.verifyRecord(target)
