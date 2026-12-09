@@ -286,10 +286,15 @@ fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool)
     let source = diagnostic_phase(2, || File::open(input)).map_err(err)?;
     // A private, unlinked snapshot prevents source-path replacement or mutation
     // after CRC validation from changing the compressed bytes later reused.
+    let snapshot_started = std::time::Instant::now();
     let source = if reuse && !inspection { archive_reuse::snapshot(source)? } else { source };
+    if reuse && !inspection {
+        diagnostic_line(format!("[mirsa-time] reuse-snapshot seconds={:.6} compressed-bytes={}", snapshot_started.elapsed().as_secs_f64(), source.metadata().map_err(err)?.len()));
+    }
     let retained = if reuse && !inspection { Some(source.try_clone().map_err(err)?) } else { None };
     let mut headers = source.try_clone().map_err(err)?;
     let mut provenance = BTreeMap::new();
+    let mut source_totals = archive_reuse::SourceTotals::default();
     let mut zip = diagnostic_phase(11, || ZipArchive::new(DiagnosticFile::new(source, false))).map_err(err)?;
     diagnostic_line(format!("[mirsa-time] io41 extract entries={} input-bytes={}", zip.len(), fs::metadata(input).map(|m| m.len()).unwrap_or(0)));
     let validation_started = std::time::Instant::now();
@@ -347,12 +352,15 @@ fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool)
             if f.is_dir() { diagnostic_phase(8, || fs::create_dir_all(out)).map_err(err)?; }
             else {
                 let size = f.size();
+                source_totals.add(f.compression(), f.compressed_size(), size);
                 let mode = f.unix_mode().unwrap_or(0o644);
                 if retained.is_some() {
                     let mut hashing = archive_reuse::HashingReader::new(&mut f);
                     checked_write_limit(&mut hashing, &out, size, mode, IPA_FILE_LIMIT)?;
+                    let digest = hashing.digest();
+                    drop(hashing);
                     provenance.insert(rel, archive_reuse::Entry {
-                        index: i, digest: hashing.digest(), size,
+                        index: i, digest, size, method: f.compression(), compressed_size: f.compressed_size(),
                     });
                 } else {
                     checked_write_limit(&mut f, &out, size, mode, IPA_FILE_LIMIT)?;
@@ -363,7 +371,7 @@ fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool)
     })();
     if result.is_err() { let _ = fs::remove_dir_all(dest); }
     else if let Some(source) = retained {
-        archive_reuse::remember(dest, source, provenance)?;
+        archive_reuse::remember(dest, source, provenance, source_totals)?;
     }
     result
 }
@@ -552,6 +560,18 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
     let mut zip = ZipWriter::new(DiagnosticFile::new(file, true));
     let total = files.len();
     let mut raw_copied = 0u64;
+    let mut reuse_counts = [0u64; 6];
+    let mut reuse_bytes = [0u64; 6];
+    let mut largest_rewrite = 0u64;
+    let mut rewrite_original_counts = [0u64; 3];
+    let mut rewrite_original_compressed = [0u64; 3];
+    let mut rewrite_original_expanded = [0u64; 3];
+    let mut fast_deflated = 0u64;
+    let mut largest_rewrites = Vec::with_capacity(9);
+    if let Some(original) = original.as_mut() {
+        let archive_reuse::SourceTotals { counts, compressed, expanded } = &original.source_totals;
+        diagnostic_line(format!("[mirsa-time] reuse-source methods=stored,deflated,other entries={:?} compressed-bytes={:?} expanded-bytes={:?}", counts, compressed, expanded));
+    }
     let mut rewritten = 0u64;
     let mut stored_entries = 0u64;
     let mut source_bytes = 0u64;
@@ -601,10 +621,40 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
             } else {
-                if let Some(original) = original.as_mut() {
-                    if original.copy_unchanged(root, &p, &name, mode, &mut zip, cancellation)? {
-                        raw_copied += 1;
-                        continue;
+                let outcome = if let Some(original) = original.as_mut() {
+                    Some(original.copy_unchanged(root, &p, &name, mode, &mut zip, cancellation)?)
+                } else { None };
+                let bin = outcome.map(|o| o.index()).unwrap_or(5);
+                reuse_counts[bin] += 1;
+                reuse_bytes[bin] += m.len();
+                if outcome == Some(archive_reuse::CopyOutcome::Copied) {
+                    raw_copied += 1;
+                    continue;
+                }
+                largest_rewrite = largest_rewrite.max(m.len());
+                let source_entry = original.as_ref().and_then(|o| o.original_entry(root, &p));
+                // Bounded anonymous size tuples, never bundle/file names.
+                let source_sizes = source_entry.map(|e| (e.method.to_u16(), e.compressed_size, e.size));
+                largest_rewrites.push((m.len(), source_sizes));
+                largest_rewrites.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+                largest_rewrites.truncate(8);
+                let mut opt = opt;
+                let mut stored = stored;
+                if let Some(entry) = source_entry {
+                    let bin = match entry.method { zip::CompressionMethod::Stored => 0, zip::CompressionMethod::Deflated => 1, _ => 2 };
+                    rewrite_original_counts[bin] += 1;
+                    rewrite_original_compressed[bin] += entry.compressed_size;
+                    rewrite_original_expanded[bin] += entry.size;
+                    // Fast signing must not expand a large, previously compressed
+                    // executable to STORE just because its signature changed.
+                    // Use cheap level 1 only when the original proves worthwhile
+                    // compression. Unchanged streams were already copied verbatim.
+                    // Legacy/no-provenance and explicit levels 1..9 stay unchanged.
+                    if level == 0 && entry.method == zip::CompressionMethod::Deflated
+                        && m.len() >= 1 << 20 && entry.compressed_size.saturating_mul(100) < entry.size.saturating_mul(95) {
+                        opt = opt.compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1));
+                        stored = false;
+                        fast_deflated += 1;
                     }
                 }
                 zip.start_file(name, opt).map_err(err)?;
@@ -624,6 +674,9 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
         staged.persist_noclobber(output).map_err(err)?;
         Ok(())
     })();
+    diagnostic_line(format!("[mirsa-time] rewrite-largest tuple=new-bytes,original-method-compressed-expanded entries={:?}", largest_rewrites));
+    diagnostic_line(format!("[mirsa-time] rewrite-source methods=stored,deflated,other entries={:?} compressed-bytes={:?} expanded-bytes={:?} fast-deflated={}", rewrite_original_counts, rewrite_original_compressed, rewrite_original_expanded, fast_deflated));
+    diagnostic_line(format!("[mirsa-time] reuse-result bins=copied,missing,size-changed,content-changed,name-changed,no-provenance entries={:?} expanded-bytes={:?} largest-rewrite-bytes={}", reuse_counts, reuse_bytes, largest_rewrite));
     eprintln!("[mirsa-pack] done ok={} mem={:?}MB", result.is_ok(), resident_mb());
     diagnostic_line(format!("[mirsa-time] pack entries={} raw-copy={} rewrite={} stored={} deflated={} source-bytes={} output-bytes={}",
         total, raw_copied, rewritten, stored_entries, rewritten - stored_entries, source_bytes, fs::metadata(output).map(|m| m.len()).unwrap_or(0)));

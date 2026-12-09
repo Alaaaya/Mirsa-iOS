@@ -16,12 +16,13 @@ impl<R: Read> Read for HashingReader<R> {
         Ok(n)
     }
 }
-pub(super) struct Entry { pub index: usize, pub digest: [u8; 32], pub size: u64 }
+pub(super) struct Entry { pub index: usize, pub digest: [u8; 32], pub size: u64, pub method: zip::CompressionMethod, pub compressed_size: u64 }
 pub(super) struct Provenance {
     root: PathBuf,
     archive: ZipArchive<File>,
     entries: BTreeMap<PathBuf, Entry>,
     bytes: u64,
+    pub(super) source_totals: SourceTotals,
 }
 fn registry() -> &'static Mutex<Vec<Provenance>> {
     static REGISTRY: OnceLock<Mutex<Vec<Provenance>>> = OnceLock::new();
@@ -38,7 +39,7 @@ pub(super) fn snapshot(mut source: File) -> Result<File> {
     private.seek(SeekFrom::Start(0)).map_err(err)?;
     Ok(private)
 }
-pub(super) fn remember(root: &Path, source: File, entries: BTreeMap<PathBuf, Entry>) -> Result<()> {
+pub(super) fn remember(root: &Path, source: File, entries: BTreeMap<PathBuf, Entry>, source_totals: SourceTotals) -> Result<()> {
     let root = fs::canonicalize(root).map_err(err)?;
     let bytes = source.metadata().map_err(err)?.len();
     let archive = ZipArchive::new(source).map_err(err)?;
@@ -49,7 +50,7 @@ pub(super) fn remember(root: &Path, source: File, entries: BTreeMap<PathBuf, Ent
     while !all.is_empty() && (all.len() >= 2 || all.iter().map(|p| p.bytes).sum::<u64>() + bytes > IPA_FILE_LIMIT) {
         all.remove(0);
     }
-    all.push(Provenance { root, archive, entries, bytes });
+    all.push(Provenance { root, archive, entries, bytes, source_totals });
     Ok(())
 }
 pub(super) struct Lease(Option<Provenance>);
@@ -102,15 +103,33 @@ fn open_regular(path: &Path) -> Result<File> {
     if !file.metadata().map_err(err)?.is_file() { return Err("Expected regular archive resource".into()); }
     Ok(file)
 }
+#[derive(Default)]
+pub(super) struct SourceTotals {
+    pub counts: [u64; 3], pub compressed: [u64; 3], pub expanded: [u64; 3],
+}
+impl SourceTotals {
+    pub(super) fn add(&mut self, method: zip::CompressionMethod, compressed: u64, expanded: u64) {
+        let bin = match method { zip::CompressionMethod::Stored => 0, zip::CompressionMethod::Deflated => 1, _ => 2 };
+        self.counts[bin] += 1; self.compressed[bin] += compressed; self.expanded[bin] += expanded;
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CopyOutcome { Copied, Missing, SizeChanged, ContentChanged, NameChanged }
+impl CopyOutcome {
+    pub(super) fn index(self) -> usize { self as usize }
+}
 impl Provenance {
+    pub(super) fn original_entry(&self, root: &Path, path: &Path) -> Option<&Entry> {
+        self.entries.get(path.strip_prefix(root).ok()?)
+    }
     pub(super) fn copy_unchanged<W: io::Write + Seek>(
         &mut self, root: &Path, path: &Path, name: &str, mode: u32,
         writer: &mut ZipWriter<W>, cancellation: &Path,
-    ) -> Result<bool> {
+    ) -> Result<CopyOutcome> {
         let rel = path.strip_prefix(root).map_err(err)?;
-        let Some(entry) = self.entries.get(rel) else { return Ok(false); };
+        let Some(entry) = self.entries.get(rel) else { return Ok(CopyOutcome::Missing); };
         let mut file = open_regular(path)?;
-        if file.metadata().map_err(err)?.len() != entry.size { return Ok(false); }
+        if file.metadata().map_err(err)?.len() != entry.size { return Ok(CopyOutcome::SizeChanged); }
         let mut hash = Sha256::new();
         let mut buffer = vec![0; 1 << 20];
         let mut count = 0u64;
@@ -119,17 +138,17 @@ impl Provenance {
             let n = file.read(&mut buffer).map_err(err)?;
             if n == 0 { break; }
             count += n as u64;
-            if count > entry.size { return Ok(false); }
+            if count > entry.size { return Ok(CopyOutcome::SizeChanged); }
             hash.update(&buffer[..n]);
         }
-        if count != entry.size || <[u8; 32]>::from(hash.finalize()) != entry.digest { return Ok(false); }
+        if count != entry.size || <[u8; 32]>::from(hash.finalize()) != entry.digest { return Ok(CopyOutcome::ContentChanged); }
         let source = self.archive.by_index(entry.index).map_err(err)?;
         // Only identical canonical names can reuse their original stream.
         // Renames/additions/deletions are governed by the actual workspace walk.
-        if source.name() != name { return Ok(false); }
+        if source.name() != name { return Ok(CopyOutcome::NameChanged); }
         let date = source.last_modified().unwrap_or_default();
         writer.raw_copy_file_touch(source, date, Some(mode & 0o777)).map_err(err)?;
-        Ok(true)
+        Ok(CopyOutcome::Copied)
     }
 }
 
@@ -164,6 +183,60 @@ mod tests {
     }
     fn repack(root: &Path, out: &Path) {
         super::super::pack_options(root, out, 0, true, Path::new("")).unwrap();
+    }
+    // Models signing: a large compressed executable changes in place while
+    // resource streams remain byte-identical. Timings are host-only, not iOS.
+    #[test]
+    fn compressed_signing_mutation_methods_sizes_and_rewrite_reasons() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let t = tempfile::tempdir().unwrap();
+        let input = t.path().join("input.ipa");
+        let mut random = vec![0; 1 << 20];
+        let mut state = 123456789u32;
+        for b in &mut random { state ^= state << 13; state ^= state >> 17; state ^= state << 5; *b = state as u8; }
+        // Alternating entropy and zeros gives a realistic ~2:1 expansion,
+        // unlike tiny repeated-text fixtures.
+        let mut block = random; block.extend(vec![0; 1 << 20]);
+        let mut z = ZipWriter::new(File::create(&input).unwrap());
+        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(1));
+        for name in ["Payload/A.app/Binary", "Payload/A.app/resource"] {
+            z.start_file(name, options).unwrap();
+            for _ in 0..8 { z.write_all(&block).unwrap(); }
+        }
+        z.finish().unwrap();
+        let root = t.path().join("tree");
+        reusable(&input, &root);
+        let binary = root.join("Payload/A.app/Binary");
+        let mut file = fs::OpenOptions::new().write(true).open(&binary).unwrap();
+        file.seek(SeekFrom::Start(4096)).unwrap(); file.write_all(b"signed mutation").unwrap(); drop(file);
+        for addon in [false, true] {
+        if addon { fs::write(root.join("Payload/A.app/addon.dylib"), b"new addon").unwrap(); }
+        let baseline = t.path().join(format!("baseline-{addon}.ipa"));
+        let start = std::time::Instant::now();
+        super::super::pack_options(&root, &baseline, 0, false, Path::new("")).unwrap();
+        eprintln!("archive44 host benchmark legacy-store addon={} seconds={:.3} input={} output={}", addon, start.elapsed().as_secs_f64(), input.metadata().unwrap().len(), baseline.metadata().unwrap().len());
+        for level in [0, 1, 6] {
+            let mut lease = take(&root).unwrap().unwrap();
+            let SourceTotals { counts, compressed: compressed_sizes, expanded } = &lease.source_totals;
+            assert_eq!(*counts, [0, 2, 0]);
+            assert!(compressed_sizes[1] < expanded[1] * 3 / 4);
+            let mut scratch = ZipWriter::new(Cursor::new(Vec::new()));
+            assert_eq!(lease.copy_unchanged(&root, &binary, "Payload/A.app/Binary", 0o644, &mut scratch, Path::new("")).unwrap(), CopyOutcome::ContentChanged);
+            drop(lease);
+            let out = t.path().join(format!("out-{addon}-{level}.ipa"));
+            let start = std::time::Instant::now();
+            super::super::pack_options(&root, &out, level, true, Path::new("")).unwrap();
+            eprintln!("archive44 host benchmark addon={} level={} seconds={:.3} input={} output={}", addon, level, start.elapsed().as_secs_f64(), input.metadata().unwrap().len(), out.metadata().unwrap().len());
+            assert_eq!(compressed(&input, "Payload/A.app/resource").0, compressed(&out, "Payload/A.app/resource").0);
+            let mut zip = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+            let expected = zip::CompressionMethod::Deflated;
+            assert_eq!(zip.by_name("Payload/A.app/Binary").unwrap().compression(), expected);
+            let verify = t.path().join(format!("verify-{addon}-{level}"));
+            super::super::extract_zip(&out, &verify).unwrap();
+            assert_eq!(fs::read(verify.join("Payload/A.app/Binary")).unwrap(), fs::read(&binary).unwrap());
+        }
+        }
+        release(&root).unwrap();
     }
     #[test]
     fn production_mixed_reuse_modified_macho_plist_rename_delete() {
