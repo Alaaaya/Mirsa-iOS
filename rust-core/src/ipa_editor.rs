@@ -2759,6 +2759,68 @@ mod archive_inspection_tests {
         }
         z.finish().unwrap();
     }
+    #[test] fn signing_repack_reduces_level_zero_size_without_mutating_input_or_addons() {
+        let t = temp();
+        let source = t.join("source.ipa");
+        // Synthetic mechanism coverage, not the user's 174/510 MB archives.
+        // Mix random and repetitive bytes to remain below the import ratio cap.
+        let mut state = 0x12345678u32;
+        let mut main = vec![0u8; 4 * 1024 * 1024];
+        for (i, byte) in main.iter_mut().enumerate() {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            *byte = if i % 4096 < 2048 { state as u8 } else { 0x41 };
+        }
+        let resource = b"unchanged resource bytes";
+        let addon = b"expected injected library bytes";
+        let mut writer = ZipWriter::new(File::create(&source).unwrap());
+        for (name, bytes) in [("Payload/Test.app/Main", main.as_slice()),
+                              ("Payload/Test.app/resource.dat", resource.as_slice())] {
+            writer.start_file(name, SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .compression_level(Some(6))).unwrap();
+            writer.write_all(bytes).unwrap();
+        }
+        writer.finish().unwrap();
+        let original = fs::read(&source).unwrap();
+        main[0] ^= 0xff; // Model the signing mutation of a previously compressed binary.
+        for with_addon in [false, true] {
+            let root = t.join(format!("stage-{with_addon}"));
+            extract_zip_options(&source, &root, false, true).unwrap();
+            fs::write(root.join("Payload/Test.app/Main"), &main).unwrap();
+            if with_addon {
+                fs::create_dir(root.join("Payload/Test.app/Frameworks")).unwrap();
+                fs::write(root.join("Payload/Test.app/Frameworks/Added.dylib"), addon).unwrap();
+            }
+            let baseline = t.join(format!("baseline-{with_addon}.ipa"));
+            let corrected = t.join(format!("corrected-{with_addon}.ipa"));
+            pack_options(&root, &baseline, 0, false, Path::new("")).unwrap();
+            pack_options(&root, &corrected, 0, true, Path::new("")).unwrap();
+            let baseline_size = fs::metadata(&baseline).unwrap().len();
+            let corrected_size = fs::metadata(&corrected).unwrap().len();
+            // Relative margin tolerates ZIP/backend changes but rejects STORE inflation.
+            assert!(corrected_size * 10 < baseline_size * 9,
+                "addon={with_addon}: corrected={corrected_size}, level0={baseline_size}");
+            for output in [&baseline, &corrected] {
+                let mut zip = ZipArchive::new(File::open(output).unwrap()).unwrap();
+                for (name, expected) in [("Payload/Test.app/Main", main.as_slice()),
+                                         ("Payload/Test.app/resource.dat", resource.as_slice())]
+                    .into_iter().chain(with_addon.then_some(
+                        ("Payload/Test.app/Frameworks/Added.dylib", addon.as_slice()))) {
+                    let mut actual = Vec::new();
+                    zip.by_name(name).unwrap().read_to_end(&mut actual).unwrap();
+                    assert_eq!(actual, expected, "{name}, addon={with_addon}");
+                }
+                if !with_addon {
+                    assert!(zip.by_name("Payload/Test.app/Frameworks/Added.dylib").is_err());
+                }
+            }
+            assert_eq!(fs::read(&source).unwrap(), original,
+                "whole input archive changed, addon={with_addon}");
+        }
+        fs::remove_dir_all(t).unwrap();
+    }
     #[test] fn rave_like_repack_can_exceed_input_ratio_without_changing_resource_bytes() {
         let t = temp();
         let source = t.join("Rave.ipa");
