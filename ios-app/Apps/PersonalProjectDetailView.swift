@@ -778,7 +778,7 @@ struct PersonalProjectDetailView: View {
             }
         })
     }
-    private var loaderOn: Bool { draft.directInjection == false }
+    private var loaderOn: Bool { InjectionMethodStore.defaultMethod(direct: draft.directInjection) == .load_control }
     /// Backend-reported capabilities per component, from a clean extraction. Empty until loaded (fail closed).
     @State private var injectionCaps = InjectionCapabilities()
     @State private var targetList: [(id: String, kind: String, label: String)] = []
@@ -1330,7 +1330,9 @@ struct PersonalProjectDetailView: View {
         options.fixDarkIcon = draft.fixDarkIcon ?? false
         options.fixWhiteIcon = draft.fixWhiteIcon ?? false
         options.newTweaksFirst = draft.newTweaksFirst ?? false
-        options.useLoader = (draft.injectionMethods ?? [:]).isEmpty && draft.directInjection == false
+        // The global default must not depend on stale/unselected override keys.
+        // Explicit plan entries carry their own method and override this fallback.
+        options.useLoader = InjectionMethodStore.defaultMethod(direct: draft.directInjection) == .load_control
         options.existingLibraryEdits = draft.existingLibraryEdits ?? []
         options.iconPNG = draft.iconPNG
         do {

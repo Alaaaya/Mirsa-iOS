@@ -168,7 +168,11 @@ enum InjectionMethodStore {
     /// An absent entry dynamically inherits the global flag (false = LoadControl), never a stored explicit pick.
     static func method(for id: String, methods: [String: String]?, legacyDirect: Bool?) -> InjectionMethod? {
         if let raw = methods?[id] { return InjectionMethod(rawValue: raw) }
-        return legacyDirect == false ? .load_control : .direct
+        return defaultMethod(direct: legacyDirect)
+    }
+
+    static func defaultMethod(direct: Bool?) -> InjectionMethod {
+        direct == false ? .load_control : .direct
     }
 
     /// Whether a method was explicitly configured by the user for this component (vs default/legacy).

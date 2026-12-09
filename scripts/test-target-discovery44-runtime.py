@@ -45,6 +45,12 @@ func caps10() -> InjectionCapabilities {
         precondition(caps.extensionTargets.count == 10)
         precondition(caps.isEnabled(.load_control, component:"a"))
         precondition(!caps.isEnabled(.shared_library, component:"a"))
+        ui.start(timeout: 500_000_000) {
+            Thread.sleep(forTimeInterval: 0.02)
+            return caps10()
+        }
+        await wait { !ui.loading }
+        guard case .success = ui.events.last! else { fatalError("slow success lost") }
         ui.start { throw Broken.scan }
         await wait { !ui.loading }
         guard case .failure(Broken.scan) = ui.events.last! else { fatalError("throw lost") }
@@ -102,6 +108,13 @@ func caps10() -> InjectionCapabilities {
     }
 }
 '''
+view = (root/"ios-app/Apps/PersonalProjectDetailView.swift").read_text()
+assert ".onDisappear { cancelTargetDiscovery(); cancelPreflight(); cancelReplacementDiscovery();" in view
+assert "targetDiscoveryContext == context" in view
+assert "options.useLoader = InjectionMethodStore.defaultMethod(direct: draft.directInjection) == .load_control" in view
+assert "systemImage: configured && m == current" in view
+assert "resetInjectionOverride(comp.id)" in view
+assert "InjectionMethodStore.inherit(id, methods: &draft.injectionMethods" in view
 with tempfile.TemporaryDirectory() as d:
     main = Path(d)/"test.swift"
     main.write_text(test)
