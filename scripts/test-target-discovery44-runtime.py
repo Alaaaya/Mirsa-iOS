@@ -8,6 +8,21 @@ import Foundation
 func tr(_ en: String, _ ar: String, ckb: String, kmr: String) -> String { en }
 func personalText(_ en: String, _ ar: String) -> String { en }
 enum Broken: Error { case scan }
+struct ResetDraft {
+    var injectionMethods: [String:String]? = ["selected":"direct", "other":"load_control"]
+    var tweakTargets: [String:String]? = ["selected":"main", "other":"ext2"]
+    var injectionProcessTargets: [String:[String]]? = ["selected":["main"], "other":["ext2"]]
+    var injectionSharedTargets: [String:String]? = ["selected":"shared", "other":"kept"]
+}
+final class ResetHarness {
+    var stored = ResetDraft()
+    var writes = 0
+    var draft: ResetDraft {
+        get { stored }
+        set { stored = newValue; writes += 1 }
+    }
+    RESET_PRODUCTION
+}
 @MainActor final class UI {
     let discovery = InjectionTargetDiscovery()
     var loading = false
@@ -38,6 +53,19 @@ func caps10() -> InjectionCapabilities {
         fatalError("state did not terminate within the test deadline")
     }
     @MainActor static func main() async throws {
+        let reset = ResetHarness()
+        reset.resetInjectionOverride("selected")
+        precondition(reset.writes == 1)
+        precondition(reset.stored.injectionMethods == ["other":"load_control"])
+        precondition(reset.stored.tweakTargets == ["other":"ext2"])
+        precondition(reset.stored.injectionProcessTargets == ["other":["ext2"]])
+        precondition(reset.stored.injectionSharedTargets == ["other":"kept"])
+        reset.stored.injectionMethods = nil; reset.stored.tweakTargets = nil
+        reset.stored.injectionProcessTargets = nil; reset.stored.injectionSharedTargets = nil
+        reset.resetInjectionOverride("absent")
+        precondition(reset.writes == 2)
+        precondition(reset.stored.injectionMethods == nil && reset.stored.tweakTargets == nil)
+        precondition(reset.stored.injectionProcessTargets == nil && reset.stored.injectionSharedTargets == nil)
         let ui = UI()
         ui.start { caps10() }
         await wait { !ui.loading }
@@ -114,7 +142,12 @@ assert "targetDiscoveryContext == context" in view
 assert "options.useLoader = InjectionMethodStore.defaultMethod(direct: draft.directInjection) == .load_control" in view
 assert "systemImage: configured && m == current" in view
 assert "resetInjectionOverride(comp.id)" in view
-assert "InjectionMethodStore.inherit(id, methods: &draft.injectionMethods" in view
+# Compile the actual reset against a computed draft, preserving the SDK aliasing rule.
+reset = view[view.index("    private func resetInjectionOverride("):view.index("    private func loadTargets(")]
+assert "InjectionMethodStore.inherit(id," in reset
+assert reset.count("draft = updatedDraft") == 1
+assert "var updatedDraft = draft" in reset
+test = test.replace("RESET_PRODUCTION", reset.replace("private func", "func", 1))
 with tempfile.TemporaryDirectory() as d:
     main = Path(d)/"test.swift"
     main.write_text(test)
