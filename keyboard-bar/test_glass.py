@@ -18,6 +18,13 @@ REVIEWED43 = {
     ],
     "project.yml": [
         (
+            '          - "[Ff]ixtures/foreground/**"\n',
+            "          # Standalone @main harness, executed by test-portablebackup43-ownership.py.\n"
+            "          # Its draft-writer stub must not shadow Mirsa in hosted XCTest.\n"
+            "          - PortableBackup43OwnershipTests.swift\n"
+            '          - "[Ff]ixtures/foreground/**"\n',
+        ),
+        (
             "packages:\n  SigningMP3Codec:\n",
             "packages:\n  EncryptedZip43:\n"
             "    path: vendor/EncryptedZip43\n  SigningMP3Codec:\n",
