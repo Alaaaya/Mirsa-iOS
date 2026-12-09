@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.43"
+  MIRSA_RELEASE_BUILD: "8.544.44"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
