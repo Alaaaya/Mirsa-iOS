@@ -56,6 +56,7 @@ jobs:
           mkdir -p build
           brew install xcodegen
           bash scripts/prepare-privatekits-sdk.sh iphonesimulator
+          bash scripts/prepare-launch-fixtures25.sh
           xcodegen generate
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
