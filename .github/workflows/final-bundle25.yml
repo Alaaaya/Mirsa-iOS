@@ -298,6 +298,10 @@ jobs:
         run: python3 scripts/test-update-signing-reasons44.py
       - name: Test Rust validation
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
+      - name: Test strict Setup route and verified-build packaging
+        run: |
+          python3 scripts/test-setup-runtime45.py
+          python3 scripts/test-prepare-setup45.py
       - name: Build Rust device library
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"
