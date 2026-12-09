@@ -142,6 +142,9 @@ targets:
     sources:
       - path: tests
         excludes:
+          # Standalone @main harness, executed by test-portablebackup43-ownership.py.
+          # Its draft-writer stub must not shadow Mirsa in hosted XCTest.
+          - PortableBackup43OwnershipTests.swift
           - "[Ff]ixtures/foreground/**"
           - "[Ff]ixtures/tendies/**"
           - "[Ff]ixtures/generic-injection25/**"
