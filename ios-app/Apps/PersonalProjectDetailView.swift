@@ -745,8 +745,10 @@ struct PersonalProjectDetailView: View {
         draft.tweakTargets = m
     }
     private func resetInjectionOverride(_ id: String) {
-        InjectionMethodStore.inherit(id, methods: &draft.injectionMethods, targets: &draft.tweakTargets,
-                                     processes: &draft.injectionProcessTargets, shared: &draft.injectionSharedTargets)
+        var updatedDraft = draft
+        InjectionMethodStore.inherit(id, methods: &updatedDraft.injectionMethods, targets: &updatedDraft.tweakTargets,
+                                     processes: &updatedDraft.injectionProcessTargets, shared: &updatedDraft.injectionSharedTargets)
+        draft = updatedDraft
     }
     private func loadTargets() {
         guard !targetsLoading else { return }
