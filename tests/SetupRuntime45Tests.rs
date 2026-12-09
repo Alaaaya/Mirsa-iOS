@@ -45,4 +45,37 @@
         }
     }
     #[test] fn corroborated_duplicate_plugin_metadata_allowed(){let(ids,mut apps)=fixture();let child=format!("{ID}.widget");apps.insert(child.clone(),entry(&child));assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_ok());}
+    #[test] fn malformed_entitlements_are_not_repaired_by_valid_root_metadata() {
+        for key in [APP, TEAM] {
+            for malformed in [Value::Boolean(false), "".into(), "bad..identifier".into(), Value::Array(vec!["TEAM".into()])] {
+                let (ids, mut apps) = fixture();
+                let d = apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap();
+                d.insert("ApplicationIdentifier".into(), format!("LEGACY.{ID}").into());
+                d.insert("TeamIdentifier".into(), "TEAM".into());
+                d.get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().insert(key.into(), malformed);
+                assert!(setup_route45::select(ID, &ids, Ok(&apps)).is_err(), "{key}");
+            }
+        }
+    }
+    #[test] fn malformed_or_conflicting_root_metadata_cannot_hide_behind_entitlements() {
+        for key in ["ApplicationIdentifier", "TeamIdentifier"] {
+            for malformed in [Value::Boolean(false), "".into(), "bad..identifier".into(),
+                Value::Array(vec![]), Value::Array(vec!["TEAM".into(), "TEAM".into()]),
+                Value::Array(vec![false.into()]), "CONFLICT".into()] {
+                let (ids, mut apps) = fixture();
+                apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().insert(key.into(), malformed);
+                assert!(setup_route45::select(ID, &ids, Ok(&apps)).is_err(), "{key}");
+            }
+        }
+    }
+    #[test] fn valid_corroborating_root_metadata_is_allowed() {
+        for team in [Value::String("TEAM".into()), Value::Array(vec!["TEAM".into()])] {
+            let (ids, mut apps) = fixture();
+            let d = apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap();
+            d.insert("ApplicationIdentifier".into(), format!("LEGACY.{ID}").into());
+            d.insert("TeamIdentifier".into(), team);
+            assert!(setup_route45::select(ID, &ids, Ok(&apps)).is_ok());
+        }
+    }
+
 }

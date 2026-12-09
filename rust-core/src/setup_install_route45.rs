@@ -1,6 +1,6 @@
 //! Read-only Setup decision from paired Lookup, before any signing mutation.
 //! No caller-supplied groups, inferred prefix, or recovery/fresh fallback.
-use super::{plan, installed, Identity, APP, TEAM, KEYCHAIN, GROUPS};
+use super::{plan, installed, nested, Identity, APP, TEAM, KEYCHAIN, GROUPS};
 use plist::{Dictionary, Value};
 use std::collections::{BTreeSet, HashMap};
 const STOP: &str = "Setup installation stopped: installed identity or nested inventory is unknown. Nothing was uninstalled.";
@@ -9,14 +9,31 @@ fn explicit_identity(value: &Value, id: &str) -> Result<(), String> {
     let d = value.as_dictionary().ok_or(STOP)?;
     if d.get("CFBundleIdentifier").and_then(Value::as_string) != Some(id) { return Err(STOP.into()); }
     let e = d.get("Entitlements").and_then(Value::as_dictionary).ok_or(STOP)?;
+    // Validate each representation BEFORE corroboration: malformed explicit
+    // metadata must never be repaired by a valid value from another location.
+    fn parse(v: &Value) -> Option<&str> { v.as_string().filter(|s| nested::valid_id(s)) }
+    let app = e.get(APP).and_then(parse).ok_or(STOP)?;
+    let team = e.get(TEAM).and_then(parse).ok_or(STOP)?;
+    if app.split_once('.').map(|(_, suffix)| suffix) != Some(id) {
+        return Err(STOP.into());
+    }
+    if let Some(root) = d.get("ApplicationIdentifier") {
+        if parse(root).ok_or(STOP)? != app { return Err(STOP.into()); }
+    }
+    if let Some(root) = d.get("TeamIdentifier") {
+        let root_team = match root {
+            Value::Array(a) if a.len() == 1 => parse(&a[0]),
+            _ => parse(root),
+        }.ok_or(STOP)?;
+        if root_team != team { return Err(STOP.into()); }
+    }
     // Missing groups are unknown, not a declaration of empty groups.
     for key in [KEYCHAIN, GROUPS] {
         if !matches!(e.get(key), Some(Value::Array(_))) { return Err(STOP.into()); }
     }
     let old = Identity::installed(value);
     if old.app.as_deref().and_then(|s| s.split_once('.')).map(|(_, s)| s) != Some(id)
-        || old.team.is_none() || old.keychain.is_none() || old.groups.is_none()
-        || !e.contains_key(APP) || !e.contains_key(TEAM) { return Err(STOP.into()); }
+        || old.team.is_none() || old.keychain.is_none() || old.groups.is_none() { return Err(STOP.into()); }
     Ok(())
 }
 
