@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import sys
+import re
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
@@ -15,7 +16,7 @@ gate = source.split("// BEGIN TESTABLE PREFLIGHT ATTEMPT\n", 1)[1].split("// END
 entry = source[source.index("    private func cancelPreflight()"):source.index("        draftWriter.flush()", source.index("    private func sign(preflightContinuation:"))]
 entry = entry.replace("private func ", "func ") + "        signing.start()\n    }\n"
 # Source wiring checks complement runtime tests, not a replacement for them.
-assert ".onDisappear { cancelPreflight();" in source
+assert re.search(r"\.onDisappear\s*\{[^{}]*\bcancelPreflight\(\);", source)
 assert "presenting: preflightAttempt.reviewID) { attempt in" in source
 assert "sign(preflightContinuation: attempt)" in source
 assert "sign(ignoringPreflight:" not in source
