@@ -106,4 +106,83 @@ final class LocalOTATests: XCTestCase {
         let built = try XCTUnwrap(LocalOTAManifest.url(base: live, port: 51234, token: tok, bundleID: "a", version: "1", title: "t", bytes: 1))
         XCTAssertTrue(built.absoluteString.hasPrefix("https://mirsa-app.mooo.com/local-manifest.plist?action=local-manifest&port=51234"))
     }
+    func testManifestRequiresExactPackageAndMetadataNotSubstrings() throws {
+        let token = String(repeating: "a", count: 32)
+        let url = try XCTUnwrap(LocalOTAManifest.url(base: URL(string: "https://example.test/manifest.plist")!,
+            port: 51234, token: token, bundleID: "com.test.app", version: "7", title: "عربي & + ?", bytes: 100))
+        func manifest(package: String, bundle: String = "com.test.app", version: String = "7") throws -> Data {
+            try PropertyListSerialization.data(fromPropertyList: ["items": [[
+                "assets": [["kind": "software-package", "url": package]],
+                "metadata": ["kind": "software", "bundle-identifier": bundle, "bundle-version": version]
+            ]]], format: .xml, options: 0)
+        }
+        let package = "http://127.0.0.1:51234/\(token)/Mirsa.ipa"
+        XCTAssertTrue(LocalOTAManifest.validate(try manifest(package: package), manifestURL: url, port: 51234))
+        for bad in [package + "?extra=1", package.replacingOccurrences(of: token, with: "wrong"),
+                    "http://attacker.test/\(token)/Mirsa.ipa"] {
+            XCTAssertFalse(LocalOTAManifest.validate(try manifest(package: bad), manifestURL: url, port: 51234))
+        }
+        XCTAssertFalse(LocalOTAManifest.validate(try manifest(package: package, bundle: "wrong"), manifestURL: url, port: 51234))
+        XCTAssertFalse(LocalOTAManifest.validate(try manifest(package: package, version: "8"), manifestURL: url, port: 51234))
+        XCTAssertFalse(LocalOTAManifest.validate(Data("<html>software-package \(package)</html>".utf8), manifestURL: url, port: 51234))
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "title" })?.value, "عربي & + ?")
+    }
+
+    func testCancellationStopsListenerAndResolvesWait() async throws {
+        let f = try tmpFile(100); defer { try? FileManager.default.removeItem(at: f) }
+        let server = try LocalOTAServer(file: f)
+        _ = try await server.start()
+        let wait = Task { await server.awaitFirstRequest(timeout: 30) }
+        wait.cancel()
+        let got = await wait.value
+        XCTAssertFalse(got)
+        XCTAssertTrue(server.isStopped)
+        XCTAssertTrue(server.diagnosticSnapshot.contains("stop=cancelled"))
+        XCTAssertFalse(server.diagnosticSnapshot.contains(server.token))
+    }
+
+    func testHeadAndRejectedTokenTelemetryCannotClaimDelivery() async throws {
+        let f = try tmpFile(100); defer { try? FileManager.default.removeItem(at: f) }
+        let server = try LocalOTAServer(file: f)
+        let port = try await server.start(); defer { server.stop() }
+        let url = URL(string: "http://127.0.0.1:\(port)/\(server.token)/Mirsa.ipa")!
+        var head = URLRequest(url: url); head.httpMethod = "HEAD"
+        _ = try await URLSession.shared.data(for: head)
+        let (_, bad) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/wrong/Mirsa.ipa")!)
+        XCTAssertEqual((bad as? HTTPURLResponse)?.statusCode, 404)
+        let got = await server.awaitFirstRequest(timeout: 0.05)
+        XCTAssertFalse(got); XCTAssertEqual(server.servedBytes, 0)
+        XCTAssertTrue(server.diagnosticSnapshot.contains("authorizedHEAD=1 authorizedGET=0 rejected=1"))
+        var range = URLRequest(url: url); range.setValue("bytes=10-19", forHTTPHeaderField: "Range")
+        let (data, response) = try await URLSession.shared.data(for: range)
+        XCTAssertEqual(data, Data(repeating: 7, count: 10))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 206)
+        XCTAssertTrue(server.diagnosticSnapshot.contains("authorizedGET=1"))
+        XCTAssertFalse(server.diagnosticSnapshot.contains(server.token))
+    }
+
+    func testOverlappingWaitDoesNotLoseFirstContinuation() async throws {
+        let f = try tmpFile(100); defer { try? FileManager.default.removeItem(at: f) }
+        let server = try LocalOTAServer(file: f)
+        _ = try await server.start(); defer { server.stop() }
+        let first = Task { await server.awaitFirstRequest(timeout: 0.15) }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        let second = await server.awaitFirstRequest(timeout: 1)
+        XCTAssertFalse(second)
+        let result = await first.value
+        XCTAssertFalse(result)
+    }
+
+    func testBackgroundExpirationIsNotReportedAsInstallerRejection() async throws {
+        let f = try tmpFile(100); defer { try? FileManager.default.removeItem(at: f) }
+        let server = try LocalOTAServer(file: f)
+        _ = try await server.start()
+        server.stop(reason: .backgroundExpired)
+        let got = await server.awaitFirstRequest(timeout: 1)
+        XCTAssertFalse(got)
+        XCTAssertTrue(server.diagnosticSnapshot.contains("stop=backgroundExpired"))
+        server.stop()
+        XCTAssertTrue(server.diagnosticSnapshot.contains("stop=backgroundExpired"))
+    }
+
 }
