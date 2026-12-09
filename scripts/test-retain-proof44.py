@@ -24,7 +24,13 @@ enum RuntimeOriginalIPA {
     static func hash(_ url: URL) throws -> String {
         hashCalls += 1
         try hashHook?(url)
-        let p=Process();p.executableURL=URL(fileURLWithPath:"/usr/bin/sha256sum");p.arguments=[url.path]
+        let p=Process()
+        p.executableURL=URL(fileURLWithPath:"/usr/bin/env")
+        #if os(macOS)
+        p.arguments=["shasum", "-a", "256", url.path]
+        #else
+        p.arguments=["sha256sum", url.path]
+        #endif
         let pipe=Pipe();p.standardOutput=pipe;try p.run()
         let data=pipe.fileHandleForReading.readDataToEndOfFile();p.waitUntilExit()
         guard p.terminationStatus == 0 else { throw E.mismatch }

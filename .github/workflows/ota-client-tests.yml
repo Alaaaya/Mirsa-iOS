@@ -1,6 +1,11 @@
 name: OTA client tests
 on:
   workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact 40-character commit SHA to test (must contain these workflow changes)
+        required: true
+        type: string
   push:
     branches: [kat/ota-oracle-large]
 permissions:
@@ -10,6 +15,22 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+      - name: Verify exact source SHA
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p build
+          git rev-parse HEAD > build/source-sha.txt
+      - name: Portable production OTA and retained-proof harnesses
+        run: |
+          set -euo pipefail
+          python3 scripts/test-ota44-manifest.py
+          python3 scripts/test-retain-proof44.py
+          python3 scripts/appstore/encrypted-cellular-tests.py
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -33,12 +54,15 @@ jobs:
           set -o pipefail
           mkdir -p build
           brew install xcodegen
+          bash scripts/prepare-privatekits-sdk.sh iphonesimulator
           xcodegen generate
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
-          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/D -only-testing:MirsaTests/OTATransportTests -only-testing:MirsaTests/OTAChunkTests -only-testing:MirsaTests/ForgeBuildLogTests test CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/ota-tests.log
+          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/D -only-testing:MirsaTests/LocalOTATests -only-testing:MirsaTests/OTATransportTests -only-testing:MirsaTests/OTAChunkTests -only-testing:MirsaTests/ForgeBuildLogTests test CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/ota-tests.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ota-tests-log
-          path: build/ota-tests.log
+          path: |
+            build/ota-tests.log
+            build/source-sha.txt

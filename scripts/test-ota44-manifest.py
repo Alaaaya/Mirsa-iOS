@@ -4,7 +4,7 @@ repo = Path(__file__).resolve().parents[1]
 root = Path(tempfile.mkdtemp(prefix="mirsa-ota44-"))
 source=(repo/'ios-app/Apps/LocalOTAServer.swift').read_text()
 # Exact production Foundation helpers; Network is only required by the server.
-source=source[:source.index('/// Serves exactly one file')].replace('import Network','import FoundationNetworking')
+source=source[:source.index('/// Serves exactly one file')].replace('import Network','#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif')
 source+='''\nfinal class OTANoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Execute the real cellular handoff and install router, with offline iOS stubs."""
 from pathlib import Path
-import subprocess, tempfile, sys
+import os, subprocess, tempfile, sys
 r = Path(__file__).resolve().parents[2]
 helper = (r/'ios-app/Apps/EncryptedLocalInstall.swift').read_text()
 source = (r/'ios-app/Apps/EncryptedApps.swift').read_text()
@@ -12,7 +12,7 @@ assert 'CFBundleVersion' in helper and 'CFBundleShortVersionString' not in helpe
 assert method.index('busy = L.t') < method.index('await WiFiPathMonitor')
 assert method.index('try await EncryptedLocalInstall.handoff(file)') < method.index('SideloadService.installStoreIPA')
 assert 'if !cellular {' in method and 'await apps.realAppNetworkReady(vm)' in method
-cellular = method[method.index('        if cellular {'):method.index('        do {\n            _ = try await Task.detached')]
+cellular = method[method.index('        if cellular {'):method.index('\n        do {', method.index('        if cellular {'))]
 assert '.installedAt = ' not in cellular
 assert 'if installAttemptID == attemptID' in method
 assert 'guard self.installAttemptID == attemptID else { return }' in method
@@ -83,6 +83,9 @@ final class LocalOTAServer: @unchecked Sendable {
     static var requested = true
     static var stalled = false
     let token = "0123456789abcdef0123456789abcdef"
+    enum StopReason: String { case explicit, lifetime, backgroundExpired, cancelled }
+    var stopReason = StopReason.explicit
+    var diagnosticSnapshot: String { "listener=fixture sentBytes=0 stop=\(stopReason.rawValue)" }
     var stopped = false
     var onStop: (@Sendable () -> Void)?
     init(file: URL) throws { precondition(file == Fixture.file); Self.all.append(self) }
@@ -90,7 +93,7 @@ final class LocalOTAServer: @unchecked Sendable {
         if Self.failStart { throw URLError(.cannotConnectToHost) }
         return 34567
     }
-    func stop() { if !stopped { stopped = true; onStop?() } }
+    func stop(reason: StopReason = .explicit) { if !stopped { stopReason = reason; stopped = true; onStop?() } }
     func awaitFirstRequest(timeout: TimeInterval) async -> Bool {
         if Self.stalled {
             do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch {}
@@ -102,6 +105,10 @@ final class LocalOTAServer: @unchecked Sendable {
 }
 @MainActor final class UIApplication {
     static let shared = UIApplication()
+    enum State: Int { case active, inactive, background }
+    static let didBecomeActiveNotification = Notification.Name("UIApplicationDidBecomeActiveNotification")
+    var applicationState = State.active
+    var backgroundTimeRemaining: TimeInterval = 180
     var opens = 0
     var canOpen = true
     var backgrounds = 0
@@ -167,12 +174,17 @@ enum SideloadService {
         calls += 1; return ["installed":true]
     }
 }
-struct EncryptedIPAEntry { var id = UUID(); var name = "Owned"; var installedAt: Date? }
+struct EncryptedIPAEntry { var canInstallOnPhone = true; var id = UUID(); var name = "Owned"; var installedAt: Date? }
 @MainActor enum StoreIPAProtection {
     static func markSaved(id: UUID) {}
     static func mayClean(_ entry: EncryptedIPAEntry, confirmed: Bool) -> Bool { false }
 }
+enum EncryptedIPAInspector {
+    struct Inspection { let entry = EncryptedIPAEntry() }
+    static func inspect(_ file: URL) throws -> Inspection { Inspection() }
+}
 @MainActor final class EncryptedAppsStore {
+    static let platformInstallNotice = "Unsupported platform"
     func delete(_ entry: EncryptedIPAEntry) { preconditionFailure("Cleanup defaults off") }
     static var shared = EncryptedAppsStore()
     var entries: [EncryptedIPAEntry] = []
@@ -292,5 +304,5 @@ tests = r"""
 with tempfile.TemporaryDirectory(prefix='encrypted-cellular-') as d:
     path = Path(d)/'main.swift'
     path.write_text(stubs + method + '\n}\n' + helper.split('@_silgen_name')[0].replace('import UIKit','').replace('10_000_000_000', '50_000_000') + tests)
-    subprocess.run(['swiftc','-swift-version','5','-parse-as-library',str(path),'-o',str(Path(d)/'tests')],check=True)
+    subprocess.run([os.environ.get('SWIFTC', 'swiftc'),'-swift-version','5','-parse-as-library',str(path),'-o',str(Path(d)/'tests')],check=True)
     subprocess.run([str(Path(d)/'tests')],check=True,timeout=30)
