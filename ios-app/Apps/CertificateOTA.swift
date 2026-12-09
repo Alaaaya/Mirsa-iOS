@@ -185,12 +185,12 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
                     // The prompt was already shown once; never open it
                     // again for this attempt. Surface the reason (the
                     // progress view shows it and the log records it) and
-                    // end as handed off: the signed IPA is retained and
-                    // the log screen offers "Install later".
+                    // report the failed attempt without claiming handoff.
+                    // The signed IPA stays available for "Install later".
                     signingProgress?(PersonalSigningEvent(stage: .serving, fallbackReason: reason))
-                    signingProgress?(PersonalSigningEvent(stage: .handedOff))
-                    autoUpdateHandedOff = true; autoUpdateIntent?.handedOff()
-                    return signed.verification
+                    // URL acceptance without IPA bytes is not an install handoff.
+                    // Preserve the signed export and leave auto-update intent uncommitted.
+                    throw SideloadError.message(personalText(reason.english, reason.arabic))
                 }
                 fallback = reason
             } else {
@@ -253,8 +253,8 @@ extension CertificateOTA {
     /// the local route failed, so the caller can fall back to upload.
     /// Never re-signs: the archive is served byte-for-byte. Only a
     /// cancellation checkpoint throws.
-    /// `promptShown` is set to true when the iOS installer prompt was
-    /// actually opened for this attempt. A caller that sees a failure
+    /// `promptShown` is a legacy name: true means iOS accepted the URL,
+    /// not proof that a prompt was displayed or approved. A caller that sees a failure
     /// WITH the prompt shown must not open the installer again (no upload
     /// fallback): one prompt per attempt, after packaging.
     static func tryLocalHandoff(file: URL, bundleID: String, version: String, title: String, size: Int64,
@@ -273,12 +273,17 @@ extension CertificateOTA {
             if let diagnostic { diagnostic(line) } else { RuntimeOriginalIPA.diagnosticLine(line) }
             return now
         }
+        try Task.checkCancellation()
         defer { trace("local-handoff-total", handoffStarted) }
         let initStarted = begin("server-init")
         guard let server = try? LocalOTAServer(file: file) else { trace("server-init", initStarted, result: " failed"); return .fileUnavailable }
         trace("server-init", initStarted)
+        defer {
+            trace("local-transport-snapshot", handoffStarted, result: " " + server.diagnosticSnapshot)
+            trace("manifest-observation", handoffStarted, result: " app-preflight-only installer-manifest-fetch=unknown")
+        }
         var bg = UIBackgroundTaskIdentifier.invalid
-        bg = UIApplication.shared.beginBackgroundTask(withName: "Mirsa local OTA") { server.stop() }
+        bg = UIApplication.shared.beginBackgroundTask(withName: "Mirsa local OTA") { server.stop(reason: .backgroundExpired) }
         let bgBox = OTABackgroundBox(bg)
         server.onStop = { bgBox.end() }
         var handedOff = false
@@ -299,16 +304,22 @@ extension CertificateOTA {
         OTARouteLog.active?.stop(); OTARouteLog.active = server
         onServing?()
         try control?.checkpoint()
-        // open() returning true means the installer prompt was shown;
-        // success here does NOT prove download.
+        // open() true only means iOS accepted the URL. It proves neither a
+        // displayed/approved prompt, manifest retrieval, nor IPA download.
+        try Task.checkCancellation()
+        trace("lifecycle-before-open", handoffStarted, result: " state=\(UIApplication.shared.applicationState.rawValue) backgroundBudget=\(Int(min(86400, UIApplication.shared.backgroundTimeRemaining)))")
         let openStarted = begin("system-installer-open")
         let opened = await UIApplication.shared.open(target)
         if opened { promptShown = true }
         trace("system-installer-open", openStarted, result: opened ? " accepted" : " not-accepted")
+        try Task.checkCancellation()
+        guard opened else { server.stop(); return .noInstallerRequest }
+        trace("lifecycle-after-open", handoffStarted, result: " state=\(UIApplication.shared.applicationState.rawValue) " + server.diagnosticSnapshot)
         let requestStarted = begin("first-ipa-request-wait-limit-15s")
-        let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop() }
+        let got = await withTaskCancellationHandler { await server.awaitFirstRequest(timeout: 15) } onCancel: { server.stop(reason: .cancelled) }
         trace("first-ipa-request-wait", requestStarted, result: got ? " received" : " no-request")
         try control?.checkpoint()
+        try Task.checkCancellation()
         guard got else { server.stop(); OTARouteLog.active = nil; return .noInstallerRequest }
         handedOff = true
         return nil
@@ -334,7 +345,7 @@ extension CertificateOTA {
         // Same prompt-once rule as the signing flow: if the local handoff
         // already showed the installer prompt and iOS did not fetch in
         // time, do not open it a second time through the upload fallback.
-        // The user declined or was slow; tapping Install again retries.
+        // No cause is inferred from a missing request; tapping Install again retries.
         switch OTARouteSelector.select(fileReadable: true) {
         case .local:
             var promptShown = false
