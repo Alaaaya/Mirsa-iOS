@@ -165,7 +165,7 @@ struct InjectionPlanEntry: Codable, Sendable, Equatable {
 
 enum InjectionMethodStore {
     /// Persisted method for a component. Explicit unknown values return nil (invalid, fail closed, no fallback).
-    /// Only an absent entry migrates from the legacy global flag (false = LoadControl).
+    /// An absent entry dynamically inherits the global flag (false = LoadControl), never a stored explicit pick.
     static func method(for id: String, methods: [String: String]?, legacyDirect: Bool?) -> InjectionMethod? {
         if let raw = methods?[id] { return InjectionMethod(rawValue: raw) }
         return legacyDirect == false ? .load_control : .direct
@@ -173,6 +173,16 @@ enum InjectionMethodStore {
 
     /// Whether a method was explicitly configured by the user for this component (vs default/legacy).
     static func isConfigured(_ id: String, methods: [String: String]?) -> Bool { methods?[id] != nil }
+
+    /// Explicit reset only. Legacy records are never rewritten during decode/load.
+    static func inherit(_ id: String, methods: inout [String: String]?,
+                        targets: inout [String: String]?, processes: inout [String: [String]]?,
+                        shared: inout [String: String]?) {
+        methods?.removeValue(forKey: id)
+        targets?.removeValue(forKey: id)
+        processes?.removeValue(forKey: id)
+        shared?.removeValue(forKey: id)
+    }
 
     /// nil when the backend does not currently report the method as enabled.
     static func effective(_ m: InjectionMethod, componentID: String, caps: InjectionCapabilities) -> InjectionMethod? {
@@ -288,5 +298,58 @@ struct OriginalReplacementDiscovery: Sendable {
         guard try hash(snapshot.ticket.context.projectURL) == snapshot.projectFingerprint,
               try hash(snapshot.ticket.context.sourceURL) == snapshot.sourceFingerprint else { throw Invalid.changed }
         try Task.checkCancellation()
+    }
+}
+
+// MARK: Bounded target discovery
+/// One native scan process-wide. A synchronous FFI call cannot be forcibly killed:
+/// timeout ends UI loading, but its lease stays held until the native call exits.
+/// Retrying or reopening therefore cannot accumulate abandoned native workers.
+@MainActor final class InjectionTargetDiscovery {
+    enum Failure: Error { case timeout, draining }
+    private static var lease: UUID?
+    private var ticket: UUID?
+    private var worker: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+
+    func cancel() {
+        ticket = nil
+        deadline?.cancel(); deadline = nil
+        worker?.cancel(); worker = nil
+    }
+
+    func start<Value: Sendable>(
+        timeoutNanoseconds: UInt64 = 60_000_000_000,
+        scan: @escaping @Sendable () throws -> Value,
+        complete: @escaping @MainActor (Result<Value, Error>) -> Void
+    ) {
+        cancel()
+        guard Self.lease == nil else { complete(.failure(Failure.draining)); return }
+        let id = UUID()
+        ticket = id; Self.lease = id
+        let native = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            let value = try scan()
+            try Task.checkCancellation()
+            return value
+        }
+        worker = Task {
+            let result = await withTaskCancellationHandler {
+                await native.result
+            } onCancel: { native.cancel() }
+            if Self.lease == id { Self.lease = nil }
+            guard ticket == id, !Task.isCancelled else { return }
+            ticket = nil
+            deadline?.cancel(); deadline = nil; worker = nil
+            complete(result)
+        }
+        deadline = Task {
+            do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+            guard ticket == id else { return }
+            ticket = nil
+            worker?.cancel()
+            deadline = nil
+            complete(.failure(Failure.timeout))
+        }
     }
 }

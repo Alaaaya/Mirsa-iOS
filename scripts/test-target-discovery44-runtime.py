@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Execute the production target scan owner, not a copied state-machine."""
+from pathlib import Path
+import os, subprocess, tempfile
+root = Path(__file__).resolve().parents[1]
+test = r'''
+import Foundation
+func tr(_ en: String, _ ar: String, ckb: String, kmr: String) -> String { en }
+func personalText(_ en: String, _ ar: String) -> String { en }
+enum Broken: Error { case scan }
+@MainActor final class UI {
+    let discovery = InjectionTargetDiscovery()
+    var loading = false
+    var events: [Result<InjectionCapabilities, Error>] = []
+    func start(timeout: UInt64 = 40_000_000, scan: @escaping @Sendable () throws -> InjectionCapabilities) {
+        loading = true
+        discovery.start(timeoutNanoseconds: timeout, scan: scan) { result in
+            self.loading = false; self.events.append(result)
+        }
+    }
+    func hide() { discovery.cancel(); loading = false }
+}
+func caps10() -> InjectionCapabilities {
+    let extensions = (0..<10).map { ["id":"ext\($0)", "kind":"extension"] }
+    let json: [String:Any] = ["targets": [["id":"main","kind":"main"]] + extensions,
+        "components": [["id":"a","methods":[["id":"direct","enabled":true],["id":"load_control","enabled":true],
+                                                ["id":"separate_extension","enabled":true]],
+                         "eligibleTargets":["direct":["main"],"load_control":["main"],
+                                            "separate_extension":(0..<10).map { "ext\($0)" }]]]]
+    return InjectionCapabilities.parse(try! JSONSerialization.data(withJSONObject: json))!
+}
+@main struct Main {
+    @MainActor static func wait(_ condition: () -> Bool) async {
+        for _ in 0..<200 {
+            if condition() { return }
+            try! await Task.sleep(nanoseconds: 5_000_000)
+        }
+        fatalError("state did not terminate within the test deadline")
+    }
+    @MainActor static func main() async throws {
+        let ui = UI()
+        ui.start { caps10() }
+        await wait { !ui.loading }
+        guard case .success(let caps) = ui.events.last! else { fatalError("success lost") }
+        precondition(caps.extensionTargets.count == 10)
+        precondition(caps.isEnabled(.load_control, component:"a"))
+        precondition(!caps.isEnabled(.shared_library, component:"a"))
+        ui.start { throw Broken.scan }
+        await wait { !ui.loading }
+        guard case .failure(Broken.scan) = ui.events.last! else { fatalError("throw lost") }
+        // A native scan that ignores cancellation must not hold UI loading or multiply on retry.
+        let held = DispatchSemaphore(value:0)
+        ui.start { held.wait(); return caps10() }
+        await wait { !ui.loading }
+        guard case .failure(InjectionTargetDiscovery.Failure.timeout) = ui.events.last! else { fatalError("timeout lost") }
+        let other = UI()
+        for _ in 0..<20 {
+            other.start { fatalError("a second native worker started while old FFI was hung") }
+            precondition(!other.loading)
+            guard case .failure(InjectionTargetDiscovery.Failure.draining) = other.events.last! else { fatalError("lease lost") }
+        }
+        let oldCount = ui.events.count
+        held.signal()
+        try! await Task.sleep(nanoseconds: 30_000_000)
+        precondition(ui.events.count == oldCount)
+        // Hide/change suppresses the old success, including an identical-context retry.
+        let stale = DispatchSemaphore(value:0)
+        ui.start(timeout:1_000_000_000) { stale.wait(); return caps10() }
+        ui.hide()
+        precondition(!ui.loading)
+        stale.signal()
+        try! await Task.sleep(nanoseconds: 30_000_000)
+        precondition(ui.events.count == oldCount)
+        ui.start { caps10() }
+        await wait { !ui.loading }
+        guard case .success = ui.events.last! else { fatalError("retry failed") }
+        // Production resolver, plan, persistence, explicit reset, legacy saved targets.
+        var methods: [String:String]? = ["explicit":"direct"]
+        var targets: [String:String]? = ["legacy":"ext2", "explicit":"main"]
+        var processes: [String:[String]]? = ["explicit":["ext1"]]
+        var shared: [String:String]? = ["explicit":"shared"]
+        for global in [true,false] {
+            precondition(InjectionMethodStore.method(for:"a", methods:methods, legacyDirect:global) == (global ? .direct : .load_control))
+            precondition(InjectionMethodStore.method(for:"explicit", methods:methods, legacyDirect:global) == .direct)
+            let entry = try InjectionMethodStore.entry(id:"a",library:"a.dylib",tweakTarget:nil,methods:methods,
+                legacyDirect:global,processTargets:nil,sharedTargets:nil,caps:caps)
+            precondition(entry.target == "main" && entry.method == (global ? .direct : .load_control))
+        }
+        let saved = try JSONEncoder().encode(methods)
+        methods = try JSONDecoder().decode([String:String]?.self,from:saved)
+        precondition(methods?["explicit"] == "direct")
+        InjectionMethodStore.inherit("explicit",methods:&methods,targets:&targets,processes:&processes,shared:&shared)
+        precondition(methods?["explicit"] == nil && targets?["explicit"] == nil && processes?["explicit"] == nil && shared?["explicit"] == nil)
+        precondition(targets?["legacy"] == "ext2")
+        precondition(InjectionMethodStore.method(for:"explicit",methods:methods,legacyDirect:false) == .load_control)
+        for method in InjectionMethod.allCases {
+            precondition(InjectionMethodStore.method(for:"a",methods:["a":method.rawValue],legacyDirect:false) == method)
+            precondition(InjectionMethodStore.method(for:"a",methods:["a":method.rawValue],legacyDirect:true) == method)
+        }
+        precondition(InjectionMethodStore.method(for:"a",methods:["a":"bad"],legacyDirect:true) == nil)
+        print("PASS production ownership: success 10 extensions, throw, hung timeout, bounded worker lease, stale completion, cancel, retry; inheritance, explicit overrides, persistence, reset")
+    }
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    main = Path(d)/"test.swift"
+    main.write_text(test)
+    binary = Path(d)/"runtime"
+    subprocess.run([os.environ.get("SWIFTC","swiftc"),"-swift-version","5","-parse-as-library",
+                    str(root/"ios-app/Apps/InjectionMethod.swift"),str(main),"-o",str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)

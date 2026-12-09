@@ -186,10 +186,10 @@ struct PersonalProjectDetailView: View {
             }
         }
         .onChange(of: scenePhase) { phase in if phase != .active { draftWriter.flush() } }
-        .onChange(of: app.id) { _ in cancelReplacementDiscovery() }
-        .onChange(of: library.url(app)) { _ in cancelReplacementDiscovery() }
-        .onChange(of: visibleComponents().map { $0.id + "|" + $0.url.path }) { _ in cancelReplacementDiscovery() }
-        .onDisappear { cancelPreflight(); cancelReplacementDiscovery(); draftWriter.flush(); if !sharing { cleanOutput() } }
+        .onChange(of: app.id) { _ in cancelReplacementDiscovery(); invalidateChangedTargets() }
+        .onChange(of: library.url(app)) { _ in cancelReplacementDiscovery(); invalidateChangedTargets() }
+        .onChange(of: visibleComponents().map { $0.id + "|" + $0.url.path }) { _ in cancelReplacementDiscovery(); invalidateChangedTargets() }
+        .onDisappear { cancelTargetDiscovery(); cancelPreflight(); cancelReplacementDiscovery(); draftWriter.flush(); if !sharing { cleanOutput() } }
     }
 
     // MARK: Classic (default, original design)
@@ -634,21 +634,28 @@ struct PersonalProjectDetailView: View {
         Menu {
             // Reload is always available: it is the only way to clear stale capabilities.
             reloadButton()
+            Button {
+                resetInjectionOverride(comp.id)
+            } label: {
+                Label(personalText("Follow global setting", "حسب الإعداد العام"), systemImage: !configured && draft.tweakTargets?[comp.id] == nil ? "checkmark" : "circle")
+            }
             ForEach(InjectionMethod.allCases, id: \.self) { m in
                 Button {
                     var d = draft.injectionMethods ?? [:]; d[comp.id] = m.rawValue; draft.injectionMethods = d
-                } label: { Label(m.title, systemImage: m == current ? "checkmark" : "circle") }
+                } label: { Label(m.title, systemImage: configured && m == current ? "checkmark" : "circle") }
                 .disabled(!injectionCaps.isEnabled(m, component: comp.id))
             }
         } label: {
-            Label((current?.title ?? tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")), systemImage: "slider.horizontal.3")
+            Label((!configured && draft.tweakTargets?[comp.id] == nil ? personalText("Follow global setting", "حسب الإعداد العام") + " · " : "") + (current?.title ?? tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")), systemImage: "slider.horizontal.3")
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
         .accessibilityIdentifier("mirsa.injection.method." + comp.id)
         if let current {
-            Text(configured ? current.explanation : tr("Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", "الافتراضي: يتم حقن الإضافات مباشرة في الملف التنفيذي الرئيسي، متجاوزة LoadControl؛ ولا يزال بإمكانك اختيار LoadControl يدوياً من القائمة.", ckb: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu.", kmr: "Default: plugins are injected directly into the main executable, bypassing LoadControl — you can still pick LoadControl manually from this menu."))
+            Text(configured ? current.explanation : (draft.tweakTargets?[comp.id] != nil
+                ? personalText("Saved custom target; method follows the global setting. Reset to follow the global main-app default.", "هدف مخصص محفوظ؛ طريقة الحقن حسب الإعداد العام. اختار «حسب الإعداد العام» لترجع للملف الرئيسي.")
+                : personalText("Uses the global setting on the main executable. Choosing a method here overrides it for this add-on only.", "بيستخدم الإعداد العام على الملف الرئيسي. اختيار طريقة هون بيخصص هالإضافة بس.")))
                 .font(.caption2).foregroundStyle(.secondary)
             // Show why a method is unavailable whether or not it was configured, once this component was inspected.
             if cc != nil || configured, let reason = injectionCaps.disabledReason(current, component: comp.id), configured || cc != nil {
@@ -720,48 +727,82 @@ struct PersonalProjectDetailView: View {
         } label: { Text(tr("Target: ", "الهدف: ", ckb: "ئامانج: ", kmr: "Armanc: ") + shown + " ▾").font(.caption2).foregroundStyle(.secondary) }
     }
     private func setTarget(_ cid: String, _ t: (id: String, kind: String, label: String)) {
+        if draft.injectionMethods?[cid] == nil {
+            var methods = draft.injectionMethods ?? [:]
+            methods[cid] = InjectionMethodStore.method(for: cid, methods: nil, legacyDirect: draft.directInjection)?.rawValue
+            draft.injectionMethods = methods
+        }
         var m = draft.tweakTargets ?? [:]
         if t.kind == "main" { m.removeValue(forKey: cid) } else { m[cid] = t.id }
         draft.tweakTargets = m
+    }
+    private func resetInjectionOverride(_ id: String) {
+        InjectionMethodStore.inherit(id, methods: &draft.injectionMethods, targets: &draft.tweakTargets,
+                                     processes: &draft.injectionProcessTargets, shared: &draft.injectionSharedTargets)
     }
     private func loadTargets() {
         guard !targetsLoading else { return }
         targetsLoading = true
         // Drop old capabilities first so stale ones can never be used while re-inspecting.
         injectionCaps = InjectionCapabilities()
+        targetList = []
         let input = library.url(app)
         let comps = visibleComponents()
-        Task {
-            // #53: keep the failure reason — the old `catch { return nil }`
-            // swallowed it and the user only saw "Could not read the app targets."
-            let result: Result<([(id: String, kind: String, label: String)], InjectionCapabilities), Error> = await Task.detached(priority: .userInitiated) {
+        let context = targetDiscoveryContext
+        targetContext = context
+        targetDiscovery.start(scan: {
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
-                do {
-                    try IPAEditorService.run("extract", input: input, output: stage)
-                    let app = try IPAEditorService.app(in: stage)
-                    let list = try IPAEditorService.targets(app: app, scratch: stage)
-                    guard let main = list.first(where: { $0.kind == "main" })?.id else {
-                        throw SideloadError.message(personalText("The app has no main executable.", "التطبيق ما فيه ملف تنفيذي رئيسي."))
-                    }
-                    // Backend probes each component with its own library; method here is only a placeholder it overrides.
-                    let entries = comps.map { InjectionPlanEntry(id: $0.id, library: $0.url.path, target: main, method: .direct) }
-                    let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
-                    return .success((list, caps))
-                } catch { return .failure(error) }
-            }.value
+                try Task.checkCancellation()
+                try IPAEditorService.run("extract", input: input, output: stage)
+                try Task.checkCancellation()
+                let app = try IPAEditorService.app(in: stage)
+                let list = try IPAEditorService.targets(app: app, scratch: stage)
+                try Task.checkCancellation()
+                guard let main = list.first(where: { $0.kind == "main" })?.id else {
+                    throw SideloadError.message(personalText("The app has no main executable.", "التطبيق ما فيه ملف تنفيذي رئيسي."))
+                }
+                let entries = comps.map { InjectionPlanEntry(id: $0.id, library: $0.url.path, target: main, method: .direct) }
+                let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
+                return (list, caps)
+        }, complete: { result in
+            guard targetContext == context, targetDiscoveryContext == context else { cancelTargetDiscovery(); return }
             targetsLoading = false
             switch result {
             case .success(let loaded): targetList = loaded.0; injectionCaps = loaded.1
+            case .failure(InjectionTargetDiscovery.Failure.timeout):
+                message = personalText("Reading targets took too long. Retry using Reload targets. The previous scan must finish first.", "قراءة الأهداف طولت. جرّب إعادة تحميل الأهداف؛ لازم الفحص السابق يوقف أولاً.")
+            case .failure(InjectionTargetDiscovery.Failure.draining):
+                message = personalText("The previous scan is still stopping. Retry Reload targets shortly.", "الفحص السابق لسه عم يوقف. جرّب إعادة تحميل الأهداف بعد شوي.")
             case .failure(let error): message = tr5("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)", de: "App-Targets konnten nicht gelesen werden: \(error.localizedDescription)", ckb: "نەتوانرا ئامانجەکانی بەرنامەکە بخوێندرێنەوە: \(error.localizedDescription)", kmr: "Hedefên sepanê nehatin xwendin: \(error.localizedDescription)")
             }
-        }
+        })
     }
     private var loaderOn: Bool { draft.directInjection == false }
     /// Backend-reported capabilities per component, from a clean extraction. Empty until loaded (fail closed).
     @State private var injectionCaps = InjectionCapabilities()
     @State private var targetList: [(id: String, kind: String, label: String)] = []
     @State private var targetsLoading = false
+    @State private var targetDiscovery = InjectionTargetDiscovery()
+    @State private var targetContext: String?
+    private var targetDiscoveryContext: String {
+        func stamp(_ url: URL) -> String {
+            let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+            return url.path + "|" + String(v?.fileSize ?? -1) + "|" + String(v?.contentModificationDate?.timeIntervalSince1970 ?? -1)
+        }
+        return app.id.uuidString + "|" + stamp(library.url(app)) + "|" +
+            visibleComponents().map { $0.id + "|" + stamp($0.url) }.joined(separator: ";")
+    }
+    private func invalidateChangedTargets() {
+        if targetContext != nil && targetContext != targetDiscoveryContext { cancelTargetDiscovery() }
+    }
+    private func cancelTargetDiscovery() {
+        targetDiscovery.cancel()
+        targetContext = nil
+        targetsLoading = false
+        targetList = []
+        injectionCaps = InjectionCapabilities()
+    }
     /// Effective project name/bundle ID for this attempt: the edited draft
     /// values when non-empty, otherwise the library app's own values.
     private var effectiveProjectName: String {
@@ -893,7 +934,7 @@ struct PersonalProjectDetailView: View {
             toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), $draft.removeWatchApp, symbol: "applewatch", color: .purple)
             toggle(personalText("Fix white/blank icon", "إصلاح الأيقونة البيضاء"), personalText("Flattens transparent icon PNGs onto black.", "بيحوّل أيقونات PNG الشفافة لخلفية سودا."), Binding(get: { draft.fixWhiteIcon ?? false }, set: { draft.fixWhiteIcon = $0 }), symbol: "square", color: .gray)
             toggle(personalText("Fix dark icon (iOS 18)", "إصلاح الأيقونة الداكنة (iOS 18)"), personalText("Removes primary dark icon renditions only when a matching default exists. Other assets stay intact.", "بيشيل نسخة الأيقونة الداكنة إذا إلها نسخة افتراضية مطابقة. باقي صور التطبيق بتضل."), Binding(get: { draft.fixDarkIcon ?? false }, set: { draft.fixDarkIcon = $0 }), symbol: "moon", color: .yellow)
-            toggle(personalText("Direct injection (main executable)", "حقن مباشر بالملف الرئيسي"), personalText("Off uses LoadControl (arm64 only).", "إذا طفيته بيستخدم LoadControl (arm64 بس)."), Binding(get: { !loaderOn }, set: { draft.directInjection = $0 }), symbol: "syringe", color: .orange)
+            toggle(personalText("Direct injection (main executable)", "حقن مباشر بالملف الرئيسي"), personalText("Default for all add-ons. Off uses LoadControl (arm64 only). Explicit per-add-on overrides stay unchanged.", "الإعداد الافتراضي لكل الإضافات. إذا طفيته بيستخدم LoadControl (arm64 بس). تخصيص كل إضافة بيضل متل ما اخترته."), Binding(get: { !loaderOn }, set: { draft.directInjection = $0 }), symbol: "syringe", color: .orange)
             toggle(personalText("New tweaks first", "الإضافات الجديدة أولاً"), personalText("Injected libraries load before the app's own.", "المكتبات المحقونة بتتحمّل قبل مكتبات التطبيق."), Binding(get: { draft.newTweaksFirst ?? false }, set: { draft.newTweaksFirst = $0 }), symbol: "square.3.layers.3d.top.filled", color: .teal)
             HStack(spacing: 10) {
                 settingSymbol("gamecontroller", color: .red)
