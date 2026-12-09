@@ -332,7 +332,10 @@ struct AppsTab: View {
                 UserDefaults.standard.removeObject(forKey: "aircard.guest.lastError")
                 store.forceResignContainer()
             }
-            if store.account == nil && store.hasSavedLogin { await store.refreshAccount() }
+            if store.account == nil && store.hasSavedLogin {
+                // Local identity is already visible; verification must not gate the launch task.
+                Task { await store.refreshAccount() }
+            }
             if let e = launchErr {
                 let t = await store.signerSelfTest()
                 store.error = store.signingDiagnostics + "\n" + t + "\n\n" + e
@@ -574,15 +577,15 @@ struct HeroCard: View {
                 RenewalRing(days: days, size: 52)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(store.account != nil ? L.t("hero.active") : (store.hasSavedLogin
-                         ? tr("Apple ID · Sign-in needs checking", "Apple ID · بدو تحقق من تسجيل الدخول")
+                    Text(store.account != nil ? L.t("hero.active") : (store.savedDeveloperEmail != nil
+                         ? tr("Saved Apple ID", "Apple ID محفوظ")
                          : L.t("hero.signedOut")))
                         .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
-                    if let a = store.account {
-                        Text(a.email)
+                    if let email = store.account?.email ?? store.savedDeveloperEmail {
+                        Text(email)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.65))
                             .lineLimit(1)

@@ -65,7 +65,38 @@ final class AppsStore: ObservableObject {
     @Published var apps: [ManagedApp] = []
     @Published private(set) var legacyInstallDiagnostics: [String] = []
     @Published var account: AccountState? = nil
-    @Published var busy: String? = nil
+    /// Presentation only. Never use this identity to authorize signing or renewal.
+    @Published private(set) var savedDeveloperEmail: String?
+    private var accountGeneration = UUID()
+
+    private var loginBusyOwner: UUID?
+
+    private func releaseLoginBusy(_ owner: UUID) {
+        guard loginBusyOwner == owner else { return }
+        busy = nil
+    }
+
+    private static func canonicalDeveloperEmail(_ email: String) -> String {
+        email.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private func restoreSavedDeveloperIdentity() {
+        let start = Date()
+        savedDeveloperEmail = (try? Keychain.readLogin())?.email
+        NSLog("[mirsa-session] stage=local-identity milliseconds=%.0f",
+              Date().timeIntervalSince(start) * 1000)
+    }
+
+    private func ownsAccountRequest(_ generation: UUID, email: String) -> Bool {
+        guard generation == accountGeneration,
+              let saved = (try? Keychain.readLogin())?.email else { return false }
+        return Self.canonicalDeveloperEmail(saved) == Self.canonicalDeveloperEmail(email)
+    }
+    // Every write transfers ownership away from the suspended login, even
+    // when another operation happens to use the same display text.
+    @Published var busy: String? = nil {
+        didSet { loginBusyOwner = nil }
+    }
     @Published var progress: Double = 0
     @Published var isDownloading = false
     @Published var downloadHasKnownSize = false
@@ -196,10 +227,20 @@ final class AppsStore: ObservableObject {
     // MARK: Lifecycle
 
     private init() {
+        restoreSavedDeveloperIdentity()
+        var stageStart = Date()
         Self.cleanNestedLeftovers()
+        NSLog("[mirsa-session] stage=init-cleanup milliseconds=%.0f",
+              Date().timeIntervalSince(stageStart) * 1000)
+        stageStart = Date()
         SideloadService.configure()
+        NSLog("[mirsa-session] stage=init-storage milliseconds=%.0f",
+              Date().timeIntervalSince(stageStart) * 1000)
         PromptBridge.shared.present = { [weak self] p in self?.prompt = p }
+        stageStart = Date()
         load()
+        NSLog("[mirsa-session] stage=init-load milliseconds=%.0f",
+              Date().timeIntervalSince(stageStart) * 1000)
         // Signing scheme v2: guests are signed under Mirsa's own bundle id.
         if UserDefaults.standard.integer(forKey: "container.signRev") < 2 {
             for var a in apps where a.location == .container { a.signedSerial = nil; upsert(a) }
@@ -379,14 +420,25 @@ final class AppsStore: ObservableObject {
     // MARK: Account
 
     func signIn(email: String, password: String) async {
-        busy = L.t("login.button")
-        defer { busy = nil }
+        accountGeneration = UUID()
+        let generation = accountGeneration
+        account = nil
+        savedDeveloperEmail = nil
+        if busy == nil || loginBusyOwner != nil {
+            busy = L.t("login.button")
+            loginBusyOwner = generation
+        }
+        defer { releaseLoginBusy(generation) }
         do {
             _ = try await Task.detached { try SideloadService.login(email: email, password: password) }.value
+            guard generation == accountGeneration else { return }
             try Keychain.writeLogin(email: email, password: password)
+            restoreSavedDeveloperIdentity()
             await refreshAccount()
             scheduleBackgroundRefresh()
         } catch {
+            guard generation == accountGeneration else { return }
+            restoreSavedDeveloperIdentity()
             self.error = error.localizedDescription
         }
     }
@@ -394,25 +446,43 @@ final class AppsStore: ObservableObject {
     /// Re-establish the session from Keychain without UI (launch / background).
     @discardableResult
     func ensureSession() async -> Bool {
-        if SideloadService.isLoggedIn { return true }
+        let generation = accountGeneration
+        let statusStart = Date()
+        let loggedIn = await Task.detached { SideloadService.isLoggedIn }.value
+        NSLog("[mirsa-session] stage=session-lock milliseconds=%.0f",
+              Date().timeIntervalSince(statusStart) * 1000)
+        guard generation == accountGeneration else { return false }
+        if loggedIn { return true }
         do {
             guard let login = try Keychain.readLogin() else {
                 error = L.t("err.notSignedIn")
                 print("[mirsa-session] stage=restore outcome=credential-not-found")
                 return false
             }
+            let start = Date()
+            defer { NSLog("[mirsa-session] stage=restore-login milliseconds=%.0f",
+                          Date().timeIntervalSince(start) * 1000) }
             _ = try await Task.detached { try SideloadService.login(email: login.email, password: login.password) }.value
-            return true
+            return ownsAccountRequest(generation, email: login.email)
         } catch {
+            guard generation == accountGeneration else { return false }
             self.error = Self.withNextStep(error.localizedDescription)
             return false
         }
     }
 
     func refreshAccount() async {
-        guard await ensureSession() else { return }
+        let generation = accountGeneration
+        guard let email = (try? Keychain.readLogin())?.email else { return }
+        guard await ensureSession(), ownsAccountRequest(generation, email: email) else { return }
         do {
+            let start = Date()
             let o = try await Task.detached { try SideloadService.accountInfo() }.value
+            NSLog("[mirsa-session] stage=account-info milliseconds=%.0f",
+                  Date().timeIntervalSince(start) * 1000)
+            guard ownsAccountRequest(generation, email: email),
+                  let remoteEmail = o["email"] as? String,
+                  Self.canonicalDeveloperEmail(remoteEmail) == Self.canonicalDeveloperEmail(email) else { return }
             var a = AccountState()
             a.email = o["email"] as? String ?? ""
             a.teamName = o["team_name"] as? String ?? ""
@@ -430,17 +500,22 @@ final class AppsStore: ObservableObject {
             a.appIDsAvailable = o["app_ids_available"] as? Int
             a.appIDsMax = o["app_ids_max"] as? Int
             account = a
+            savedDeveloperEmail = email
             needsRepair = !Self.isSetupMode && containerCertMismatch
             await resignContainerIfCertChanged()
         } catch {
+            guard ownsAccountRequest(generation, email: email) else { return }
             self.error = error.localizedDescription
         }
     }
 
     func signOut() {
+        if let owner = loginBusyOwner { releaseLoginBusy(owner) }
+        accountGeneration = UUID()
+        savedDeveloperEmail = nil
+        account = nil
         SideloadService.logout()
         Keychain.wipe()
-        account = nil
     }
 
     /// Team ID of the certificate this copy of Mirsa is signed with (from its

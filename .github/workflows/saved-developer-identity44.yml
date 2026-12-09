@@ -1,0 +1,20 @@
+name: Saved developer identity 44
+on:
+  workflow_dispatch:
+  push:
+    branches: [mirsa/signing44]
+    paths:
+      - ios-app/Apps/AppsStore.swift
+      - ios-app/Apps/AppsView.swift
+      - scripts/tests/test_saved_developer_identity44.py
+      - .github/workflows/saved-developer-identity44.yml
+permissions:
+  contents: read
+jobs:
+  production-state:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute production account-state methods
+        run: python3 scripts/tests/test_saved_developer_identity44.py
