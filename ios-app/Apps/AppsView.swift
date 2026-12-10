@@ -872,6 +872,7 @@ struct InstallChoiceSheet: View {
     let onChoose: (AppLocation) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var showEditor = false
+    @State private var showAppIDPlanner = false
     private var current: PendingImport { store.pending ?? pending }
     @State private var showLogin = false
     @State private var afterLogin: AppLocation?
@@ -894,6 +895,16 @@ struct InstallChoiceSheet: View {
                 VStack(spacing: 18) {
                     Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
                     appHeader
+                    if let plan = store.account?.appIDSlotPlan, plan.nearLimit {
+                        Label(personalText("Few weekly App IDs remain. Reusing registered IDs avoids new slots; extensions may need more.", "بقيت معرّفات أسبوعية قليلة. إعادة استخدام المسجّلة تتجنب خانات جديدة، والإضافات قد تحتاج المزيد."), systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                    if store.account != nil {
+                        Button { showAppIDPlanner = true } label: {
+                            Label(personalText("Plan weekly App IDs before signing", "خطّط لمعرّفات الأسبوع قبل التوقيع"), systemImage: "calendar.badge.clock")
+                                .font(.subheadline.weight(.semibold))
+                        }.buttonStyle(.mirsaSecondary)
+                    }
                     Button { showEditor = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "slider.horizontal.3").font(.title3)
@@ -982,6 +993,14 @@ struct InstallChoiceSheet: View {
         .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .preferredColorScheme(.dark)
         .environment(\.layoutDirection, .leftToRight)
+        .sheet(isPresented: $showAppIDPlanner) {
+            NavigationStack {
+                AppIDSlotPlannerView(store: store)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) {
+                        Button(personalText("Done", "تم")) { showAppIDPlanner = false }
+                    } }
+            }
+        }
         .interactiveDismissDisabled(savingPersonal || certificateSigning.running)
         .disabled(savingPersonal)
         .onChange(of: store.error) { _, error in
@@ -1309,6 +1328,11 @@ struct AppsSettingsSheet: View {
                         LabeledContent("Team", value: a.teamName.isEmpty ? a.teamID : "\(a.teamName) (\(a.teamID))")
                         if let avail = a.appIDsAvailable, let max = a.appIDsMax {
                             LabeledContent("App IDs", value: "\(avail) / \(max)")
+                        }
+                        NavigationLink {
+                            AppIDSlotPlannerView(store: store)
+                        } label: {
+                            Label(personalText("App ID weekly planner", "مخطط معرّفات الأسبوع"), systemImage: "calendar.badge.clock")
                         }
                         Button(L.t("settings.signOut"), role: .destructive) { store.signOut() }
                     } else {

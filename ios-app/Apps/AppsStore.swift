@@ -55,6 +55,7 @@ struct AccountState: Equatable {
     var certExpires: Date?
     var appIDsAvailable: Int?
     var appIDsMax: Int?
+    var appIDSlotPlan: AppIDSlotPlan?
 }
 
 @MainActor
@@ -625,8 +626,10 @@ final class AppsStore: ObservableObject {
                 }
             }
             if let t = o["cert_expires"] as? Double { a.certExpires = Date(timeIntervalSince1970: t) }
-            a.appIDsAvailable = o["app_ids_available"] as? Int
-            a.appIDsMax = o["app_ids_max"] as? Int
+            let plan = AppIDSlotPlan(response: o)
+            a.appIDsAvailable = plan.available
+            a.appIDsMax = plan.maximum
+            a.appIDSlotPlan = plan
             account = a
             savedDeveloperEmail = email
             needsRepair = !Self.isSetupMode && containerCertMismatch
@@ -635,6 +638,28 @@ final class AppsStore: ObservableObject {
             guard ownsAccountRequest(generation, email: email) else { return }
             self.error = error.localizedDescription
         }
+    }
+
+    /// Refresh the quota snapshot without the account refresh's container re-sign step.
+    /// Uses the existing authenticated developer-info route and account ownership checks.
+    func refreshAppIDPlan() async -> Bool {
+        let generation = accountGeneration
+        guard let email = account?.email, let team = account?.teamID,
+              await ensureSession(), ownsAccountRequest(generation, email: email) else { return false }
+        do {
+            let response = try await Task.detached { try SideloadService.accountInfo() }.value
+            guard ownsAccountRequest(generation, email: email),
+                  let remoteEmail = response["email"] as? String,
+                  Self.canonicalDeveloperEmail(remoteEmail) == Self.canonicalDeveloperEmail(email),
+                  response["team_id"] as? String == team,
+                  var current = account, current.teamID == team else { return false }
+            let plan = AppIDSlotPlan(response: response)
+            current.appIDSlotPlan = plan
+            current.appIDsAvailable = plan.available
+            current.appIDsMax = plan.maximum
+            account = current
+            return true
+        } catch { return false }
     }
 
     func signOut() {
