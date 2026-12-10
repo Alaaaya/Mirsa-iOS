@@ -34,6 +34,14 @@ try fixture(type: 2).write(to: app.appendingPathComponent("Target"))
 try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable":"Target","MinimumOSVersion":"17.0"], format: .xml, options: 0).write(to: app.appendingPathComponent("Info.plist"))
 let addon = root.appendingPathComponent("Check.dylib")
 try fixture().write(to: addon)
+// Surface Darwin-only inventory failures before top-level errors hide their origin.
+let fixtureSlices = try MachOViewer.report(for: app.appendingPathComponent("Target"))
+precondition(fixtureSlices.count == 1)
+let inventory = try AddonCompatibility.binaries(in: app)
+if !inventory.items.contains(where: { $0.path == "Target" }) {
+    let detail = "Fixture inventory missing Target: root=\(app.path), paths=\(inventory.paths.sorted()), binaries=\(inventory.items.map(\.path)), incomplete=\(inventory.incomplete)\n"
+    FileHandle.standardError.write(Data(detail.utf8))
+}
 let actual = try AddonCompatibility.scanBundle(app, addons: [addon], deviceOS: "17.5")
 precondition(actual.inspected == 1 && !actual.incomplete)
 precondition(actual.warnings.contains { $0.contains("above the app minimum") })
