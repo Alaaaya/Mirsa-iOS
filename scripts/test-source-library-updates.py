@@ -58,23 +58,25 @@ if not swiftc:
 with tempfile.TemporaryDirectory(prefix="source-library-tests-") as tmp:
     tmp = Path(tmp)
     managed = store[store.index("enum AppLocation:"):store.index("/// An imported IPA")]
-    (tmp / "Models.swift").write_text("import Foundation\n" + managed)
+    # SwiftPM configures the platform XCTest Swift overlay as well as its framework.
+    # A raw -F finds Objective-C XCTest but not Swift XCTAssert functions on Xcode 26.
+    (tmp / "Package.swift").write_text("""// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "SourceLibraryChecks", products: [],
+    targets: [.target(name: "LibraryModels"),
+              .testTarget(name: "LibraryModelTests", dependencies: ["LibraryModels"])])
+""")
+    sources = tmp / "Sources/LibraryModels"
+    tests = tmp / "Tests/LibraryModelTests"
+    sources.mkdir(parents=True)
+    tests.mkdir(parents=True)
+    (sources / "Models.swift").write_text("import Foundation\n" + managed)
+    for filename in ["SourceAppProvenance.swift", "PersonalLibraryApp.swift"]:
+        shutil.copyfile(root / "ios-app/Apps" / filename, sources / filename)
     test = root / "tests/SourceLibraryUpdatesTests.swift"
-    names = ["testNumericVersionsAndNoDowngrades", "testExactSourceNotBundleGuess",
-             "testAmbiguousAndRemovedSourceFailClosed", "testDownloadedIdentityAndVersionAreValidatedBeforeEditing",
-             "testProvenanceRoundTripPreservesExactURLs",
-             "testLegacyManagedLibraryUnknownAndIdentityUnchanged", "testPersonalLibraryMigrationAndRoundTrip"]
-    (tmp / "main.swift").write_text("import XCTest\nXCTMain([testCase([\n" +
-        ",\n".join(f'("{n}", SourceLibraryUpdatesTests.{n})' for n in names) + "\n])])\n")
-    test_flags = []
-    if sys.platform == "darwin":
-        developer = subprocess.check_output(["xcode-select", "-p"], text=True).strip()
-        frameworks = str(Path(developer) / "Platforms/MacOSX.platform/Developer/Library/Frameworks")
-        test_flags = ["-F", frameworks, "-Xlinker", "-rpath", "-Xlinker", frameworks]
-    subprocess.run([swiftc, *test_flags, "-swift-version", "5", str(root / "ios-app/Apps/SourceAppProvenance.swift"),
-                    str(root / "ios-app/Apps/PersonalLibraryApp.swift"), str(tmp / "Models.swift"),
-                    str(test), str(tmp / "main.swift"), "-o", str(tmp / "tests")], check=True)
-    subprocess.run([str(tmp / "tests")], check=True)
+    (tests / test.name).write_text("@testable import LibraryModels\n" + test.read_text())
+    swift = str(Path(swiftc).with_name("swift"))
+    subprocess.run([swift, "test", "--package-path", str(tmp)], check=True)
     changed = ["AppsStore.swift", "AppsExtras.swift", "AppsView.swift", "PersonalAppsHub.swift",
                "PersonalLibraryApp.swift", "SourcesTab.swift", "SourceAppProvenance.swift",
                "SourceLibraryUpdates.swift", "SignedAppsFolder.swift", "CertificateOTA.swift"]
