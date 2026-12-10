@@ -84,6 +84,7 @@ struct AddonExplainer: View {
 /// Single compact row. Name in bold, muted one-line subtitle with a small chevron, red minus on the opposite side.
 /// Tapping the subtitle opens a blurred popover whose content is supplied by the caller.
 struct AddonRow<PopoverContent: View>: View {
+    @Environment(\.layoutDirection) private var layoutDirection
     var title: String
     var subtitle: String
     var removeLabel: String
@@ -108,6 +109,7 @@ struct AddonRow<PopoverContent: View>: View {
                     ScrollView { VStack(alignment: .leading, spacing: 2) { popoverContent() }.padding(8) }
                         .frame(minWidth: 260, idealWidth: 300, maxHeight: 420)
                         .background(.ultraThinMaterial)
+                        .environment(\.layoutDirection, layoutDirection)
                         .presentationCompactAdaptation(.popover)
                 }
             }
