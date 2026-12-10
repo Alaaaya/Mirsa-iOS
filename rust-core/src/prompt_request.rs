@@ -59,7 +59,7 @@ mod tests {
     }
     #[test]
     fn renewal_request_cancel_invalidates_before_delayed_callback_registration() {
-        let calls = Mutex::new(Vec::new());
+        let calls = Mutex::new(Vec::<u64>::new());
         let request = Request::new(cancellation, &calls as *const _ as usize);
         let id = request.id;
         assert_eq!(al_sl_prompt_is_active(id), 1);
@@ -73,7 +73,7 @@ mod tests {
     }
     #[test]
     fn renewal_request_answer_retires_without_cancelling_another_prompt() {
-        let calls = Mutex::new(Vec::new());
+        let calls = Mutex::new(Vec::<u64>::new());
         let mut request = Request::new(cancellation, &calls as *const _ as usize);
         let id = request.id;
         request.complete();
