@@ -576,16 +576,17 @@ async fn install(
     progress(0.5, "Installing");
     let p4 = progress.clone();
     let cb = move |pct: u64| p4(0.5 + (pct as f64 / 100.0) * 0.5, "Installing");
+    let require_upgrade = install_intent == "setupInstall45" && identity_snapshot.is_update();
     let res = match tunnel {
         AppDeviceTunnel::Rsd { mut adapter, mut handshake } => {
-            isideload::sideload::install::install_app_rsd_with_gate(&mut adapter, &mut handshake, &signed, cb, || {
+            isideload::sideload::install::install_app_rsd_with_gate_mode(&mut adapter, &mut handshake, &signed, cb, || {
                 crate::renewal_operation::before_submit().map_err(|e| rootcause::report!("{e}"))
-            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}"))).await
+            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}")), require_upgrade).await
         }
         AppDeviceTunnel::Lockdown { provider, .. } => {
-            isideload::sideload::install::install_app_with_gate(&provider, &signed, cb, || {
+            isideload::sideload::install::install_app_with_gate_mode(&provider, &signed, cb, || {
                 crate::renewal_operation::before_submit().map_err(|e| rootcause::report!("{e}"))
-            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}"))).await
+            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}")), require_upgrade).await
         }
     };
     // workspace owns only this operation; retained through the complete AFC upload.

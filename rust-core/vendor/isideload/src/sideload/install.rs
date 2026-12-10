@@ -36,6 +36,17 @@ pub async fn install_app_with_gate(
     before_submit: impl FnOnce() -> Result<(), Report>,
     terminal_rejection: impl FnOnce() -> Result<(), Report>,
 ) -> Result<(), Report> {
+    install_app_with_gate_mode(provider, app_path, progress_callback, before_submit, terminal_rejection, false).await
+}
+
+pub async fn install_app_with_gate_mode(
+    provider: &impl IdeviceProvider,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    before_submit: impl FnOnce() -> Result<(), Report>,
+    terminal_rejection: impl FnOnce() -> Result<(), Report>,
+    require_upgrade: bool,
+) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect(provider)
         .await
         .map_err(Error::IdeviceError)?;
@@ -69,16 +80,15 @@ pub async fn install_app_with_gate(
 
     before_submit()?;
 
-    let result = instproxy_client
-        .install_with_callback(
-            dir,
-            Some(plist::Value::Dictionary(options)),
-            async |(percentage, _)| {
-                progress_callback((70.0 + 0.3 * percentage as f64) as u64);
-            },
-            (),
-        )
-        .await;
+    let callback = async |(percentage, _)| {
+        progress_callback((70.0 + 0.3 * percentage as f64) as u64);
+    };
+    // Upgrade is an explicit update submission. Never retry it as Install or Uninstall.
+    let result = if require_upgrade {
+        instproxy_client.upgrade_with_callback(dir, Some(plist::Value::Dictionary(options)), callback, ()).await
+    } else {
+        instproxy_client.install_with_callback(dir, Some(plist::Value::Dictionary(options)), callback, ()).await
+    };
     if matches!(&result, Err(idevice::IdeviceError::InstallationProxy(
         idevice::installation_proxy::InstallationProxyError::OperationFailed(_)))) {
         // Only an actual terminal proxy error, never a transport failure or string match.
@@ -107,6 +117,18 @@ pub async fn install_app_rsd_with_gate(
     progress_callback: impl Fn(u64) + Send + Sync,
     before_submit: impl FnOnce() -> Result<(), Report>,
     terminal_rejection: impl FnOnce() -> Result<(), Report>,
+) -> Result<(), Report> {
+    install_app_rsd_with_gate_mode(provider, handshake, app_path, progress_callback, before_submit, terminal_rejection, false).await
+}
+
+pub async fn install_app_rsd_with_gate_mode(
+    provider: &mut impl RsdProvider,
+    handshake: &mut RsdHandshake,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    before_submit: impl FnOnce() -> Result<(), Report>,
+    terminal_rejection: impl FnOnce() -> Result<(), Report>,
+    require_upgrade: bool,
 ) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect_rsd(provider, handshake)
         .await
@@ -141,16 +163,15 @@ pub async fn install_app_rsd_with_gate(
 
     before_submit()?;
 
-    let result = instproxy_client
-        .install_with_callback(
-            dir,
-            Some(plist::Value::Dictionary(options)),
-            async |(percentage, _)| {
-                progress_callback((70.0 + 0.3 * percentage as f64) as u64);
-            },
-            (),
-        )
-        .await;
+    let callback = async |(percentage, _)| {
+        progress_callback((70.0 + 0.3 * percentage as f64) as u64);
+    };
+    // Upgrade is an explicit update submission. Never retry it as Install or Uninstall.
+    let result = if require_upgrade {
+        instproxy_client.upgrade_with_callback(dir, Some(plist::Value::Dictionary(options)), callback, ()).await
+    } else {
+        instproxy_client.install_with_callback(dir, Some(plist::Value::Dictionary(options)), callback, ()).await
+    };
     if matches!(&result, Err(idevice::IdeviceError::InstallationProxy(
         idevice::installation_proxy::InstallationProxyError::OperationFailed(_)))) {
         // Only an actual terminal proxy error, never a transport failure or string match.

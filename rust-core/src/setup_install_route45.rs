@@ -1,9 +1,9 @@
 //! Read-only Setup decision from paired Lookup, before any signing mutation.
-//! No caller-supplied groups, inferred prefix, or recovery/fresh fallback.
+//! Installed main identity is authoritative; candidate extensions use their own profiles.
 use super::{plan, installed, nested, Identity, APP, TEAM, KEYCHAIN, GROUPS};
 use plist::{Dictionary, Value};
 use std::collections::{BTreeSet, HashMap};
-const STOP: &str = "Setup installation stopped: installed identity or nested inventory is unknown. Nothing was uninstalled.";
+const STOP: &str = "Setup installation stopped: installed main identity is unknown. Nothing was uninstalled.";
 
 fn explicit_identity(value: &Value, id: &str) -> Result<(), String> {
     let d = value.as_dictionary().ok_or(STOP)?;
@@ -51,12 +51,24 @@ pub(super) fn select(target: &str, ids: &BTreeSet<String>,
     };
     explicit_identity(main, target)?;
     let main_dict = main.as_dictionary().ok_or(STOP)?;
-    let plugins = main_dict.get("PlugIns").ok_or(STOP)?;
+    if Identity::installed(main).team.as_deref() != Some(team) { return Err(STOP.into()); }
+    // Lookup often omits nested inventory. Candidate IDs come only from the
+    // owned IPA rebase, never from an invented installed-extension snapshot.
+    let Some(plugins) = main_dict.get("PlugIns") else {
+        for id in ids.iter().filter(|id| id.as_str() != target) {
+            if let Some(value) = apps.get(id) {
+                explicit_identity(value, id)?;
+                if Identity::installed(value).team.as_deref() != Some(team) { return Err(STOP.into()); }
+            }
+        }
+        return Ok(plan::Intent::UpdateInstall);
+    };
     let mut observed = BTreeSet::from([target.to_owned()]);
     let mut plugin_values = HashMap::new();
     let mut add = |id: &str, value: &Value| -> Result<(), String> {
         if !observed.insert(id.to_owned()) { return Err(STOP.into()); }
         explicit_identity(value, id)?;
+        if Identity::installed(value).team.as_deref() != Some(team) { return Err(STOP.into()); }
         plugin_values.insert(id.to_owned(), Identity::installed(value));
         Ok(())
     };
@@ -69,9 +81,9 @@ pub(super) fn select(target: &str, ids: &BTreeSet<String>,
         },
         _ => return Err(STOP.into()),
     }
-    if observed != *ids { return Err(STOP.into()); }
+    if observed.iter().any(|id| id != target && !id.starts_with(&format!("{target}."))) { return Err(STOP.into()); }
     for id in ids {
-        let value = installed(apps, id, target).ok_or(STOP)?;
+        let Some(value) = installed(apps, id, target) else { continue };
         explicit_identity(value, id)?;
         if let Some(plugin) = plugin_values.get(id) {
             let a = Identity::installed(value);

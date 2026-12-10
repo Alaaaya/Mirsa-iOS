@@ -30,7 +30,10 @@ fn groups(d: &Dictionary, key: &str) -> Option<BTreeSet<String>> {
     match d.get(key) {
         None => Some(BTreeSet::new()),
         Some(Value::Array(a)) if a.len() <= 256 =>
-            a.iter().map(|v| v.as_string().and_then(identifier)).collect(),
+            a.iter().map(|v| v.as_string().and_then(|s| {
+                identifier(s).or_else(|| (key == KEYCHAIN && s.strip_suffix(".*")
+                    .is_some_and(nested::valid_id)).then(|| s.to_owned()))
+            })).collect(),
         _ => None,
     }
 }
@@ -203,6 +206,11 @@ async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger:
     }
     let mut blocked = false;
     for s in &signed {
+        if expected.is_some_and(|snapshot| snapshot.allows_candidate_extension(&s.id, &apps)) {
+            // signed_identities already checked this exact extension's profile.
+            // Its unobserved installed state is not fabricated or compared.
+            continue;
+        }
         let old = installed(&apps, &s.id, main).map(Identity::installed);
         let (decision, reason) = compare(old.as_ref(), &s.identity, apps.contains_key(main));
         logger.log(envelope(&s.id, old.as_ref(), &s.identity, &decision, reason));

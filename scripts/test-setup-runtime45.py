@@ -23,6 +23,7 @@ helpers=helpers.replace('fn valid_id(', 'pub(super) fn valid_id(').replace('fn a
 snapshot=(src/'install_signing_snapshot.rs').read_text()
 snapshot_core=snapshot[snapshot.index('pub(crate) struct Snapshot'):snapshot.index('fn parse_intent(')]
 snapshot_tests = [
+    'setup_main_only_uses_candidate_profile_without_fabricating_installed_child',
     'final_lookup_enforces_expected_setup_route',
     'setup_route_must_stay_stable_until_upload',
     'same_id_nested_relocation_stops_before_upload',

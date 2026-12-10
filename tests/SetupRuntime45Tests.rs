@@ -31,8 +31,8 @@
     #[test] fn lookup_failure_never_selects_fresh(){let(ids,_)=fixture();assert!(setup_route45::select(ID,&ids,Err(())).is_err());}
     #[test] fn missing_groups_stop_before_signing(){for key in [KEYCHAIN,GROUPS]{let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().remove(key);assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}}
     #[test] fn malformed_groups_stop(){let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().insert(KEYCHAIN.into(),"guessed".into());assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}
-    #[test] fn missing_plugins_is_unknown_not_empty(){let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().remove("PlugIns");assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}
-    #[test] fn changed_nested_inventory_stops(){let(mut ids,apps)=fixture();ids.insert(format!("{ID}.extra"));assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().insert("PlugIns".into(),Dictionary::new().into());assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}
+    #[test] fn missing_plugins_uses_only_authoritative_main_identity(){let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().remove("PlugIns");assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_ok());}
+    #[test] fn candidate_inventory_need_not_equal_installed_inventory(){let(mut ids,apps)=fixture();ids.insert(format!("{ID}.extra"));assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_ok());let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().insert("PlugIns".into(),Dictionary::new().into());assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_ok());}
     #[test] fn wrong_profile_does_not_fallback(){let(ids,apps)=fixture();assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_ok());let observed=plan::ObservedNode{bundle_id:ID,installed:apps.get(ID),lookup_succeeded:true};let mut wrong=ent(ID);wrong.insert(APP.into(),format!("NEW.{ID}").into());assert!(plan::plan(plan::Intent::UpdateInstall,&observed,ID,false,&wrong,&wrong,"TEAM").is_err());}
     #[test] fn wrong_team_stops_before_signing(){let(ids,mut apps)=fixture();apps.get_mut(ID).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().insert(TEAM.into(),"OTHER".into());assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}
     #[test] fn orphaned_child_never_becomes_fresh(){let(ids,_)=fixture();let child=format!("{ID}.widget");let apps=[(child.clone(),entry(&child))].into_iter().collect();assert!(setup_route45::select(ID,&ids,Ok(&apps)).is_err());}
@@ -76,6 +76,28 @@
             d.insert("TeamIdentifier".into(), team);
             assert!(setup_route45::select(ID, &ids, Ok(&apps)).is_ok());
         }
+    }
+
+    #[test] fn live_main_with_reported_wildcard_keychain_and_no_nested_metadata_is_preserved() {
+        let id = "com.alaa.mirsa.S72V3W2Y49";
+        let child = format!("{id}.liveactivity");
+        let mut e = Dictionary::new();
+        e.insert(APP.into(), format!("S72V3W2Y49.{id}").into());
+        e.insert(TEAM.into(), "S72V3W2Y49".into());
+        e.insert(KEYCHAIN.into(), Value::Array(vec!["S72V3W2Y49.*".into()]));
+        e.insert(GROUPS.into(), Value::Array(vec!["group.com.alaa.mirsa.S72V3W2Y49".into()]));
+        let mut d = Dictionary::new(); d.insert("CFBundleIdentifier".into(), id.into());
+        d.insert("Entitlements".into(), e.clone().into());
+        let apps = [(id.into(), Value::Dictionary(d))].into_iter().collect();
+        let ids = [id.into(), child].into_iter().collect();
+        assert_eq!(setup_route45::select(id, &ids, Ok(&apps)).unwrap(), plan::Intent::UpdateInstall);
+        let observed = plan::ObservedNode { bundle_id: id, installed: apps.get(id), lookup_succeeded: true };
+        let out = plan::plan(plan::Intent::UpdateInstall, &observed, id, false, &e, &e, "S72V3W2Y49").unwrap();
+        assert_eq!(out[KEYCHAIN], e[KEYCHAIN]); assert_eq!(out[GROUPS], e[GROUPS]);
+        let mut malformed = e.clone(); malformed.insert(KEYCHAIN.into(), Value::Array(vec!["S72*bad".into()]));
+        assert!(Identity::entitlements(&malformed).keychain.is_none());
+        malformed = e.clone(); malformed.insert(GROUPS.into(), Value::Array(vec!["group.*".into()]));
+        assert!(Identity::entitlements(&malformed).groups.is_none());
     }
 
 }

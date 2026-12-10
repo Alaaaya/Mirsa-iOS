@@ -11,6 +11,7 @@ pub(crate) struct Snapshot {
     paths: BTreeMap<PathBuf, String>,
     apps: HashMap<String, Value>,
     intent: plan::Intent,
+    candidate_extensions: bool,
 }
 impl Snapshot {
     /// Recheck the Setup route after signing, immediately before native preflight.
@@ -23,15 +24,36 @@ impl Snapshot {
     }
     pub(crate) fn check_setup_lookup(&self, main: &str, ids: &BTreeSet<String>, paths: &BTreeMap<PathBuf, String>, apps: &HashMap<String, Value>) -> Result<(), String> {
         let intent = super::setup_route45::select(main, ids, Ok(apps))?;
-        let current = Snapshot { main: main.into(), ids: ids.clone(), paths: paths.clone(), apps: HashMap::new(), intent };
-        self.same_setup_route(&current)
+        let current = Snapshot { main: main.into(), ids: ids.clone(), paths: paths.clone(), apps: HashMap::new(), intent, candidate_extensions: false };
+        self.same_setup_route(&current)?;
+        if let Some(old) = self.apps.get(main) {
+            let new = apps.get(main).ok_or("Setup installed main identity disappeared.")?;
+            let a = super::Identity::installed(old); let b = super::Identity::installed(new);
+            if a.app != b.app || a.team != b.team || a.keychain != b.keychain || a.groups != b.groups {
+                return Err("Setup installed main identity changed. Nothing was uninstalled.".into());
+            }
+        }
+        Ok(())
     }
+    pub(crate) fn allows_candidate_extension(&self, id: &str, apps: &HashMap<String, Value>) -> bool {
+        self.candidate_extensions && self.intent == plan::Intent::UpdateInstall
+            && id != self.main && self.ids.contains(id)
+            && installed(&self.apps, id, &self.main).is_none()
+            && installed(apps, id, &self.main).is_none()
+    }
+    pub(crate) fn is_update(&self) -> bool { self.intent == plan::Intent::UpdateInstall }
     pub(crate) fn apply(&self, id: &str, proposed: &Dictionary,
         selected: &Dictionary, team: &str) -> Result<Dictionary, String> {
         if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
         let observed = plan::ObservedNode { bundle_id: id,
             installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
-        plan::plan(self.intent, &observed, id, false, proposed, selected, team)
+        let intent = if self.allows_candidate_extension(id, &self.apps) {
+            let main_team = self.apps.get(&self.main).map(super::Identity::installed)
+                .and_then(|i| i.team).ok_or("Setup installed main team is unknown.")?;
+            if main_team != team { return Err("Selected extension profile team differs from installed main team.".into()); }
+            plan::Intent::FreshInstall
+        } else { self.intent };
+        plan::plan(intent, &observed, id, false, proposed, selected, team)
             .map_err(|e| e.update_signing_message().to_owned())
     }
 }
@@ -80,7 +102,7 @@ pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
     if intent == plan::Intent::FreshInstall && apps.contains_key(target) {
         return Err("Fresh installation stopped: this bundle is already installed. Choose an in-place update explicitly.".into());
     }
-    Ok(Some(Snapshot { main: target.clone(), ids, paths, apps, intent }))
+    Ok(Some(Snapshot { main: target.clone(), ids, paths, apps, intent, candidate_extensions: requested == "setupInstall45" }))
 }
 pub(crate) fn capture_blocking(root: &Path, opts: &crate::personal_sign::Options) -> Result<Option<Snapshot>, String> {
     // Detached/offline signing does not require an installed-app channel.
@@ -105,7 +127,7 @@ mod tests {
     use super::*;
     #[test] fn setup_route_must_stay_stable_until_upload() {
         let make = |intent, ids: &[&str]| Snapshot { paths: BTreeMap::new(), main: "com.alaa.mirsa.TEAM".into(),
-            ids: ids.iter().map(|id| id.to_string()).collect(), apps: HashMap::new(), intent };
+            ids: ids.iter().map(|id| id.to_string()).collect(), apps: HashMap::new(), intent, candidate_extensions: false };
         let id = "com.alaa.mirsa.TEAM";
         let original = make(plan::Intent::FreshInstall, &[id]);
         assert!(original.same_setup_route(&make(plan::Intent::FreshInstall, &[id])).is_ok());
@@ -118,7 +140,7 @@ mod tests {
     #[test] fn final_lookup_enforces_expected_setup_route() {
         let id = "com.alaa.mirsa.TEAM";
         let ids = BTreeSet::from([id.to_owned()]);
-        let make = |intent| Snapshot { paths: BTreeMap::new(), main: id.into(), ids: ids.clone(), apps: HashMap::new(), intent };
+        let make = |intent| Snapshot { paths: BTreeMap::new(), main: id.into(), ids: ids.clone(), apps: HashMap::new(), intent, candidate_extensions: false };
         let mut e = identity(&format!("LEGACY.{id}"), "TEAM");
         e.insert("keychain-access-groups".into(), Value::Array(vec![]));
         e.insert("com.apple.security.application-groups".into(), Value::Array(vec![]));
@@ -141,9 +163,9 @@ mod tests {
             let paths = BTreeMap::from([(PathBuf::new(), id.into()),
                 (PathBuf::from("PlugIns/A.appex"), child.clone())]);
             let original = Snapshot { main: id.into(), ids: ids.clone(), paths: paths.clone(),
-                apps: HashMap::new(), intent };
+                apps: HashMap::new(), intent, candidate_extensions: false };
             let mut current = Snapshot { main: id.into(), ids: ids.clone(), paths,
-                apps: HashMap::new(), intent };
+                apps: HashMap::new(), intent, candidate_extensions: false };
             assert!(original.same_setup_route(&current).is_ok());
             current.paths.remove(&PathBuf::from("PlugIns/A.appex"));
             current.paths.insert(PathBuf::from("PlugIns/B.appex"), child.clone());
@@ -192,7 +214,7 @@ mod tests {
     #[test] fn snapshot_restores_main_and_each_extension_from_its_actual_profile() {
         let ids = ["com.example.app", "com.example.app.extension"];
         let snapshot = Snapshot { paths: BTreeMap::new(), main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
-            apps: ids.iter().map(|id| (id.to_string(), entry(&format!("OLD.{id}")))).collect(), intent: plan::Intent::UpdateInstall };
+            apps: ids.iter().map(|id| (id.to_string(), entry(&format!("OLD.{id}")))).collect(), intent: plan::Intent::UpdateInstall, candidate_extensions: false };
         for id in ids {
             let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"),
                 &identity(&format!("OLD.{id}"), "TEAM"), "TEAM").unwrap();
@@ -205,17 +227,43 @@ mod tests {
     #[test] fn no_inference_from_prefix_or_main_identity_for_unknown_extension() {
         let id = "com.example.app";
         let snapshot = Snapshot { paths: BTreeMap::new(), main: id.into(), ids: [id.into(), format!("{id}.extension")].into_iter().collect(),
-            apps: [(id.into(), entry("OLD.com.example.app"))].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+            apps: [(id.into(), entry("OLD.com.example.app"))].into_iter().collect(), intent: plan::Intent::UpdateInstall, candidate_extensions: false };
         assert!(snapshot.apply("com.example.app.extension", &identity("OLD.com.example.app.extension", "TEAM"),
             &identity("OLD.*", "TEAM"), "TEAM").is_err());
         let missing_team = Snapshot { paths: BTreeMap::new(), main: id.into(), ids: [id.into()].into_iter().collect(),
-            apps: [(id.into(), Value::Dictionary(Dictionary::new()))].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+            apps: [(id.into(), Value::Dictionary(Dictionary::new()))].into_iter().collect(), intent: plan::Intent::UpdateInstall, candidate_extensions: false };
         assert!(missing_team.apply(id, &identity("OLD.com.example.app", "TEAM"), &identity("OLD.*", "TEAM"), "TEAM").is_err());
     }
 
+    #[test] fn setup_main_only_uses_candidate_profile_without_fabricating_installed_child() {
+        let main = "com.alaa.mirsa.TEAM";
+        let child = format!("{main}.widget");
+        let mut old = entry(&format!("OLD.{main}"));
+        old.as_dictionary_mut().unwrap().insert("CFBundleIdentifier".into(), main.into());
+        let e = old.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        e.insert("keychain-access-groups".into(), Value::Array(vec![]));
+        e.insert("com.apple.security.application-groups".into(), Value::Array(vec![]));
+        let snapshot = Snapshot { paths: BTreeMap::new(), main: main.into(),
+            ids: [main.into(), child.clone()].into_iter().collect(),
+            apps: [(main.into(), old)].into_iter().collect(),
+            intent: plan::Intent::UpdateInstall, candidate_extensions: true };
+        let selected = identity(&format!("OLD.{child}"), "TEAM");
+        assert!(snapshot.apply(&child, &selected, &selected, "TEAM").is_ok());
+        assert!(snapshot.allows_candidate_extension(&child, &snapshot.apps));
+        assert!(!snapshot.allows_candidate_extension(main, &snapshot.apps));
+        assert!(!snapshot.allows_candidate_extension("com.foreign.widget", &snapshot.apps));
+        assert!(snapshot.apply(&child, &selected, &selected, "OTHER").is_err());
+        let mut excessive = selected.clone(); excessive.insert("ungranted-capability".into(), true.into());
+        assert!(snapshot.apply(&child, &excessive, &selected, "TEAM").is_err());
+        let mut apps = snapshot.apps.clone();
+        assert!(snapshot.check_setup_lookup(main, &snapshot.ids, &snapshot.paths, &apps).is_ok());
+        apps.get_mut(main).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap()
+            .as_dictionary_mut().unwrap().insert("keychain-access-groups".into(), Value::Array(vec!["changed.group".into()]));
+        assert!(snapshot.check_setup_lookup(main, &snapshot.ids, &snapshot.paths, &apps).is_err());
+    }
     #[test] fn fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups() {
         let id = "com.example.app";
-        let snapshot = Snapshot { paths: BTreeMap::new(), main: id.into(), ids: [id.into()].into_iter().collect(), apps: HashMap::new(), intent: plan::Intent::FreshInstall };
+        let snapshot = Snapshot { paths: BTreeMap::new(), main: id.into(), ids: [id.into()].into_iter().collect(), apps: HashMap::new(), intent: plan::Intent::FreshInstall, candidate_extensions: false };
         let selected = identity("PREFIX.com.example.app", "TEAM");
         assert!(snapshot.apply(id, &selected, &selected, "TEAM").is_ok());
         for key in ["com.apple.developer.networking.multicast", "keychain-access-groups", "com.apple.security.application-groups"] {
