@@ -101,3 +101,51 @@
     }
 
 }
+
+#[cfg(test)] mod discovery614_tests {
+ use super::*;
+ fn entry(id:&str)->Value {
+  let mut e=Dictionary::new();e.insert(APP.into(),format!("LEGACY.{id}").into());e.insert(TEAM.into(),"OLDTEAM".into());
+  e.insert(KEYCHAIN.into(),Value::Array(vec!["LEGACY.shared".into()]));e.insert(GROUPS.into(),Value::Array(vec!["group.actual".into()]));
+  let mut d=Dictionary::new();d.insert("CFBundleIdentifier".into(),id.into());d.insert("Entitlements".into(),e.into());d.into()
+ }
+ #[test] fn live_lookup_beats_hint_and_ambiguous_is_never_guessed() {
+  let hint="com.alaa.mirsa.NEWTEAM";let old="com.alaa.mirsa.OLDTEAM";
+  let mut apps=HashMap::from([(old.into(),entry(old))]);
+  assert_eq!(setup_route45::discover(hint,&apps).unwrap(),old);
+  apps.insert(hint.into(),entry(hint));assert!(setup_route45::discover(hint,&apps).unwrap_err().contains("target_ambiguous"));
+  apps.remove(hint);apps.insert("com.alaa.mirsa.setup".into(),entry("com.alaa.mirsa.setup"));
+  // Setup is a separate app, never an installed main candidate.
+  assert_eq!(setup_route45::discover(hint,&apps).unwrap(),old);
+ }
+ #[test] fn unsuffixed_main_preserved_and_unknown_identity_stops() {
+  let id="com.alaa.mirsa";let hint="com.alaa.mirsa.NEWTEAM";
+  let mut apps=HashMap::from([(id.into(),entry(id))]);
+  assert_eq!(setup_route45::discover(hint,&apps).unwrap(),id);
+  assert_eq!(setup_route45::select(id,&BTreeSet::from([id.into()]),Ok(&apps)).unwrap(),plan::Intent::UpdateInstall);
+  apps.insert(id.into(),Dictionary::new().into());assert!(setup_route45::discover(hint,&apps).is_err());
+  assert_eq!(setup_route45::discover(hint,&HashMap::new()).unwrap(),hint);
+ }
+ #[test] fn production_rebase_writes_exact_main_extensions_and_references() {
+  let old="com.alaa.mirsa.NEWTEAM";let target="com.alaa.mirsa.OLDTEAM";
+  let tmp=std::env::temp_dir().join(format!("setup614-rebase-{}",std::process::id()));
+  std::fs::create_dir_all(&tmp).unwrap();
+  let mut nodes=vec![];
+  for (name,id) in [("Main",old.to_owned()),("Widget",format!("{old}.widget")),("Framework","org.example.framework".into())] {
+   let path=tmp.join(name);std::fs::create_dir_all(&path).unwrap();
+   let mut info=Dictionary::new();info.insert("CFBundleIdentifier".into(),id.clone().into());
+   info.insert("NSExtensionContainingAppBundleIdentifier".into(),old.into());info.insert("Unrelated".into(),old.into());
+   nodes.push(nested::Node{path,id,framework:name=="Framework",info:info.into()});
+  }
+  let mapping=nested::id_map(&nodes,old,target).unwrap();
+  assert_eq!(mapping[old],target);assert_eq!(mapping[&format!("{old}.widget")],format!("{target}.widget"));
+  assert_eq!(mapping["org.example.framework"],"org.example.framework");
+  for node in &mut nodes { nested::rewrite(node,&mapping).unwrap();
+   let d=Value::from_file(node.path.join("Info.plist")).unwrap();let d=d.as_dictionary().unwrap();
+   assert_eq!(d["CFBundleIdentifier"].as_string(),Some(mapping[&node.id].as_str()));
+   assert_eq!(d["NSExtensionContainingAppBundleIdentifier"].as_string(),Some(target));
+   assert_eq!(d["Unrelated"].as_string(),Some(old));
+  }
+  std::fs::remove_dir_all(tmp).unwrap();
+ }
+}

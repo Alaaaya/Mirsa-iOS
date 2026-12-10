@@ -85,7 +85,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         Fut: Future<Output = ()>,
     {
         self.sign_app_with_identity_plan(app_path, team, increased_memory_limit,
-            progress_callback, pairing_file, device_udid, None).await
+            progress_callback, pairing_file, device_udid, None, None).await
     }
 
     /// Local read-only update-plan hook. It preserves bundle IDs and is invoked
@@ -100,6 +100,7 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
         pairing_file: Option<&[u8]>,
         device_udid: Option<&str>,
         identity_planner: Option<&super::sign::IdentityPlanner<'_>>,
+        observed_groups: Option<&std::collections::BTreeMap<String, Vec<String>>>,
     ) -> Result<(PathBuf, Option<SpecialApp>), Report>
     where F: Fn(f32) -> Fut, Fut: Future<Output = ()>,
     {
@@ -167,19 +168,19 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             }
         );
 
-        let app_group = self
-            .dev_session
-            .ensure_app_group(&team, &main_app_name, &group_identifier, None)
-            .await?;
-
         for app_id in app_ids.iter_mut() {
-            app_id
-                .ensure_group_feature(&mut self.dev_session, &team)
-                .await?;
-
-            self.dev_session
-                .assign_app_group(&team, &app_group, app_id, None)
-                .await?;
+            // Existing app groups are not derivable from a bundle identifier.
+            // Reuse exactly Lookup's groups before downloading a new profile.
+            let groups = observed_groups.and_then(|m| m.get(&app_id.identifier))
+                .cloned().unwrap_or_else(|| vec![group_identifier.clone()]);
+            if !groups.is_empty() {
+                app_id.ensure_group_feature(&mut self.dev_session, &team).await?;
+            }
+            for group in groups {
+                let app_group = self.dev_session
+                    .ensure_app_group(&team, &main_app_name, &group, None).await?;
+                self.dev_session.assign_app_group(&team, &app_group, app_id, None).await?;
+            }
 
             if increased_memory_limit {
                 self.dev_session

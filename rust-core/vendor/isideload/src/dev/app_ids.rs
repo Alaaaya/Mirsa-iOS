@@ -52,6 +52,15 @@ pub struct Profile {
     pub is_free_provisioning_profile: Option<bool>,
 }
 
+/// Profile requests use Apple's opaque registration handle, never a reconstructed
+/// bundle/team string. Keep this pure boundary covered by offline regressions.
+fn profile_request_body(team: &DeveloperTeam, app_id: &AppId) -> Dictionary {
+    plist!(dict { "teamId": &team.team_id, "appIdId": &app_id.app_id_id })
+}
+fn profile_routes_to_registration(profile: &Profile, app_id: &AppId) -> bool {
+    !app_id.app_id_id.is_empty() && profile.app_id_id == app_id.app_id_id
+}
+
 #[cfg_attr(feature = "wasm", async_trait::async_trait(?Send))]
 #[cfg_attr(not(feature = "wasm"), async_trait::async_trait)]
 pub trait AppIdsApi {
@@ -157,10 +166,7 @@ pub trait AppIdsApi {
         app_id: &AppId,
         device_type: impl Into<Option<DeveloperDeviceType>> + Send,
     ) -> Result<Profile, Report> {
-        let body = plist!(dict {
-            "teamId": &team.team_id,
-            "appIdId": &app_id.app_id_id,
-        });
+        let body = profile_request_body(team, app_id);
 
         let response: Profile = self
             .developer_session()
@@ -172,6 +178,9 @@ pub trait AppIdsApi {
             .await
             .context("Failed to download provisioning profile")?;
 
+        if !profile_routes_to_registration(&response, app_id) {
+            bail!("Selected profile response does not match the requested app registration. Nothing was uninstalled.");
+        }
         Ok(response)
     }
 

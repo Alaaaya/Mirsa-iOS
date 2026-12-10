@@ -1,0 +1,25 @@
+name: Setup 6.1.4 native backdrop regression
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backdrop:
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Execute extracted production backdrop in native iOS 26 window
+        run: python3 scripts/test-setup614-backdrop.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Setup614-backdrop-runtime
+          path: build/setup614-backdrop/
+          if-no-files-found: error

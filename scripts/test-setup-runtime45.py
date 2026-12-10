@@ -18,11 +18,15 @@ def function(text, name):
 core=identity[identity.index('const APP:'):identity.index('fn group_status(')]
 core += '\n'+function(identity,'authorized')+'\n'+function(identity[identity.index("fn installed<'a>"):],'installed')
 helpers='mod nested { use plist::Value;\n'+function((src/'personal_sign.rs').read_text(),'matches_id')+'\n'+function(nested,'valid_id')+'\n'+function(nested,'authorized')+'\n}'
+# Compile the production rebase/reference writer too, using the same Node fields.
+helpers=helpers[:-1]+"\nuse std::{collections::{BTreeMap,BTreeSet},path::PathBuf,fs}; type Result<T> = std::result::Result<T,String>; fn error(e:impl std::fmt::Display)->String{e.to_string()} pub(super) struct Node { pub path:PathBuf,pub id:String,pub framework:bool,pub info:Value }\n"+'\n'.join(function(nested,n) for n in ['id_map','rewrite_refs','rewrite'])+'\n}'
+helpers=helpers.replace('fn id_map(', 'pub(super) fn id_map(').replace('fn rewrite(', 'pub(super) fn rewrite(')
 # Child module consumers need visibility on these actual helpers.
 helpers=helpers.replace('fn valid_id(', 'pub(super) fn valid_id(').replace('fn authorized(', 'pub(super) fn authorized(')
 snapshot=(src/'install_signing_snapshot.rs').read_text()
 snapshot_core=snapshot[snapshot.index('pub(crate) struct Snapshot'):snapshot.index('fn parse_intent(')]
 snapshot_tests = [
+    'suffixed_lookup_identity_registers_exact_groups_before_profiles',
     'setup_main_only_uses_candidate_profile_without_fabricating_installed_child',
     'final_lookup_enforces_expected_setup_route',
     'setup_route_must_stay_stable_until_upload',
@@ -32,7 +36,7 @@ snapshot_tests = [
     'fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups',
     'intent_is_explicit_and_unknown_is_not_sign_only',
 ]
-snapshot_module='mod snapshot { use super::{plan,installed,setup_route45}; use plist::{Dictionary,Value}; use std::{collections::{BTreeMap,BTreeSet,HashMap},path::PathBuf};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n'+function(snapshot,'entry')+'\n'+function(snapshot,'parse_intent')+'\n'+'\n'.join('#[test] '+function(snapshot,name) for name in snapshot_tests)+'\n}'
+snapshot_module='mod snapshot { use super::{plan,installed,setup_route45,nested}; use plist::{Dictionary,Value}; use std::{collections::{BTreeMap,BTreeSet,HashMap},path::PathBuf};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n'+function(snapshot,'entry')+'\n'+function(snapshot,'parse_intent')+'\n'+'\n'.join('#[test] '+function(snapshot,name) for name in snapshot_tests)+'\n}'
 
 with tempfile.TemporaryDirectory(prefix='setup-runtime45-') as tmp:
     p=Path(tmp);(p/'src').mkdir()

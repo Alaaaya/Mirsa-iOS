@@ -29,6 +29,9 @@ struct SetupView: View {
 
     var body: some View {
         ZStack {
+            // Opaque base under the anchored backdrop: reaches every edge (status bar to home
+            // indicator) even if the anchored layer has no root window frame to sample.
+            Color(red: 9 / 255, green: 10 / 255, blue: 30 / 255).ignoresSafeArea()
             AuroraBackground()
 
             ScrollView {
@@ -62,10 +65,12 @@ struct SetupView: View {
                 .padding(.bottom, 60)
             }
             .scrollIndicators(.hidden)
+            .mirsaHidesScrollEdgeEffect()
             .mirsaStatusBarScrim()
 
             if let busy = store.busy { BusyOverlay(text: busy, progress: store.progress, isDownloading: store.isDownloading, hasKnownSize: store.downloadHasKnownSize, onCancel: { store.cancelDownload() }) }
         }
+        .modifier(MirsaWindowBackdropHost())
         .preferredColorScheme(.dark)
         .sheet(isPresented: $showPairing, onDismiss: {
             vm.refreshPairingFile(); vm.refreshNetworkStatus()
