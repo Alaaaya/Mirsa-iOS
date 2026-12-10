@@ -10,10 +10,18 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+      - name: Select required Swift 6.2-capable Apple SDK
+        run: |
+          set -euo pipefail
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          test -n "$XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          swift --version
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
