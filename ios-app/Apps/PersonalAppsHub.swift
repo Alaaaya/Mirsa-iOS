@@ -324,7 +324,7 @@ final class PersonalAppsLibrary: ObservableObject {
         ProjectDisplayFormat.cleanImportName(raw)
     }
 
-    func add(_ input: URL, signed: Bool, onAdded: ((PersonalLibraryApp) -> Void)? = nil) async throws {
+    func add(_ input: URL, signed: Bool, source: SourceAppProvenance? = nil, sourceBundleID: String? = nil, onAdded: ((PersonalLibraryApp) -> Void)? = nil) async throws {
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -357,10 +357,11 @@ final class PersonalAppsLibrary: ObservableObject {
             guard let bundleID = info["CFBundleIdentifier"] as? String, IPAEditorService.validBundleID(bundleID) else {
                 throw SideloadError.message("IPA has no valid bundle identifier.")
             }
+            if let source, source.bundleID != (sourceBundleID ?? bundleID) { throw SourceLibraryUpdateError.identityMismatch }
             let item = PersonalLibraryApp(id: UUID(),
                 name: info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? bundleID,
                 bundleID: bundleID, version: info["CFBundleShortVersionString"] as? String ?? "—",
-                signed: signed, date: Date(), originalFileName: Self.cleanImportName(input.lastPathComponent))
+                signed: signed, date: Date(), originalFileName: Self.cleanImportName(input.lastPathComponent), sourceProvenance: source)
             let target = destination.appendingPathComponent(item.filename)
             try fm.copyItem(at: snapshot, to: target)
             do {
@@ -449,6 +450,7 @@ struct PersonalAppsHub: View {
     @State private var drafts: [UUID: PersonalProjectDraft] = [:]
     /// Newest signed apps, for the mini grid on the signed-apps card.
     @State private var signedPreview: [SignedAppsCatalog.Item] = []
+    @ObservedObject private var sourceUpdates = SourceLibraryUpdates.shared
     @StateObject private var tweaks = IPATweakLibrary.shared
     @ObservedObject private var hiddenStore: HiddenAppsStore
     @State private var showHidden = false
@@ -553,7 +555,7 @@ struct PersonalAppsHub: View {
 
     @ViewBuilder
     private var errorText: some View {
-        if let error = library.loadError ?? message {
+        if let error = library.loadError ?? message ?? sourceUpdates.error {
             Text(error).font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -591,7 +593,7 @@ struct PersonalAppsHub: View {
             .scrollIndicators(.hidden)
             .animation(.easeInOut(duration: 0.25), value: sort)
             // Patch #68 — pull the list down to reveal the selection bar.
-            .refreshable { selecting = true }
+            .refreshable { selecting = true; await refreshSourceUpdates() }
         }
     }
 
@@ -650,8 +652,21 @@ struct PersonalAppsHub: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 6)
     }
+    private func sourceUpdateItem(_ app: PersonalLibraryApp) -> SignedAppsCatalog.Item? {
+        signedPreview.first { $0.sourceReceipt?.projectID == app.id }
+    }
+    private func refreshSourceUpdates() async {
+        signedPreview = (try? await Task.detached { try SignedAppsCatalog.load() }.value) ?? []
+        await sourceUpdates.refresh(signedPreview.compactMap { $0.sourceReceipt?.source })
+    }
     @ViewBuilder
     private func appMenu(_ app: PersonalLibraryApp) -> some View {
+        if let item = sourceUpdateItem(app), let receipt = item.sourceReceipt,
+           let latest = sourceUpdates.candidate(receipt.source, version: receipt.signedVersion) {
+            Button { Task { await sourceUpdates.update(item); await refreshSourceUpdates() } } label: {
+                Label("تحديث " + latest.version, systemImage: "arrow.down.circle.fill")
+            }.disabled(!sourceUpdates.updating.isEmpty)
+        }
         Button { detail = app } label: { Label(personalText("Project details", "تفاصيل المشروع"), systemImage: "slider.horizontal.3") }
         Button { sharing = app } label: { Label(personalText("Export IPA", "تصدير IPA"), systemImage: "square.and.arrow.up") }
         Button { hide(app) } label: { Label(personalText("Hide", "إخفاء"), systemImage: "eye.slash") }
@@ -678,7 +693,7 @@ struct PersonalAppsHub: View {
     @MainActor
     private func loadSignedPreview() {
         Task {
-            signedPreview = (try? await Task.detached { try SignedAppsCatalog.load() }.value) ?? []
+            await refreshSourceUpdates()
         }
     }
     /// Overlapping stack for the signed-apps card: the 3 newest signed apps,
@@ -769,6 +784,14 @@ struct PersonalAppsHub: View {
                 HStack(spacing: 6) {
                     Button { detail = app } label: { chip("v" + (draft?.version.isEmpty == false ? draft!.version : app.version), blue: true) }
                         .buttonStyle(.mirsaPress)
+                    if let signed = sourceUpdateItem(app), let receipt = signed.sourceReceipt,
+                       let latest = sourceUpdates.candidate(receipt.source, version: receipt.signedVersion) {
+                        SourceLibraryUpdateButton(version: latest.version,
+                            active: sourceUpdates.updating.contains(signed.id),
+                            disabled: !sourceUpdates.updating.isEmpty) {
+                            Task { await sourceUpdates.update(signed); await refreshSourceUpdates() }
+                        }
+                    }
                     ForEach(selected) { item in
                         HStack(spacing: 5) {
                             Button { detail = app } label: {
@@ -811,6 +834,7 @@ struct PersonalAppsHub: View {
                     }.padding(.horizontal, MirsaSpacing.page).padding(.top, MirsaSpacing.xs).padding(.bottom, MirsaSpacing.xl)
                 }.scrollIndicators(.hidden)
                 .mirsaStatusBarScrim()
+                .refreshable { await refreshSourceUpdates() }
             } else {
                 VStack(spacing: 0) {
                     topSection
@@ -835,7 +859,7 @@ struct PersonalAppsHub: View {
             reloadDrafts()
             if library.loadError == nil { hiddenStore.prune(.personal, existing: Set(library.apps.map { $0.id.uuidString })) }
         }
-        .onChange(of: scenePhase) { p in if p != .active { hiddenStore.lock() } }
+        .onChange(of: scenePhase) { p in if p != .active { hiddenStore.lock() } else { loadSignedPreview() } }
         .sheet(isPresented: $showHidden) {
             HiddenAppsView(store: hiddenStore) {
                 PersonalHiddenGrid(apps: library.apps, pendingHide: $pendingHide)

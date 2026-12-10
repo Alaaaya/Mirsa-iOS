@@ -89,6 +89,7 @@ struct AppsTab: View {
     @EnvironmentObject var vm: AppViewModel
     @StateObject private var store = AppsStore.shared
     @StateObject private var updater = MirsaUpdater.shared
+    @ObservedObject private var sourceUpdates = SourceLibraryUpdates.shared
     @Environment(\.scenePhase) private var scenePhaseForUpdates
     @State private var segment: AppsSegment = .container
     @State private var showPicker = false
@@ -223,7 +224,7 @@ struct AppsTab: View {
             InstallChoiceSheet(pending: p, store: store, onPersonal: {
                 Task {
                     do {
-                        try await PersonalAppsLibrary.shared.add(p.originalIPA, signed: false)
+                        try await PersonalAppsLibrary.shared.add(p.originalIPA, signed: false, source: p.sourceProvenance, sourceBundleID: p.sourceBundleID ?? p.bundleID)
                         store.cancelPending()
                         vm.selectedTab = .personalHub
                     } catch { store.error = error.localizedDescription }
@@ -323,6 +324,15 @@ struct AppsTab: View {
             Button(L.t("repair.go")) { Task { await store.installSelf(vm: vm) } }
         } message: { Text(L.t("repair.body")) }
         .overlay(alignment: .top) { toast }
+        .task { await sourceUpdates.refresh(store.apps.compactMap(\.sourceProvenance)) }
+        .refreshable { await sourceUpdates.refresh(store.apps.compactMap(\.sourceProvenance)) }
+        .onChange(of: scenePhaseForUpdates) { _, phase in
+            if phase == .active { Task { await sourceUpdates.refresh(store.apps.compactMap(\.sourceProvenance)) } }
+        }
+        .alert("تحديث المصدر", isPresented: Binding(get: { sourceUpdates.error != nil },
+                set: { if !$0 { sourceUpdates.error = nil } })) {
+            Button("تمام") { sourceUpdates.error = nil }
+        } message: { Text(sourceUpdates.error ?? "") }
         .task { if !MirsaUITestHarness.active { await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume(); await AutoUpdateRunner.runAll(vm: vm) } }
         .task {
             // Screenshot fixture must never refresh credentials, install, or persist test data.
@@ -471,8 +481,17 @@ struct AppsTab: View {
         } else {
             LazyVGrid(columns: columns, spacing: 22) {
                 ForEach(currentApps) { app in
-                    AppTile(app: app)
-                        .onTapGesture { launchIfIdle(app) }
+                    VStack(spacing: 6) {
+                        AppTile(app: app)
+                            .onTapGesture { launchIfIdle(app) }
+                        if let latest = sourceUpdates.candidate(app.sourceProvenance, version: app.version) {
+                            SourceLibraryUpdateButton(version: latest.version,
+                                active: sourceUpdates.updating.contains(app.id),
+                                disabled: store.busy != nil || !sourceUpdates.updating.isEmpty) {
+                                Task { await sourceUpdates.update(app, vm: vm) }
+                            }
+                        }
+                    }
                         .contextMenu { menu(for: app) }
                 }
             }
@@ -481,6 +500,11 @@ struct AppsTab: View {
 
     @ViewBuilder
     private func menu(for app: ManagedApp) -> some View {
+        if let latest = sourceUpdates.candidate(app.sourceProvenance, version: app.version) {
+            Button { Task { await sourceUpdates.update(app, vm: vm) } } label: {
+                Label("تحديث " + latest.version, systemImage: "arrow.down.circle.fill")
+            }.disabled(store.busy != nil || !sourceUpdates.updating.isEmpty)
+        }
         Button { launchIfIdle(app) } label: { Label(L.t("menu.open"), systemImage: "arrow.up.forward.app") }
         if app.location == .container {
             Button { Task { await store.move(app, to: .real, vm: vm) } } label: {

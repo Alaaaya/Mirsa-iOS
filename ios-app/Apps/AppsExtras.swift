@@ -92,7 +92,7 @@ extension AppsStore {
     /// already managed) it installs straight away; otherwise the usual
     /// Container / Real App choice sheet appears.
     @discardableResult
-    func installFromURL(_ url: URL, location: AppLocation? = nil, vm: AppViewModel? = nil, appID: String? = nil) async -> Bool {
+    func installFromURL(_ url: URL, location: AppLocation? = nil, vm: AppViewModel? = nil, appID: String? = nil, source: SourceAppProvenance? = nil) async -> Bool {
         let vm = vm ?? AppViewModel.shared
         guard downloadTask == nil, busy == nil else { return false }
         let token = InstallTracker.shared.begin(key: InstallTracker.urlKey(url), cancel: { [weak self] in self?.cancelDownload() })
@@ -110,7 +110,7 @@ extension AppsStore {
         busy = nil
         defer { try? FileManager.default.removeItem(at: file) }
         InstallTracker.shared.set(token, phase: .preparing)
-        await importIPA(from: file)
+        await importIPA(from: file, source: source)
         guard let p = pending else { return false }
         let target = location ?? apps.first(where: { $0.id == p.bundleID })?.location
         guard let target else { return true }   // user picks in the sheet

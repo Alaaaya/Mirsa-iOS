@@ -13,6 +13,7 @@ struct PersonalLibraryApp: Codable, Identifiable, Equatable {
     var lastSignedAt: Date? = nil
     /// File name the user imported (nil for projects imported before this field existed; never guessed).
     var originalFileName: String? = nil
+    var sourceProvenance: SourceAppProvenance? = nil
     var filename: String { id.uuidString + ".ipa" }
 }
 

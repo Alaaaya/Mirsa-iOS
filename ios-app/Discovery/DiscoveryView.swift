@@ -99,7 +99,7 @@ struct DiscoveryAppResultRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RepoAppRow(app: match.app, installed: apps.apps.first { $0.id == match.app.bundleID }, onSelectIPA: onSelectIPA)
+            RepoAppRow(app: match.app, installed: apps.apps.first { $0.id == match.app.bundleID }, onSelectIPA: onSelectIPA, sourceName: match.sourceName, sourceURL: match.sourceURL)
             Text(match.sourceName).font(.caption).foregroundStyle(.secondary)
         }
     }

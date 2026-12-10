@@ -142,6 +142,18 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         }
         guard let bundleID = info["CFBundleIdentifier"] as? String,
               let version = info["CFBundleVersion"] as? String else { throw SideloadError.message(personalText("Missing application identity.", "هوية التطبيق ناقصة.")) }
+        let sourceProvenance = autoUpdatePendingImport?.sourceProvenance
+            ?? projectID.flatMap { id in PersonalAppsLibrary.shared.apps.first(where: { $0.id == id })?.sourceProvenance }
+        if let sourceProvenance, let selectedSlotID {
+            // A receipt belongs to the signed output even when the user cancels the later installer handoff.
+            do {
+                try SourceSignedReceipt.capture(source: sourceProvenance, slotID: selectedSlotID,
+                    material: material, options: signingOptions, info: info, archive: kept, projectID: projectID)
+            } catch {
+                signingProgress?(PersonalSigningEvent(stage: .packaging,
+                    diagnosticLine: "تعذّر حفظ إعدادات تحديث المصدر: " + error.localizedDescription))
+            }
+        }
         postSignTiming("signed-metadata", metadataStarted)
         let intentStarted = ProcessInfo.processInfo.systemUptime
         autoUpdateIntent = CertificateAutoUpdateIntent.stage(sourceBundleID: recipeSourceID, slotID: selectedSlotID,

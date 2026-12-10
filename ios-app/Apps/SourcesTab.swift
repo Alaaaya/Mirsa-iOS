@@ -1028,7 +1028,7 @@ struct SourceDetailView: View {
                     HStack(alignment: .top, spacing: 10) {
                         ForEach(pair.apps) { app in
                             RepoAppRow(app: app, installed: apps.apps.first { $0.id == app.bundleID }, onSelectIPA: onSelectIPA,
-                                       style: .tile, sourceName: currentSource.name)
+                                       style: .tile, sourceName: currentSource.name, sourceURL: currentSource.url)
                         }
                         if pair.apps.count == 1 { Color.clear.frame(maxWidth: .infinity) }
                     }
@@ -1039,7 +1039,7 @@ struct SourceDetailView: View {
             } else {
                 ForEach(shown) { app in
                     RepoAppRow(app: app, installed: apps.apps.first { $0.id == app.bundleID }, onSelectIPA: onSelectIPA,
-                               sourceName: currentSource.name)
+                               sourceName: currentSource.name, sourceURL: currentSource.url)
                         .listRowBackground(Color.clear)
                         .listRowSeparatorTint(t.stroke)
                         .listRowInsets(EdgeInsets(top: 8, leading: MirsaSpacing.page, bottom: 8, trailing: MirsaSpacing.page))
@@ -1319,6 +1319,7 @@ struct RepoAppRow: View {
     var style: Style = .row
     /// Shown in the detail sheet's info row when the caller knows the source.
     var sourceName: String? = nil
+    var sourceURL: String? = nil
     @ObservedObject private var apps = AppsStore.shared
     @StateObject private var downloader = PersonalIPADownloader()
     @State private var selecting = false
@@ -1468,7 +1469,11 @@ struct RepoAppRow: View {
             return
         }
         let target = installed?.location   // update keeps its place; new apps ask Container or Real
-        Task { await apps.installFromURL(url, location: target, appID: app.bundleID) }
+        Task {
+            let provenance = sourceURL.flatMap { SourceAppProvenance(sourceURL: $0, bundleID: app.bundleID,
+                importedVersion: version?.version ?? app.version, downloadURL: url) }
+            await apps.installFromURL(url, location: target, appID: app.bundleID, source: provenance)
+        }
     }
 }
 

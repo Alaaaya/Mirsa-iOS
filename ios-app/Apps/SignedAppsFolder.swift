@@ -15,6 +15,7 @@ enum SignedAppsCatalog {
         let bytes: Int64
         /// PNG thumbnail extracted from the retained SIGNED IPA itself; nil means use the generic fallback.
         var iconPNG: Data? = nil
+        var sourceReceipt: SourceSignedReceipt? = nil
         var id: String { url.path }
     }
 
@@ -74,7 +75,7 @@ enum SignedAppsCatalog {
                 items.append(Item(url: file, name: name?.isEmpty == false ? name! : file.deletingPathExtension().lastPathComponent,
                                   version: info["CFBundleShortVersionString"] as? String ?? "",
                                   date: values.creationDate ?? .distantPast, bytes: Int64(values.fileSize ?? 0),
-                                  iconPNG: SignedIPAIcon.thumbnailPNG(in: file)))
+                                  iconPNG: SignedIPAIcon.thumbnailPNG(in: file), sourceReceipt: SourceSignedReceipt.load(file)))
             }
         }
         return items.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
@@ -349,6 +350,7 @@ struct SignedAppsFolderView: View {
     @State private var installingID: String?
     @State private var installError: String?
     @State private var sharing: SignedAppsCatalog.Item?
+    @ObservedObject private var sourceUpdates = SourceLibraryUpdates.shared
 
     var body: some View {
         NavigationStack {
@@ -412,6 +414,14 @@ struct SignedAppsFolderView: View {
                                         if !item.version.isEmpty {
                                             Text(item.version).font(.caption).foregroundStyle(.secondary)
                                         }
+                                        if let receipt = item.sourceReceipt,
+                                           let latest = sourceUpdates.candidate(receipt.source, version: receipt.signedVersion) {
+                                            SourceLibraryUpdateButton(version: latest.version,
+                                                active: sourceUpdates.updating.contains(item.id),
+                                                disabled: installingID != nil || !sourceUpdates.updating.isEmpty) {
+                                                Task { await sourceUpdates.update(item); await reload() }
+                                            }
+                                        }
                                         Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
                                             .font(.caption).foregroundStyle(.secondary)
                                         Text(item.date, style: .date).font(.caption2).foregroundStyle(.secondary)
@@ -469,7 +479,7 @@ struct SignedAppsFolderView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .disabled(deleting)
+                    .disabled(deleting || !sourceUpdates.updating.isEmpty)
                     .refreshable { await reload() }
                 }
             }
@@ -490,7 +500,7 @@ struct SignedAppsFolderView: View {
                             .accessibilityIdentifier("signed-folder-delete-selected")
                         } else {
                             Button(personalText("Delete all", "حذف الكل"), role: .destructive) { pendingDelete = items }
-                                .disabled(deleting)
+                                .disabled(deleting || !sourceUpdates.updating.isEmpty)
                                 .accessibilityIdentifier("signed-folder-delete-all")
                         }
                     }
@@ -529,6 +539,10 @@ struct SignedAppsFolderView: View {
                isPresented: Binding(get: { installError != nil }, set: { if !$0 { installError = nil } })) {
             Button(personalText("OK", "تمام")) { installError = nil }
         } message: { Text(installError ?? "") }
+        .alert("تحديث المصدر", isPresented: Binding(get: { sourceUpdates.error != nil },
+                set: { if !$0 { sourceUpdates.error = nil } })) {
+            Button("تمام") { sourceUpdates.error = nil }
+        } message: { Text(sourceUpdates.error ?? "") }
         .sheet(item: $sharing) { item in
             // Export the existing retained IPA, never the original unsigned import.
             PersonalSignedShare(url: item.url)
@@ -577,5 +591,6 @@ struct SignedAppsFolderView: View {
                                       "ما قدرت افتح التطبيقات الموقّعة. افتح قفل الجهاز وجرّب مرة تانية.")
         }
         loading = false
+        await sourceUpdates.refresh(items.compactMap { $0.sourceReceipt?.source })
     }
 }

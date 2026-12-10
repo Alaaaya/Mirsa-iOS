@@ -22,6 +22,7 @@ struct ManagedApp: Codable, Identifiable, Hashable {
     var wantsNotifications: Bool
     var hasExtensions: Bool
     var addedAt: Date
+    var sourceProvenance: SourceAppProvenance? = nil
 
     var daysLeft: Int? {
         guard let expires else { return nil }
@@ -44,6 +45,7 @@ struct PendingImport: Identifiable {
     let sizeBytes: Int64
     var editOptions: IPAEditOptions? = nil
     var sourceBundleID: String? = nil
+    var sourceProvenance: SourceAppProvenance? = nil
 }
 
 struct AccountState: Equatable {
@@ -737,7 +739,7 @@ final class AppsStore: ObservableObject {
         if let message = error { error = nil; throw SideloadError.message(message) }
     }
 
-    func importIPA(from url: URL) async {
+    func importIPA(from url: URL, source: SourceAppProvenance? = nil) async {
         guard busy == nil, pending == nil else { return }
         let feedbackID = UUID()
         busy = L.t("busy.importing")
@@ -763,6 +765,7 @@ final class AppsStore: ObservableObject {
             }.value
             var info = try IPAEditorService.info(in: app)
             let bid = info["CFBundleIdentifier"] as! String
+            if let source, source.bundleID != bid { throw SourceLibraryUpdateError.identityMismatch }
             let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bid
             let version = (info["CFBundleShortVersionString"] as? String) ?? "1.0"
             // Optional "translate to Arabic": inspects the downloaded contents; fail-open, original IPA kept for Downloads.
@@ -777,7 +780,7 @@ final class AppsStore: ObservableObject {
             pending = PendingImport(id: UUID(), originalIPA: ipa, extractedApp: app, workDir: work, bundleID: bid,
                                     name: name, version: version, icon: Self.findIcon(in: app, info: info),
                                     wantsNotifications: modes.contains("remote-notification"),
-                                    hasExtensions: hasExt, sizeBytes: size)
+                                    hasExtensions: hasExt, sizeBytes: size, sourceProvenance: source)
             // An «Inject» from Mirsa AI works on a temporary copy of an installed app's
             // saved IPA: it is never added to Downloads, and the work dir is removed
             // after install or cancel like any pending import.
@@ -812,7 +815,7 @@ final class AppsStore: ObservableObject {
                                     version: options.version.trimmingCharacters(in: .whitespacesAndNewlines),
                                     icon: Self.findIcon(in: edited.app, info: edited.info),
                                     wantsNotifications: p.wantsNotifications, hasExtensions: p.hasExtensions,
-                                    sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID)
+                                    sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID, sourceProvenance: p.sourceProvenance)
             // x/ remains the immutable baseline for future editor sessions.
             if p.extractedApp.deletingLastPathComponent().lastPathComponent == "Payload" {
                 let oldStage = p.extractedApp.deletingLastPathComponent().deletingLastPathComponent()
@@ -899,6 +902,7 @@ final class AppsStore: ObservableObject {
         }
         app.name = p.name; app.version = p.version; app.sizeBytes = p.sizeBytes
         app.wantsNotifications = p.wantsNotifications; app.hasExtensions = p.hasExtensions
+        app.sourceProvenance = p.sourceProvenance
 
         let success: Bool
         switch location {
@@ -1120,9 +1124,77 @@ final class AppsStore: ObservableObject {
         }
     }
 
+    /// Download and validate before touching a saved archive or installed bundle.
+    func updateFromSource(_ requested: ManagedApp, candidate: SourceLibraryCandidate, vm: AppViewModel?) async throws {
+        guard busy == nil, pending == nil, renewals.isEmpty, !deletingApps.contains(requested.id) else {
+            throw SourceLibraryUpdateError.busy
+        }
+        guard var app = apps.first(where: { $0.id == requested.id }), let origin = app.sourceProvenance,
+              candidate.provenance.sourceURL == origin.sourceURL,
+              candidate.provenance.bundleID == origin.bundleID,
+              SourceLibraryVersion.isNewer(candidate.version, than: app.version) else {
+            throw SourceLibraryUpdateError.unavailable
+        }
+        let mutation = try PortableBackup43Ownership.shared.beginMutation()
+        defer { PortableBackup43Ownership.shared.endMutation(mutation) }
+        let generation = accountGeneration
+        busy = "جارٍ تنزيل التحديث"
+        defer { busy = nil }
+        let downloader = PersonalIPADownloader()
+        let downloaded = try await downloader.download(candidate.downloadURL.absoluteString)
+        defer { MirsaManagedTmp.end(downloaded.deletingLastPathComponent()) }
+        let work = try MirsaManagedTmp.begin("source-update")
+        defer { MirsaManagedTmp.end(work) }
+        let identity: String
+        if app.location == .real {
+            guard let installed = app.installedBundleID, !installed.isEmpty else { throw SourceLibraryUpdateError.identityMismatch }
+            identity = installed
+        } else { identity = app.bundleID }
+        let prepared = try await Task.detached {
+            try SourceLibraryArchive.prepare(downloaded, candidate: candidate, identity: identity, work: work)
+        }.value
+        try Task.checkCancellation()
+        guard generation == accountGeneration, apps.contains(where: { $0.id == app.id && $0.sourceProvenance == origin }) else {
+            throw SourceLibraryUpdateError.identityMismatch
+        }
+        let fm = FileManager.default
+        // The archive is staged alongside its destination before installation.
+        let canonical = Self.originalIPA(app.id)
+        let staged = canonical.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".ipa")
+        try fm.copyItem(at: prepared.ipa, to: staged)
+        defer { try? fm.removeItem(at: staged) }
+        if app.location == .real {
+            guard await installAsReal(&app, vm: vm, sourceIPA: prepared.ipa, updateIdentity: identity) else {
+                throw SideloadError.message(error ?? "فشل تحديث التطبيق.")
+            }
+        } else {
+            guard await ensureSession(), generation == accountGeneration else { throw SourceLibraryUpdateError.identityMismatch }
+            busy = "جارٍ توقيع التحديث"
+            let path = prepared.app.path
+            let signed = try await Task.detached { try SideloadService.containerSign(appDir: path) }.value
+            try Task.checkCancellation()
+            guard generation == accountGeneration else { throw SourceLibraryUpdateError.identityMismatch }
+            let destination = Self.appDir(app.id)
+            let previous = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".previous")
+            try fm.moveItem(at: destination, to: previous)
+            do { try fm.moveItem(at: prepared.app, to: destination) }
+            catch { try? fm.moveItem(at: previous, to: destination); throw error }
+            try? fm.removeItem(at: previous)
+            Self.freshInodes(destination)
+            app.signedSerial = signed["cert_serial"] as? String
+        }
+        guard rename(staged.path, canonical.path) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        app.version = prepared.info["CFBundleShortVersionString"] as? String ?? candidate.version
+        app.sizeBytes = (try? canonical.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? app.sizeBytes
+        upsert(app)
+        toast = "تم تحديث " + app.name
+    }
+
     // MARK: Real apps
 
-    private func installAsReal(_ app: inout ManagedApp, vm: AppViewModel?, feedback: Bool = true, renewal: RenewalOperation? = nil) async -> Bool {
+    private func installAsReal(_ app: inout ManagedApp, vm: AppViewModel?, feedback: Bool = true, renewal: RenewalOperation? = nil, sourceIPA: URL? = nil, updateIdentity: String? = nil) async -> Bool {
         let generation = accountGeneration
         MirsaInstallActivity.shared.setPhase(.signing, title: app.name)
         var activitySucceeded = false
@@ -1139,7 +1211,7 @@ final class AppsStore: ObservableObject {
         let alreadyReal = app.location == .real && apps.contains(where: { $0.id == app.id && $0.location == .real })
         if !alreadyReal && slotsLeft <= 0 { error = L.t("choice.full"); return false }
         guard await realAppNetworkReady(vm) else {
-            if renewal == nil && errorOffersLocalDevVPN {
+            if renewal == nil && updateIdentity == nil && errorOffersLocalDevVPN {
                 let retryApp = app
                 vpnRetry = { [weak self, weak vm] in
                     guard let self else { return }
@@ -1152,13 +1224,14 @@ final class AppsStore: ObservableObject {
         guard await ensureSession(renewal: renewal) else { return false }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
-        let ipa = Self.originalIPA(app.id).path
+        let ipa = (sourceIPA ?? Self.originalIPA(app.id)).path
         do {
             if ArabicTranslatePrefs.isOn(app.id) {
                 throw SideloadError.message("التعريب بهالمسار لسا مو مدعوم. افتح التطبيق من مشاريع الشهادة ووقّعه مع «ترجم للعربي». [RT28-LEGACY-SCOPE]")
             }
+            let mergeEntitlements = SigningEntitlementsPrefs.isOn(app.id)
             let install: () throws -> [String: Any] = {
-                try SideloadService.install(appPath: ipa, renewal: renewal) { f, stage in
+                try SideloadService.install(appPath: ipa, explicitIntent: updateIdentity == nil ? nil : "updateInstall", mergeEntitlements: mergeEntitlements, renewal: renewal) { f, stage in
                     Task { @MainActor in
                         // The bridge mixes fixed milestones and transport callbacks under
                         // the same stage label. Keep icons indeterminate, never show synthetic %.
@@ -1184,6 +1257,7 @@ final class AppsStore: ObservableObject {
                 }
             }
             guard generation == accountGeneration else { throw CancellationError() }
+            if let updateIdentity, o["bundle_id"] as? String != updateIdentity { throw SourceLibraryUpdateError.identityMismatch }
             app.location = .real
             app.installedBundleID = o["bundle_id"] as? String
             if let t = o["expires"] as? Double { app.expires = Date(timeIntervalSince1970: t) }
