@@ -1,0 +1,66 @@
+name: Isolated renewal compile and behavior
+on:
+  push:
+    branches: [mirsa/background-renew-next]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: renewal-isolated-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - name: Production Swift behavior and C-header contracts
+        run: |
+          python3 scripts/tests/test_background_renewal_source.py
+          python3 scripts/tests/test_background_renewal_ffi_swift.py
+          python3 scripts/tests/test_background_renewal_swift.py
+          python3 scripts/test-developer-keychain42.py
+          python3 scripts/test-atomic-login43.py
+          python3 scripts/tests/test_saved_developer_identity44.py
+      - name: Full native renewal and cached-session prompt tests
+        run: cargo test --manifest-path rust-core/Cargo.toml --lib renewal -- --test-threads=1
+      - name: Compile complete native iOS FFI
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        run: |
+          cargo build --manifest-path rust-core/Cargo.toml --release --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          xcodebuild -create-xcframework             -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a             -headers rust-core/include -output AirliftFFI.xcframework
+          nm -g rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a > /tmp/renewal-nm.txt
+          for symbol in al_sl_renewal_create_with_policy al_sl_renewal_set_journal al_sl_renewal_reconcile al_sl_renewal_install; do
+            grep -q " T _${symbol}$" /tmp/renewal-nm.txt
+          done
+      - name: Generate isolated Apple SDK project
+        run: |
+          bash scripts/prepare-privatekits-sdk.sh iphoneos
+          brew install xcodegen
+          xcodegen generate
+          mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+      - name: Compile and link complete iOS application, no packaging or publishing
+        run: |
+          set -o pipefail
+          mkdir -p build/renewal-proof
+          git rev-parse HEAD > build/renewal-proof/commit.txt
+          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug             -derivedDataPath build/DerivedData -destination 'generic/platform=iOS'             build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO             CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED=NO             2>&1 | tee build/renewal-proof/xcodebuild.log
+          test -s build/DerivedData/Build/Products/Debug-iphoneos/Mirsa.app/Mirsa
+          shasum -a 256 build/DerivedData/Build/Products/Debug-iphoneos/Mirsa.app/Mirsa             > build/renewal-proof/linked-executable.sha256
+          echo 'No device, lock-state, scheduling, installation or release validation.' > build/renewal-proof/LIMITS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-renewal-compile-evidence
+          path: build/renewal-proof/
+          retention-days: 1
