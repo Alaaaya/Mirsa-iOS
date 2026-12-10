@@ -20,7 +20,7 @@ struct FixtureRoot: View {
                                     onImport: {}, onDeleteAll: {}, addControl: { Label("إضافة", systemImage: "plus") },
                                     exportControl: AnyView(Button {} label: { Image(systemName: "square.and.arrow.up") }), exportLabel: "تصدير")
                 if explain { AddonExplainer(text: "اضغط على السطر الثاني لتغيير طريقة الحقن أو الهدف أو الترتيب.") { explain = false } }
-                ForEach(Array(["Substitute.dylib", "AdBlockPro.dylib", "FLEX.framework"].enumerated()), id: \.offset) { i, name in
+                ForEach(Array(["SampleFilter.dylib", "SampleTools.dylib", "SampleKit.framework"].enumerated()), id: \.offset) { i, name in
                     AddonRow(title: name, subtitle: options.first { $0.selected }?.title ?? "", removeLabel: "حذف", onRemove: {}, startOpen: ProcessInfo.processInfo.arguments.contains("-popover") && i == 0) {
                         AddonMethodList(options: options) { method = $0.id }
                         AddonPopoverDivider()
