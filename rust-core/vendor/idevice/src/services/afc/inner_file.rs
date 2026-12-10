@@ -146,6 +146,9 @@ crate::impl_to_structs!(InnerFileDescriptor<'_>, OwnedInnerFileDescriptor; {
                 .send_packet(AfcOpcode::Read, header_payload, Vec::new())
                 .await?;
 
+            if res.payload.len() > chunk {
+                return Err(IdeviceError::UnexpectedResponse("AFC read exceeded requested chunk".into()));
+            }
             collected_bytes.extend(res.payload);
         }
         Ok(collected_bytes)
@@ -446,8 +449,9 @@ crate::impl_trait_to_structs!(Drop for InnerFileDescriptor<'_>, OwnedInnerFileDe
     fn drop(&mut self) {
         self.pending_fut = None;
         if !self.dropped {
-            debug_assert!(false, "AFC file descriptor for {:?} dropped without calling .close().await", self.path);
-            println!("error: AFC file descriptor dropped without calling .close().await ({})", self.path);
+            // Cancellation/timeout drops the AFC session, which reclaims its FDs.
+            // Never panic while unwinding a cancelled bounded transfer.
+            tracing::debug!(path = ?self.path, "AFC descriptor reclaimed when session closes");
         }
     }
 });

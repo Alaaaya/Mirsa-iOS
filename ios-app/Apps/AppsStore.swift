@@ -1174,6 +1174,10 @@ final class AppsStore: ObservableObject {
             }
             return false
         }
+        if alreadyReal {
+            do { try await prepareInstalledDataBackup(app) }
+            catch { self.error = error.localizedDescription; return false }
+        }
         guard await ensureSession(renewal: renewal) else { return false }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }

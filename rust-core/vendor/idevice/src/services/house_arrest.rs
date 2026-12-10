@@ -96,7 +96,7 @@ impl HouseArrestClient {
         });
 
         self.idevice.send_plist(req).await?;
-        self.idevice.read_plist().await?;
+        validate_vend_reply(self.idevice.read_plist().await?)?;
 
         Ok(AfcClient::new(self.idevice))
     }
@@ -111,5 +111,31 @@ impl crate::RsdService for HouseArrestClient {
         let mut idevice = crate::Idevice::new(stream, "");
         idevice.rsd_checkin().await?;
         Ok(Self::new(idevice))
+    }
+}
+
+// Never switch a rejected/unknown plist session into the AFC binary protocol.
+fn validate_vend_reply(reply: plist::Dictionary) -> Result<(), IdeviceError> {
+    if reply.contains_key("Error") || reply.get("Status").and_then(plist::Value::as_string) != Some("Complete") {
+        return Err(IdeviceError::UnexpectedResponse(format!("HouseArrest unavailable: {reply:?}")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod backup_vend_tests {
+    use super::*;
+    #[test]
+    fn only_explicit_completion_is_accepted() {
+        for status in [None, Some("Error"), Some("Pending")] {
+            let mut d = plist::Dictionary::new();
+            if let Some(s) = status { d.insert("Status".into(), s.into()); }
+            assert!(validate_vend_reply(d).is_err());
+        }
+        let mut d = plist::Dictionary::new();
+        d.insert("Status".into(), "Complete".into());
+        assert!(validate_vend_reply(d.clone()).is_ok());
+        d.insert("Error".into(), "ApplicationLookupFailed".into());
+        assert!(validate_vend_reply(d).is_err());
     }
 }

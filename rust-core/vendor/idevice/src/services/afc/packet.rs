@@ -55,6 +55,7 @@ impl AfcPacketHeader {
                 }
             },
         };
+        validate_lengths(res.entire_len, res.header_payload_len)?;
         if res.magic != super::MAGIC {
             return Err(AfcError::InvalidMagic.into());
         }
@@ -95,5 +96,24 @@ impl AfcPacket {
         };
         debug!("Recv afc: {res:?}");
         Ok(res)
+    }
+}
+
+// Bound device-controlled allocations before subtracting or reading payloads.
+fn validate_lengths(entire: u64, header: u64) -> Result<(), IdeviceError> {
+    if header < AfcPacketHeader::LEN || entire < header || entire > 16 * 1024 * 1024 {
+        return Err(IdeviceError::UnexpectedResponse("Invalid or oversized AFC packet".into()));
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod backup_packet_tests {
+    use super::*;
+    #[test] fn packet_lengths_are_bounded_before_allocation() {
+        for (entire, header) in [(39,39), (40,41), (u64::MAX,40), (17*1024*1024,40)] {
+            assert!(validate_lengths(entire,header).is_err());
+        }
+        assert!(validate_lengths(40,40).is_ok());
+        assert!(validate_lengths(1024*1024+40,40).is_ok());
     }
 }

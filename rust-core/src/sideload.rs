@@ -42,6 +42,8 @@ use crate::exploit::{self, AppDeviceTunnel, Logger};
 use crate::ffi_util::{cstr, opt_str};
 
 mod store_install;
+#[path = "app_data_backup.rs"]
+mod app_data_backup;
 
 const MACHINE_NAME: &str = "Mirsa";
 
@@ -1384,10 +1386,18 @@ async fn dev_tool(pairing_path: String, kind: String, arg: String, out_path: Str
     use idevice::services::misagent::MisagentClient;
     use serde_json::json;
 
+    if kind == "app_data_stage_local" { return app_data_backup::stage_local(&arg, &out_path); }
+
     let pairing = std::fs::read(&pairing_path).map_err(|e| format!("Read pairing file: {e}"))?;
     let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
 
     match kind.as_str() {
+        "app_data_backup" | "app_data_restore" => {
+            let _guard = install_lock().lock().await;
+            tokio::time::timeout(std::time::Duration::from_secs(900),
+                app_data_backup::run(&mut tunnel, &pairing, &kind, &arg, &out_path))
+                .await.map_err(|_| "App data transfer timed out; no complete backup was published. Restore may be partial; keep the safety snapshot.".to_string())?
+        }
         "battery" => {
             let mut c: DiagnosticsRelayClient = dev_connect(&mut tunnel).await?;
             let io = c
