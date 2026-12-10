@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#else
+import Darwin
+#endif
 @main struct Tests {
     @MainActor static func main() throws {
         let fm = FileManager.default

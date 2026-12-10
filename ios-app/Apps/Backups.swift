@@ -182,6 +182,9 @@ extension AppsStore {
     private static func mergeLocalData(from source: URL, into destination: URL) throws {
         let fm = FileManager.default
         try validateLocalTree(destination)
+        // Validate the supplied root before canonicalizing, preserving symlink rejection.
+        try validateLocalTree(source)
+        let source = source.resolvingSymlinksInPath()
         let items = try localItems(source).sorted { $0.pathComponents.count < $1.pathComponents.count }
         // Preflight all collisions before touching any live data.
         for item in items {

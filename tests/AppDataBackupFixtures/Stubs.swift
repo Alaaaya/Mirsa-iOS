@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(Glibc)
 import Glibc
+#else
+import Darwin
+#endif
 func tr(_ en: String, _ ar: String) -> String { en }
 enum AppLocation { case real, container }
 struct ManagedApp: Sendable { var id: String; var location: AppLocation; var installedBundleID: String? }

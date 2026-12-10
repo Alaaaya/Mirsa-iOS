@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Execute the production local backup merge with Foundation-only Linux stubs.
+"""Execute the production local backup merge with Foundation-only platform stubs.
 The SwiftUI sheet and paired native bridge require the Apple build/device tests.
 """
 import os
