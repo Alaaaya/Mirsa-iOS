@@ -24,6 +24,11 @@ let kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly = "after-unlock-device-only
 let errSecSuccess: Int32 = 0, errSecItemNotFound: Int32 = -25300
 let errSecDuplicateItem: Int32 = -25299, errSecDecode: Int32 = -26275, errSecParam: Int32 = -50
 let kSecReturnData = "returnData", kSecMatchLimit = "matchLimit", kSecMatchLimitOne = "one"
+// Native renewal boundary is mocked; this harness tests foreground credential writes.
+let kSecUseAuthenticationUI = "authenticationUI", kSecUseAuthenticationUIFail = "failWithoutUI"
+var foregroundRequests = 0
+func al_sl_renewal_is_noninteractive() -> Int32 { 0 }
+func al_sl_renewal_require_foreground() { foregroundRequests += 1 }
 func SecItemCopyMatching(_ q: CFDictionary, _ out: UnsafeMutablePointer<AnyObject?>) -> OSStatus { errSecItemNotFound }
 var status: Int32 = 0
 var stored = Data("old".utf8)
@@ -70,7 +75,7 @@ precondition(updates == 3 && additions == 0 && stored == Data("new".utf8))
 status = errSecItemNotFound
 Keychain.set("kv.session", "restored")
 precondition(updates == 4 && additions == 1 && stored == Data("restored".utf8))
-precondition(deletions == 0)
+precondition(deletions == 0 && foregroundRequests == 2)
 print("production selection and credential failure semantics PASS")
 '''
 with tempfile.TemporaryDirectory() as directory:

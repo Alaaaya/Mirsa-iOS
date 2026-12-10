@@ -10,7 +10,16 @@ method = text[a:b]
 source = """
 import Foundation
 import AirliftFFI
-enum SideloadError: Error { case message(String) }
+enum SideloadError: Error { case message(String); case renewalForegroundRequired }
+// Only native transport/lifecycle are mocked. The complete production install method is unchanged.
+final class RenewalOperation {
+    let id: UInt64 = 7
+    var journalPath: String? = "/mock-journal"
+    var cancelled = false
+    func check() throws { if cancelled { throw CancellationError() } }
+    static let unknownMessage = "Unknown native result"
+    static func nativeError(_ message: String) -> Error { SideloadError.message(message) }
+}
 enum MirsaDiagnosticPrivacy { static func line(_ s: String) -> String { s } }
 enum InstallErrorText { static func sanitize(_ s: String, arabic: Bool) -> String { s } }
 enum L { static let isArabic = false }
@@ -36,6 +45,23 @@ var rejected = false
 do { _ = try SideloadService.install(appPath: "/copy.app", explicitIntent: "unknown") { _, _ in } }
 catch { rejected = true }
 precondition(rejected)
+let controlled = RenewalOperation()
+let renewed = try SideloadService.install(appPath: "/copy.app", renewal: controlled) { _, _ in }
+precondition(renewed["route"] as? String == "controlled")
+var mixedRejected = false
+do { _ = try SideloadService.install(appPath: "/copy.app", explicitIntent: "freshInstall", renewal: controlled) { _, _ in } }
+catch { mixedRejected = true }
+precondition(mixedRejected)
+controlled.journalPath = nil
+var missingJournalRejected = false
+do { _ = try SideloadService.install(appPath: "/copy.app", renewal: controlled) { _, _ in } }
+catch { missingJournalRejected = true }
+precondition(missingJournalRejected)
+controlled.cancelled = true
+var cancelledRejected = false
+do { _ = try SideloadService.install(appPath: "/copy.app", renewal: controlled) { _, _ in } }
+catch is CancellationError { cancelledRejected = true }
+precondition(cancelledRejected)
 print("PASS exact production Swift install method, actual C header ABI: legacy generic, explicit update/fresh/Setup lookup route, unknown blocked")
 """
 with tempfile.TemporaryDirectory() as d:
@@ -46,6 +72,14 @@ with tempfile.TemporaryDirectory() as d:
 #include "airlift.h"
 #include <stdlib.h>
 #include <string.h>
+int32_t al_sl_renewal_set_journal(uint64_t id, const char *path, char **out, char **err) {
+    if (id != 7 || strcmp(path, "/mock-journal")) abort();
+    *out = strdup("{}"); return 0;
+}
+int32_t al_sl_renewal_install(uint64_t id, const char *p, const char *a, const char *n, ALProgressCb cb, ALLogCallback log, void *ctx, char **out, char **err) {
+    if (id != 7) abort();
+    *out = strdup("controlled"); return 0;
+}
 int32_t al_sl_install(const char *p, const char *a, const char *n, ALProgressCb cb, ALLogCallback log, void *ctx, char **out, char **err) {
     *out = strdup("legacy"); return 0;
 }
