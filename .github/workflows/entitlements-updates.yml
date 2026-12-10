@@ -44,6 +44,14 @@ jobs:
           cargo build --manifest-path rust-core/Cargo.toml --release --target aarch64-apple-ios
           rm -rf AirliftFFI.xcframework
           xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
+      - name: Add-on rows simulator screenshots
+        timeout-minutes: 10
+        run: bash scripts/addon-rows-screenshot.sh build/addon-rows-shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-rows-shots
+          path: build/addon-rows-shots/*.png
+          if-no-files-found: error
       - name: Build private application package
         run: |
           bash scripts/prepare-privatekits-sdk.sh iphoneos
