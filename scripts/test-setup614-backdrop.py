@@ -25,7 +25,11 @@ Usage: scripts/test-setup614-backdrop.py [--device "iPhone 15 Pro Max"]
        [--out DIR] [--require-baseline-bad] [--source-only]
 Needs macOS with Xcode (x86_64 simulator). Exit 0 pass, 1 fail.
 """
-import argparse, plistlib, json, os, re, subprocess, sys, shutil, tempfile
+import argparse, plistlib, json, os, re, subprocess, sys, shutil, tempfile, shlex, time
+
+# Stage diagnostics must survive runner cancellation, including source guard output.
+sys.stdout.reconfigure(line_buffering=True)
+sys.stderr.reconfigure(line_buffering=True)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STYLE = os.path.join(ROOT, "ios-app/Apps/MirsaStyle.swift")
@@ -193,7 +197,24 @@ UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromCla
 '''
 
 def run(cmd, **k):
-    return subprocess.run(cmd, text=True, capture_output=True, **k)
+    timeout = k.pop("timeout", 180)
+    stage = shlex.join(cmd)
+    print("RUN timeout=%ss %s" % (timeout, stage), flush=True)
+    started = time.monotonic()
+    try:
+        result = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout, **k)
+    except subprocess.TimeoutExpired as exc:
+        print("FAIL stage timeout after %.2fs: %s" % (time.monotonic() - started, stage), flush=True)
+        for label, value in (("stdout", exc.stdout), ("stderr", exc.stderr)):
+            if isinstance(value, bytes):
+                value = value.decode("utf-8", errors="replace")
+            print(label + ":\n" + (value or ""), flush=True)
+        sys.exit(1)
+    print("DONE elapsed=%.2fs returncode=%d %s" % (time.monotonic() - started, result.returncode, stage), flush=True)
+    if result.returncode:
+        print("stdout:\n" + result.stdout, flush=True)
+        print("stderr:\n" + result.stderr, flush=True)
+    return result
 
 def main():
     ap = argparse.ArgumentParser()
@@ -235,7 +256,7 @@ def main():
     if not pick: sys.exit("FAIL no available iOS 26 or newer iPhone simulator")
     udid = pick[2]["udid"]
     print("INFO simulator %s iOS %d.%d %s%s" % (pick[2]["name"], pick[0], pick[1], udid, "" if pick[2]["name"] == a.device else " (requested %s missing, fallback)" % a.device))
-    run(["xcrun", "simctl", "boot", udid]); run(["xcrun", "simctl", "bootstatus", udid, "-b"])
+    run(["xcrun", "simctl", "boot", udid]); run(["xcrun", "simctl", "bootstatus", udid, "-b"], timeout=300)
     ins = run(["xcrun", "simctl", "install", udid, app])
     if ins.returncode: sys.exit("FAIL simctl install: " + ins.stderr)
     l = run(["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, "test.setup614.backdrop"], timeout=120)
