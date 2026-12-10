@@ -18,6 +18,13 @@ enum SigningAddons {
         if options.inspector { result.append(Module(name: "MirsaInspector", folder: "InspectorAssets", digest: "051d8415fcdd2f3bff72430c5ab215c996e11b3232aa4aea892a0ed2fc3572ca")) }
         return result
     }
+    /// Same signing-time selection as apply; only returns resources for a read-only advisory.
+    static func validationResources(_ options: PersonalProjectOptions) throws -> [URL] {
+        try modules(options).map { module in
+            guard let url = Bundle.main.url(forResource: module.name, withExtension: "dylib", subdirectory: module.folder) else { throw failure }
+            return url
+        }
+    }
     private static var failure: Error { SideloadError.message(SigningAddonsText.failure) }
     private static func rejected(_ module: Module, _ reason: String) -> Error {
         guard module.name == "MirsaInspector" else { return failure }

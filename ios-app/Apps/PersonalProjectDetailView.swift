@@ -162,7 +162,7 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
-        .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
+        .alert(personalText("Compatibility advisory", "تنبيه التوافق"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
             Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) {
                 sign(preflightContinuation: attempt)
             }
@@ -1251,7 +1251,18 @@ struct PersonalProjectDetailView: View {
         output = nil
     }
 
-    /// Only the optional scan belongs to this screen. Global signing is deliberately
+    private func compatibilityAddons() throws -> [URL] {
+        var options = PersonalProjectOptions()
+        options.appLock = draft.appLock ?? false
+        options.longShot = draft.longShot ?? false
+        options.keyboardBar = draft.keyboardBar ?? false
+        options.listMotion = draft.listMotion ?? false
+        options.adBlock = draft.adBlock ?? false
+        options.inspector = draft.inspector ?? false
+        return try components(requireAvailable: true).map(\.url) + SigningAddons.validationResources(options)
+    }
+
+    /// Only the compatibility scan belongs to this screen. Global signing is deliberately
     /// not canceled when navigation or an install-log presentation hides the editor.
     private func cancelPreflight() {
         guard preflightAttempt.isPending else { return }
@@ -1281,19 +1292,24 @@ struct PersonalProjectDetailView: View {
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
-        if preflightContinuation == nil && (draft.executablePreflight ?? false) {
+        let addonInputs: [URL]
+        do { addonInputs = try compatibilityAddons() }
+        catch { message = error.localizedDescription; return }
+        if preflightContinuation == nil && ((draft.executablePreflight ?? false) || !addonInputs.isEmpty) {
             guard let attempt = preflightAttempt.begin() else { return }
             configBusy = true
             let input = library.url(app)
+            let inspectExecutables = draft.executablePreflight ?? false
+            let deviceOS = UIDevice.current.systemVersion
             mutationTransferred = true
             preflightTask = Task { @MainActor in
                 defer { ownership.endMutation(mutation) }
                 let scan = Task.detached(priority: .userInitiated) {
                     do {
-                        let report = try SigningTools43Preflight.scan(ipa: input)
-                        return report.needsReview ? report.summary : nil
+                        return try AddonCompatibility.scan(ipa: input, addons: addonInputs,
+                                                           inspectExecutables: inspectExecutables, deviceOS: deviceOS)
                     } catch {
-                        return personalText("The optional executable scan could not complete. No safety conclusion is available.", "الفحص الاختياري ما اكتمل. ما في نتيجة أمان مضمونة.") + "\n" + error.localizedDescription
+                        return personalText("The compatibility scan could not complete. No compatibility conclusion is available.", "فحص التوافق ما اكتمل. ما في نتيجة توافق مضمونة.") + "\n" + error.localizedDescription
                     }
                 }
                 let review: String? = await withTaskCancellationHandler {

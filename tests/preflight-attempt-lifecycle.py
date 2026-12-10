@@ -55,10 +55,11 @@ final class ControlledScan: @unchecked Sendable {
     }
 }
 let scans = ControlledScan()
-enum SigningTools43Preflight {
-    struct Report { let needsReview: Bool; var summary: String { "review" } }
-    static func scan(ipa: URL) throws -> Report {
-        Report(needsReview: scans.scan(ipa.lastPathComponent))
+enum UIDevice { static let current = UIDeviceValue() }
+struct UIDeviceValue { let systemVersion = "18.0" }
+enum AddonCompatibility {
+    static func scan(ipa: URL, addons: [URL], inspectExecutables: Bool, deviceOS: String?) throws -> String? {
+        scans.scan(ipa.lastPathComponent) ? "review" : nil
     }
 }
 struct Intake { func requireReady(loaded: Bool, library: Int) throws {} }
@@ -81,6 +82,8 @@ struct Library { func url(_ name: String) -> URL { URL(fileURLWithPath: "/" + na
     var library = Library()
     var app = ""
     var draft = Draft()
+    var addonInputs: [URL] = []
+    func compatibilityAddons() throws -> [URL] { addonInputs }
     let signing = GlobalSigning()
 """
 program += entry + "\n}\n" + gate
@@ -207,6 +210,18 @@ program += r"""
         alert.sign(preflightContinuation: valid)
         alert.cancelPreflight()
         assert(alert.signing.starts == 1 && alert.signing.running)
+
+        let addonOnly = Editor()
+        addonOnly.app = "addon-only-review"
+        addonOnly.draft.executablePreflight = false
+        addonOnly.addonInputs = [URL(fileURLWithPath: "/Selected.dylib")]
+        scans.prepare(addonOnly.app); addonOnly.sign()
+        await waitFor { scans.has(addonOnly.app) }
+        let addonTask = addonOnly.preflightTask!
+        scans.release(addonOnly.app); await addonTask.value
+        assert(addonOnly.preflightReview == "review" && addonOnly.signing.starts == 0)
+        addonOnly.sign(preflightContinuation: addonOnly.preflightAttempt.reviewID!)
+        assert(addonOnly.signing.starts == 1)
 
         let global = Editor()
         global.draft.executablePreflight = false
