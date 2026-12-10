@@ -1,0 +1,68 @@
+name: Entitlements and library updates private validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [mirsa/entitlements-updates]
+permissions:
+  contents: read
+concurrency:
+  group: entitlements-updates-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  MIRSA_RELEASE_BUILD: "8.544.46"
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Apple SDK
+        run: |
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - name: Parse Swift sources
+        run: find ios-app -name '*.swift' -print0 | xargs -0 xcrun swiftc -frontend -parse
+      - name: Execute feature behavior tests
+        run: |
+          python3 scripts/test-entitlements-merge.py
+          python3 scripts/test-source-library-updates.py
+          python3 scripts/test-personal-install-intent43.py
+          python3 scripts/test-self-install44.py
+      - name: Native signing and identity tests
+        run: cargo test --manifest-path rust-core/Cargo.toml --lib
+      - name: Build native device signer
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        run: |
+          cargo build --manifest-path rust-core/Cargo.toml --release --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
+      - name: Build private application package
+        run: |
+          bash scripts/prepare-privatekits-sdk.sh iphoneos
+          brew install xcodegen
+          python3 scripts/prepare-device-build-spec26.py
+          xcodegen generate --spec project.device.generated.yml
+          rm project.device.generated.yml
+          mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+          bash build-ipa.sh
+          git rev-parse HEAD > build/source-revision.txt
+          shasum -a 256 build/Mirsa.ipa > build/Mirsa.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-entitlements-updates-private
+          path: |
+            build/Mirsa.ipa
+            build/Mirsa.sha256
+            build/source-revision.txt
+          if-no-files-found: error
+          retention-days: 3
