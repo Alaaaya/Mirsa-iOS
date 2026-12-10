@@ -28,6 +28,8 @@ impl Operation {
         let s = self.state.lock().unwrap();
         if s.cancelled {
             Err(if s.submitted { UNKNOWN } else { CANCELLED }.into())
+        } else if s.foreground {
+            Err(FOREGROUND.into())
         } else {
             Ok(())
         }
@@ -36,6 +38,12 @@ impl Operation {
         let mut s = self.state.lock().unwrap();
         if s.cancelled {
             return Err(CANCELLED.into());
+        }
+        if s.foreground {
+            return Err(FOREGROUND.into());
+        }
+        if s.submitted {
+            return Err(UNKNOWN.into());
         }
         s.submitted = true;
         Ok(())
@@ -97,6 +105,15 @@ pub extern "C" fn al_sl_renewal_free(id: u64) {
     registry().lock().unwrap().remove(&id);
 }
 tokio::task_local! { pub static CURRENT: Arc<Operation>; }
+// Swift Keychain callbacks are synchronous, so they share this task-local scope.
+#[no_mangle]
+pub extern "C" fn al_sl_renewal_is_noninteractive() -> i32 {
+    CURRENT.try_with(|_| 1).unwrap_or(0)
+}
+#[no_mangle]
+pub extern "C" fn al_sl_renewal_require_foreground() {
+    let _ = CURRENT.try_with(|op| op.require_foreground());
+}
 // Every controlled call is noninteractive, including cached certificate callbacks.
 pub fn deny_prompt() -> bool {
     CURRENT
@@ -130,6 +147,12 @@ pub async fn run<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_submission_on_owned_handle_is_rejected() {
+        let op = Operation::default();
+        op.submit().unwrap();
+        assert_eq!(op.submit().unwrap_err(), UNKNOWN);
+    }
     #[tokio::test]
     async fn cancel_before_work() {
         let op = Arc::new(Operation::default());
@@ -252,5 +275,20 @@ mod tests {
         assert!(get(b).unwrap().checkpoint().is_ok());
         al_sl_renewal_free(a);
         al_sl_renewal_free(b);
+    }
+    #[tokio::test]
+    async fn keychain_failure_stops_before_submission_without_leaking_policy() {
+        assert_eq!(al_sl_renewal_is_noninteractive(), 0);
+        let op = Arc::new(Operation::default());
+        let e = run(op, async {
+            assert_eq!(al_sl_renewal_is_noninteractive(), 1);
+            al_sl_renewal_require_foreground();
+            checkpoint()?;
+            before_submit()
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(e, FOREGROUND);
+        assert_eq!(al_sl_renewal_is_noninteractive(), 0);
     }
 }
