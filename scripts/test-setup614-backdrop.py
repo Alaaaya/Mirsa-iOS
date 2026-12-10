@@ -6,14 +6,17 @@ MirsaScreenAnchored from ios-app/Apps/MirsaStyle.swift, builds a pure-Swift
 x86_64 simulator fixture (no arm64 deps), renders it full-window in a real
 UIWindow and samples pixels. The child painted by MirsaScreenAnchored is a
 solid magenta diagnostic (not the Aurora), so the test measures exactly the
-bounds the anchoring code gives a backdrop, independent of base colours.
+bounds the anchoring code gives a backdrop. The full candidate also includes
+the exact extracted production fallback base, sampled separately.
 
 Variants (all rendered full-window with real safe-area insets):
   baseline613  SetupView structure at 613: ZStack{ Anchored } no host.
   host614      ZStack{ Anchored } wrapped in MirsaWindowBackdropHost.
-  full614      host + production mirsaHidesScrollEdgeEffect() on a full-height
+  full614      exact production opaque fallback base + host + mirsaHidesScrollEdgeEffect() on a full-height
                ScrollView (the candidate). GATED.
-Gates: full614 magenta must cover >=99.9% of every edge band. host614 and
+Tests fallback+anchor together, unlike the old fixture that omitted the base.
+Reports magenta, exact production-base and combined coverage separately.
+Gates: full614 combined (magenta OR production base) >=99.9% of every edge band. host614 and
 baseline613 are REPORTED (iOS 26 system scroll-edge fade is the suspected cause;
 run on an iOS 26 simulator). --require-baseline-bad only WARNS if baseline does
 not reproduce (fixture is not the full Setup). Source guards ensure SetupView applies host + base.
@@ -71,6 +74,20 @@ def setupview_body():
     end = s.index(".sheet(isPresented: $showPairing", m.end())
     return s[m.start():end]
 
+def extract_base():
+    # Only the production declaration is accepted; never synthesize a fixture colour.
+    b = setupview_body()
+    matches = re.findall(r"Color\(red: 9 / 255, green: 10 / 255, blue: 30 / 255\)\.ignoresSafeArea\(\)", b)
+    if len(matches) != 1:
+        sys.exit("FAIL expected exactly one production opaque base declaration")
+    base = matches[0]
+    if b.index(base) >= b.index("AuroraBackground()"):
+        sys.exit("FAIL production opaque base must precede AuroraBackground")
+    return base
+
+def fixture_source():
+    return SWIFT.replace("//__EXTRACTED__", extract()).replace("//__PRODUCTION_BASE__", extract_base())
+
 def source_guards():
     b = setupview_body(); ok = True
     def chk(c, msg):
@@ -83,6 +100,14 @@ def source_guards():
     chk("mirsaHidesScrollEdgeEffect()" in sv, "Setup ScrollView applies production mirsaHidesScrollEdgeEffect()")
     chk(re.search(r"ScrollView\s*\{", b) and b.find("ScrollView") > ia, "ScrollView (controls) stays above backdrop, not ignoring safe area")
     chk(not re.search(r"ScrollView[\s\S]{0,4000}?\.ignoresSafeArea", b.split("AuroraBackground()")[1].split(".mirsaStatusBarScrim")[0]), "controls not blanket-ignoring safe area")
+    base = extract_base()
+    fixture = fixture_source()
+    candidate = block(fixture, r"struct Full614: View \{")
+    chk(candidate.count(base) == 1 and candidate.index(base) < candidate.index("MirsaScreenAnchored"),
+        "candidate uses exact extracted production base before anchored diagnostic")
+    chk(base not in block(fixture, r"struct Baseline613: View \{") and
+        base not in block(fixture, r"struct Host614: View \{"),
+        "baseline613 and host614 remain without production fallback base")
     return ok
 
 SWIFT = r'''
@@ -104,7 +129,8 @@ struct Controls: View {
 struct Hide: ViewModifier { let on: Bool; @ViewBuilder func body(content: Content) -> some View { if on { content.mirsaHidesScrollEdgeEffect() } else { content } } }
 struct Baseline613: View { var body: some View { ZStack { MirsaScreenAnchored { Diag(size: $0) }; Controls(hide: false) } } }
 struct Host614: View { var body: some View { ZStack { MirsaScreenAnchored { Diag(size: $0) }; Controls(hide: false) }.modifier(MirsaWindowBackdropHost()) } }
-struct Full614: View { var body: some View { ZStack { MirsaScreenAnchored { Diag(size: $0) }; Controls(hide: true) }.modifier(MirsaWindowBackdropHost()) } }
+struct Full614: View { var body: some View { ZStack { //__PRODUCTION_BASE__
+ MirsaScreenAnchored { Diag(size: $0) }; Controls(hide: true) }.modifier(MirsaWindowBackdropHost()) } }
 
 func sample(_ img: UIImage) -> [String: Any] {
   guard let cg = img.cgImage else { return ["error": "noimage"] }
@@ -113,13 +139,32 @@ func sample(_ img: UIImage) -> [String: Any] {
   let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
   ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
   func isMag(_ x: Int, _ y: Int) -> Bool { let i = (y * w + x) * 4; return px[i] > 235 && px[i+1] < 20 && px[i+2] > 235 }
+  // Match only the exact production RGB within two 8-bit levels per channel.
+  // Opaque base and magenta classes are disjoint; no coordinate/nonwhite heuristic.
+  func isBase(_ x: Int, _ y: Int) -> Bool {
+    let i = (y * w + x) * 4
+    return abs(Int(px[i]) - 9) <= 2 && abs(Int(px[i+1]) - 10) <= 2 &&
+      abs(Int(px[i+2]) - 30) <= 2 && px[i+3] == 255
+  }
   let s = img.scale
   let top = Int(CGFloat(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0) * s)
   let bot = Int(CGFloat(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0) * s)
-  func frac(_ xs: Range<Int>, _ ys: Range<Int>) -> Double { var n = 0, t = 0; for y in ys { for x in xs { t += 1; if isMag(x, y) { n += 1 } } }; return t == 0 ? -1 : Double(n) / Double(t) }
+  func frac(_ xs: Range<Int>, _ ys: Range<Int>, _ predicate: (Int, Int) -> Bool) -> Double {
+    var n = 0, t = 0
+    for y in ys { for x in xs { t += 1; if predicate(x,y) { n += 1 } } }
+    return t == 0 ? -1 : Double(n) / Double(t)
+  }
+  func coverage(_ predicate: (Int, Int) -> Bool) -> [String: Double] {
+    return ["top": frac(0..<w, 0..<max(top,1), predicate),
+      "bottom": frac(0..<w, (h-max(bot,1))..<h, predicate),
+      "left": frac(0..<4, 0..<h, predicate), "right": frac((w-4)..<w, 0..<h, predicate),
+      "middle": frac(0..<w, (h/2)..<(h/2+50), predicate)]
+  }
+  let magentaCoverage = coverage(isMag)
   return ["w": w, "h": h, "safeTopPx": top, "safeBottomPx": bot,
-    "top": frac(0..<w, 0..<max(top,1)), "bottom": frac(0..<w, (h - max(bot,1))..<h),
-    "left": frac(0..<4, 0..<h), "right": frac((w-4)..<w, 0..<h), "middle": frac(0..<w, (h/2)..<(h/2+50))]
+    "magenta": magentaCoverage, "productionBase": coverage(isBase),
+    "combinedBackdrop": coverage { isMag($0,$1) || isBase($0,$1) }]
+
 }
 
 class AD: UIResponder, UIApplicationDelegate {
@@ -161,7 +206,7 @@ def main():
     if a.source_only: sys.exit(0 if ok else 1)
     os.makedirs(a.out, exist_ok=True)
     src = os.path.join(a.out, "main.swift")
-    full = SWIFT.replace("//__EXTRACTED__", extract())
+    full = fixture_source()
     code = re.sub(r'"(?:\\.|[^"\\])*"', '""', full)  # drop string literals
     if code.count("{") != code.count("}") or code.count("(") != code.count(")"):
         sys.exit("FAIL generated fixture has unbalanced braces/parens")
@@ -212,12 +257,12 @@ def main():
     ok_ = lambda r: all(r[e] >= 0.999 for e in edges)
     h = res["full614"]
     if h["safeTop"] <= 0 or h["safeBottom"] <= 0: sys.exit("FAIL invalid test: simulator reported zero safe-area insets")
-    ok &= ok_(h)
-    print(("PASS" if ok_(h) else "FAIL") + " full614 candidate covers all edges incl safe areas")
+    ok &= ok_(h["combinedBackdrop"])
+    print(("PASS" if ok_(h["combinedBackdrop"]) else "FAIL") + " full614 production fallback OR magenta covers all edges incl safe areas")
     for n in ("baseline613", "host614"):
-        r = res[n]
+        r = res[n]["magenta"]
         print("INFO %s %s %s" % (n, "COVERS edges" if ok_(r) else "LEAVES GAPS", json.dumps({e: round(r[e], 4) for e in edges})))
-    bad = not ok_(res["baseline613"])
+    bad = not ok_(res["baseline613"]["magenta"])
     if a.require_baseline_bad and not bad: print("WARN baseline613 did not reproduce in fixture (not the full Setup); not failing")
     sys.exit(0 if ok else 1)
 
