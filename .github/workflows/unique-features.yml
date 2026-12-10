@@ -38,6 +38,8 @@ jobs:
           python3 scripts/test-signing-recipe.py
           python3 scripts/test-app-id-slot-plan.py
           python3 tests/preflight-attempt-lifecycle.py
+          python3 scripts/test-app-data-backup.py
+          cargo test --manifest-path rust-core/Cargo.toml --lib app_data_backup
       - name: Compile complete native iOS FFI
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"

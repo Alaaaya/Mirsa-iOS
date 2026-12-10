@@ -13,7 +13,7 @@ compiler = os.environ.get("SWIFTC") or shutil.which("swiftc")
 if not compiler:
     raise SystemExit("Swift compiler unavailable; set SWIFTC")
 source = (ROOT / "ios-app/Apps/Backups.swift").read_text().split("// MARK: - View")[0]
-source = source.replace("import SwiftUI", "import Glibc")
+source = source.replace("import SwiftUI", "#if canImport(Glibc)\nimport Glibc\n#else\nimport Darwin\n#endif")
 for name in ("localItems", "validateLocalTree", "mergeLocalData"):
     source = source.replace(f"private static func {name}", f"static func {name}")
 with tempfile.TemporaryDirectory(prefix="app-data-backup-test-") as tmp:
