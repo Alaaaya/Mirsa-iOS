@@ -65,7 +65,16 @@ enum AddonCompatibility {
         } else { throw CocoaError(.fileReadUnknown) }
         var result: [Binary] = [], paths = Set<String>()
         for file in files {
-            let relative = values.isRegularFile == true ? "" : String(file.path.dropFirst(root.path.count + 1))
+            // Darwin enumerators may spell /var as /private/var. Compare
+            // resolved components before deriving a relative path, never offsets
+            // from differently spelled absolute paths.
+            let resolved = file.resolvingSymlinksInPath().standardizedFileURL
+            let base = canonical.pathComponents
+            let parts = resolved.pathComponents
+            guard parts.count >= base.count, Array(parts.prefix(base.count)) == base else {
+                incomplete = true; continue
+            }
+            let relative = values.isRegularFile == true ? "" : parts.dropFirst(base.count).joined(separator: "/")
             let path = [prefix, relative].filter { !$0.isEmpty }.joined(separator: "/")
             paths.insert(path)
             do {
