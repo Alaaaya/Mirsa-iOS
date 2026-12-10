@@ -186,9 +186,19 @@ extension AppsStore {
         try validateLocalTree(source)
         let source = source.resolvingSymlinksInPath()
         let items = try localItems(source).sorted { $0.pathComponents.count < $1.pathComponents.count }
+        // Foundation may enumerate /var through /private/var on Darwin.
+        // Compare canonical components instead of slicing differently spelled paths.
+        func relativePath(_ item: URL) throws -> String {
+            let base = source.pathComponents
+            let components = item.resolvingSymlinksInPath().pathComponents
+            guard components.count > base.count, components.starts(with: base) else {
+                throw SideloadError.message("Local data escaped restore root")
+            }
+            return components.dropFirst(base.count).joined(separator: "/")
+        }
         // Preflight all collisions before touching any live data.
         for item in items {
-            let relative = String(item.path.dropFirst(source.path.count + 1))
+            let relative = try relativePath(item)
             let target = destination.appendingPathComponent(relative)
             if fm.fileExists(atPath: target.path) {
                 let old = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -197,7 +207,7 @@ extension AppsStore {
             }
         }
         for item in items {
-            let relative = String(item.path.dropFirst(source.path.count + 1))
+            let relative = try relativePath(item)
             let target = destination.appendingPathComponent(relative)
             if try item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
                 try fm.createDirectory(at: target, withIntermediateDirectories: true)

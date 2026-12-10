@@ -18,7 +18,14 @@ import Darwin
         try AppsStore.mergeLocalData(from: source, into: dest)
         let data = try String(contentsOf: dest.appendingPathComponent("Documents/data"), encoding: .utf8)
         let extra = try String(contentsOf: dest.appendingPathComponent("Documents/extra"), encoding: .utf8)
-        assert(data == "new"); assert(extra == "keep")
+        assert(data == "new", "Restore did not replace matching file"); assert(extra == "keep", "Restore removed unrelated file")
+        // Exercise a symlinked ancestor, as Darwin temporary paths alias /private/var.
+        let alias = root.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: root)
+        try Data("aliased".utf8).write(to: source.appendingPathComponent("Documents/data"))
+        try AppsStore.mergeLocalData(from: alias.appendingPathComponent("source"), into: dest)
+        let aliased = try String(contentsOf: dest.appendingPathComponent("Documents/data"), encoding: .utf8)
+        assert(aliased == "aliased", "Restore through aliased ancestor failed")
         try fm.createSymbolicLink(atPath: dest.appendingPathComponent("link").path, withDestinationPath: "/etc/passwd")
         do { try AppsStore.validateLocalTree(dest); fatalError("Accepted symlink") } catch {}
         try fm.removeItem(at: dest.appendingPathComponent("link"))
