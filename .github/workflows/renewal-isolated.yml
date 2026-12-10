@@ -45,6 +45,8 @@ jobs:
           for symbol in al_sl_renewal_create_with_policy al_sl_renewal_set_journal al_sl_renewal_reconcile al_sl_renewal_install al_sl_prompt_is_active; do
             grep -q " T _${symbol}$" /tmp/renewal-nm.txt
           done
+      - name: Generate authentic launch-host test fixtures
+        run: bash scripts/prepare-launch-fixtures25.sh
       - name: Generate isolated Apple SDK project
         run: |
           bash scripts/prepare-privatekits-sdk.sh iphoneos
