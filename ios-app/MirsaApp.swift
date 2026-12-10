@@ -16,6 +16,7 @@ struct MirsaApp: App {
     @StateObject private var language = AppLanguageStore.shared
     // #26: signing interrupted by a crash (jetsam) in the previous run, if any.
     @State private var staleSigningCrash: SigningCrashRecord?
+    @State private var incomingSigningRecipe: SigningRecipeIncoming?
 
     init() {
         guard PortableBackup43Startup.failure == nil else { return }
@@ -55,8 +56,15 @@ struct MirsaApp: App {
             }
             .overlay { MirsaCompletionSparkles() }
             .background { if PortableBackup43Startup.failure == nil { OpenInProjectPresenter().frame(width: 0, height: 0) } }
+            .sheet(item: $incomingSigningRecipe) { incoming in
+                SigningRecipeImportView(initialRecipe: incoming.recipe, initialError: incoming.error)
+            }
             .onOpenURL { url in
                 guard PortableBackup43Startup.failure == nil else { return }
+                if url.scheme?.lowercased() == "mirsa", url.host?.lowercased() == "recipe" {
+                    incomingSigningRecipe = SigningRecipeIncoming(url: url)
+                    return
+                }
                 if url.scheme?.lowercased() == "mirsa" {
                     Task { await AppsStore.shared.resumeAfterLocalDevVPN(vm: vm) }
                 }

@@ -238,6 +238,7 @@ struct PersonalProjectDetailView: View {
                     pageHeader
                     appCard
                     testCopyCard
+                    SigningRecipeLauncher(app: app, draft: $draft, disabled: busy)
                     outputCard
                     tweaksCard
                     settingsCard
