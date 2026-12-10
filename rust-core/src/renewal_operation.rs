@@ -64,6 +64,11 @@ impl Operation {
             reason
         }
     }
+    /// Reapply control state after the outer FFI panic/thread boundary too.
+    /// A worker error after submission must never authorize a blind retry.
+    pub fn normalize_result<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        result.map_err(|reason| self.failure(reason))
+    }
     async fn cancelled(&self) {
         if self.state.lock().unwrap().cancelled {
             return;
@@ -138,7 +143,7 @@ pub async fn run<T>(
         .scope(op.clone(), async {
             // Prefer a terminal device receipt if it is already ready, not cancellation.
             tokio::select! { biased;
-                result = work => result.map_err(|e| op.failure(e)),
+                result = work => op.normalize_result(result),
                 _ = op.cancelled() => Err(op.failure(CANCELLED.into())),
             }
         })
@@ -152,6 +157,26 @@ mod tests {
         let op = Operation::default();
         op.submit().unwrap();
         assert_eq!(op.submit().unwrap_err(), UNKNOWN);
+    }
+    #[test]
+    fn outer_worker_failure_after_submission_stays_unknown() {
+        let op = Operation::default();
+        op.submit().unwrap();
+        let error = op
+            .normalize_result::<()>(Err("worker panic".into()))
+            .unwrap_err();
+        assert_eq!(error, UNKNOWN);
+    }
+    #[test]
+    fn outer_success_receipt_is_never_overwritten_by_late_cancellation() {
+        let op = Operation::default();
+        op.submit().unwrap();
+        op.cancel();
+        assert_eq!(
+            op.normalize_result(Ok::<_, String>("terminal receipt"))
+                .unwrap(),
+            "terminal receipt"
+        );
     }
     #[tokio::test]
     async fn cancel_before_work() {
