@@ -107,7 +107,7 @@ enum AddonCompatibility {
     }
     private static func expanded(_ value: String, loader: String) -> String? {
         if value == "@loader_path" { return loader }
-        if value.hasPrefix("@loader_path/") { return loader + "/" + value.dropFirst(13) }
+        if value.hasPrefix("@loader_path/") { return (loader.isEmpty ? "" : loader + "/") + value.dropFirst(13) }
         if value == "@executable_path" { return "" }
         if value.hasPrefix("@executable_path/") { return String(value.dropFirst(17)) }
         return nil

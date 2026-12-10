@@ -47,6 +47,10 @@ func assess(_ slices: [MachOSliceReport], path: String = "Frameworks/Check.dylib
     AddonCompatibility.assess([.init(url: addon, path: path, slices: slices)], target: context, deviceOS: "18.0")
 }
 precondition(!assess(slices).needsReview)
+var loaderMain = main; loaderMain.rpaths = ["@loader_path/Frameworks"]
+let loaderTarget = AddonCompatibility.Target(slices: [loaderMain], minimumOS: "17.0", paths: context.paths, classes: [], incomplete: false)
+let loaderReport = AddonCompatibility.assess([.init(url: addon, path: "Frameworks/Check.dylib", slices: slices)], target: loaderTarget)
+precondition(!loaderReport.needsReview)
 slices[0].libraries.append(MachOLibrary(name: "@loader_path/Missing.dylib", kind: "load"))
 precondition(assess(slices).warnings.count == 1)
 slices[0].libraries = [MachOLibrary(name:"@loader_path/Ready.framework/Ready",kind:"load")]

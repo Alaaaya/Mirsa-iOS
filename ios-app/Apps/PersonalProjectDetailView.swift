@@ -38,6 +38,8 @@ struct PersonalProjectDetailView: View {
     @State private var deps: [String]?
     @State private var existingLibraries: [ExistingProjectLibrary] = []
     @State private var showDeps = false
+    @State private var showVersionComparison = false
+    @State private var comparisonAddons: [URL] = []
     @State private var pickingEntitlements = false
     @State private var preflightReview: String?
     @State private var preflightAttempt = PersonalPreflightAttempt()
@@ -158,6 +160,9 @@ struct PersonalProjectDetailView: View {
             }.presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
+        .sheet(isPresented: $showVersionComparison) {
+            IPAVersionComparisonView(original: library.url(app), addons: comparisonAddons)
+        }
         .sheet(item: $linkedStepsPlan) { plan in
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
@@ -229,6 +234,13 @@ struct PersonalProjectDetailView: View {
                     settingsCard
                     depsCard
                     certificateCard
+                    Button {
+                        do { comparisonAddons = try compatibilityAddons(); showVersionComparison = true }
+                        catch { message = error.localizedDescription }
+                    } label: {
+                        Label(personalText("Compare with another IPA", "قارن مع IPA تاني"), systemImage: "square.stack.3d.up")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(.mirsaSecondary).disabled(busy).accessibilityIdentifier("project-compare-versions")
                     MirsaVersionArchiveSection(bundleID: app.bundleID)
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).accessibilityIdentifier("project-sign-result-notice") }
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 96)
