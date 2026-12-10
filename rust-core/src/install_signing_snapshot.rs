@@ -86,9 +86,9 @@ impl Snapshot {
                     if old.team.as_deref() != Some(team) || super::field(selected, super::TEAM).as_deref() != old.team.as_deref() { "profile_team" }
                     else if !old.app.as_ref().is_some_and(|v| selected.get(super::APP).is_some_and(|a| nested::authorized(&Value::String(v.clone()), a))) { "profile_app_identifier" }
                     else if !old.keychain.as_ref().is_some_and(|v| v.iter().all(|g| selected.get(super::KEYCHAIN).is_some_and(|a| nested::authorized(&Value::Array(vec![g.clone().into()]), a)))) { "profile_keychain_groups" }
-                    else if !old.groups.as_ref().is_some_and(|v| v.iter().all(|g| selected.get(super::GROUPS).is_some_and(|a| nested::authorized(&Value::Array(vec![g.clone().into()]), a)))) { "profile_application_groups" }
-                    else { "profile_other_entitlement" }
-                }).unwrap_or("profile_candidate_authorization");
+                    else if !old.groups.as_ref().is_some_and(|v| v.iter().all(|g| selected.get(super::GROUPS).is_some_and(|a| nested::authorized(&Value::Array(vec![g.clone().into()]), a)))) { "profile_app_groups" }
+                    else { "profile_other" }
+                }).unwrap_or("profile_candidate");
                 format!("{} [{}]", e.update_signing_message(), reason)
             })
     }
