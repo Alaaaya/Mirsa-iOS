@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Execute the production request builder and response routing boundary."""
+from pathlib import Path
+import re,subprocess,tempfile
+root=Path(__file__).resolve().parents[1]
+source=(root/'rust-core/vendor/isideload/src/dev/app_ids.rs').read_text()
+def function(name):
+ start=source.index('fn '+name+'('); end=source.index('{',start)+1; depth=1; pos=end
+ while depth:
+  if source[pos]=='{': depth+=1
+  if source[pos]=='}': depth-=1
+  pos+=1
+ return source[start:pos]
+code='''use plist::Dictionary; use plist_macro::plist;
+struct DeveloperTeam { team_id:String }
+struct AppId { app_id_id:String }
+struct Profile { app_id_id:String }
+'''+function('profile_request_body')+'\n'+function('profile_routes_to_registration')+'''
+#[test] fn exact_main_and_extension_registration_handles_never_reconstruct_identity() {
+ let team=DeveloperTeam{team_id:"ACCOUNTTEAM".into()};
+ for (bundle,handle) in [("com.example.app.ACCOUNTTEAM","opaque-main-7"),("com.example.app.ACCOUNTTEAM.widget","opaque-extension-9")] {
+  let app=AppId{app_id_id:handle.into()}; let request=profile_request_body(&team,&app);
+  assert_eq!(request["teamId"].as_string(),Some("ACCOUNTTEAM"));
+  assert_eq!(request["appIdId"].as_string(),Some(handle));
+  assert_ne!(request["appIdId"].as_string(),Some(bundle));
+  assert!(profile_routes_to_registration(&Profile{app_id_id:handle.into()},&app));
+  assert!(!profile_routes_to_registration(&Profile{app_id_id:"opaque-wrong".into()},&app));
+ }
+}
+'''
+assert 'let body = profile_request_body(team, app_id);' in source
+assert 'if !profile_routes_to_registration(&response, app_id)' in source
+app=(root/'rust-core/vendor/isideload/src/sideload/application.rs').read_text()
+assert 'app_id.identifier == bundle_id' in app
+assert 'app_id.identifier == bundle.bundle_identifier().unwrap_or("")' in app
+side=(root/'rust-core/vendor/isideload/src/sideload/sideloader.rs').read_text()
+assert 'if identity_planner.is_some() {\n            main_bundle_id.clone()' in side
+assert 'if identity_planner.is_none() {\n            app.update_bundle_id' in side
+assert side.index('for group in groups') < side.index('.download_team_provisioning_profile')
+snapshot=(root/'rust-core/src/install_signing_snapshot.rs').read_text()
+capture=snapshot[snapshot.index('pub(crate) async fn capture('):snapshot.index('pub(crate) fn capture_blocking(')]
+assert 'if requested == "setupInstall45" { None }' in capture
+assert capture.index('client.get_apps(') < capture.index('setup_route45::discover(') < capture.index('nested::rewrite(node, &mapping)')
+install=(root/'rust-core/src/sideload.rs').read_text()
+install=install[install.index('async fn install('):]
+assert install.index('install_identity::signing::capture(') < install.index('validate_registration_team(') < install.index('.ensure_device_registered(') < install.index('.sign_app_with_identity_plan(')
+with tempfile.TemporaryDirectory(prefix='setup614-routing-') as t:
+ p=Path(t);(p/'src').mkdir();(p/'src/lib.rs').write_text(code)
+ (p/'Cargo.toml').write_text('[package]\nname="setup614-routing"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nplist="=1.10.1"\nplist-macro="0.1"\n')
+ subprocess.run(['cargo','test','--offline','--manifest-path',str(p/'Cargo.toml')],check=True)

@@ -37,13 +37,32 @@ fn explicit_identity(value: &Value, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The packaged team suffix is only a hint. Successful unfiltered Lookup is
+/// authoritative, including older exact bundle names. Never choose between apps.
+pub(super) fn discover(hint: &str, apps: &HashMap<String, Value>) -> Result<String, String> {
+    const BASE: &str = "com.alaa.mirsa";
+    fn main_id(id: &str) -> bool {
+        id == BASE || (id != "com.alaa.mirsa.setup" && id.strip_prefix("com.alaa.mirsa.").is_some_and(|s|
+            !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric())))
+    }
+    if !main_id(hint) { return Err(STOP.into()); }
+    let candidates: Vec<_> = apps.iter().filter(|(id, _)| main_id(id)).collect();
+    match candidates.as_slice() {
+        [] => Ok(hint.into()),
+        [(id, value)] => { explicit_identity(value, id)?; Ok((*id).clone()) },
+        _ => Err("Setup installation stopped [target_ambiguous]: multiple installed main apps were observed. Nothing was uninstalled.".into()),
+    }
+}
+
 pub(super) fn select(target: &str, ids: &BTreeSet<String>,
     apps: Result<&HashMap<String, Value>, ()>) -> Result<plan::Intent, String> {
-    let team = target.strip_prefix("com.alaa.mirsa.").filter(|s| !s.is_empty()
-        && s.bytes().all(|b| b.is_ascii_alphanumeric())).ok_or(STOP)?;
+    let suffix = target.strip_prefix("com.alaa.mirsa.").filter(|s| !s.is_empty()
+        && s.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let apps = apps.map_err(|_| STOP)?;
+    let observed_team = apps.get(target).map(Identity::installed).and_then(|i| i.team);
+    let team = observed_team.as_deref().or(suffix).ok_or(STOP)?;
     if team.len() > 64 || !ids.contains(target) || ids.iter().any(|id|
         id != target && !id.starts_with(&format!("{target}."))) { return Err(STOP.into()); }
-    let apps = apps.map_err(|_| STOP)?;
     let Some(main) = apps.get(target) else {
         // Orphaned observed nested metadata is not proof of a fresh target.
         if ids.iter().any(|id| apps.contains_key(id)) { return Err(STOP.into()); }

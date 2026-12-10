@@ -41,6 +41,33 @@ impl Snapshot {
             && installed(&self.apps, id, &self.main).is_none()
             && installed(apps, id, &self.main).is_none()
     }
+    /// Configure Apple's registrations from observed data before requesting profiles.
+    /// This does not authorize signing; apply() still checks each selected profile.
+    pub(crate) fn validate_registration_team(&self, team: &str) -> Result<(), String> {
+        for id in &self.ids {
+            if let Some(value) = installed(&self.apps, id, &self.main) {
+                if super::Identity::installed(value).team.as_deref() != Some(team) {
+                    return Err("Update signing stopped [profile_team]: selected account differs from the installed team. Nothing was uninstalled.".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn registration_groups(&self) -> Result<BTreeMap<String, Vec<String>>, String> {
+        let mut result = BTreeMap::new();
+        for id in &self.ids {
+            if let Some(value) = installed(&self.apps, id, &self.main) {
+                let identity = super::Identity::installed(value);
+                let app = identity.app.ok_or("Installed registration identity is unknown.")?;
+                if app.split_once('.').map(|(_, suffix)| suffix) != Some(id.as_str()) {
+                    return Err("Installed registration bundle differs from Lookup.".into());
+                }
+                let groups = identity.groups.ok_or("Installed application groups are unknown.")?;
+                result.insert(id.clone(), groups.into_iter().collect());
+            }
+        }
+        Ok(result)
+    }
     pub(crate) fn is_update(&self) -> bool { self.intent == plan::Intent::UpdateInstall }
     pub(crate) fn apply(&self, id: &str, proposed: &Dictionary,
         selected: &Dictionary, team: &str) -> Result<Dictionary, String> {
@@ -54,7 +81,16 @@ impl Snapshot {
             plan::Intent::FreshInstall
         } else { self.intent };
         plan::plan(intent, &observed, id, false, proposed, selected, team)
-            .map_err(|e| e.update_signing_message().to_owned())
+            .map_err(|e| {
+                let reason = observed.installed.map(super::Identity::installed).map(|old| {
+                    if old.team.as_deref() != Some(team) || super::field(selected, super::TEAM).as_deref() != old.team.as_deref() { "profile_team" }
+                    else if !old.app.as_ref().is_some_and(|v| selected.get(super::APP).is_some_and(|a| nested::authorized(&Value::String(v.clone()), a))) { "profile_app_identifier" }
+                    else if !old.keychain.as_ref().is_some_and(|v| v.iter().all(|g| selected.get(super::KEYCHAIN).is_some_and(|a| nested::authorized(&Value::Array(vec![g.clone().into()]), a)))) { "profile_keychain_groups" }
+                    else if !old.groups.as_ref().is_some_and(|v| v.iter().all(|g| selected.get(super::GROUPS).is_some_and(|a| nested::authorized(&Value::Array(vec![g.clone().into()]), a)))) { "profile_application_groups" }
+                    else { "profile_other_entitlement" }
+                }).unwrap_or("profile_candidate_authorization");
+                format!("{} [{}]", e.update_signing_message(), reason)
+            })
     }
 }
 fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
@@ -70,37 +106,49 @@ pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
     let intent = if requested == "install" || requested == "setupInstall45" { None } else {
         let Some(intent) = parse_intent(requested)? else { return Ok(None) }; Some(intent)
     };
-    let nodes = nested::inventory(root, opts)?;
+    let mut nodes = nested::inventory(root, opts)?;
     let original = nodes.iter().find(|n| n.path == root).ok_or("Signed main bundle is unknown.")?.id.clone();
     if requested == "updateInstall" && !opts.bundle_id.is_empty() && opts.bundle_id != original {
         return Err("An in-place update cannot rename the installed bundle. Choose a separate fresh installation.".into());
     }
-    let target = if opts.bundle_id.is_empty() { &original } else { &opts.bundle_id };
-    let mapping = nested::id_map(&nodes, &original, target)?;
+    let hint = if opts.bundle_id.is_empty() { original.clone() } else { opts.bundle_id.clone() };
+    let mut client = tunnel.connect_installation_proxy(logger).await
+        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+    // Setup must see all potential main targets. Filtering by the packaged hint
+    // would turn an older installed identity into an accidental fresh install.
+    let lookup_ids = if requested == "setupInstall45" { None } else {
+        let mapping = nested::id_map(&nodes, &original, &hint)?;
+        Some(nodes.iter().filter(|n| !n.framework).map(|n| mapping[&n.id].clone()).collect())
+    };
+    let apps = client.get_apps(Some("Any"), lookup_ids).await
+        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+    let target = if requested == "setupInstall45" {
+        super::setup_route45::discover(&hint, &apps)?
+    } else { hint };
+    let mapping = nested::id_map(&nodes, &original, &target)?;
     let ids: BTreeSet<String> = nodes.iter().filter(|n| !n.framework)
         .map(|n| mapping[&n.id].clone()).collect();
-    // Keep relative bundle locations paired with their post-rebase IDs, not
-    // merely the set of IDs. Moving a child with unchanged identity must stop.
     let paths = nodes.iter().filter(|n| !n.framework).map(|n| {
         let path = n.path.strip_prefix(root)
             .map_err(|_| "Setup installation stopped: bundle path is outside the owned root.")?;
         Ok((path.to_path_buf(), mapping[&n.id].clone()))
     }).collect::<Result<BTreeMap<_, _>, String>>()?;
-    let mut client = tunnel.connect_installation_proxy(logger).await
-        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
-    let apps = client.get_apps(Some("Any"), Some(ids.iter().cloned().collect())).await
-        .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
     let intent = if requested == "setupInstall45" {
-        super::setup_route45::select(target, &ids, Ok(&apps))?
-    } else { intent.unwrap_or_else(|| if apps.contains_key(target) {
+        super::setup_route45::select(&target, &ids, Ok(&apps))?
+    } else { intent.unwrap_or_else(|| if apps.contains_key(&target) {
         plan::Intent::UpdateInstall
     } else { plan::Intent::FreshInstall }) };
     // Decide update-vs-fresh BEFORE upstream certificate/profile registration.
-    if intent == plan::Intent::UpdateInstall && !apps.contains_key(target) {
+    if intent == plan::Intent::UpdateInstall && !apps.contains_key(&target) {
         return Err("Update signing stopped: installed identity is unknown. An explicit update is not a fresh installation.".into());
     }
-    if intent == plan::Intent::FreshInstall && apps.contains_key(target) {
+    if intent == plan::Intent::FreshInstall && apps.contains_key(&target) {
         return Err("Fresh installation stopped: this bundle is already installed. Choose an in-place update explicitly.".into());
+    }
+    // Rewrite only the disposable owned app, only after Lookup and policy pass,
+    // and before any Apple registration/profile request. Reuse nested ref logic.
+    if requested == "setupInstall45" && target != original {
+        for node in &mut nodes { nested::rewrite(node, &mapping)?; }
     }
     Ok(Some(Snapshot { main: target.clone(), ids, paths, apps, intent, candidate_extensions: requested == "setupInstall45" }))
 }
@@ -260,6 +308,37 @@ mod tests {
         apps.get_mut(main).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap()
             .as_dictionary_mut().unwrap().insert("keychain-access-groups".into(), Value::Array(vec!["changed.group".into()]));
         assert!(snapshot.check_setup_lookup(main, &snapshot.ids, &snapshot.paths, &apps).is_err());
+    }
+    #[test] fn suffixed_lookup_identity_registers_exact_groups_before_profiles() {
+        let main = "com.example.app.ABC123";
+        let child = format!("{main}.widget");
+        let mut old = entry(&format!("ABC123.{main}"));
+        let e = old.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        e.insert("keychain-access-groups".into(), Value::Array(vec![format!("ABC123.{main}").into()]));
+        e.insert("com.apple.security.application-groups".into(), Value::Array(vec!["group.historical.shared".into()]));
+        let snapshot = Snapshot { main: main.into(), ids: [main.into(), child.clone()].into_iter().collect(),
+            paths: BTreeMap::new(), apps: [(main.into(), old)].into_iter().collect(),
+            intent: plan::Intent::UpdateInstall, candidate_extensions: true };
+        assert!(snapshot.validate_registration_team("TEAM").is_ok());
+        assert!(snapshot.validate_registration_team("OTHER").unwrap_err().contains("profile_team"));
+        let groups = snapshot.registration_groups().unwrap();
+        assert_eq!(groups[main], vec!["group.historical.shared"]);
+        assert!(!groups.contains_key(&child)); // New child gets its own profile, no forged Lookup.
+        let mut profile = identity(&format!("ABC123.{main}"), "TEAM");
+        profile.insert("keychain-access-groups".into(), Value::Array(vec!["ABC123.*".into()]));
+        profile.insert("com.apple.security.application-groups".into(), Value::Array(vec!["group.historical.shared".into()]));
+        let signed = snapshot.apply(main, &profile, &profile, "TEAM").unwrap();
+        assert_eq!(signed["application-identifier"].as_string(), Some(format!("ABC123.{main}").as_str()));
+        profile.insert("application-identifier".into(), format!("ABC123.{main}.ABC123").into());
+        let diagnostic = snapshot.apply(main, &profile, &profile, "TEAM").unwrap_err();
+        assert!(diagnostic.contains("profile_app_identifier"));
+        assert!(!diagnostic.contains(main));
+        profile.insert("application-identifier".into(), format!("ABC123.{main}").into());
+        profile.remove("keychain-access-groups");
+        assert!(snapshot.apply(main, &profile, &profile, "TEAM").unwrap_err().contains("profile_keychain_groups"));
+        let mut broken = snapshot;
+        broken.apps.insert(main.into(), entry("ABC123.com.other.app"));
+        assert!(broken.registration_groups().is_err());
     }
     #[test] fn fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups() {
         let id = "com.example.app";
