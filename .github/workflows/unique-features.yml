@@ -1,0 +1,93 @@
+name: Unique features private IPA
+on:
+  push:
+    branches: [mirsa/unique-features]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: unique-features-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select required Swift 6.2-capable Apple SDK
+        run: |
+          set -euo pipefail
+          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          test -n "$XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+      - name: Unique feature production behavior
+        run: |
+          bash scripts/tests/run-crash-attribution.sh
+          python3 scripts/test-addon-compatibility.py
+          python3 scripts/test-ipa-version-comparison.py
+          python3 scripts/test-signing-test-copy.py
+          python3 scripts/test-signing-recipe.py
+          python3 scripts/test-app-id-slot-plan.py
+      - name: Compile complete native iOS FFI
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        run: |
+          cargo build --manifest-path rust-core/Cargo.toml --release --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          xcodebuild -create-xcframework             -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a             -headers rust-core/include -output AirliftFFI.xcframework
+          host_triple=$(rustc -vV | sed -n 's/^host: //p')
+          rust_nm="$(rustc --print sysroot)/lib/rustlib/$host_triple/bin/llvm-nm"
+          "$rust_nm" -g rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a > /tmp/renewal-nm.txt
+          for symbol in al_sl_renewal_create_with_policy al_sl_renewal_set_journal al_sl_renewal_reconcile al_sl_renewal_install al_sl_prompt_is_active; do
+            grep -q " T _${symbol}$" /tmp/renewal-nm.txt
+          done
+      - name: Generate authentic launch-host test fixtures
+        run: bash scripts/prepare-launch-fixtures25.sh
+      - name: Generate isolated Apple SDK project
+        run: |
+          bash scripts/prepare-privatekits-sdk.sh iphoneos
+          brew install xcodegen
+          xcodegen generate
+          mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+      - name: Compile complete iOS application privately
+        run: |
+          set -o pipefail
+          mkdir -p build/renewal-proof
+          git rev-parse HEAD > build/renewal-proof/commit.txt
+          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug             -derivedDataPath build/DerivedData -destination 'generic/platform=iOS'             build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO             CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED=NO             2>&1 | tee build/renewal-proof/xcodebuild.log
+          test -s build/DerivedData/Build/Products/Debug-iphoneos/Mirsa.app/Mirsa
+          shasum -a 256 build/DerivedData/Build/Products/Debug-iphoneos/Mirsa.app/Mirsa             > build/renewal-proof/linked-executable.sha256
+          echo 'No real-device or installation validation. Private artifact only.' > build/renewal-proof/LIMITS.txt
+      - name: Package and verify private IPA
+        run: |
+          mkdir -p build/private/Payload
+          ditto build/DerivedData/Build/Products/Debug-iphoneos/Mirsa.app build/private/Payload/Mirsa.app
+          cd build/private
+          zip -qry ../Mirsa-unique-features.ipa Payload
+          cd ..
+          unzip -t Mirsa-unique-features.ipa
+          shasum -a 256 Mirsa-unique-features.ipa | tee Mirsa-unique-features.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-unique-private-IPA
+          path: |
+            build/Mirsa-unique-features.ipa
+            build/Mirsa-unique-features.sha256
+          retention-days: 2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: isolated-renewal-compile-evidence
+          path: build/renewal-proof/
+          retention-days: 1
