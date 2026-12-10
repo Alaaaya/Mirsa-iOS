@@ -37,10 +37,18 @@ let actual = try AddonCompatibility.scanBundle(app, addons: [addon], deviceOS: "
 precondition(actual.inspected == 1 && !actual.incomplete)
 precondition(actual.warnings.contains { $0.contains("above the app minimum") })
 precondition(actual.warnings.contains { $0.contains("above this device") })
-precondition(actual.warnings.contains { $0.contains("ExampleController") })
+precondition(!actual.warnings.contains { $0.contains("ExampleController") }) // overlap is not a warning
+var absentFixture = fixture()
+absentFixture.append(Data("\0_OBJC_CLASS_$_AbsentController\0_OBJC_CLASS_$_UIView\0".utf8))
+try absentFixture.write(to: addon)
+let absent = try AddonCompatibility.scanBundle(app, addons: [addon], deviceOS: "18.0")
+precondition(absent.warnings.contains { $0.contains("AbsentController") && $0.contains("system/framework") })
+precondition(!absent.warnings.contains { $0.contains("ExampleController") })
+precondition(absent.warnings.contains { $0.contains("not proof of missing hooks") })
+try fixture().write(to: addon)
 var slices = try MachOViewer.report(for: addon)
 var main = slices[0]; main.fileType = "Executable"; main.minOS = "17.0"; main.rpaths = ["@executable_path/Frameworks"]
-let context = AddonCompatibility.Target(slices: [main], minimumOS: "17.0", paths: ["Target", "Frameworks/Ready.framework/Ready"], classes: [], incomplete: false)
+let context = AddonCompatibility.Target(slices: [main], minimumOS: "17.0", paths: ["Target", "Frameworks/Ready.framework/Ready"], classes: ["ExampleController"], incomplete: false)
 slices[0].minOS = "17.0"
 slices[0].libraries = [MachOLibrary(name: "@rpath/Ready.framework/Ready", kind: "load"), MachOLibrary(name: "/usr/lib/libobjc.A.dylib", kind: "load"), MachOLibrary(name: "@rpath/Optional.dylib", kind: "weak")]
 func assess(_ slices: [MachOSliceReport], path: String = "Frameworks/Check.dylib") -> AddonCompatibility.Report {
@@ -48,7 +56,7 @@ func assess(_ slices: [MachOSliceReport], path: String = "Frameworks/Check.dylib
 }
 precondition(!assess(slices).needsReview)
 var loaderMain = main; loaderMain.rpaths = ["@loader_path/Frameworks"]
-let loaderTarget = AddonCompatibility.Target(slices: [loaderMain], minimumOS: "17.0", paths: context.paths, classes: [], incomplete: false)
+let loaderTarget = AddonCompatibility.Target(slices: [loaderMain], minimumOS: "17.0", paths: context.paths, classes: ["ExampleController"], incomplete: false)
 let loaderReport = AddonCompatibility.assess([.init(url: addon, path: "Frameworks/Check.dylib", slices: slices)], target: loaderTarget)
 precondition(!loaderReport.needsReview)
 slices[0].libraries.append(MachOLibrary(name: "@loader_path/Missing.dylib", kind: "load"))
@@ -70,7 +78,7 @@ precondition(linked.incomplete && linked.inspected == 0)
 try Data([0xcf,0xfa,0xed,0xfe]).write(to: addon)
 let malformed = try AddonCompatibility.scanBundle(app, addons: [addon])
 precondition(malformed.incomplete)
-print("PASS production add-on checks: architecture, minOS, dependencies, weak links, class hints, traversal, symlinks, malformed binaries")
+print("PASS production add-on checks: architecture, minOS, dependencies, weak links, absent-class hints without shared-class noise, traversal, symlinks, malformed binaries")
 '''
 with tempfile.TemporaryDirectory() as directory:
     path=Path(directory)

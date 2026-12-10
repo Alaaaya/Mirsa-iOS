@@ -155,8 +155,11 @@ enum AddonCompatibility {
                 }
             }
             if let own = classSymbols(binary.url), let targetClasses = target.classes {
-                let overlap = own.intersection(targetClasses).sorted()
-                if !overlap.isEmpty { warn("Shared class-name symbols (may be imports): " + overlap.prefix(8).joined(separator: ", "), "أسماء كلاسات مشتركة (ممكن تكون مراجع فقط)، " + overlap.prefix(8).joined(separator: "، ")) }
+                let unresolved = own.subtracting(targetClasses).sorted()
+                if !unresolved.isEmpty {
+                    warn("Class symbols not observed in the target executable (may be system/framework classes or add-on definitions, not proof of missing hooks): " + unresolved.prefix(8).joined(separator: ", "),
+                         "أسماء كلاسات ما ظهرت بالملف التنفيذي للتطبيق (ممكن تكون كلاسات النظام أو مكتبات التطبيق أو تعريفات الإضافة، مو دليل على هوكات مفقودة)، " + unresolved.prefix(8).joined(separator: "، "))
+                }
             }
         }
         var seen = Set<String>()
