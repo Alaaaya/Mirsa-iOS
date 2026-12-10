@@ -1192,8 +1192,7 @@ struct PromptSheet: View {
     private func answer(_ v: String?) {
         guard !answered else { return }
         answered = true
-        PromptBridge.shared.respond(v)
-        close()
+        if PromptBridge.shared.respond(v, to: prompt.id) { close() }
     }
 
     var body: some View {

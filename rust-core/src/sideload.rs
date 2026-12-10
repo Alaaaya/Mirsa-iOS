@@ -172,21 +172,23 @@ fn init_crypto() {
 /// Call a Swift prompt on a blocking thread and return its answer.
 async fn ask(prompt: SendPtr, ctx: SendPtr, json: String) -> Option<String> {
     if crate::renewal_operation::deny_prompt() { return None; }
-    tokio::task::spawn_blocking(move || {
-        let cb: extern "C" fn(*mut c_void, *const c_char) -> *mut c_char =
-            unsafe { std::mem::transmute(prompt.0) };
-        let c = CString::new(json).ok()?;
+    let cb: extern "C" fn(*mut c_void, *const c_char) -> *mut c_char =
+        unsafe { std::mem::transmute(prompt.0) };
+    let mut request = crate::renewal_operation::prompt_request::Request::new(cb, ctx.0);
+    let mut payload: serde_json::Value = serde_json::from_str(&json).ok()?;
+    payload["request_id"] = request.id.to_string().into();
+    let id = request.id;
+    let answer = tokio::task::spawn_blocking(move || {
+        if crate::renewal_operation::prompt_request::al_sl_prompt_is_active(id) != 1 { return None; }
+        let c = CString::new(payload.to_string()).ok()?;
         let p = cb(ctx.0 as *mut c_void, c.as_ptr());
-        if p.is_null() {
-            return None;
-        }
+        if p.is_null() { return None; }
         let s = unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned();
         unsafe { libc::free(p as *mut c_void) };
         Some(s)
-    })
-    .await
-    .ok()
-    .flatten()
+    }).await.ok().flatten();
+    request.complete();
+    answer
 }
 
 fn max_certs_box(prompt: SendPtr, ctx: SendPtr) -> MaxCertsCallbackBox {
@@ -1631,6 +1633,56 @@ mod owned_install_input_tests {
 mod renewal_prompt_tests {
     use super::*;
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn renewal_cancel_unblocks_only_its_foreground_prompt() {
+        use std::sync::{Condvar, Mutex};
+        struct Waiting {
+            entered: tokio::sync::Notify,
+            finished: tokio::sync::Notify,
+            state: Mutex<(bool, u64)>,
+            wake: Condvar,
+        }
+        extern "C" fn callback(ctx: *mut c_void, json: *const c_char) -> *mut c_char {
+            let state = unsafe { &*(ctx as *const Waiting) };
+            let payload: serde_json::Value = serde_json::from_str(
+                unsafe { CStr::from_ptr(json) }.to_str().unwrap()).unwrap();
+            let id = payload["request_id"].as_str().unwrap().parse::<u64>().unwrap();
+            let mut current = state.state.lock().unwrap();
+            if payload["kind"] == "cancel_prompt" {
+                assert_eq!(current.1, id);
+                current.0 = true;
+                state.wake.notify_one();
+                return std::ptr::null_mut();
+            }
+            current.1 = id;
+            state.entered.notify_one();
+            while !current.0 { current = state.wake.wait(current).unwrap(); }
+            state.finished.notify_one();
+            std::ptr::null_mut()
+        }
+        let waiting = Arc::new(Waiting {
+            entered: tokio::sync::Notify::new(), finished: tokio::sync::Notify::new(),
+            state: Mutex::new((false, 0)), wake: Condvar::new(),
+        });
+        let id = crate::renewal_operation::al_sl_renewal_create_with_policy(0);
+        let operation = crate::renewal_operation::get(id).unwrap();
+        let cancel = operation.clone();
+        let context = SendPtr(Arc::as_ptr(&waiting) as usize);
+        let task = tokio::spawn(async move {
+            crate::renewal_operation::run(operation, async move {
+                ask(SendPtr(callback as *const () as usize), context,
+                    r#"{"kind":"two_factor"}"#.into()).await;
+                Ok(())
+            }).await
+        });
+        waiting.entered.notified().await;
+        cancel.cancel();
+        assert_eq!(task.await.unwrap().unwrap_err(), crate::renewal_operation::CANCELLED);
+        waiting.finished.notified().await;
+        let request_id = waiting.state.lock().unwrap().1;
+        assert_eq!(crate::renewal_operation::prompt_request::al_sl_prompt_is_active(request_id), 0);
+        crate::renewal_operation::al_sl_renewal_free(id);
+    }
     #[tokio::test]
     async fn renewal_cached_prompt_survives_background_then_foreground() {
         static CALLS: AtomicUsize = AtomicUsize::new(0);

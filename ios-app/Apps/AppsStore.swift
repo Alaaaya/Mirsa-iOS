@@ -240,6 +240,9 @@ final class AppsStore: ObservableObject {
         NSLog("[mirsa-session] stage=init-storage milliseconds=%.0f",
               Date().timeIntervalSince(stageStart) * 1000)
         PromptBridge.shared.present = { [weak self] p in self?.prompt = p }
+        PromptBridge.shared.dismiss = { [weak self] id in
+            if self?.prompt?.id == id { self?.prompt = nil }
+        }
         stageStart = Date()
         load()
         NSLog("[mirsa-session] stage=init-load milliseconds=%.0f",
@@ -527,6 +530,7 @@ final class AppsStore: ObservableObject {
 
     func signIn(email: String, password: String) async {
         cancelRenewals()
+        PromptBridge.shared.cancelAll()
         accountGeneration = UUID()
         let generation = accountGeneration
         account = nil
@@ -635,6 +639,7 @@ final class AppsStore: ObservableObject {
 
     func signOut() {
         cancelRenewals()
+        PromptBridge.shared.cancelAll()
         if let owner = loginBusyOwner { releaseLoginBusy(owner) }
         accountGeneration = UUID()
         savedDeveloperEmail = nil

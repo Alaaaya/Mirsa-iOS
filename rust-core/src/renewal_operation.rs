@@ -1,4 +1,6 @@
 //! Per-call renewal control. Handles never own credentials or outlive their registry entry.
+#[path = "prompt_request.rs"]
+pub mod prompt_request;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

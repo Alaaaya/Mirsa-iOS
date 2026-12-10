@@ -224,20 +224,34 @@ struct SideloadPrompt: Identifiable {
     let lastError: String?
     let phones: [Phone]
     let certs: [Cert]
+    var requestID: UInt64? = nil
 }
 
 /// Bridges a blocking Rust callback to a SwiftUI sheet.
 final class PromptBridge {
     static let shared = PromptBridge()
     var present: ((SideloadPrompt) -> Void)?
-    private var answer: String?
-    private let sema = DispatchSemaphore(value: 0)
+    var dismiss: ((UUID) -> Void)?
+    private final class Request {
+        let prompt: SideloadPrompt
+        let wake = DispatchSemaphore(value: 0)
+        var answer: String?
+        init(_ prompt: SideloadPrompt) { self.prompt = prompt }
+    }
+    private let lock = NSLock()
+    private var pending: [UInt64: Request] = [:]
 
-    /// Called on a Rust worker thread. Blocks until `respond` is called.
+    /// Each callback owns its waiter. Cancellation and stale UI cannot signal another request.
     func ask(_ json: String) -> String? {
         guard let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        let kind: SideloadPrompt.Kind = (obj["kind"] as? String) == "max_certs" ? .maxCerts : .twoFactor
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let idText = obj["request_id"] as? String, let id = UInt64(idText) else { return nil }
+        if (obj["kind"] as? String) == "cancel_prompt" {
+            cancel(id)
+            return nil
+        }
+        guard let type = obj["kind"] as? String, ["max_certs", "two_factor"].contains(type) else { return nil }
+        let kind: SideloadPrompt.Kind = type == "max_certs" ? .maxCerts : .twoFactor
         let phones = ((obj["numbers"] as? [[String: Any]]) ?? []).compactMap { n -> SideloadPrompt.Phone? in
             guard let id = n["id"] as? Int else { return nil }
             return .init(id: id, number: n["numberWithDialCode"] as? String ?? "")
@@ -247,16 +261,47 @@ final class PromptBridge {
         }
         let prompt = SideloadPrompt(kind: kind, sms: obj["sms"] as? Bool ?? false,
                                     lastError: obj["lastError"] as? String,
-                                    phones: phones, certs: certs)
-        answer = nil
-        DispatchQueue.main.async { self.present?(prompt) }
-        sema.wait()
+                                    phones: phones, certs: certs, requestID: id)
+        let request = Request(prompt)
+        lock.lock()
+        guard al_sl_prompt_is_active(id) == 1, pending[id] == nil else { lock.unlock(); return nil }
+        pending[id] = request
+        lock.unlock()
+        DispatchQueue.main.async {
+            self.lock.lock()
+            let active = self.pending[id] === request
+            self.lock.unlock()
+            if active { self.present?(prompt) }
+        }
+        request.wake.wait()
+        lock.lock(); let answer = request.answer; lock.unlock()
         return answer
     }
 
-    func respond(_ value: String?) {
-        answer = value
-        sema.signal()
+    @discardableResult
+    func respond(_ value: String?, to promptID: UUID) -> Bool {
+        lock.lock()
+        guard let pair = pending.first(where: { $0.value.prompt.id == promptID }) else { lock.unlock(); return false }
+        let request = pending.removeValue(forKey: pair.key)!
+        request.answer = value
+        lock.unlock()
+        request.wake.signal()
+        return true
+    }
+
+    private func cancel(_ id: UInt64) {
+        lock.lock(); let request = pending.removeValue(forKey: id); lock.unlock()
+        guard let request else { return }
+        request.wake.signal()
+        DispatchQueue.main.async { self.dismiss?(request.prompt.id) }
+    }
+
+    func cancelAll() {
+        lock.lock(); let requests = Array(pending.values); pending.removeAll(); lock.unlock()
+        for request in requests {
+            request.wake.signal()
+            DispatchQueue.main.async { self.dismiss?(request.prompt.id) }
+        }
     }
 }
 

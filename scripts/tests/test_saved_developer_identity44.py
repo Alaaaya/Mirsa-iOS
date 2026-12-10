@@ -17,6 +17,7 @@ assert 'Task { await store.refreshAccount() }' in view
 assert 'store.account?.email ?? store.savedDeveloperEmail' in view
 harness = r'''
 import Foundation
+final class PromptBridge { static let shared = PromptBridge(); func cancelAll() {} }
 struct Login { var email: String; var password: String }
 enum Failure: Error { case offline }
 // Immutable static holders; every mutable field is protected by the same lock.

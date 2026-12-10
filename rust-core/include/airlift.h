@@ -192,7 +192,10 @@ typedef struct {
     void (*set)(void *ctx, const char *key, const char *value);
 } ALKeyValueStore;
 
-// Blocking prompt into Swift. `json` has "kind": "two_factor" | "max_certs".
+// Blocking prompt into Swift. JSON has kind two_factor/max_certs and a string request_id.
+// cancel_prompt with the same request_id must cancel/dismiss only that request and return immediately.
+// Call al_sl_prompt_is_active before registering a blocking waiter to reject late cancelled requests.
+int32_t al_sl_prompt_is_active(uint64_t request);
 // Return a malloc'd answer ("code:123456", "sms:<id>", "devices", "resend",
 // "abort"; or comma separated cert serials to revoke) or NULL to abort.
 typedef char *(*ALPromptCb)(void *ctx, const char *json);
