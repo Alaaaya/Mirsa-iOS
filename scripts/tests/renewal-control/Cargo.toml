@@ -1,0 +1,11 @@
+[package]
+name = "mirsa-renewal-control-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../../../rust-core/src/renewal_operation.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
