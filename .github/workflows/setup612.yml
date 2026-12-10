@@ -1,0 +1,77 @@
+name: Mirsa Setup 6.1.2 exact .45 packaging
+'on':
+  workflow_dispatch: null
+permissions:
+  contents: read
+  actions: read
+jobs:
+  setup:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 48520525638
+        name: Mirsa-final25-private-device
+        path: input45
+    - name: Locate and verify exact compiled .45 artifact
+      run: 'set -euo pipefail
+
+        mkdir -p build
+
+        INPUT=$(find input45 -name Mirsa.ipa -type f)
+
+        test "$(printf ''%s\n'' "$INPUT" | wc -l | tr -d '' '')" = 1
+
+        cp "$INPUT" build/Mirsa.ipa
+
+        echo ''6f4d354cccc2e07b346d474e6ad6394b8d3492d34a7a166c860e6837222cfed2  build/Mirsa.ipa'' | shasum -a 256 -c -
+
+        '
+    - name: Existing Setup packaging conversion with version 6.1.2
+      run: "set -e\nVER=\"6.1.2\"\nrm -rf setup && mkdir setup && cd setup\nunzip -q ../build/Mirsa.ipa\nP=$(ls -d Payload/*.app)/Info.plist\n\
+        PB=/usr/libexec/PlistBuddy\n# Extension bundle IDs must remain prefixed by the containing app ID.\n# Keep extension\
+        \ versions in sync with Setup as well.\npython3 - \"$P\" \"$VER\" <<'PYSETUP'\nimport pathlib, plistlib, sys\nparent\
+        \ = pathlib.Path(sys.argv[1])\nold_id = plistlib.loads(parent.read_bytes())[\"CFBundleIdentifier\"]\nfor info in parent.parent.glob(\"\
+        PlugIns/**/*.appex/Info.plist\"):\n    data = plistlib.loads(info.read_bytes())\n    bundle_id = data[\"CFBundleIdentifier\"\
+        ]\n    if not bundle_id.startswith(old_id + \".\"):\n        raise SystemExit(\"Extension identifier is not prefixed\
+        \ by its parent\")\n    data[\"CFBundleIdentifier\"] = \"com.alaa.mirsa.setup\" + bundle_id[len(old_id):]\n    data[\"\
+        CFBundleShortVersionString\"] = sys.argv[2]\n    data[\"CFBundleVersion\"] = plistlib.loads(parent.read_bytes())[\"\
+        CFBundleVersion\"]\n    info.write_bytes(plistlib.dumps(data))\nPYSETUP\n# Setup must never claim the Mirsa-only container\
+        \ launch scheme.\npython3 - \"$P\" <<'PYURL'\nimport pathlib, plistlib, sys\np = pathlib.Path(sys.argv[1]); d = plistlib.loads(p.read_bytes())\n\
+        d[\"CFBundleURLTypes\"] = [t for t in d.get(\"CFBundleURLTypes\", []) if \"mirsa-container\" not in t.get(\"CFBundleURLSchemes\"\
+        , [])]\np.write_bytes(plistlib.dumps(d))\nPYURL\n$PB -c \"Set :CFBundleIdentifier com.alaa.mirsa.setup\" \"$P\"\n\
+        $PB -c \"Set :CFBundleDisplayName Mirsa Setup\" \"$P\" || $PB -c \"Add :CFBundleDisplayName string Mirsa Setup\" \"\
+        $P\"\n$PB -c \"Set :CFBundleName Mirsa Setup\" \"$P\"\n$PB -c \"Delete :MirsaSetupMode\" \"$P\" 2>/dev/null || true\n\
+        $PB -c \"Add :MirsaSetupMode bool true\" \"$P\"\n$PB -c \"Set :CFBundleShortVersionString $VER\" \"$P\"\npython3 -\
+        \ \"$P\" <<'PYVERSION'\nimport pathlib,plistlib,sys\np=pathlib.Path(sys.argv[1])\nfor f in [p]+list(p.parent.glob(\"\
+        PlugIns/**/*.appex/Info.plist\")):\n    d=plistlib.loads(f.read_bytes());d[\"CFBundleVersion\"]=\"6.1.2\";f.write_bytes(plistlib.dumps(d))\n\
+        PYVERSION\nzip -qry ../build/Mirsa-Setup.ipa Payload\ncd ..\n"
+    - name: Verify exact .45 code parity and Setup identity
+      run: "python3 - <<'PYVERIFY'\nimport pathlib,zipfile,plistlib,hashlib,json,os\nold=pathlib.Path('build/Mirsa.ipa')\n\
+        new=pathlib.Path('build/Mirsa-Setup.ipa')\nexpected='6f4d354cccc2e07b346d474e6ad6394b8d3492d34a7a166c860e6837222cfed2'\n\
+        assert hashlib.sha256(old.read_bytes()).hexdigest()==expected\nwith zipfile.ZipFile(old) as a,zipfile.ZipFile(new)\
+        \ as b:\n    assert a.testzip() is None and b.testzip() is None\n    an={i.filename for i in a.infolist() if not i.is_dir()}\n\
+        \    bn={i.filename for i in b.infolist() if not i.is_dir()}\n    assert an==bn, (an-bn,bn-an)\n    changed=[]\n \
+        \   allowed={'CFBundleIdentifier','CFBundleDisplayName','CFBundleName','MirsaSetupMode','CFBundleShortVersionString','CFBundleVersion','CFBundleURLTypes'}\n\
+        \    for n in sorted(an):\n        x,y=a.read(n),b.read(n)\n        if x==y: continue\n        assert n=='Payload/Mirsa.app/Info.plist'\
+        \ or ('.appex/' in n and n.endswith('/Info.plist')),n\n        p,q=plistlib.loads(x),plistlib.loads(y)\n        delta={k\
+        \ for k in p.keys()|q.keys() if p.get(k)!=q.get(k)}\n        assert delta<=allowed,(n,delta)\n        assert q['CFBundleVersion']=='6.1.2'\
+        \ and q['CFBundleShortVersionString']=='6.1.2'\n        if '.appex/' in n:\n            assert q['CFBundleIdentifier']=='com.alaa.mirsa.setup'+p['CFBundleIdentifier'][len('com.alaa.mirsa'):]\n\
+        \            assert delta<={'CFBundleIdentifier','CFBundleVersion','CFBundleShortVersionString'}\n        else:\n\
+        \            assert q['CFBundleIdentifier']=='com.alaa.mirsa.setup'\n            assert q['MirsaSetupMode'] is True\n\
+        \            assert q['CFBundleDisplayName']==q['CFBundleName']=='Mirsa Setup'\n            assert q['CFBundleURLTypes']==[t\
+        \ for t in p.get('CFBundleURLTypes',[]) if 'mirsa-container' not in t.get('CFBundleURLSchemes',[])]\n        changed.append({'file':n,'fields':sorted(delta)})\n\
+        \    assert len(changed)==2,changed\n    assert b.read('Payload/Mirsa.app/Mirsa')[:4]==bytes.fromhex('cffaedfe')\n\
+        \    proof={'sourceCommit':'1e14fa6b23ba554950d0623b13eabaff98c8f4a7','sourceRun':48520525638,'sourceSHA256':expected,'setupSHA256':hashlib.sha256(new.read_bytes()).hexdigest(),'setupSize':new.stat().st_size,'comparedFiles':len(an),'changedPlists':changed,'allOtherFilesByteIdentical':True,'run':os.environ.get('GITHUB_RUN_ID')}\n\
+        pathlib.Path('build/setup612-proof.json').write_text(json.dumps(proof,indent=2)+'\\n')\nprint(json.dumps(proof,indent=2))\n\
+        PYVERIFY\n"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Mirsa-Setup-6.1.2
+        path: 'build/Mirsa-Setup.ipa
+
+          build/setup612-proof.json'
+        if-no-files-found: error
