@@ -382,46 +382,92 @@ struct PersonalProjectDetailView: View {
             }.pickerStyle(.segmented)
         }
     }
+    @AppStorage("mirsa.addons.explainerDismissed") private var addonsExplainerDismissed = false
+    @State private var confirmRemoveAll = false
     private var tweaksCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label(personalText("Injected tweaks", "الإضافات المحقونة"), systemImage: "puzzlepiece.extension.fill").font(.subheadline.weight(.semibold))
-                Spacer()
-                addTweakMenu { Label(personalText("Add", "إضافة"), systemImage: "plus") }
+        let comps = visibleComponents()
+        return VStack(alignment: .leading, spacing: 12) {
+            AddonsSectionHeader(
+                title: personalText("Injected tweaks", "الإضافات المحقونة"),
+                canDeleteAll: !comps.isEmpty,
+                importLabel: personalText("Import file", "استيراد ملف"),
+                deleteAllLabel: personalText("Remove all", "حذف الكل"),
+                onImport: { pickingTweak = true },
+                onDeleteAll: { confirmRemoveAll = true },
+                addControl: { addTweakMenu { Label(personalText("Add", "إضافة"), systemImage: "plus") } },
+                exportControl: comps.isEmpty ? nil : AnyView(ShareLink(items: comps.map(\.url)) { Image(systemName: "square.and.arrow.up") }),
+                exportLabel: personalText("Export", "تصدير"))
+            if !addonsExplainerDismissed {
+                AddonExplainer(text: personalText("Tap the line under a name to change method, target, order or replace an original plugin.", "اضغط على السطر تحت الاسم لتغيير الطريقة أو الهدف أو الترتيب أو استبدال إضافة أصلية.")) { addonsExplainerDismissed = true }
             }
             tweakNotices
-            let comps = visibleComponents()
             ForEach(Array(comps.enumerated()), id: \.element.id) { index, comp in
-                VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Button { removeComponent(comp) } label: {
-                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
-                    }.buttonStyle(.mirsaPress)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(comp.title).font(.subheadline).fixedSize(horizontal: false, vertical: true)
-                        if comp.subtitle != comp.title { Text(comp.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                    }
-                    Spacer()
-                    ShareLink(item: comp.url) { Image(systemName: "square.and.arrow.up") }
-                    Button { moveComponent(comp.id, -1) } label: { Image(systemName: "arrow.up") }.disabled(index == 0)
-                    Button { moveComponent(comp.id, 1) } label: { Image(systemName: "arrow.down") }.disabled(index == comps.count - 1)
-                }.buttonStyle(.mirsaPress)
-                Divider()
-                if let staged = draft.originalPluginReplacements?[comp.id] {
-                    Text(personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath)
-                        .font(.caption).textSelection(.enabled)
-                    Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(.secondary)
-                    Button(personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط")) {
-                        draft.originalPluginReplacements?.removeValue(forKey: comp.id)
-                    }
-                } else {
-                    methodControls(comp)
+                AddonRow(title: comp.title, subtitle: addonSubtitle(comp), removeLabel: personalText("Remove", "حذف"), onRemove: { removeComponent(comp) }) {
+                    addonPopover(comp, index: index, count: comps.count)
                 }
-                replacementControls(comp)
-                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }.lcCard()
+        .confirmationDialog(personalText("Remove all injected tweaks?", "حذف كل الإضافات المحقونة؟"), isPresented: $confirmRemoveAll, titleVisibility: .visible) {
+            Button(personalText("Remove all", "حذف الكل"), role: .destructive) { visibleComponents().forEach { removeComponent($0) } }
+        }
+    }
+    /// One-line subtitle: staged replacement, otherwise the current injection method.
+    private func addonSubtitle(_ comp: TweakComponent) -> String {
+        if let staged = draft.originalPluginReplacements?[comp.id] {
+            return personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath
+        }
+        let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
+        let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
+        if let current { return (!configured && draft.tweakTargets?[comp.id] == nil ? personalText("Follow global setting", "حسب الإعداد العام") + " · " : "") + current.title }
+        return tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")
+    }
+    private func methodIcon(_ m: InjectionMethod) -> String {
+        switch m {
+        case .direct: return "link"
+        case .load_control: return "square.stack.3d.up"
+        case .shared_library: return "books.vertical"
+        case .separate_extension: return "puzzlepiece.extension"
+        }
+    }
+    /// Popover content: methods with checkmark, then target/replace/order/share. Behavior unchanged from the old card.
+    @ViewBuilder private func addonPopover(_ comp: TweakComponent, index: Int, count: Int) -> some View {
+        let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
+        let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
+        if let staged = draft.originalPluginReplacements?[comp.id] {
+            Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(AddonTheme.muted)
+            AddonPopoverAction(title: personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط"), icon: "arrow.uturn.backward") {
+                draft.originalPluginReplacements?.removeValue(forKey: comp.id)
+            }
+        } else {
+            AddonPopoverAction(title: personalText("Follow global setting", "حسب الإعداد العام"), icon: !configured && draft.tweakTargets?[comp.id] == nil ? "checkmark" : "gearshape") {
+                resetInjectionOverride(comp.id)
+            }
+            AddonMethodList(options: InjectionMethod.allCases.map {
+                AddonMethodOption(id: $0.rawValue, title: $0.title, icon: methodIcon($0), selected: configured && $0 == current, enabled: injectionCaps.isEnabled($0, component: comp.id))
+            }) { option in
+                var d = draft.injectionMethods ?? [:]; d[comp.id] = option.id; draft.injectionMethods = d
+            }
+            if let current {
+                if configured || injectionCaps.component(comp.id) != nil, let reason = injectionCaps.disabledReason(current, component: comp.id) {
+                    Text(reason).font(.caption2).foregroundStyle(.orange)
+                }
+                switch current {
+                case .direct: targetMenu(comp)
+                case .load_control: targetMenu(comp, method: .load_control)
+                case .separate_extension: extensionPicker(comp)
+                case .shared_library: sharedPicker(comp)
+                }
+            }
+            AddonPopoverAction(title: targetsLoading ? tr("Reading app…", "عم أقرأ التطبيق…", ckb: "ئەپەکە دەخوێنرێتەوە…", kmr: "Sepan tê xwendin…") : tr("Reload targets", "إعادة تحميل الأهداف", ckb: "دووبارە بارکردنی ئامانجەکان", kmr: "Armancan ji nû ve bar bike"), icon: "arrow.clockwise", enabled: !targetsLoading) { loadTargets() }
+            replacementControls(comp)
+        }
+        AddonPopoverDivider()
+        AddonPopoverAction(title: personalText("Move up", "تحريك للأعلى"), icon: "arrow.up", enabled: index > 0) { moveComponent(comp.id, -1) }
+        AddonPopoverAction(title: personalText("Move down", "تحريك للأسفل"), icon: "arrow.down", enabled: index < count - 1) { moveComponent(comp.id, 1) }
+        ShareLink(item: comp.url) {
+            Label(personalText("Share", "مشاركة"), systemImage: "square.and.arrow.up").font(.subheadline).foregroundStyle(AddonTheme.ink)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }
     }
     /// "Add" menu: import a file or pick one already in the tweak library.
     private func addTweakMenu<MenuLabel: View>(@ViewBuilder label: () -> MenuLabel) -> some View {
@@ -977,6 +1023,8 @@ struct PersonalProjectDetailView: View {
                 }
                 Button { pickingEntitlements = true } label: { Image(systemName: "square.and.arrow.down") }
             }.buttonStyle(.mirsaPress)
+            toggle(personalText("Merge entitlements", "دمج الـentitlements"), personalText("Keep original permissions only when authorized by the selected profile. Profile values win conflicts.", "بيحافظ على صلاحيات الأصل بس إذا البروفايل بيسمح فيها. قيم البروفايل إلها الأولوية عند التعارض."), Binding(get: { draft.mergeEntitlements ?? false }, set: { draft.mergeEntitlements = $0; SigningEntitlementsPrefs.set($0, bundleID: app.bundleID) }), symbol: "checkmark.shield", color: .blue)
+                .accessibilityIdentifier("project-sign-merge-entitlements")
             entitlementPresetControls
             Toggle(personalText("Original package executable advisory before signing", "فحص ملفات الحزمة الأصلية التنفيذية قبل التوقيع"), isOn: Binding(get: { draft.executablePreflight ?? false }, set: { draft.executablePreflight = $0 }))
                 .font(.subheadline)
@@ -1336,6 +1384,7 @@ struct PersonalProjectDetailView: View {
             options.linkedDeviceNotifications = true
         }
         options.strictProfile = draft.strictProfile ?? false
+        options.mergeEntitlements = draft.mergeEntitlements ?? false
         options.gameMode = draft.gameMode ?? .keep
         options.fixDarkIcon = draft.fixDarkIcon ?? false
         options.fixWhiteIcon = draft.fixWhiteIcon ?? false
