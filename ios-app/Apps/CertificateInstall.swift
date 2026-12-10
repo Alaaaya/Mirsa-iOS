@@ -93,6 +93,7 @@ enum CertificateInstall {
     // Snapshot the import/source toggle before the asynchronous signing attempt.
     static func signingOptions(appID: String?) -> PersonalProjectOptions {
         var options = PersonalProjectOptions()
+        options.mergeEntitlements = appID.map { SigningEntitlementsPrefs.isOn($0) } ?? false
         options.translateToArabic = appID.map { ArabicTranslatePrefs.isOn($0) } ?? false
         return options
     }

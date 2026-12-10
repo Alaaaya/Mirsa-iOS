@@ -458,7 +458,7 @@ enum SideloadService {
 
     final class ProgressBox { let f: (Double, String) -> Void; init(_ f: @escaping (Double, String) -> Void) { self.f = f } }
 
-    static func install(appPath: String, explicitIntent: String? = nil, renewal: RenewalOperation? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
+    static func install(appPath: String, explicitIntent: String? = nil, mergeEntitlements: Bool = false, renewal: RenewalOperation? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?
         var err: UnsafeMutablePointer<CChar>?
         let box = ProgressBox(progress)
@@ -493,15 +493,27 @@ enum SideloadService {
             let _ = take(out), journalError = take(err)
             out = nil; err = nil
             if journalRC != 0 { throw RenewalOperation.nativeError(journalError ?? RenewalOperation.unknownMessage) }
-            rc = al_sl_renewal_install(renewal.id, pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+            if mergeEntitlements {
+                rc = al_sl_install_merge46(renewal.id, pairingPath(), appPath, "iPhone", "install", progressCallback, logCallback, ctx, &out, &err)
+            } else {
+                rc = al_sl_renewal_install(renewal.id, pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+            }
         } else if let explicitIntent {
             guard explicitIntent == "updateInstall" || explicitIntent == "freshInstall" || explicitIntent == "setupInstall45" else {
                 throw SideloadError.message("Unknown self install intent.")
             }
-            rc = al_sl_install_intent43(pairingPath(), appPath, "iPhone", explicitIntent,
-                progressCallback, logCallback, ctx, &out, &err)
+            if mergeEntitlements {
+                rc = al_sl_install_merge46(0, pairingPath(), appPath, "iPhone", explicitIntent, progressCallback, logCallback, ctx, &out, &err)
+            } else {
+                rc = al_sl_install_intent43(pairingPath(), appPath, "iPhone", explicitIntent,
+                    progressCallback, logCallback, ctx, &out, &err)
+            }
         } else {
-            rc = al_sl_install(pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+            if mergeEntitlements {
+                rc = al_sl_install_merge46(0, pairingPath(), appPath, "iPhone", "install", progressCallback, logCallback, ctx, &out, &err)
+            } else {
+                rc = al_sl_install(pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+            }
         }
         let o = take(out), e = take(err)
         if rc != 0 { throw RenewalOperation.nativeError(e ?? "Install failed") }

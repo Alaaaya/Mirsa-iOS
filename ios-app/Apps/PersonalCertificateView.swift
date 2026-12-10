@@ -917,6 +917,7 @@ enum PersonalCertificateSigner {
                                       "remove_watch": options.removeWatchApp,
                                       "remove_app_clips": options.removeAppClips,
                                       "strict_profile": options.strictProfile,
+                                      "merge_entitlements": options.mergeEntitlements,
                                      "omit_embedded_profile": options.removeEmbeddedProfile,
                                       "custom_entitlements_path": try customEntitlementsPath(options, stage: stage),
                                       "profiles": try options.additionalProfiles.enumerated().map { index, data in

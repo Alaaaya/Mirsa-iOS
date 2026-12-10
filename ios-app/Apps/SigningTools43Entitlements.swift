@@ -1,5 +1,19 @@
 import Foundation
 
+/// Shared original-bundle choice for Apple ID and certificate installs from the app library.
+/// Project attempts use their own immutable draft snapshot instead.
+enum SigningEntitlementsPrefs {
+    private static let key = "mirsa.signing.mergeEntitlements.bundles"
+    static func isOn(_ bundleID: String, defaults: UserDefaults = .standard) -> Bool {
+        (defaults.stringArray(forKey: key) ?? []).contains(bundleID)
+    }
+    static func set(_ on: Bool, bundleID: String, defaults: UserDefaults = .standard) {
+        var bundles = Set(defaults.stringArray(forKey: key) ?? [])
+        if on { bundles.insert(bundleID) } else { bundles.remove(bundleID) }
+        defaults.set(bundles.sorted(), forKey: key)
+    }
+}
+
 /// Requests only. Provisioning and the operating system remain authoritative.
 struct SigningTools43EntitlementPresets: Codable, Equatable, Sendable {
     var debugger = false

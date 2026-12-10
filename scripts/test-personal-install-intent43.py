@@ -16,7 +16,7 @@ import Foundation
 struct Options {
  var bundleID: String? = nil
  var removeExtensions = false, removeWatchApp = false, removeAppClips = false
- var strictProfile = false, removeEmbeddedProfile = false
+ var strictProfile = false, removeEmbeddedProfile = false, mergeEntitlements = false
  var additionalProfiles: [Data] = []
 }
 enum RuntimeOriginalIPA {
