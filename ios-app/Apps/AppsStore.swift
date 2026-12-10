@@ -1149,7 +1149,7 @@ final class AppsStore: ObservableObject {
         if app.location == .real {
             guard let installed = app.installedBundleID, !installed.isEmpty else { throw SourceLibraryUpdateError.identityMismatch }
             identity = installed
-        } else { identity = app.bundleID }
+        } else { identity = app.id }
         let prepared = try await Task.detached {
             try SourceLibraryArchive.prepare(downloaded, candidate: candidate, identity: identity, work: work)
         }.value

@@ -51,6 +51,8 @@ update = store.split("func updateFromSource(", 1)[1].split("// MARK: Real apps",
 assert update.index('installAsReal(&app') < update.index('rename(staged.path, canonical.path)')
 assert update.index('containerSign(appDir: path)') < update.index('moveItem(at: destination, to: previous)')
 assert 'removeItem(at: destination)' not in update
+assert '} else { identity = app.id }' in update
+assert 'identity = app.bundleID' not in update
 
 swiftc = os.environ.get("SWIFTC") or shutil.which("swiftc")
 if not swiftc:
