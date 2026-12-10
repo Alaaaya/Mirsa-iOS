@@ -115,13 +115,13 @@ struct MirsaCrashDetailView: View {
                 let matches = MirsaCrashAttribution.matchingFrames(in: report, injectedImages: injectedImages)
                 if !matches.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(tr("Injected libraries in the crashing thread", "إضافات محقونة ضمن الخيط المنهار"), systemImage: "exclamationmark.triangle.fill")
+                        Label(tr("Selected add-ons in the crashing thread", "الإضافات المختارة ضمن الخيط المنهار"), systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline.weight(.semibold))
                         ForEach(Array(matches.enumerated()), id: \.offset) { _, frame in
                             Text("#\(frame.index)  \(frame.image ?? "")  \(frame.symbol ?? "")")
                                 .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
-                        Text(tr("Presence here does not establish the cause of the crash.", "وجود الإضافة هنا لا يثبت أنها سبب الانهيار."))
+                        Text(tr("Image names match the selected add-ons. This does not prove which build was injected or the cause of the crash.", "أسماء المكتبات تطابق الإضافات المختارة. هذا لا يثبت نسخة الإضافة المحقونة أو سبب الانهيار."))
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(14).appsGlass(cornerRadius: 16).foregroundStyle(.orange)
                 }

@@ -149,7 +149,7 @@ struct PersonalProjectDetailView: View {
         }
         .sheet(isPresented: $showProjectLogs) {
             NavigationStack {
-                ScrollView { MirsaTelemetryView(bundleID: app.bundleID, injectedImages: crashInjectedImages).padding() }
+                ScrollView { MirsaTelemetryView(bundleID: draft.bundleID.isEmpty ? app.bundleID : draft.bundleID, injectedImages: crashInjectedImages).padding() }
                     .background(AuroraBackground().ignoresSafeArea(edges: .bottom)).navigationTitle(draft.name)
                     .toolbar { ToolbarItem(placement: .topBarLeading) {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }
