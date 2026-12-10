@@ -24,7 +24,8 @@ func fixture(type: UInt32 = 6, cpu: UInt32 = 0x0100000c, min: UInt32 = 0x0012000
     return bytes
 }
 let fm = FileManager.default
-let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+// Darwin enumerators canonicalize /var to /private/var; keep fixture paths consistent.
+let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
 try fm.createDirectory(at: root, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: root) }
 let app = root.appendingPathComponent("Target.app")
