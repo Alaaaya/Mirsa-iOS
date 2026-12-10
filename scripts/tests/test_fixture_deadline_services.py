@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""The simulator boot service may survive only a successful bounded command."""
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+RUNNER = pathlib.Path(__file__).resolve().parents[1] / 'run-fixture-bounded.py'
+
+
+class DeadlineServices(unittest.TestCase):
+    def exercise(self, keep, mode):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            marker = root / 'child-survived'
+            child = root / 'child.py'
+            child.write_text('import pathlib,time;time.sleep(0.6);pathlib.Path(' +
+                             repr(str(marker)) + ').write_text("alive")')
+            parent = root / 'parent.py'
+            tail = {'success': '', 'failure': ';sys.exit(2)', 'timeout': ';time.sleep(5)'}[mode]
+            parent.write_text('import subprocess,sys,time;subprocess.Popen([sys.executable,' +
+                              repr(str(child)) + '])' + tail)
+            command = [sys.executable, str(RUNNER), '--seconds', '0.2' if mode == 'timeout' else '5',
+                       '--log', str(root / 'run.log')]
+            if keep:
+                command.append('--keep-success-descendants')
+            result = subprocess.run(command + ['--', sys.executable, str(parent)],
+                                    capture_output=True, text=True, timeout=8)
+            time.sleep(0.8)
+            self.assertEqual(result.returncode, {'success': 0, 'failure': 2, 'timeout': 124}[mode])
+            self.assertEqual(marker.exists(), keep and mode == 'success', result.stdout + result.stderr)
+
+    def test_boot_service_survives_success(self):
+        self.exercise(True, 'success')
+
+    def test_default_fixture_reaps_descendants(self):
+        self.exercise(False, 'success')
+
+    def test_service_exception_does_not_bypass_failure_cleanup(self):
+        self.exercise(True, 'failure')
+
+    def test_service_exception_does_not_bypass_deadline(self):
+        self.exercise(True, 'timeout')
+
+
+if __name__ == '__main__':
+    unittest.main()
