@@ -22,6 +22,7 @@ struct PersonalProjectDetailView: View {
     @StateObject private var intake = PersonalProjectIntake()
     @ObservedObject var signing = PersonalSigningOperation.shared
     @State private var consumedResult: UUID?
+    @State private var confirmReplaceOriginal = false
     private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running || soundEditor.busy }
     @State private var message: String?
     @State private var resultAlert: String?
@@ -43,6 +44,7 @@ struct PersonalProjectDetailView: View {
     @State private var pickingEntitlements = false
     @State private var preflightReview: String?
     @State private var preflightAttempt = PersonalPreflightAttempt()
+    @State private var pendingOriginalReplacement = false
     @State private var preflightTask: Task<Void, Never>?
     @StateObject private var draftWriter = PersonalProjectDraftWriter()
     @State private var draftDestination: URL?
@@ -167,9 +169,15 @@ struct PersonalProjectDetailView: View {
             LinkedDeviceStepsView(plan: plan)
                 .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
         }
+        .confirmationDialog(personalText("Replace original", "استبدل الأصلية"), isPresented: $confirmReplaceOriginal, titleVisibility: .visible) {
+            Button(personalText("Sign and reinstall original", "وقّع وثبّت بالمعرّف الأصلي")) { sign(replacingOriginal: true) }
+            Button(personalText("Cancel", "إلغاء"), role: .cancel) {}
+        } message: {
+            Text(personalText("Uses the original bundle ID through the normal installer. Nothing is uninstalled. iOS may reject an incompatible certificate; no data migration from the test copy is performed.", "رح نوقّع بنفس معرّف الأصلية ونستخدم المثبّت المعتاد بدون حذف. iOS ممكن يرفض شهادة غير متوافقة، وبيانات نسخة التجربة ما بتنتقل للأصلية."))
+        }
         .alert(personalText("Compatibility advisory", "تنبيه التوافق"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
             Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) {
-                sign(preflightContinuation: attempt)
+                sign(preflightContinuation: attempt, replacingOriginal: pendingOriginalReplacement)
             }
             Button(personalText("Cancel", "إلغاء"), role: .cancel) { cancelPreflight() }
         } message: { _ in Text(preflightReview ?? "") }
@@ -229,6 +237,7 @@ struct PersonalProjectDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     pageHeader
                     appCard
+                    testCopyCard
                     outputCard
                     tweaksCard
                     settingsCard
@@ -257,6 +266,35 @@ struct PersonalProjectDetailView: View {
         .fullScreenCover(isPresented: $showInstallLog) {
             ProjectInstallLogView(signing: signing, projectID: app.id, appName: draft.name) { showInstallLog = false }
         }
+    }
+
+    private var testCopyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(personalText("Try beside the original", "جرّب جنب الأصلية"), systemImage: "square.on.square.dashed")
+                .font(.headline).foregroundStyle(LCPalette.green)
+            Toggle(personalText("Sign a separate test copy", "وقّع نسخة تجربة منفصلة"), isOn: Binding(
+                get: { draft.signTestCopy ?? false }, set: { draft.signTestCopy = $0 }))
+                .tint(LCPalette.green).accessibilityIdentifier("mirsa.project.test-copy")
+            Text(personalText("A separate ID keeps the original untouched. Some services or app groups may not work under a new ID. A compatible profile is required.", "معرّف منفصل بيخلّي الأصلية مثل ما هي. بعض الخدمات ومجموعات التطبيقات ممكن ما تشتغل بالمعرّف الجديد. لازم بروفايل بيسمح فيه."))
+                .font(.caption).foregroundStyle(.secondary)
+            if draft.signTestCopy ?? false {
+                Text(app.bundleID + ".mirsatest").font(.caption.monospaced()).textSelection(.enabled)
+            }
+            if draft.testCopyOriginalID == app.bundleID {
+                Button { confirmReplaceOriginal = true } label: {
+                    Label(personalText("Replace original", "استبدل الأصلية"), systemImage: "arrow.triangle.2.circlepath")
+                        .font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.bordered).tint(LCPalette.green)
+                    .disabled(busy).accessibilityIdentifier("mirsa.project.replace-original")
+            }
+        }.padding(16).appsGlass(cornerRadius: 22).disabled(busy)
+    }
+
+    private func testCopySigningPlan(replacingOriginal: Bool) throws -> SigningTestCopyPlan? {
+        guard replacingOriginal || (draft.signTestCopy ?? false) else { return nil }
+        guard !(draft.linkedDeviceNotifications ?? false) else { throw SigningTestCopyPlan.Failure.conflictingCopy }
+        return try SigningTestCopyPlan.make(originalBundleID: app.bundleID, name: effectiveProjectName,
+                                            replacingOriginal: replacingOriginal)
     }
 
     private var rtlHeader: Bool {
@@ -1285,7 +1323,7 @@ struct PersonalProjectDetailView: View {
         configBusy = false
     }
 
-    private func sign(preflightContinuation: UUID? = nil) {
+    private func sign(preflightContinuation: UUID? = nil, replacingOriginal: Bool = false) {
         // A continuation must consume its own completed attempt exactly once.
         // Check before readiness/UI updates so stale alert actions are inert.
         if let attempt = preflightContinuation {
@@ -1304,6 +1342,7 @@ struct PersonalProjectDetailView: View {
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
+        if preflightContinuation == nil { pendingOriginalReplacement = replacingOriginal }
         let addonInputs: [URL]
         do { addonInputs = try compatibilityAddons() }
         catch { message = error.localizedDescription; return }
@@ -1334,7 +1373,7 @@ struct PersonalProjectDetailView: View {
                 preflightTask = nil
                 configBusy = false
                 if let review { preflightReview = review }
-                else { sign(preflightContinuation: attempt) }
+                else { sign(preflightContinuation: attempt, replacingOriginal: pendingOriginalReplacement) }
             }
             return
         }
@@ -1379,6 +1418,20 @@ struct PersonalProjectDetailView: View {
             options.linkedDeviceNotifications = true
         }
         options.strictProfile = draft.strictProfile ?? false
+        let testCopyPlan: SigningTestCopyPlan?
+        do {
+            testCopyPlan = try testCopySigningPlan(replacingOriginal: replacingOriginal)
+            if let plan = testCopyPlan {
+                if let identity = selected, !identity.bundleID.isEmpty,
+                   !AppClone.profileAllows(plan.targetBundleID, pattern: identity.bundleID, teamID: identity.teamID) {
+                    throw AppClone.Failure.profile(identity.bundleID)
+                }
+                options.bundleID = plan.targetBundleID
+                options.displayName = plan.displayName
+                // A profile mismatch must fail, never silently target the original app instead.
+                options.strictProfile = true
+            }
+        } catch { message = error.localizedDescription; return }
         options.gameMode = draft.gameMode ?? .keep
         options.fixDarkIcon = draft.fixDarkIcon ?? false
         options.fixWhiteIcon = draft.fixWhiteIcon ?? false
@@ -1435,7 +1488,7 @@ struct PersonalProjectDetailView: View {
             showInstallLog = true
             signing.start(projectID: app.id, title: app.name, input: input, material: material,
                           pairingPath: PairingController.pairingFilePath(), options: signingOptions, selectedTweakIDs: selectedTweakIDs,
-                          linkedPlan: linkedPlan)
+                          linkedPlan: linkedPlan, testCopyPlan: testCopyPlan)
             return
         }
         configBusy = true
@@ -1507,6 +1560,12 @@ struct PersonalProjectDetailView: View {
               consumedResult != state.id else { return }
         consumedResult = state.id
         eagerRetryOffered = false
+        if let plan = state.testCopyPlan, state.result != nil || state.stage == .handedOff {
+            if plan.replacesOriginal {
+                draft.signTestCopy = false
+                draft.testCopyOriginalID = nil
+            } else { draft.testCopyOriginalID = plan.originalBundleID }
+        }
         guard state.shouldPresentResultAlert else {
             // Opening itms-services is a system handoff, never verified installation.
             // Keep this inline in the bottom bar instead of showing a success/failure modal.

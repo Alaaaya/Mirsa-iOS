@@ -28,14 +28,16 @@ final class PersonalSigningOperation: ObservableObject {
         /// Linked-device plan for this attempt (patch #10), if any. Immutable
         /// like requestedTranslateToArabic: the steps sheet shows this
         /// attempt's plan, never the current UI draft.
+        let testCopyPlan: SigningTestCopyPlan?
         let linkedPlan: LinkedDeviceNotifications.Plan?
         init(id: UUID, projectID: UUID, selectedTweakIDs: [UUID] = [], requestedTranslateToArabic: Bool = false,
-             linkedPlan: LinkedDeviceNotifications.Plan? = nil) {
+             linkedPlan: LinkedDeviceNotifications.Plan? = nil, testCopyPlan: SigningTestCopyPlan? = nil) {
             self.id = id
             self.projectID = projectID
             self.selectedTweakIDs = selectedTweakIDs
             self.requestedTranslateToArabic = requestedTranslateToArabic
             self.linkedPlan = linkedPlan
+            self.testCopyPlan = testCopyPlan
         }
         var selectedTweakIDs: [UUID] = []
         var stage: Stage = .preparing
@@ -180,7 +182,7 @@ final class PersonalSigningOperation: ObservableObject {
 
     func start(projectID: UUID, title: String, input: URL, material: PersonalIdentityVault.Material?,
                pairingPath: String, options: PersonalProjectOptions, selectedTweakIDs: [UUID] = [],
-               linkedPlan: LinkedDeviceNotifications.Plan? = nil,
+               linkedPlan: LinkedDeviceNotifications.Plan? = nil, testCopyPlan: SigningTestCopyPlan? = nil,
                certificateSlotID: String? = nil, pendingImport: PendingImport? = nil,
                importStore: AppsStore? = nil,
                selectionRequired: (() -> Void)? = nil) {
@@ -190,7 +192,7 @@ final class PersonalSigningOperation: ObservableObject {
         do { mutation = try ownership.beginMutation() }
         catch {
             var failed = State(id: options.attemptID, projectID: projectID, selectedTweakIDs: selectedTweakIDs,
-                               requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
+                               requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan, testCopyPlan: testCopyPlan)
             failed.running = false
             failed.stage = .failed
             failed.error = error.localizedDescription
@@ -206,7 +208,7 @@ final class PersonalSigningOperation: ObservableObject {
         let control = PersonalSigningControl()
         self.control = control
         lastActivityStage = nil
-        state = State(id: id, projectID: projectID, selectedTweakIDs: selectedTweakIDs, requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
+        state = State(id: id, projectID: projectID, selectedTweakIDs: selectedTweakIDs, requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan, testCopyPlan: testCopyPlan)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         state?.addLog("System", "Mirsa " + version + " (" + build + ")")

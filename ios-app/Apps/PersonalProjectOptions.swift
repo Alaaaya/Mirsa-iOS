@@ -68,6 +68,10 @@ func personalText(_ en: String, _ ar: String) -> String { MirsaTr.pick(en, ar) }
 /// never by absolute path.
 struct PersonalProjectDraft: Codable, Equatable {
     /// Canonical sounds chosen in project settings, reused for every certificate and update.
+    /// Optional for backward-compatible project decoding. Originals remain untouched.
+    var signTestCopy: Bool? = nil
+    /// Offer original-ID re-signing only after an actual signed trial artifact/handoff.
+    var testCopyOriginalID: String? = nil
     var soundReplacements: [SigningSoundReplacement]? = nil
     var name = ""
     var bundleID = ""
