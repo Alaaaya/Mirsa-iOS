@@ -214,6 +214,23 @@ int32_t al_sl_account_info(char **out_json, char **out_error);
 int32_t al_sl_install(const char *pairing_path, const char *app_path, const char *device_name,
                       ALProgressCb progress_cb, ALLogCallback log_cb, void *ctx,
                       char **out_json, char **out_error);
+// Per-operation noninteractive renewal. Cancel is thread-safe, free after call returns.
+uint64_t al_sl_renewal_create(void);
+uint64_t al_sl_renewal_create_with_policy(int32_t noninteractive);
+// Only synchronous storage callbacks should query/report this per-call policy.
+int32_t al_sl_renewal_is_noninteractive(void);
+void al_sl_renewal_require_foreground(void);
+int32_t al_sl_renewal_session(uint64_t operation, char **out_json, char **out_error);
+void al_sl_renewal_cancel(uint64_t operation);
+void al_sl_renewal_free(uint64_t operation);
+int32_t al_sl_renewal_set_journal(uint64_t operation, const char *path, char **out_json, char **out_error);
+int32_t al_sl_renewal_reconcile(uint64_t operation, const char *pairing_path, const char *journal_path,
+    char **out_json, char **out_error);
+int32_t al_sl_renewal_login(uint64_t operation, const char *email, const char *password,
+    const char *anisette_url, ALPromptCb prompt_cb, void *ctx, char **out_json, char **out_error);
+int32_t al_sl_renewal_install(uint64_t operation, const char *pairing_path, const char *app_path,
+    const char *device_name, ALProgressCb progress_cb, ALLogCallback log_cb, void *ctx,
+    char **out_json, char **out_error);
 // Explicit self-install boundary. Exact paired Lookup is required for updates.
 int32_t al_sl_install_intent43(const char *pairing_path, const char *app_path,
                              const char *device_name, const char *install_intent,

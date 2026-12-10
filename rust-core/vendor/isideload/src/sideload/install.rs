@@ -26,6 +26,16 @@ pub async fn install_app(
     app_path: &Path,
     progress_callback: impl Fn(u64) + Send + Sync,
 ) -> Result<(), Report> {
+    install_app_with_gate(provider, app_path, progress_callback, || Ok(()), || Ok(())).await
+}
+
+pub async fn install_app_with_gate(
+    provider: &impl IdeviceProvider,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    before_submit: impl FnOnce() -> Result<(), Report>,
+    terminal_rejection: impl FnOnce() -> Result<(), Report>,
+) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect(provider)
         .await
         .map_err(Error::IdeviceError)?;
@@ -57,7 +67,9 @@ pub async fn install_app(
         "PackageType": "Developer"
     });
 
-    instproxy_client
+    before_submit()?;
+
+    let result = instproxy_client
         .install_with_callback(
             dir,
             Some(plist::Value::Dictionary(options)),
@@ -66,8 +78,13 @@ pub async fn install_app(
             },
             (),
         )
-        .await
-        .map_err(Error::IdeviceError)?;
+        .await;
+    if matches!(&result, Err(idevice::IdeviceError::InstallationProxy(
+        idevice::installation_proxy::InstallationProxyError::OperationFailed(_)))) {
+        // Only an actual terminal proxy error, never a transport failure or string match.
+        terminal_rejection()?;
+    }
+    result.map_err(Error::IdeviceError)?;
 
     Ok(())
 }
@@ -79,6 +96,17 @@ pub async fn install_app_rsd(
     handshake: &mut RsdHandshake,
     app_path: &Path,
     progress_callback: impl Fn(u64) + Send + Sync,
+) -> Result<(), Report> {
+    install_app_rsd_with_gate(provider, handshake, app_path, progress_callback, || Ok(()), || Ok(())).await
+}
+
+pub async fn install_app_rsd_with_gate(
+    provider: &mut impl RsdProvider,
+    handshake: &mut RsdHandshake,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    before_submit: impl FnOnce() -> Result<(), Report>,
+    terminal_rejection: impl FnOnce() -> Result<(), Report>,
 ) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect_rsd(provider, handshake)
         .await
@@ -111,7 +139,9 @@ pub async fn install_app_rsd(
         "PackageType": "Developer"
     });
 
-    instproxy_client
+    before_submit()?;
+
+    let result = instproxy_client
         .install_with_callback(
             dir,
             Some(plist::Value::Dictionary(options)),
@@ -120,8 +150,13 @@ pub async fn install_app_rsd(
             },
             (),
         )
-        .await
-        .map_err(Error::IdeviceError)?;
+        .await;
+    if matches!(&result, Err(idevice::IdeviceError::InstallationProxy(
+        idevice::installation_proxy::InstallationProxyError::OperationFailed(_)))) {
+        // Only an actual terminal proxy error, never a transport failure or string match.
+        terminal_rejection()?;
+    }
+    result.map_err(Error::IdeviceError)?;
 
     Ok(())
 }

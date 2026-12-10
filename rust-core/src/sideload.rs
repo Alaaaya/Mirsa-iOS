@@ -92,14 +92,23 @@ impl SideloadingStorage for SwiftStorage {
         let set = self.0.set.ok_or_else(|| report!("storage not configured"))?;
         let k = CString::new(key).map_err(|e| report!("bad key: {e}"))?;
         let v = CString::new(value).map_err(|e| report!("bad value: {e}"))?;
+        crate::renewal_operation::checkpoint().map_err(|e| report!("{e}"))?;
         set(self.0.ctx, k.as_ptr(), v.as_ptr());
+        crate::renewal_operation::checkpoint().map_err(|e| report!("{e}"))?;
         Ok(())
     }
 
     fn retrieve(&self, key: &str) -> Result<Option<String>, Report> {
         let get = self.0.get.ok_or_else(|| report!("storage not configured"))?;
         let k = CString::new(key).map_err(|e| report!("bad key: {e}"))?;
+        crate::renewal_operation::checkpoint().map_err(|e| report!("{e}"))?;
         let p = get(self.0.ctx, k.as_ptr());
+        // Consume the Swift-owned allocation even when cancellation raced a read.
+        let control = crate::renewal_operation::checkpoint();
+        if control.is_err() {
+            if !p.is_null() { unsafe { libc::free(p as *mut c_void) }; }
+            control.map_err(|e| report!("{e}"))?;
+        }
         if p.is_null() {
             return Ok(None);
         }
@@ -162,6 +171,7 @@ fn init_crypto() {
 
 /// Call a Swift prompt on a blocking thread and return its answer.
 async fn ask(prompt: SendPtr, ctx: SendPtr, json: String) -> Option<String> {
+    if crate::renewal_operation::deny_prompt() { return None; }
     tokio::task::spawn_blocking(move || {
         let cb: extern "C" fn(*mut c_void, *const c_char) -> *mut c_char =
             unsafe { std::mem::transmute(prompt.0) };
@@ -294,7 +304,9 @@ async fn login(
         "team_type": team.r#type.clone().unwrap_or_default(),
     });
 
-    *session_lock().lock().await = Some(Session {
+    let mut slot = session_lock().lock().await;
+    crate::renewal_operation::checkpoint()?;
+    *slot = Some(Session {
         email,
         team,
         sideloader,
@@ -458,6 +470,7 @@ async fn install(
     progress: impl Fn(f64, &str) + Send + Sync + Clone + 'static,
 ) -> Result<serde_json::Value, String> {
     let _install_guard = install_lock().lock().await;
+    crate::renewal_operation::checkpoint()?;
     let workspace = crate::install_workspace::InstallWorkspace::new()?;
     let prepared = if Path::new(&app_path).extension().and_then(|e| e.to_str()) == Some("app") {
         snapshot_app(&workspace, Path::new(&app_path))?
@@ -468,6 +481,7 @@ async fn install(
             .map_err(|e| format!("Preparing app archive: {e}"))?;
         workspace.single_app(&extraction)?
     };
+    crate::renewal_operation::checkpoint()?;
     let pairing = std::fs::read(&pairing_path).map_err(|e| format!("Read pairing file: {e}"))?;
     progress(0.02, "Connecting to device");
     let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
@@ -538,21 +552,38 @@ async fn install(
     let info = read_info(&signed);
     let bundle_id = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).unwrap_or_default().to_string();
     let expires = profile_expiry(&signed);
+    let profile = std::fs::read(signed.join("embedded.mobileprovision")).ok().and_then(|b| profile_plist(&b));
+    let profile_uuid = profile.as_ref().and_then(|p| p.get("UUID")).and_then(|v| v.as_string()).unwrap_or_default();
+    let receipt = serde_json::json!({
+        "bundle_id": bundle_id, "expires": expires, "profile_uuid": profile_uuid,
+        "team_id": team.team_id, "install_confirmed": true,
+    });
+    crate::renewal_operation::record_target(&receipt)?;
+    if crate::renewal_operation::is_controlled()
+        && (bundle_id.is_empty() || profile_uuid.is_empty() || !expires.is_some_and(|value| value > 0))
+    {
+        return Err("Renewal signing result lacks bundle identity or profile expiry; installation was not submitted.".into());
+    }
     if install_intent == "setupInstall45" {
         crate::personal_sign::install_identity::preflight_setup(&signed, &mut tunnel, logger, &identity_snapshot).await?;
     } else {
         crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
     }
 
+    crate::renewal_operation::checkpoint()?;
     progress(0.5, "Installing");
     let p4 = progress.clone();
     let cb = move |pct: u64| p4(0.5 + (pct as f64 / 100.0) * 0.5, "Installing");
     let res = match tunnel {
         AppDeviceTunnel::Rsd { mut adapter, mut handshake } => {
-            isideload::sideload::install::install_app_rsd(&mut adapter, &mut handshake, &signed, cb).await
+            isideload::sideload::install::install_app_rsd_with_gate(&mut adapter, &mut handshake, &signed, cb, || {
+                crate::renewal_operation::before_submit().map_err(|e| rootcause::report!("{e}"))
+            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}"))).await
         }
         AppDeviceTunnel::Lockdown { provider, .. } => {
-            isideload::sideload::install::install_app(&provider, &signed, cb).await
+            isideload::sideload::install::install_app_with_gate(&provider, &signed, cb, || {
+                crate::renewal_operation::before_submit().map_err(|e| rootcause::report!("{e}"))
+            }, || crate::renewal_operation::record_rejected().map_err(|e| rootcause::report!("{e}"))).await
         }
     };
     // workspace owns only this operation; retained through the complete AFC upload.
@@ -561,6 +592,8 @@ async fn install(
         if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }
         format!("Install failed: {reason}")
     })?;
+    // Retain the sole durable device receipt until Swift acknowledges catalog write.
+    crate::renewal_operation::record_confirmed(&receipt)?;
     progress(1.0, "Done");
 
     Ok(serde_json::json!({
@@ -569,6 +602,8 @@ async fn install(
         "version": info.get("CFBundleShortVersionString").and_then(|v| v.as_string()).unwrap_or_default(),
         "expires": expires,
         "team_id": team.team_id,
+        "install_confirmed": true,
+        "profile_uuid": profile_uuid,
     }))
 }
 
@@ -818,6 +853,48 @@ pub unsafe extern "C" fn al_sl_login(
     write_result(res, out_json, out_error)
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_renewal_login(
+    operation: u64,
+    email: *const c_char,
+    password: *const c_char,
+    anisette_url: *const c_char,
+    prompt_cb: ALPromptCb,
+    ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let op = match crate::renewal_operation::get(operation) {
+        Ok(op) => op, Err(e) => return write_result(Err(e), out_json, out_error),
+    };
+    let email = opt_str(email, "");
+    let password = opt_str(password, "");
+    let url = opt_str(anisette_url, "");
+    let Some(cb) = prompt_cb else {
+        return write_result(Err("prompt callback required".into()), out_json, out_error);
+    };
+    let prompt = SendPtr(cb as usize);
+    let c = SendPtr(ctx as usize);
+    let control = op.clone();
+    let res = guarded("al_sl_login", move || {
+        runtime().block_on(crate::renewal_operation::run(op, login(email, password, Some(url), prompt, c)))
+    });
+    write_result(control.normalize_result(res), out_json, out_error)
+}
+
+/// Cancellation-aware session check used only by renewal callers.
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_renewal_session(operation: u64, out_json: *mut *mut c_char, out_error: *mut *mut c_char) -> i32 {
+    let op = match crate::renewal_operation::get(operation) {
+        Ok(op) => op, Err(e) => return write_result(Err(e), out_json, out_error),
+    };
+    let control = op.clone();
+    let res = guarded("renewal_session", || runtime().block_on(crate::renewal_operation::run(op, async {
+        Ok(serde_json::json!({ "active": session_lock().lock().await.is_some() }))
+    })));
+    write_result(control.normalize_result(res), out_json, out_error)
+}
+
 /// 1 when a session is active.
 #[no_mangle]
 pub extern "C" fn al_sl_is_logged_in() -> i32 {
@@ -868,6 +945,102 @@ pub unsafe extern "C" fn al_sl_install(
         runtime().block_on(install(pairing, app, dev, "install".into(), &logger, progress))
     });
     write_result(res, out_json, out_error)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_renewal_set_journal(
+    operation: u64, path: *const c_char, out_json: *mut *mut c_char, out_error: *mut *mut c_char,
+) -> i32 {
+    let res = crate::renewal_operation::get(operation).and_then(|op|
+        op.set_journal(PathBuf::from(opt_str(path, ""))).map(|_| serde_json::json!({"ready": true})));
+    write_result(res, out_json, out_error)
+}
+
+/// Read-only native evidence. Missing ProfileUUID is unknown, never evidence of success.
+/// A matching installed provisioning profile alone does not bind it to an installed app.
+async fn reconcile_renewal(pairing: String, path: String, logger: &Logger) -> Result<serde_json::Value, String> {
+    use idevice::services::installation_proxy::InstallationProxyClient;
+    use idevice::services::misagent::MisagentClient;
+    let mut receipt = crate::renewal_operation::journal::read(Path::new(&path))?;
+    if receipt["stage"] == "confirmed" || receipt["stage"] == "prepared" || receipt["stage"] == "rejected" { return Ok(receipt); }
+    let bundle = receipt["bundle_id"].as_str().filter(|s| !s.is_empty()).ok_or(crate::renewal_operation::UNKNOWN)?;
+    let uuid = receipt["profile_uuid"].as_str().filter(|s| !s.is_empty()).ok_or(crate::renewal_operation::UNKNOWN)?;
+    let pairing = std::fs::read(pairing).map_err(|e| format!("Read pairing file: {e}"))?;
+    let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
+    let mut client: InstallationProxyClient = dev_connect(&mut tunnel).await?;
+    let apps = client.get_apps(Some("Any"), Some(vec![bundle.to_string()])).await.map_err(|e| format!("Renewal evidence Lookup: {e:?}"))?;
+    let bound = apps.get(bundle).is_some_and(|app| app.as_dictionary().is_some_and(|d|
+        d.get("CFBundleIdentifier").and_then(|v| v.as_string()) == Some(bundle)
+        && d.get("ProfileUUID").and_then(|v| v.as_string()) == Some(uuid)));
+    if !bound { return Err(crate::renewal_operation::UNKNOWN.into()); }
+    let mut client: MisagentClient = dev_connect(&mut tunnel).await?;
+    let profiles = client.copy_all().await.map_err(|e| format!("Renewal evidence profiles: {e:?}"))?;
+    let matching = profiles.iter().filter_map(|p| profile_plist(p)).any(|p| {
+        let profile_id = p.get("UUID").and_then(|v| v.as_string());
+        let expires = p.get("ExpirationDate").and_then(|v| v.as_date()).map(|d| {
+            let t: std::time::SystemTime = d.into();
+            t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64()
+        });
+        profile_id == Some(uuid) && expires == receipt["expires"].as_f64()
+    });
+    if !matching { return Err(crate::renewal_operation::UNKNOWN.into()); }
+    receipt["stage"] = "confirmed".into();
+    receipt["install_confirmed"] = true.into();
+    crate::renewal_operation::journal::write(Path::new(&path), &receipt)?;
+    Ok(receipt)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_renewal_reconcile(
+    operation: u64, pairing_path: *const c_char, journal_path: *const c_char,
+    out_json: *mut *mut c_char, out_error: *mut *mut c_char,
+) -> i32 {
+    let op = match crate::renewal_operation::get(operation) {
+        Ok(op) => op, Err(e) => return write_result(Err(e), out_json, out_error),
+    };
+    let pairing = opt_str(pairing_path, "");
+    let path = opt_str(journal_path, "");
+    let res = guarded("al_sl_renewal_reconcile", move || {
+        let logger = Logger { cb: None, ctx: std::ptr::null_mut() };
+        runtime().block_on(crate::renewal_operation::run(op, reconcile_renewal(pairing, path, &logger)))
+    });
+    write_result(res, out_json, out_error)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_renewal_install(
+    operation: u64,
+    pairing_path: *const c_char,
+    app_path: *const c_char,
+    device_name: *const c_char,
+    progress_cb: ALProgressCb,
+    log_cb: exploit::ALLogCallback,
+    ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let op = match crate::renewal_operation::get(operation) {
+        Ok(op) => op, Err(e) => return write_result(Err(e), out_json, out_error),
+    };
+    let pairing = opt_str(pairing_path, "");
+    let app = opt_str(app_path, "");
+    let dev = opt_str(device_name, "iPhone");
+    let c = SendPtr(ctx as usize);
+    let pcb = progress_cb.map(|f| SendPtr(f as usize));
+    let control = op.clone();
+    let res = guarded("al_sl_install", move || {
+        let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };
+        let progress = move |f: f64, stage: &str| {
+            if let Some(p) = pcb {
+                let cb: extern "C" fn(*mut c_void, f64, *const c_char) = unsafe { std::mem::transmute(p.0) };
+                if let Ok(s) = CString::new(stage) {
+                    cb(c.0 as *mut c_void, f, s.as_ptr());
+                }
+            }
+        };
+        runtime().block_on(crate::renewal_operation::run(op, install(pairing, app, dev, "install".into(), &logger, progress)))
+    });
+    write_result(control.normalize_result(res), out_json, out_error)
 }
 
 /// Explicit update/fresh boundary for the native Apple-ID install pipeline.
@@ -1451,5 +1624,39 @@ mod owned_install_input_tests {
         let owned=snapshot_app(&install,&app).unwrap();
         assert!(app.exists()); drop(caller);
         assert_eq!(fs::read(owned.join("_CodeSignature/CodeResources")).unwrap(),b"seal");
+    }
+}
+
+#[cfg(test)]
+mod renewal_prompt_tests {
+    use super::*;
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    #[tokio::test]
+    async fn renewal_cached_prompt_survives_background_then_foreground() {
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        extern "C" fn callback(_: *mut c_void, _: *const c_char) -> *mut c_char {
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            unsafe { libc::strdup(b"choice\0".as_ptr().cast()) }
+        }
+        // Same pointer retained in a session, never a permanently denied callback.
+        let saved_prompt = SendPtr(callback as *const () as usize);
+        let ctx = SendPtr(0);
+        let bg_id = crate::renewal_operation::al_sl_renewal_create_with_policy(1);
+        let bg = crate::renewal_operation::get(bg_id).unwrap();
+        let result = crate::renewal_operation::run(bg, async {
+            assert!(ask(saved_prompt, ctx, "{}".into()).await.is_none());
+            crate::renewal_operation::checkpoint()
+        }).await;
+        crate::renewal_operation::al_sl_renewal_free(bg_id);
+        assert_eq!(result.unwrap_err(), crate::renewal_operation::FOREGROUND);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 0);
+        let id = crate::renewal_operation::al_sl_renewal_create_with_policy(0);
+        let fg = crate::renewal_operation::get(id).unwrap();
+        crate::renewal_operation::run(fg, async {
+            assert_eq!(ask(saved_prompt, ctx, "{}".into()).await.as_deref(), Some("choice"));
+            Ok(())
+        }).await.unwrap();
+        crate::renewal_operation::al_sl_renewal_free(id);
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
     }
 }

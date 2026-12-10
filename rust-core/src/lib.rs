@@ -24,6 +24,7 @@ mod discovery_transport;
 mod install_workspace;
 mod install_proxy_diagnostic;
 pub mod sideload;
+mod renewal_operation;
 
 // Re-export idevice-ffi's symbols into our staticlib (tunnel_create_rppairing,
 // afc_*, rsd_*, adapter_*, etc.) so Swift can call them directly.

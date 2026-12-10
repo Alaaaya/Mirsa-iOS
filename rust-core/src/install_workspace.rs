@@ -6,7 +6,9 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct InstallWorkspace { root: PathBuf }
 impl InstallWorkspace {
     pub(crate) fn new() -> Result<Self, String> {
-        Self::under(&std::env::temp_dir())
+        if let Some(parent) = crate::renewal_operation::workspace_parent() {
+            Self::under(&parent)
+        } else { Self::under(&std::env::temp_dir()) }
     }
     fn under(parent: &Path) -> Result<Self, String> {
         fs::create_dir_all(parent).map_err(|e| format!("Preparing install workspace: {e}"))?;
