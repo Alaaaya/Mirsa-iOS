@@ -417,8 +417,14 @@ struct PersonalProjectDetailView: View {
             return personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath
         }
         let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
-        let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
-        if let current { return (!configured && draft.tweakTargets?[comp.id] == nil ? personalText("Follow global setting", "حسب الإعداد العام") + " · " : "") + current.title }
+        if let current {
+            switch current {
+            case .direct: return personalText("Direct", "مباشر")
+            case .load_control: return "LoadControl"
+            case .shared_library: return personalText("Shared library", "مكتبة مشتركة")
+            case .separate_extension: return personalText("Separate extension", "امتداد منفصل")
+            }
+        }
         return tr("Invalid saved method. Pick again.", "طريقة محفوظة غير صالحة. اختار من جديد.", ckb: "ڕێگای پاشەکەوتکراو نادروستە. دووبارە هەڵبژێرە.", kmr: "Rêbaza tomarkirî nederbasdar e. Dîsa hilbijêre.")
     }
     private func methodIcon(_ m: InjectionMethod) -> String {
