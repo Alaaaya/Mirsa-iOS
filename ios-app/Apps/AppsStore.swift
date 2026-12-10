@@ -82,14 +82,14 @@ final class AppsStore: ObservableObject {
 
     private func restoreSavedDeveloperIdentity() {
         let start = Date()
-        savedDeveloperEmail = (try? Keychain.readLogin())?.email
+        savedDeveloperEmail = (try? Keychain.readLogin(noninteractive: true))?.email
         NSLog("[mirsa-session] stage=local-identity milliseconds=%.0f",
               Date().timeIntervalSince(start) * 1000)
     }
 
     private func ownsAccountRequest(_ generation: UUID, email: String) -> Bool {
         guard generation == accountGeneration,
-              let saved = (try? Keychain.readLogin())?.email else { return false }
+              let saved = (try? Keychain.readLogin(noninteractive: true))?.email else { return false }
         return Self.canonicalDeveloperEmail(saved) == Self.canonicalDeveloperEmail(email)
     }
     // Every write transfers ownership away from the suspended login, even
@@ -128,7 +128,9 @@ final class AppsStore: ObservableObject {
             }
         }
     }
-    private var renewals: [String: Task<Bool, Never>] = [:]
+    private var renewals: [String: Task<AppRenewalResult, Never>] = [:]
+    var renewalAccountVersion: UUID { accountGeneration }
+    private var renewalOperations: [String: RenewalOperation] = [:]
     private var deletingApps: Set<String> = []
     @Published var toast: String? = nil
     /// Bundle id of the Mirsa that installSelf just installed (to open it).
@@ -198,6 +200,7 @@ final class AppsStore: ObservableObject {
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }
+    private var catalogLoadFailure: String?
     private var dbURL: URL { Self.root.appendingPathComponent("apps.json") }
 
     /// iOS caches a file's code signature by inode, so a binary re-signed in
@@ -280,13 +283,110 @@ final class AppsStore: ObservableObject {
             // Status is useful to everyone; old technical install logs are owner-only.
             error = InstallErrorText.interrupted(arabic: L.isArabic)
         }
-        guard let d = try? Data(contentsOf: dbURL),
-              let a = try? JSONDecoder().decode([ManagedApp].self, from: d) else { return }
-        apps = a
+        do {
+            let data = try Data(contentsOf: dbURL)
+            apps = try JSONDecoder().decode([ManagedApp].self, from: data)
+            catalogLoadFailure = nil
+        } catch let failure as CocoaError where failure.code == .fileReadNoSuchFile {
+            catalogLoadFailure = nil
+        } catch {
+            catalogLoadFailure = error.localizedDescription
+            self.error = "تعذر قراءة مكتبة التطبيقات. افتح مرسى بعد فتح قفل الجهاز."
+        }
+    }
+
+    private func saveCatalog(_ values: [ManagedApp]) throws {
+        let data = try JSONEncoder().encode(values)
+        #if os(iOS)
+        try data.write(to: dbURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try data.write(to: dbURL, options: .atomic)
+        #endif
+        let handle = try FileHandle(forWritingTo: dbURL)
+        defer { try? handle.close() }
+        try handle.synchronize()
+        try RenewalFiles.syncDirectory(dbURL.deletingLastPathComponent())
     }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(apps) { try? d.write(to: dbURL, options: .atomic) }
+        do { try saveCatalog(apps) }
+        catch { self.error = "تعذر حفظ مكتبة التطبيقات: " + error.localizedDescription }
+    }
+
+    private func commitRenewal(_ app: ManagedApp) throws {
+        var updated = apps
+        guard let index = updated.firstIndex(where: { $0.id == app.id }) else {
+            throw SideloadError.message("تغيّرت مكتبة التطبيقات. بقي إثبات التجديد محفوظًا.")
+        }
+        updated[index] = app
+        try saveCatalog(updated)
+        apps = updated
+    }
+
+    private static var renewalReceipts: URL { root.appendingPathComponent("RenewalReceipts", isDirectory: true) }
+    private static func renewalReceipt(_ id: String) -> URL {
+        let name = id.utf8.map { String(format: "%02x", $0) }.joined()
+        return renewalReceipts.appendingPathComponent(name + ".json")
+    }
+
+    func preflightRenewalLibrary(background: Bool) throws {
+        // A failed catalog read is not an empty collection. Retry the actual read after unlock.
+        do {
+            let data = try Data(contentsOf: dbURL)
+            let decoded = try JSONDecoder().decode([ManagedApp].self, from: data)
+            if catalogLoadFailure != nil { apps = decoded }
+            catalogLoadFailure = nil
+            try RenewalFiles.prepare(dbURL, directory: false, background: background)
+        } catch let failure as CocoaError where failure.code == .fileReadNoSuchFile {
+            guard apps.isEmpty, catalogLoadFailure == nil else { throw failure }
+        }
+        try RenewalFiles.prepare(Self.renewalReceipts, directory: true, background: background)
+        try RenewalFiles.prepare(Self.renewalReceipts.appendingPathComponent("Workspaces", isDirectory: true), directory: true, background: background)
+        try RenewalFiles.writable(Self.root)
+        try RenewalFiles.writable(Self.renewalReceipts)
+        try RenewalFiles.writable(Self.renewalReceipts.appendingPathComponent("Workspaces", isDirectory: true))
+    }
+
+    private func preflightRenewal(_ app: ManagedApp, background: Bool) throws {
+        try preflightRenewalLibrary(background: background)
+        let source = Self.originalIPA(app.id)
+        let pairing = URL(fileURLWithPath: PairingController.pairingFilePath())
+        try RenewalFiles.prepare(source, directory: false, background: background)
+        try RenewalFiles.prepare(pairing, directory: false, background: background)
+    }
+
+    private func recoverRenewal(_ app: inout ManagedApp, operation: RenewalOperation, generation: UUID) async throws -> Bool {
+        let path = Self.renewalReceipt(app.id)
+        guard var receipt = try RenewalFiles.read(path) else {
+            // Pre-journal legacy unknown state lacks evidence. Never clear it on launch/retry.
+            if UserDefaults.standard.bool(forKey: "mirsa.renewal.unconfirmed." + app.id) {
+                throw SideloadError.renewalUnconfirmed
+            }
+            return false
+        }
+        if ["prepared", "rejected"].contains(receipt["stage"] as? String ?? "") {
+            // The native fsynced submission gate was never crossed.
+            try RenewalFiles.acknowledge(path)
+            return false
+        }
+        if receipt["stage"] as? String != "confirmed" {
+            receipt = try await operation.perform { try SideloadService.renewalReconcile(operation, path: path.path) }
+        }
+        guard generation == accountGeneration, !Task.isCancelled else { throw CancellationError() }
+        guard receipt["stage"] as? String == "confirmed",
+              let bundle = receipt["bundle_id"] as? String, !bundle.isEmpty,
+              let expiry = receipt["expires"] as? Double, expiry.isFinite, expiry > 0,
+              receipt["install_confirmed"] as? Bool == true else {
+            throw SideloadError.renewalUnconfirmed
+        }
+        guard app.installedBundleID == nil || app.installedBundleID == bundle else {
+            throw SideloadError.renewalUnconfirmed
+        }
+        app.installedBundleID = bundle
+        app.expires = Date(timeIntervalSince1970: expiry)
+        try commitRenewal(app)
+        try RenewalFiles.acknowledge(path)
+        return true
     }
 
     var containerApps: [ManagedApp] { apps.filter { $0.location == .container }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }
@@ -419,7 +519,14 @@ final class AppsStore: ObservableObject {
 
     // MARK: Account
 
+    private func cancelRenewals() {
+        MirsaRenewalCoordinator.cancel()
+        for op in renewalOperations.values { op.cancel() }
+        for work in renewals.values { work.cancel() }
+    }
+
     func signIn(email: String, password: String) async {
+        cancelRenewals()
         accountGeneration = UUID()
         let generation = accountGeneration
         account = nil
@@ -445,28 +552,45 @@ final class AppsStore: ObservableObject {
 
     /// Re-establish the session from Keychain without UI (launch / background).
     @discardableResult
-    func ensureSession() async -> Bool {
+    func ensureSession(renewal: RenewalOperation? = nil) async -> Bool {
         let generation = accountGeneration
         let statusStart = Date()
-        let loggedIn = await Task.detached { SideloadService.isLoggedIn }.value
+        if Task.isCancelled { return false }
+        // Controlled status reads can be cancelled while waiting on the native session lock.
+        let loggedIn: Bool
+        do {
+            if let renewal {
+                loggedIn = try await renewal.perform { try SideloadService.renewalSessionActive(renewal) }
+            } else { loggedIn = await Task.detached { SideloadService.isLoggedIn }.value }
+        } catch {
+            guard generation == accountGeneration else { return false }
+            self.error = error is CancellationError ? RenewalOperation.cancelledMessage : error.localizedDescription
+            return false
+        }
         NSLog("[mirsa-session] stage=session-lock milliseconds=%.0f",
               Date().timeIntervalSince(statusStart) * 1000)
         guard generation == accountGeneration else { return false }
         if loggedIn { return true }
         do {
-            guard let login = try Keychain.readLogin() else {
-                error = L.t("err.notSignedIn")
+            guard let login = try Keychain.readLogin(noninteractive: renewal?.noninteractive == true) else {
+                error = renewal == nil ? L.t("err.notSignedIn") : RenewalOperation.foregroundMessage
                 print("[mirsa-session] stage=restore outcome=credential-not-found")
                 return false
             }
             let start = Date()
             defer { NSLog("[mirsa-session] stage=restore-login milliseconds=%.0f",
                           Date().timeIntervalSince(start) * 1000) }
-            _ = try await Task.detached { try SideloadService.login(email: login.email, password: login.password) }.value
+            if let renewal {
+                _ = try await renewal.perform { try SideloadService.login(email: login.email, password: login.password, renewal: renewal) }
+            } else {
+                _ = try await Task.detached { try SideloadService.login(email: login.email, password: login.password) }.value
+            }
             return ownsAccountRequest(generation, email: login.email)
         } catch {
             guard generation == accountGeneration else { return false }
-            self.error = Self.withNextStep(error.localizedDescription)
+            if error is CancellationError { self.error = RenewalOperation.cancelledMessage }
+            else if renewal != nil, error is Keychain.Failure { self.error = RenewalOperation.foregroundMessage }
+            else { self.error = Self.withNextStep(error.localizedDescription) }
             return false
         }
     }
@@ -510,6 +634,7 @@ final class AppsStore: ObservableObject {
     }
 
     func signOut() {
+        cancelRenewals()
         if let owner = loginBusyOwner { releaseLoginBusy(owner) }
         accountGeneration = UUID()
         savedDeveloperEmail = nil
@@ -992,7 +1117,8 @@ final class AppsStore: ObservableObject {
 
     // MARK: Real apps
 
-    private func installAsReal(_ app: inout ManagedApp, vm: AppViewModel?, feedback: Bool = true) async -> Bool {
+    private func installAsReal(_ app: inout ManagedApp, vm: AppViewModel?, feedback: Bool = true, renewal: RenewalOperation? = nil) async -> Bool {
+        let generation = accountGeneration
         MirsaInstallActivity.shared.setPhase(.signing, title: app.name)
         var activitySucceeded = false
         let operation = MirsaOperationProgress.shared.begin(appID: app.id, phase: .signing)
@@ -1008,7 +1134,7 @@ final class AppsStore: ObservableObject {
         let alreadyReal = app.location == .real && apps.contains(where: { $0.id == app.id && $0.location == .real })
         if !alreadyReal && slotsLeft <= 0 { error = L.t("choice.full"); return false }
         guard await realAppNetworkReady(vm) else {
-            if errorOffersLocalDevVPN {
+            if renewal == nil && errorOffersLocalDevVPN {
                 let retryApp = app
                 vpnRetry = { [weak self, weak vm] in
                     guard let self else { return }
@@ -1018,7 +1144,7 @@ final class AppsStore: ObservableObject {
             }
             return false
         }
-        guard await ensureSession() else { return false }
+        guard await ensureSession(renewal: renewal) else { return false }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
         let ipa = Self.originalIPA(app.id).path
@@ -1026,8 +1152,8 @@ final class AppsStore: ObservableObject {
             if ArabicTranslatePrefs.isOn(app.id) {
                 throw SideloadError.message("التعريب بهالمسار لسا مو مدعوم. افتح التطبيق من مشاريع الشهادة ووقّعه مع «ترجم للعربي». [RT28-LEGACY-SCOPE]")
             }
-            let o = try await Task.detached {
-                try SideloadService.install(appPath: ipa) { f, stage in
+            let install: () throws -> [String: Any] = {
+                try SideloadService.install(appPath: ipa, renewal: renewal) { f, stage in
                     Task { @MainActor in
                         // The bridge mixes fixed milestones and transport callbacks under
                         // the same stage label. Keep icons indeterminate, never show synthetic %.
@@ -1040,42 +1166,96 @@ final class AppsStore: ObservableObject {
                         MirsaInstallActivity.shared.updateProgress(f)
                     }
                 }
-            }.value
+            }
+            let o: [String: Any]
+            if let renewal { o = try await renewal.perform(install) }
+            else { o = try await Task.detached { try install() }.value }
+            if renewal != nil {
+                guard o["install_confirmed"] as? Bool == true else { throw SideloadError.renewalUnconfirmed }
+                guard let bundleID = o["bundle_id"] as? String, !bundleID.isEmpty,
+                      let expiry = o["expires"] as? Double, expiry.isFinite, expiry > 0 else {
+                    // The native confirmed receipt stays durable until catalog ACK.
+                    throw SideloadError.message("تم تثبيت التطبيق، بس تعذر حفظ بياناته. بقي إثبات التجديد محفوظًا.")
+                }
+            }
+            guard generation == accountGeneration else { throw CancellationError() }
             app.location = .real
             app.installedBundleID = o["bundle_id"] as? String
             if let t = o["expires"] as? Double { app.expires = Date(timeIntervalSince1970: t) }
-            else { app.expires = Date().addingTimeInterval(7 * 86_400) }
+            else if renewal == nil { app.expires = Date().addingTimeInterval(7 * 86_400) }
             toast = L.f("toast.installed", app.name)
-            await refreshAccount()
+            if renewal == nil { await refreshAccount() }
             activitySucceeded = true
             return true
         } catch {
             operationOutcome = MirsaCompletionFeedback.outcome(for: error)
-            self.error = Self.withNextStep(Self.friendly(error))
+            guard generation == accountGeneration else { return false }
+            self.error = error is CancellationError ? RenewalOperation.cancelledMessage : Self.withNextStep(Self.friendly(error))
             return false
         }
     }
 
     /// Foreground, background and intents join the same per-app renewal.
     /// Resolve the current record and canonical original inside the operation.
-    private func renewCurrent(_ id: String, vm: AppViewModel?, feedback: Bool) async -> Bool {
-        if let existing = renewals[id] { return await existing.value }
-        let task = Task { @MainActor [weak self] in
-            guard let self, var current = self.apps.first(where: { $0.id == id && $0.location == .real }) else { return false }
-            if await self.installAsReal(&current, vm: vm, feedback: feedback) {
-                self.upsert(current)
-                return true
+    private func renewCurrent(_ id: String, vm: AppViewModel?, feedback: Bool, backgroundOnly: Bool = false) async -> AppRenewalResult {
+        let generation = accountGeneration
+        if let existing = renewals[id] {
+            // A background entry must never inherit an interactive operation.
+            guard !backgroundOnly || renewalOperations[id]?.noninteractive == true else { return .busy }
+            let control = renewalOperations[id]
+            let result = await withTaskCancellationHandler(operation: {
+                if Task.isCancelled { control?.cancel(); existing.cancel() }
+                return await existing.value
+            }, onCancel: { control?.cancel(); existing.cancel() })
+            return !Task.isCancelled && generation == accountGeneration ? result : .cancelled
+        }
+        guard !Task.isCancelled else { return .cancelled }
+        guard renewals.isEmpty && busy == nil && !deletingApps.contains(id) else { return .busy }
+        let renewal = RenewalOperation(noninteractive: backgroundOnly)
+        renewal.journalPath = Self.renewalReceipt(id).path
+        renewalOperations[id] = renewal
+        let task = Task { @MainActor [weak self] () -> AppRenewalResult in
+            guard let self, var current = self.apps.first(where: { $0.id == id && $0.location == .real }) else {
+                return .failed("التطبيق مو موجود بمكتبة مرسى.")
             }
-            return false
+            do {
+                try self.preflightRenewal(current, background: backgroundOnly)
+                if try await self.recoverRenewal(&current, operation: renewal, generation: generation) {
+                    guard generation == self.accountGeneration else { return .cancelled }
+                    return .renewed
+                }
+                guard generation == self.accountGeneration, !Task.isCancelled else { return .cancelled }
+                if await self.installAsReal(&current, vm: vm, feedback: feedback, renewal: renewal) {
+                    guard generation == self.accountGeneration else { return .cancelled }
+                    try self.commitRenewal(current)
+                    // Never remove the sole proof before the durable catalog acknowledgement.
+                    try RenewalFiles.acknowledge(Self.renewalReceipt(id))
+                    return .renewed
+                }
+                guard generation == self.accountGeneration, !Task.isCancelled else { return .cancelled }
+                if let receipt = try RenewalFiles.read(Self.renewalReceipt(id)), receipt["stage"] as? String == "submitted" { return .unconfirmed }
+                return .failed(self.error ?? RenewalOperation.foregroundMessage)
+            } catch is CancellationError { return .cancelled }
+            catch SideloadError.renewalUnconfirmed { return .unconfirmed }
+            catch SideloadError.renewalForegroundRequired { return .foregroundRequired }
+            catch { return .failed(error.localizedDescription) }
         }
         renewals[id] = task
-        let succeeded = await task.value
+        let result = await withTaskCancellationHandler(operation: {
+            if Task.isCancelled { renewal.cancel(); task.cancel() }
+            return await task.value
+        }, onCancel: { renewal.cancel(); task.cancel() })
+        renewalOperations[id] = nil
         renewals[id] = nil
-        return succeeded
+        return !Task.isCancelled && generation == accountGeneration ? result : .cancelled
     }
 
-    func refresh(_ app: ManagedApp, vm: AppViewModel?) async {
-        _ = await renewCurrent(app.id, vm: vm, feedback: true)
+    @discardableResult
+    func refresh(_ app: ManagedApp, vm: AppViewModel?, backgroundOnly: Bool = false) async -> AppRenewalResult {
+        let generation = accountGeneration
+        let result = await renewCurrent(app.id, vm: vm, feedback: !backgroundOnly, backgroundOnly: backgroundOnly)
+        if generation == accountGeneration, !result.succeeded { error = result.message }
+        return result
     }
 
     /// Re-install every real app (new 7-day profile). Used by the button,
@@ -1098,24 +1278,32 @@ final class AppsStore: ObservableObject {
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
     /// last failure's reason (nil when everything renewed), like before.
-    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = true) async -> RefreshReport {
+    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = false, renewContainers: Bool = true, backgroundOnly: Bool = false) async -> RefreshReport {
         var report = RefreshReport()
+        let generation = accountGeneration
         let due = { (exp: Date?) -> Bool in
             guard let w = withinDays, let exp else { return true }
             return exp.timeIntervalSinceNow <= Double(w) * 86_400
         }
         for app in realApps where due(app.expires) {
+            if Task.isCancelled || generation != accountGeneration {
+                report.failed.append((app.name, "تم إلغاء التجديد."))
+                continue
+            }
             error = nil
-            if await renewCurrent(app.id, vm: vm, feedback: false) {
+            let renewed = await renewCurrent(app.id, vm: vm, feedback: false, backgroundOnly: backgroundOnly)
+            if renewed.succeeded && generation == accountGeneration {
                 report.renewed.append(app.name)
             } else {
-                report.failed.append((app.name, error ?? L.t("refresh.failedGeneric")))
+                let reason = Task.isCancelled || generation != accountGeneration
+                    ? RenewalOperation.cancelledMessage : renewed.message
+                report.failed.append((app.name, reason))
             }
         }
         error = report.failed.last?.reason
-        report.containers = await resignContainerIfCertChanged()
+        if renewContainers && !Task.isCancelled && generation == accountGeneration { report.containers = await resignContainerIfCertChanged() }
         if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
-        if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
+        if includeLegacySelf, MirsaNativeRefresh.isReady, !Task.isCancelled, generation == accountGeneration, withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()
             await installSelf(vm: vm, feedback: false)
         }
@@ -1125,6 +1313,7 @@ final class AppsStore: ObservableObject {
     // MARK: Move / delete
 
     func move(_ app: ManagedApp, to location: AppLocation, vm: AppViewModel?) async {
+        guard renewals[app.id] == nil else { error = Self.busyMessage(); return }
         var a = app
         switch location {
         case .real:
@@ -1144,6 +1333,7 @@ final class AppsStore: ObservableObject {
     }
 
     func delete(_ app: ManagedApp, vm: AppViewModel?) async {
+        guard renewals[app.id] == nil else { error = Self.busyMessage(); return }
         guard deletingApps.insert(app.id).inserted else { return }
         defer { deletingApps.remove(app.id) }
         guard let current = apps.first(where: { $0.id == app.id }) else { return }
@@ -1404,22 +1594,33 @@ final class AppsStore: ObservableObject {
 
     nonisolated static func registerBackgroundTask() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: bgTaskID, using: nil) { task in
+            let completion = RenewalBackgroundCompletion(task)
             let work = Task { @MainActor in
-                if GitHubWatcher.shared.autoInstall { await GitHubWatcher.shared.checkAll(install: true) }
-                await AutoUpdateRunner.runAll(vm: AppViewModel.shared)
-                let n = await AppsStore.shared.refreshAll(vm: AppViewModel.shared, withinDays: 2)
-                AppsStore.shared.scheduleBackgroundRefresh()
-                task.setTaskCompleted(success: n >= 0)
+                let store = AppsStore.shared
+                let result = await MirsaRenewalCoordinator.run(
+                    store: store, vm: AppViewModel.shared ?? AppViewModel(),
+                    withinDays: 2, backgroundOnly: true)
+                store.scheduleBackgroundRefresh()
+                completion.finish(result.succeeded && !Task.isCancelled)
             }
-            task.expirationHandler = { work.cancel() }
+            task.expirationHandler = { work.cancel(); completion.finish(false) }
         }
     }
 
     func scheduleBackgroundRefresh() {
+        if UIApplication.shared.applicationState == .active {
+            do {
+                try preflightRenewalLibrary(background: false)
+                for app in realApps { try preflightRenewal(app, background: false) }
+            } catch {
+                error = "تجديد الخلفية يحتاج فتح مرسى والتحقق من ملفاته: " + error.localizedDescription
+            }
+        }
         scheduleExpiryReminders()
         guard autoRefresh, !realApps.isEmpty || !GitHubWatcher.shared.sources.isEmpty else { return }
-        let req = BGProcessingTaskRequest(identifier: Self.bgTaskID)
-        req.requiresNetworkConnectivity = true
+        // Replace any old processing request using this identifier.
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.bgTaskID)
+        let req = BGAppRefreshTaskRequest(identifier: Self.bgTaskID)
         // Aim for ~2 days before the soonest expiry; iOS decides the exact time.
         let soon = nextRenewal?.addingTimeInterval(-2 * 86_400) ?? Date().addingTimeInterval(86_400)
         req.earliestBeginDate = max(Date().addingTimeInterval(3_600), soon)
@@ -1435,3 +1636,12 @@ func MirsaRelaunchSelf() -> Int32
 
 @_silgen_name("MirsaProcessFlags")
 func MirsaProcessFlags() -> UnsafeMutablePointer<CChar>?
+private final class RenewalBackgroundCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: BGTask?
+    init(_ task: BGTask) { self.task = task }
+    func finish(_ success: Bool) {
+        lock.lock(); let current = task; task = nil; lock.unlock()
+        current?.setTaskCompleted(success: success)
+    }
+}

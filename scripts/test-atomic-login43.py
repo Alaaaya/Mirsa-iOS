@@ -128,10 +128,11 @@ with tempfile.TemporaryDirectory() as directory:
     assert 'legacyEmail' not in result.stdout and 'newPassword' not in result.stdout
     print(result.stdout, end='')
 store = (root/'ios-app/Apps/AppsStore.swift').read_text()
-login = store.split('    func signIn(email:',1)[1].split('    func ensureSession()',1)[0]
+login = store.split('    func signIn(email:',1)[1].split('    func ensureSession(',1)[0]
 assert 'try Keychain.writeLogin(email: email, password: password)' in login
 assert 'Keychain.write("appleid.email"' not in store and 'Keychain.write("appleid.password"' not in store
-assert 'try Keychain.readLogin()' in store
+restore = store.split('    func ensureSession(', 1)[1].split('    func refreshAccount()', 1)[0]
+assert 'try Keychain.readLogin(noninteractive: renewal?.noninteractive == true)' in restore
 handoff = store.split('nonisolated static func importHandoffIfNeeded()',1)[1].split('@Published var launchCandidate',1)[0]
 assert handoff.index('catch { return }') < handoff.index('ud.set(true')
 print('PASS all developer login/save/restore routes consume one committed record and failed handoff remains retryable')

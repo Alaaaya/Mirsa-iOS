@@ -12,11 +12,11 @@ final class MirsaNativeRefresh {
     static let isReady = false
     private init() {}
     static var statusMessage: String {
-        tr5("Mirsa renews itself last. iOS closes Mirsa when the renewed copy is installed; reopen Mirsa to see the result.",
-            "مرسى بيجدّد حالو بالآخر. iOS بيسكّر مرسى لما تنزل النسخة المجدّدة؛ افتح مرسى من جديد لتشوف النتيجة.",
-            de: "Mirsa erneuert sich zuletzt selbst. iOS schließt Mirsa, sobald die erneuerte Kopie installiert ist; Mirsa erneut öffnen, um das Ergebnis zu sehen.",
-            ckb: "میرسا لە کۆتاییدا خۆی نوێ دەکاتەوە. iOS میرسا دادەخات کاتێک وەشانی نوێکراوە دادەمەزرێت؛ میرسا دووبارە بکەرەوە بۆ بینینی ئەنجام.",
-            kmr: "Mirsa herî dawî xwe nû dike. Dema kopiya nûkirî tê sazkirin iOS Mirsa digire; ji bo dîtina encamê Mirsa dîsa veke.")
+        tr5("Mirsa self-renewal is paused while session preservation is verified.",
+            "تجديد مرسى نفسه متوقف لحين التأكد من بقاء جلسة الحساب.",
+            de: "Mirsas Selbsterneuerung ist bis zur Prüfung des Sitzungserhalts pausiert.",
+            ckb: "نوێکردنەوەی خۆی میرسا تا پشتڕاستکردنەوەی پاراستنی دانیشتن وەستێنراوە.",
+            kmr: "Nûkirina Mirsa bi xwe heta piştrastkirina parastina danişînê hatiye rawestandin.")
     }
     /// Re-sign + reinstall the running bundle. Throws on any recorded failure.
     func refresh(store: AppsStore, vm: AppViewModel) async throws {
@@ -102,8 +102,12 @@ struct MirsaRenewalResult {
 enum MirsaRenewalCoordinator {
     enum ContainerPolicy { case changedCertificateOnly, all }
     private static var running = false
+    private static var stopped = false
+    private static var sessionOperation: RenewalOperation?
+    static func cancel() { stopped = true; sessionOperation?.cancel() }
     static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil,
-                    containerPolicy: ContainerPolicy = .changedCertificateOnly) async -> MirsaRenewalResult {
+                    containerPolicy: ContainerPolicy = .changedCertificateOnly, backgroundOnly: Bool = false) async -> MirsaRenewalResult {
+        guard !Task.isCancelled else { return failure("تم إلغاء التجديد.") }
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
             return failure(tr5("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من ملف الاقتران.", de: "LocalDevVPN aktivieren und Kopplungsdatei prüfen.", ckb: "LocalDevVPN چالاک بکە و فایلی هاوتاکردن بپشکنە.", kmr: "LocalDevVPN çalak bike û pelê cotkirinê kontrol bike."))
@@ -112,34 +116,64 @@ enum MirsaRenewalCoordinator {
             return failure(tr5("Mirsa is busy. Try again later.", "مرسى مشغول، جرّب بعد شوي.", de: "Mirsa ist beschäftigt. Später erneut versuchen.", ckb: "میرسا سەرقاڵە. دواتر هەوڵ بدە.", kmr: "Mirsa mijûl e. Paşê biceribîne."))
         }
         running = true
-        defer { running = false }
-        guard await store.ensureSession() else {
-            return failure(L.t("err.notSignedIn"))
+        defer { running = false; sessionOperation = nil }
+        stopped = false
+        let generation = store.renewalAccountVersion
+        do { try store.preflightRenewalLibrary(background: backgroundOnly) }
+        catch { return failure(error.localizedDescription) }
+        let session = RenewalOperation(noninteractive: backgroundOnly)
+        sessionOperation = session
+        guard await store.ensureSession(renewal: session) else {
+            return failure(store.error ?? RenewalOperation.foregroundMessage)
         }
         store.error = nil
-        await store.refreshAccount()
-        let report = await store.refreshAllDetailed(vm: vm, withinDays: withinDays, includeLegacySelf: false)
+        guard !Task.isCancelled, !stopped, generation == store.renewalAccountVersion else {
+            return failure("تم إلغاء التجديد.")
+        }
+        // Account-info can itself ask for a certificate. Never use that interactive
+        // legacy call as background renewal preflight. Signing reads its own session.
+        let report = await store.refreshAllDetailed(vm: vm, withinDays: withinDays, includeLegacySelf: false, renewContainers: !backgroundOnly && containerPolicy == .changedCertificateOnly, backgroundOnly: backgroundOnly)
         var lines = [L.f("refresh.report.ok", report.renewed.count, report.attempted)]
         for item in report.failed { lines.append("\(item.name): \(item.reason)") }
+        guard !Task.isCancelled, !stopped, generation == store.renewalAccountVersion else {
+            lines.append("تم إلغاء التجديد.")
+            return MirsaRenewalResult(succeeded: false, message: lines.joined(separator: "\n"))
+        }
+        var containersOK = true
+        if backgroundOnly {
+            // Container signing writes in place and has no cancellable transaction yet.
+            // Do not invoke its interactive legacy bridge in the background.
+            if !store.containerApps.isEmpty {
+                lines.append("افتح مرسى لتجديد تطبيقات الحاوية.")
+                containersOK = false
+            }
+        } else {
         switch containerPolicy {
         case .changedCertificateOnly:
-            for result in report.containers { lines.append(containerLine(result)) }
+            for result in report.containers {
+                lines.append(containerLine(result))
+                if case .failed = result.outcome { containersOK = false }
+            }
         case .all:
-            var stopped = false
+            var stopContainers = false
             for app in store.apps where app.location == .container {
+                if Task.isCancelled || Self.stopped || generation != store.renewalAccountVersion {
+                    lines.append("تم إلغاء التجديد."); containersOK = false; break
+                }
                 let outcome: AppsStore.ContainerResignOutcome
-                if stopped {
+                if stopContainers {
                     outcome = .skipped(tr5("Not attempted after an earlier failure or skip.", "ما جربنا بعد فشل أو تخطي سابق.", de: "Nach vorherigem Fehler oder Überspringen nicht versucht.", ckb: "دوای هەڵە یان تێپەڕاندنی پێشوو هەوڵ نەدرا.", kmr: "Piştî têkçûn an derbaskirina berê nehat ceribandin."))
                 } else {
                     store.error = nil
                     outcome = await store.resign(app)
                     switch outcome {
                     case .completed: break
-                    case .failed, .skipped: stopped = true
+                    case .failed, .skipped: stopContainers = true; containersOK = false
                     }
                 }
                 lines.append(containerLine(AppsStore.ContainerResignResult(name: app.name, outcome: outcome)))
             }
+        }
         }
         // Mirsa itself goes LAST: iOS terminates this process when the renewed
         // copy replaces it. Only when due (or when no window was given).
@@ -159,7 +193,7 @@ enum MirsaRenewalCoordinator {
             }
         }
         // Never hide partial failure: any failed app or Mirsa step is not success.
-        let ok = selfOK && report.failed.isEmpty
+        let ok = selfOK && containersOK && report.failed.isEmpty && !Task.isCancelled && !stopped && generation == store.renewalAccountVersion
         return MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
     }
 

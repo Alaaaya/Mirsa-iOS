@@ -19,11 +19,16 @@ let kSecAttrAccount = "account", kSecReturnData = "returnData", kSecMatchLimit =
 let kSecMatchLimitOne = "one", kSecMatchLimitAll = "all", kSecValueData = "data"
 let kSecAttrAccessible = "accessible", kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly = "afterFirstUnlock"
 let kSecReturnAttributes = "attributes"
+let kSecUseAuthenticationUI = "authenticationUI", kSecUseAuthenticationUIFail = "failWithoutUI"
 func SecItemCopyMatching(_ q: CFDictionary, _ out: UnsafeMutablePointer<AnyObject?>) -> OSStatus { fatalError("real storage forbidden") }
 func SecItemUpdate(_ q: CFDictionary, _ changes: CFDictionary) -> OSStatus { fatalError("real storage forbidden") }
 func SecItemAdd(_ q: CFDictionary, _ out: UnsafeMutablePointer<AnyObject?>?) -> OSStatus { fatalError("real storage forbidden") }
 func SecItemDelete(_ q: CFDictionary) -> OSStatus { fatalError("real storage forbidden") }
 #endif
+// Native scope is mocked. These tests execute only injected Keychain operations.
+var noninteractiveRenewal: Int32 = 0
+func al_sl_renewal_is_noninteractive() -> Int32 { noninteractiveRenewal }
+func al_sl_renewal_require_foreground() {}
 '''
 checks = r'''
 final class Fixture {
@@ -33,11 +38,15 @@ final class Fixture {
     var addStatus: OSStatus = errSecSuccess
     var updates = 0, adds = 0, reads = 0
     var expectedCategory = "appleid.password"
+    var expectsNoUI = false
     func query(_ raw: CFDictionary) {
         let q = raw as! [String: Any]
         precondition(q[kSecAttrService as String] as? String == "com.aircard.sideloader")
         precondition(q[kSecAttrAccount as String] as? String == expectedCategory)
         precondition(q["accessGroup"] == nil)
+        if expectsNoUI {
+            precondition(q[kSecUseAuthenticationUI as String] as? String == kSecUseAuthenticationUIFail as String)
+        } else { precondition(q[kSecUseAuthenticationUI as String] == nil) }
     }
     var adapter: Keychain.SecurityOperations {
         .init(copy: { raw, output in
@@ -95,6 +104,23 @@ expectFailure(-25308) { try Keychain.write("appleid.password", "new", using: f.a
 precondition(f.updateStatuses.isEmpty)
 f.expectedCategory = "kv.SECRET_DYNAMIC_KEY"; f.readStatus = -34018
 expectFailure(-34018) { _ = try Keychain.read(f.expectedCategory, using: f.adapter) }
+// Explicit Swift credential reads and native scoped signing reads/writes must all fail without UI.
+let bg = Fixture()
+bg.expectsNoUI = true
+_ = try Keychain.read("appleid.password", noninteractive: true, using: bg.adapter)
+noninteractiveRenewal = 1
+_ = try Keychain.read("appleid.password", using: bg.adapter)
+try Keychain.write("appleid.password", "background", using: bg.adapter)
+bg.updateStatuses = [errSecItemNotFound]
+try Keychain.write("appleid.password", "background", using: bg.adapter)
+precondition(bg.adds == 1)
+bg.updateStatuses = [-25308]
+expectFailure(-25308) { try Keychain.write("appleid.password", "background", using: bg.adapter) }
+precondition(bg.adds == 1)
+noninteractiveRenewal = 0
+bg.expectsNoUI = false
+_ = try Keychain.read("appleid.password", using: bg.adapter)
+print("PASS scoped and explicit no-UI Keychain reads, scoped update/add, locked-update preservation and policy isolation")
 print("PASS production developer Keychain read/update/add preservation, exact status, duplicate race and attribute stability")
 '''
 with tempfile.TemporaryDirectory() as directory:
@@ -105,10 +131,10 @@ with tempfile.TemporaryDirectory() as directory:
     assert 'SECRET' not in result.stdout and 'SECRET' not in result.stderr
     print(result.stdout,end='')
 store = (root/'ios-app/Apps/AppsStore.swift').read_text()
-restore = store.split('    func ensureSession()',1)[1].split('    func refreshAccount()',1)[0]
-assert 'try Keychain.readLogin()' in restore
+restore = store.split('    func ensureSession(',1)[1].split('    func refreshAccount()',1)[0]
+assert 'try Keychain.readLogin(noninteractive: renewal?.noninteractive == true)' in restore
 assert 'Keychain.wipe' not in restore and 'Keychain.set' not in restore
-login = store.split('    func signIn(email:',1)[1].split('    func ensureSession()',1)[0]
+login = store.split('    func signIn(email:',1)[1].split('    func ensureSession(',1)[0]
 assert 'try Keychain.writeLogin(email: email, password: password)' in login
 assert 'Keychain.write("appleid.email"' not in login and 'Keychain.write("appleid.password"' not in login
 refresh = (root/'ios-app/Apps/MirsaNativeRefresh.swift').read_text()

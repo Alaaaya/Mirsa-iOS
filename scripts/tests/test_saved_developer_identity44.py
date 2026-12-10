@@ -7,9 +7,11 @@ import os, subprocess, tempfile
 root = Path(__file__).resolve().parents[2]
 source = (root / "ios-app/Apps/AppsStore.swift").read_text()
 view = (root / "ios-app/Apps/AppsView.swift").read_text()
+bridge = (root / "ios-app/Apps/SideloadService.swift").read_text()
+renewal = "final class RenewalOperation:" + bridge.split("final class RenewalOperation:", 1)[1].split("\nenum SideloadError:", 1)[0]
 helpers = source[source.index("    private var loginBusyOwner"):source.index("    @Published var progress:")]
 helpers = helpers.replace("@Published ", "")
-account = source[source.index("    func signIn(email:"):source.index("    /// Team ID of the certificate")]
+account = source[source.index("    private func cancelRenewals()"):source.index("    /// Team ID of the certificate")]
 assert source.index("restoreSavedDeveloperIdentity()", source.index("    private init()")) < source.index("Self.cleanNestedLeftovers()", source.index("    private init()"))
 assert 'Task { await store.refreshAccount() }' in view
 assert 'store.account?.email ?? store.savedDeveloperEmail' in view
@@ -24,6 +26,8 @@ final class State: @unchecked Sendable {
     var session: String? = "Saved@Example.com"
     var failInfo = false
     var failLogin = false
+    var foregroundRequired = false
+    var credentialReadModes: [Bool] = []
     var nextLogin: Gate?
     var nextInfo: Gate?
     func withLock<T>(_ body: (State) throws -> T) rethrows -> T {
@@ -51,8 +55,20 @@ final class Gate: @unchecked Sendable {
     func open() { release.signal() }
 }
 enum Fixture { static let state = State() }
+// Native control is mocked here; the separate renewal-control harness tests Rust.
+func al_sl_renewal_create_with_policy(_ policy: Int32) -> UInt64 { 1 }
+func al_sl_renewal_cancel(_ id: UInt64) {}
+func al_sl_renewal_free(_ id: UInt64) {}
+enum SideloadError: Error { case message(String), renewalUnconfirmed, renewalForegroundRequired }
+enum MirsaRenewalCoordinator { static func cancel() {} }
 enum Keychain {
-    static func readLogin() throws -> Login? { Fixture.state.withLock { $0.saved } }
+    struct Failure: Error {}
+    static func readLogin(noninteractive: Bool = false) throws -> Login? {
+        Fixture.state.withLock { state in
+            state.credentialReadModes.append(noninteractive)
+            return state.saved
+        }
+    }
     static func writeLogin(email: String, password: String) throws {
         Fixture.state.withLock { $0.saved = Login(email: email, password: password) }
     }
@@ -61,11 +77,15 @@ enum Keychain {
 enum L { static func t(_ s: String) -> String { s } }
 enum SideloadService {
     static var isLoggedIn: Bool { Fixture.state.withLock { $0.session != nil } }
-    static func login(email: String, password: String) throws -> [String: Any] {
+    static func renewalSessionActive(_ operation: RenewalOperation) throws -> Bool { isLoggedIn }
+    static func login(email: String, password: String, renewal: RenewalOperation? = nil) throws -> [String: Any] {
         let input = Fixture.state.withLock { s -> (Gate?, Bool) in
             let gate = s.nextLogin; s.nextLogin = nil; return (gate, s.failLogin)
         }
         input.0?.block()
+        if renewal != nil && Fixture.state.withLock({ $0.foregroundRequired }) {
+            throw SideloadError.renewalForegroundRequired
+        }
         if input.1 { throw Failure.offline }
         // Model the existing Rust behavior deliberately: stale commits are NOT fixed here.
         Fixture.state.withLock { $0.session = email }
@@ -89,6 +109,8 @@ struct AccountState {
 @MainActor final class AppsStore {
     var account: AccountState?; var savedDeveloperEmail: String?
     private var accountGeneration = UUID()
+    private var renewals: [String: Task<Bool, Never>] = [:]
+    private var renewalOperations: [String: RenewalOperation] = [:]
     var error: String?; var needsRepair = false
     static var isSetupMode = false
     var containerCertMismatch = false
@@ -173,6 +195,30 @@ tests = r'''
         precondition(store.busy == nil && store.account == nil)
         let empty = AppsStore()
         precondition(empty.savedDeveloperEmail == nil && empty.account == nil)
+        // A modeled expired-session challenge exits without changing saved credentials.
+        let background = AppsStore()
+        Fixture.state.withLock { state in
+            state.session = nil
+            state.saved = Login(email: "background@example.com", password: "unchanged")
+            state.failLogin = false
+            state.foregroundRequired = true
+            state.credentialReadModes = []
+        }
+        let challenged = await background.ensureSession(renewal: RenewalOperation())
+        precondition(!challenged)
+        precondition(Fixture.state.withLock { state in
+            state.session == nil && state.saved?.password == "unchanged"
+                && !state.credentialReadModes.isEmpty && state.credentialReadModes.allSatisfy { $0 }
+        })
+        // A silent restore also uses no-UI for its final ownership recheck.
+        Fixture.state.withLock { $0.foregroundRequired = false; $0.credentialReadModes = [] }
+        let restored = await background.ensureSession(renewal: RenewalOperation())
+        precondition(restored)
+        precondition(Fixture.state.withLock { state in
+            state.session == "background@example.com" && state.saved?.password == "unchanged"
+                && state.credentialReadModes.count >= 2 && state.credentialReadModes.allSatisfy { $0 }
+        })
+        print("PASS production controlled restore challenge-exit and silent restore use no-UI credential and ownership reads")
         print("PASS extracted production methods: saved presentation, failed verify retention, credential restore, independent remote mismatch, suspended refresh switch/logout, suspended login logout release, newer login ownership, unrelated same-text busy ownership, login failure, empty cache")
         print("LIMIT: modeled stale Rust session commits persist; no native SDK/first-frame timing claim")
     }
@@ -180,7 +226,7 @@ tests = r'''
 '''
 with tempfile.TemporaryDirectory() as temp:
     swift = Path(temp) / "Identity.swift"
-    swift.write_text(harness + helpers + account + tests)
+    swift.write_text(harness.replace("@MainActor final class AppsStore {", renewal + "\n@MainActor final class AppsStore {") + helpers + account + tests)
     executable = str(Path(temp) / "identity")
     subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-swift-version", "5", "-parse-as-library", str(swift), "-o", executable], check=True)
     subprocess.run([executable], check=True, timeout=30)

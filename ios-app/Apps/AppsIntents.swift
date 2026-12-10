@@ -121,38 +121,37 @@ struct RefreshAppIntent: AppIntent {
         guard vm.vpnUp else {
             return .result(dialog: IntentDialog(stringLiteral: tr("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من صحة ملف الاقتران.")))
         }
-        guard await store.ensureSession() else {
-            return .result(dialog: IntentDialog(stringLiteral: L.t("err.notSignedIn")))
-        }
+        do { try store.preflightRenewalLibrary(background: true) }
+        catch { return .result(dialog: IntentDialog(stringLiteral: error.localizedDescription)) }
         guard let target = store.apps.first(where: { $0.id == app.id && $0.location == .real }) else {
             return .result(dialog: IntentDialog(stringLiteral: tr("App not found in Mirsa.", "التطبيق مو موجود بـMirsa.")))
         }
-        store.error = nil
-        await store.refresh(target, vm: vm)
-        if let e = store.error {
-            return .result(dialog: IntentDialog(stringLiteral: "\(target.name): \(e)"))
-        }
-        return .result(dialog: IntentDialog(stringLiteral: L.f("toast.refreshed", 1)))
+        let result = await store.refresh(target, vm: vm, backgroundOnly: true)
+        return .result(dialog: IntentDialog(stringLiteral: result.message))
     }
 }
 
 struct RefreshAllAppsIntent: AppIntent {
-    static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands.")
-    static var openAppWhenRun = true
+    static var title: LocalizedStringResource { "تجديد كل التطبيقات" }
+    static var description = IntentDescription("يجدد التطبيقات بالخلفية عند توفر جلسة صالحة وLocalDevVPN. قد يطلب فتح مرسى، ولا يضمن iOS الإكمال أثناء القفل.")
+    static var openAppWhenRun = false
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { .background }
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
-        await AutoUpdateRunner.runAll(vm: AppViewModel.shared, minimumInterval: 0)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(), containerPolicy: .all)
+            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(), containerPolicy: .all, backgroundOnly: true)
         let succeeded = result.succeeded
         let message = result.message
         let center = UNUserNotificationCenter.current()
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        // Authorization is requested by existing foreground notification settings only.
+        let settings = await center.notificationSettings()
         let content = UNMutableNotificationContent()
         content.title = "Mirsa"; content.body = message; content.sound = .default
-        try? await center.add(UNNotificationRequest(identifier: "mirsa.refresh-all", content: content, trigger: nil))
+        if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+            try? await center.add(UNNotificationRequest(identifier: "mirsa.refresh-all", content: content, trigger: nil))
+        }
         return .result(value: succeeded, dialog: IntentDialog(stringLiteral: message))
     }
 }

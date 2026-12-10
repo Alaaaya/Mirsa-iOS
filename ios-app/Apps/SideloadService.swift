@@ -1,6 +1,11 @@
 import Foundation
 import Security
 import AirliftFFI
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 // MARK: - Keychain
 
@@ -20,10 +25,10 @@ enum Keychain {
 
     static var savedEmail: String? { (try? readLogin())?.email }
 
-    static func readLogin(using security: SecurityOperations = .live) throws -> Login? {
+    static func readLogin(noninteractive: Bool = false, using security: SecurityOperations = .live) throws -> Login? {
         loginLock.lock()
         defer { loginLock.unlock() }
-        if let value = try read(loginKey, using: security) {
+        if let value = try read(loginKey, noninteractive: noninteractive, using: security) {
             guard let data = value.data(using: .utf8),
                   let login = try? JSONDecoder().decode(Login.self, from: data),
                   !login.email.isEmpty, !login.password.isEmpty else {
@@ -33,8 +38,8 @@ enum Keychain {
             return login
         }
         // Read-only compatibility for existing installations. Retain legacy items on migration.
-        guard let email = try read("appleid.email", using: security),
-              let password = try read("appleid.password", using: security),
+        guard let email = try read("appleid.email", noninteractive: noninteractive, using: security),
+              let password = try read("appleid.password", noninteractive: noninteractive, using: security),
               !email.isEmpty, !password.isEmpty else { return nil }
         return Login(email: email, password: password)
     }
@@ -84,8 +89,11 @@ enum Keychain {
         return Failure(operation: operation, status: status)
     }
 
-    static func read(_ key: String, using security: SecurityOperations = .live) throws -> String? {
+    static func read(_ key: String, noninteractive: Bool = false, using security: SecurityOperations = .live) throws -> String? {
         var query = base(key)
+        if noninteractive || al_sl_renewal_is_noninteractive() == 1 {
+            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        }
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var output: AnyObject?
@@ -98,12 +106,22 @@ enum Keychain {
         return value
     }
 
-    static func get(_ key: String) -> String? { try? read(key) }
+    static func get(_ key: String) -> String? {
+        do { return try read(key) }
+        catch {
+            // A locked/inaccessible signing key is not an absent signing key.
+            al_sl_renewal_require_foreground()
+            return nil
+        }
+    }
 
     static func write(_ key: String, _ value: String?, using security: SecurityOperations = .live) throws {
         // Only explicit signOut() may erase credentials. Preserve old bytes on every failure.
         guard let value, !value.isEmpty, let data = value.data(using: .utf8) else { return }
-        let query = base(key)
+        var query = base(key)
+        if al_sl_renewal_is_noninteractive() == 1 {
+            query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        }
         // Existing items keep their accessibility and group. Do not migrate attributes while updating a value.
         let changes: [String: Any] = [kSecValueData as String: data]
         var status = security.update(query as CFDictionary, changes as CFDictionary)
@@ -120,7 +138,10 @@ enum Keychain {
         } else if status != errSecSuccess { throw failure("add", key, status) }
     }
 
-    static func set(_ key: String, _ value: String?) { try? write(key, value) }
+    static func set(_ key: String, _ value: String?) {
+        do { try write(key, value) }
+        catch { al_sl_renewal_require_foreground() }
+    }
 
     /// Every item this app keeps (Apple ID login, signing key, session), for
     /// handing over from Mirsa Setup to the Mirsa it installs.
@@ -241,8 +262,45 @@ final class PromptBridge {
 
 // MARK: - FFI wrapper
 
+// Opaque handles keep native cancellation alive until the blocking call returns.
+final class RenewalOperation: @unchecked Sendable {
+    let id: UInt64
+    var journalPath: String?
+    let noninteractive: Bool
+    init(noninteractive: Bool = true) {
+        self.noninteractive = noninteractive
+        id = al_sl_renewal_create_with_policy(noninteractive ? 1 : 0)
+    }
+    private let lock = NSLock()
+    private var stopped = false
+    deinit { al_sl_renewal_free(id) }
+    func cancel() { lock.lock(); stopped = true; lock.unlock(); al_sl_renewal_cancel(id) }
+    func check() throws {
+        lock.lock(); let value = stopped; lock.unlock()
+        if value || Task<Never, Never>.isCancelled { throw CancellationError() }
+    }
+    func perform<T>(_ body: @escaping () throws -> T) async throws -> T {
+        try await withTaskCancellationHandler(operation: {
+            try check()
+            // Await the actual native exit, never merely enqueue and report success.
+            return try await Task.detached { try self.check(); return try body() }.value
+        }, onCancel: { self.cancel() })
+    }
+    static let cancelledMessage = "تم إلغاء التجديد."
+    static let foregroundMessage = "افتح مرسى لإكمال تسجيل الدخول أو التحقق أو الشهادة أو الاقتران."
+    static let unknownMessage = "نتيجة التثبيت غير مؤكدة. افتح مرسى وتحقق من التطبيق قبل إعادة المحاولة."
+    static func nativeError(_ message: String) -> Error {
+        if message.contains("[RENEW-UNCONFIRMED]") { return SideloadError.renewalUnconfirmed }
+        if message.contains("[RENEW-FOREGROUND]") { return SideloadError.renewalForegroundRequired }
+        if message.contains("[RENEW-CANCELLED]") { return CancellationError() }
+        return SideloadError.message(message)
+    }
+}
+
 enum SideloadError: LocalizedError {
     case message(String)
+    case renewalUnconfirmed
+    case renewalForegroundRequired
     var errorDescription: String? {
         if case .message(let m) = self {
             if let failure = DeviceConnectionFailure(m) {
@@ -250,6 +308,8 @@ enum SideloadError: LocalizedError {
             }
             return InstallErrorText.sanitize(m, arabic: L.isArabic)
         }
+        if case .renewalUnconfirmed = self { return RenewalOperation.unknownMessage }
+        if case .renewalForegroundRequired = self { return RenewalOperation.foregroundMessage }
         return nil
     }
 }
@@ -288,17 +348,44 @@ enum SideloadService {
 
     static var isLoggedIn: Bool { al_sl_is_logged_in() == 1 }
 
-    static func login(email: String, password: String) throws -> [String: Any] {
+    static func renewalSessionActive(_ operation: RenewalOperation) throws -> Bool {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_renewal_session(operation.id, &out, &err)
+        let value = take(out), reason = take(err)
+        if rc != 0 { throw RenewalOperation.nativeError(reason ?? RenewalOperation.foregroundMessage) }
+        return json(value)["active"] as? Bool == true
+    }
+
+    static func renewalReconcile(_ operation: RenewalOperation, path: String) throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_renewal_reconcile(operation.id, pairingPath(), path, &out, &err)
+        let value = take(out), reason = take(err)
+        if rc != 0 { throw RenewalOperation.nativeError(reason ?? RenewalOperation.unknownMessage) }
+        return json(value)
+    }
+
+    static func login(email: String, password: String, renewal: RenewalOperation? = nil) throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?
         var err: UnsafeMutablePointer<CChar>?
         let anisette = UserDefaults.standard.string(forKey: "apps.anisetteURL") ?? ""
-        let rc = al_sl_login(email, password, anisette, { _, json in
-            guard let json else { return nil }
+        let prompt: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CChar>?) -> UnsafeMutablePointer<CChar>? = { _, json in
+            guard al_sl_renewal_is_noninteractive() == 0, let json else { return nil }
             guard let a = PromptBridge.shared.ask(String(cString: json)) else { return nil }
             return strdup(a)
-        }, nil, &out, &err)
+        }
+        // Keep the persistent session foreground-capable. Native operation scope
+        // suppresses this callback only for the current no-UI operation.
+        let rc: Int32
+        if let renewal {
+            try renewal.check()
+            rc = al_sl_renewal_login(renewal.id, email, password, anisette, prompt, nil, &out, &err)
+        } else {
+            rc = al_sl_login(email, password, anisette, prompt, nil, &out, &err)
+        }
         let o = take(out), e = take(err)
-        if rc != 0 { throw SideloadError.message(e ?? "Sign-in failed") }
+        if rc != 0 { throw RenewalOperation.nativeError(e ?? "Sign-in failed") }
         return json(o)
     }
 
@@ -326,7 +413,7 @@ enum SideloadService {
 
     final class ProgressBox { let f: (Double, String) -> Void; init(_ f: @escaping (Double, String) -> Void) { self.f = f } }
 
-    static func install(appPath: String, explicitIntent: String? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
+    static func install(appPath: String, explicitIntent: String? = nil, renewal: RenewalOperation? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?
         var err: UnsafeMutablePointer<CChar>?
         let box = ProgressBox(progress)
@@ -353,7 +440,16 @@ enum SideloadService {
             DispatchQueue.main.async { AppViewModel.sharedLogSink?(line) }
         }
         let rc: Int32
-        if let explicitIntent {
+        if let renewal {
+            try renewal.check()
+            guard explicitIntent == nil else { throw SideloadError.message("Unsupported renewal intent") }
+            guard let path = renewal.journalPath else { throw SideloadError.renewalForegroundRequired }
+            let journalRC = al_sl_renewal_set_journal(renewal.id, path, &out, &err)
+            let _ = take(out), journalError = take(err)
+            out = nil; err = nil
+            if journalRC != 0 { throw RenewalOperation.nativeError(journalError ?? RenewalOperation.unknownMessage) }
+            rc = al_sl_renewal_install(renewal.id, pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
+        } else if let explicitIntent {
             guard explicitIntent == "updateInstall" || explicitIntent == "freshInstall" || explicitIntent == "setupInstall45" else {
                 throw SideloadError.message("Unknown self install intent.")
             }
@@ -363,7 +459,7 @@ enum SideloadService {
             rc = al_sl_install(pairingPath(), appPath, "iPhone", progressCallback, logCallback, ctx, &out, &err)
         }
         let o = take(out), e = take(err)
-        if rc != 0 { throw SideloadError.message(e ?? "Install failed") }
+        if rc != 0 { throw RenewalOperation.nativeError(e ?? "Install failed") }
         return json(o)
     }
 
@@ -455,5 +551,76 @@ enum SideloadService {
 
     static func unzip(_ archive: String, to dir: String) -> Bool {
         al_zip_extract_all(archive, dir) == 0
+    }
+}
+
+/// Scoped prerequisite migration. Never changes unrelated files, credentials or device data.
+enum RenewalFiles {
+    static func prepare(_ url: URL, directory: Bool, background: Bool) throws {
+        let fm = FileManager.default
+        if directory { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        // Reading attributes itself may fail before first unlock. Never call that "absent".
+        let attributes = try fm.attributesOfItem(atPath: url.path)
+        #if os(iOS)
+        if background {
+            guard attributes[.protectionKey] as? FileProtectionType == .completeUntilFirstUserAuthentication else {
+                throw SideloadError.renewalForegroundRequired
+            }
+        } else {
+            try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                 ofItemAtPath: url.path)
+        }
+        #endif
+        if !directory {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            _ = try file.read(upToCount: 1)
+        }
+    }
+    static func writable(_ directory: URL) throws {
+        let probe = directory.appendingPathComponent(".renewal-preflight-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        #if os(iOS)
+        try Data([0]).write(to: probe, options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try Data([0]).write(to: probe, options: .withoutOverwriting)
+        #endif
+        let file = try FileHandle(forWritingTo: probe)
+        defer { try? file.close() }
+        try file.synchronize()
+    }
+    static func read(_ path: URL) throws -> [String: Any]? {
+        do {
+            let data = try Data(contentsOf: path)
+            guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                throw SideloadError.renewalUnconfirmed
+            }
+            return result
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+    }
+    static func syncDirectory(_ path: URL) throws {
+        let descriptor = open(path.path, O_RDONLY)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { _ = close(descriptor) }
+        guard fsync(descriptor) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+    static func acknowledge(_ path: URL) throws {
+        try FileManager.default.removeItem(at: path)
+        try syncDirectory(path.deletingLastPathComponent())
+    }
+}
+
+enum AppRenewalResult: Equatable {
+    case renewed, cancelled, busy, foregroundRequired, unconfirmed, failed(String)
+    var succeeded: Bool { self == .renewed }
+    var message: String {
+        switch self {
+        case .renewed: return L.f("toast.refreshed", 1)
+        case .cancelled: return RenewalOperation.cancelledMessage
+        case .busy: return "مرسى مشغول، جرّب بعد شوي."
+        case .foregroundRequired: return RenewalOperation.foregroundMessage
+        case .unconfirmed: return RenewalOperation.unknownMessage
+        case .failed(let message): return message
+        }
     }
 }
