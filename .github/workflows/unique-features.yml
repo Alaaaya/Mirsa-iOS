@@ -37,6 +37,7 @@ jobs:
           python3 scripts/test-signing-test-copy.py
           python3 scripts/test-signing-recipe.py
           python3 scripts/test-app-id-slot-plan.py
+          python3 tests/preflight-attempt-lifecycle.py
       - name: Compile complete native iOS FFI
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"
