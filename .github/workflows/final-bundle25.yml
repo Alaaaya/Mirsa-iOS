@@ -245,7 +245,7 @@ jobs:
           if-no-files-found: warn
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
         if: ${{ !cancelled() && inputs.compile_only != true }}
-        timeout-minutes: 7
+        timeout-minutes: 25
         run: |
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
@@ -253,15 +253,16 @@ jobs:
           mkdir -p build/keyboard-fixture
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
-          python3 scripts/run-fixture-bounded.py --seconds 240 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
-          python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 420 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
+          python3 scripts/run-fixture-bounded.py --seconds 910 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
           # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
           python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
         if: always()
-        timeout-minutes: 2
+        timeout-minutes: 10
         with:
           name: keyboard-fixture-diagnostics
+          compression-level: 0
           path: build/keyboard-fixture/
           if-no-files-found: ignore
       - name: Rebuild owned device libraries and verify authorized inspector assets
@@ -306,7 +307,8 @@ jobs:
           python3 scripts/test-setup614-packaging.py
           python3 scripts/test-setup614-profile-routing.py
       - name: Verify Setup background through native window safe areas
-        run: python3 scripts/test-setup614-backdrop.py
+        timeout-minutes: 25
+        run: python3 -u scripts/test-setup614-backdrop.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

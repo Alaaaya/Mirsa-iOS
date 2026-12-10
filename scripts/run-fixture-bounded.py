@@ -23,6 +23,7 @@ def main():
     started = time.monotonic()
     with path.open('w', buffering=1) as log:
         log.write('START ' + repr(command) + '\n')
+        print('START ' + repr(command), flush=True)
         process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         result = 1
         try:
