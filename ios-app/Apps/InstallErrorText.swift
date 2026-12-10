@@ -3,6 +3,32 @@ import Foundation
 /// One presentation boundary for install, renewal and signing diagnostics.
 /// Keep the useful stage/OS reason, not Rust source locations or sandbox paths.
 enum InstallErrorText {
+    /// Called only at the developer sign-in boundary. Require both the native
+    /// HTTP status diagnostic and the exact Apple GrandSlam endpoint/context.
+    /// A bare 503, timeout, anisette failure or another host is not this case.
+    static func appleSignInUnavailable(_ raw: String, languageCode: String) -> String? {
+        guard raw.contains("Received error response from grandslam"),
+              raw.range(of: #"HTTP status server error \(503(?: Service Unavailable)?\) for url \(https://gsa\.apple\.com/grandslam/GsService2/?\)"#,
+                        options: .regularExpression) != nil else { return nil }
+        return appleSignInUnavailableMessage(languageCode: languageCode)
+    }
+
+    static func appleSignInUnavailableMessage(languageCode: String) -> String {
+        switch languageCode {
+        case "ar": return "خوادم Apple واقفة هلأ، جرّب بعد شوي"
+        case "de": return "Apple-Server sind gerade nicht verfügbar. Versuch es in Kürze erneut."
+        case "ckb": return "سێرڤەرەکانی Apple ئێستا بەردەست نین، کەمێکی تر هەوڵ بدەرەوە."
+        case "kmr": return "Serverên Apple niha ne berdest in, piştî demekê dîsa biceribîne."
+        default: return "Apple servers are temporarily unavailable. Try again shortly."
+        }
+    }
+
+    static func isAppleSignInUnavailableMessage(_ text: String) -> Bool {
+        ["ar", "en", "de", "ckb", "kmr"].contains {
+            text == appleSignInUnavailableMessage(languageCode: $0)
+        }
+    }
+
     /// InstallationProxy uses this precise reason when an installed copy has a
     /// different application-identifier entitlement. Do not auto-delete user apps.
     static func identifierConflictMessage(languageCode: String) -> String {

@@ -2,6 +2,29 @@ import XCTest
 @testable import Mirsa
 
 final class InstallErrorTextTests: XCTestCase {
+    func testGrandSlamSignIn503UsesExactFriendlyMessageOnly() {
+        let raw = "Sign in failed: Received error response from grandslam\nHTTP status server error (503 Service Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)"
+        XCTAssertEqual(InstallErrorText.appleSignInUnavailable(raw, languageCode: "ar"),
+                       "خوادم Apple واقفة هلأ، جرّب بعد شوي")
+        for language in ["ar", "en", "de", "ckb", "kmr"] {
+            let message = InstallErrorText.appleSignInUnavailable(raw, languageCode: language)!
+            XCTAssertTrue(InstallErrorText.isAppleSignInUnavailableMessage(message))
+            XCTAssertEqual(InstallErrorText.sanitize(message, arabic: language == "ar"), message)
+        }
+        for other in [
+            raw.replacingOccurrences(of: "503 Service Unavailable", with: "500 Internal Server Error"),
+            raw.replacingOccurrences(of: "gsa.apple.com", with: "anisette.example.com"),
+            raw.replacingOccurrences(of: "GsService2", with: "GsService2/lookup"),
+            raw.replacingOccurrences(of: "gsa.apple.com", with: "gsa.apple.com.example.com"),
+            "Received error response from grandslam: timeout 503",
+            "HTTP status server error (503 Service Unavailable) for url (https://gsa.apple.com/grandslam/GsService2)",
+            "Received error response from grandslam: invalid password",
+            "anisette returned HTTP 503"
+        ] {
+            XCTAssertNil(InstallErrorText.appleSignInUnavailable(other, languageCode: "ar"), other)
+        }
+    }
+
     func testIdentifierConflictPreservesReasonAndNeverSuggestsDeletingData() {
         let raw = "Install failed: MismatchedApplicationIdentifierEntitlement: installed app has a different application-identifier"
         for language in ["ar", "en", "de", "kmr", "ckb"] {

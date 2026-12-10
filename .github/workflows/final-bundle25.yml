@@ -302,6 +302,7 @@ jobs:
         run: |
           python3 scripts/test-setup-runtime45.py
           python3 scripts/test-prepare-setup45.py
+          python3 scripts/test-setup613-account-cache.py
       - name: Build Rust device library
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"

@@ -14,6 +14,19 @@ struct SetupView: View {
     private var accountOK: Bool { store.account != nil }
     private var ready: Bool { networkOK && pairingOK && accountOK }
 
+    /// Cached identity is presentation only. accountOK still requires validated account info.
+    private var accountStatus: String {
+        if let account = store.account { return account.email }
+        if let email = store.savedDeveloperEmail {
+            return email + "\n" + tr5(
+                "Saved Apple ID, session not yet verified", "Apple ID محفوظ، الجلسة لسا مو متحققة",
+                de: "Apple ID gespeichert, Sitzung noch nicht bestätigt",
+                ckb: "Apple ID هەڵگیراوە، دانیشتن هێشتا پشتڕاست نەکراوەتەوە",
+                kmr: "Apple ID hatiye tomarkirin, danişîn hê nehatiye piştrastkirin")
+        }
+        return L.t("setup.accountOff")
+    }
+
     var body: some View {
         ZStack {
             AuroraBackground()
@@ -32,7 +45,7 @@ struct SetupView: View {
                         showPairing = true
                     }
                     step(3, icon: "apple.logo", title: L.t("setup.account"),
-                         status: store.account?.email ?? L.t("setup.accountOff"),
+                         status: accountStatus,
                          ok: accountOK, action: accountOK ? nil : L.t("setup.signIn")) {
                         showLogin = true
                     }

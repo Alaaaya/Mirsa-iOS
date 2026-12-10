@@ -451,6 +451,8 @@ final class AppsStore: ObservableObject {
 
     /// Apple ID install failures end with what to do next, in the app language.
     static func withNextStep(_ message: String) -> String {
+        // This specific transient sign-in failure already contains its next step.
+        if InstallErrorText.isAppleSignInUnavailableMessage(message) { return message }
         let step = InstallErrorText.nextStep(for: message, arabic: L.isArabic, languageCode: L.lang.rawValue)
         return message.contains(step) ? message : message + "\n\n" + step
     }

@@ -430,7 +430,13 @@ enum SideloadService {
             rc = al_sl_login(email, password, anisette, prompt, nil, &out, &err)
         }
         let o = take(out), e = take(err)
-        if rc != 0 { throw RenewalOperation.nativeError(e ?? "Sign-in failed") }
+        if rc != 0 {
+            let reason = e ?? "Sign-in failed"
+            if let friendly = InstallErrorText.appleSignInUnavailable(reason, languageCode: L.lang.rawValue) {
+                throw SideloadError.message(friendly)
+            }
+            throw RenewalOperation.nativeError(reason)
+        }
         return json(o)
     }
 
