@@ -14,11 +14,11 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
 gate = source.split("// BEGIN TESTABLE PREFLIGHT ATTEMPT\n", 1)[1].split("// END TESTABLE PREFLIGHT ATTEMPT", 1)[0]
 entry = source[source.index("    private func cancelPreflight()"):source.index("        draftWriter.flush()", source.index("    private func sign(preflightContinuation:"))]
-entry = entry.replace("private func ", "func ") + "        signing.start()\n    }\n"
+entry = entry.replace("private func ", "func ") + "        signing.start(replacingOriginal: replacingOriginal)\n    }\n"
 # Source wiring checks complement runtime tests, not a replacement for them.
 assert re.search(r"\.onDisappear\s*\{[^{}]*\bcancelPreflight\(\);", source)
 assert "presenting: preflightAttempt.reviewID) { attempt in" in source
-assert "sign(preflightContinuation: attempt)" in source
+assert source.count("sign(preflightContinuation: attempt, replacingOriginal: pendingOriginalReplacement)") == 2
 assert "sign(ignoringPreflight:" not in source
 program = r"""
 import Foundation
@@ -68,12 +68,16 @@ struct Library { func url(_ name: String) -> URL { URL(fileURLWithPath: "/" + na
 @MainActor final class GlobalSigning {
     var running = false
     var starts = 0
-    func start() { running = true; starts += 1 }
+    var replacements: [Bool] = []
+    func start(replacingOriginal: Bool) {
+        running = true; starts += 1; replacements.append(replacingOriginal)
+    }
 }
 @MainActor final class Editor {
     var preflightAttempt = PersonalPreflightAttempt()
     var preflightTask: Task<Void, Never>?
     var preflightReview: String?
+    var pendingOriginalReplacement = false
     var configBusy = false
     var message: String?
     var loaded = true
@@ -210,6 +214,48 @@ program += r"""
         alert.sign(preflightContinuation: valid)
         alert.cancelPreflight()
         assert(alert.signing.starts == 1 && alert.signing.running)
+
+        // Mirror the actual alert action, preserving the original-ID replacement
+        // selected before scanning through its one-shot advisory continuation.
+        let replace = Editor()
+        replace.app = "replace-original-review"; scans.prepare(replace.app)
+        replace.sign(replacingOriginal: true)
+        await waitFor { scans.has(replace.app) }
+        let replaceTask = replace.preflightTask!
+        assert(replace.pendingOriginalReplacement && replace.signing.starts == 0)
+        scans.release(replace.app); await replaceTask.value
+        let replaceID = replace.preflightAttempt.reviewID!
+        assert(replace.preflightReview == "review" && replace.pendingOriginalReplacement)
+        replace.sign(preflightContinuation: replaceID, replacingOriginal: replace.pendingOriginalReplacement)
+        replace.sign(preflightContinuation: replaceID, replacingOriginal: replace.pendingOriginalReplacement)
+        assert(replace.signing.starts == 1 && replace.signing.replacements == [true])
+        assert(!replace.preflightAttempt.isPending && replace.preflightReview == nil)
+
+        // A clean scan auto-continues without an alert and must retain the same
+        // replacement choice. A new ordinary attempt must clear a canceled choice.
+        let replaceClean = Editor()
+        replaceClean.app = "replace-original-clean"; scans.prepare(replaceClean.app)
+        replaceClean.sign(replacingOriginal: true)
+        await waitFor { scans.has(replaceClean.app) }
+        let cleanTask = replaceClean.preflightTask!
+        scans.release(replaceClean.app); await cleanTask.value
+        assert(replaceClean.signing.starts == 1 && replaceClean.signing.replacements == [true])
+
+        let canceledReplace = Editor()
+        canceledReplace.app = "canceled-replace-review"; scans.prepare(canceledReplace.app)
+        canceledReplace.sign(replacingOriginal: true)
+        await waitFor { scans.has(canceledReplace.app) }
+        let canceledReplaceTask = canceledReplace.preflightTask!
+        scans.release(canceledReplace.app); await canceledReplaceTask.value
+        canceledReplace.cancelPreflight()
+        canceledReplace.app = "ordinary-after-replace-clean"; scans.prepare(canceledReplace.app)
+        canceledReplace.sign()
+        assert(!canceledReplace.pendingOriginalReplacement)
+        await waitFor { scans.has(canceledReplace.app) }
+        let ordinaryTask = canceledReplace.preflightTask!
+        scans.release(canceledReplace.app); await ordinaryTask.value
+        assert(canceledReplace.signing.starts == 1 && canceledReplace.signing.replacements == [false])
+        print("PASS original replacement survives advisory and clean continuations exactly once; canceled replacement does not leak")
 
         let addonOnly = Editor()
         addonOnly.app = "addon-only-review"
