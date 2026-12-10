@@ -119,14 +119,15 @@ struct PersonalProjectDetailView: View {
     }
 
     private var crashInjectedImages: Set<String> {
-        var names = Set(draft.tweakIDs.compactMap { tweak($0) }.flatMap { $0.roots }.map { path in
-            let url = URL(fileURLWithPath: path)
+        var names = Set(((try? components()) ?? []).map { component in
+            let url = component.url
             return url.pathExtension == "framework" ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
         })
         let builtins: [(Bool?, String)] = [
             (draft.appLock, "MirsaAppLock.dylib"), (draft.longShot, "MirsaLongShot.dylib"),
             (draft.keyboardBar, "MirsaKeyboardBar.dylib"), (draft.listMotion, "MirsaListMotion.dylib"),
-            (draft.adBlock, "MirsaAdBlock.dylib"), (draft.liveEdit, "MirsaLiveEdit.dylib")
+            (draft.adBlock, "MirsaAdBlock.dylib"), (draft.inspector, "MirsaInspector.dylib"),
+            (draft.liveEdit, "MirsaLiveEdit.dylib")
         ]
         for (enabled, name) in builtins where enabled == true { names.insert(name) }
         return names
@@ -149,7 +150,7 @@ struct PersonalProjectDetailView: View {
         }
         .sheet(isPresented: $showProjectLogs) {
             NavigationStack {
-                ScrollView { MirsaTelemetryView(bundleID: draft.bundleID.isEmpty ? app.bundleID : draft.bundleID, injectedImages: crashInjectedImages).padding() }
+                ScrollView { MirsaTelemetryView(bundleID: linkedPlanPreview?.linkedBundleID ?? effectiveProjectBundleID, injectedImages: crashInjectedImages).padding() }
                     .background(AuroraBackground().ignoresSafeArea(edges: .bottom)).navigationTitle(draft.name)
                     .toolbar { ToolbarItem(placement: .topBarLeading) {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }

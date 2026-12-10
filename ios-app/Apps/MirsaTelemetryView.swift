@@ -75,7 +75,7 @@ struct MirsaTelemetryView: View {
         pulling = true; error = nil; pullSummary = nil
         defer { pulling = false; reload() }
         do {
-            let reports = try await Task.detached { () throws -> [Data] in
+            let batch = try await Task.detached { () throws -> (reports: [Data], skipped: Int, unsupported: Int) in
                 guard let names = try SideloadService.devTool("crashes") as? [String] else {
                     throw SideloadError.message("تعذر قراءة قائمة تقارير الجهاز.")
                 }
@@ -85,18 +85,28 @@ struct MirsaTelemetryView: View {
                     throw SideloadError.message("يوجد أكثر من ١٠٠ تقرير. افتح أدوات الجهاز لتقليل العدد ثم أعد المحاولة.")
                 }
                 var matched: [Data] = []
+                var skipped = 0, unsupported = 0
                 for name in candidates {
                     let output = FileManager.default.temporaryDirectory.appendingPathComponent("crash-" + UUID().uuidString + ".ips")
                     defer { try? FileManager.default.removeItem(at: output) }
-                    _ = try SideloadService.devTool("crash_pull", arg: name, outPath: output.path)
-                    let data = try Data(contentsOf: output, options: .mappedIfSafe)
-                    guard let report = try? MirsaCrashParser.parse(data), report.bundleID == bundleID else { continue }
-                    matched.append(data)
+                    do {
+                        _ = try SideloadService.devTool("crash_pull", arg: name, outPath: output.path)
+                        let data = try Data(contentsOf: output, options: .mappedIfSafe)
+                        guard let report = try? MirsaCrashParser.parse(data) else { unsupported += 1; continue }
+                        guard report.bundleID == bundleID else { continue }
+                        matched.append(data)
+                    } catch { skipped += 1 }
                 }
-                return matched
+                return (matched, skipped, unsupported)
             }.value
-            for data in reports { _ = try store.importCrash(data, provenance: .pairedDevice) }
-            pullSummary = tr("Reports read for this app", "التقارير المقروءة لهذا التطبيق") + " (\(reports.count))"
+            for data in batch.reports { _ = try store.importCrash(data, provenance: .pairedDevice) }
+            pullSummary = tr("Reports read for this app", "التقارير المقروءة لهذا التطبيق") + " (\(batch.reports.count))"
+            if batch.skipped > 0 {
+                pullSummary = (pullSummary ?? "") + " · " + tr("Unreadable reports skipped", "تقارير تعذّرت قراءتها") + " (\(batch.skipped))"
+            }
+            if batch.unsupported > 0 {
+                pullSummary = (pullSummary ?? "") + " · " + tr("Unsupported report formats", "تقارير بصيغة غير مدعومة") + " (\(batch.unsupported))"
+            }
         } catch { self.error = error.localizedDescription }
     }
     private func reload() { launches = store.launches(for: bundleID); crashes = store.crashes(for: bundleID) }
@@ -118,8 +128,9 @@ struct MirsaCrashDetailView: View {
                         Label(tr("Selected add-ons in the crashing thread", "الإضافات المختارة ضمن الخيط المنهار"), systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline.weight(.semibold))
                         ForEach(Array(matches.enumerated()), id: \.offset) { _, frame in
-                            Text("#\(frame.index)  \(frame.image ?? "")  \(frame.symbol ?? "")")
-                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            let line = "#\(frame.index)  \(frame.image ?? "")  \(frame.symbol ?? "")"
+                            Text(showRaw ? line : MirsaRedactor.redact(line))
+                                .font(.system(.caption, design: .monospaced))
                         }
                         Text(tr("Image names match the selected add-ons. This does not prove which build was injected or the cause of the crash.", "أسماء المكتبات تطابق الإضافات المختارة. هذا لا يثبت نسخة الإضافة المحقونة أو سبب الانهيار."))
                             .font(.caption).foregroundStyle(.secondary)
