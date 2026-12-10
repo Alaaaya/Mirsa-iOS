@@ -28,6 +28,8 @@ struct PersonalProjectOptions: Codable, Sendable {
     var removeExtensions = false
     var removeAppClips = false
     var strictProfile = false
+    /// Original signature requests are opt-in and never grant capabilities.
+    var mergeEntitlements = false
     var gameMode: PersonalGameMode = .keep
     var fixDarkIcon = true
     var fixWhiteIcon = false
@@ -96,6 +98,7 @@ struct PersonalProjectDraft: Codable, Equatable {
     /// Linked-device copy (patch #10). Optional key: old projects remain off.
     var linkedDeviceNotifications: Bool? = nil
     var strictProfile: Bool? = nil
+    var mergeEntitlements: Bool? = nil
     var additionalProfileIDs: [String]? = nil
     var gameMode: PersonalGameMode? = nil
     var fixWhiteIcon: Bool? = nil
