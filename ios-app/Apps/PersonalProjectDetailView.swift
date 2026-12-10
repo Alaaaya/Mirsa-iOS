@@ -297,6 +297,16 @@ struct PersonalProjectDetailView: View {
                                             replacingOriginal: replacingOriginal)
     }
 
+    /// Same final identity used by signing, including an in-flight original-ID replacement.
+    private var effectiveSigningBundleID: String {
+        if let state = signing.state, state.projectID == app.id, state.running {
+            if let plan = state.testCopyPlan { return plan.targetBundleID }
+            if let linked = state.linkedPlan { return linked.linkedBundleID }
+        }
+        if let plan = try? testCopySigningPlan(replacingOriginal: false) { return plan.targetBundleID }
+        return linkedPlanPreview?.linkedBundleID ?? effectiveProjectBundleID
+    }
+
     private var rtlHeader: Bool {
         let language = AppLanguageStore.snapshot
         return language == .arabic || language == .sorani

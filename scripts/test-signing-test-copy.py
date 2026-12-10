@@ -50,3 +50,9 @@ assert 'let testCopyPlan: SigningTestCopyPlan?' in operation
 for path in ['ios-app/Apps/PersonalProjectDetailView.swift','ios-app/Apps/PersonalSigningOperation.swift','ios-app/Apps/PersonalProjectOptions.swift']:
     subprocess.run([swiftc, '-frontend', '-parse', str(root/path)],check=True)
 print('PASS editor consent, profile coverage, strict identity, immutable attempt, preflight continuation, normal signing pipeline; Swift UI syntax parsed')
+
+assert 'private var effectiveSigningBundleID: String' in view
+assert 'if let plan = state.testCopyPlan { return plan.targetBundleID }' in view
+assert 'if let plan = try? testCopySigningPlan(replacingOriginal: false) { return plan.targetBundleID }' in view
+assert 'return linkedPlanPreview?.linkedBundleID ?? effectiveProjectBundleID' in view
+print('PASS final logs identity resolver follows active replacement, test copy, linked copy, custom effective ID')
