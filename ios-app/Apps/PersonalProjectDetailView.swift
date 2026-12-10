@@ -118,6 +118,20 @@ struct PersonalProjectDetailView: View {
         }
     }
 
+    private var crashInjectedImages: Set<String> {
+        var names = Set(draft.tweakIDs.compactMap { tweak($0) }.flatMap { $0.roots }.map { path in
+            let url = URL(fileURLWithPath: path)
+            return url.pathExtension == "framework" ? url.deletingPathExtension().lastPathComponent : url.lastPathComponent
+        })
+        let builtins: [(Bool?, String)] = [
+            (draft.appLock, "MirsaAppLock.dylib"), (draft.longShot, "MirsaLongShot.dylib"),
+            (draft.keyboardBar, "MirsaKeyboardBar.dylib"), (draft.listMotion, "MirsaListMotion.dylib"),
+            (draft.adBlock, "MirsaAdBlock.dylib"), (draft.liveEdit, "MirsaLiveEdit.dylib")
+        ]
+        for (enabled, name) in builtins where enabled == true { names.insert(name) }
+        return names
+    }
+
     private var editorResultPresentation: some View {
         editorImportPresentation
         .sheet(isPresented: $sharing, onDismiss: cleanOutput) {
@@ -135,7 +149,7 @@ struct PersonalProjectDetailView: View {
         }
         .sheet(isPresented: $showProjectLogs) {
             NavigationStack {
-                ScrollView { MirsaTelemetryView(bundleID: app.bundleID).padding() }
+                ScrollView { MirsaTelemetryView(bundleID: app.bundleID, injectedImages: crashInjectedImages).padding() }
                     .background(AuroraBackground().ignoresSafeArea(edges: .bottom)).navigationTitle(draft.name)
                     .toolbar { ToolbarItem(placement: .topBarLeading) {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }

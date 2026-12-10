@@ -5,12 +5,15 @@ import UniformTypeIdentifiers
 ///   MirsaTelemetryView(bundleID: project.bundleID)
 struct MirsaTelemetryView: View {
     let bundleID: String
+    var injectedImages: Set<String> = []
     var store: MirsaTelemetryStore = .shared
     @State private var launches: [MirsaLaunchRecord] = []
     @State private var crashes: [MirsaCrashReport] = []
     @State private var importing = false
     @State private var error: String?
     @State private var shareRaw = false
+    @State private var pulling = false
+    @State private var pullSummary: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -21,12 +24,19 @@ struct MirsaTelemetryView: View {
                     .appsGlass(cornerRadius: 12, interactive: true)
                     .accessibilityLabel(tr("Import crash log", "استيراد سجل انهيار"))
             }
+            Button { Task { await pullPairedReports() } } label: {
+                HStack {
+                    if pulling { ProgressView() } else { Image(systemName: "iphone.and.arrow.forward") }
+                    Text(tr("Read this app’s device reports", "قراءة تقارير هذا التطبيق من الجهاز"))
+                }.frame(maxWidth: .infinity).padding(12)
+            }.appsGlass(cornerRadius: 14, interactive: true).disabled(pulling)
+            if let summary = pullSummary { Text(summary).font(.caption).foregroundStyle(.secondary) }
             Text(tr("Only launch attempts Mirsa itself made are listed (not proof the app started or crashed). Launches from the home screen are unknown.",
                     "فقط محاولات التشغيل اللي سوّاها Mirsa (مش دليل إنو التطبيق اشتغل أو انهار). التشغيل من الشاشة الرئيسية غير معروف."))
                 .font(.footnote).foregroundStyle(.secondary)
             if let e = error { Text(e).font(.footnote).foregroundStyle(.red) }
             if launches.isEmpty && crashes.isEmpty {
-                Text(MirsaTr.lit("No logs yet. Import a .ips crash report using the import button. Mirsa cannot read other apps’ system logs.")).foregroundStyle(.secondary)
+                Text(tr("No reports yet. Read them over pairing, or import an .ips file.", "لا توجد تقارير بعد. اقرأها عبر الاقتران أو استورد ملف ips.")).foregroundStyle(.secondary)
             }
             ForEach(launches.prefix(5)) { l in
                 HStack {
@@ -36,7 +46,7 @@ struct MirsaTelemetryView: View {
                 }
             }
             ForEach(crashes) { c in
-                NavigationLink { MirsaCrashDetailView(report: c) } label: {
+                NavigationLink { MirsaCrashDetailView(report: c, injectedImages: injectedImages) } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.readableReason).font(.subheadline).lineLimit(2)
                         if c.bundleID == nil { Text(tr("Linked manually by you, not verified", "ربط يدوي منك، غير متحقق")).font(.caption2).foregroundStyle(.orange) }
@@ -59,11 +69,42 @@ struct MirsaTelemetryView: View {
             reload()
         }
     }
+    @MainActor
+    private func pullPairedReports() async {
+        guard !pulling else { return }
+        pulling = true; error = nil; pullSummary = nil
+        defer { pulling = false; reload() }
+        do {
+            let reports = try await Task.detached { () throws -> [Data] in
+                guard let names = try SideloadService.devTool("crashes") as? [String] else {
+                    throw SideloadError.message("تعذر قراءة قائمة تقارير الجهاز.")
+                }
+                // Explicit foreground batch, bounded in report count and per-file bytes in Rust.
+                let candidates = names.filter(MirsaCrashAttribution.validReportName).sorted(by: >)
+                guard candidates.count <= 100 else {
+                    throw SideloadError.message("يوجد أكثر من ١٠٠ تقرير. افتح أدوات الجهاز لتقليل العدد ثم أعد المحاولة.")
+                }
+                var matched: [Data] = []
+                for name in candidates {
+                    let output = FileManager.default.temporaryDirectory.appendingPathComponent("crash-" + UUID().uuidString + ".ips")
+                    defer { try? FileManager.default.removeItem(at: output) }
+                    _ = try SideloadService.devTool("crash_pull", arg: name, outPath: output.path)
+                    let data = try Data(contentsOf: output, options: .mappedIfSafe)
+                    guard let report = try? MirsaCrashParser.parse(data), report.bundleID == bundleID else { continue }
+                    matched.append(data)
+                }
+                return matched
+            }.value
+            for data in reports { _ = try store.importCrash(data, provenance: .pairedDevice) }
+            pullSummary = tr("Reports read for this app", "التقارير المقروءة لهذا التطبيق") + " (\(reports.count))"
+        } catch { self.error = error.localizedDescription }
+    }
     private func reload() { launches = store.launches(for: bundleID); crashes = store.crashes(for: bundleID) }
 }
 
 struct MirsaCrashDetailView: View {
     let report: MirsaCrashReport
+    var injectedImages: Set<String> = []
     @State private var showRaw = false
     var body: some View {
         let shown = MirsaRedactor.shareText(report, redacted: !showRaw)
@@ -71,6 +112,19 @@ struct MirsaCrashDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(report.readableReason).font(.headline)
+                let matches = MirsaCrashAttribution.matchingFrames(in: report, injectedImages: injectedImages)
+                if !matches.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(tr("Injected libraries in the crashing thread", "إضافات محقونة ضمن الخيط المنهار"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.semibold))
+                        ForEach(Array(matches.enumerated()), id: \.offset) { _, frame in
+                            Text("#\(frame.index)  \(frame.image ?? "")  \(frame.symbol ?? "")")
+                                .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        }
+                        Text(tr("Presence here does not establish the cause of the crash.", "وجود الإضافة هنا لا يثبت أنها سبب الانهيار."))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }.padding(14).appsGlass(cornerRadius: 16).foregroundStyle(.orange)
+                }
                 if report.frames.allSatisfy({ !$0.symbolicated }) {
                     Text(tr("Frames are not symbolicated.", "الإطارات غير مفككة الرموز.")).font(.footnote).foregroundStyle(.secondary)
                 }

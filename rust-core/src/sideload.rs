@@ -1357,6 +1357,25 @@ fn profile_plist(bytes: &[u8]) -> Option<plist::Dictionary> {
     plist::from_bytes::<plist::Dictionary>(&bytes[start..end]).ok()
 }
 
+fn valid_crash_report_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 255 && name != "." && name != ".."
+        && !name.contains(['/', '\\', '\0'])
+        && ["ips", "crash", "log"].iter().any(|ext| name.to_ascii_lowercase().ends_with(&format!(".{ext}")))
+}
+
+#[cfg(test)]
+mod crash_report_path_tests {
+    use super::valid_crash_report_name;
+    #[test]
+    fn confines_reports_to_direct_bounded_names() {
+        for name in ["Example-2026.ips", "Report.crash", "Upper.IPS"] { assert!(valid_crash_report_name(name)); }
+        for name in ["", ".", "..", "../secrets.ips", "/secret.ips", "a/b.ips", "a\\b.ips", "a\0.ips", "file.txt"] {
+            assert!(!valid_crash_report_name(name), "{name:?}");
+        }
+        assert!(!valid_crash_report_name(&format!("{}.ips", "a".repeat(252))));
+    }
+}
+
 async fn dev_tool(pairing_path: String, kind: String, arg: String, out_path: String, logger: &Logger) -> Result<serde_json::Value, String> {
     use idevice::services::afc::{AfcClient, opcode::AfcFopenMode};
     use idevice::services::crashreportcopymobile::CrashReportCopyMobileClient;
@@ -1450,8 +1469,24 @@ async fn dev_tool(pairing_path: String, kind: String, arg: String, out_path: Str
             Ok(json!({ "removed": true }))
         }
         "crash_pull" => {
+            use tokio::io::AsyncReadExt;
+            if !valid_crash_report_name(&arg) { return Err("Invalid crash report name".into()); }
+            const MAX_REPORT_BYTES: u64 = 4 * 1024 * 1024;
             let mut c: CrashReportCopyMobileClient = dev_connect(&mut tunnel).await?;
-            let bytes = c.pull(arg.clone()).await.map_err(|e| format!("crash pull: {e:?}"))?;
+            let path = format!("/{arg}");
+            let info = c.afc_client.get_file_info(path.clone()).await.map_err(|e| format!("crash info: {e:?}"))?;
+            if info.st_ifmt != "S_IFREG" || info.size as u64 > MAX_REPORT_BYTES {
+                return Err("Crash report must be a regular file no larger than 4 MB".into());
+            }
+            let mut file = c.afc_client.open(path, AfcFopenMode::RdOnly).await.map_err(|e| format!("crash open: {e:?}"))?;
+            let mut bytes = Vec::new();
+            let result = (&mut file).take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes).await;
+            let close = file.close().await;
+            result.map_err(|e| format!("crash read: {e:?}"))?;
+            close.map_err(|e| format!("crash close: {e:?}"))?;
+            if bytes.len() as u64 > MAX_REPORT_BYTES || bytes.len() != info.size {
+                return Err("Crash report changed or exceeded the transfer bound; retry".into());
+            }
             std::fs::write(&out_path, &bytes).map_err(|e| format!("write: {e}"))?;
             Ok(json!({ "size": bytes.len() }))
         }

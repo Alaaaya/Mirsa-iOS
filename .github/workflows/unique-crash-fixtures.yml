@@ -1,0 +1,14 @@
+name: Paired crash report fixtures
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and execute exact crash attribution fixtures
+        run: bash scripts/tests/run-crash-attribution.sh
+      - name: Parse changed Swift UI
+        run: xcrun swiftc -frontend -parse ios-app/Apps/MirsaTelemetryView.swift ios-app/Apps/PersonalProjectDetailView.swift
