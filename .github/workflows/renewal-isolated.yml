@@ -35,6 +35,7 @@ jobs:
           python3 scripts/tests/test_background_renewal_ffi_swift.py
           python3 scripts/tests/test_background_renewal_swift.py
           python3 scripts/tests/test_prompt_bridge.py
+          python3 scripts/tests/test_renewal_schedule_swift.py
           python3 scripts/test-developer-keychain42.py
           python3 scripts/test-atomic-login43.py
           python3 scripts/tests/test_saved_developer_identity44.py

@@ -1618,7 +1618,7 @@ final class AppsStore: ObservableObject {
                 try preflightRenewalLibrary(background: false)
                 for app in realApps { try preflightRenewal(app, background: false) }
             } catch {
-                error = "تجديد الخلفية يحتاج فتح مرسى والتحقق من ملفاته: " + error.localizedDescription
+                self.error = "تجديد الخلفية يحتاج فتح مرسى والتحقق من ملفاته: " + error.localizedDescription
             }
         }
         scheduleExpiryReminders()
