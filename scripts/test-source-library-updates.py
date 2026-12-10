@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run actual Foundation Swift model tests, plus integration routing/identity guard checks."""
 import os
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -65,7 +66,12 @@ with tempfile.TemporaryDirectory(prefix="source-library-tests-") as tmp:
              "testLegacyManagedLibraryUnknownAndIdentityUnchanged", "testPersonalLibraryMigrationAndRoundTrip"]
     (tmp / "main.swift").write_text("import XCTest\nXCTMain([testCase([\n" +
         ",\n".join(f'("{n}", SourceLibraryUpdatesTests.{n})' for n in names) + "\n])])\n")
-    subprocess.run([swiftc, "-swift-version", "5", str(root / "ios-app/Apps/SourceAppProvenance.swift"),
+    test_flags = []
+    if sys.platform == "darwin":
+        developer = subprocess.check_output(["xcode-select", "-p"], text=True).strip()
+        frameworks = str(Path(developer) / "Platforms/MacOSX.platform/Developer/Library/Frameworks")
+        test_flags = ["-F", frameworks, "-Xlinker", "-rpath", "-Xlinker", frameworks]
+    subprocess.run([swiftc, *test_flags, "-swift-version", "5", str(root / "ios-app/Apps/SourceAppProvenance.swift"),
                     str(root / "ios-app/Apps/PersonalLibraryApp.swift"), str(tmp / "Models.swift"),
                     str(test), str(tmp / "main.swift"), "-o", str(tmp / "tests")], check=True)
     subprocess.run([str(tmp / "tests")], check=True)
