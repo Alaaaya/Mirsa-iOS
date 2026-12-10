@@ -1,6 +1,8 @@
 name: Paired crash report fixtures
 on:
   workflow_dispatch:
+  push:
+    branches: [mirsa/unique-crashes]
 permissions:
   contents: read
 jobs:
