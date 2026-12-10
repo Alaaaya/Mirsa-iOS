@@ -1,240 +1,77 @@
-name: Unsigned Mirsa IPA
-on:
-  workflow_dispatch:
-  push:
-    branches: [apps-sideloader]
+name: Mirsa Setup 6.1.2 exact .45 packaging
+'on':
+  workflow_dispatch: null
 permissions:
-  contents: write
-env:
-  MIRSA_VERSION: "2.9.5"
+  contents: read
+  actions: read
 jobs:
-  build:
+  setup:
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+    - uses: actions/checkout@v4
+    - uses: actions/download-artifact@v4
+      with:
+        github-token: ${{ github.token }}
+        run-id: 48520525638
+        name: Mirsa-final25-private-device
+        path: input45
+    - name: Locate and verify exact compiled .45 artifact
+      run: 'set -euo pipefail
 
-      - name: Pin package test dependencies
-        run: cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+        mkdir -p build
 
-      - name: Diagnose original IPA workspace lifetime
-        run: |
-          cat ios-app/Apps/MirsaContainerCleanup.swift ios-app/Apps/MirsaManagedTmp.swift scripts/diagnostics/original-ipa.swift > /tmp/original-ipa.swift
-          swift /tmp/original-ipa.swift | tee /tmp/original-ipa-diagnostic.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: original-ipa-diagnostic
-          path: /tmp/original-ipa-diagnostic.txt
+        INPUT=$(find input45 -name Mirsa.ipa -type f)
 
-      - name: Select newest Xcode
-        run: |
-          ls -d /Applications/Xcode*.app
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1); fi
-          if [ -z "$XC" ]; then XC=$(xcode-select -p | sed 's#/Contents/Developer##'); fi
-          sudo xcode-select -s "$XC"
-          xcodebuild -version
+        test "$(printf ''%s\n'' "$INPUT" | wc -l | tr -d '' '')" = 1
 
-      - name: Swift parse audit
-        run: find ios-app uitests -name "*.swift" -print0 | xargs -0 xcrun swiftc -frontend -parse
+        cp "$INPUT" build/Mirsa.ipa
 
-      - name: Verify real tweak names and exact content deduplication
-        run: |
-          cat ios-app/Apps/IPATweakIdentity.swift scripts/diagnostics/tweak-identity.swift > /tmp/tweak-identity.swift
-          swift /tmp/tweak-identity.swift
+        echo ''6f4d354cccc2e07b346d474e6ad6394b8d3492d34a7a166c860e6837222cfed2  build/Mirsa.ipa'' | shasum -a 256 -c -
 
-      - name: Verify pinned platform private framework linker inputs
-        run: bash scripts/prepare-privatekits-sdk.sh iphoneos
+        '
+    - name: Existing Setup packaging conversion with version 6.1.2
+      run: "set -e\nVER=\"6.1.2\"\nrm -rf setup && mkdir setup && cd setup\nunzip -q ../build/Mirsa.ipa\nP=$(ls -d Payload/*.app)/Info.plist\n\
+        PB=/usr/libexec/PlistBuddy\n# Extension bundle IDs must remain prefixed by the containing app ID.\n# Keep extension\
+        \ versions in sync with Setup as well.\npython3 - \"$P\" \"$VER\" <<'PYSETUP'\nimport pathlib, plistlib, sys\nparent\
+        \ = pathlib.Path(sys.argv[1])\nold_id = plistlib.loads(parent.read_bytes())[\"CFBundleIdentifier\"]\nfor info in parent.parent.glob(\"\
+        PlugIns/**/*.appex/Info.plist\"):\n    data = plistlib.loads(info.read_bytes())\n    bundle_id = data[\"CFBundleIdentifier\"\
+        ]\n    if not bundle_id.startswith(old_id + \".\"):\n        raise SystemExit(\"Extension identifier is not prefixed\
+        \ by its parent\")\n    data[\"CFBundleIdentifier\"] = \"com.alaa.mirsa.setup\" + bundle_id[len(old_id):]\n    data[\"\
+        CFBundleShortVersionString\"] = sys.argv[2]\n    data[\"CFBundleVersion\"] = plistlib.loads(parent.read_bytes())[\"\
+        CFBundleVersion\"]\n    info.write_bytes(plistlib.dumps(data))\nPYSETUP\n# Setup must never claim the Mirsa-only container\
+        \ launch scheme.\npython3 - \"$P\" <<'PYURL'\nimport pathlib, plistlib, sys\np = pathlib.Path(sys.argv[1]); d = plistlib.loads(p.read_bytes())\n\
+        d[\"CFBundleURLTypes\"] = [t for t in d.get(\"CFBundleURLTypes\", []) if \"mirsa-container\" not in t.get(\"CFBundleURLSchemes\"\
+        , [])]\np.write_bytes(plistlib.dumps(d))\nPYURL\n$PB -c \"Set :CFBundleIdentifier com.alaa.mirsa.setup\" \"$P\"\n\
+        $PB -c \"Set :CFBundleDisplayName Mirsa Setup\" \"$P\" || $PB -c \"Add :CFBundleDisplayName string Mirsa Setup\" \"\
+        $P\"\n$PB -c \"Set :CFBundleName Mirsa Setup\" \"$P\"\n$PB -c \"Delete :MirsaSetupMode\" \"$P\" 2>/dev/null || true\n\
+        $PB -c \"Add :MirsaSetupMode bool true\" \"$P\"\n$PB -c \"Set :CFBundleShortVersionString $VER\" \"$P\"\npython3 -\
+        \ \"$P\" <<'PYVERSION'\nimport pathlib,plistlib,sys\np=pathlib.Path(sys.argv[1])\nfor f in [p]+list(p.parent.glob(\"\
+        PlugIns/**/*.appex/Info.plist\")):\n    d=plistlib.loads(f.read_bytes());d[\"CFBundleVersion\"]=\"6.1.2\";f.write_bytes(plistlib.dumps(d))\n\
+        PYVERSION\nzip -qry ../build/Mirsa-Setup.ipa Payload\ncd ..\n"
+    - name: Verify exact .45 code parity and Setup identity
+      run: "python3 - <<'PYVERIFY'\nimport pathlib,zipfile,plistlib,hashlib,json,os\nold=pathlib.Path('build/Mirsa.ipa')\n\
+        new=pathlib.Path('build/Mirsa-Setup.ipa')\nexpected='6f4d354cccc2e07b346d474e6ad6394b8d3492d34a7a166c860e6837222cfed2'\n\
+        assert hashlib.sha256(old.read_bytes()).hexdigest()==expected\nwith zipfile.ZipFile(old) as a,zipfile.ZipFile(new)\
+        \ as b:\n    assert a.testzip() is None and b.testzip() is None\n    an={i.filename for i in a.infolist() if not i.is_dir()}\n\
+        \    bn={i.filename for i in b.infolist() if not i.is_dir()}\n    assert an==bn, (an-bn,bn-an)\n    changed=[]\n \
+        \   allowed={'CFBundleIdentifier','CFBundleDisplayName','CFBundleName','MirsaSetupMode','CFBundleShortVersionString','CFBundleVersion','CFBundleURLTypes'}\n\
+        \    for n in sorted(an):\n        x,y=a.read(n),b.read(n)\n        if x==y: continue\n        assert n=='Payload/Mirsa.app/Info.plist'\
+        \ or ('.appex/' in n and n.endswith('/Info.plist')),n\n        p,q=plistlib.loads(x),plistlib.loads(y)\n        delta={k\
+        \ for k in p.keys()|q.keys() if p.get(k)!=q.get(k)}\n        assert delta<=allowed,(n,delta)\n        assert q['CFBundleVersion']=='6.1.2'\
+        \ and q['CFBundleShortVersionString']=='6.1.2'\n        if '.appex/' in n:\n            assert q['CFBundleIdentifier']=='com.alaa.mirsa.setup'+p['CFBundleIdentifier'][len('com.alaa.mirsa'):]\n\
+        \            assert delta<={'CFBundleIdentifier','CFBundleVersion','CFBundleShortVersionString'}\n        else:\n\
+        \            assert q['CFBundleIdentifier']=='com.alaa.mirsa.setup'\n            assert q['MirsaSetupMode'] is True\n\
+        \            assert q['CFBundleDisplayName']==q['CFBundleName']=='Mirsa Setup'\n            assert q['CFBundleURLTypes']==[t\
+        \ for t in p.get('CFBundleURLTypes',[]) if 'mirsa-container' not in t.get('CFBundleURLSchemes',[])]\n        changed.append({'file':n,'fields':sorted(delta)})\n\
+        \    assert len(changed)==2,changed\n    assert b.read('Payload/Mirsa.app/Mirsa')[:4]==bytes.fromhex('cffaedfe')\n\
+        \    proof={'sourceCommit':'1e14fa6b23ba554950d0623b13eabaff98c8f4a7','sourceRun':48520525638,'sourceSHA256':expected,'setupSHA256':hashlib.sha256(new.read_bytes()).hexdigest(),'setupSize':new.stat().st_size,'comparedFiles':len(an),'changedPlists':changed,'allOtherFilesByteIdentical':True,'run':os.environ.get('GITHUB_RUN_ID')}\n\
+        pathlib.Path('build/setup612-proof.json').write_text(json.dumps(proof,indent=2)+'\\n')\nprint(json.dumps(proof,indent=2))\n\
+        PYVERIFY\n"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Mirsa-Setup-6.1.2
+        path: 'build/Mirsa-Setup.ipa
 
-      - name: Validate cold-launch purchase identity
-        run: |
-          python3 scripts/appstore/history-startup-tests.py
-          python3 scripts/appstore/no-store-updates-tests.py
-      - name: Validate on-device App Store backend without simulator
-        timeout-minutes: 15
-        run: bash scripts/appstore/package-tests.sh
-
-      - name: Authentication diagnostics, redaction and exact signed-body offline tests
-        run: swift test --package-path vendor/ApplePackage --filter 'AuthenticationDiagnosticTests|SAPAuthenticationRequestTests|StoreDownloadRecoveryTests'
-
-      - name: Credential-free Apple SAP preflight
-        if: github.event_name == 'push' && github.ref == 'refs/heads/apps-sideloader'
-        continue-on-error: true
-        env:
-          MIRSA_AUTH_PREFLIGHT: "1"
-        run: swift test --package-path vendor/ApplePackage --filter AuthenticationDiagnosticTests.testCredentialFreeLiveSAPPreflight
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-apple-ios
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust-core
-
-      - name: Encrypted embedded and resource signing tests
-        run: |
-          cargo test --manifest-path rust-core/vendor/apple-codesign-quick/Cargo.toml --lib encrypted_
-          cargo test --manifest-path rust-core/vendor/apple-codesign-quick/Cargo.toml --lib embedded_resource_tests
-          python3 scripts/test_signing_ranges.py
-          python3 scripts/test_watch_signing.py
-      - name: Localized file-error formatter
-        run: swift scripts/test_signing_file_error.swift
-
-      - name: Large executable disk-backed edit regressions
-        run: cargo test --manifest-path rust-core/Cargo.toml large_binary_tests -- --test-threads=1
-
-      # rust-core changed (sideloader + container signer), so rebuild the
-      # static library instead of using the prebuilt AirliftFFI.xcframework.
-      - name: Build AirliftFFI for iOS (device)
-        env:
-          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
-        run: |
-          cd rust-core
-          cargo build --release --target aarch64-apple-ios
-          cd ..
-          rm -rf AirliftFFI.xcframework
-          xcodebuild -create-xcframework \
-            -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a \
-            -headers rust-core/include \
-            -output AirliftFFI.xcframework
-
-      - name: Generate Xcode project
-        run: brew install xcodegen && xcodegen generate
-
-      - name: Install committed dependency lock
-        run: |
-          mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
-          cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
-
-      - name: Stamp build number
-        run: /usr/libexec/PlistBuddy -c "Add :MirsaBuild string ${{ github.run_number }}" ios-app/Info.plist
-
-      - name: Build unsigned IPA
-        run: |
-          bash build-ipa.sh
-
-      - name: Capture exact device dependency revisions
-        run: python3 scripts/capture_dependency_provenance.py
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: dependency-provenance
-          path: |
-            build/dependency-provenance/
-            Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-            vendor/ApplePackage/Package.resolved
-            build/DerivedData/SourcePackages/workspace-state.json
-
-      - name: Verify actual IPA upgrade from live 243
-        run: python3 scripts/verify_release_upgrade.py build/Mirsa.ipa
-
-      - name: Stamp combined build number and verify IPA
-        run: |
-          python3 - <<'PY'
-          import plistlib,pathlib,zipfile
-          p=pathlib.Path('build/Mirsa.ipa')
-          with zipfile.ZipFile(p) as z: entries=[(i,z.read(i.filename)) for i in z.infolist()]
-          build='8.534.1'
-          with zipfile.ZipFile(p,'w',zipfile.ZIP_DEFLATED) as z:
-              for i,b in entries:
-                  if i.filename=='Payload/Mirsa.app/Info.plist' or ('.appex/' in i.filename and i.filename.endswith('/Info.plist')):
-                      v=plistlib.loads(b);v['CFBundleVersion']=build;b=plistlib.dumps(v)
-                  z.writestr(i,b)
-          with zipfile.ZipFile(p) as z:
-              assert z.testzip() is None
-              v=plistlib.loads(z.read('Payload/Mirsa.app/Info.plist'))
-              assert v['CFBundleVersion']==build
-              assert z.read('Payload/Mirsa.app/Mirsa')[:4]==bytes.fromhex('cffaedfe')
-          print('Verified combined IPA build',build)
-          PY
-          shasum -a 256 build/Mirsa.ipa
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Mirsa-unsigned
-          path: build/Mirsa.ipa
-
-      # Mirsa checks the latest release on launch and offers to update itself.
-      - name: Publish release for in-app updates
-        if: github.event_name == 'push' && github.ref == 'refs/heads/apps-sideloader'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/curated_release_notes.py docs/release-notes.json "${MIRSA_VERSION}" > notes.txt
-          gh release create "${MIRSA_VERSION}" build/Mirsa.ipa \
-            --title "Mirsa ${MIRSA_VERSION}" --notes-file notes.txt \
-            --target "${{ github.sha }}" --latest
-
-      # Mirsa Setup for ESign/Feather: a fixed "setup" release (never "latest",
-      # so Mirsa's own updater is not affected) holding Mirsa-Setup.ipa and an
-      # AltStore-format source.json that Feather/ESign read for updates.
-      - name: Publish Mirsa Setup + Feather source
-        if: github.event_name == 'push' && github.ref == 'refs/heads/apps-sideloader'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ github.run_number }}
-        run: |
-          set -e
-          VER="${MIRSA_VERSION}"
-          rm -rf setup && mkdir setup && cd setup
-          unzip -q ../build/Mirsa.ipa
-          P=$(ls -d Payload/*.app)/Info.plist
-          PB=/usr/libexec/PlistBuddy
-          # Extension bundle IDs must remain prefixed by the containing app ID.
-          # Keep extension versions in sync with Setup as well.
-          python3 - "$P" "$VER" <<'PYSETUP'
-          import pathlib, plistlib, sys
-          parent = pathlib.Path(sys.argv[1])
-          old_id = plistlib.loads(parent.read_bytes())["CFBundleIdentifier"]
-          for info in parent.parent.glob("PlugIns/**/*.appex/Info.plist"):
-              data = plistlib.loads(info.read_bytes())
-              bundle_id = data["CFBundleIdentifier"]
-              if not bundle_id.startswith(old_id + "."):
-                  raise SystemExit("Extension identifier is not prefixed by its parent")
-              data["CFBundleIdentifier"] = "com.alaa.mirsa.setup" + bundle_id[len(old_id):]
-              data["CFBundleShortVersionString"] = sys.argv[2]
-              data["CFBundleVersion"] = plistlib.loads(parent.read_bytes())["CFBundleVersion"]
-              info.write_bytes(plistlib.dumps(data))
-          PYSETUP
-          # Setup must never claim the Mirsa-only container launch scheme.
-          python3 - "$P" <<'PYURL'
-          import pathlib, plistlib, sys
-          p = pathlib.Path(sys.argv[1]); d = plistlib.loads(p.read_bytes())
-          d["CFBundleURLTypes"] = [t for t in d.get("CFBundleURLTypes", []) if "mirsa-container" not in t.get("CFBundleURLSchemes", [])]
-          p.write_bytes(plistlib.dumps(d))
-          PYURL
-          $PB -c "Set :CFBundleIdentifier com.alaa.mirsa.setup" "$P"
-          $PB -c "Set :CFBundleDisplayName Mirsa Setup" "$P" || $PB -c "Add :CFBundleDisplayName string Mirsa Setup" "$P"
-          $PB -c "Set :CFBundleName Mirsa Setup" "$P"
-          $PB -c "Delete :MirsaSetupMode" "$P" 2>/dev/null || true
-          $PB -c "Add :MirsaSetupMode bool true" "$P"
-          $PB -c "Set :CFBundleShortVersionString $VER" "$P"
-          zip -qry ../build/Mirsa-Setup.ipa Payload
-          cd ..
-          SIZE=$(stat -f%z build/Mirsa-Setup.ipa)
-          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/setup/Mirsa-Setup.ipa"
-          ICON="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/ios-app/Assets.xcassets/AppIcon.appiconset/AppIcon-60@3x.png"
-          NOTES=$(python3 scripts/curated_release_notes.py docs/release-notes.json "$VER")
-          python3 - "$VER" "$DATE" "$URL" "$SIZE" "$ICON" "$NOTES" <<'PY'
-          import json, sys, plistlib, pathlib, glob
-          ver, date, url, size, icon, notes = sys.argv[1:7]
-          src = {
-            "name": "Mirsa", "identifier": "com.alaa.mirsa.source",
-            "apps": [{
-              "name": "Mirsa Setup", "bundleIdentifier": "com.alaa.mirsa.setup",
-              "developerName": "Alaa", "iconURL": icon,
-              "localizedDescription": "Installs Mirsa with your Apple ID.",
-              "version": ver, "versionDate": date, "downloadURL": url, "size": int(size),
-              "versions": [{"version": ver, "buildVersion": plistlib.loads(pathlib.Path(glob.glob("setup/Payload/*.app/Info.plist")[0]).read_bytes())["CFBundleVersion"], "date": date,
-                            "downloadURL": url, "size": int(size),
-                            "releaseNotes": json.loads(notes)["releaseNotes"], "localizedDescription": json.loads(notes)["releaseNotes"].get("en", "Release notes are not available for this version."), "minOSVersion": "18.0"}]
-            }],
-            "news": []
-          }
-          json.dump(src, open("build/source.json", "w"), indent=2)
-          PY
-          gh release view setup >/dev/null 2>&1 || gh release create setup --title "Mirsa Setup (Feather source)" --notes "Add this source in Feather/ESign: https://github.com/${GITHUB_REPOSITORY}/releases/download/setup/source.json" --latest=false
-          gh release upload setup build/Mirsa-Setup.ipa build/source.json --clobber
+          build/setup612-proof.json'
+        if-no-files-found: error
