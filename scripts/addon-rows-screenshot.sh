@@ -26,11 +26,10 @@ xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b
 xcrun simctl ui "$UDID" appearance dark || true
 xcrun simctl install "$UDID" "$APP"
-xcrun simctl launch "$UDID" app.mirsa.addonrowsfixture
-sleep 3
+xcrun simctl launch --terminate-running-process "$UDID" app.mirsa.addonrowsfixture
+sleep 10
 xcrun simctl io "$UDID" screenshot "$OUT/addon-rows-closed.png"
-xcrun simctl terminate "$UDID" app.mirsa.addonrowsfixture || true
-xcrun simctl launch "$UDID" app.mirsa.addonrowsfixture -popover
-sleep 3
+xcrun simctl launch --terminate-running-process "$UDID" app.mirsa.addonrowsfixture -popover
+sleep 10
 xcrun simctl io "$UDID" screenshot "$OUT/addon-rows-popover.png"
 ls -l "$OUT"
