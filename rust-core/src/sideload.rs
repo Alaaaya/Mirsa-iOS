@@ -468,6 +468,7 @@ async fn install(
     app_path: String,
     device_name: String,
     install_intent: String,
+    merge_entitlements: bool,
     logger: &Logger,
     progress: impl Fn(f64, &str) + Send + Sync + Clone + 'static,
 ) -> Result<serde_json::Value, String> {
@@ -516,8 +517,16 @@ async fn install(
     let identity_snapshot = crate::personal_sign::install_identity::signing::capture(
         &prepared, &crate::personal_sign::Options::default(), &install_intent, &mut tunnel, logger).await?
         .ok_or("Install identity intent is unknown.")?;
+    let originals = if merge_entitlements {
+        crate::personal_sign::original_entitlements(&prepared)?
+    } else { std::collections::BTreeMap::new() };
     let identity_planner = |id: &str, profile: &apple_codesign_quick::ProvisioningProfile, proposed: &plist::Dictionary| {
-        identity_snapshot.apply(id, proposed, profile.entitlements(), profile.team_id())
+        let merged = if merge_entitlements {
+            let original = originals.get(id).ok_or_else(|| rootcause::report!("Original entitlement coverage is unknown for {id}."))?;
+            crate::personal_sign::merge_native_entitlements(id, profile, original)
+                .map_err(|e| rootcause::report!("{e}"))?
+        } else { proposed.clone() };
+        identity_snapshot.apply(id, &merged, profile.entitlements(), profile.team_id())
             .map_err(|e| rootcause::report!("{e}"))
     };
 
@@ -944,7 +953,7 @@ pub unsafe extern "C" fn al_sl_install(
                 }
             }
         };
-        runtime().block_on(install(pairing, app, dev, "install".into(), &logger, progress))
+        runtime().block_on(install(pairing, app, dev, "install".into(), false, &logger, progress))
     });
     write_result(res, out_json, out_error)
 }
@@ -1040,7 +1049,7 @@ pub unsafe extern "C" fn al_sl_renewal_install(
                 }
             }
         };
-        runtime().block_on(crate::renewal_operation::run(op, install(pairing, app, dev, "install".into(), &logger, progress)))
+        runtime().block_on(crate::renewal_operation::run(op, install(pairing, app, dev, "install".into(), false, &logger, progress)))
     });
     write_result(control.normalize_result(res), out_json, out_error)
 }
@@ -1078,8 +1087,57 @@ pub unsafe extern "C" fn al_sl_install_intent43(
                 }
             }
         };
-        runtime().block_on(install(pairing, app, dev, intent, &logger, progress))
+        runtime().block_on(install(pairing, app, dev, intent, false, &logger, progress))
     });
+    write_result(res, out_json, out_error)
+}
+
+/// Opt-in original entitlement merge. Existing install ABI remains unchanged.
+/// Operation zero is foreground; nonzero retains native renewal cancellation.
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_install_merge46(
+    operation: u64,
+    pairing_path: *const c_char,
+    app_path: *const c_char,
+    device_name: *const c_char,
+    install_intent: *const c_char,
+    progress_cb: ALProgressCb,
+    log_cb: exploit::ALLogCallback,
+    ctx: *mut c_void,
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let control = if operation == 0 { None } else {
+        match crate::renewal_operation::get(operation) {
+            Ok(op) => Some(op), Err(e) => return write_result(Err(e), out_json, out_error),
+        }
+    };
+    let pairing = opt_str(pairing_path, "");
+    let app = opt_str(app_path, "");
+    let dev = opt_str(device_name, "iPhone");
+    let intent = opt_str(install_intent, "install");
+    let c = SendPtr(ctx as usize);
+    let pcb = progress_cb.map(|f| SendPtr(f as usize));
+    let op = control.clone();
+    let res = guarded("al_sl_install_merge46", move || {
+        if !matches!(intent.as_str(), "install" | "freshInstall" | "updateInstall" | "setupInstall45") {
+            return Err("Unknown entitlement merge install intent.".into());
+        }
+        if op.is_some() && intent != "install" { return Err("Unsupported renewal intent".into()); }
+        let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };
+        let progress = move |f: f64, stage: &str| {
+            if let Some(p) = pcb {
+                let cb: extern "C" fn(*mut c_void, f64, *const c_char) = unsafe { std::mem::transmute(p.0) };
+                if let Ok(s) = CString::new(stage) { cb(c.0 as *mut c_void, f, s.as_ptr()); }
+            }
+        };
+        if let Some(op) = op {
+            runtime().block_on(crate::renewal_operation::run(op, install(pairing, app, dev, intent, true, &logger, progress)))
+        } else {
+            runtime().block_on(install(pairing, app, dev, intent, true, &logger, progress))
+        }
+    });
+    let res = if let Some(control) = control { control.normalize_result(res) } else { res };
     write_result(res, out_json, out_error)
 }
 

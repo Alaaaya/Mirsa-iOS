@@ -115,6 +115,7 @@ pub(crate) struct Options {
     /// (old behavior). When false (compatibility), the app keeps its own CFBundleIdentifier and
     /// the selected profile's authorized identity/entitlements are used.
     #[serde(default)] pub strict_profile: bool,
+    #[serde(default)] pub merge_entitlements: bool,
     /// Explicit no-profile output, not a bypass of profile authorization.
     #[serde(default)] pub omit_embedded_profile: bool,
     #[serde(default)] pub remove_extensions: bool,
@@ -122,6 +123,47 @@ pub(crate) struct Options {
     #[serde(default)] pub remove_app_clips: bool,
     /// Optional plist of extra entitlements for the MAIN app only; still constrained by its profile.
     #[serde(default)] pub custom_entitlements_path: String,
+}
+
+/// Capture before the native pipeline edits bundle files or replaces signatures.
+pub(crate) fn original_entitlements(app: &Path) -> Result<BTreeMap<String, plist::Dictionary>, String> {
+    let mut result = BTreeMap::new();
+    for node in nested::inventory(app, &Options::default())? {
+        if node.framework { continue; }
+        let executable = node.executable()?;
+        let bytes = crate::ipa_editor::read_macho_ro(&executable)?;
+        result.insert(node.id, nested::read_entitlements(&bytes)?);
+    }
+    Ok(result)
+}
+
+pub(crate) fn merge_native_entitlements(id: &str, profile: &ProvisioningProfile,
+    original: &plist::Dictionary) -> Result<plist::Dictionary, String> {
+    let allowed = profile.entitlements();
+    let pattern = allowed.get("application-identifier").and_then(plist::Value::as_string)
+        .ok_or("Selected profile has no application identifier.")?;
+    let (prefix, _) = pattern.split_once('.').ok_or("Selected profile identity is invalid.")?;
+    if !matches_id(pattern, &format!("{prefix}.{id}")) {
+        return Err("Selected profile does not authorize this bundle identity.".into());
+    }
+    // Native callbacks are per-bundle. Preserve exact groups, or replace only
+    // an explicit old team component. Never choose arbitrary per-bundle groups
+    // that could split shared storage between an app and its extensions.
+    let old_team = original.get("com.apple.developer.team-identifier").and_then(plist::Value::as_string);
+    let mut groups = BTreeMap::new();
+    if let Some(values) = original.get("com.apple.security.application-groups").and_then(plist::Value::as_array) {
+        for old in values.iter().filter_map(plist::Value::as_string) {
+            let candidate = old_team.filter(|old_team| nested::valid_id(old_team))
+                .and_then(|team| old.strip_prefix(&format!("group.{team}.")))
+                .map(|tail| format!("group.{}.{tail}", profile.team_id()));
+            let authorized = |s: &str| allowed.get("com.apple.security.application-groups")
+                .is_some_and(|a| nested::authorized(&plist::Value::Array(vec![s.into()]), a));
+            let mapped = if authorized(old) { Some(old.to_owned()) }
+                else { candidate.filter(|s| authorized(s)) };
+            groups.insert(old.to_owned(), mapped);
+        }
+    }
+    nested::merge_with_profile(original, allowed, prefix, id, profile.team_id(), &BTreeMap::new(), &groups).map(|v| v.0)
 }
 
 fn default_install_intent() -> String { "signOnly".into() }
@@ -309,8 +351,9 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         // signature blob. read_macho_ro maps big files from disk instead
         // (Patch #72, S-3) — no tempfile copy, the check only inspects.
         let bytes = crate::ipa_editor::read_macho_ro(&executable).map_err(|e| nested::file_error(app, &executable, e))?;
-        let mut requested = nested::read_entitlements(&bytes)
-            .map_err(|e| nested::file_error(app, &executable, e))?;
+        let mut requested = if opts.merge_entitlements {
+            nested::read_entitlements(&bytes).map_err(|e| nested::file_error(app, &executable, e))?
+        } else { plist::Dictionary::new() };
         if node.path == app && !opts.custom_entitlements_path.is_empty() {
             for (k, v) in custom_entitlements(&opts.custom_entitlements_path)? { requested.insert(k, v); }
         }
@@ -325,7 +368,7 @@ pub(crate) fn sign_with_options(app: &Path, profile_path: &Path, key: &str, cert
         let pattern = p.entitlements().get("application-identifier").and_then(plist::Value::as_string)
             .ok_or("معرّف البروفايل غير صالح.")?;
         let prefix = pattern.split_once('.').ok_or("معرّف البروفايل غير صالح.")?.0;
-        let (constrained, dropped) = nested::constrain_with_groups(&requested, p.entitlements(), prefix, &id, team, &mapping, opts.strict_profile, &group_plan)
+        let (constrained, dropped) = nested::merge_with_profile(&requested, p.entitlements(), prefix, &id, team, &mapping, &group_plan)
             .map_err(|e| format!("{id} - {e}"))?;
         if !dropped.is_empty() {
             status.warnings.push(serde_json::json!({"code":"entitlements_dropped","message":dropped.join(", "), "bundle_id":id, "entitlements":dropped}));

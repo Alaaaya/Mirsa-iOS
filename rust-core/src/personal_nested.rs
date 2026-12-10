@@ -240,6 +240,56 @@ pub(super) fn constrain_with_groups(request: &Dictionary, allowed: &Dictionary, 
     Ok((out,dropped))
 }
 
+/// Build concrete signature values from grants. Wildcards authorize requests;
+/// they are never copied into a code signature as requested capabilities.
+fn concrete_value(value: &Value) -> Option<Value> {
+    match value {
+        Value::String(s) if s.contains('*') => None,
+        Value::Array(values) => {
+            let kept: Vec<_> = values.iter().filter_map(concrete_value).collect();
+            if kept.is_empty() && !values.is_empty() { None } else { Some(Value::Array(kept)) }
+        }
+        Value::Dictionary(values) => {
+            let kept: Dictionary = values.iter().filter_map(|(k,v)| concrete_value(v).map(|v| (k.clone(),v))).collect();
+            if kept.is_empty() && !values.is_empty() { None } else { Some(Value::Dictionary(kept)) }
+        }
+        _ => Some(value.clone()),
+    }
+}
+/// The profile wins concrete conflicts; source values only fill authorized
+/// wildcard scopes. Keychain/app-group requests are mapped then intersected.
+/// Unsupported source permissions are dropped even in strict identity mode.
+pub(super) fn merge_with_profile(request: &Dictionary, allowed: &Dictionary, prefix: &str,
+    id: &str, team: &str, map: &BTreeMap<String,String>,
+    groups: &BTreeMap<String,Option<String>>) -> Result<(Dictionary, Vec<String>)> {
+    let (requested, dropped) = constrain_with_groups(request, allowed, prefix, id, team, map, false, groups)?;
+    let mut out: Dictionary = requested.iter().filter_map(|(k,v)| concrete_value(v).map(|v| (k.clone(),v))).collect();
+    for (key, value) in allowed {
+        if matches!(key.as_str(), "application-identifier" | "com.apple.developer.team-identifier") { continue; }
+        if let Some(value) = concrete_value(value) {
+            if matches!(key.as_str(), APP_GROUPS | "keychain-access-groups") {
+                let mut values = value.as_array().cloned().unwrap_or_default();
+                if let Some(requested) = out.get(key).and_then(Value::as_array) {
+                    for v in requested { if !values.contains(v) { values.push(v.clone()); } }
+                }
+                if !values.is_empty() { out.insert(key.clone(), Value::Array(values)); }
+            } else {
+                out.insert(key.clone(), value);
+            }
+        }
+    }
+    // A wildcard keychain grant needs a concrete default even for unsigned apps.
+    let keychain = Value::String(format!("{prefix}.{id}"));
+    if allowed.get("keychain-access-groups").is_some_and(|a| authorized(&Value::Array(vec![keychain.clone()]), a)) {
+        if !out.contains_key("keychain-access-groups") {
+            out.insert("keychain-access-groups".into(), Value::Array(vec![keychain]));
+        }
+    }
+    out.insert("application-identifier".into(), format!("{prefix}.{id}").into());
+    out.insert("com.apple.developer.team-identifier".into(), team.into());
+    Ok((out, dropped))
+}
+
 fn be(d: &[u8], at: usize) -> Result<u32> { d.get(at..at+4).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes).ok_or("توقيع Mach-O غير صالح.".into()) }
 fn signature_entitlements(d: &[u8]) -> Result<Dictionary> {
     if be(d,0)? != 0xfade0cc0 { return Err("صيغة توقيع التطبيق غير مدعومة.".into()); }
@@ -511,5 +561,47 @@ mod profile_group_fallback_tests {
             prepare_app_groups(&mut request,&allowed);
             assert!(!request.contains_key(APP_GROUPS));
         }
+    }
+}
+
+#[cfg(test)]
+mod merge_profile_tests {
+    use super::*;
+    fn grants() -> Dictionary {
+        Dictionary::from_iter([
+            ("application-identifier", "PREFIX.com.example.*".into()),
+            ("com.apple.developer.team-identifier", "TEAM".into()),
+            ("keychain-access-groups", Value::Array(vec!["PREFIX.*".into()])),
+            ("get-task-allow", Value::Boolean(false)),
+        ])
+    }
+    #[test]
+    fn merge_profile_conflicts_win_and_missing_grants_are_dropped() {
+        let request = Dictionary::from_iter([
+            ("get-task-allow", Value::Boolean(true)),
+            ("com.apple.private.unknown", Value::Boolean(true)),
+        ]);
+        let saved = request.clone();
+        let (out, dropped) = merge_with_profile(&request, &grants(), "PREFIX", "com.example.app", "TEAM", &BTreeMap::new(), &BTreeMap::new()).unwrap();
+        assert_eq!(request, saved);
+        assert_eq!(out["get-task-allow"], Value::Boolean(false));
+        assert!(!out.contains_key("com.apple.private.unknown"));
+        assert!(dropped.contains(&"com.apple.private.unknown".into()));
+    }
+    #[test]
+    fn merge_profile_only_output_materializes_prefix_not_team_wildcards() {
+        let (out, _) = merge_with_profile(&Dictionary::new(), &grants(), "PREFIX", "com.example.app", "TEAM", &BTreeMap::new(), &BTreeMap::new()).unwrap();
+        assert_eq!(out["application-identifier"], Value::String("PREFIX.com.example.app".into()));
+        assert_eq!(out["com.apple.developer.team-identifier"], Value::String("TEAM".into()));
+        assert_eq!(out["keychain-access-groups"], Value::Array(vec!["PREFIX.com.example.app".into()]));
+        assert!(!format!("{out:?}").contains('*'));
+    }
+    #[test]
+    fn merge_profile_nested_wildcard_requests_cannot_widen_authorization() {
+        let mut allowed = grants();
+        allowed.insert("scoped".into(), Value::Array(vec!["allowed.*".into()]));
+        let request = Dictionary::from_iter([("scoped", Value::Array(vec!["allowed.real".into(), "forbidden.real".into(), "allowed.*".into()]))]);
+        let (out, _) = merge_with_profile(&request, &allowed, "PREFIX", "com.example.app", "TEAM", &BTreeMap::new(), &BTreeMap::new()).unwrap();
+        assert_eq!(out["scoped"], Value::Array(vec!["allowed.real".into()]));
     }
 }
