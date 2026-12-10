@@ -97,12 +97,17 @@ struct IPAVersionComparisonView: View {
             .font(.caption).foregroundStyle(.secondary)
     }
     private func snapshot(_ value: IPAVersionComparison.Snapshot, title: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let archiveSize = ByteCountFormatter.string(fromByteCount: value.bytes, countStyle: .file)
+        let minimumOS = "iOS " + value.minimumOS
+        let frameworks = personalText("Frameworks", "مكتبات") + " \(value.frameworks.count)"
+        let extensions = personalText("Extensions", "إضافات") + " \(value.plugins.count)"
+        let summary = [archiveSize, minimumOS, frameworks, extensions].joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.caption.weight(.semibold)).foregroundStyle(MirsaPalette.accentSoft)
             Text(value.name).font(.headline)
             Text(value.version).font(.subheadline.monospaced())
             Text(value.bundleID).font(.caption.monospaced()).textSelection(.enabled)
-            Text(ByteCountFormatter.string(fromByteCount: value.bytes, countStyle: .file) + " · iOS " + value.minimumOS + " · " + personalText("Frameworks", "مكتبات") + " \(value.frameworks.count) · " + personalText("Extensions", "إضافات") + " \(value.plugins.count)")
+            Text(summary)
                 .font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
