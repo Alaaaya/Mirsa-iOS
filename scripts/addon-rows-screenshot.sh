@@ -32,4 +32,35 @@ xcrun simctl io "$UDID" screenshot "$OUT/addon-rows-closed.png"
 xcrun simctl launch --terminate-running-process "$UDID" app.mirsa.addonrowsfixture -popover
 sleep 10
 xcrun simctl io "$UDID" screenshot "$OUT/addon-rows-popover.png"
+# Fail before packaging if a launch/presentation race produced a black fixture.
+# Safe-area system chrome is deliberately excluded from this content check.
+cat > "$WORK/CheckScreenshot.swift" <<'SWIFT'
+import AppKit
+import Foundation
+
+for path in CommandLine.arguments.dropFirst() {
+    guard let bitmap = NSBitmapImageRep(data: try Data(contentsOf: URL(fileURLWithPath: path))) else {
+        fatalError("Unreadable screenshot: \\(path)")
+    }
+    let width = bitmap.pixelsWide, height = bitmap.pixelsHigh
+    guard width > 100, height > 100 else { fatalError("Invalid screenshot size") }
+    var visible = 0, total = 0
+    for y in stride(from: height / 10, to: height * 9 / 10, by: 8) {
+        for x in stride(from: width / 20, to: width * 19 / 20, by: 8) {
+            guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else {
+                fatalError("Unreadable screenshot pixel")
+            }
+            total += 1
+            if max(pixel.redComponent, max(pixel.greenComponent, pixel.blueComponent)) > 0.15 {
+                visible += 1
+            }
+        }
+    }
+    guard Double(visible) / Double(total) > 0.01 else {
+        fatalError("Black application content in screenshot: \\(path)")
+    }
+    print("PASS nonblank application content: \\(path)")
+}
+SWIFT
+xcrun swift "$WORK/CheckScreenshot.swift" "$OUT/addon-rows-closed.png" "$OUT/addon-rows-popover.png"
 ls -l "$OUT"

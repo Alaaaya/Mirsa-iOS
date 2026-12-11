@@ -123,7 +123,12 @@ struct AddonRow<PopoverContent: View>: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .background(AddonTheme.glassTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AddonTheme.stroke, lineWidth: 0.5))
-        .onAppear { if startOpen { open = true } }
+        .task {
+            guard startOpen else { return }
+            // Fixture-only initial presentation must wait for the host window.
+            do { try await Task.sleep(nanoseconds: 750_000_000) } catch { return }
+            open = true
+        }
     }
 }
 

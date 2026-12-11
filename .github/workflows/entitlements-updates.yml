@@ -49,6 +49,7 @@ jobs:
         timeout-minutes: 10
         run: bash scripts/addon-rows-screenshot.sh build/addon-rows-shots
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: addon-rows-shots
           path: build/addon-rows-shots/*.png
