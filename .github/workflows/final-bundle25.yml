@@ -244,7 +244,9 @@ jobs:
           path: build/authorized-inspector/
           if-no-files-found: warn
       - name: Test bounded simulator service lifecycle
-        run: python3 scripts/tests/test_fixture_deadline_services.py
+        run: |
+          python3 scripts/tests/test_fixture_deadline_services.py
+          python3 scripts/tests/test_keyboard_failure_diagnostics.py
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
         if: ${{ !cancelled() && inputs.compile_only != true }}
         timeout-minutes: 25
