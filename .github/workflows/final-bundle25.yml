@@ -30,4 +30,36 @@ jobs:
           s=p.read_text().replace('int main(', '#define check(s,expect) do { if(![(s) isEqualToString:(expect)])NSLog(@"DIAG failure line %d",__LINE__);check(s,expect); } while(0)\nint main(')
           p.write_text(s)
           SMOKE
+          python3 - <<'FIX'
+          from pathlib import Path
+          p=Path('runtime-translation/RuntimeTranslate.m')
+          s=p.read_text()
+          needle='// Debounced main-thread reapply.'
+          insert='''// Plain class-cluster initializers need their own hook: UIKit/Foundation may
+          // bypass initWithString:attributes: for the no-attributes entry point.
+          static void HookAttributedPlainInit(Class c) {
+           SEL sel=@selector(initWithString:);
+           Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP original=method_getImplementation(m);
+           IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s){
+            id result=((id(*)(id,SEL,id))original)(obj,sel,Translate(s));
+            if(!translating && [s isKindOfClass:NSString.class])
+             objc_setAssociatedObject(result,&attributedSourceKey,[s copy],OBJC_ASSOCIATION_RETAIN);
+            return result;
+           });
+           if(!class_addMethod(c,sel,hook,method_getTypeEncoding(m)))class_replaceMethod(c,sel,hook,method_getTypeEncoding(m));
+          }
+          '''
+          assert needle in s
+          s=s.replace(needle,insert+needle,1)
+          s=s.replace('for(Class c in attrClasses)HookAttributedInit(c);','for(Class c in attrClasses){HookAttributedInit(c);HookAttributedPlainInit(c);}')
+          p.write_text(s)
+          p=Path('runtime-translation/Smoke.m');s=p.read_text()
+          needle=' NSLog(@"Runtime %@ dictionary simulator checks passed",mode);'
+          insert=''' NSMutableAttributedString *mutable=[[NSMutableAttributedString alloc]initWithString:@"取消"];check(mutable.string,cancel);
+           [mutable addAttribute:NSForegroundColorAttributeName value:UIColor.redColor range:NSMakeRange(0,mutable.length)];
+           assert([[mutable attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:UIColor.redColor]);
+          '''
+          assert needle in s
+          p.write_text(s.replace(needle,insert+needle,1))
+          FIX
           bash runtime-translation/simulator-smoke.sh
