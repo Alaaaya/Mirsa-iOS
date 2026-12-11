@@ -58,8 +58,16 @@ select pg_temp.ok(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',rep
 select pg_temp.ok(jsonb_array_length(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',repeat('a',64)))=20000,'20k cache hit');
 -- Store/review and metadata changes invalidate even when rendered text stays unchanged.
 select public.mirsa_runtime_store(repeat('f',64),'com.fair.app',repeat('a',64),'[{"source":"Hello","translation":"مقترح"}]');
-select pg_temp.ok(not exists(select 1 from public.mirsa_staging_cache27 where revision=repeat('a',64)),'store review invalidates');
-select pg_temp.ok(jsonb_array_length(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',repeat('a',64)))=20000,'store preserves Kat canonical');
+-- Reviewed Kat/Muse text is final: ignored provider output makes no mutation.
+select pg_temp.ok(exists(select 1 from public.mirsa_staging_cache27 where revision=repeat('a',64)),'ignored reviewed store preserves cache');
+select pg_temp.ok((select translation='نص' and provenance='kat' from public.mirsa_runtime_labels where revision=repeat('a',64) and source='Hello'),'store preserves Kat canonical');
+select pg_temp.ok(not exists(select 1 from public.mirsa_runtime_reviews r join public.mirsa_runtime_labels l on l.id=r.label_id where l.revision=repeat('a',64) and l.source='Hello' and r.kind='review'),'reviewed store opens no provider review');
+-- An unreviewed provider candidate still mutates the label and invalidates cache.
+update public.mirsa_runtime_labels set provenance='gemini' where revision=repeat('a',64) and source='Label 1';
+select pg_temp.ok(jsonb_array_length(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',repeat('a',64)))=20000,'prime unreviewed store cache');
+select public.mirsa_runtime_store(repeat('f',64),'com.fair.app',repeat('a',64),'[{"source":"Label 1","translation":"مقترح"}]');
+select pg_temp.ok(not exists(select 1 from public.mirsa_staging_cache27 where revision=repeat('a',64)),'unreviewed store invalidates');
+select pg_temp.ok(exists(select 1 from jsonb_array_elements(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',repeat('a',64))) x where x->>'source'='Label 1' and x->>'translation'='مقترح' and x->>'provenance'='gemini'),'fresh provider candidate returned');
 update public.mirsa_runtime_labels set version=version+1,provenance='gemini' where revision=repeat('a',64) and source='Hello';
 select pg_temp.ok(not exists(select 1 from public.mirsa_staging_cache27 where revision=repeat('a',64)),'version provenance invalidates');
 select pg_temp.ok(exists(select 1 from jsonb_array_elements(public.mirsa_runtime_refresh(repeat('f',64),'com.fair.app',repeat('a',64))) x where x->>'source'='Hello' and x->>'provenance'='gemini'),'fresh provenance returned');
