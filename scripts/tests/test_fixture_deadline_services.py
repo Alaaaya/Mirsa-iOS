@@ -46,6 +46,18 @@ class DeadlineServices(unittest.TestCase):
 
 
 class FixtureCommandCapture(unittest.TestCase):
+    def test_fixture_compiles_before_simulator_boot(self):
+        root = RUNNER.parents[1]
+        source = (root / 'keyboard-bar/simulator-tests.sh').read_text()
+        self.assertLess(source.index('to 300 xcrun --sdk iphonesimulator clang'),
+                        source.index('to 45 xcrun simctl boot'))
+        workflow = (root / '.github/workflows/final-bundle25.yml').read_text()
+        self.assertIn('MIRSA_FIXTURE_DEVICE="$DEVICE"', workflow)
+        self.assertIn('--seconds 1330', workflow)
+        self.assertNotIn('--log build/keyboard-fixture/bootstatus.log', workflow)
+        self.assertIn("result.get('checks',0) >= 117", source)
+        self.assertIn("shots == {'single','double'}", source)
+
     def test_stage_logging_preserves_command_substitution_stdout(self):
         source = (RUNNER.parents[1] / 'keyboard-bar/simulator-tests.sh').read_text()
         helper = 'to(){' + source.split('to(){', 1)[1].split('\n}\n', 1)[0] + '\n}\n'
