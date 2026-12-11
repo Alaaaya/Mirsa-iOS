@@ -210,6 +210,15 @@ int32_t al_sl_validate_developer_session(const char *state_json, ALPromptCb prom
                                         void *ctx, char **out_json, char **out_error);
 int32_t al_sl_commit_developer_session(const char *handle, char **out_json, char **out_error);
 void al_sl_discard_developer_session(const char *handle);
+// Reserve synchronously at user/restore intent BEFORE dispatching asynchronous work.
+// Lease-aware calls never reserve a new lease for a delayed stale operation.
+uint64_t al_sl_begin_account_operation(void);
+int32_t al_sl_login_with_lease(uint64_t lease, const char *email, const char *password,
+                               const char *anisette_url, ALPromptCb prompt_cb, void *ctx,
+                               char **out_json, char **out_error);
+int32_t al_sl_validate_developer_session_with_lease(uint64_t lease, const char *state_json,
+                               ALPromptCb prompt_cb, void *ctx, char **out_json, char **out_error);
+int32_t al_sl_logout_with_lease(uint64_t lease);
 int32_t al_sl_is_logged_in(void);
 void al_sl_logout(void);
 
@@ -253,9 +262,11 @@ int32_t al_container_sign_file(const char *path, const char *ident, char **out_j
 int32_t al_dev_tool(const char *pairing_path, const char *kind, const char *arg,
                     const char *out_path, char **out_json, char **out_error);
 
+/* SECRET JSON, release with al_free. Same captured manual-login lease only. */
+int32_t al_sl_export_developer_session_with_lease(uint64_t lease, char **out_json, char **out_error);
+
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* AIRLIFT_H */
-

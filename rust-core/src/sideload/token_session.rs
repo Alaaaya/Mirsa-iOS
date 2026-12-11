@@ -62,6 +62,66 @@ impl TokenState {
     }
 }
 
+// A separate capture belongs to one provider/login, never a reread of shared Keychain.
+pub(super) struct AnisetteCapture<S> {
+    inner: S,
+    pub(super) snapshot: Arc<std::sync::Mutex<Option<String>>>,
+}
+impl<S> AnisetteCapture<S> {
+    pub(super) fn new(inner: S) -> Self {
+        Self { inner, snapshot: Arc::new(std::sync::Mutex::new(None)) }
+    }
+}
+impl<S: SideloadingStorage> SideloadingStorage for AnisetteCapture<S> {
+    fn store(&self, key: &str, value: &str) -> Result<(), Report> {
+        self.inner.store(key, value)?;
+        if key == "anisette_state" {
+            *self.snapshot.lock().map_err(|_| report!("Session capture unavailable"))? = Some(value.into());
+        }
+        Ok(())
+    }
+    fn retrieve(&self, key: &str) -> Result<Option<String>, Report> { self.inner.retrieve(key) }
+    fn delete(&self, key: &str) -> Result<(), Report> { self.inner.delete(key) }
+}
+
+pub(super) fn make_export(email: &str, adsid: &str, token: &AppToken,
+    team: &str, url: &str, adi: &str) -> Result<String, String> {
+    let json = serde_json::json!({
+        "schema_version":1, "email":email, "adsid":adsid,
+        "xcode_auth_token":token.token, "token_duration":token.duration,
+        "token_expiry":token.expiry, "team_id":team,
+        "anisette_url":url, "anisette_state":adi
+    }).to_string();
+    TokenState::parse(&json, now()?)?;
+    Ok(json)
+}
+
+fn export_snapshot(state: Option<&(activation::Lease, String)>, lease: activation::Lease)
+    -> Result<String, String> {
+    let (owner, json) = state.ok_or("Sign-in needed: no exportable session")?;
+    if *owner != lease { return Err("Account operation superseded".into()); }
+    TokenState::parse(json, now()?)?;
+    Ok(json.clone())
+}
+
+/// Memory-only secret export. Lease authority remains locked through copying.
+/// No storage callback, network, token refresh, identity or active-session mutation.
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_export_developer_session_with_lease(
+    lease: u64, out_json: *mut *mut c_char, out_error: *mut *mut c_char,
+) -> i32 {
+    let res = guarded("token_session_export", move || runtime().block_on(async {
+        let lease = activation::Lease::from_raw(lease)?;
+        let active = session_lock().lock().await;
+        activation::apply(lease, || {
+            let json = export_snapshot(active.as_ref().and_then(|s| s.export_state.as_ref()), lease)?;
+            serde_json::from_str::<serde_json::Value>(&json).map_err(|_| INVALID.to_string())
+        })?
+    }));
+    // Never expose nested token/plist errors.
+    write_result(res.map_err(|_| "Sign-in needed: session export unavailable".into()), out_json, out_error)
+}
+
 // Attestation initialization must not write receiver Keychain while staging.
 struct VolatileStorage(std::sync::Mutex<std::collections::HashMap<String, String>>);
 impl SideloadingStorage for VolatileStorage {
@@ -78,6 +138,7 @@ impl SideloadingStorage for VolatileStorage {
 
 struct Candidate<T> {
     handle: String,
+    activation_lease: activation::Lease,
     created: Instant,
     token_expiry: u64,
     session: T,
@@ -116,7 +177,8 @@ fn validated_teams(reply: &plist::Dictionary, expected_adsid: &str) -> Result<Ve
     plist::from_value(reply.get("teams").ok_or(SIGN_IN)?).map_err(|_| SIGN_IN.into())
 }
 
-async fn validate(json: String, prompt: SendPtr, ctx: SendPtr) -> Result<serde_json::Value, String> {
+async fn validate(activation_lease: activation::Lease, json: String, prompt: SendPtr, ctx: SendPtr) -> Result<serde_json::Value, String> {
+    activation::apply(activation_lease, || ())?;
     let state = TokenState::parse(&json, now()?)?;
     init_crypto();
     let mut provider = RemoteV3AnisetteProvider::new(
@@ -143,6 +205,7 @@ async fn validate(json: String, prompt: SendPtr, ctx: SendPtr) -> Result<serde_j
     let info = team_info(&state.email, &team);
     let session = Session {
         imported_token_expiry: Some(state.token_expiry),
+        export_state: None,
         sideloader: build_sideloader(dev, &state.email, store, prompt, ctx),
         email: state.email, team, identity: None, prompt, prompt_ctx: ctx,
     };
@@ -154,9 +217,10 @@ async fn validate(json: String, prompt: SendPtr, ctx: SendPtr) -> Result<serde_j
         "validation_handle": handle, "account": info,
         "token_expiry": state.token_expiry, "candidate_ttl_seconds": 600
     });
-    *candidates().lock().await = Some(Candidate {
-        handle, created: Instant::now(), token_expiry: state.token_expiry, session, account: info,
-    });
+    let mut pending = candidates().lock().await;
+    activation::apply(activation_lease, || *pending = Some(Candidate {
+        handle, activation_lease, created: Instant::now(), token_expiry: state.token_expiry, session, account: info,
+    }))?;
     Ok(result)
 }
 
@@ -173,14 +237,23 @@ fn take_candidate<T>(candidate: &mut Option<Candidate<T>>, handle: &str, at: u64
 async fn commit(handle: String) -> Result<serde_json::Value, String> {
     // Same lock order everywhere. No network, allocation of credentials or Keychain writes here.
     let mut candidate = candidates().lock().await;
-    let c = take_candidate(&mut candidate, &handle, now()?)?;
+    let lease = candidate.as_ref().ok_or(INVALID)?.activation_lease;
     let mut active = session_lock().lock().await;
-    *active = Some(c.session);
-    Ok(c.account)
+    activation::apply(lease, || {
+        let c = take_candidate(&mut candidate, &handle, now()?)?;
+        *active = Some(c.session);
+        Ok(c.account)
+    })?
 }
 
-pub(super) async fn clear_candidates() {
-    *candidates().lock().await = None;
+pub(super) async fn logout(lease: activation::Lease) -> Result<(), String> {
+    let mut pending = candidates().lock().await;
+    let mut active = session_lock().lock().await;
+    activation::apply(lease, || {
+        *pending = None;
+        *active = None;
+    })
+
 }
 
 pub(super) async fn refresh_imported(active: &mut Option<Session>) -> Result<serde_json::Value, String> {
@@ -205,12 +278,26 @@ pub unsafe extern "C" fn al_sl_validate_developer_session(
     state_json: *const c_char, prompt_cb: ALPromptCb, ctx: *mut c_void,
     out_json: *mut *mut c_char, out_error: *mut *mut c_char,
 ) -> i32 {
+    al_sl_validate_developer_session_with_lease(
+        al_sl_begin_account_operation(), state_json, prompt_cb, ctx, out_json, out_error)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_validate_developer_session_with_lease(
+    lease: u64,
+    state_json: *const c_char, prompt_cb: ALPromptCb, ctx: *mut c_void,
+    out_json: *mut *mut c_char, out_error: *mut *mut c_char,
+) -> i32 {
     let state = opt_str(state_json, "");
     let Some(cb) = prompt_cb else { return write_result(Err(INVALID.into()), out_json, out_error); };
+    let activation_lease = match activation::Lease::from_raw(lease) {
+        Ok(lease) => lease,
+        Err(error) => return write_result(Err(error), out_json, out_error),
+    };
     let prompt = SendPtr(cb as usize);
     let context = SendPtr(ctx as usize);
     let res = guarded("token_session_validate", move || runtime().block_on(async move {
-        tokio::time::timeout(Duration::from_secs(90), validate(state, prompt, context))
+        tokio::time::timeout(Duration::from_secs(90), validate(activation_lease, state, prompt, context))
             .await.map_err(|_| SIGN_IN.to_string())?
     }));
     // Do not return underlying network/plist errors or credential-bearing input.
@@ -235,6 +322,70 @@ pub unsafe extern "C" fn al_sl_discard_developer_session(handle: *const c_char) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test] fn export_has_real_expiry_and_no_password_or_extra_fields() {
+        let v = fixture();
+        let token = AppToken { token: "secret-token".into(), duration: 123, expiry: 0 };
+        let json = make_export("a@example.invalid", "12345", &token, "TESTTEAM01",
+            "https://ani.iloader.app", v["anisette_state"].as_str().unwrap()).unwrap();
+        let state = TokenState::parse(&json, now().unwrap()).unwrap();
+        assert_eq!(state.token_expiry, 0);
+        assert_eq!(state.token_duration, 123);
+        assert_eq!(state.xcode_auth_token, "secret-token");
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.as_object().unwrap().len(), 9);
+        assert!(!json.contains("password"));
+        let expired = AppToken { token: "secret-token".into(), duration: 9999, expiry: 1 };
+        let err = make_export("a@example.invalid", "12345", &expired, "TESTTEAM01",
+            "https://ani.iloader.app", v["anisette_state"].as_str().unwrap()).unwrap_err();
+        assert!(!err.contains("secret-token"));
+        assert!(!err.contains(v["anisette_state"].as_str().unwrap()));
+    }
+    #[test] fn export_missing_wrong_owner_and_superseded_leases_fail_closed() {
+        let owner = activation::Lease::from_raw(42).unwrap();
+        let other = activation::Lease::from_raw(43).unwrap();
+        assert!(export_snapshot(None, owner).is_err());
+        let state = Some((owner, fixture().to_string()));
+        assert!(export_snapshot(state.as_ref(), other).is_err());
+        let expired = Some((owner, "{secret-token}".into()));
+        let err = export_snapshot(expired.as_ref(), owner).unwrap_err();
+        assert!(!err.contains("secret-token"));
+    }
+    #[test] fn anisette_capture_is_per_login_and_only_records_successful_writes() {
+        let a = AnisetteCapture::new(VolatileStorage(std::sync::Mutex::new(Default::default())));
+        let b = AnisetteCapture::new(VolatileStorage(std::sync::Mutex::new(Default::default())));
+        a.store("anisette_state", "login-a").unwrap();
+        b.store("anisette_state", "login-b").unwrap();
+        a.store("other-key", "ignored").unwrap();
+        assert_eq!(a.snapshot.lock().unwrap().as_deref(), Some("login-a"));
+        assert_eq!(b.snapshot.lock().unwrap().as_deref(), Some("login-b"));
+        struct Fails;
+        impl SideloadingStorage for Fails {
+            fn store(&self, _: &str, _: &str) -> Result<(), Report> { Err(report!("write failed")) }
+            fn retrieve(&self, _: &str) -> Result<Option<String>, Report> { Ok(None) }
+        }
+        let failed = AnisetteCapture::new(Fails);
+        assert!(failed.store("anisette_state", "secret-token").is_err());
+        assert!(failed.snapshot.lock().unwrap().is_none());
+    }
+    #[test] fn export_rejects_unvetted_endpoint_and_unprovisioned_capture() {
+        let token = AppToken { token: "secret".into(), duration: 1, expiry: 0 };
+        let v = fixture();
+        assert!(make_export("a@example.invalid", "123", &token, "TEAM",
+            "https://untrusted.invalid", v["anisette_state"].as_str().unwrap()).is_err());
+        assert!(make_export("a@example.invalid", "123", &token, "TEAM",
+            "https://ani.iloader.app", "bad-state").is_err());
+    }
+    #[test] fn export_ffi_is_memory_only_and_sanitizes_errors() {
+        let src = include_str!("token_session.rs");
+        let code = src.split("pub unsafe extern \"C\" fn al_sl_export_developer_session_with_lease(").nth(1).unwrap()
+            .split("// Attestation initialization").next().unwrap();
+        for forbidden in ["storage()", ".login(", "get_app_token(", "identity(", "log::", "println!"] {
+            assert!(!code.contains(forbidden), "{forbidden}");
+        }
+        assert!(code.contains("activation::apply(lease"));
+        assert!(code.contains("session export unavailable"));
+    }
 
     fn fixture() -> serde_json::Value {
         let mut d = plist::Dictionary::new();
@@ -321,7 +472,7 @@ mod tests {
         assert!(select_team(validated_teams(&reply(),"12345").unwrap(), "OTHER").is_err());
     }
     fn pending(expiry: u64) -> Candidate<String> {
-        Candidate { handle: "opaque".into(), created: Instant::now(), token_expiry: expiry,
+        Candidate { handle: "opaque".into(), activation_lease: activation::begin().unwrap(), created: Instant::now(), token_expiry: expiry,
             session: "new".into(), account: serde_json::json!({"session_validated":true}) }
     }
     #[test] fn stage_rejection_and_failed_persistence_leave_active_untouched() {

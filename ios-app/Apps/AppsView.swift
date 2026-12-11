@@ -607,6 +607,13 @@ struct HeroCard: View {
                 .appsGlassCapsule(tint: Color(red: 0.45, green: 0.4, blue: 1))
             }
 
+            if MirsaTokenHandoff.enabled {
+                Button { MirsaTokenHandoff.shared.present() } label: {
+                    Label(MirsaTokenHandoffStrings.title, systemImage: "lock.shield")
+                        .font(.caption.weight(.semibold))
+                }.buttonStyle(.mirsaPress)
+            }
+
             HStack(spacing: 10) {
                 if let a = store.account, let avail = a.appIDsAvailable, let max = a.appIDsMax {
                     HeroQuota(label: L.t("hero.appIDs.label"), left: avail, total: max,

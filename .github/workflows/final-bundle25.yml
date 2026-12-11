@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.45"
+  MIRSA_RELEASE_BUILD: "8.544.46"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -325,6 +325,7 @@ jobs:
           cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
           bash build-ipa.sh
+          python3 scripts/verify-release298.py build/Mirsa.ipa
           python3 background-notifications/validate_ipa.py build/Mirsa.ipa
           python3 scripts/verify-keyboard-library-signatures.py --ipa build/Mirsa.ipa
           python3 - <<'PYVERIFY'

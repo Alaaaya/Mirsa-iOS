@@ -69,6 +69,41 @@ final class AppsStore: ObservableObject {
     @Published private(set) var savedDeveloperEmail: String?
     private var accountGeneration = UUID()
 
+    private var importedTokenGeneration: UUID?
+
+    /// Invalidate suspended manual login BEFORE token validation. Display email is never authority.
+    func beginTokenValidation(restoring: Bool) -> UUID? {
+        guard account == nil, !SideloadService.isLoggedIn else { return nil }
+        // Restoring keeps ensureSession's captured generation. New explicit imports replace pending logins.
+        if !restoring {
+            if let owner = loginBusyOwner { releaseLoginBusy(owner) }
+            accountGeneration = UUID()
+        }
+        importedTokenGeneration = accountGeneration
+        return accountGeneration
+    }
+
+    func ownsTokenValidation(_ lease: UUID) -> Bool {
+        lease == accountGeneration && importedTokenGeneration == lease &&
+        account == nil && !SideloadService.isLoggedIn
+    }
+
+    func publishValidatedTokenAccount(_ object: [String: Any], lease: UUID) {
+        // Called synchronously after Rust commit: Rust now owns the active session.
+        guard lease == accountGeneration, importedTokenGeneration == lease else { return }
+        guard object["session_validated"] as? Bool == true,
+              object["certificate_loaded"] as? Bool == false else { return }
+        account = Self.validatedTokenAccount(object)
+    }
+
+    /// Read-only refresh of an already activated token session, guarded across await by caller.
+    func applyValidatedDeveloperSession(_ object: [String: Any], generation: UUID) {
+        guard generation == accountGeneration, importedTokenGeneration == generation,
+              object["session_validated"] as? Bool == true,
+              object["certificate_loaded"] as? Bool == false else { return }
+        account = Self.validatedTokenAccount(object)
+    }
+
     private var loginBusyOwner: UUID?
 
     private func releaseLoginBusy(_ owner: UUID) {
@@ -296,7 +331,10 @@ final class AppsStore: ObservableObject {
     var slotsUsed: Int { 1 + realApps.count }
     var slotsLeft: Int { max(0, realLimit - slotsUsed) }
 
-    var hasSavedLogin: Bool { (try? Keychain.readLogin()) != nil }
+    var hasSavedLogin: Bool {
+        (try? Keychain.readLogin()) != nil ||
+        (MirsaTokenHandoff.enabled && MirsaTokenHandoff.shared.hasCheckedPersistedSession)
+    }
 
     // MARK: Network precondition (reuses the Pairing tab's VPN check)
 
@@ -421,6 +459,8 @@ final class AppsStore: ObservableObject {
 
     func signIn(email: String, password: String) async {
         accountGeneration = UUID()
+        importedTokenGeneration = nil
+        MirsaTokenHandoff.shared.backgrounded()
         let generation = accountGeneration
         account = nil
         savedDeveloperEmail = nil
@@ -430,8 +470,14 @@ final class AppsStore: ObservableObject {
         }
         defer { releaseLoginBusy(generation) }
         do {
-            _ = try await Task.detached { try SideloadService.login(email: email, password: password) }.value
+            let activationLease = try SideloadService.beginAccountOperation()
+            let tokenJSON = try await Task.detached {
+                _ = try SideloadService.login(email: email, password: password, activationLease: activationLease)
+                return try SideloadService.exportDeveloperSession(activationLease: activationLease)
+            }.value
             guard generation == accountGeneration else { return }
+            // No new lease, no await, and no diagnostic exposure of the secret export.
+            try MirsaTokenHandoff.shared.persistOwnDeveloperSession(tokenJSON)
             try Keychain.writeLogin(email: email, password: password)
             restoreSavedDeveloperIdentity()
             await refreshAccount()
@@ -447,32 +493,43 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func ensureSession() async -> Bool {
         let generation = accountGeneration
+        do { _ = try SideloadService.beginAccountOperation() }
+        catch { self.error = error.localizedDescription; return false }
         let statusStart = Date()
         let loggedIn = await Task.detached { SideloadService.isLoggedIn }.value
         NSLog("[mirsa-session] stage=session-lock milliseconds=%.0f",
               Date().timeIntervalSince(statusStart) * 1000)
         guard generation == accountGeneration else { return false }
         if loggedIn { return true }
-        do {
-            guard let login = try Keychain.readLogin() else {
-                error = L.t("err.notSignedIn")
-                print("[mirsa-session] stage=restore outcome=credential-not-found")
-                return false
+        if MirsaTokenHandoff.shared.hasPersistedTokenState {
+            if await MirsaTokenHandoff.shared.restoreForEnsureSession() {
+                return generation == accountGeneration
             }
-            let start = Date()
-            defer { NSLog("[mirsa-session] stage=restore-login milliseconds=%.0f",
-                          Date().timeIntervalSince(start) * 1000) }
-            _ = try await Task.detached { try SideloadService.login(email: login.email, password: login.password) }.value
-            return ownsAccountRequest(generation, email: login.email)
-        } catch {
             guard generation == accountGeneration else { return false }
-            self.error = Self.withNextStep(error.localizedDescription)
+            error = L.t("err.notSignedIn")
             return false
         }
+        // Legacy credentials remain untouched, but a status/renewal check never replays a password.
+        // Pre-snapshot installations need one explicit user-initiated native sign-in.
+        error = L.t("err.notSignedIn")
+        return false
     }
 
     func refreshAccount() async {
         let generation = accountGeneration
+        if MirsaTokenHandoff.enabled, MirsaTokenHandoff.shared.hasPersistedTokenState,
+           (importedTokenGeneration == generation || !SideloadService.isLoggedIn) {
+            guard await ensureSession(), generation == accountGeneration else { return }
+            do {
+                let object = try await Task.detached { try SideloadService.accountInfo() }.value
+                guard generation == accountGeneration else { return }
+                applyValidatedDeveloperSession(object, generation: generation)
+            } catch {
+                guard generation == accountGeneration else { return }
+                self.error = error.localizedDescription
+            }
+            return
+        }
         guard let email = (try? Keychain.readLogin())?.email else { return }
         guard await ensureSession(), ownsAccountRequest(generation, email: email) else { return }
         do {
@@ -501,8 +558,10 @@ final class AppsStore: ObservableObject {
             a.appIDsMax = o["app_ids_max"] as? Int
             account = a
             savedDeveloperEmail = email
-            needsRepair = !Self.isSetupMode && containerCertMismatch
-            await resignContainerIfCertChanged()
+            if o["certificate_loaded"] as? Bool != false {
+                needsRepair = !Self.isSetupMode && containerCertMismatch
+                await resignContainerIfCertChanged()
+            }
         } catch {
             guard ownsAccountRequest(generation, email: email) else { return }
             self.error = error.localizedDescription
@@ -510,11 +569,23 @@ final class AppsStore: ObservableObject {
     }
 
     func signOut() {
+        let activationLease: UInt64
+        do { activationLease = try SideloadService.beginAccountOperation() }
+        catch { error = error.localizedDescription; return }
+        accountGeneration = UUID()
+        importedTokenGeneration = nil
+        MirsaTokenHandoff.shared.backgrounded()
+        // A checked failure must not leave an imported session ready to silently sign back in.
+        if MirsaTokenHandoff.enabled {
+            do { try MirsaTokenHandoff.shared.clearImportedSession() }
+            catch { error = L.t("err.notSignedIn"); return }
+        }
         if let owner = loginBusyOwner { releaseLoginBusy(owner) }
         accountGeneration = UUID()
         savedDeveloperEmail = nil
         account = nil
-        SideloadService.logout()
+        do { try SideloadService.logout(activationLease: activationLease) }
+        catch { error = error.localizedDescription; return }
         Keychain.wipe()
     }
 
@@ -1182,6 +1253,15 @@ final class AppsStore: ObservableObject {
     /// Container apps must be signed by the same team as the AirCard that loads
     /// them. This installs a copy of AirCard signed with the user's Apple ID.
     func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true) async {
+        // Gate every supplied update before network, credential, certificate or signing work.
+        // Same-build repair uses the running bundle (source == nil), never a stale external archive.
+        if !Self.isSetupMode, let source {
+            let candidate = NSDictionary(contentsOf: source.appendingPathComponent("Info.plist"))?["CFBundleVersion"] as? String
+            guard UpdaterMetadata.isNewer(remote: candidate, installed: MirsaUpdater.currentBuild) else {
+                error = tr("The update is not newer than this copy.", "التحديث مو أحدث من نسختك.")
+                return
+            }
+        }
         // Nested calls (updater) keep the outer request; direct taps own key "self" (prepare/sign/install, not cancellable).
         let selfToken = InstallTracker.shared.begin(key: "self", phase: .installing)
         defer { InstallTracker.shared.end(selfToken) }

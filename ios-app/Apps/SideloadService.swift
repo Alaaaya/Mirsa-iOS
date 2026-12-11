@@ -302,12 +302,61 @@ enum SideloadService {
         return json(o)
     }
 
+    /// Reserve on the UI/intent owner BEFORE any await or detached work.
+    /// Do not reserve again when delayed work eventually enters the bridge.
+    static func beginAccountOperation() throws -> UInt64 {
+        let lease = al_sl_begin_account_operation()
+        guard lease != 0 else { throw SideloadError.message("Account operation unavailable") }
+        return lease
+    }
+
+    static func login(email: String, password: String, activationLease: UInt64) throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let anisette = UserDefaults.standard.string(forKey: "apps.anisetteURL") ?? ""
+        let rc = al_sl_login_with_lease(activationLease, email, password, anisette, { _, json in
+            guard let json else { return nil }
+            guard let a = PromptBridge.shared.ask(String(cString: json)) else { return nil }
+            return strdup(a)
+        }, nil, &out, &err)
+        let o = take(out), e = take(err)
+        if rc != 0 { throw SideloadError.message(e ?? "Sign-in failed") }
+        return json(o)
+    }
+
+    /// Secret token JSON for checked Keychain persistence only. Never log or put in account dictionaries.
+    static func exportDeveloperSession(activationLease: UInt64) throws -> String {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_export_developer_session_with_lease(activationLease, &out, &err)
+        let result = take(out), failure = take(err)
+        guard rc == 0, let result, !result.isEmpty else {
+            throw SideloadError.message(failure ?? "Sign-in needed: session export unavailable")
+        }
+        return result
+    }
+
     /// Blocking token-only validation. No active-session publication or Keychain writes.
     /// Receiver owns encrypted transport, foreground approval and checked persistence.
     static func validateDeveloperSession(_ stateJSON: String) throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?
         var err: UnsafeMutablePointer<CChar>?
         let rc = al_sl_validate_developer_session(stateJSON, { _, json in
+            guard let json,
+                  let answer = PromptBridge.shared.ask(String(cString: json)) else { return nil }
+            return strdup(answer)
+        }, nil, &out, &err)
+        let result = take(out), failure = take(err)
+        guard rc == 0 else {
+            throw SideloadError.message(failure ?? "Sign-in needed")
+        }
+        return json(result)
+    }
+
+    static func validateDeveloperSession(_ stateJSON: String, activationLease: UInt64) throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_validate_developer_session_with_lease(activationLease, stateJSON, { _, json in
             guard let json,
                   let answer = PromptBridge.shared.ask(String(cString: json)) else { return nil }
             return strdup(answer)
@@ -348,6 +397,12 @@ enum SideloadService {
     }
 
     static func logout() { al_sl_logout() }
+
+    static func logout(activationLease: UInt64) throws {
+        guard al_sl_logout_with_lease(activationLease) == 0 else {
+            throw SideloadError.message("Account operation superseded")
+        }
+    }
 
     static func accountInfo() throws -> [String: Any] {
         var out: UnsafeMutablePointer<CChar>?

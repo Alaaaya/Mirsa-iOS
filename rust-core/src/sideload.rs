@@ -41,6 +41,7 @@ use tokio::sync::Mutex as AsyncMutex;
 use crate::exploit::{self, AppDeviceTunnel, Logger};
 use crate::ffi_util::{cstr, opt_str};
 
+mod activation;
 mod store_install;
 mod token_session;
 
@@ -129,6 +130,7 @@ fn storage() -> Result<SwiftStorage, String> {
 
 struct Session {
     imported_token_expiry: Option<u64>,
+    export_state: Option<(activation::Lease, String)>,
     email: String,
     team: DeveloperTeam,
     sideloader: Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>,
@@ -230,18 +232,24 @@ fn err_string(e: impl std::fmt::Display) -> String {
 }
 
 async fn login(
+    activation_lease: activation::Lease,
     email: String,
     password: String,
     anisette_url: Option<String>,
     prompt: SendPtr,
     ctx: SendPtr,
 ) -> Result<serde_json::Value, String> {
+    activation::apply(activation_lease, || ())?;
     init_crypto();
     let store = storage()?;
 
+    let capture = token_session::AnisetteCapture::new(store);
+    let captured = capture.snapshot.clone();
+    let export_url = anisette_url.clone().filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "https://ani.iloader.app".into());
     let mut provider = RemoteV3AnisetteProvider::default()
         .map_err(err_string)?
-        .set_storage(Box::new(store))
+        .set_storage(Box::new(capture))
         .set_serial_number("0".to_string());
     if let Some(url) = anisette_url.filter(|u| !u.is_empty()) {
         provider = provider.set_url(&url);
@@ -274,9 +282,13 @@ async fn login(
         .map_err(|e| format!("Apple ID sign-in failed: {e}"))?;
 
     let (first, last) = account.get_name().unwrap_or_default();
-    let mut dev_session = DeveloperSession::from_account(&mut account)
-        .await
-        .map_err(|e| format!("Developer session failed: {e}"))?;
+    // Same single xcode token request as DeveloperSession::from_account, captured before move.
+    let token = account.get_app_token("xcode.auth").await
+        .map_err(|_| "Developer session failed".to_string())?;
+    let adsid = account.spd.as_ref().and_then(|d| d.get("adsid"))
+        .and_then(|v| v.as_string()).ok_or("Developer session failed")?.to_string();
+    let mut dev_session = DeveloperSession::new(token.clone(), adsid.clone(),
+        account.grandslam_client.clone(), account.anisette_generator.clone());
 
     let teams = dev_session
         .list_teams()
@@ -287,6 +299,12 @@ async fn login(
         .next()
         .ok_or_else(|| "This Apple ID has no developer team".to_string())?;
 
+    // A bad/unsupported snapshot must not discard a successful manual login.
+    // Explicit export later reports failure without replaying the password.
+    let export_state = captured.lock().ok().and_then(|c| c.clone())
+        .and_then(|adi| token_session::make_export(&email, &adsid, &token,
+            &team.team_id, &export_url, &adi).ok())
+        .map(|json| (activation_lease, json));
     let sideloader = build_sideloader(dev_session, &email, store, prompt, ctx);
     let info = serde_json::json!({
         "email": email,
@@ -296,15 +314,17 @@ async fn login(
         "team_type": team.r#type.clone().unwrap_or_default(),
     });
 
-    *session_lock().lock().await = Some(Session {
+    let mut active = session_lock().lock().await;
+    activation::apply(activation_lease, || *active = Some(Session {
         imported_token_expiry: None,
+        export_state,
         email,
         team,
         sideloader,
         identity: None,
         prompt,
         prompt_ctx: ctx,
-    });
+    }))?;
     Ok(info)
 }
 
@@ -800,8 +820,26 @@ pub extern "C" fn al_sl_set_storage(store: ALKeyValueStore) -> i32 {
 }
 
 /// Sign in with an Apple ID. BLOCKS (network + 2FA prompt) — call off the main thread.
+/// Reserve on the intent-owning thread BEFORE dispatch/await, for both auth sources and signout.
+#[no_mangle]
+pub extern "C" fn al_sl_begin_account_operation() -> u64 {
+    activation::begin().map(|lease| lease.raw()).unwrap_or(0)
+}
+
+/// Compatibility entrypoint. Async Swift owners must reserve and use the lease-aware API.
 #[no_mangle]
 pub unsafe extern "C" fn al_sl_login(
+    email: *const c_char, password: *const c_char, anisette_url: *const c_char,
+    prompt_cb: ALPromptCb, ctx: *mut c_void,
+    out_json: *mut *mut c_char, out_error: *mut *mut c_char,
+) -> i32 {
+    let lease = al_sl_begin_account_operation();
+    al_sl_login_with_lease(lease, email, password, anisette_url, prompt_cb, ctx, out_json, out_error)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_login_with_lease(
+    lease: u64,
     email: *const c_char,
     password: *const c_char,
     anisette_url: *const c_char,
@@ -816,10 +854,14 @@ pub unsafe extern "C" fn al_sl_login(
     let Some(cb) = prompt_cb else {
         return write_result(Err("prompt callback required".into()), out_json, out_error);
     };
+    let activation_lease = match activation::Lease::from_raw(lease) {
+        Ok(lease) => lease,
+        Err(error) => return write_result(Err(error), out_json, out_error),
+    };
     let prompt = SendPtr(cb as usize);
     let c = SendPtr(ctx as usize);
     let res = guarded("al_sl_login", move || {
-        runtime().block_on(login(email, password, Some(url), prompt, c))
+        runtime().block_on(login(activation_lease, email, password, Some(url), prompt, c))
     });
     write_result(res, out_json, out_error)
 }
@@ -833,10 +875,17 @@ pub extern "C" fn al_sl_is_logged_in() -> i32 {
 /// Drop the in-memory session (Keychain values are cleared by Swift).
 #[no_mangle]
 pub extern "C" fn al_sl_logout() {
-    runtime().block_on(async {
-        token_session::clear_candidates().await;
-        *session_lock().lock().await = None;
-    });
+    let lease = al_sl_begin_account_operation();
+    let _ = al_sl_logout_with_lease(lease);
+}
+
+/// Returns0 only if this still-current intent clears the account; stale signout is a no-op.
+#[no_mangle]
+pub extern "C" fn al_sl_logout_with_lease(lease: u64) -> i32 {
+    let Ok(lease) = activation::Lease::from_raw(lease) else { return 1; };
+    match runtime().block_on(token_session::logout(lease)) {
+        Ok(()) => 0, Err(_) => 1,
+    }
 }
 
 /// Team, certificate and App ID quota as JSON. BLOCKS.

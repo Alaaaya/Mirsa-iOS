@@ -16,6 +16,14 @@ final class UpdaterMetadataTests: XCTestCase {
         XCTAssertFalse(UpdaterMetadata.isNewer(remote: nil, installed: "1"))
         XCTAssertTrue(UpdaterMetadata.isNewer(remote: "18446744073709551615", installed: "2"))
     }
+    func testShippedMirsaBuildOrderNeverUsesFloatOrLexicalOrder() {
+        XCTAssertTrue(UpdaterMetadata.isNewer(remote: "8.544.45", installed: "8.544.2"))
+        XCTAssertFalse(UpdaterMetadata.isNewer(remote: "8.544.2", installed: "8.544.45"))
+        XCTAssertTrue(UpdaterMetadata.isNewer(remote: "8.544.100", installed: "8.544.99"))
+        XCTAssertTrue(UpdaterMetadata.isNewer(remote: "8.545.1", installed: "8.544.100"))
+        XCTAssertFalse(UpdaterMetadata.isNewer(remote: "2.9.8", installed: "8.544.45"))
+        XCTAssertFalse(UpdaterMetadata.isNewer(remote: "8.544.45", installed: "8.544.45"))
+    }
     func testOnlyCuratedLocaleNotes() {
         let body = #"{"releaseNotes":{"en":"Better installation progress.","ar":"تحسين عرض تقدّم التثبيت."}}"#
         XCTAssertEqual(UpdaterMetadata.notes(body: body, language: "ar-DE"), "تحسين عرض تقدّم التثبيت.")

@@ -4,6 +4,14 @@ import AirliftFFI
 /// Entry point called from main.m once the Container loader has had its turn.
 @_cdecl("mirsa_swift_main")
 public func mirsaSwiftMain() {
+    #if DEBUG && MIRSA_SESSION_PROCESS_TESTS && targetEnvironment(simulator)
+    let ranProcessFixture = MainActor.assumeIsolated { () -> Bool in
+        guard MirsaSessionProcessReset46Harness.active else { return false }
+        MirsaSessionProcessReset46Harness.runFixtureApp()
+        return true
+    }
+    if ranProcessFixture { return }
+    #endif
     MainActor.assumeIsolated { PortableBackup43Startup.prepare() }
     MirsaContainerCleanup.captureProcessStart()
     MirsaApp.main()
@@ -54,10 +62,11 @@ struct MirsaApp: App {
                 else if let page = MirsaStyleShots.page { MirsaStyleShotHost(page: page) } else if MirsaUITestHarness.active { MirsaUITestHarnessView() } else if AppsStore.isSetupMode { SetupView() } else { ContentView() }
             }
             .overlay { MirsaCompletionSparkles() }
+            .modifier(MirsaTokenHandoffPresentation())
             .background { if PortableBackup43Startup.failure == nil { OpenInProjectPresenter().frame(width: 0, height: 0) } }
             .onOpenURL { url in
                 guard PortableBackup43Startup.failure == nil else { return }
-                if url.scheme?.lowercased() == "mirsa" {
+                if url.scheme?.lowercased() == "mirsa", !MirsaTokenHandoff.accepts(url) {
                     Task { await AppsStore.shared.resumeAfterLocalDevVPN(vm: vm) }
                 }
                 if AppsStore.isSetupMode, OpenInTweak.accepts(url) { OpenInProjectCoordinator.shared.receive([url]) }

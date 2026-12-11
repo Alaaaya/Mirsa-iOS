@@ -8,13 +8,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "2.9.7"
-    CURRENT_PROJECT_VERSION: "8.539.1"
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"
+    MARKETING_VERSION: "2.9.8"
+    CURRENT_PROJECT_VERSION: "8.544.46"
     TARGETED_DEVICE_FAMILY: "1"
     # AirliftFFI is arm64-only (aws-lc-rs / idevice); drop x86_64 simulator slice.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""
+  configs:
+    Debug:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MIRSA_TOKEN_HANDOFF_FFI MIRSA_SESSION_PROCESS_TESTS"
 
 packages:
   EncryptedZip43:
