@@ -7,7 +7,10 @@ import Darwin
 /// No shared account, network, password login, signing or certificate entry point is reachable.
 @MainActor
 enum MirsaSessionProcessReset46Harness {
-    static func runFixtureApp() { MirsaSessionProcessReset46TestApp.main() }
+    static func runFixtureApp() {
+        UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil,
+                          NSStringFromClass(MirsaSessionProcessReset46AppDelegate.self))
+    }
     static func run() async { await model.run() }
     fileprivate static let model = MirsaSessionProcessReset46Model()
     static var runID: UUID? { UUID(uuidString: ProcessInfo.processInfo.environment["MIRSA_SESSION_RESET_RUN"] ?? "") }
@@ -17,12 +20,35 @@ enum MirsaSessionProcessReset46Harness {
     }
 }
 
-struct MirsaSessionProcessReset46TestApp: App {
-    var body: some Scene { WindowGroup { MirsaSessionProcessReset46View() } }
+// This early-entry fixture owns a real UIKit scene lifecycle. It must not
+// infer activation from SwiftUI environment propagation in a nested App.main().
+@MainActor
+private final class MirsaSessionProcessReset46AppDelegate: UIResponder, UIApplicationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: "SessionReset46", sessionRole: session.role)
+        configuration.delegateClass = MirsaSessionProcessReset46SceneDelegate.self
+        return configuration
+    }
+}
+
+@MainActor
+private final class MirsaSessionProcessReset46SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MirsaSessionProcessReset46View())
+        self.window = window
+        window.makeKeyAndVisible()
+    }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        Task { await MirsaSessionProcessReset46Harness.run() }
+    }
 }
 
 private struct MirsaSessionProcessReset46View: View {
-    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var model = MirsaSessionProcessReset46Harness.model
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -33,12 +59,6 @@ private struct MirsaSessionProcessReset46View: View {
             Text(model.counters).font(.caption.monospaced()).accessibilityIdentifier("sessionReset.counters")
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(Color.black).foregroundStyle(.white)
-            .task(id: scenePhase) {
-                // Initial view appearance is not proof of an active application.
-                // Start only on the real scene activation; production foreground checks remain intact.
-                guard scenePhase == .active else { return }
-                await MirsaSessionProcessReset46Harness.run()
-            }
     }
 }
 

@@ -14,9 +14,10 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         app.activate()
         let resultA = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultA.waitForExistence(timeout: 15))
-        let seeded = NSPredicate(format: "label == %@", "SEEDED")
+        let seeded = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "SEEDED", "FAIL:")
         expectation(for: seeded, evaluatedWith: resultA)
         waitForExpectations(timeout: 15)
+        XCTAssertEqual(resultA.label, "SEEDED")
         let processA = app.staticTexts["sessionReset.process"].label
         let identityA = app.staticTexts["sessionReset.identity"].label
         XCTAssertFalse(identityA.isEmpty)
@@ -30,9 +31,10 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         app.activate()
         let resultB = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultB.waitForExistence(timeout: 15))
-        let restored = NSPredicate(format: "label == %@", "RESTORED_LOCAL_FIXTURE")
+        let restored = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "RESTORED_LOCAL_FIXTURE", "FAIL:")
         expectation(for: restored, evaluatedWith: resultB)
         waitForExpectations(timeout: 15)
+        XCTAssertEqual(resultB.label, "RESTORED_LOCAL_FIXTURE")
         let processB = app.staticTexts["sessionReset.process"].label
         XCTAssertNotEqual(processB, processA)
         XCTAssertNotEqual(processB.split(separator: "|").first, processA.split(separator: "|").first,
