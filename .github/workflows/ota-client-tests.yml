@@ -66,6 +66,19 @@ jobs:
           set -euo pipefail
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           xcrun simctl bootstatus "$DEVICE" -b
+          # This isolated SwiftUI fixture has no application delegate to opt into scenes.
+          # Configure only its disposable simulator build; do not change the device plist.
+          python3 - <<'PYSCENE'
+          import plistlib
+          from pathlib import Path
+          path = Path("ios-app/Info.plist")
+          info = plistlib.loads(path.read_bytes())
+          info["UIApplicationSceneManifest"] = {
+              "UIApplicationSupportsMultipleScenes": False,
+              "UISceneConfigurations": {},
+          }
+          path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False))
+          PYSCENE
           xcodebuild -project Mirsa.xcodeproj -scheme MirsaUI -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SessionReset46QA -resultBundlePath build/SessionReset46QA.xcresult -only-testing:MirsaUITests/MirsaSessionProcessReset46UITests test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/session-reset46-simulator-only.entitlements" 2>&1 | tee build/session-reset46-qa.log
       - uses: actions/upload-artifact@v4
         if: always()
