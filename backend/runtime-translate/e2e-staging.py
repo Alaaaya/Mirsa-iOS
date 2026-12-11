@@ -111,14 +111,13 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   status,reply=post({**scope,'action':'dictionary','items':[{'id':'s','text':'Cancel'}]},bootstrap,activation)
   assert status==200 and reply['translations']=={'s':'إلغاء'} and reply['entries'][0]['provenance']=='gemini',(status,reply)
-  # Runtime fallback must enqueue every Gemini candidate, but never replace a Kat correction.
+  # Reviewed Kat text is final: provider candidates neither replace it nor open reviews.
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   status,reply=post(missing,token,activation)
   assert status==200 and reply['translations']=={'s0':'الإعدادات %d'} and reply['entries'][0]['provenance']=='kat',(status,reply)
   rows=json.loads(run(op+['list'],env=openv))
-  fallback=next(r for r in rows if r['candidate']=='خيارات %d')
+  assert not any(r['candidate']=='خيارات %d' for r in rows), 'reviewed text must not reopen provider review'
   dictionary=next(r for r in rows if r['candidate']=='إلغاء')
-  assert fallback['kind']=='review' and fallback['provenance']=='kat'
   assert dictionary['kind']=='review' and dictionary['provenance']=='gemini'
   assert json.loads(run(op+['resolve',dictionary['id'],str(dictionary['version']),'إلغاء العملية'],env=openv))['resolved']
   stale=subprocess.run(op+['resolve',dictionary['id'],str(dictionary['version']),'نص قديم'],env=openv,capture_output=True)
@@ -136,7 +135,7 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
   status,reply=post({**scope,'action':'dictionary','items':[{'id':'l'+str(i),'text':'Label '+str(i)} for i in range(33)]},bootstrap,activation)
   assert status==200 and len(reply['entries'])==33,(status,reply)
   result=json.loads(run(op+['emit'],env=openv))
-  assert result['emitted']==67 and result['batches']==(33+31)//32+(34+31)//32,result
+  assert result['emitted']==2*33 and result['batches']==2*((33+31)//32),result
   events=json.loads(rpc('mirsa_pending_translation_events')['content'][0]['text'])['events']
   assert len(events)==5
   for event in events:
