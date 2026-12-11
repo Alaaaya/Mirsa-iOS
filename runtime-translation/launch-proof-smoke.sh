@@ -80,6 +80,13 @@ xcrun simctl terminate "$DEVICE" "$BUNDLE" >/dev/null 2>&1 || true
 python3 - "$OUT" <<'PY'
 import json,pathlib,sys
 root=pathlib.Path(sys.argv[1]);ok=True
+seed=json.loads((root/"launch-ota-seed.json").read_text())
+verify=json.loads((root/"launch-ota-verify.json").read_text())
+assert isinstance(seed.get("osPID"),int) and seed["osPID"]>0
+assert isinstance(verify.get("osPID"),int) and verify["osPID"]>0
+assert seed["osPID"]!=verify["osPID"], "Cold cache proof requires distinct OS PIDs"
+assert verify.get("captureStage")=="first_view_did_appear"
+print("cache process seed",seed["osPID"],"relaunch",verify["osPID"])
 for m in ("control","english-control","embedded","english-embedded","ota-seed","ota-verify"):
     r=json.loads((root/f"launch-{m}.json").read_text());print(m,r.get("reason"),r.get("arabicReferenceMismatchFraction"))
     ok=ok and r.get("passed") is True

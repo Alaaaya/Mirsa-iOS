@@ -78,6 +78,17 @@ private final class BannerModalFixtureController: UIViewController {
     }
 }
 
+// First visible fixture frame, without waiting for late network settling.
+private final class LaunchFrameController: UIViewController {
+    var firstAppearance: (() -> Void)?
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        let capture = firstAppearance
+        firstAppearance = nil
+        capture?()
+    }
+}
+
 @main
 final class RefreshProof: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
@@ -166,6 +177,7 @@ final class RefreshProof: UIResponder, UIApplicationDelegate {
         let launchSource = english ? "Settings" : source
         let launchArabic = english ? "الإعدادات" : expectedArabic
         receipt["mode"] = mode
+        receipt["osPID"] = Int(getpid())
         receipt["source"] = launchSource
         receipt["expected"] = launchArabic
         let name = "launch-\(mode).json"
@@ -216,7 +228,7 @@ final class RefreshProof: UIResponder, UIApplicationDelegate {
             return
         }
         // UI is built only now: first frame already has the dictionary.
-        let controller = UIViewController()
+        let controller = LaunchFrameController()
         controller.view.backgroundColor = .white
         let win = UIWindow(frame: UIScreen.main.bounds)
         win.overrideUserInterfaceStyle = .light
@@ -236,8 +248,8 @@ final class RefreshProof: UIResponder, UIApplicationDelegate {
         hostVC.view.frame = sampleRect
         controller.view.addSubview(hostVC.view)
         hostVC.didMove(toParent: controller)
-        win.makeKeyAndVisible()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        controller.firstAppearance = {
+            self.receipt["captureStage"] = "first_view_did_appear"
             let shown = self.image(hostVC.view)
             self.save(shown, "launch-\(mode).png")
             let ref = UIHostingController(rootView: Text(verbatim: launchArabic).font(.system(size: 34)).foregroundColor(.black)
@@ -252,6 +264,7 @@ final class RefreshProof: UIResponder, UIApplicationDelegate {
                 else { write(mismatch < 0.002, mismatch < 0.002 ? "first_frame_arabic" : "first_frame_not_arabic") }
             }
         }
+        win.makeKeyAndVisible()
     }
     private func image(_ view: UIView) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
@@ -416,7 +429,9 @@ final class FixtureTransport {
         let auth = req.value(forHTTPHeaderField: "Authorization") == "Bearer " + (online["token"] as? String ?? "?")
             && req.value(forHTTPHeaderField: "X-Mirsa-Activation") == (online["activation"] as? String ?? "?")
             && req.httpMethod == "POST" && req.url?.absoluteString == online["endpoint"] as? String
-            && json.count == 4 && json["action"] as? String == "refresh" && json["consent"] as? Bool == true
+            && Set(json.keys) == Set(["action", "bundleId", "consent", "limit", "revision"])
+            && json["limit"] as? Int == 5000 && json["cursor"] == nil
+            && json["action"] as? String == "refresh" && json["consent"] as? Bool == true
             && json["bundleId"] as? String == online["bundleId"] as? String
             && json["revision"] as? String == online["revision"] as? String
         lock.lock(); log.append(["authenticated": auth, "keys": json.keys.sorted()]); if auth { authenticated = true }; lock.unlock()
