@@ -32,3 +32,12 @@ test('extension delegates unrelated tools and adds only translation event schema
  assert.equal(event.payloadSchema.additionalProperties,false);
  assert.deepEqual(Object.keys(event.payloadSchema.properties.entries.items.properties).sort(),Object.keys(entry).sort());
 });
+
+test('operator replay strips plaintext from old durable batches without changing identity',async()=>{
+ const {translationEventMetadata}=await import('../runtime-translate/translation-event.mjs');
+ const stored={...batch([{...entry,source:'PRIVATE SOURCE',candidate:'PRIVATE CANDIDATE'}]),extra:'PRIVATE'};
+ const wire=translationEventMetadata(stored);
+ assert.deepEqual(wire,batch());
+ assert.deepEqual(validateBatch(wire),batch());
+ assert.equal(stored.entries[0].source,'PRIVATE SOURCE');
+});

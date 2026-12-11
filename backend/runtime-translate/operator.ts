@@ -1,5 +1,6 @@
 // Private local operator only. No privileged HTTP route and no key in signed apps.
 import {translationRejection,unsafeTextReason} from './logic.mjs';
+import {translationEventMetadata} from './translation-event.mjs';
 if(Deno.env.get('RUNTIME_STAGING_ONLY')!=='true') throw Error('branch staging opt-in required');
 const socket=Deno.env.get('RUNTIME_STAGING_PG_SOCKET')||'',port=Deno.env.get('RUNTIME_STAGING_PG_PORT')||'';
 if(!socket.startsWith('/home/kit/')||socket.includes('..')||!/^\d{4,5}$/.test(port))throw Error('local database required');
@@ -165,7 +166,7 @@ select coalesce(json_agg(q),'[]'::json) from (select id as batch_id,entries from
 commit;`));
   let emitted=0,batchCount=0;
   for(const batch of batches){
-   const r=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(batch)});
+   const r=await fetch(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(4000),headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(translationEventMetadata(batch))});
    if(r.status!==202)throw Error('translation wake not accepted; batch kept');
    const receipt=await r.json();
    if(receipt.eventId!=='trn_'+batch.batch_id)throw Error('invalid relay receipt');
