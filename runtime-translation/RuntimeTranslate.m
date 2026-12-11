@@ -306,6 +306,20 @@ static void HookDrawing(Class c) {
 // SwiftUI often creates attributed strings without UILabel. Intercept its concrete
 // Foundation class-cluster initializers as well as CoreText shaping boundaries.
 static void HookAttributedInit(Class c) {
+ // Class-cluster placeholders may implement the convenience initializer directly.
+ SEL plain=@selector(initWithString:);
+ Method pm=class_getInstanceMethod(c,plain);
+ if(pm){
+  IMP original=method_getImplementation(pm);
+  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *source){
+   id result=((id(*)(id,SEL,id))original)(obj,plain,Translate(source));
+   if(!translating && [source isKindOfClass:NSString.class])
+    objc_setAssociatedObject(result,&attributedSourceKey,[source copy],OBJC_ASSOCIATION_RETAIN);
+   return result;
+  });
+  if(!class_addMethod(c,plain,hook,method_getTypeEncoding(pm)))
+   class_replaceMethod(c,plain,hook,method_getTypeEncoding(pm));
+ }
  SEL sel=@selector(initWithString:attributes:);
  Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP orig=method_getImplementation(m);
  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s,NSDictionary *attrs){
@@ -348,8 +362,13 @@ static void ReapplyTranslations(void) {
       id value=attributed?TranslateAttr(source):Translate(source);
       if(![target respondsToSelector:selector])continue;
       IMP setter=[target methodForSelector:selector];
-      if(state==NSNull.null)((void(*)(id,SEL,id))setter)(target,selector,value);
-      else ((void(*)(id,SEL,id,UIControlState))setter)(target,selector,value,[state unsignedIntegerValue]);
+      // The value above is already translated. Hooked setters must not treat
+      // its rendered Arabic as a new source or enqueue it for online review.
+      BOOL previous=translating;translating=YES;
+      @try {
+       if(state==NSNull.null)((void(*)(id,SEL,id))setter)(target,selector,value);
+       else ((void(*)(id,SEL,id,UIControlState))setter)(target,selector,value,[state unsignedIntegerValue]);
+      } @finally { translating=previous; }
      }
      if([target isKindOfClass:UIView.class]){[target setNeedsLayout];[target setNeedsDisplay];}
     }
@@ -378,6 +397,7 @@ static void InstallTranslationHooks(void) {
    HookString(UIAlertController.class,@selector(setTitle:));HookString(UIAlertController.class,@selector(setMessage:));
    HookButton(@selector(setTitle:forState:),NO);HookButton(@selector(setAttributedTitle:forState:),YES);HookAlert();
    NSMutableSet *attrClasses=[NSMutableSet setWithObjects:NSAttributedString.class,NSMutableAttributedString.class,
+      object_getClass([NSAttributedString alloc]),object_getClass([NSMutableAttributedString alloc]),
       object_getClass([[NSAttributedString alloc] initWithString:@"sample"]),
       object_getClass([[NSMutableAttributedString alloc] initWithString:@"sample"]),nil];
    for(Class c in attrClasses)HookAttributedInit(c);

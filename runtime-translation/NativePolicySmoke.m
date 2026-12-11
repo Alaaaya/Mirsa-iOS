@@ -288,6 +288,9 @@ int main(int argc,char **argv) {@autoreleasepool {
  fixtureDictionaryEntries=nil;fixtureDictionaryPageSize=0;
  [NSUserDefaults.standardUserDefaults removeObjectForKey:DictionaryCacheKey()];
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlineConfig=c;
+ // Retire the prior dictionary UI before the independent three-label batch.
+ // A queued reapply must not enqueue its old source against the new fixture.
+ largeLabel.text=nil;
  table=savedTable;pieces=savedPieces;rules=savedRules;pieceKeys=savedPieceKeys;
  onlineRefreshScheduled=NO;onlineLastRefresh=0;
  NSLog(@"Native 10000-entry embedded / full refresh / cache roundtrip and bounded overflow smoke passed");
