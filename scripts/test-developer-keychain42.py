@@ -106,12 +106,18 @@ with tempfile.TemporaryDirectory() as directory:
     print(result.stdout,end='')
 store = (root/'ios-app/Apps/AppsStore.swift').read_text()
 restore = store.split('    func ensureSession()',1)[1].split('    func refreshAccount()',1)[0]
-assert 'try Keychain.readLogin()' in restore
+assert 'restoreForEnsureSession()' in restore
+assert 'hasPersistedTokenState' in restore
+assert 'SideloadService.login(' not in restore
+assert 'Keychain.readLogin()' not in restore
 assert 'Keychain.wipe' not in restore and 'Keychain.set' not in restore
 login = store.split('    func signIn(email:',1)[1].split('    func ensureSession()',1)[0]
 assert 'try Keychain.writeLogin(email: email, password: password)' in login
+assert login.index('SideloadService.login(') < login.index('SideloadService.exportDeveloperSession(activationLease: activationLease)')
+assert login.index('persistOwnDeveloperSession(tokenJSON)') < login.index('try Keychain.writeLogin(')
+assert login.index('persistOwnDeveloperSession(tokenJSON)') < login.index('await refreshAccount()')
 assert 'Keychain.write("appleid.email"' not in login and 'Keychain.write("appleid.password"' not in login
 refresh = (root/'ios-app/Apps/MirsaNativeRefresh.swift').read_text()
 assert 'static let isReady = false' in refresh
 assert refresh.index('guard Self.isReady else') < refresh.index('MirsaSelfRenewReceipt.recordPending')
-print('PASS checked developer credential restore and isolated self-renew regression rollback')
+print('PASS checked developer credential retention, snapshot-only restore without password replay and isolated self-renew rollback')
