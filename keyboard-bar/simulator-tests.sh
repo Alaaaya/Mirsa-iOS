@@ -8,15 +8,29 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
 # Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 1320s (central bounds the whole script at 1330s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
 import subprocess,sys,time,shlex
+started=time.monotonic()
 print("STAGE timeout="+sys.argv[1]+"s "+shlex.join(sys.argv[2:]),file=sys.stderr,flush=True)
-try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
+try:
+ result=subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode
+ print("STAGE_END status=%d elapsed=%.3f"%(result,time.monotonic()-started),file=sys.stderr,flush=True)
+ sys.exit(result)
 except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.join(sys.argv[2:])[:200],file=sys.stderr); sys.exit(124)
 PYTO
 }
+TARGET="${MIRSA_FIXTURE_DEVICE:-booted}"
+export MIRSA_KEYBOARD_TARGET="$TARGET"
+mkdir -p build/keyboard-fixture
+printf 'Selected keyboard fixture device %s\n' "$TARGET" >&2
 SELF=$$
 ( sleep 1320; echo 'keyboard fixture lifecycle exceeded 1320s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
 WATCHDOG=$!
 cleanup(){
+  result=$?
+  if [ "$result" -ne 0 ]; then
+    # Passive, finite service evidence. Never retry, synthesize a container, or launch after failure.
+    to 8 xcrun simctl list devices -j >build/keyboard-fixture/failure-devices.json 2>&1 || true
+    to 8 xcrun simctl spawn "$TARGET" launchctl print system >build/keyboard-fixture/failure-services.log 2>&1 || true
+  fi
   kill $WATCHDOG 2>/dev/null || true
   if [ -n "${CONTAINER:-}" ]; then
     mkdir -p build/keyboard-fixture
@@ -24,7 +38,7 @@ cleanup(){
       test ! -f "$CONTAINER/Documents/$f" || cp "$CONTAINER/Documents/$f" "build/keyboard-fixture/$f"
     done
   fi
- to 3 xcrun simctl terminate booted com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
+ to 3 xcrun simctl terminate "$TARGET" com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 APP="$WORK/KeyboardBarTests.app"
 mkdir -p "$APP"
@@ -74,10 +88,10 @@ else
     test "$(to 20 xcrun simctl spawn booted defaults read com.apple.keyboard.preferences "$key")" = 1
   done
 fi
-to 420 xcrun simctl install booted "$APP"
+to 420 xcrun simctl install "$TARGET" "$APP"
 mkdir -p build/keyboard-fixture
-CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
-LAUNCH=$(to 120 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
+CONTAINER=$(to 20 xcrun simctl get_app_container "$TARGET" com.alaa.mirsa.keyboard.fixture data)
+LAUNCH=$(to 120 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" "$TARGET" com.alaa.mirsa.keyboard.fixture)
 printf '%s\n' "$LAUNCH" | tee build/keyboard-fixture/launch.log
 PID=$(printf '%s\n' "$LAUNCH" | awk '/com.alaa.mirsa.keyboard.fixture:/{print $NF}')
 test -n "$PID"
@@ -90,7 +104,7 @@ while time.monotonic()-start < 180:
  if p.exists(): break
  for name in ('single','double'):
   if name not in shots and (docs/('shot-%s.ready'%name)).exists():
-   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=60);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
+   subprocess.run(['xcrun','simctl','io',os.environ.get('MIRSA_KEYBOARD_TARGET','booted'),'screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=60);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
  time.sleep(1)
@@ -108,7 +122,7 @@ else
   python3 - "$PWD/build/keyboard-fixture" <<'PYLOG'
 import pathlib,subprocess,sys
 with (pathlib.Path(sys.argv[1])/'simulator.log').open('w') as log:
- try: subprocess.run(['xcrun','simctl','spawn','booted','log','show','--last','3m','--style','compact','--predicate','process == "KeyboardBarTests"'],stdout=log,stderr=log,timeout=15)
+ try: subprocess.run(['xcrun','simctl','spawn',__import__('os').environ.get('MIRSA_KEYBOARD_TARGET','booted'),'log','show','--last','3m','--style','compact','--predicate','process == "KeyboardBarTests"'],stdout=log,stderr=log,timeout=15)
  except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error))
 PYLOG
   python3 scripts/print-keyboard-fixture-diagnostics.py build/keyboard-fixture || true
