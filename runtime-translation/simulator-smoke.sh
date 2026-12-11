@@ -10,8 +10,9 @@ cd "$TMP"
 python3 - <<'PY'
 import json
 from pathlib import Path
-d=json.dumps({"translations":{"取消":"إلغاء","确定":"تأكيد","设置":"الإعدادات"},"substrings":{},"regex":[]}).encode()
-Path("MirsaTranslations.json").write_bytes(d)
+# Compile the production empty baseline. Only the offline launch has a per-app override.
+d=json.dumps({"translations":{},"substrings":{},"regex":[]}).encode()
+Path("offline-dictionary.json").write_text(json.dumps({"translations":{"取消":"إلغاء","确定":"تأكيد","设置":"الإعدادات"},"substrings":{},"regex":[]}))
 Path("Table.h").write_text("static const unsigned char runtime_table[]={"+",".join(map(str,d))+"};\nstatic const unsigned long runtime_table_len=sizeof(runtime_table);\n")
 PY
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -21,7 +22,12 @@ xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc 
 DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;print(next(d["udid"] for g in json.load(sys.stdin)["devices"].values() for d in g if "iPhone" in d["name"]))')
 xcrun simctl boot "$DEVICE" || true
 xcrun simctl bootstatus "$DEVICE" -b
-xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/MirsaTranslate.dylib"
+# Separate processes prove both constructor paths without test-only production overrides.
+xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/MirsaTranslate.dylib" inactive
+mv offline-dictionary.json MirsaTranslations.json
+xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/MirsaTranslate.dylib" offline
+# Included-source fixtures below must also start from the production empty baseline.
+mv MirsaTranslations.json offline-dictionary.json
 
 xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror NativePolicySmoke.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o policy-smoke
 xcrun simctl spawn "$DEVICE" "$TMP/policy-smoke" "$TMP/ActivationPublicVector.json"

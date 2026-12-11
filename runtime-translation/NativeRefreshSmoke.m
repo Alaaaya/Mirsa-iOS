@@ -22,7 +22,12 @@ static void ResetMaps(void){
 int main(int argc,char **argv){@autoreleasepool{
  assert(argc==2);(void)argv;
  enabled=YES;table=@{};pieces=@{};rules=@[];cache=[NSCache new];cache.countLimit=2048;
- ResetMaps();onlineConfig=nil;
+ ResetMaps();onlineClock=FixtureNow;onlineTestActivationBundle=@"com.example.activationfixture";
+ onlineConfig=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[1])] options:0 error:NULL];
+ assert(OnlineUsable());
+ // Exercise real signed-cache rendering, but never send fixture strings to a service.
+ onlineQueue=dispatch_queue_create("mirsa.refresh.no-network",DISPATCH_QUEUE_SERIAL);
+ dispatch_suspend(onlineQueue);
  HookString(UILabel.class,@selector(setText:));HookAttr(UILabel.class,@selector(setAttributedText:));
  HookButton(@selector(setTitle:forState:),NO);HookButton(@selector(setAttributedTitle:forState:),YES);
  HookString(UINavigationItem.class,@selector(setTitle:));
@@ -46,6 +51,14 @@ int main(int argc,char **argv){@autoreleasepool{
  ApplyOnlineEntries(@[Entry(@"晚到设置",@"خيارات محدثة",3),Entry(@"晚到说明",@"شرح محدث",3)]);
  Spin(0.2);assert([label.text isEqual:@"خيارات محدثة"] && [attributed.attributedText.string isEqual:@"شرح محدث"]);
  ApplyOnlineEntries(@[Entry(@"晚到设置",@"نسخة قديمة",1)]);Spin(0.1);assert([label.text isEqual:@"خيارات محدثة"]);
+ // Disabling rendering and refreshing restores original snapshots, not translated Arabic.
+ enabled=NO;ReapplyTranslations();Spin(0.2);
+ assert([label.text isEqual:@"晚到设置"] && [attributed.attributedText.string isEqual:@"晚到说明"]);
+ assert([[button titleForState:UIControlStateNormal] isEqual:@"晚到按钮"] && [navigation.title isEqual:@"晚到标题"]);
+ assert([[attributed.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:UIColor.redColor]);
+ enabled=YES;ReapplyTranslations();Spin(0.2);
+ assert([label.text isEqual:@"خيارات محدثة"] && [attributed.attributedText.string isEqual:@"شرح محدث"]);
+ assert([[button titleForState:UIControlStateNormal] isEqual:@"زر جديد"] && [navigation.title isEqual:@"عنوان جديد"]);
  label.text=@"تعديل المستخدم";ApplyOnlineEntries(@[Entry(@"晚到设置",@"تحديث آخر",4)]);Spin(0.1);
  assert([label.text isEqual:@"تعديل المستخدم"]); // host changes replace old snapshots
  // Clearing source snapshots remains cleared.
@@ -70,9 +83,7 @@ int main(int argc,char **argv){@autoreleasepool{
  // Actual outgoing queue observes only the suffix, including when no translation is cached.
  ResetMaps();onlineClock=FixtureNow;onlineTestActivationBundle=@"com.example.activationfixture";
  onlineConfig=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:@(argv[1])] options:0 error:NULL];
- onlineQueue=dispatch_queue_create("mirsa.refresh.no-network",DISPATCH_QUEUE_SERIAL);
- // Suspend before queuing so tests can inspect the ACTUAL network candidates without any HTTP.
- dispatch_suspend(onlineQueue);
+ // The fixture queue is already suspended; inspect ACTUAL candidates without HTTP.
  assert([Translate(@"2026-11-10 一次恢复刷入") isEqual:@"2026-11-10 一次恢复刷入"]);
  for(NSString *private in @[@"2026-11-10 Alice 聊天",@"12 私人日记",@"2026-11-10 一次恢复刷入 Alice",@" 15 未知历史",@" 2026-11-10 未知历史",@"٢٠٢٦ 未知历史",@"\u200f15 未知历史"])Translate(private);
  assert(onlinePending.count==1 && [onlinePending containsObject:@"一次恢复刷入"]);
