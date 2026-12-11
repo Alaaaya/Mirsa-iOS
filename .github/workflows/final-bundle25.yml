@@ -8,4 +8,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: bash runtime-translation/simulator-smoke.sh
+      - name: Diagnose exact unexpected native fixture source
+        run: |
+          python3 - <<'DIAG'
+          from pathlib import Path
+          p=Path('runtime-translation/NativePolicySmoke.m')
+          s=p.read_text().replace('if(items.count!=3)NSLog(', 'if(items.count!=3)NSLog(@"DIAG unexpected items %@",items);if(items.count!=3)NSLog(')
+          p.write_text(s)
+          DIAG
+          bash runtime-translation/simulator-smoke.sh
