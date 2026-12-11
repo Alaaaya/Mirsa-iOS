@@ -3,6 +3,21 @@ import XCTest
 
 /// Runs on a fresh disposable simulator only. Uses no Apple account and no real session material.
 final class MirsaSessionProcessReset46UITests: XCTestCase {
+    // A preceding hosted OTA test can leave this exact system permission alert
+    // on the shared disposable simulator. It prevents didBecomeActive entirely.
+    // Do not dismiss unrelated system/security alerts or relax fixture deadlines.
+    @MainActor
+    private func dismissMirsaNotificationPromptIfPresent() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let alert = springboard.alerts.matching(NSPredicate(
+            format: "label CONTAINS %@ AND label CONTAINS %@",
+            "Mirsa", "Would Like to Send You Notifications")).firstMatch
+        guard alert.waitForExistence(timeout: 3) else { return }
+        let deny = alert.buttons["Don’t Allow"]
+        XCTAssertTrue(deny.exists)
+        deny.tap()
+    }
+
     @MainActor
     func testCheckedKeychainRestoreAcrossTerminatedAppProcesses() throws {
         continueAfterFailure = false
@@ -11,6 +26,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         app.launchArguments = ["-MirsaSessionProcessReset46"]
         app.launchEnvironment = ["MIRSA_SESSION_RESET_RUN": run, "MIRSA_SESSION_RESET_PHASE": "seed"]
         app.launch()
+        dismissMirsaNotificationPromptIfPresent()
         app.activate()
         let resultA = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultA.waitForExistence(timeout: 15))
@@ -28,6 +44,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         // No reinstall, no Keychain rewrite, no fixture-state serialization by test runner.
         app.launchEnvironment["MIRSA_SESSION_RESET_PHASE"] = "restore"
         app.launch()
+        dismissMirsaNotificationPromptIfPresent()
         app.activate()
         let resultB = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultB.waitForExistence(timeout: 15))
@@ -42,6 +59,14 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["sessionReset.identity"].label, identityA)
         XCTAssertEqual(app.staticTexts["sessionReset.counters"].label,
                        "operations=1;validations=1;commits=1;discards=0")
+        // Public disposable simulator identity and OS PIDs only, never session
+        // state, account credentials, tokens or Keychain contents.
+        let proof = XCTAttachment(string: "SEEDED process=" + processA + "\nRESTORED_LOCAL_FIXTURE process=" + processB +
+                                  "\ncheckedSimulatorIdentity=" + identityA +
+                                  "\noperations=1;validations=1;commits=1;discards=0;authReplay=unreachable")
+        proof.name = "Checked simulator process-reset proof (not physical identity)"
+        proof.lifetime = .keepAlways
+        add(proof)
         app.terminate()
     }
 }
