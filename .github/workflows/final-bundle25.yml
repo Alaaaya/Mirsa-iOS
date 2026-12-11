@@ -19,6 +19,9 @@ jobs:
           s=s.replace('ApplyEmbeddedConfig(config);', 'NSLog(@"DIAG apply %@",config);ApplyEmbeddedConfig(config);NSLog(@"DIAG applied");')
           s=s.replace('ConfigureOnline(config);', 'ConfigureOnline(config);NSLog(@"DIAG configured online");')
           s=s.replace('InstallTranslationHooks();\n } @catch(__unused NSException*e){enabled=NO;}', 'InstallTranslationHooks();NSLog(@"DIAG installed");\n } @catch(__unused NSException*e){NSLog(@"DIAG exception %@ %@",e,e.callStackSymbols);enabled=NO;}')
+          s=s.replace('if (!enabled || translating || ![s isKindOfClass:NSString.class]', 'if([s isEqualToString:@"取消"])fprintf(stderr,"DIAG Translate enabled=%d translating=%d tableCount=%lu exact=%s\\n",enabled,translating,(unsigned long)table.count,[table[s] UTF8String]);if (!enabled || translating || ![s isKindOfClass:NSString.class]')
+          s=s.replace('} @catch (__unused NSException *e) { result=s; }', '} @catch (__unused NSException *e) { NSLog(@"DIAG translate exception %@ %@",e,e.callStackSymbols);result=s; }')
+          s=s.replace('RememberSource(obj,sel,[s copy],nil);', 'if([s isEqualToString:@"取消"])NSLog(@"DIAG setter %@ %@",[obj class],NSStringFromSelector(sel));RememberSource(obj,sel,[s copy],nil);')
           p.write_text(s)
           DIAG
           bash runtime-translation/simulator-smoke.sh
