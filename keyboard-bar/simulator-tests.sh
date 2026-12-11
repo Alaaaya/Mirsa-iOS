@@ -8,7 +8,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
 # Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 900s (central bounds the whole script at 910s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
 import subprocess,sys,time,shlex
-print("STAGE timeout="+sys.argv[1]+"s "+shlex.join(sys.argv[2:]),flush=True)
+print("STAGE timeout="+sys.argv[1]+"s "+shlex.join(sys.argv[2:]),file=sys.stderr,flush=True)
 try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.join(sys.argv[2:])[:200],file=sys.stderr); sys.exit(124)
 PYTO

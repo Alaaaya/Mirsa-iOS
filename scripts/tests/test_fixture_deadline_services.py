@@ -45,5 +45,16 @@ class DeadlineServices(unittest.TestCase):
         self.exercise(True, 'timeout')
 
 
+class FixtureCommandCapture(unittest.TestCase):
+    def test_stage_logging_preserves_command_substitution_stdout(self):
+        source = (RUNNER.parents[1] / 'keyboard-bar/simulator-tests.sh').read_text()
+        helper = 'to(){' + source.split('to(){', 1)[1].split('\n}\n', 1)[0] + '\n}\n'
+        script = helper + "captured=$(to 2 printf '/fixture/container'); printf '%s' \"$captured\""
+        result = subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '/fixture/container')
+        self.assertIn('STAGE timeout=', result.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
