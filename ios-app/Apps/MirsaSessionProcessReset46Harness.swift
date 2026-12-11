@@ -95,6 +95,7 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
             if UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        var stage = "runtime-identity"
         do {
             // No fake/migrated access group. Simulator must expose its actual signed identity or fail.
             let identity = try MirsaTokenHandoff.runtimeIdentity()
@@ -104,6 +105,7 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
                 "xcode_auth_token": "PUBLIC-SYNTHETIC-" + runID.uuidString, "token_duration": 0, "token_expiry": 0,
                 "team_id": identity.teamID, "anisette_url": "https://fixture.invalid",
                 "anisette_state": Data("PUBLIC-SYNTHETIC-ADI".utf8).base64EncodedString()]
+            stage = "canonical-fixture"
             let data = try MirsaTokenHandoffWire.canonicalData(object)
             guard let json = String(data: data, encoding: .utf8) else { throw MirsaTokenHandoffWire.Failure.invalid }
             let lease = UUID()
@@ -122,10 +124,13 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
             self.receiver = receiver; receiver.bridge = local
             let phase = ProcessInfo.processInfo.environment["MIRSA_SESSION_RESET_PHASE"]
             if phase == "seed" {
+                stage = "seed-read"
                 let prior = try store.load()
                 // Refuse ANY existing material. CI must create an isolated disposable simulator.
                 guard prior == MirsaTokenHandoffState() else { throw MirsaTokenHandoffWire.Failure.storage }
+                stage = "seed-persist"
                 try receiver.persistOwnDeveloperSession(json)
+                stage = "seed-readback"
                 let checked = try store.load()
                 guard checked.active?.stateJSON == data, checked.active?.identity == identity,
                       checked.active?.tokenExpiry == 0, checked.pending == nil,
@@ -135,9 +140,11 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
                 counters = "operations=0;validations=0;commits=0;discards=0"
                 result = "SEEDED"
             } else {
+                stage = "restore-read"
                 let before = try store.load()
                 guard before.active?.stateJSON == data, before.active?.identity == identity,
                       before.active?.tokenExpiry == 0, before.pending == nil else { throw MirsaTokenHandoffWire.Failure.storage }
+                stage = "restore-validate"
                 await receiver.foregrounded()
                 guard local.operations == 1, local.validations == 1, local.commits == 1, local.discards == 0,
                       published?["team_id"] as? String == identity.teamID,
@@ -151,7 +158,10 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
             }
         } catch {
             // Never serialize errors or token material to diagnostic/UI output.
-            result = "FAIL: checked process-reset fixture"
+            // Fixed stage names and booleans only, never error descriptions or credentials.
+            let active = UIApplication.shared.applicationState == .active
+            let unlocked = UIApplication.shared.isProtectedDataAvailable
+            result = "FAIL: " + stage + ";active=" + String(active) + ";unlocked=" + String(unlocked)
         }
     }
 }
