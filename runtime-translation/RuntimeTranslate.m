@@ -362,8 +362,13 @@ static void ReapplyTranslations(void) {
       id value=attributed?TranslateAttr(source):Translate(source);
       if(![target respondsToSelector:selector])continue;
       IMP setter=[target methodForSelector:selector];
-      if(state==NSNull.null)((void(*)(id,SEL,id))setter)(target,selector,value);
-      else ((void(*)(id,SEL,id,UIControlState))setter)(target,selector,value,[state unsignedIntegerValue]);
+      // The value above is already translated. Hooked setters must not treat
+      // its rendered Arabic as a new source or enqueue it for online review.
+      BOOL previous=translating;translating=YES;
+      @try {
+       if(state==NSNull.null)((void(*)(id,SEL,id))setter)(target,selector,value);
+       else ((void(*)(id,SEL,id,UIControlState))setter)(target,selector,value,[state unsignedIntegerValue]);
+      } @finally { translating=previous; }
      }
      if([target isKindOfClass:UIView.class]){[target setNeedsLayout];[target setNeedsDisplay];}
     }

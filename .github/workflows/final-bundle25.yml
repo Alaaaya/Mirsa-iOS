@@ -8,11 +8,4 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          python3 - <<'DIAG'
-          from pathlib import Path
-          p=Path('runtime-translation/NativeForegroundSmoke.m')
-          s=p.read_text().replace('assert(request.count==5', 'NSLog(@"DIAG foreground request %@",request);assert(request.count==5')
-          p.write_text(s)
-          DIAG
-          bash runtime-translation/simulator-smoke.sh
+      - run: bash runtime-translation/simulator-smoke.sh
