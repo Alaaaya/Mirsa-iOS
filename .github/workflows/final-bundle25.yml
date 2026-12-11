@@ -62,4 +62,10 @@ jobs:
           assert needle in s
           p.write_text(s.replace(needle,insert+needle,1))
           FIX
+          python3 - <<'POLICY'
+          from pathlib import Path
+          p=Path('runtime-translation/NativePolicySmoke.m')
+          s=p.read_text().replace('if(items.count!=3)NSLog(', 'if(items.count!=3)NSLog(@"DIAG actual missing texts %@",[items valueForKey:@"text"]);if(items.count!=3)NSLog(')
+          p.write_text(s)
+          POLICY
           bash runtime-translation/simulator-smoke.sh
