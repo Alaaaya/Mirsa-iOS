@@ -259,7 +259,7 @@ jobs:
           python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
         if: always()
-        timeout-minutes: 2
+        timeout-minutes: 5
         with:
           name: keyboard-fixture-diagnostics
           path: build/keyboard-fixture/
