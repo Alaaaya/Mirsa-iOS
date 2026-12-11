@@ -253,7 +253,8 @@ jobs:
           mkdir -p build/keyboard-fixture
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
-          python3 scripts/run-fixture-bounded.py --seconds 240 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
+          # Attempt 2 spent the complete 240s in initial simulator data migration, before fixtures ran.
+          python3 scripts/run-fixture-bounded.py --seconds 480 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
           python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
           # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
           python3 scripts/verify-authorized-inspector.py

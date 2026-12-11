@@ -16,6 +16,14 @@ int main(int argc,char **argv){@autoreleasepool{
  NSString *mode=@(argv[2]);BOOL offline=[mode isEqual:@"offline"];
  assert(offline || [mode isEqual:@"inactive"]);
  NSString *cancel=offline?@"إلغاء":@"取消",*confirm=offline?@"تأكيد":@"确定",*settings=offline?@"الإعدادات":@"设置";
+ // Exercise the real adjacent-file constructor with simulator-visible paths.
+ NSString *overridePath=[[@(argv[1]) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"MirsaTranslations.json"];
+ NSData *overrideData=[NSData dataWithContentsOfFile:overridePath];
+ if(offline){
+  assert(overrideData.length>0);
+  NSDictionary *override=[NSJSONSerialization JSONObjectWithData:overrideData options:0 error:NULL];
+  check(override[@"translations"][@"取消"],@"إلغاء");
+ }else{assert(overrideData==nil);}
  void*h=dlopen(argv[1],RTLD_NOW);if(!h){fprintf(stderr,"%s",dlerror());return 2;}
  UILabel*l=[UILabel new];l.text=@"取消";check(l.text,cancel);
  l.attributedText=[[NSAttributedString alloc]initWithString:@"确定" attributes:@{NSForegroundColorAttributeName:UIColor.redColor}];check(l.attributedText.string,confirm);assert([[l.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:UIColor.redColor]);

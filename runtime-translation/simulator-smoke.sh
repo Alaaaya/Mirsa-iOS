@@ -2,7 +2,9 @@
 # macOS/Xcode fixture smoke. Does not change shipped empty table.
 set -euo pipefail
 cd "$(dirname "$0")"
-TMP=$(mktemp -d)
+# CoreSimulator remaps /var paths for Foundation file reads. Keep the dylib and
+# its real adjacent override under the workspace, not macOS /var/folders TMPDIR.
+TMP=$(mktemp -d "$PWD/.simulator-smoke.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT
 cp fixtures/ActivationPublicVector.json "$TMP/"
 cp RuntimeTranslate.m LocalTemplates.h Online.h OnlineMerge.h Bootstrap.h Activation.h ActivationKey.h Banner.h Bidi.h Tokens.h fishhook.[ch] Smoke.m NativePolicySmoke.m NativeRefreshSmoke.m NativeForegroundSmoke.m "$TMP/"
