@@ -1530,7 +1530,7 @@
     "ckb": "بەچالاکهێشتنەوەی پاشبنەما بە دەنگی بێدەنگ کار دەکات. مسۆگەر نییە، نزیکی شاشەکە بمێنەوە."
   },
   "If a-Shell requests Local Network access, tap Allow. If no prompt appears, open Settings, Privacy & Security, Local Network and enable a-Shell. Wi-Fi and LocalDevVPN must be connected.": {
-    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل a-Shell.\nاتصل بالواي فاي.\nتأكّد LocalDevVPN شغّال.",
+    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل هالتطبيق.\na-Shell\nاتصل بالواي فاي.\nتأكّد هالتطبيق شغّال.\nLocalDevVPN",
     "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -2142,7 +2142,7 @@
     "ckb": "نەتوانرا بەچالاکهێشتنەوەی پاشبنەما (دەنگی بێدەنگ) دەست پێ بکات. پێش هەر کردارێکی ئامێر وەستا."
   },
   "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
-    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل a-Shell.\nاتصل بالواي فاي.\nتأكّد LocalDevVPN شغّال.",
+    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل هالتطبيق.\na-Shell\nاتصل بالواي فاي.\nتأكّد هالتطبيق شغّال.\nLocalDevVPN",
     "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -2178,13 +2178,13 @@
     "ckb": "بۆ دەرکەوتنی Pair with Mirsa پەنجەرەی بچووک چالاک بهێڵەوە، Wi-Fi بکوژێنەوە و دایگیرسێنەوە و چاوەڕێی پەیوەستبوونەوە بکە. ئەگەر داتای مۆبایل چالاکە، لە جیاتی ئەوە دۆخی فڕین چالاک و ناچالاک بکە. دڵنیا بە Wi-Fi و LocalDevVPN پەیوەستن. پاشان ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر بکەرەوە و Pair with Mirsa دابگرە. کۆدەکە دوای داگرتن لە پەنجەرەی بچووک دەردەکەوێت، نەک پێشتر."
   },
   "الوصول للشبكة المحلية مرفوض. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
-    "ar": "الوصول للشبكة المحلية مرفوض. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "ar": "الوصول للشبكة المحلية مرفوض. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل هالتطبيق.\na-Shell لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
     "de": "Zugriff auf lokales Netzwerk verweigert. Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Destûra tora herêmî hat redkirin. Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "دەستگەیشتن بە تۆڕی ناوخۆیی ڕەت کرایەوە. ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
   },
   "ما قدرنا نرسل طلب الشبكة المحلية. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
-    "ar": "ما قدرنا نرسل طلب الشبكة المحلية. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "ar": "ما قدرنا نرسل طلب الشبكة المحلية. إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل هالتطبيق.\na-Shell لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
     "de": "Anfrage an das lokale Netzwerk konnte nicht gesendet werden. Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Daxwaza tora herêmî nehat şandin. Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "نەتوانرا داواکاریی تۆڕی ناوخۆیی بنێردرێت. ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -2622,13 +2622,13 @@
     "ckb": "کۆدی جووتکردن"
   },
   "Connect to Wi-Fi and enable LocalDevVPN. Keep a-Shell running while opening Settings.": {
-    "ar": "اتصل بالواي فاي.\nشغّل LocalDevVPN.\nخلّي a-Shell مفتوح بالخلفية.",
+    "ar": "اتصل بالواي فاي.\nشغّل هالتطبيق.\nLocalDevVPN\nخلّي التطبيق مفتوح بالخلفية.\na-Shell",
     "de": "Mit WLAN verbinden und LocalDevVPN aktivieren. a-Shell beim Öffnen der Einstellungen weiterlaufen lassen.",
     "ku": "Bi Wi-Fi ve girêde û LocalDevVPN çalak bike. Dema Mîhengan vedikî, a-Shell vekirî bihêle.",
     "ckb": "بە Wi-Fi پەیوەست بە و LocalDevVPN چالاک بکە. کاتێک ڕێکخستنەکان دەکەیتەوە a-Shell کارپێکراو بهێڵەوە."
   },
   "Open Settings, Privacy & Security, Developer Mode, then Pair with Mirsa. Accept Trust if iOS asks. If Pair with Mirsa is missing, turn Wi-Fi off and on, reconnect, and check LocalDevVPN.": {
-    "ar": "روح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين وضع المطوّر.\nDeveloper Mode\nاضغط هالخيار.\nPair with Mirsa\nإذا سألك الجهاز، اختار وثوق.\nTrust\nإذا خيار الاقتران مو ظاهر.\nطفّي الواي فاي وشغّله.\nاستنّى يرجع يتصل.\nتأكّد LocalDevVPN شغّال.",
+    "ar": "روح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين وضع المطوّر.\nDeveloper Mode\nاضغط هالخيار.\nPair with Mirsa\nإذا سألك الجهاز، اختار وثوق.\nTrust\nإذا خيار الاقتران مو ظاهر.\nطفّي الواي فاي وشغّله.\nاستنّى يرجع يتصل.\nتأكّد هالتطبيق شغّال.\nLocalDevVPN",
     "de": "Einstellungen, Datenschutz & Sicherheit, Entwicklermodus und dann Pair with Mirsa öffnen. Bei Nachfrage von iOS Vertrauen bestätigen. Fehlt Pair with Mirsa, WLAN aus- und einschalten, erneut verbinden und LocalDevVPN prüfen.",
     "ku": "Mîhengan, Nepenî û Ewlehî, Moda Pêşdebir û paşê Pair with Mirsa veke. Heke iOS bipirse Trust qebûl bike. Heke Pair with Mirsa xuya nake, Wi-Fi bigire û veke, ji nû ve girêde û LocalDevVPN kontrol bike.",
     "ckb": "ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر، پاشان Pair with Mirsa بکەرەوە. ئەگەر iOS پرسی Trust قبوڵ بکە. ئەگەر Pair with Mirsa دیار نییە، Wi-Fi بکوژێنەوە و هەڵیبکەوە، دووبارە پەیوەست بە و LocalDevVPN بپشکنە."
