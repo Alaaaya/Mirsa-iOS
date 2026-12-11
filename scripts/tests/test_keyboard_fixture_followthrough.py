@@ -103,6 +103,48 @@ class Followthrough(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.run_protocol(False)
 
+    def test_screenshot_phases_restore_complete_layout_after_negative_configuration(self):
+        phase = FIXTURE.split('- (void)keyboardPhase:', 1)[1].split('- (void)measureKeyboard:', 1)[0]
+        for setting in ['KBPrefs()[@"enabled"]=@YES', 'KBPrefs()[@"mode"]=@"both"',
+                        'KBPrefs()[@"emojiEnabled"]=@YES', 'KBPrefs()[@"chosen"]=@[@"😀",@"❤️"]',
+                        'KBPrefs()[@"enabledTools"]=KBToolKeys()']:
+            self.assertIn(setting, phase)
+            self.assertLess(phase.index(setting), phase.index('[KBShared reload]'))
+        for guard in ['CHECK(emoji.hidden==(mode==0))',
+                      'CHECK(mode==0||emojis.arrangedSubviews.count==2)',
+                      'KBRowsHeight(KBRowHeight,mode!=0)']:
+            self.assertIn(guard, FIXTURE)
+
+    def run_intro_setup(self, read_value='1', write_status=0):
+        prep = SHELL.split('# Fresh simulators can present QuickPath', 1)[1].split('to 420 xcrun simctl install', 1)[0]
+        prep = '# Fresh simulators can present QuickPath' + prep
+        # Exercise the real shell block with a fake command boundary, no Apple SDK.
+        stub = '''set -euo pipefail
+to(){
+ test "$1" = 20
+ shift
+ if [ "$6" = write ]; then
+   test "$7" = com.apple.keyboard.preferences
+   test "$9" = -bool
+   test "${10}" = YES
+   return ''' + str(write_status) + '''
+ fi
+ test "$6" = read
+ printf '%s\\n' "''' + read_value + '''"
+}
+'''
+        return subprocess.run(['bash', '-c', stub + prep], text=True, capture_output=True)
+
+    def test_simulator_intros_prepared_and_read_back_before_install(self):
+        self.assertLess(SHELL.index('for key in DidShowContinuousPathIntroduction'),
+                        SHELL.index('to 420 xcrun simctl install'))
+        result = self.run_intro_setup()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_simulator_intro_write_or_readback_failure_stops_fixture(self):
+        self.assertNotEqual(self.run_intro_setup(read_value='0').returncode, 0)
+        self.assertNotEqual(self.run_intro_setup(write_status=3).returncode, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

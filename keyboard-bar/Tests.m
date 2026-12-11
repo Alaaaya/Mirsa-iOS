@@ -215,6 +215,11 @@ static void KBFixtureException(NSException *exception){
 - (void)keyboardPhase:(NSUInteger)mode{
     if(mode>=2){[self finish];return;}
     KBFixtureStage(mode?@"real-keyboard-double":@"real-keyboard-single");
+    // Earlier configuration-negative tests intentionally empty tools and emoji.
+    // Each screenshot must instead exercise the complete requested row layout.
+    KBPrefs()[@"enabled"]=@YES;KBPrefs()[@"mode"]=@"both";KBPrefs()[@"emojiEnabled"]=@YES;
+    KBPrefs()[@"chosen"]=@[@"😀",@"❤️"];KBPrefs()[@"recent"]=@[];
+    KBPrefs()[@"toolOrder"]=KBToolKeys();KBPrefs()[@"enabledTools"]=KBToolKeys();
     KBPrefs()[@"layout"]=mode?@"double":@"single";[KBShared reload];
     UIView *root=self.window.rootViewController.view;
     UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(10,100,root.bounds.size.width-20,100)];[root addSubview:tv];
@@ -239,6 +244,14 @@ static void KBFixtureException(NSException *exception){
     CGRect barScreen=[win convertRect:[KBShared convertRect:KBShared.bounds toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
     UIView *cap=[KBShared valueForKey:@"toolCap"];
     CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
+    UIView *emoji=[KBShared valueForKey:@"emojiCap"];
+    UIStackView *tools=[KBShared valueForKey:@"tools"],*emojis=[KBShared valueForKey:@"emojiStack"];
+    CHECK([KBPrefs()[@"mode"] isEqual:@"both"]&&[KBPrefs()[@"emojiEnabled"] boolValue]);
+    CHECK(tools.arrangedSubviews.count>KBToolKeys().count-1);
+    CHECK(emoji.hidden==(mode==0));
+    CHECK(mode==0||emojis.arrangedSubviews.count==2);
+    CHECK(fabs(KBShared.bounds.size.height-KBRowsHeight(KBRowHeight,mode!=0))<0.6);
+    if(mode){CHECK(CGRectGetMaxY(emoji.frame)<=CGRectGetMinY(cap.frame));}
     CGFloat target=CGRectGetMinY(K);
     CHECK(KBShared.flushShift==0&&CGAffineTransformIsIdentity(KBShared.transform));
     CHECK(CGRectGetMaxY(cap.frame)<=CGRectGetMaxY(KBShared.bounds));

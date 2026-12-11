@@ -45,6 +45,12 @@ if [ -n "${MIRSA_FIXTURE_DEVICE:-}" ]; then
 else
   to 30 xcrun simctl bootstatus booted -b
 fi
+# Fresh simulators can present QuickPath or multilingual onboarding over a valid
+# keyboard. Prepare only simulator first-use state, without changing input behavior.
+for key in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction MultilingualKeyboardTip; do
+  to 20 xcrun simctl spawn booted defaults write com.apple.keyboard.preferences "$key" -bool YES
+  test "$(to 20 xcrun simctl spawn booted defaults read com.apple.keyboard.preferences "$key")" = 1
+done
 to 420 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
 CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
