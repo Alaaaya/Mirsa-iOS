@@ -85,6 +85,7 @@ tempfile="3"
 plist={version="=1.10.1",features=["enable_unstable_features_that_may_break_with_minor_version_bumps"]}
 zip={version="=2.4.2",default-features=false,features=["deflate"]}
 sha2="0.10"
+hex="0.4"
 caseless="0.2"
 unicode-normalization="0.1"
 tar="0.4"
