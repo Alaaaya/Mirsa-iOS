@@ -306,6 +306,20 @@ static void HookDrawing(Class c) {
 // SwiftUI often creates attributed strings without UILabel. Intercept its concrete
 // Foundation class-cluster initializers as well as CoreText shaping boundaries.
 static void HookAttributedInit(Class c) {
+ // Class-cluster placeholders may implement the convenience initializer directly.
+ SEL plain=@selector(initWithString:);
+ Method pm=class_getInstanceMethod(c,plain);
+ if(pm){
+  IMP original=method_getImplementation(pm);
+  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *source){
+   id result=((id(*)(id,SEL,id))original)(obj,plain,Translate(source));
+   if(!translating && [source isKindOfClass:NSString.class])
+    objc_setAssociatedObject(result,&attributedSourceKey,[source copy],OBJC_ASSOCIATION_RETAIN);
+   return result;
+  });
+  if(!class_addMethod(c,plain,hook,method_getTypeEncoding(pm)))
+   class_replaceMethod(c,plain,hook,method_getTypeEncoding(pm));
+ }
  SEL sel=@selector(initWithString:attributes:);
  Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP orig=method_getImplementation(m);
  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s,NSDictionary *attrs){
@@ -378,6 +392,7 @@ static void InstallTranslationHooks(void) {
    HookString(UIAlertController.class,@selector(setTitle:));HookString(UIAlertController.class,@selector(setMessage:));
    HookButton(@selector(setTitle:forState:),NO);HookButton(@selector(setAttributedTitle:forState:),YES);HookAlert();
    NSMutableSet *attrClasses=[NSMutableSet setWithObjects:NSAttributedString.class,NSMutableAttributedString.class,
+      object_getClass([NSAttributedString alloc]),object_getClass([NSMutableAttributedString alloc]),
       object_getClass([[NSAttributedString alloc] initWithString:@"sample"]),
       object_getClass([[NSMutableAttributedString alloc] initWithString:@"sample"]),nil];
    for(Class c in attrClasses)HookAttributedInit(c);

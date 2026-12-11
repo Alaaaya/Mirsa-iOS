@@ -1,0 +1,11 @@
+name: Offline attributed initializer validation
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash runtime-translation/simulator-smoke.sh
