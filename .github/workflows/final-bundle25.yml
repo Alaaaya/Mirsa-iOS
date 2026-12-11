@@ -24,4 +24,10 @@ jobs:
           s=s.replace('RememberSource(obj,sel,[s copy],nil);', 'if([s isEqualToString:@"取消"])NSLog(@"DIAG setter %@ %@",[obj class],NSStringFromSelector(sel));RememberSource(obj,sel,[s copy],nil);')
           p.write_text(s)
           DIAG
+          python3 - <<'SMOKE'
+          from pathlib import Path
+          p=Path('runtime-translation/Smoke.m')
+          s=p.read_text().replace('int main(', '#define check(s,expect) do { if(![(s) isEqualToString:(expect)])NSLog(@"DIAG failure line %d",__LINE__);check(s,expect); } while(0)\nint main(')
+          p.write_text(s)
+          SMOKE
           bash runtime-translation/simulator-smoke.sh
