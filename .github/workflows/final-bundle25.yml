@@ -243,6 +243,11 @@ jobs:
           name: authorized-inspector-build-proof
           path: build/authorized-inspector/
           if-no-files-found: warn
+      - name: Fetch pinned keyboard assertion baseline
+        run: |
+          # API-created release ancestry may not include this immutable test baseline.
+          git fetch --no-tags --depth=1 origin 18fe658a5f894f8b5d7d63ab1e38f1820811af53
+          git cat-file -e 18fe658a5f894f8b5d7d63ab1e38f1820811af53:keyboard-bar/Tests.m
       - name: Test bounded simulator service lifecycle
         run: |
           python3 scripts/tests/test_fixture_deadline_services.py
