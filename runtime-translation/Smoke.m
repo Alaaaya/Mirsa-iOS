@@ -36,5 +36,8 @@ int main(int argc,char **argv){@autoreleasepool{
  l.text=@"Unmatched harmless text";check(l.text,@"Unmatched harmless text");l.text=nil;assert(l.text==nil||l.text.length==0);
  for(int i=0;i<5000;i++){l.text=@"设置";check(l.text,settings);}
  NSAttributedString*cs=[[NSAttributedString alloc]initWithString:@"取消"];check(cs.string,cancel);CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)cs);assert(line);CFRelease(line);
+ NSMutableAttributedString *mutable=[[NSMutableAttributedString alloc]initWithString:@"取消"];check(mutable.string,cancel);
+ [mutable addAttribute:NSForegroundColorAttributeName value:UIColor.redColor range:NSMakeRange(0,mutable.length)];
+ assert([[mutable attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:UIColor.redColor]);
  NSLog(@"Runtime %@ dictionary simulator checks passed",mode);return 0;
 }}

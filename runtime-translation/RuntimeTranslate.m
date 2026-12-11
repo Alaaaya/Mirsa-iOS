@@ -316,6 +316,19 @@ static void HookAttributedInit(Class c) {
  });
  if(!class_addMethod(c,sel,hook,method_getTypeEncoding(m)))class_replaceMethod(c,sel,hook,method_getTypeEncoding(m));
 }
+// Plain class-cluster initializers need their own hook: UIKit/Foundation may
+// bypass initWithString:attributes: for the no-attributes entry point.
+static void HookAttributedPlainInit(Class c) {
+ SEL sel=@selector(initWithString:);
+ Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP original=method_getImplementation(m);
+ IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s){
+  id result=((id(*)(id,SEL,id))original)(obj,sel,Translate(s));
+  if(!translating && [s isKindOfClass:NSString.class])
+   objc_setAssociatedObject(result,&attributedSourceKey,[s copy],OBJC_ASSOCIATION_RETAIN);
+  return result;
+ });
+ if(!class_addMethod(c,sel,hook,method_getTypeEncoding(m)))class_replaceMethod(c,sel,hook,method_getTypeEncoding(m));
+}
 // Debounced main-thread reapply. SwiftUI hosting views get public redraw/layout
 // invalidation; this does not claim to invalidate every private SwiftUI display list.
 static void InvalidateTranslationView(UIView *view,NSUInteger *remaining) {
@@ -380,7 +393,7 @@ static void InstallTranslationHooks(void) {
    NSMutableSet *attrClasses=[NSMutableSet setWithObjects:NSAttributedString.class,NSMutableAttributedString.class,
       object_getClass([[NSAttributedString alloc] initWithString:@"sample"]),
       object_getClass([[NSMutableAttributedString alloc] initWithString:@"sample"]),nil];
-   for(Class c in attrClasses)HookAttributedInit(c);
+   for(Class c in attrClasses){HookAttributedInit(c);HookAttributedPlainInit(c);}
    NSMutableSet *stringClasses=[NSMutableSet setWithObjects:NSString.class,object_getClass(@"sample"),
       object_getClass([NSString stringWithFormat:@"sample %d",42]),nil];
    for(Class c in stringClasses)HookDrawing(c);
