@@ -365,6 +365,38 @@ class ResponseBytes(bytes):
 
 REQUEST_BUDGET = 60.0
 
+_TRANSPORT_TIMEOUT = ContextVar("attestation_transport_timeout", default=None)
+
+
+def request_timeout():
+    """Default consumers stay at 30s; only the pre-login scope uses 45s."""
+    configured = _TRANSPORT_TIMEOUT.get()
+    return 30.0 if configured is None else configured
+
+
+def transport_remaining():
+    budget = remaining()
+    configured = _TRANSPORT_TIMEOUT.get()
+    return budget if configured is None else min(budget, configured)
+
+
+@contextmanager
+def attestation_transport(timeout=45.0, total=120.0):
+    """Synchronous, context-local pre-credential budget. No worker or retry.
+
+    Native DNS cannot be interrupted; deadline is checked before sending after
+    DNS returns. Never use this scope around credential entry or account auth.
+    """
+    if not 0 < timeout <= 45 or not 0 < total <= 120:
+        raise ValueError("Invalid attestation transport budget")
+    token = _TRANSPORT_TIMEOUT.set(float(timeout))
+    try:
+        with request_deadline(float(total)):
+            yield
+    finally:
+        _TRANSPORT_TIMEOUT.reset(token)
+
+
 _DEADLINE = ContextVar("request_deadline", default=None)
 
 def remaining():
@@ -401,7 +433,7 @@ class _DeadlineReader(io.RawIOBase):
     def readable(self):
         return True
     def readinto(self, buffer):
-        self.sock.settimeout(remaining())
+        self.sock.settimeout(transport_remaining())
         count = self.stream.readinto(buffer)
         remaining()
         return count
@@ -412,7 +444,7 @@ class _DeadlineSocket:
     def __getattr__(self, name):
         return getattr(self.sock, name)
     def sendall(self, data, *args):
-        self.sock.settimeout(remaining())
+        self.sock.settimeout(transport_remaining())
         self.sock.sendall(data, *args)
         remaining()
     def makefile(self, mode, buffering=None):
@@ -439,11 +471,11 @@ class _DeadlineHTTPSConnection(http.client.HTTPSConnection):
                 remaining()
                 sock = socket.socket(af, kind, proto)
                 try:
-                    sock.settimeout(remaining())
+                    sock.settimeout(transport_remaining())
                     if source_address:
                         sock.bind(source_address)
                     sock.connect(target)
-                    sock.settimeout(remaining())
+                    sock.settimeout(transport_remaining())
                     return sock
                 except (TimeoutError, socket.timeout):
                     sock.close()
@@ -482,9 +514,9 @@ def request(url, *, hosts, data=None, headers=None, maximum=4 * 1024 * 1024, met
             print("Signing request " + operation + " (socket budget 60s; native DNS may take longer).", flush=True)
     try:
         op = build_opener(_DeadlineHTTPSHandler(context=tls_context(urlsplit(url).hostname)), RestrictedRedirect(hosts))
-        with request_deadline(REQUEST_BUDGET):
+        with request_deadline(REQUEST_BUDGET if _TRANSPORT_TIMEOUT.get() is None else request_timeout()):
             try:
-                response = op.open(req, timeout=30)
+                response = op.open(req, timeout=request_timeout())
             except HTTPError as error:
                 try:
                     error_body = error.read(min(maximum, 65536) + 1)

@@ -12,9 +12,10 @@ import socket
 import ssl
 import struct
 from urllib.parse import urlsplit
+from urllib.error import HTTPError
 
 from .errors import BoundaryError
-from .net import require_https
+from .net import require_https, request_timeout, transport_remaining
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -76,11 +77,25 @@ def decode_frame(buf):
     return opcode, fin, payload, pos + length
 
 
+class _BudgetSocket:
+    """Refresh the scope deadline on every WebSocket I/O, including pings."""
+    def __init__(self, sock, timeout):
+        self.sock, self.timeout = sock, timeout
+    def __getattr__(self, name):
+        return getattr(self.sock, name)
+    def recv(self, *args):
+        self.sock.settimeout(min(self.timeout, transport_remaining()))
+        return self.sock.recv(*args)
+    def sendall(self, *args):
+        self.sock.settimeout(min(self.timeout, transport_remaining()))
+        return self.sock.sendall(*args)
+
+
 class WebSocketClient:
     """A single text-message WebSocket connection."""
 
-    def __init__(self, timeout=30):
-        self.timeout = timeout
+    def __init__(self, timeout=None):
+        self.timeout = request_timeout() if timeout is None else timeout
         self._sock = None
         self._buf = b""
         self._fragments = []
@@ -98,41 +113,57 @@ class WebSocketClient:
         if u.query:
             path += "?" + u.query
         key = base64.b64encode(os.urandom(16)).decode("ascii")
-        raw = socket.create_connection((host, port), timeout=self.timeout)
+        raw = socket.create_connection((host, port), timeout=min(self.timeout, transport_remaining()))
         ctx = ssl.create_default_context()
-        sock = ctx.wrap_socket(raw, server_hostname=host)
-        request = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
-                   "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
-                   "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, key))
-        sock.sendall(request.encode("ascii"))
-        response = b""
-        while b"\r\n\r\n" not in response:
-            chunk = sock.recv(4096)
-            if not chunk:
+        try:
+            raw.settimeout(min(self.timeout, transport_remaining()))
+            sock = _BudgetSocket(ctx.wrap_socket(raw, server_hostname=host), self.timeout)
+        except BaseException:
+            raw.close()
+            raise
+        try:
+            request = ("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\n"
+                       "Connection: Upgrade\r\nSec-WebSocket-Key: %s\r\n"
+                       "Sec-WebSocket-Version: 13\r\n\r\n" % (path, host, key))
+            sock.sendall(request.encode("ascii"))
+            response = b""
+            while b"\r\n\r\n" not in response:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    sock.close()
+                    raise BoundaryError("WebSocket handshake failed")
+                response += chunk
+                if len(response) > 65536:
+                    sock.close()
+                    raise BoundaryError("WebSocket handshake failed")
+            head, _, rest = response.partition(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            status = lines[0].split() if lines else []
+            if (len(status) < 2 or status[0] not in ("HTTP/1.0", "HTTP/1.1")
+                    or len(status[1]) != 3 or not status[1].isdigit()):
                 sock.close()
                 raise BoundaryError("WebSocket handshake failed")
-            response += chunk
-            if len(response) > 65536:
+            if status[1] != "101":
+                sock.close()
+                # Preserve only a typed status and fixed endpoint, never the body.
+                raise HTTPError("https://" + host + path, int(status[1]),
+                                "WebSocket upgrade refused", {}, None)
+            headers = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            accept = base64.b64encode(
+                hashlib.sha1((key + GUID).encode("ascii")).digest()).decode("ascii")
+            if headers.get("sec-websocket-accept") != accept:
                 sock.close()
                 raise BoundaryError("WebSocket handshake failed")
-        head, _, rest = response.partition(b"\r\n\r\n")
-        lines = head.decode("latin-1").split("\r\n")
-        if not lines or "101" not in lines[0]:
+            self._sock = sock
+            self._buf = rest
+            return self
+        except BaseException:
             sock.close()
-            raise BoundaryError("WebSocket handshake failed")
-        headers = {}
-        for line in lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
-        accept = base64.b64encode(
-            hashlib.sha1((key + GUID).encode("ascii")).digest()).decode("ascii")
-        if headers.get("sec-websocket-accept") != accept:
-            sock.close()
-            raise BoundaryError("WebSocket handshake failed")
-        self._sock = sock
-        self._buf = rest
-        return self
+            raise
 
     def _read_exact(self, count):
         while len(self._buf) < count:

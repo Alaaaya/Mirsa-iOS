@@ -2776,5 +2776,11 @@
     "de": "Nicht angegeben",
     "ku": "Nehatiye ragihandin",
     "ckb": "باس نەکراوە"
+  },
+  "The verification service could not be prepared. Your Apple account was not sent. Try again later.": {
+    "ar": "ما قدرنا نجهّز خدمة التحقّق.\nحساب Apple ما انبعت.\nجرّب بعد شوي.",
+    "de": "Der Verifizierungsdienst konnte nicht vorbereitet werden. Dein Apple-Konto wurde nicht gesendet. Versuche es später erneut.",
+    "ku": "Xizmeta piştrastkirinê nehat amadekirin. Hesabê te yê Apple nehat şandin. Paşê dîsa biceribîne.",
+    "ckb": "نەتوانرا خزمەتگوزاری پشتڕاستکردنەوە ئامادە بکرێت. هەژماری Apple نەنێردرا. دواتر هەوڵ بدەرەوە."
   }
 }

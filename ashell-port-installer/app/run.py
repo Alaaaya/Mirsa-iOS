@@ -16,6 +16,7 @@ from mirsa_ashell import install_diagnostics as native_diag
 from mirsa_ashell import provisioning as p, sign
 from mirsa_ashell.grandslam import AppleAccount, GrandSlam
 from mirsa_ashell.anisette import RemoteV3AnisetteProvider, DirectoryKV, servers
+from anisette_failover import prepare_provider, AnisetteUnavailable
 from mirsa_ashell.devsession import DeveloperSession
 from mirsa_ashell.security import StateStore
 from mirsa_ashell.net import diagnostic_stage, diagnostic_substage, error_summary
@@ -364,23 +365,19 @@ def _run_pipeline(ipa_path, state_dir, attempt_id, background_check=None):
         ui.begin('signin')
         with diagnostic_stage("anisette-catalog"):
             choices = servers()
-        server = select_anisette_server(choices)
-        # Disclosure stays visible above the live step box.
-        progress("External attestation service", keep=True)
-        progress(server, keep=True)
-        progress("This service sees your IP and device attestation, not your password, token or verification code.", keep=True)
-        # Owner approved automatic continuation after this disclosure.
-        # Account submission and the one-use attempt boundary stay unchanged.
-        provider = NoResyncProvider(server, DirectoryKV(private / "anisette" / hashlib.sha256(server.encode("utf-8")).hexdigest()))
-        with diagnostic_stage("anisette-client-info"):
-            client_info = provider.get_client_info()
-        gs = NoRetryGrandSlam(client_info=client_info.get("client_info", ""), user_agent=client_info.get("user_agent", ""))
-        # Provision anisette before prompting for any account credentials.
-        if not provider.state.is_provisioned():
-            with diagnostic_stage("anisette-provisioning"):
-                provider.provision(gs)
-        with diagnostic_stage("anisette-headers"):
-            provider.get_anisette_data()
+        def disclose_provider(server, attempt, total):
+            # This stays visible before each vetted destination receives I/O.
+            progress("External attestation service", keep=True)
+            progress(server, keep=True)
+            progress("This service sees your IP and device attestation, not your password, token or verification code.", keep=True)
+        try:
+            provider, gs = prepare_provider(
+                choices, private, provider_factory=NoResyncProvider,
+                storage_factory=DirectoryKV, grandslam_factory=NoRetryGrandSlam,
+                disclose=disclose_provider)
+        except AnisetteUnavailable:
+            progress("The verification service could not be prepared. Your Apple account was not sent. Try again later.", keep=True)
+            raise
         with diagnostic_stage("credentials-prompt"):
             background_check()
             email, password = credential_form()
@@ -401,7 +398,7 @@ def _run_pipeline(ipa_path, state_dir, attempt_id, background_check=None):
             with diagnostic_stage("developer-provisioning"):
                 with diagnostic_substage("developer-session"):
                     session = DeveloperSession(provider.get_anisette_data, token.token, account.spd["adsid"])
-                    session.client_info = client_info.get("client_info", "")
+                    session.client_info = gs.client_info
                 with diagnostic_substage("developer-list-teams"):
                     teams = p.list_teams(session)
                 with diagnostic_substage("developer-select-team"):
