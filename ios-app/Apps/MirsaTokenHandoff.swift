@@ -32,9 +32,9 @@ final class MirsaTokenHandoff: ObservableObject {
     private var fileProvider: (Bool) throws -> any MirsaTokenHandoffFileStore
     private var protectedData: () -> Bool
     private var sessionActive: () -> Bool
-    private var accountPublisher: ([String: Any], UUID) -> Void
-    private var acquireLease: (Bool) -> UUID?
-    private var ownsLease: (UUID) -> Bool
+    private var accountPublisher: @MainActor ([String: Any], UUID) -> Void
+    private var acquireLease: @MainActor (Bool) -> UUID?
+    private var ownsLease: @MainActor (UUID) -> Bool
     private var foreground: () -> Bool
     private var clock: () -> UInt64
     private var restoredThisLaunch = false
@@ -56,9 +56,9 @@ final class MirsaTokenHandoff: ObservableObject {
          files: @escaping (Bool) throws -> any MirsaTokenHandoffFileStore = { try MirsaTokenHandoffFiles(create: $0) },
          protectedData: @escaping () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
          sessionActive: @escaping () -> Bool = { SideloadService.isLoggedIn },
-         publish: @escaping ([String: Any], UUID) -> Void = { AppsStore.shared.publishValidatedTokenAccount($0, lease: $1) },
-         acquireLease: @escaping (Bool) -> UUID? = { AppsStore.shared.beginTokenValidation(restoring: $0) },
-         ownsLease: @escaping (UUID) -> Bool = { AppsStore.shared.ownsTokenValidation($0) },
+         publish: @escaping @MainActor ([String: Any], UUID) -> Void = { AppsStore.shared.publishValidatedTokenAccount($0, lease: $1) },
+         acquireLease: @escaping @MainActor (Bool) -> UUID? = { AppsStore.shared.beginTokenValidation(restoring: $0) },
+         ownsLease: @escaping @MainActor (UUID) -> Bool = { AppsStore.shared.ownsTokenValidation($0) },
          foreground: @escaping () -> Bool = { UIApplication.shared.applicationState == .active },
          clock: @escaping () -> UInt64 = { UInt64(Date().timeIntervalSince1970) }) {
         identityProvider = identity; storeProvider = store; self.foreground = foreground; self.clock = clock
