@@ -602,21 +602,24 @@ def _pair_inline(state_dir, *, repair=False, background_check=None, net_info=Non
              'If Pair with Mirsa is missing, turn Wi-Fi off and on, reconnect, and check LocalDevVPN.', keep=True)
     progress('After tapping Pair with Mirsa, return to a-Shell to read the code, then enter it in Settings. '
              'Return here after pairing. Installation continues in this same command.', keep=True)
+    board = ui.active()
+
     def emit_code(pin):
         if type(pin) is not str or not re.fullmatch(r'[0-9]{6}', pin):
             raise BoundaryError('Invalid local pairing code')
         check()
-        # Local display only. Never pass the PIN to diagnostics or reports.
-        from terminal_locale import tr
-        text = tr('Pairing code') + '  ' + pin
-        board = ui.active()
+        # Only the local retained renderer receives the code, never diagnostics.
         if board is not None:
-            board.above(text, role='purple')
+            board.pairing_code(pin)
         else:
-            ui.styled(text, 'purple')
-    device_transport.pair(state_dir, emit_code=emit_code, net_info=net_info, check_active=check)
-    _check_pairing(state_dir)
-    check()
+            ui.show_pairing_code(pin)
+    try:
+        device_transport.pair(state_dir, emit_code=emit_code, net_info=net_info, check_active=check)
+        _check_pairing(state_dir)
+        check()
+    finally:
+        if board is not None:
+            board.pairing_code(None)
     progress('Secure pairing saved. Continuing with Mirsa installation.', keep=True)
 
 
@@ -713,7 +716,7 @@ def _safe_failure(exc):
             ui.end(current.key, 'failed', status_text='failed')
         board.close()
     progress('Stopped. No automatic retry. No apps deleted.', file=sys.stderr)
-    progress(summary, file=sys.stderr)
+    progress(ui.diagnostic_text(summary), file=sys.stderr)
     if isinstance(exc, PairingRequired):
         progress('Pairing was not completed. Run the same installer command to pair this device and install Mirsa. Existing pairing is replaced only after explicit confirmation.', file=sys.stderr)
     try:

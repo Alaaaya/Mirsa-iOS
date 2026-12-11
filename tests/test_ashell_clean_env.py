@@ -65,7 +65,7 @@ if mode in ("application-suite", "certificate-suite", "pairing-suite"):
     tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tests)
     suite = unittest.defaultTestLoader.loadTestsFromModule(tests)
-    assert suite.countTestCases() == {"application-suite": 27, "certificate-suite": 36, "pairing-suite": 20}[mode]
+    assert suite.countTestCases() == {"application-suite": 27, "certificate-suite": 36, "pairing-suite": 21}[mode]
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if not result.wasSuccessful():
         raise SystemExit(1)

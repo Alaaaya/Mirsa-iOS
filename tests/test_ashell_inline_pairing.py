@@ -27,7 +27,7 @@ class InlinePairingTests(unittest.TestCase):
         self.stack = contextlib.ExitStack()
         self.addCleanup(self.stack.close)
         self.output = self.stack.enter_context(patch.object(app, 'progress'))
-        self.styled = self.stack.enter_context(patch.object(app.ui, 'styled'))
+        self.styled = self.stack.enter_context(patch.object(app.ui, 'show_pairing_code'))
         self.stack.enter_context(patch.object(app.ui, 'active', return_value=None))
         self.stack.enter_context(patch.object(app.ui, 'started', return_value=True))
         self.begin = self.stack.enter_context(patch.object(app.ui, 'begin'))
@@ -130,16 +130,29 @@ class InlinePairingTests(unittest.TestCase):
 
     def test_pin_is_local_display_only(self):
         self.prepare()
-        self.assertIn('135790', str(self.styled.call_args_list))
+        self.styled.assert_called_once_with('135790')
         self.assertNotIn('135790', str(self.output.call_args_list))
 
     def test_pin_uses_dashboard_without_closing_it(self):
         board = Mock()
         with patch.object(app.ui, 'active', return_value=board): self.prepare()
-        board.above.assert_called_once()
-        self.assertIn('135790', board.above.call_args.args[0])
+        self.assertEqual(board.pairing_code.call_args_list, [unittest.mock.call('135790'), unittest.mock.call(None)])
+        board.above.assert_not_called()
         board.close.assert_not_called()
         self.styled.assert_not_called()
+
+    def test_pin_cleared_after_pairing_failure_without_diagnostic_output(self):
+        board = Mock()
+        def interrupted(*args, **kwargs):
+            kwargs['emit_code']('135790')
+            raise KeyboardInterrupt()
+        self.pair.side_effect = interrupted
+        with patch.object(app.ui, 'active', return_value=board):
+            with self.assertRaises(KeyboardInterrupt): self.prepare()
+        self.assertEqual(board.pairing_code.call_args_list, [unittest.mock.call('135790'), unittest.mock.call(None)])
+        self.assertNotIn('135790', str(self.output.call_args_list))
+        board.above.assert_not_called()
+        board.close.assert_not_called()
 
     def test_untrusted_live_pair_yes_repairs_once_before_yield(self):
         self.save_pair(emit_code=lambda pin: None)

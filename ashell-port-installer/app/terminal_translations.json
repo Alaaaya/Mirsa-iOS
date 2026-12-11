@@ -1,6 +1,6 @@
 {
   "Tab/Arrows move   Enter select   Esc back   Ctrl+C cancel": {
-    "ar": "Tab/الأسهم للتنقّل   Enter للاختيار   Esc للرجوع   Ctrl+C للإلغاء",
+    "ar": "الأسهم للتنقّل، Enter للاختيار\nEsc للرجوع، Ctrl+C للإلغاء",
     "de": "Tab/Pfeile navigieren   Enter auswählen   Esc zurück   Ctrl+C abbrechen",
     "ku": "Tab/Tîr ji bo gerê   Enter hilbijêre   Esc vegere   Ctrl+C betal bike",
     "ckb": "Tab/تیرەکان بۆ گەڕان   Enter هەڵبژاردن   Esc گەڕانەوە   Ctrl+C هەڵوەشاندنەوە"
@@ -48,7 +48,7 @@
     "ckb": "بچۆ ژوورەوە"
   },
   "Password goes to Apple only. No automatic retry.": {
-    "ar": "كلمة السر تُرسل إلى Apple فقط. لا توجد إعادة تلقائية.",
+    "ar": "كلمة السر بتروح لشركة Apple بس.\nما في إعادة تلقائية.",
     "de": "Das Passwort geht nur an Apple. Kein automatischer Neuversuch.",
     "ku": "Şîfre tenê ji Apple re tê şandin. Dubarekirina xweber tune ye.",
     "ckb": "وشەی نهێنی تەنها بۆ Apple دەنێردرێت. هەوڵدانەوەی خۆکار نییە."
@@ -66,7 +66,7 @@
     "ckb": "iSH کراوە و شاشەکە چالاک بهێڵەوە. بەردەوامبوون لە پاشبنەما مسۆگەر نییە."
   },
   "Verification code (6 digits)": {
-    "ar": "رمز التحقّق (6 أرقام)",
+    "ar": "كود التحقّق، ست أرقام",
     "de": "Bestätigungscode (6 Ziffern)",
     "ku": "Koda piştrastkirinê (6 reqem)",
     "ckb": "کۆدی پشتڕاستکردنەوە (6 ژمارە)"
@@ -78,7 +78,7 @@
     "ckb": "کۆدەکە پشتڕاست بکەرەوە"
   },
   "Tab to delivery actions. Resend requires confirmation. Code is not saved.": {
-    "ar": "استخدم Tab للوصول لخيارات الإرسال. إعادة الإرسال تحتاج تأكيداً. الرمز لا يُحفظ.",
+    "ar": "Tab لخيارات إرسال الكود.\nالإرسال من جديد بده موافقتك.\nالكود ما بينحفظ.",
     "de": "Mit Tab zu den Sendeaktionen. Erneutes Senden erfordert Bestätigung. Der Code wird nicht gespeichert.",
     "ku": "Bi Tab bigihîje vebijarkên şandinê. Ji nû ve şandin piştrastkirinê dixwaze. Kod nayê tomarkirin.",
     "ckb": "بە Tab بڕۆ بۆ هەڵبژاردەکانی ناردن. ناردنەوە پشتڕاستکردنەوەی دەوێت. کۆد هەڵناگیرێت."
@@ -504,7 +504,7 @@
     "ckb": "دامەزرا. ئەم ئەپی تاقیکردنەوەی واژۆیە لە کاتی کردنەوەدا دادەخرێت. هیچ زانیارییەکی هەژماری تێدا نییە."
   },
   "Stopped. No automatic retry. No apps deleted.": {
-    "ar": "توقّفنا. لا توجد إعادة تلقائية. لم يُحذف أي تطبيق.",
+    "ar": "وقّفنا التثبيت.\nما في إعادة تلقائية.\nما انحذف أي تطبيق.",
     "de": "Gestoppt. Kein automatischer Neuversuch. Keine Apps gelöscht.",
     "ku": "Hat rawestandin. Dubarekirina xweber tune ye. Tu sepan nehat jêbirin.",
     "ckb": "وەستا. هەوڵدانەوەی خۆکار نییە. هیچ ئەپێک نەسڕایەوە."
@@ -516,13 +516,13 @@
     "ckb": "جووتکردنی هەڵگیراو ونە، ناتەواوە یان چیتر متمانەپێکراو نییە. پێش ڕێگەدان بە هەوڵێکی نوێی دامەزراندن، ئەم iPhone ـە بە ڕوونی دووبارە جووت بکەرەوە. جووتکردن یان هەوڵدانەوەی خۆکار نییە."
   },
   "Keep a-Shell mini open and the screen awake. Background survival is not guaranteed.": {
-    "ar": "خلّي a-Shell mini مفتوح والشاشة شغّالة. استمرار العمل بالخلفية مو مضمون.",
+    "ar": "خلّي a-Shell مفتوح.\nوخلّي الشاشة شغّالة.\nالشغل بالخلفية مو مضمون.",
     "de": "a-Shell mini offen und den Bildschirm wach halten. Der Hintergrundbetrieb ist nicht garantiert.",
     "ku": "a-Shell mini vekirî û ekranê hişyar bihêle. Xebata li paşperdeyê ne garantî ye.",
     "ckb": "a-Shell mini کراوە و شاشەکە چالاک بهێڵەوە. بەردەوامبوون لە پاشبنەما مسۆگەر نییە."
   },
   "One approved sign-in. No automatic retry.": {
-    "ar": "محاولة دخول واحدة مصرح بها. لا توجد إعادة تلقائية.",
+    "ar": "محاولة دخول وحدة بموافقتك.\nما في إعادة تلقائية.",
     "de": "Eine genehmigte Anmeldung. Kein automatischer Neuversuch.",
     "ku": "Tenê têketineke destûrdayî. Dubarekirina xweber tune ye.",
     "ckb": "یەک چوونەژوورەوەی ڕێگەپێدراو. هەوڵدانەوەی خۆکار نییە."
@@ -1530,7 +1530,7 @@
     "ckb": "بەچالاکهێشتنەوەی پاشبنەما بە دەنگی بێدەنگ کار دەکات. مسۆگەر نییە، نزیکی شاشەکە بمێنەوە."
   },
   "If a-Shell requests Local Network access, tap Allow. If no prompt appears, open Settings, Privacy & Security, Local Network and enable a-Shell. Wi-Fi and LocalDevVPN must be connected.": {
-    "ar": "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل a-Shell.\nاتصل بالواي فاي.\nتأكّد LocalDevVPN شغّال.",
     "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -2142,7 +2142,7 @@
     "ckb": "نەتوانرا بەچالاکهێشتنەوەی پاشبنەما (دەنگی بێدەنگ) دەست پێ بکات. پێش هەر کردارێکی ئامێر وەستا."
   },
   "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
-    "ar": "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل a-Shell.\nاتصل بالواي فاي.\nتأكّد LocalDevVPN شغّال.",
     "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -2598,19 +2598,19 @@
     "ckb": "نەتوانرا ناسنامەی بڕوانامە بۆ هەڵوەشاندنەوە پشتڕاست بکرێتەوە."
   },
   "Saved pairing is invalid or no longer trusted. Explicitly re-pair this device now? [y/N]": {
-    "ar": "الاقتران المحفوظ غير صالح أو لم يعد موثوقاً. بدك تعيد اقتران هالجهاز هلأ؟ [y/N]",
+    "ar": "الاقتران المحفوظ ما عاد صالح.\nبدك تعمل اقتران جديد؟\nما بيتغيّر شي بدون موافقتك.",
     "de": "Gespeicherte Kopplung ungültig oder nicht mehr vertrauenswürdig. Dieses Gerät jetzt ausdrücklich neu koppeln? [y/N]",
     "ku": "Hevbandina tomarkirî ne derbasdar e an êdî ne pêbawer e. Vê amûrê niha ji nû ve hevbandî bikî? [y/N]",
     "ckb": "جووتکردنی پاشەکەوتکراو نادروستە یان متمانەی پێ ناکرێت. ئێستا ئەم ئامێرە دووبارە جووت بکەیتەوە؟ [y/N]"
   },
   "No, stop": {
-    "ar": "لا، توقّف",
+    "ar": "لا، وقّف",
     "de": "Nein, stoppen",
     "ku": "Na, raweste",
     "ckb": "نەخێر، بوەستە"
   },
   "Yes, re-pair": {
-    "ar": "نعم، إعادة الاقتران",
+    "ar": "إي، اعمل اقتران جديد",
     "de": "Ja, neu koppeln",
     "ku": "Erê, ji nû ve hevbandî bike",
     "ckb": "بەڵێ، دووبارە جووت بکەرەوە"
@@ -2622,33 +2622,159 @@
     "ckb": "کۆدی جووتکردن"
   },
   "Connect to Wi-Fi and enable LocalDevVPN. Keep a-Shell running while opening Settings.": {
-    "ar": "اتصل بالـ Wi-Fi وشغّل LocalDevVPN. خلّي a-Shell شغّال وأنت عم تفتح الإعدادات.",
+    "ar": "اتصل بالواي فاي.\nشغّل LocalDevVPN.\nخلّي a-Shell مفتوح بالخلفية.",
     "de": "Mit WLAN verbinden und LocalDevVPN aktivieren. a-Shell beim Öffnen der Einstellungen weiterlaufen lassen.",
     "ku": "Bi Wi-Fi ve girêde û LocalDevVPN çalak bike. Dema Mîhengan vedikî, a-Shell vekirî bihêle.",
     "ckb": "بە Wi-Fi پەیوەست بە و LocalDevVPN چالاک بکە. کاتێک ڕێکخستنەکان دەکەیتەوە a-Shell کارپێکراو بهێڵەوە."
   },
   "Open Settings, Privacy & Security, Developer Mode, then Pair with Mirsa. Accept Trust if iOS asks. If Pair with Mirsa is missing, turn Wi-Fi off and on, reconnect, and check LocalDevVPN.": {
-    "ar": "افتح الإعدادات، الخصوصية والأمان، وضع المطوّر، ثم Pair with Mirsa. وافق على وثوق إذا طلب iOS. إذا الخيار مو ظاهر، طفّي الـ Wi-Fi وشغّله، استنى يرجع الاتصال وتأكد من LocalDevVPN.",
+    "ar": "روح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين وضع المطوّر.\nDeveloper Mode\nاضغط هالخيار.\nPair with Mirsa\nإذا سألك الجهاز، اختار وثوق.\nTrust\nإذا خيار الاقتران مو ظاهر.\nطفّي الواي فاي وشغّله.\nاستنّى يرجع يتصل.\nتأكّد LocalDevVPN شغّال.",
     "de": "Einstellungen, Datenschutz & Sicherheit, Entwicklermodus und dann Pair with Mirsa öffnen. Bei Nachfrage von iOS Vertrauen bestätigen. Fehlt Pair with Mirsa, WLAN aus- und einschalten, erneut verbinden und LocalDevVPN prüfen.",
     "ku": "Mîhengan, Nepenî û Ewlehî, Moda Pêşdebir û paşê Pair with Mirsa veke. Heke iOS bipirse Trust qebûl bike. Heke Pair with Mirsa xuya nake, Wi-Fi bigire û veke, ji nû ve girêde û LocalDevVPN kontrol bike.",
     "ckb": "ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر، پاشان Pair with Mirsa بکەرەوە. ئەگەر iOS پرسی Trust قبوڵ بکە. ئەگەر Pair with Mirsa دیار نییە، Wi-Fi بکوژێنەوە و هەڵیبکەوە، دووبارە پەیوەست بە و LocalDevVPN بپشکنە."
   },
   "After tapping Pair with Mirsa, return to a-Shell to read the code, then enter it in Settings. Return here after pairing. Installation continues in this same command.": {
-    "ar": "بعد الضغط على Pair with Mirsa، ارجع لـ a-Shell لتقرأ الرمز وبعدين اكتبه بالإعدادات. ارجع لهون بعد الاقتران، التثبيت بيكمل بنفس الأمر.",
+    "ar": "بعد ما تضغط خيار الاقتران.\nارجع لهون لتشوف الكود.\nاكتب الكود بالإعدادات.\nبعد الاقتران، ارجع لهون.\nالتثبيت بيكمل بنفس الأمر.",
     "de": "Nach dem Tippen auf Pair with Mirsa zu a-Shell zurückkehren, den Code lesen und in den Einstellungen eingeben. Nach der Kopplung hierher zurückkehren. Die Installation läuft mit demselben Befehl weiter.",
     "ku": "Piştî ku li Pair with Mirsa dixî vegere a-Shell da kodê bixwînî, paşê wê di Mîhengan de binivîse. Piştî hevbandinê vegere vir. Sazkirin bi heman fermanê didome.",
     "ckb": "دوای لێدان لە Pair with Mirsa، بگەڕێوە بۆ a-Shell بۆ خوێندنەوەی کۆدەکە، پاشان لە ڕێکخستنەکان بینووسە. دوای جووتکردن بگەڕێوە ئێرە. دامەزراندن بە هەمان فەرمان بەردەوام دەبێت."
   },
   "Secure pairing saved. Continuing with Mirsa installation.": {
-    "ar": "انحفظ الاقتران الآمن. عم نكمّل تثبيت مرسى.",
+    "ar": "انحفظ الاقتران بأمان.\nهلق منكمل تثبيت مرسى.",
     "de": "Sichere Kopplung gespeichert. Die Installation von Mirsa wird fortgesetzt.",
     "ku": "Hevbandina ewle hat tomarkirin. Sazkirina Mirsa didome.",
     "ckb": "جووتکردنی پارێزراو پاشەکەوت کرا. دامەزراندنی میرسا بەردەوامە."
   },
   "Pairing was not completed. Run the same installer command to pair this device and install Mirsa. Existing pairing is replaced only after explicit confirmation.": {
-    "ar": "ما اكتمل الاقتران. شغّل نفس أمر المثبّت لاقتران هالجهاز وتثبيت مرسى. الاقتران الموجود ما بينستبدل إلا بعد موافقتك الصريحة.",
+    "ar": "ما اكتمل الاقتران.\nشغّل نفس أمر التثبيت.\nبيبدأ بالاقتران وبعدين التثبيت.\nالاقتران القديم ما بيتغيّر بلا موافقتك.",
     "de": "Kopplung nicht abgeschlossen. Denselben Installationsbefehl ausführen, um dieses Gerät zu koppeln und Mirsa zu installieren. Eine vorhandene Kopplung wird nur nach ausdrücklicher Bestätigung ersetzt.",
     "ku": "Hevbandin temam nebû. Heman fermana sazkirinê bimeşîne da vê amûrê hevbandî bikî û Mirsa saz bikî. Hevbandina heyî tenê bi pejirandina eşkere tê guhartin.",
     "ckb": "جووتکردن تەواو نەبوو. هەمان فەرمانی دامەزرێنەر جێبەجێ بکە بۆ جووتکردنی ئەم ئامێرە و دامەزراندنی میرسا. جووتکردنی هەنووکە تەنها دوای پشتڕاستکردنەوەی ڕوون دەگۆڕدرێت."
+  },
+  "Diagnostic details": {
+    "ar": "تفاصيل الخطأ",
+    "de": "Diagnosedetails",
+    "ku": "Hûrguliyên çewtiyê",
+    "ckb": "وردەکارییەکانی هەڵە"
+  },
+  "Stage": {
+    "ar": "المرحلة",
+    "de": "Phase",
+    "ku": "Qonax",
+    "ckb": "قۆناغ"
+  },
+  "Step": {
+    "ar": "الخطوة",
+    "de": "Schritt",
+    "ku": "Gav",
+    "ckb": "هەنگاو"
+  },
+  "Error type": {
+    "ar": "نوع الخطأ",
+    "de": "Fehlertyp",
+    "ku": "Cureya çewtiyê",
+    "ckb": "جۆری هەڵە"
+  },
+  "Error code": {
+    "ar": "رمز الخطأ",
+    "de": "Fehlercode",
+    "ku": "Koda çewtiyê",
+    "ckb": "کۆدی هەڵە"
+  },
+  "Details": {
+    "ar": "تفاصيل",
+    "de": "Details",
+    "ku": "Hûrgulî",
+    "ckb": "وردەکاری"
+  },
+  "startup": {
+    "ar": "بداية التثبيت",
+    "de": "Installationsstart",
+    "ku": "Destpêka sazkirinê",
+    "ckb": "دەستپێکی دامەزراندن"
+  },
+  "anisette-catalog": {
+    "ar": "جلب قائمة خوادم تسجيل الدخول",
+    "de": "Anmeldeserverliste abrufen",
+    "ku": "Lîsteya serverên têketinê tê anîn",
+    "ckb": "وەرگرتنی لیستی ڕاژەکانی چوونەژوورەوە"
+  },
+  "anisette-client-info": {
+    "ar": "فحص خادم تسجيل الدخول",
+    "de": "Anmeldeserver prüfen",
+    "ku": "Servera têketinê tê kontrolkirin",
+    "ckb": "پشکنینی ڕاژەی چوونەژوورەوە"
+  },
+  "anisette-provisioning": {
+    "ar": "تجهيز خدمة تسجيل الدخول",
+    "de": "Anmeldedienst vorbereiten",
+    "ku": "Xizmeta têketinê tê amadekirin",
+    "ckb": "ئامادەکردنی خزمەتگوزاری چوونەژوورەوە"
+  },
+  "anisette-headers": {
+    "ar": "فحص بيانات تسجيل الدخول",
+    "de": "Anmeldedaten prüfen",
+    "ku": "Daneyên têketinê tên kontrolkirin",
+    "ckb": "پشکنینی زانیارییەکانی چوونەژوورەوە"
+  },
+  "credentials-prompt": {
+    "ar": "إدخال حساب Apple",
+    "de": "Apple-Account eingeben",
+    "ku": "Hesabê Apple binivîse",
+    "ckb": "هەژماری Apple بنووسە"
+  },
+  "apple-account-auth": {
+    "ar": "تسجيل الدخول بحساب Apple",
+    "de": "Mit Apple-Account anmelden",
+    "ku": "Têketina hesabê Apple",
+    "ckb": "بە هەژماری Apple بچۆ ژوورەوە"
+  },
+  "apple-account-token": {
+    "ar": "تحضير جلسة Apple",
+    "de": "Apple-Sitzung vorbereiten",
+    "ku": "Rûniştina Apple tê amadekirin",
+    "ckb": "ئامادەکردنی دانیشتنی Apple"
+  },
+  "developer-provisioning": {
+    "ar": "تجهيز حساب المطوّر",
+    "de": "Entwickleraccount vorbereiten",
+    "ku": "Hesabê pêşdebir tê amadekirin",
+    "ckb": "ئامادەکردنی هەژماری گەشەپێدەر"
+  },
+  "device-connection": {
+    "ar": "الاتصال بالجهاز",
+    "de": "Mit Gerät verbinden",
+    "ku": "Girêdana amûrê",
+    "ckb": "پەیوەندی بە ئامێرەوە"
+  },
+  "device-metadata": {
+    "ar": "قراءة بيانات الجهاز",
+    "de": "Gerätedaten lesen",
+    "ku": "Daneyên amûrê tên xwendin",
+    "ckb": "خوێندنەوەی زانیارییەکانی ئامێر"
+  },
+  "device-install": {
+    "ar": "تثبيت مرسى",
+    "de": "Mirsa installieren",
+    "ku": "Sazkirina Mirsa",
+    "ckb": "دامەزراندنی Mirsa"
+  },
+  "local-signing": {
+    "ar": "توقيع التطبيق عالجهاز",
+    "de": "App auf dem Gerät signieren",
+    "ku": "Li ser amûrê îmzekirina sepanê",
+    "ckb": "واژۆکردنی ئەپ لەسەر ئامێر"
+  },
+  "launcher": {
+    "ar": "بدء المثبّت",
+    "de": "Installer starten",
+    "ku": "Destpêkirina sazkerê",
+    "ckb": "دەستپێکردنی دامەزرێنەر"
+  },
+  "not reported": {
+    "ar": "مو مذكور",
+    "de": "Nicht angegeben",
+    "ku": "Nehatiye ragihandin",
+    "ckb": "باس نەکراوە"
   }
 }

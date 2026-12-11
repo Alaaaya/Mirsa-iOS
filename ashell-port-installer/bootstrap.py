@@ -304,31 +304,31 @@ BOOTSTRAP_TRANSLATIONS = json.loads(r'''{
     "ckb": "داگرتن و پشکنینەکانی یەکپارچەیی تەواو بوون. هیچ پەیوەندییەکی ئامێر یان چوونەژوورەوەیەک نەکرا."
   },
   "Installer stopped safely": {
-    "ar": "توقّف المثبّت بأمان",
+    "ar": "وقّفنا المثبّت بأمان.",
     "de": "Installer sicher gestoppt",
     "ku": "Sazker bi ewlehî hat rawestandin",
     "ckb": "دامەزرێنەر بە سەلامەتی وەستا"
   },
   "Saved device identity is missing. Explicit re-pairing is required. No automatic retry.": {
-    "ar": "هوية الجهاز المحفوظة مفقودة. يلزم إعادة اقتران صريحة. لا توجد إعادة تلقائية.",
+    "ar": "هوية الجهاز المحفوظة ناقصة.\nلازم توافق على اقتران جديد.\nما في إعادة تلقائية.",
     "de": "Gespeicherte Geräteidentität fehlt. Ausdrückliche Neukopplung erforderlich. Kein automatischer Neuversuch.",
     "ku": "Nasnameya amûrê ya tomarkirî tune ye. Cotkirina nû ya eşkere pêwîst e. Dubarekirina xweber tune ye.",
     "ckb": "ناسنامەی هەڵگیراوی ئامێر ونە. جووتکردنەوەی ڕوون پێویستە. هەوڵدانەوەی خۆکار نییە."
   },
   "Stopped. No apps deleted. No automatic retry.": {
-    "ar": "توقّفنا. لم يُحذف أي تطبيق. لا توجد إعادة تلقائية.",
+    "ar": "وقّفنا التثبيت.\nما انحذف أي تطبيق.\nما في إعادة تلقائية.",
     "de": "Gestoppt. Keine Apps gelöscht. Kein automatischer Neuversuch.",
     "ku": "Hat rawestandin. Tu sepan nehat jêbirin. Dubarekirina xweber tune ye.",
     "ckb": "وەستا. هیچ ئەپێک نەسڕایەوە. هەوڵدانەوەی خۆکار نییە."
   },
   "Diagnostic report delivered.": {
-    "ar": "تم تسليم تقرير التشخيص.",
+    "ar": "وصل تقرير الخطأ.",
     "de": "Diagnosebericht zugestellt.",
     "ku": "Rapora teşxîsê hat gihandin.",
     "ckb": "ڕاپۆرتی دەستنیشانکردن گەیەندرا."
   },
   "Diagnostic report could not be delivered automatically.": {
-    "ar": "تعذّر تسليم تقرير التشخيص تلقائياً.",
+    "ar": "ما قدرنا نرسل تقرير الخطأ.",
     "de": "Diagnosebericht konnte nicht automatisch zugestellt werden.",
     "ku": "Rapora teşxîsê bi xweberî nehat gihandin.",
     "ckb": "نەتوانرا ڕاپۆرتی دەستنیشانکردن خۆکارانە بگەیەندرێت."
@@ -598,7 +598,7 @@ BOOTSTRAP_TRANSLATIONS = json.loads(r'''{
     "ckb": "نەتوانرا بەچالاکهێشتنەوەی پاشبنەما (دەنگی بێدەنگ) دەست پێ بکات. پێش هەر کردارێکی ئامێر وەستا."
   },
   "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.": {
-    "ar": "إذا طلب a-Shell الوصول للشبكة المحلية اضغط «سماح». إذا ما ظهر الطلب، افتح الإعدادات ثم الخصوصية والأمان ثم الشبكة المحلية وفعّل a-Shell. لازم تكون متصل بالـWi-Fi وLocalDevVPN.",
+    "ar": "إذا طلب إذن الشبكة المحلية.\nاضغط سماح.\nAllow\nإذا ما ظهر الطلب.\nروح على الإعدادات.\nSettings\nبعدين الخصوصية والأمان.\nPrivacy & Security\nبعدين الشبكة المحلية.\nLocal Network\nفعّل a-Shell.\nاتصل بالواي فاي.\nتأكّد LocalDevVPN شغّال.",
     "de": "Wenn a-Shell Zugriff auf das lokale Netzwerk anfordert, auf „Erlauben“ tippen. Ohne Nachfrage unter Einstellungen, Datenschutz & Sicherheit, Lokales Netzwerk a-Shell aktivieren. WLAN und LocalDevVPN müssen verbunden sein.",
     "ku": "Heke a-Shell destûra tora herêmî bixwaze, Destûr bide bitikîne. Heke daxwaz xuya nebe, Mîheng, Nepenî û Ewlehî, Tora Herêmî veke û a-Shell çalak bike. Wi-Fi û LocalDevVPN divê girêdayî bin.",
     "ckb": "ئەگەر a-Shell داوای دەستگەیشتن بە تۆڕی ناوخۆیی کرد، ڕێگەدان هەڵبژێرە. ئەگەر داواکارییەک دەرنەکەوت، ڕێکخستنەکان، تایبەتمەندی و ئاسایش، تۆڕی ناوخۆیی بکەرەوە و a-Shell چالاک بکە. Wi-Fi و LocalDevVPN دەبێت پەیوەست بن."
@@ -745,7 +745,8 @@ def terminal_color():
 def line(text):
     text = terminal_clean(terminal_text(text))
     color = terminal_color()
-    prefix = '\033[38;5;141mMIRSA\033[0m  ' if color else 'MIRSA  '
+    brand = 'مرسى' if terminal_language() == 'ar' else 'MIRSA'
+    prefix = ('\033[38;5;141m' + brand + '\033[0m  ') if color else brand + '  '
     # Let a-Shell shape/wrap logical Unicode text; no cursor rewrites here.
     print((prefix + text).encode(getattr(sys.stdout, 'encoding', None) or 'utf-8', errors='replace').decode(getattr(sys.stdout, 'encoding', None) or 'utf-8'), flush=True)
 

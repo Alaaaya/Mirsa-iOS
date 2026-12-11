@@ -135,11 +135,11 @@ def clip(text, width):
 def duration(seconds):
     seconds = max(0, int(seconds))
     if seconds < 60:
-        return '%ds' % seconds
+        return ('%dث' if language() == 'ar' else '%ds') % seconds
     if seconds < 3600:
-        return '%dm%02ds' % divmod(seconds, 60)
+        return ('%dد%02dث' if language() == 'ar' else '%dm%02ds') % divmod(seconds, 60)
     hours, rest = divmod(seconds, 3600)
-    return '%dh%02dm' % (hours, rest // 60)
+    return ('%dس%02dد' if language() == 'ar' else '%dh%02dm') % (hours, rest // 60)
 
 # Five-cell block letters. Every row shares one origin, never centered alone.
 LOGO_ASCII = ('#   # ##### ####   ####  ### ',
@@ -165,6 +165,67 @@ UPDATE_STEPS = (
     ('cleanup', 'Staging cleanup', 1), ('handoff', 'Session handoff', 5),
 )
 HIDDEN_UNLESS_USED = frozenset(('cleanup',))
+
+
+# Literal ASCII glyphs stay left-to-right even in an Arabic terminal. No device
+# code leaves this local renderer or enters the diagnostic/progress channel.
+PIN_DIGITS = {
+    '0': ('###', '# #', '# #', '# #', '###'),
+    '1': (' # ', '## ', ' # ', ' # ', '###'),
+    '2': ('###', '  #', '###', '#  ', '###'),
+    '3': ('###', '  #', '###', '  #', '###'),
+    '4': ('# #', '# #', '###', '  #', '  #'),
+    '5': ('###', '#  ', '###', '  #', '###'),
+    '6': ('###', '#  ', '###', '# #', '###'),
+    '7': ('###', '  #', '  #', '  #', '  #'),
+    '8': ('###', '# #', '###', '# #', '###'),
+    '9': ('###', '# #', '###', '  #', '###'),
+}
+
+def pairing_block(pin, width=38, mode=None):
+    if not isinstance(pin, str) or not re.fullmatch(r'[0-9]{6}', pin):
+        raise ValueError('Invalid local pairing code')
+    # A complete spaced row is retained on narrow phone terminals. Never crop
+    # the PIN or mix Arabic characters into its line (bidi digit ordering).
+    width = max(13, min(width, 64))
+    inner = width - 4
+    label = tr('Pairing code')
+    contents = [label]
+    if inner >= 23:
+        contents += [' '.join(PIN_DIGITS[d][row] for d in pin) for row in range(5)]
+    contents += [' '.join(pin)]
+    inner = max(inner, max(visible_width(line) for line in contents))
+    border = '+' + '=' * (inner + 2) + '+'
+    rows = [border]
+    for content in contents:
+        gap = inner - visible_width(content)
+        rows.append('| ' + ' ' * (gap // 2) + content + ' ' * (gap - gap // 2) + ' |')
+    rows.append(border)
+    return [paint(line, 'yellow', mode, bold=True) for line in rows]
+
+
+
+def diagnostic_text(summary):
+    if language() != 'ar':
+        return summary
+    # Keep technical identifiers intact; translate their human-facing labels.
+    labels = {'stage': 'Stage', 'substage': 'Step', 'local_class': 'Error type',
+              'protocol_error': 'Error code', 'HTTP': 'Error code'}
+    rows = [tr('Diagnostic details')]
+    for part in summary.split():
+        key, equals, value = part.partition('=')
+        rows.append(tr(labels.get(key, 'Details')) if equals else tr('Details'))
+        rows.append(tr(value) if equals else part)
+    return '\n'.join(rows)
+
+
+def show_pairing_code(pin, out=None):
+    # Do not use paragraph wrapping: it would collapse the large ASCII glyphs.
+    out = sys.stdout if out is None else out
+    width = max(13, shutil.get_terminal_size(fallback=(80, 24)).columns - 1)
+    block = pairing_block(pin, width, color_mode(out))
+    out.write(safe_output('\n'.join(block) + '\n', out))
+    out.flush()
 
 
 class Step:
@@ -203,6 +264,7 @@ class Dashboard:
         self.last_draw = None
         self.closed = False
         self.current = None
+        self._pairing_pin = None
 
     # -- state ---------------------------------------------------------------
     def find(self, key):
@@ -275,6 +337,17 @@ class Dashboard:
     def width(self):
         cols = self.size().columns
         return max(1, min(cols - 1, 64))
+
+    def pairing_code(self, pin):
+        # Pairing owns the lifetime. Only six validated ASCII digits are accepted;
+        # no copies in step notes, reports, persisted files or above-box history.
+        if pin is not None and (not isinstance(pin, str) or not re.fullmatch(r'[0-9]{6}', pin)):
+            raise ValueError('Invalid local pairing code')
+        self._pairing_pin = pin
+        self.draw(force=True)
+
+    def pairing_rows(self):
+        return pairing_block(self._pairing_pin, self.width(), self.mode) if self._pairing_pin else []
 
     def overall(self):
         # A count of finished stages is not a time or byte estimate.
@@ -393,7 +466,7 @@ class Dashboard:
         if not force and self.last_draw is not None and now - self.last_draw < .25:
             return
         self.last_draw = now
-        rows = self._compact(self.box())
+        rows = self._compact(self.box() + self.pairing_rows())
         if not self.mode:
             rows = [_ANSI.sub('', row) for row in rows]
             self.out.write(safe_output('\n'.join(rows) + '\n', self.out))
@@ -440,6 +513,7 @@ class Dashboard:
 
     def close(self):
         if not self.closed:
+            self._pairing_pin = None
             self.draw(force=True)
             self.closed = True
 
