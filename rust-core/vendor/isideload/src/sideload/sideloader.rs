@@ -138,10 +138,16 @@ impl<C: MaxCertsCallback, E: ExtensionsBehaviorCallback> Sideloader<C, E> {
             app.update_bundle_id(&main_bundle_id, &main_app_id_str)?;
         }
 
-        let extensions_behavior = self
-            .extensions_behavior
-            .behavior(app.bundle.app_extensions())
-            .await?;
+        // Exact identity plans require each extension's own registration,
+        // observed groups and selected profile. Reusing the main profile would
+        // make the extension planner reject an otherwise valid in-place update.
+        let extensions_behavior = if identity_planner.is_some() {
+            ExtensionsBehavior::RegisterAll
+        } else {
+            self.extensions_behavior
+                .behavior(app.bundle.app_extensions())
+                .await?
+        };
         let mut app_ids = app
             .register_app_ids(&extensions_behavior, &mut self.dev_session, &team)
             .await?;

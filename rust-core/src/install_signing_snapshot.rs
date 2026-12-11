@@ -260,17 +260,32 @@ mod tests {
         let mut d = Dictionary::new(); d.insert("Entitlements".into(), identity(app, "TEAM").into()); d.into()
     }
     #[test] fn snapshot_restores_main_and_each_extension_from_its_actual_profile() {
-        let ids = ["com.example.app", "com.example.app.extension"];
-        let snapshot = Snapshot { paths: BTreeMap::new(), main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
-            apps: ids.iter().map(|id| (id.to_string(), entry(&format!("OLD.{id}")))).collect(), intent: plan::Intent::UpdateInstall, candidate_extensions: false };
-        for id in ids {
-            let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"),
-                &identity(&format!("OLD.{id}"), "TEAM"), "TEAM").unwrap();
-            assert_eq!(planned["application-identifier"].as_string(), Some(format!("OLD.{id}").as_str()));
+        for ids in [
+            ["com.example.app", "com.example.app.extension"],
+            ["com.alaa.mirsa.S72V3W2Y49", "com.alaa.mirsa.activity.S72V3W2Y49"],
+        ] {
+            let apps = ids.iter().map(|id| {
+                let mut old = entry(&format!("OLD.{id}"));
+                let e = old.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+                e.insert("keychain-access-groups".into(), Value::Array(vec![format!("OLD.{id}.shared").into()]));
+                e.insert("com.apple.security.application-groups".into(), Value::Array(vec![format!("group.historical.{id}").into()]));
+                (id.to_string(), old)
+            }).collect();
+            let snapshot = Snapshot { paths: BTreeMap::new(), main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
+                apps, intent: plan::Intent::UpdateInstall, candidate_extensions: false };
+            let groups = snapshot.registration_groups().unwrap();
+            for id in ids {
+                let selected = snapshot.apps[id].as_dictionary().unwrap()["Entitlements"].as_dictionary().unwrap();
+                let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"), selected, "TEAM").unwrap();
+                assert_eq!(planned["application-identifier"].as_string(), Some(format!("OLD.{id}").as_str()));
+                assert_eq!(planned["keychain-access-groups"], selected["keychain-access-groups"]);
+                assert_eq!(planned["com.apple.security.application-groups"], selected["com.apple.security.application-groups"]);
+                assert_eq!(groups[id], vec![format!("group.historical.{id}")]);
+            }
+            let main_profile = snapshot.apps[ids[0]].as_dictionary().unwrap()["Entitlements"].as_dictionary().unwrap();
+            assert!(snapshot.apply(ids[1], &identity(&format!("NEW.{}", ids[1]), "TEAM"), main_profile, "TEAM").is_err());
+            assert!(snapshot.apply("com.example.unobserved", &Dictionary::new(), &Dictionary::new(), "TEAM").is_err());
         }
-        assert!(snapshot.apply(ids[1], &identity("NEW.com.example.app.extension", "TEAM"),
-            &identity("OLD.com.example.app", "TEAM"), "TEAM").is_err());
-        assert!(snapshot.apply("com.example.unobserved", &Dictionary::new(), &Dictionary::new(), "TEAM").is_err());
     }
     #[test] fn no_inference_from_prefix_or_main_identity_for_unknown_extension() {
         let id = "com.example.app";

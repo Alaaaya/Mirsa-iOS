@@ -34,6 +34,29 @@ app=(root/'rust-core/vendor/isideload/src/sideload/application.rs').read_text()
 assert 'app_id.identifier == bundle_id' in app
 assert 'app_id.identifier == bundle.bundle_identifier().unwrap_or("")' in app
 side=(root/'rust-core/vendor/isideload/src/sideload/sideloader.rs').read_text()
+# Compile the actual production branch choosing extension registration and profiles.
+# Substitute only the asynchronous callback input, not the policy under test.
+selection=side[side.index('        let extensions_behavior = '):side.index('        let mut app_ids = ')]
+selection,n=re.subn(r'self\s*\.extensions_behavior\s*\.behavior\(app\.bundle\.app_extensions\(\)\)\s*\.await\?', 'configured', selection)
+assert n == 1
+selection=selection.replace('identity_planner.is_some()', 'planned')
+builder=(root/'rust-core/vendor/isideload/src/sideload/builder.rs').read_text()
+start=builder.index('pub enum ExtensionsBehavior {')
+end=builder.index('\n}',start)+2
+code += '\n#[derive(Debug, Clone)]\n'+builder[start:end]+'\n'
+code += 'fn actual_extension_policy(planned:bool, configured:ExtensionsBehavior) -> ExtensionsBehavior {\n'+selection+'extensions_behavior\n}\n'
+code += r'''
+#[test] fn planned_signing_always_registers_each_extension() {
+ for configured in [ExtensionsBehavior::ReuseMain, ExtensionsBehavior::RegisterAll] {
+  assert!(matches!(actual_extension_policy(true, configured), ExtensionsBehavior::RegisterAll),
+   "A planned update must register every extension and obtain its own selected profile");
+ }
+}
+#[test] fn unplanned_signing_preserves_configured_extension_policy() {
+ assert!(matches!(actual_extension_policy(false, ExtensionsBehavior::ReuseMain), ExtensionsBehavior::ReuseMain));
+ assert!(matches!(actual_extension_policy(false, ExtensionsBehavior::RegisterAll), ExtensionsBehavior::RegisterAll));
+}
+'''
 assert 'if identity_planner.is_some() {\n            main_bundle_id.clone()' in side
 assert 'if identity_planner.is_none() {\n            app.update_bundle_id' in side
 assert side.index('for group in groups') < side.index('.download_team_provisioning_profile')
