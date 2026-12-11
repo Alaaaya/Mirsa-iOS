@@ -22,6 +22,51 @@ MONITOR = SHELL.split("<<'PYRESULT'\n", 1)[1].split('\nPYRESULT', 1)[0]
 
 
 class Followthrough(unittest.TestCase):
+    def test_actual_keyboard_readiness_predicate_compiles_and_rejects_each_missing_signal(self):
+        source = """
+#include "KeyboardFixtureReadiness.h"
+#include <assert.h>
+int main(void) {
+    KBFixtureReadiness ready={1,1,1,1,1,1,1,1,1};
+    assert(KBFixtureKeyboardReady(ready));
+    KBFixtureReadiness missing[]={
+        {0,1,1,1,1,1,1,1,1},{1,0,1,1,1,1,1,1,1},
+        {1,1,0,1,1,1,1,1,1},{1,1,1,0,1,1,1,1,1},
+        {1,1,1,1,0,1,1,1,1},{1,1,1,1,1,0,1,1,1},
+        {1,1,1,1,1,1,0,1,1},{1,1,1,1,1,1,1,0,1},
+        {1,1,1,1,1,1,1,1,0}
+    };
+    for(unsigned i=0;i<sizeof(missing)/sizeof(missing[0]);i++)
+        assert(!KBFixtureKeyboardReady(missing[i]));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)
+            (path/'readiness.c').write_text(source)
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-I',str(ROOT/'keyboard-bar'),
+                            str(path/'readiness.c'),'-o',str(path/'readiness')],check=True)
+            subprocess.run([str(path/'readiness')],check=True)
+
+    def test_live_keyboard_wait_not_notification_or_sleep_and_single_bounded_retry(self):
+        phase=FIXTURE.split('- (void)keyboardPhase:',1)[1].split('- (void)measureKeyboard:',1)[0]
+        for signal in ['UIApplicationStateActive','UISceneActivationStateForegroundActive',
+                       'tv.isFirstResponder','KBActiveField==tv','tv.inputAccessoryView==KBShared',
+                       'keyboardWindow!=me.window','CGRectIntersection(liveBar,screen)',
+                       'CGRectIntersection(KBKeyboardScreenFrame,screen)','!KBSuspended']:
+            self.assertIn(signal,phase)
+        self.assertIn('BOOL ready=KBFixtureKeyboardReady(state)',phase)
+        self.assertIn('consecutiveReady=ready?consecutiveReady+1:0',phase)
+        self.assertIn('shown:consecutiveReady>=2',phase)
+        self.assertNotIn('if(!shown',phase)
+        self.assertEqual(phase.count('retried=YES'),1)
+        self.assertIn('!ready&&!retried&&[deadline timeIntervalSinceNow]<3',phase)
+        self.assertIn('dateWithTimeIntervalSinceNow:6',phase)
+        self.assertNotIn('dispatch_after',phase)
+        self.assertNotIn('postNotification',phase)
+        self.assertIn('CHECK(shown)',FIXTURE)
+        self.assertIn('FileProtectionObservation.json readiness-single.json readiness-double.json; do',SHELL)
+
     def test_all_prior_assertion_expressions_preserved(self):
         previous = subprocess.check_output(['git', 'show', '18fe658a5f894f8b5d7d63ab1e38f1820811af53:keyboard-bar/Tests.m'], cwd=ROOT, text=True)
         def expressions(source):

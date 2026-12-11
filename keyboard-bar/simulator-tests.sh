@@ -20,7 +20,7 @@ cleanup(){
   kill $WATCHDOG 2>/dev/null || true
   if [ -n "${CONTAINER:-}" ]; then
     mkdir -p build/keyboard-fixture
-    for f in KeyboardBarProgress.json KeyboardBarTests.json FileProtectionObservation.json; do
+    for f in KeyboardBarProgress.json KeyboardBarTests.json FileProtectionObservation.json readiness-single.json readiness-double.json; do
       test ! -f "$CONTAINER/Documents/$f" || cp "$CONTAINER/Documents/$f" "build/keyboard-fixture/$f"
     done
   fi

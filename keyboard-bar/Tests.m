@@ -1,4 +1,5 @@
 #import "KeyboardBar.m"
+#import "KeyboardFixtureReadiness.h"
 static NSMutableArray *failures;
 static NSUInteger checks;
 static NSString *fixtureStage;
@@ -223,16 +224,49 @@ static void KBFixtureException(NSException *exception){
     KBPrefs()[@"layout"]=mode?@"double":@"single";[KBShared reload];
     UIView *root=self.window.rootViewController.view;
     UITextView *tv=[[UITextView alloc] initWithFrame:CGRectMake(10,100,root.bounds.size.width-20,100)];[root addSubview:tv];
-    __block BOOL shown=NO;
-    id token=[NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;shown=YES;}];
+    // DidShow may predate observer registration when a keyboard session is reused.
+    // Require the live UIKit-hosted accessory and editing session, not a notification alone.
+    __block BOOL didShow=NO;
+    __block BOOL retried=NO;
+    __block NSUInteger consecutiveReady=0;
+    NSMutableArray *readiness=[NSMutableArray array];
+    id token=[NSNotificationCenter.defaultCenter addObserverForName:UIKeyboardDidShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n){(void)n;didShow=YES;}];
     [tv becomeFirstResponder];[KBController attach:tv];
     __weak KBFixtureApp *weakSelf=self;
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:6];
     [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
-        KBFixtureApp *me=weakSelf;if(!me){[timer invalidate];return;}
-        if(!shown&&[deadline timeIntervalSinceNow]>0)return;
+        KBFixtureApp *me=weakSelf;if(!me){[timer invalidate];[NSNotificationCenter.defaultCenter removeObserver:token];return;}
+        UIWindow *keyboardWindow=KBShared.window;
+        CGRect liveBar=keyboardWindow?[KBShared convertRect:KBShared.bounds toCoordinateSpace:keyboardWindow.screen.coordinateSpace]:CGRectNull;
+        CGRect screen=me.window.screen.bounds;
+        CGRect liveIntersection=CGRectIntersection(liveBar,screen);
+        CGRect keyboardIntersection=CGRectIntersection(KBKeyboardScreenFrame,screen);
+        KBFixtureReadiness state={
+            .applicationActive=UIApplication.sharedApplication.applicationState==UIApplicationStateActive,
+            .sceneActive=!me.window.windowScene||me.window.windowScene.activationState==UISceneActivationStateForegroundActive,
+            .notSuspended=!KBSuspended,
+            .firstResponder=tv.isFirstResponder,
+            .activeField=KBActiveField==tv,
+            .accessoryOwned=tv.inputAccessoryView==KBShared,
+            .keyboardWindow=keyboardWindow&&keyboardWindow!=me.window&&!keyboardWindow.hidden&&keyboardWindow.alpha>0,
+            .accessoryVisible=!KBShared.hidden&&KBShared.alpha>0&&!CGRectIsNull(liveIntersection)&&liveIntersection.size.width>0&&liveIntersection.size.height>0,
+            .keyboardVisible=!CGRectIsNull(keyboardIntersection)&&keyboardIntersection.size.width>0&&keyboardIntersection.size.height>100
+        };
+        BOOL ready=KBFixtureKeyboardReady(state);
+        consecutiveReady=ready?consecutiveReady+1:0;
+        [readiness addObject:@{@"didShow":@(didShow),@"ready":@(ready),@"retried":@(retried),@"applicationActive":@(state.applicationActive),@"sceneActive":@(state.sceneActive),@"notSuspended":@(state.notSuspended),@"firstResponder":@(state.firstResponder),@"activeField":@(state.activeField),@"accessoryOwned":@(state.accessoryOwned),@"keyboardWindow":@(state.keyboardWindow),@"accessoryVisible":@(state.accessoryVisible),@"keyboardVisible":@(state.keyboardVisible),@"windowClass":keyboardWindow?NSStringFromClass(keyboardWindow.class):@"nil"}];
+        [[NSJSONSerialization dataWithJSONObject:readiness options:0 error:nil] writeToURL:KBFixtureOutput(mode?@"readiness-double.json":@"readiness-single.json") atomically:YES];
+        if(consecutiveReady<2&&[deadline timeIntervalSinceNow]>0){
+            // Exactly one real responder retry within the original six-second bound.
+            // Never fake lifecycle or keyboard notifications to satisfy readiness.
+            if(!ready&&!retried&&[deadline timeIntervalSinceNow]<3){
+                retried=YES;[tv resignFirstResponder];
+                dispatch_async(dispatch_get_main_queue(),^{[tv becomeFirstResponder];[KBController attach:tv];});
+            }
+            return;
+        }
         [timer invalidate];[NSNotificationCenter.defaultCenter removeObserver:token];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{[me measureKeyboard:mode textView:tv shown:shown];});
+        [me measureKeyboard:mode textView:tv shown:consecutiveReady>=2];
     }];
 }
 - (void)measureKeyboard:(NSUInteger)mode textView:(UITextView *)tv shown:(BOOL)shown{
