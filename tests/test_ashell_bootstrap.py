@@ -189,7 +189,7 @@ class BootstrapTests(unittest.TestCase):
         self.last_session.pairing_saved.assert_not_called()
         self.last_session.finish.assert_not_called()
 
-    def pair_flow(self, attempt=None, pair_error=None, install=False, background_error=None, network_error=None):
+    def pair_flow(self, attempt=None, pair_error=None, install=False, background_error=None, network_error=None, inline_error=None):
         docs = self.root / "Documents"
         docs.mkdir(exist_ok=True)
         release = {"source_commit": "a"*40, "package_url": URL,
@@ -229,6 +229,13 @@ class BootstrapTests(unittest.TestCase):
             events.append("install")
             if pair_error:
                 raise pair_error
+        def inline_pair(*args, **kwargs):
+            events.append("pairing-first")
+            self.assertIs(kwargs["net_info"], network)
+            self.assertIs(kwargs["background_check"], session.require_active)
+            if inline_error:
+                raise inline_error
+        app_run.prepare_device_pairing = unittest.mock.Mock(side_effect=inline_pair)
         app_run.run_installer = unittest.mock.Mock(side_effect=install_call)
         self.last_session = session
         self.last_events = events
@@ -250,11 +257,15 @@ class BootstrapTests(unittest.TestCase):
             runtime = self.root / "synthetic-code"
             runtime.mkdir(exist_ok=True)
             return runtime
+        def downloaded(*args):
+            if args[-1] == "Mirsa app":
+                events.append("ipa-download")
+            return self.root / "mock.zip"
         argv = ["--release", "x", "--release-sha256", "1"*64,
                 "--install" if install else "--pair"]
         if attempt is not None:
             argv.extend(["--attempt-id", attempt])
-        with patch.object(b, "load_release", return_value=release),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}),              patch.object(b, "dependency_check"), patch.object(Path, "home", return_value=self.root),              patch.object(b, "download", return_value=self.root/"mock.zip") as download,              patch.object(b, "extract", side_effect=extracted),              patch.dict(b.sys.modules, {"device_transport": adapter, "device_transport.keepalive": background, "device_transport.local_network": local_network, "app": app, "app.run": app_run}),              patch.object(b, "report_bootstrap", return_value=False), patch.object(b, "launch_pairing_page") as launch, patch.object(b, "line") as output,              patch.object(b.sys, "path", list(b.sys.path)), patch.object(b.sys, "dont_write_bytecode"):
+        with patch.object(b, "load_release", return_value=release),              patch.dict(os.environ, {"TERM_PROGRAM": "a-Shell"}),              patch.object(b, "dependency_check"), patch.object(Path, "home", return_value=self.root),              patch.object(b, "download", side_effect=downloaded) as download,              patch.object(b, "extract", side_effect=extracted),              patch.dict(b.sys.modules, {"device_transport": adapter, "device_transport.keepalive": background, "device_transport.local_network": local_network, "app": app, "app.run": app_run}),              patch.object(b, "report_bootstrap", return_value=False), patch.object(b, "launch_pairing_page") as launch, patch.object(b, "line") as output,              patch.object(b.sys, "path", list(b.sys.path)), patch.object(b.sys, "dont_write_bytecode"):
             result = b.main(argv)
         self.last_launch = launch
         return result, adapter.pair, download, output
@@ -324,14 +335,37 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(result, 0)
         pair.assert_not_called()
         self.last_installer.assert_called_once()
-        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "finish", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "pairing-first", "ipa-download", "install", "finish", "close"])
         self.assertEqual(download.call_count, 2)
+
+    def test_inline_pairing_finishes_before_ipa_download_and_install(self):
+        result, _, _, _ = self.pair_flow("test-inline-order", install=True)
+        self.assertEqual(result, 0)
+        self.assertLess(self.last_events.index("pairing-first"), self.last_events.index("ipa-download"))
+        self.assertLess(self.last_events.index("ipa-download"), self.last_events.index("install"))
+        self.last_launch.assert_not_called()
+        self.last_session.set_pin.assert_not_called()
+
+    def test_inline_pairing_failure_blocks_ipa_and_install(self):
+        result, _, download, _ = self.pair_flow("test-inline-failed", install=True, inline_error=RuntimeError())
+        self.assertEqual(result, 1)
+        self.assertEqual(download.call_count, 1)  # Verified source package only.
+        self.last_installer.assert_not_called()
+        self.assertEqual(self.last_events, ["network", "start", "ready", "pairing-first", "close"])
+        self.last_launch.assert_not_called()
+
+    def test_inline_pairing_cancel_blocks_ipa_and_install(self):
+        result, _, download, _ = self.pair_flow("test-inline-cancel", install=True, inline_error=KeyboardInterrupt())
+        self.assertEqual(result, 130)
+        self.assertEqual(download.call_count, 1)
+        self.last_installer.assert_not_called()
+        self.last_launch.assert_not_called()
 
     def test_install_cancel_closes_keeper_and_no_retry(self):
         result, pair, _, _ = self.pair_flow("test-install-cancel", install=True,
                                           pair_error=KeyboardInterrupt())
         self.assertEqual(result, 130)
-        self.assertEqual(self.last_events, ["network", "start", "ready", "install", "close"])
+        self.assertEqual(self.last_events, ["network", "start", "ready", "pairing-first", "ipa-download", "install", "close"])
 
     def test_browser_launcher_only_used_for_pair(self):
         self.pair_flow("test-launch-pair")

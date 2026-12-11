@@ -332,15 +332,15 @@ def _run_pipeline(ipa_path, state_dir, attempt_id, background_check=None):
     if not sys.stdin.isatty():
         raise BoundaryError("Run inside your local interactive a-Shell terminal")
     SIGN_IN_HINT[0] = ''
-    if UPDATE_MODE:
+    if UPDATE_MODE and not ui.started():
         ui.start()
     private = Path(state_dir) / "signing"
     store = StateStore(private)
     import device_transport
-    with store.locked(), _open_transport(state_dir) as transport, tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
+    ui.begin('device')
+    progress("Connect Wi-Fi and enable LocalDevVPN. Keep a-Shell open.\nChecking secure pairing before sign-in.")
+    with store.locked(), _open_transport(state_dir, background_check=background_check) as transport, tempfile.TemporaryDirectory(prefix="run-", dir=private) as tmp:
         tmp = Path(tmp)
-        ui.begin('device')
-        progress("Connect Wi-Fi and enable LocalDevVPN. Keep a-Shell open.\nChecking secure pairing before sign-in.")
         update_plan=None
         if UPDATE_MODE:
             from mirsa_ashell import update
@@ -565,24 +565,88 @@ def transport_progress(event):
 
 
 class PairingRequired(InstallError):
-    def __init__(self):
+    def __init__(self, missing=False):
         super().__init__('install-connection', 'LocalValidationError')
+        self.missing = missing
 
 
 def _check_pairing(state_dir):
-    # Validate the saved peer before transport; never pair or repair implicitly.
+    # Only ENOENT from lstat is a first run. A dangling symlink, malformed
+    # record, unreadable path or missing peer pin is never treated as new.
     from device_transport.pairing.identity import PairingRecord
+    path = Path(state_dir) / 'pairing.plist'
     try:
-        PairingRecord.load(Path(state_dir)/'pairing.plist')
+        path.lstat()
+    except FileNotFoundError:
+        raise PairingRequired(missing=True) from None
+    except OSError:
+        raise PairingRequired() from None
+    try:
+        PairingRecord.load(path)
     except (ValueError, TypeError, KeyError, OSError):
         raise PairingRequired() from None
 
 
-@contextlib.contextmanager
-def _open_transport(state_dir):
+def _pair_inline(state_dir, *, repair=False, background_check=None, net_info=None):
     import device_transport
+    check = background_check or (lambda: None)
+    check()
+    if repair:
+        answer = timed_choice_prompt(Prompt(
+            'Saved pairing is invalid or no longer trusted. Explicitly re-pair this device now? [y/N]',
+            kind='choice', options=(('No, stop', ''), ('Yes, re-pair', 'y'))))
+        if answer != 'y':
+            raise PairingRequired()
+    progress('Connect to Wi-Fi and enable LocalDevVPN. Keep a-Shell running while opening Settings.', keep=True)
+    progress('Open Settings, Privacy & Security, Developer Mode, then Pair with Mirsa. Accept Trust if iOS asks. '
+             'If Pair with Mirsa is missing, turn Wi-Fi off and on, reconnect, and check LocalDevVPN.', keep=True)
+    progress('After tapping Pair with Mirsa, return to a-Shell to read the code, then enter it in Settings. '
+             'Return here after pairing. Installation continues in this same command.', keep=True)
+    def emit_code(pin):
+        if type(pin) is not str or not re.fullmatch(r'[0-9]{6}', pin):
+            raise BoundaryError('Invalid local pairing code')
+        check()
+        # Local display only. Never pass the PIN to diagnostics or reports.
+        from terminal_locale import tr
+        text = tr('Pairing code') + '  ' + pin
+        board = ui.active()
+        if board is not None:
+            board.above(text, role='purple')
+        else:
+            ui.styled(text, 'purple')
+    device_transport.pair(state_dir, emit_code=emit_code, net_info=net_info, check_active=check)
     _check_pairing(state_dir)
-    with device_transport.open_transport(state_dir, on_progress=transport_progress) as transport:
+    check()
+    progress('Secure pairing saved. Continuing with Mirsa installation.', keep=True)
+
+
+def prepare_device_pairing(state_dir, *, background_check=None, net_info=None):
+    """Same-command first stage, before IPA download or Apple account actions."""
+    if UPDATE_MODE and not ui.started():
+        ui.start()
+    ui.begin('device')
+    with diagnostic_stage('device-connection'):
+        try:
+            _check_pairing(state_dir)
+        except PairingRequired as exc:
+            _pair_inline(state_dir, repair=not exc.missing,
+                         background_check=background_check, net_info=net_info)
+
+
+@contextlib.contextmanager
+def _open_transport(state_dir, background_check=None):
+    import device_transport
+    prepare_device_pairing(state_dir, background_check=background_check)
+    with contextlib.ExitStack() as stack:
+        try:
+            transport = stack.enter_context(device_transport.open_transport(state_dir, on_progress=transport_progress))
+        except Exception as exc:
+            if not isinstance(_transport_failure(exc), PairingRequired):
+                raise
+            # Only an authenticated-connection trust failure permits an explicit
+            # repair here. Never catch/retry the installer's yielded body.
+            _pair_inline(state_dir, repair=True, background_check=background_check)
+            transport = stack.enter_context(device_transport.open_transport(state_dir, on_progress=transport_progress))
         yield transport
 
 
@@ -651,7 +715,7 @@ def _safe_failure(exc):
     progress('Stopped. No automatic retry. No apps deleted.', file=sys.stderr)
     progress(summary, file=sys.stderr)
     if isinstance(exc, PairingRequired):
-        progress('Saved pairing is missing, incomplete or no longer trusted. Explicitly re-pair this iPhone before approving a new install attempt. No automatic pairing or retry.', file=sys.stderr)
+        progress('Pairing was not completed. Run the same installer command to pair this device and install Mirsa. Existing pairing is replaced only after explicit confirmation.', file=sys.stderr)
     try:
         from mirsa_ashell.installer_report import report_once
         report_once(summary, emit=lambda text: progress(_report_text(text), file=sys.stderr))
@@ -668,7 +732,7 @@ class InstallerStopped(BoundaryError):
 
 
 def run_installer(ipa_path, state_dir, attempt_id, background_check=None):
-    """One explicitly authorized attempt. Pairing is a separate explicit action.
+    """One authorized attempt. Pairing runs first, inline, before Apple sign-in.
 
     state_dir is an injected private Documents directory, never HOME.
     Caller must authenticate its chosen attempt_id and immutable IPA download.

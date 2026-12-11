@@ -1085,9 +1085,12 @@ def run_device_action(args, release, root, cache):
             session.pairing_saved()
             line("Authenticated pairing saved privately. No install was started.")
         else:
+            from app.run import prepare_device_pairing, run_installer
+            # One launcher, no pairing page/second command. Audio keepalive is
+            # already active so Settings can be opened during inline pairing.
+            prepare_device_pairing(root, background_check=session.require_active, net_info=network)
             ipa = download(release["ipa_url"], cache / (release["ipa_sha256"] + ".ipa"),
                            release["ipa_sha256"], MAX_IPA, "Mirsa app")
-            from app.run import run_installer
             # Keep prompts in the terminal. The install keeper must not open
             # a browser or depend on PiP staying open over those prompts.
             session.require_active()

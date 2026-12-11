@@ -2596,5 +2596,59 @@
     "de": "Die Identität des zu widerrufenden Zertifikats konnte nicht geprüft werden.",
     "ku": "Nasnameya sertîfîkaya ku dê were betalkirin nehat piştrastkirin.",
     "ckb": "نەتوانرا ناسنامەی بڕوانامە بۆ هەڵوەشاندنەوە پشتڕاست بکرێتەوە."
+  },
+  "Saved pairing is invalid or no longer trusted. Explicitly re-pair this device now? [y/N]": {
+    "ar": "الاقتران المحفوظ غير صالح أو لم يعد موثوقاً. بدك تعيد اقتران هالجهاز هلأ؟ [y/N]",
+    "de": "Gespeicherte Kopplung ungültig oder nicht mehr vertrauenswürdig. Dieses Gerät jetzt ausdrücklich neu koppeln? [y/N]",
+    "ku": "Hevbandina tomarkirî ne derbasdar e an êdî ne pêbawer e. Vê amûrê niha ji nû ve hevbandî bikî? [y/N]",
+    "ckb": "جووتکردنی پاشەکەوتکراو نادروستە یان متمانەی پێ ناکرێت. ئێستا ئەم ئامێرە دووبارە جووت بکەیتەوە؟ [y/N]"
+  },
+  "No, stop": {
+    "ar": "لا، توقّف",
+    "de": "Nein, stoppen",
+    "ku": "Na, raweste",
+    "ckb": "نەخێر، بوەستە"
+  },
+  "Yes, re-pair": {
+    "ar": "نعم، إعادة الاقتران",
+    "de": "Ja, neu koppeln",
+    "ku": "Erê, ji nû ve hevbandî bike",
+    "ckb": "بەڵێ، دووبارە جووت بکەرەوە"
+  },
+  "Pairing code": {
+    "ar": "رمز الاقتران",
+    "de": "Kopplungscode",
+    "ku": "Koda hevbandinê",
+    "ckb": "کۆدی جووتکردن"
+  },
+  "Connect to Wi-Fi and enable LocalDevVPN. Keep a-Shell running while opening Settings.": {
+    "ar": "اتصل بالـ Wi-Fi وشغّل LocalDevVPN. خلّي a-Shell شغّال وأنت عم تفتح الإعدادات.",
+    "de": "Mit WLAN verbinden und LocalDevVPN aktivieren. a-Shell beim Öffnen der Einstellungen weiterlaufen lassen.",
+    "ku": "Bi Wi-Fi ve girêde û LocalDevVPN çalak bike. Dema Mîhengan vedikî, a-Shell vekirî bihêle.",
+    "ckb": "بە Wi-Fi پەیوەست بە و LocalDevVPN چالاک بکە. کاتێک ڕێکخستنەکان دەکەیتەوە a-Shell کارپێکراو بهێڵەوە."
+  },
+  "Open Settings, Privacy & Security, Developer Mode, then Pair with Mirsa. Accept Trust if iOS asks. If Pair with Mirsa is missing, turn Wi-Fi off and on, reconnect, and check LocalDevVPN.": {
+    "ar": "افتح الإعدادات، الخصوصية والأمان، وضع المطوّر، ثم Pair with Mirsa. وافق على وثوق إذا طلب iOS. إذا الخيار مو ظاهر، طفّي الـ Wi-Fi وشغّله، استنى يرجع الاتصال وتأكد من LocalDevVPN.",
+    "de": "Einstellungen, Datenschutz & Sicherheit, Entwicklermodus und dann Pair with Mirsa öffnen. Bei Nachfrage von iOS Vertrauen bestätigen. Fehlt Pair with Mirsa, WLAN aus- und einschalten, erneut verbinden und LocalDevVPN prüfen.",
+    "ku": "Mîhengan, Nepenî û Ewlehî, Moda Pêşdebir û paşê Pair with Mirsa veke. Heke iOS bipirse Trust qebûl bike. Heke Pair with Mirsa xuya nake, Wi-Fi bigire û veke, ji nû ve girêde û LocalDevVPN kontrol bike.",
+    "ckb": "ڕێکخستنەکان، تایبەتمەندی و ئاسایش، دۆخی گەشەپێدەر، پاشان Pair with Mirsa بکەرەوە. ئەگەر iOS پرسی Trust قبوڵ بکە. ئەگەر Pair with Mirsa دیار نییە، Wi-Fi بکوژێنەوە و هەڵیبکەوە، دووبارە پەیوەست بە و LocalDevVPN بپشکنە."
+  },
+  "After tapping Pair with Mirsa, return to a-Shell to read the code, then enter it in Settings. Return here after pairing. Installation continues in this same command.": {
+    "ar": "بعد الضغط على Pair with Mirsa، ارجع لـ a-Shell لتقرأ الرمز وبعدين اكتبه بالإعدادات. ارجع لهون بعد الاقتران، التثبيت بيكمل بنفس الأمر.",
+    "de": "Nach dem Tippen auf Pair with Mirsa zu a-Shell zurückkehren, den Code lesen und in den Einstellungen eingeben. Nach der Kopplung hierher zurückkehren. Die Installation läuft mit demselben Befehl weiter.",
+    "ku": "Piştî ku li Pair with Mirsa dixî vegere a-Shell da kodê bixwînî, paşê wê di Mîhengan de binivîse. Piştî hevbandinê vegere vir. Sazkirin bi heman fermanê didome.",
+    "ckb": "دوای لێدان لە Pair with Mirsa، بگەڕێوە بۆ a-Shell بۆ خوێندنەوەی کۆدەکە، پاشان لە ڕێکخستنەکان بینووسە. دوای جووتکردن بگەڕێوە ئێرە. دامەزراندن بە هەمان فەرمان بەردەوام دەبێت."
+  },
+  "Secure pairing saved. Continuing with Mirsa installation.": {
+    "ar": "انحفظ الاقتران الآمن. عم نكمّل تثبيت مرسى.",
+    "de": "Sichere Kopplung gespeichert. Die Installation von Mirsa wird fortgesetzt.",
+    "ku": "Hevbandina ewle hat tomarkirin. Sazkirina Mirsa didome.",
+    "ckb": "جووتکردنی پارێزراو پاشەکەوت کرا. دامەزراندنی میرسا بەردەوامە."
+  },
+  "Pairing was not completed. Run the same installer command to pair this device and install Mirsa. Existing pairing is replaced only after explicit confirmation.": {
+    "ar": "ما اكتمل الاقتران. شغّل نفس أمر المثبّت لاقتران هالجهاز وتثبيت مرسى. الاقتران الموجود ما بينستبدل إلا بعد موافقتك الصريحة.",
+    "de": "Kopplung nicht abgeschlossen. Denselben Installationsbefehl ausführen, um dieses Gerät zu koppeln und Mirsa zu installieren. Eine vorhandene Kopplung wird nur nach ausdrücklicher Bestätigung ersetzt.",
+    "ku": "Hevbandin temam nebû. Heman fermana sazkirinê bimeşîne da vê amûrê hevbandî bikî û Mirsa saz bikî. Hevbandina heyî tenê bi pejirandina eşkere tê guhartin.",
+    "ckb": "جووتکردن تەواو نەبوو. هەمان فەرمانی دامەزرێنەر جێبەجێ بکە بۆ جووتکردنی ئەم ئامێرە و دامەزراندنی میرسا. جووتکردنی هەنووکە تەنها دوای پشتڕاستکردنەوەی ڕوون دەگۆڕدرێت."
   }
 }

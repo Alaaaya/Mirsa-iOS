@@ -59,13 +59,13 @@ _srp()
 import device_transport.keepalive, device_transport.local_network
 assert pathlib.Path(device_transport.keepalive.__file__).resolve().is_relative_to(code)
 assert pathlib.Path(device_transport.local_network.__file__).resolve().is_relative_to(code)
-if mode in ("application-suite", "certificate-suite"):
-    filename = "test_app_ashell.py" if mode == "application-suite" else "test_ashell_certificate_quota.py"
+if mode in ("application-suite", "certificate-suite", "pairing-suite"):
+    filename = {"application-suite": "test_app_ashell.py", "certificate-suite": "test_ashell_certificate_quota.py", "pairing-suite": "test_ashell_inline_pairing.py"}[mode]
     spec = importlib.util.spec_from_file_location("isolated_app_tests", root / "tests" / filename)
     tests = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tests)
     suite = unittest.defaultTestLoader.loadTestsFromModule(tests)
-    assert suite.countTestCases() == (27 if mode == "application-suite" else 36)
+    assert suite.countTestCases() == {"application-suite": 27, "certificate-suite": 36, "pairing-suite": 20}[mode]
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if not result.wasSuccessful():
         raise SystemExit(1)
@@ -95,6 +95,12 @@ class CleanPackageTests(unittest.TestCase):
         shutil.copyfile(ROOT / "tests/test_app_ashell.py", self.root / "tests/test_app_ashell.py")
         shutil.copyfile(ROOT / "tests/test_ashell_certificate_quota.py",
                         self.root / "tests/test_ashell_certificate_quota.py")
+
+        shutil.copyfile(ROOT / "tests/test_ashell_inline_pairing.py",
+                        self.root / "tests/test_ashell_inline_pairing.py")
+
+    def test_inline_pairing_without_ambient_packages(self):
+        self.assertIn("six resolved only from payload", self.isolated("pairing-suite"))
 
     def tearDown(self):
         self.temp.cleanup()

@@ -158,13 +158,13 @@ class AppWiring(unittest.TestCase):
         record=PairingRecord(HostIdentity.generate(),Peer(udid='0'*40,identifier='peer',public_key=b''))
         path.write_bytes(record.to_xml());path.chmod(0o600)
         with self.assertRaises(app.PairingRequired):app._check_pairing(d)
-        with patch('device_transport.open_transport') as opened:
+        with patch('device_transport.open_transport') as opened, patch.object(app, 'timed_choice_prompt', return_value=''):
             with self.assertRaises(app.PairingRequired):
                 with app._open_transport(d):pass
             opened.assert_not_called()
         with patch.object(app.ui,'active',return_value=None),patch.object(app,'progress') as output,patch.object(installer_report,'report_once'):
             text=app._safe_failure(app.PairingRequired())
-            self.assertIn('LocalValidationError',text);self.assertIn('Explicitly re-pair',str(output.call_args_list));self.assertNotIn('private_key',str(output.call_args_list))
+            self.assertIn('LocalValidationError',text);self.assertIn('same installer command',str(output.call_args_list));self.assertNotIn('private_key',str(output.call_args_list))
 
 class IntegrityAndPolicy(unittest.TestCase):
  def test_manifest_full_inventory_and_hash(self):
