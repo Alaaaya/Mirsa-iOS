@@ -51,6 +51,9 @@ int main(int argc,char **argv){@autoreleasepool{
  ApplyOnlineEntries(@[Entry(@"晚到设置",@"خيارات محدثة",3),Entry(@"晚到说明",@"شرح محدث",3)]);
  Spin(0.2);assert([label.text isEqual:@"خيارات محدثة"] && [attributed.attributedText.string isEqual:@"شرح محدث"]);
  ApplyOnlineEntries(@[Entry(@"晚到设置",@"نسخة قديمة",1)]);Spin(0.1);assert([label.text isEqual:@"خيارات محدثة"]);
+ // Reapplying a source must never queue its already-rendered translation.
+ for(NSString *rendered in @[@"الإعدادات الجديدة",@"شرح جديد",@"زر جديد",@"عنوان جديد",@"خيارات محدثة",@"شرح محدث"])
+  assert(![onlinePending containsObject:rendered]);
  // Disabling rendering and refreshing restores original snapshots, not translated Arabic.
  enabled=NO;ReapplyTranslations();Spin(0.2);
  assert([label.text isEqual:@"晚到设置"] && [attributed.attributedText.string isEqual:@"晚到说明"]);

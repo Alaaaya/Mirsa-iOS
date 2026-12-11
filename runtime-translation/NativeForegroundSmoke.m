@@ -40,7 +40,8 @@ static NSUInteger ForegroundCalls(void){
  NSDictionary *request=[NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
  assert([request isKindOfClass:NSDictionary.class]);
  // Exact allowlist also excludes raw strings, item batches, history and credentials.
- assert(request.count==4 && [request[@"action"] isEqual:@"refresh"]);
+ assert(request.count==5 && [request[@"action"] isEqual:@"refresh"]);
+ assert([request[@"limit"] isEqual:@5000] && !request[@"cursor"]);
  assert([request[@"consent"] isEqual:@YES]);
  assert([request[@"bundleId"] isEqual:foregroundFixture[@"bundleId"]]);
  assert([request[@"revision"] isEqual:foregroundFixture[@"revision"]]);

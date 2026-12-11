@@ -357,8 +357,9 @@ static void ReapplyTranslations(void) {
      for(NSDictionary *record in [snapshot[@"records"] allValues]){
       SEL selector=NSSelectorFromString(record[@"selector"]);
       id source=record[@"value"],state=record[@"state"];
-      BOOL attributed=[source isKindOfClass:NSAttributedString.class];
-      id value=attributed?TranslateAttr(source):Translate(source);
+      // Replay the original through its installed setter hook exactly once.
+      // Pretranslating here would feed rendered text back into the missing queue.
+      id value=source;
       if(![target respondsToSelector:selector])continue;
       IMP setter=[target methodForSelector:selector];
       if(state==NSNull.null)((void(*)(id,SEL,id))setter)(target,selector,value);
