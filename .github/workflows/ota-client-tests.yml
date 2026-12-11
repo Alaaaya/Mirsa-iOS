@@ -75,10 +75,21 @@ jobs:
           info = plistlib.loads(path.read_bytes())
           info["UIApplicationSceneManifest"] = {
               "UIApplicationSupportsMultipleScenes": False,
-              "UISceneConfigurations": {},
+              "UISceneConfigurations": {
+                  "UIWindowSceneSessionRoleApplication": [{
+                      "UISceneConfigurationName": "SessionReset46",
+                      "UISceneClassName": "UIWindowScene",
+                      "UISceneDelegateClassName": "MirsaSessionProcessReset46SceneDelegate",
+                  }],
+              },
           }
           path.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML, sort_keys=False))
           PYSCENE
+          # Fixed fixture stage markers only, never account or Keychain contents.
+          collect_fixture_stages() {
+            xcrun simctl spawn "$DEVICE" log show --last 5m --style compact --predicate 'eventMessage BEGINSWITH "[SessionReset46]"' > build/session-reset46-app.log 2>&1 || true
+          }
+          trap collect_fixture_stages EXIT
           xcodebuild -project Mirsa.xcodeproj -scheme MirsaUI -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SessionReset46QA -resultBundlePath build/SessionReset46QA.xcresult -only-testing:MirsaUITests/MirsaSessionProcessReset46UITests test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/session-reset46-simulator-only.entitlements" 2>&1 | tee build/session-reset46-qa.log
       - uses: actions/upload-artifact@v4
         if: always()
@@ -86,6 +97,7 @@ jobs:
           name: ota-tests-log
           path: |
             build/session-reset46-qa.log
+            build/session-reset46-app.log
             build/SessionReset46QA.xcresult
             build/ota-tests.log
             build/source-sha.txt

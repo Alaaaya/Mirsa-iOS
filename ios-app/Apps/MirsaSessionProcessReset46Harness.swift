@@ -8,6 +8,7 @@ import Darwin
 @MainActor
 enum MirsaSessionProcessReset46Harness {
     static func runFixtureApp() {
+        NSLog("[SessionReset46] entry")
         UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil,
                           NSStringFromClass(MirsaSessionProcessReset46AppDelegate.self))
     }
@@ -22,21 +23,25 @@ enum MirsaSessionProcessReset46Harness {
 
 // This early-entry fixture owns a real UIKit scene lifecycle. It must not
 // infer activation from SwiftUI environment propagation in a nested App.main().
+@objc(MirsaSessionProcessReset46AppDelegate)
 @MainActor
 private final class MirsaSessionProcessReset46AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        NSLog("[SessionReset46] configure-scene")
         let configuration = UISceneConfiguration(name: "SessionReset46", sessionRole: session.role)
         configuration.delegateClass = MirsaSessionProcessReset46SceneDelegate.self
         return configuration
     }
 }
 
+@objc(MirsaSessionProcessReset46SceneDelegate)
 @MainActor
 private final class MirsaSessionProcessReset46SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                options connectionOptions: UIScene.ConnectionOptions) {
+        NSLog("[SessionReset46] connect-scene")
         guard let scene = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: MirsaSessionProcessReset46View())
@@ -44,6 +49,7 @@ private final class MirsaSessionProcessReset46SceneDelegate: UIResponder, UIWind
         window.makeKeyAndVisible()
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
+        NSLog("[SessionReset46] active-scene")
         Task { await MirsaSessionProcessReset46Harness.run() }
     }
 }
