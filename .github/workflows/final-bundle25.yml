@@ -66,6 +66,7 @@ jobs:
           from pathlib import Path
           p=Path('runtime-translation/NativePolicySmoke.m')
           s=p.read_text().replace('if(items.count!=3)NSLog(', 'if(items.count!=3)NSLog(@"DIAG actual missing texts %@",[items valueForKey:@"text"]);if(items.count!=3)NSLog(')
+          s=s.replace('table=savedTable;pieces=savedPieces;rules=savedRules;pieceKeys=savedPieceKeys;', '// Retire the prior scenario view before pending main-queue reapply runs.\n largeLabel.text=nil;assert(!largeLabel.text.length);\n table=savedTable;pieces=savedPieces;rules=savedRules;pieceKeys=savedPieceKeys;')
           p.write_text(s)
           POLICY
           bash runtime-translation/simulator-smoke.sh
