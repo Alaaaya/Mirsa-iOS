@@ -571,21 +571,21 @@ final class AppsStore: ObservableObject {
     func signOut() {
         let activationLease: UInt64
         do { activationLease = try SideloadService.beginAccountOperation() }
-        catch { error = error.localizedDescription; return }
+        catch { self.error = error.localizedDescription; return }
         accountGeneration = UUID()
         importedTokenGeneration = nil
         MirsaTokenHandoff.shared.backgrounded()
         // A checked failure must not leave an imported session ready to silently sign back in.
         if MirsaTokenHandoff.enabled {
             do { try MirsaTokenHandoff.shared.clearImportedSession() }
-            catch { error = L.t("err.notSignedIn"); return }
+            catch { self.error = L.t("err.notSignedIn"); return }
         }
         if let owner = loginBusyOwner { releaseLoginBusy(owner) }
         accountGeneration = UUID()
         savedDeveloperEmail = nil
         account = nil
         do { try SideloadService.logout(activationLease: activationLease) }
-        catch { error = error.localizedDescription; return }
+        catch { self.error = error.localizedDescription; return }
         Keychain.wipe()
     }
 
