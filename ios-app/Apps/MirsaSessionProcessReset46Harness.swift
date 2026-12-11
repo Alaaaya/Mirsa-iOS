@@ -22,6 +22,7 @@ struct MirsaSessionProcessReset46TestApp: App {
 }
 
 private struct MirsaSessionProcessReset46View: View {
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var model = MirsaSessionProcessReset46Harness.model
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -31,7 +32,13 @@ private struct MirsaSessionProcessReset46View: View {
             Text(model.identitySummary).font(.caption.monospaced()).accessibilityIdentifier("sessionReset.identity")
             Text(model.counters).font(.caption.monospaced()).accessibilityIdentifier("sessionReset.counters")
         }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.black).foregroundStyle(.white).task { await MirsaSessionProcessReset46Harness.run() }
+            .background(Color.black).foregroundStyle(.white)
+            .task(id: scenePhase) {
+                // Initial view appearance is not proof of an active application.
+                // Start only on the real scene activation; production foreground checks remain intact.
+                guard scenePhase == .active else { return }
+                await MirsaSessionProcessReset46Harness.run()
+            }
     }
 }
 

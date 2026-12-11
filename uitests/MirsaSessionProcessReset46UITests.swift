@@ -11,6 +11,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         app.launchArguments = ["-MirsaSessionProcessReset46"]
         app.launchEnvironment = ["MIRSA_SESSION_RESET_RUN": run, "MIRSA_SESSION_RESET_PHASE": "seed"]
         app.launch()
+        app.activate()
         let resultA = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultA.waitForExistence(timeout: 15))
         let seeded = NSPredicate(format: "label == %@", "SEEDED")
@@ -26,6 +27,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         // No reinstall, no Keychain rewrite, no fixture-state serialization by test runner.
         app.launchEnvironment["MIRSA_SESSION_RESET_PHASE"] = "restore"
         app.launch()
+        app.activate()
         let resultB = app.staticTexts["sessionReset.result"]
         XCTAssertTrue(resultB.waitForExistence(timeout: 15))
         let restored = NSPredicate(format: "label == %@", "RESTORED_LOCAL_FIXTURE")
