@@ -5,15 +5,16 @@ cd "$(dirname "$0")/.."
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
-# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 600s (central bounds the whole script at 610s).
+# Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 1320s (central bounds the whole script at 1330s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
-import subprocess,sys
+import subprocess,sys,time,shlex
+print("STAGE timeout="+sys.argv[1]+"s "+shlex.join(sys.argv[2:]),file=sys.stderr,flush=True)
 try: sys.exit(subprocess.run(sys.argv[2:],timeout=float(sys.argv[1])).returncode)
 except subprocess.TimeoutExpired: print('TIMEOUT after',sys.argv[1],'s:',' '.join(sys.argv[2:])[:200],file=sys.stderr); sys.exit(124)
 PYTO
 }
 SELF=$$
-( sleep 600; echo 'keyboard fixture lifecycle exceeded 600s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
+( sleep 1320; echo 'keyboard fixture lifecycle exceeded 1320s' >&2; pkill -P $SELF 2>/dev/null; kill -TERM $SELF 2>/dev/null ) &
 WATCHDOG=$!
 cleanup(){
   kill $WATCHDOG 2>/dev/null || true
@@ -27,7 +28,7 @@ cleanup(){
 trap cleanup EXIT
 APP="$WORK/KeyboardBarTests.app"
 mkdir -p "$APP"
-to 120 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
+to 300 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
 python3 - "$APP" <<'PY'
 import pathlib,plistlib,sys
 p=pathlib.Path(sys.argv[1])/'Info.plist'
@@ -36,8 +37,44 @@ PY
 to 8 codesign --force --sign - "$APP"
 # The real software keyboard must be visible: disconnect the simulator hardware keyboard before launch.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
-to 30 xcrun simctl bootstatus booted -b
-to 120 xcrun simctl install booted "$APP"
+# Compile the cold simulator SDK before boot to avoid competing with data migration.
+# CI selects one device; local callers can still use an already-booted simulator.
+if [ -n "${MIRSA_FIXTURE_DEVICE:-}" ]; then
+  # Prepare the dedicated simulator offline. Cold launchd can hang even after
+  # bootstatus succeeds, so do not spawn a preferences process to set first-use flags.
+  to 30 xcrun simctl shutdown "$MIRSA_FIXTURE_DEVICE" || true
+  to 20 xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; assert any(d["udid"]==sys.argv[1] and d["state"]=="Shutdown" for group in devices.values() for d in group), "Simulator must be shutdown before offline preference preparation"' "$MIRSA_FIXTURE_DEVICE"
+  python3 - "$MIRSA_FIXTURE_DEVICE" <<'PYINTRO'
+import os,pathlib,plistlib,re,sys
+device=sys.argv[1]
+assert re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",device),device
+data=pathlib.Path.home()/"Library/Developer/CoreSimulator/Devices"/device/"data"
+assert data.is_dir(),data
+prefs=data/"Library/Preferences"
+prefs.mkdir(parents=True,exist_ok=True)
+path=prefs/"com.apple.keyboard.preferences.plist"
+value=plistlib.loads(path.read_bytes()) if path.exists() else {}
+keys=("DidShowContinuousPathIntroduction","DidShowGestureKeyboardIntroduction","MultilingualKeyboardTip")
+value.update({key:True for key in keys})
+temporary=path.with_suffix(".fixture-tmp")
+temporary.write_bytes(plistlib.dumps(value,fmt=plistlib.FMT_BINARY))
+os.replace(temporary,path)
+actual=plistlib.loads(path.read_bytes())
+assert actual==value and all(actual[key] is True for key in keys),actual
+print("Offline simulator introduction preferences written and read back",flush=True)
+PYINTRO
+  to 45 xcrun simctl boot "$MIRSA_FIXTURE_DEVICE" || true
+  to 420 xcrun simctl bootstatus "$MIRSA_FIXTURE_DEVICE" -b
+else
+  to 30 xcrun simctl bootstatus booted -b
+  # Fresh simulators can present QuickPath or multilingual onboarding over a valid
+  # keyboard. Prepare only simulator first-use state, without changing input behavior.
+  for key in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction MultilingualKeyboardTip; do
+    to 20 xcrun simctl spawn booted defaults write com.apple.keyboard.preferences "$key" -bool YES
+    test "$(to 20 xcrun simctl spawn booted defaults read com.apple.keyboard.preferences "$key")" = 1
+  done
+fi
+to 420 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
 CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)
 LAUNCH=$(to 120 xcrun simctl launch --terminate-running-process --stdout="$PWD/build/keyboard-fixture/stdout.log" --stderr="$PWD/build/keyboard-fixture/stderr.log" booted com.alaa.mirsa.keyboard.fixture)
@@ -48,24 +85,16 @@ if python3 - "$CONTAINER/Documents/KeyboardBarTests.json" "$PID" "$PWD/build/key
 import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
 shots=set()
-start=time.monotonic();sampled=False
-while time.monotonic()-start < 60:
+start=time.monotonic()
+while time.monotonic()-start < 180:
  if p.exists(): break
  for name in ('single','double'):
   if name not in shots and (docs/('shot-%s.ready'%name)).exists():
-   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
+   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=60);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
- if not sampled and time.monotonic()-start >= 10:
-  sampled=True
-  with (out/'sample-command.log').open('w') as log:
-   try:
-    subprocess.run(['/bin/ps','-p',str(pid),'-o','pid,stat,%cpu,etime,command'],stdout=log,stderr=log,timeout=5)
-    result=subprocess.run(['/usr/bin/sample',str(pid),'3','-file',str(out/'main-thread-sample.txt')],stdout=log,stderr=log,timeout=12)
-    log.write('sample exit='+str(result.returncode)+'\n')
-   except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 610-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 180-second fixture bound within the 1330-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
 assert result.get('passed') == 1 and not result.get('failures') and result.get('checks',0) >= 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT
@@ -82,6 +111,6 @@ with (pathlib.Path(sys.argv[1])/'simulator.log').open('w') as log:
  try: subprocess.run(['xcrun','simctl','spawn','booted','log','show','--last','3m','--style','compact','--predicate','process == "KeyboardBarTests"'],stdout=log,stderr=log,timeout=15)
  except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error))
 PYLOG
-  cat build/keyboard-fixture/*.log build/keyboard-fixture/*.json 2>/dev/null || true
+  python3 scripts/print-keyboard-fixture-diagnostics.py build/keyboard-fixture || true
   exit 1
 fi
