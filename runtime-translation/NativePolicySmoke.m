@@ -286,6 +286,11 @@ int main(int argc,char **argv) {@autoreleasepool {
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];
  LoadOnlineCache();assert(onlinePositive.count==50000 && [Translate(FixtureSource(49999)) isEqual:@"ترجمة"]);
  fixtureDictionaryEntries=nil;fixtureDictionaryPageSize=0;
+ // End the large-dictionary UI scenario before replacing its dictionary. The
+ // runtime intentionally remembers live label sources for deferred reapply;
+ // retaining this source would add FixtureSource(9999) to the next batch.
+ largeLabel.text=nil;
+ assert(![objc_getAssociatedObject(largeLabel,&sourceRecordsKey) count]);
  [NSUserDefaults.standardUserDefaults removeObjectForKey:DictionaryCacheKey()];
  onlinePositive=[NSMutableDictionary dictionary];onlineMeta=[NSMutableDictionary dictionary];onlineConfig=c;
  table=savedTable;pieces=savedPieces;rules=savedRules;pieceKeys=savedPieceKeys;
