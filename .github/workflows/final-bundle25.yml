@@ -23,5 +23,8 @@ jobs:
           s=s.replace('} @catch (__unused NSException *e) { result=s; }', '} @catch (__unused NSException *e) { NSLog(@"DIAG translate exception %@ %@",e,e.callStackSymbols);result=s; }')
           s=s.replace('RememberSource(obj,sel,[s copy],nil);', 'if([s isEqualToString:@"取消"])NSLog(@"DIAG setter %@ %@",[obj class],NSStringFromSelector(sel));RememberSource(obj,sel,[s copy],nil);')
           p.write_text(s)
+          p=Path('runtime-translation/Smoke.m')
+          s=p.read_text().replace('static void check(NSString *s,NSString *expect){','static void check(NSString *s,NSString *expect){static int step=0;fprintf(stderr,"CHECK %d expected=%s actual=%s\\n",++step,[expect UTF8String],[s UTF8String]);')
+          p.write_text(s)
           DIAG
           bash runtime-translation/simulator-smoke.sh
