@@ -175,7 +175,7 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
    status,limited=post(forced,freshToken,freshActivation)
    assert status==200 and limited['deferred']=='provider_throttled' and limited['queue']['entries']==receipt['entries']
    assert limited['translations'].get('f',source)==source
-  # Unrelated provider auth/errors MUST remain failures, never accepted as designed fallback.
+  # Provider auth and non-retryable HTTP errors remain failures.
   sql("update public.mirsa_runtime_usage set minute=minute-interval '1 minute';")
   for code in [401,500]:
    sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
@@ -183,7 +183,14 @@ with tempfile.TemporaryDirectory(prefix='queue25-proof-',dir='/home/kit') as tmp
    assert post(forced,freshToken,freshActivation)[0]==503
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   answers.write_text(json.dumps({'__network':True}))
-  assert post(forced,freshToken,freshActivation)[0]==503
+  # Exhausted transport retries share the durable provider_503 fallback contract.
+  status,network=post(forced,freshToken,freshActivation)
+  assert status==200 and network['deferred']=='provider_503', (status,network)
+  assert network['queue']['persisted'] and network['queue']['entries']==receipt['entries']
+  assert network['translations']=={}
+  status,limited=post(forced,freshToken,freshActivation)
+  assert status==200 and limited['deferred']=='provider_throttled', (status,limited)
+  assert limited['queue']['entries']==network['queue']['entries']
   # Multi-worker budget uses a single DB lock: exactly one slot, no quota burst.
   sql("update public.mirsa_runtime_provider_budget set next_at='-infinity';")
   with __import__('concurrent.futures',fromlist=['ThreadPoolExecutor']).ThreadPoolExecutor(max_workers=12) as pool:

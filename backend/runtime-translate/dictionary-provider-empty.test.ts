@@ -46,7 +46,7 @@ const req=()=>new Request('https://fixture.invalid/runtime',{method:'POST',heade
 // the provider returns. Every call is counted so tests can prove a retry
 // happened — or that a stored translation needed no provider call at all.
 let providerCalls = 0;
-let providerScript: Array<number | Record<string,string>> = [];
+let providerScript: Array<number | Record<string,string> | "network"> = [];
 let providerOut: Record<string,string> = {};
 function installProviderStub(){
  const originalFetch=globalThis.fetch;
@@ -55,6 +55,7 @@ function installProviderStub(){
   if(url.origin==='https://generativelanguage.googleapis.com'&&url.pathname==='/v1beta/openai/chat/completions'){
    providerCalls++;
    const next=providerScript.shift();
+   if(next==='network') throw new TypeError('synthetic provider transport failure');
    if(typeof next==='number') return new Response(null,{status:next});
    return Response.json({model:'gemini-2.5-flash',choices:[{message:{content:JSON.stringify(next ?? providerOut)}}]});
   }
@@ -130,5 +131,21 @@ Deno.test('dictionary serves an already stored translation without calling the p
   assert(body.deferred===undefined,JSON.stringify(body));
   assert(JSON.stringify(body.translations)===JSON.stringify({a:'أهلاً بعودتك'}),JSON.stringify(body));
   assert(providerCalls===0,'provider calls: '+providerCalls);
+ }finally{Date.now=oldNow;restore();}
+});
+
+Deno.test('dictionary retries transport failures then returns durable provider_503 fallback',async()=>{
+ const oldNow=Date.now;Date.now=()=>2000000010*1000;
+ const restore=installProviderStub();
+ try{
+  providerCalls=0;providerScript=['network','network','network'];
+  const handler=createHandler(env,()=>mockDb());
+  const response=await handler(req());
+  const body=await response.json();
+  assert(response.status===200,JSON.stringify(body));
+  assert(body.deferred==='provider_503',JSON.stringify(body));
+  assert(body.queue?.persisted===true && body.queue.entries.length===1,JSON.stringify(body));
+  assert(JSON.stringify(body.translations)==='{}',JSON.stringify(body));
+  assert(providerCalls===3,'provider calls: '+providerCalls);
  }finally{Date.now=oldNow;restore();}
 });
