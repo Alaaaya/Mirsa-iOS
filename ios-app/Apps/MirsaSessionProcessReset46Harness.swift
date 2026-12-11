@@ -21,35 +21,26 @@ enum MirsaSessionProcessReset46Harness {
     }
 }
 
-// This early-entry fixture owns a real UIKit scene lifecycle. It must not
-// infer activation from SwiftUI environment propagation in a nested App.main().
+// The disposable test build deliberately uses the application-delegate lifecycle.
+// The terminal xcresult showed a live process and no window, and only the entry
+// marker: scene connection never occurred. Own the window at didFinishLaunching
+// instead of depending on a scene configuration inherited from the SwiftUI app.
 @objc(MirsaSessionProcessReset46AppDelegate)
 @MainActor
 private final class MirsaSessionProcessReset46AppDelegate: UIResponder, UIApplicationDelegate {
-    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
-                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        NSLog("[SessionReset46] configure-scene")
-        let configuration = UISceneConfiguration(name: "SessionReset46", sessionRole: session.role)
-        configuration.delegateClass = MirsaSessionProcessReset46SceneDelegate.self
-        return configuration
-    }
-}
-
-@objc(MirsaSessionProcessReset46SceneDelegate)
-@MainActor
-private final class MirsaSessionProcessReset46SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
-               options connectionOptions: UIScene.ConnectionOptions) {
-        NSLog("[SessionReset46] connect-scene")
-        guard let scene = scene as? UIWindowScene else { return }
-        let window = UIWindow(windowScene: scene)
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        NSLog("[SessionReset46] did-finish-launching")
+        let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = UIHostingController(rootView: MirsaSessionProcessReset46View())
         self.window = window
         window.makeKeyAndVisible()
+        NSLog("[SessionReset46] window-visible")
+        return true
     }
-    func sceneDidBecomeActive(_ scene: UIScene) {
-        NSLog("[SessionReset46] active-scene")
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        NSLog("[SessionReset46] application-active")
         Task { await MirsaSessionProcessReset46Harness.run() }
     }
 }
