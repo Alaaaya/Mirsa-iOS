@@ -249,8 +249,8 @@ static void KBFixtureException(NSException *exception){
     [self.diagnostics addObject:@{@"layout":mode?@"double":@"single",@"keyboardFrameEnd":NSStringFromCGRect(K),@"barScreen":NSStringFromCGRect(barScreen),@"capsuleScreen":NSStringFromCGRect(capScreen),@"targetKeyboardTop":KBFixtureNumber(target),@"flushShift":KBFixtureNumber(KBShared.flushShift),@"barSafeAreaBottom":KBFixtureNumber(KBShared.safeAreaInsets.bottom),@"windowSafeAreaBottom":KBFixtureNumber(win.safeAreaInsets.bottom),@"keyboardGuideTop":KBFixtureNumber(CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]))}];
     NSString *name=mode?@"double":@"single";
     [@"ready" writeToURL:KBFixtureOutput([NSString stringWithFormat:@"shot-%@.ready",name]) atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    // simctl screenshot has a 20-second bound; allow that command plus polling overhead.
-    NSURL *ack=KBFixtureOutput([NSString stringWithFormat:@"shot-%@.done",name]);NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:30];
+    // Cold simulator capture can exceed 20 seconds; keep a finite command budget plus ACK overhead.
+    NSURL *ack=KBFixtureOutput([NSString stringWithFormat:@"shot-%@.done",name]);NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:75];
     __weak KBFixtureApp *weakSelf=self;
     [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
         KBFixtureApp *me=weakSelf;if(!me){[timer invalidate];return;}

@@ -13,13 +13,17 @@ enum SigningSoundStore {
     private static let lock = NSLock()
     private static let maximumStoreBytes = 512 * 1024 * 1024
 
-    static func directory() throws -> URL {
+    static func directory(in supportDirectory: URL? = nil) throws -> URL {
         let fm = FileManager.default
-        let support = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let support = try supportDirectory ?? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         var root = support.appendingPathComponent("MirsaSigningSounds", isDirectory: true)
-        if !fm.fileExists(atPath: root.path) {
+        // Other callers/processes can initialize the shared store concurrently.
+        // Accept only an already-created root, then validate its type below.
+        do {
             try fm.createDirectory(at: root, withIntermediateDirectories: false,
                                    attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError {
+            // Do not swallow permissions or I/O errors, or accept a file/symlink.
         }
         let values = try root.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
         guard values.isSymbolicLink != true, values.isDirectory == true else { throw SigningSoundWorkspace.fail(.unsafe) }

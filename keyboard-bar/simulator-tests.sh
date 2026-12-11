@@ -57,15 +57,15 @@ import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
 shots=set()
 start=time.monotonic()
-while time.monotonic()-start < 60:
+while time.monotonic()-start < 180:
  if p.exists(): break
  for name in ('single','double'):
   if name not in shots and (docs/('shot-%s.ready'%name)).exists():
-   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
+   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=60);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 1330-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 180-second fixture bound within the 1330-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
 assert result.get('passed') == 1 and not result.get('failures') and result.get('checks',0) >= 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT

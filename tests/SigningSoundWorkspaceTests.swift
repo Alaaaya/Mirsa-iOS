@@ -501,6 +501,39 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try SigningSoundWorkspace.metadata(movieURL))
     }
 
+    func testSoundStoreColdDirectoryConcurrentInitialization() throws {
+        let support = try directory()
+        let resultLock = NSLock()
+        var errors: [String] = []
+        // Fresh root per round, shared across concurrent production calls.
+        for _ in 0..<12 {
+            let round = support.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: round, withIntermediateDirectories: false)
+            DispatchQueue.concurrentPerform(iterations: 24) { _ in
+                do {
+                    let actual = try SigningSoundStore.directory(in: round)
+                    guard actual == round.appendingPathComponent("MirsaSigningSounds", isDirectory: true) else {
+                        throw NSError(domain: "StoreDirectoryFixture", code: 1)
+                    }
+                } catch {
+                    resultLock.lock(); errors.append(String(describing: error)); resultLock.unlock()
+                }
+            }
+        }
+        XCTAssertTrue(errors.isEmpty, errors.joined(separator: "\n"))
+    }
+
+    func testSoundStoreDirectoryRejectsExistingFileAndSymlink() throws {
+        let support = try directory()
+        let root = support.appendingPathComponent("MirsaSigningSounds")
+        try Data("not a directory".utf8).write(to: root)
+        XCTAssertThrowsError(try SigningSoundStore.directory(in: support))
+        try FileManager.default.removeItem(at: root)
+        let outside = try directory()
+        try FileManager.default.createSymbolicLink(at: root, withDestinationURL: outside)
+        XCTAssertThrowsError(try SigningSoundStore.directory(in: support))
+    }
+
     func testNotificationCAFUsesPCM16AndSurvivesRecipePackWithExactPathAndHashes() throws {
         let root = try directory()
         let stage = root.appendingPathComponent("archive")

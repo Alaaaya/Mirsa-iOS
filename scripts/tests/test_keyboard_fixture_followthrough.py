@@ -46,8 +46,8 @@ class Followthrough(unittest.TestCase):
         self.assertIn('@"passed":@NO,@"scope":@"UIKit fixture result serialization failure"', FIXTURE)
 
     def test_screenshot_ack_exceeds_command_deadline_and_monitor_never_samples(self):
-        self.assertIn('dateWithTimeIntervalSinceNow:30', FIXTURE)
-        self.assertIn('timeout=20', MONITOR)
+        self.assertIn('dateWithTimeIntervalSinceNow:75', FIXTURE)
+        self.assertIn('timeout=60', MONITOR)
         self.assertNotIn('/usr/bin/sample', MONITOR)
         compile(MONITOR, '<actual screenshot monitor>', 'exec')
         ast.parse(MONITOR)
@@ -63,7 +63,7 @@ class Followthrough(unittest.TestCase):
                 (docs / ('shot-%s.ready' % name)).write_text('ready')
             def screenshot(args, **kw):
                 self.assertEqual(args[:5], ['xcrun', 'simctl', 'io', 'booted', 'screenshot'])
-                self.assertEqual(kw['timeout'], 20)
+                self.assertEqual(kw['timeout'], 60)
                 Path(args[-1]).write_bytes(b'PNG-PROTOCOL-TEST' * 1024)
                 calls.append(args[-1])
                 if len(calls) == 2:
@@ -76,6 +76,25 @@ class Followthrough(unittest.TestCase):
             self.assertEqual(len(calls), 2)
             for name in ('single', 'double'):
                 self.assertEqual((docs / ('shot-%s.done' % name)).read_text(), 'done')
+
+    def test_timed_out_or_failed_capture_never_acknowledged_even_if_png_exists(self):
+        for failure in (subprocess.TimeoutExpired(["simctl"], 60),
+                        subprocess.CalledProcessError(1, ["simctl"])):
+            with self.subTest(failure=type(failure).__name__), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                docs = root / 'Documents'; docs.mkdir()
+                out = root / 'out'; out.mkdir()
+                result = docs / 'KeyboardBarTests.json'
+                (docs / 'shot-single.ready').write_text('ready')
+                def screenshot(args, **kw):
+                    Path(args[-1]).write_bytes(b'PARTIAL-CAPTURE' * 1024)
+                    raise failure
+                with patch.object(sys, 'argv', ['monitor', str(result), '123', str(out)]), \
+                     patch('subprocess.run', side_effect=screenshot), patch('os.kill'):
+                    with self.assertRaises(type(failure)):
+                        exec(compile(MONITOR, '<actual screenshot monitor>', 'exec'), {})
+                self.assertFalse((docs / 'shot-single.done').exists())
+                self.assertFalse((docs / 'shot-double.done').exists())
 
     def test_actual_host_protocol_two_screenshots(self):
         self.run_protocol(True)

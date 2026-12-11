@@ -89,7 +89,7 @@ class Glass(unittest.TestCase):
         # Exact authorized harness-only lifecycle/JSON/screenshot recovery. The
         # production glass/geometry/assets remain frozen against BASE above.
         self.assertEqual(hashlib.sha256((ROOT/"keyboard-bar/Tests.m").read_bytes()).hexdigest(),
-                         "15d66d8cc49e32a814b541d4d985ba98a5e4a440add3eaf36143265077406a43")
+                         'f60a06b8553be3bb46efc1c0791fbb8f5b4c0cda1b87daec35a738d11e7626e3')
     def test_exact_reviewed43_integration_only(self):
         # Whole-file equality permits only the anchored additions above. Moving,
         # duplicating, removing or altering the lease/package still fails.
