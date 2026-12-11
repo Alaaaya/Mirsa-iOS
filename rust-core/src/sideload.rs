@@ -42,6 +42,7 @@ use crate::exploit::{self, AppDeviceTunnel, Logger};
 use crate::ffi_util::{cstr, opt_str};
 
 mod store_install;
+mod token_session;
 
 const MACHINE_NAME: &str = "Mirsa";
 
@@ -127,6 +128,7 @@ fn storage() -> Result<SwiftStorage, String> {
 // Session
 
 struct Session {
+    imported_token_expiry: Option<u64>,
     email: String,
     team: DeveloperTeam,
     sideloader: Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>,
@@ -295,6 +297,7 @@ async fn login(
     });
 
     *session_lock().lock().await = Some(Session {
+        imported_token_expiry: None,
         email,
         team,
         sideloader,
@@ -334,6 +337,9 @@ fn time_to_unix(t: &x509_cert::time::Time) -> u64 {
 async fn account_info() -> Result<serde_json::Value, String> {
     let mut guard = session_lock().lock().await;
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
+    if s.imported_token_expiry.is_some() {
+        return token_session::refresh_imported(&mut guard).await;
+    }
     let id = identity(s).await?;
     let team = s.team.clone();
     let ids = s
@@ -827,7 +833,10 @@ pub extern "C" fn al_sl_is_logged_in() -> i32 {
 /// Drop the in-memory session (Keychain values are cleared by Swift).
 #[no_mangle]
 pub extern "C" fn al_sl_logout() {
-    runtime().block_on(async { *session_lock().lock().await = None });
+    runtime().block_on(async {
+        token_session::clear_candidates().await;
+        *session_lock().lock().await = None;
+    });
 }
 
 /// Team, certificate and App ID quota as JSON. BLOCKS.

@@ -302,6 +302,40 @@ enum SideloadService {
         return json(o)
     }
 
+    /// Blocking token-only validation. No active-session publication or Keychain writes.
+    /// Receiver owns encrypted transport, foreground approval and checked persistence.
+    static func validateDeveloperSession(_ stateJSON: String) throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_validate_developer_session(stateJSON, { _, json in
+            guard let json,
+                  let answer = PromptBridge.shared.ask(String(cString: json)) else { return nil }
+            return strdup(answer)
+        }, nil, &out, &err)
+        let result = take(out), failure = take(err)
+        guard rc == 0 else {
+            throw SideloadError.message(failure ?? "Sign-in needed")
+        }
+        return json(result)
+    }
+
+    /// Activate only a validated candidate after the receiver's checked atomic commit.
+    /// No network calls, no password, no certificate creation.
+    static func commitDeveloperSession(_ handle: String) throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_commit_developer_session(handle, &out, &err)
+        let result = take(out), failure = take(err)
+        guard rc == 0 else {
+            throw SideloadError.message(failure ?? "Session candidate unavailable")
+        }
+        return json(result)
+    }
+
+    static func discardDeveloperSession(_ handle: String) {
+        al_sl_discard_developer_session(handle)
+    }
+
     /// PairingController is @MainActor; resolve the pairing path on the main thread
     /// so these blocking FFI calls can run from any context.
     private static func pairingPath() -> String {

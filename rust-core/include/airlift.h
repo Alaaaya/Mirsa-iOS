@@ -203,6 +203,13 @@ int32_t al_sl_set_storage(ALKeyValueStore store);
 // Sign in with an Apple ID. BLOCKS (network + 2FA prompt). `anisette_url` may be NULL/"".
 int32_t al_sl_login(const char *email, const char *password, const char *anisette_url,
                     ALPromptCb prompt_cb, void *ctx, char **out_json, char **out_error);
+// Token-only handoff: validation never replaces active session or persists state.
+// Commit only after foreground approval and checked atomic Keychain success.
+// Both validation/commit return JSON; discard is memory-only.
+int32_t al_sl_validate_developer_session(const char *state_json, ALPromptCb prompt_cb,
+                                        void *ctx, char **out_json, char **out_error);
+int32_t al_sl_commit_developer_session(const char *handle, char **out_json, char **out_error);
+void al_sl_discard_developer_session(const char *handle);
 int32_t al_sl_is_logged_in(void);
 void al_sl_logout(void);
 
