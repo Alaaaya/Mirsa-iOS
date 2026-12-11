@@ -40,17 +40,40 @@ defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || 
 # Compile the cold simulator SDK before boot to avoid competing with data migration.
 # CI selects one device; local callers can still use an already-booted simulator.
 if [ -n "${MIRSA_FIXTURE_DEVICE:-}" ]; then
+  # Prepare the dedicated simulator offline. Cold launchd can hang even after
+  # bootstatus succeeds, so do not spawn a preferences process to set first-use flags.
+  to 30 xcrun simctl shutdown "$MIRSA_FIXTURE_DEVICE" || true
+  to 20 xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; assert any(d["udid"]==sys.argv[1] and d["state"]=="Shutdown" for group in devices.values() for d in group), "Simulator must be shutdown before offline preference preparation"' "$MIRSA_FIXTURE_DEVICE"
+  python3 - "$MIRSA_FIXTURE_DEVICE" <<'PYINTRO'
+import os,pathlib,plistlib,re,sys
+device=sys.argv[1]
+assert re.fullmatch(r"[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}",device),device
+data=pathlib.Path.home()/"Library/Developer/CoreSimulator/Devices"/device/"data"
+assert data.is_dir(),data
+prefs=data/"Library/Preferences"
+prefs.mkdir(parents=True,exist_ok=True)
+path=prefs/"com.apple.keyboard.preferences.plist"
+value=plistlib.loads(path.read_bytes()) if path.exists() else {}
+keys=("DidShowContinuousPathIntroduction","DidShowGestureKeyboardIntroduction","MultilingualKeyboardTip")
+value.update({key:True for key in keys})
+temporary=path.with_suffix(".fixture-tmp")
+temporary.write_bytes(plistlib.dumps(value,fmt=plistlib.FMT_BINARY))
+os.replace(temporary,path)
+actual=plistlib.loads(path.read_bytes())
+assert actual==value and all(actual[key] is True for key in keys),actual
+print("Offline simulator introduction preferences written and read back",flush=True)
+PYINTRO
   to 45 xcrun simctl boot "$MIRSA_FIXTURE_DEVICE" || true
   to 420 xcrun simctl bootstatus "$MIRSA_FIXTURE_DEVICE" -b
 else
   to 30 xcrun simctl bootstatus booted -b
+  # Fresh simulators can present QuickPath or multilingual onboarding over a valid
+  # keyboard. Prepare only simulator first-use state, without changing input behavior.
+  for key in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction MultilingualKeyboardTip; do
+    to 20 xcrun simctl spawn booted defaults write com.apple.keyboard.preferences "$key" -bool YES
+    test "$(to 20 xcrun simctl spawn booted defaults read com.apple.keyboard.preferences "$key")" = 1
+  done
 fi
-# Fresh simulators can present QuickPath or multilingual onboarding over a valid
-# keyboard. Prepare only simulator first-use state, without changing input behavior.
-for key in DidShowContinuousPathIntroduction DidShowGestureKeyboardIntroduction MultilingualKeyboardTip; do
-  to 20 xcrun simctl spawn booted defaults write com.apple.keyboard.preferences "$key" -bool YES
-  test "$(to 20 xcrun simctl spawn booted defaults read com.apple.keyboard.preferences "$key")" = 1
-done
 to 420 xcrun simctl install booted "$APP"
 mkdir -p build/keyboard-fixture
 CONTAINER=$(to 20 xcrun simctl get_app_container booted com.alaa.mirsa.keyboard.fixture data)

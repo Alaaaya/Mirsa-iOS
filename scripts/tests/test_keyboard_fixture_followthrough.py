@@ -6,6 +6,8 @@ import ast
 from collections import Counter
 import subprocess
 import json
+import os
+import plistlib
 from pathlib import Path
 import re
 import sys
@@ -116,7 +118,7 @@ class Followthrough(unittest.TestCase):
             self.assertIn(guard, FIXTURE)
 
     def run_intro_setup(self, read_value='1', write_status=0):
-        prep = SHELL.split('# Fresh simulators can present QuickPath', 1)[1].split('to 420 xcrun simctl install', 1)[0]
+        prep = SHELL.split('# Fresh simulators can present QuickPath', 1)[1].split('\nfi', 1)[0]
         prep = '# Fresh simulators can present QuickPath' + prep
         # Exercise the real shell block with a fake command boundary, no Apple SDK.
         stub = '''set -euo pipefail
@@ -134,6 +136,50 @@ to(){
 }
 '''
         return subprocess.run(['bash', '-c', stub + prep], text=True, capture_output=True)
+
+    def run_offline_setup(self, directory, device, initial=None, fail_replace=False):
+        prep = SHELL.split("<<'PYINTRO'\n", 1)[1].split("\nPYINTRO", 1)[0]
+        data = Path(directory)/"Library/Developer/CoreSimulator/Devices"/device/"data"
+        data.mkdir(parents=True)
+        path = data/"Library/Preferences/com.apple.keyboard.preferences.plist"
+        if initial is not None:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(plistlib.dumps(initial))
+        with patch.dict(os.environ, {"HOME": str(directory)}), \
+             patch.object(sys, 'argv', ['offline-preparation', device]):
+            if fail_replace:
+                with patch('os.replace', side_effect=PermissionError('test')):
+                    exec(compile(prep, '<actual offline preparation>', 'exec'), {})
+            else:
+                exec(compile(prep, '<actual offline preparation>', 'exec'), {})
+        return plistlib.loads(path.read_bytes())
+
+    def test_offline_setup_preserves_unrelated_preferences_and_sets_intro_flags(self):
+        device = 'BEB0C3A5-7D46-4D50-B4C6-777F0A79718D'
+        for initial in (None, {"UnrelatedKeyboardPreference": "unchanged", "MultilingualKeyboardTip": False}):
+            with self.subTest(initial=initial), tempfile.TemporaryDirectory() as directory:
+                actual = self.run_offline_setup(directory, device, initial)
+                for key in ("DidShowContinuousPathIntroduction", "DidShowGestureKeyboardIntroduction", "MultilingualKeyboardTip"):
+                    self.assertIs(actual[key], True)
+                if initial:
+                    self.assertEqual(actual["UnrelatedKeyboardPreference"], "unchanged")
+
+    def test_offline_setup_rejects_invalid_device_and_failed_write(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(AssertionError):
+                self.run_offline_setup(directory, 'not-a-device')
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(PermissionError):
+                self.run_offline_setup(directory, 'BEB0C3A5-7D46-4D50-B4C6-777F0A79718D', fail_replace=True)
+
+    def test_offline_preparation_runs_shutdown_and_readback_before_boot(self):
+        dedicated = SHELL.split('if [ -n "${MIRSA_FIXTURE_DEVICE:-}" ]; then', 1)[1].split('\nelse', 1)[0]
+        self.assertNotIn('simctl spawn', dedicated)
+        self.assertLess(dedicated.index('to 30 xcrun simctl shutdown'), dedicated.index("<<'PYINTRO'"))
+        self.assertLess(dedicated.index('d["state"]=="Shutdown"'), dedicated.index("<<'PYINTRO'"))
+        self.assertLess(dedicated.index('assert actual==value'), dedicated.index('to 45 xcrun simctl boot'))
+        self.assertIn('to 420 xcrun simctl bootstatus', dedicated)
+        self.assertIn('to 120 xcrun simctl launch', SHELL)
 
     def test_simulator_intros_prepared_and_read_back_before_install(self):
         self.assertLess(SHELL.index('for key in DidShowContinuousPathIntroduction'),

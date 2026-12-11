@@ -44,6 +44,39 @@ def reviewed43_expected(path):
         expected = expected.replace(before, after, 1)
     return expected
 
+
+# Exact additive screenshot-fixture repair, not a new frozen-file hash.
+REVIEWED_SCREENSHOT_FIXTURE = [('    KBFixtureStage(mode?@"real-keyboard-double":@"real-keyboard-single");\n'
+  '    KBPrefs()[@"layout"]=mode?@"double":@"single";[KBShared reload];\n',
+  '    KBFixtureStage(mode?@"real-keyboard-double":@"real-keyboard-single");\n'
+  '    // Earlier configuration-negative tests intentionally empty tools and emoji.\n'
+  '    // Each screenshot must instead exercise the complete requested row layout.\n'
+  '    KBPrefs()[@"enabled"]=@YES;KBPrefs()[@"mode"]=@"both";KBPrefs()[@"emojiEnabled"]=@YES;\n'
+  '    KBPrefs()[@"chosen"]=@[@"😀",@"❤️"];KBPrefs()[@"recent"]=@[];\n'
+  '    KBPrefs()[@"toolOrder"]=KBToolKeys();KBPrefs()[@"enabledTools"]=KBToolKeys();\n'
+  '    KBPrefs()[@"layout"]=mode?@"double":@"single";[KBShared reload];\n'),
+ ('    CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] '
+  'toCoordinateSpace:win.screen.coordinateSpace];\n'
+  '    CGFloat target=CGRectGetMinY(K);\n',
+  '    CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] '
+  'toCoordinateSpace:win.screen.coordinateSpace];\n'
+  '    UIView *emoji=[KBShared valueForKey:@"emojiCap"];\n'
+  '    UIStackView *tools=[KBShared valueForKey:@"tools"],*emojis=[KBShared '
+  'valueForKey:@"emojiStack"];\n'
+  '    CHECK([KBPrefs()[@"mode"] isEqual:@"both"]&&[KBPrefs()[@"emojiEnabled"] boolValue]);\n'
+  '    CHECK(tools.arrangedSubviews.count>KBToolKeys().count-1);\n'
+  '    CHECK(emoji.hidden==(mode==0));\n'
+  '    CHECK(mode==0||emojis.arrangedSubviews.count==2);\n'
+  '    CHECK(fabs(KBShared.bounds.size.height-KBRowsHeight(KBRowHeight,mode!=0))<0.6);\n'
+  '    if(mode){CHECK(CGRectGetMaxY(emoji.frame)<=CGRectGetMinY(cap.frame));}\n'
+  '    CGFloat target=CGRectGetMinY(K);\n')]
+def original_fixture_bytes(source):
+    for before, after in REVIEWED_SCREENSHOT_FIXTURE:
+        if source.count(after) != 1:
+            raise AssertionError("Screenshot fixture anchor must be unique and exact")
+        source = source.replace(after, before, 1)
+    return source.encode("utf-8")
+
 def original(path):
     return subprocess.check_output(["git","show",BASE+":"+path],cwd=ROOT).decode()
 class Glass(unittest.TestCase):
@@ -88,8 +121,22 @@ class Glass(unittest.TestCase):
         self.assertEqual(result.returncode,0,result.stdout)
         # Exact authorized harness-only lifecycle/JSON/screenshot recovery. The
         # production glass/geometry/assets remain frozen against BASE above.
-        self.assertEqual(hashlib.sha256((ROOT/"keyboard-bar/Tests.m").read_bytes()).hexdigest(),
+        self.assertEqual(hashlib.sha256(original_fixture_bytes((ROOT/"keyboard-bar/Tests.m").read_text())).hexdigest(),
                          'f60a06b8553be3bb46efc1c0791fbb8f5b4c0cda1b87daec35a738d11e7626e3')
+    def test_screenshot_fixture_allowlist_rejects_mutations(self):
+        source = (ROOT/"keyboard-bar/Tests.m").read_text()
+        expected = 'f60a06b8553be3bb46efc1c0791fbb8f5b4c0cda1b87daec35a738d11e7626e3'
+        self.assertEqual(hashlib.sha256(original_fixture_bytes(source)).hexdigest(), expected)
+        for before, after in REVIEWED_SCREENSHOT_FIXTURE:
+            for changed in (source.replace(after, before, 1),
+                            source.replace(after, after + after, 1),
+                            source.replace(after, after.replace("CHECK(", "REMOVED_CHECK("), 1)
+                            if "CHECK(" in after else source.replace(after, after.replace('@"both"', '@"tools"'), 1)):
+                with self.subTest(change=changed):
+                    with self.assertRaises(AssertionError):
+                        original_fixture_bytes(changed)
+        self.assertNotEqual(hashlib.sha256(original_fixture_bytes(source + "// unrelated\n")).hexdigest(), expected)
+
     def test_exact_reviewed43_integration_only(self):
         # Whole-file equality permits only the anchored additions above. Moving,
         # duplicating, removing or altering the lease/package still fails.
