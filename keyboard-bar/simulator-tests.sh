@@ -56,7 +56,7 @@ if python3 - "$CONTAINER/Documents/KeyboardBarTests.json" "$PID" "$PWD/build/key
 import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
 shots=set()
-start=time.monotonic();sampled=False
+start=time.monotonic()
 while time.monotonic()-start < 60:
  if p.exists(): break
  for name in ('single','double'):
@@ -64,14 +64,6 @@ while time.monotonic()-start < 60:
    subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
- if not sampled and time.monotonic()-start >= 10:
-  sampled=True
-  with (out/'sample-command.log').open('w') as log:
-   try:
-    subprocess.run(['/bin/ps','-p',str(pid),'-o','pid,stat,%cpu,etime,command'],stdout=log,stderr=log,timeout=5)
-    result=subprocess.run(['/usr/bin/sample',str(pid),'3','-file',str(out/'main-thread-sample.txt')],stdout=log,stderr=log,timeout=12)
-    log.write('sample exit='+str(result.returncode)+'\n')
-   except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
 else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 1330-second script budget')
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))

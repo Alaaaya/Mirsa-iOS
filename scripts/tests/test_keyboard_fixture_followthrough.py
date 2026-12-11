@@ -1,0 +1,89 @@
+"""Executable host screenshot protocol regressions plus fixture source guards.
+
+Source guards are not UIKit runtime proof; the exact-SHA CI remains mandatory.
+"""
+import ast
+from collections import Counter
+import subprocess
+import json
+from pathlib import Path
+import re
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = (ROOT / 'keyboard-bar/Tests.m').read_text()
+SHELL = (ROOT / 'keyboard-bar/simulator-tests.sh').read_text()
+MONITOR = SHELL.split("<<'PYRESULT'\n", 1)[1].split('\nPYRESULT', 1)[0]
+
+
+class Followthrough(unittest.TestCase):
+    def test_all_prior_assertion_expressions_preserved(self):
+        previous = subprocess.check_output(['git', 'show', '18fe658a5f894f8b5d7d63ab1e38f1820811af53:keyboard-bar/Tests.m'], cwd=ROOT, text=True)
+        def expressions(source):
+            source = '\n'.join(line for line in source.splitlines() if not line.startswith('#define'))
+            return Counter(re.findall(r'CHECK\((.*?)\);', source, re.S))
+        self.assertFalse(expressions(previous) - expressions(FIXTURE))
+
+    def test_balanced_background_before_next_session_without_removing_checks(self):
+        hold = FIXTURE.split('- (void)holdStep:', 1)[1].split('- (void)remainingChecks:', 1)[0]
+        self.assertIn('if(i==3)[KBController background:nil];', hold)
+        self.assertIn('if(i==3){[KBController foreground:nil];CHECK(!KBSuspended);}', hold)
+        self.assertLess(hold.index('CHECK(!timer.valid)'), hold.index('[KBController foreground:nil]'))
+        self.assertLess(hold.index('[KBController foreground:nil]'), hold.index('[field resignFirstResponder]'))
+        for event in ['UIGestureRecognizerStateEnded', 'UIGestureRecognizerStateCancelled', 'keyboardHidden:nil',
+                      'background:nil', 'willMoveToWindow:nil', '[KBShared reload]', 'detach:field']:
+            self.assertIn(event, hold)
+        self.assertIn('CHECK([KBShared valueForKey:@"repeat"]==nil)', hold)
+
+    def test_failed_geometry_remains_failed_but_serializable(self):
+        self.assertIn('return isfinite(value)?@(value):NSNull.null;', FIXTURE)
+        self.assertIn('CHECK(!CGRectIsNull(K)&&K.size.height>100&&K.origin.y<win.screen.bounds.size.height)', FIXTURE)
+        self.assertIn('@"targetKeyboardTop":KBFixtureNumber(target)', FIXTURE)
+        self.assertIn('Result serialization failed:', FIXTURE)
+        self.assertIn('@"passed":@NO,@"scope":@"UIKit fixture result serialization failure"', FIXTURE)
+
+    def test_screenshot_ack_exceeds_command_deadline_and_monitor_never_samples(self):
+        self.assertIn('dateWithTimeIntervalSinceNow:30', FIXTURE)
+        self.assertIn('timeout=20', MONITOR)
+        self.assertNotIn('/usr/bin/sample', MONITOR)
+        compile(MONITOR, '<actual screenshot monitor>', 'exec')
+        ast.parse(MONITOR)
+
+    def run_protocol(self, passed):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docs = root / 'Documents'; docs.mkdir()
+            out = root / 'out'; out.mkdir()
+            result = docs / 'KeyboardBarTests.json'
+            calls = []
+            for name in ('single', 'double'):
+                (docs / ('shot-%s.ready' % name)).write_text('ready')
+            def screenshot(args, **kw):
+                self.assertEqual(args[:5], ['xcrun', 'simctl', 'io', 'booted', 'screenshot'])
+                self.assertEqual(kw['timeout'], 20)
+                Path(args[-1]).write_bytes(b'PNG-PROTOCOL-TEST' * 1024)
+                calls.append(args[-1])
+                if len(calls) == 2:
+                    result.write_text(json.dumps({'passed': passed, 'failures': [] if passed else ['actual failure'], 'checks': 117}))
+            tick = iter([0, 0, 1, 2, 3])
+            with patch.object(sys, 'argv', ['monitor', str(result), '123', str(out)]), \
+                 patch('subprocess.run', side_effect=screenshot), patch('os.kill'), \
+                 patch('time.monotonic', side_effect=lambda: next(tick)), patch('time.sleep'):
+                exec(compile(MONITOR, '<actual screenshot monitor>', 'exec'), {})
+            self.assertEqual(len(calls), 2)
+            for name in ('single', 'double'):
+                self.assertEqual((docs / ('shot-%s.done' % name)).read_text(), 'done')
+
+    def test_actual_host_protocol_two_screenshots(self):
+        self.run_protocol(True)
+
+    def test_actual_host_protocol_never_turns_failure_green(self):
+        with self.assertRaises(AssertionError):
+            self.run_protocol(False)
+
+
+if __name__ == '__main__':
+    unittest.main()

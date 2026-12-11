@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Glass presentation and byte-exact .38 behavior scope, not runtime visual proof."""
-import pathlib, subprocess, unittest
+import hashlib, pathlib, subprocess, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE="fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0"
 # Exact reviewed integration additions, never a moving revision repin.
@@ -83,9 +83,13 @@ class Glass(unittest.TestCase):
             after=after[:c]+"PRESENTATION\n"+after[d:]
         self.assertEqual(before,after)
     def test_frozen_geometry_emoji_tests_and_assets(self):
-        paths=["keyboard-bar/RowGeometry.h","keyboard-bar/Tests.m","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds"]
+        paths=["keyboard-bar/RowGeometry.h","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds"]
         result=subprocess.run(["git","diff","--exit-code",BASE,"--",*paths],cwd=ROOT,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout)
+        # Exact authorized harness-only lifecycle/JSON/screenshot recovery. The
+        # production glass/geometry/assets remain frozen against BASE above.
+        self.assertEqual(hashlib.sha256((ROOT/"keyboard-bar/Tests.m").read_bytes()).hexdigest(),
+                         "15d66d8cc49e32a814b541d4d985ba98a5e4a440add3eaf36143265077406a43")
     def test_exact_reviewed43_integration_only(self):
         # Whole-file equality permits only the anchored additions above. Moving,
         # duplicating, removing or altering the lease/package still fails.
