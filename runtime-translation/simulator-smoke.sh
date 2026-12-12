@@ -32,6 +32,17 @@ xcrun simctl spawn "$DEVICE" "$TMP/smoke" "$TMP/MirsaTranslate.dylib" offline
 mv MirsaTranslations.json offline-dictionary.json
 
 xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror NativePolicySmoke.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o policy-smoke
+# Mutation removes only the fixture cancellation guard. It must abort at the
+# deterministic first-chunk assertion, before any dictionary/network scenario.
+xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror -DMIRSA_FIXTURE_NEGATIVE_CANCEL=1 NativePolicySmoke.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o policy-smoke-negative
+set +e
+xcrun simctl spawn "$DEVICE" "$TMP/policy-smoke-negative" "$TMP/ActivationPublicVector.json" > "$TMP/cancel-negative.log" 2>&1
+negative_status=$?
+set -e
+cat "$TMP/cancel-negative.log"
+test "$negative_status" -eq 134
+grep -F 'client.chunks==1 && !client.finished' "$TMP/cancel-negative.log"
+echo 'Native fixture cancellation negative control rejected ignored cancellation'
 xcrun simctl spawn "$DEVICE" "$TMP/policy-smoke" "$TMP/ActivationPublicVector.json"
 
 xcrun clang -target "$ARCH-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -Wall -Wextra -Werror NativeRefreshSmoke.m fishhook.c -framework UIKit -framework Foundation -framework CoreText -framework CoreGraphics -framework Security -o refresh-smoke

@@ -49,8 +49,32 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
 - (void)cancel { self.cancellations++; }
 @end
 @interface MirsaFallbackProtocol : NSURLProtocol
+@property(atomic) BOOL fixtureStopped;
+@property(atomic,strong) NSData *fixtureReply;
+@property(nonatomic) NSUInteger fixtureOffset;
+- (void)fixtureDeliverNextChunk;
 @end
 @implementation MirsaFallbackProtocol
+// NSURLProtocol cancellation is asynchronous. The old overflow handler pushed
+// all 257 chunks even after header rejection, occupying the loader/callback
+// machinery while the next request's five-second deadline was already running.
+// Yield between chunks and honor stopLoading instead of flooding a cancelled
+// session. Only overflow probes use this main-loop delivery; their caller keeps
+// that loop live through FixtureOnlinePost. Normal dictionary fixtures retain
+// their original transport topology.
+- (void)fixtureDeliverNextChunk {
+ assert(NSThread.isMainThread);
+#if !defined(MIRSA_FIXTURE_NEGATIVE_CANCEL)
+ if(self.fixtureStopped)return;
+#endif
+ NSData *reply=self.fixtureReply;
+ if(self.fixtureOffset>=reply.length){[self.client URLProtocolDidFinishLoading:self];return;}
+ NSUInteger length=MIN((NSUInteger)32768,reply.length-self.fixtureOffset);
+ NSData *chunk=[reply subdataWithRange:NSMakeRange(self.fixtureOffset,length)];
+ self.fixtureOffset+=length;
+ [self.client URLProtocol:self didLoadData:chunk];
+ dispatch_async(dispatch_get_main_queue(),^{[self fixtureDeliverNextChunk];});
+}
 + (BOOL)canInitWithRequest:(NSURLRequest *)request { return [request.URL.host isEqual:@"staging.fixture.invalid"]; }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
 - (void)startLoading {
@@ -95,7 +119,12 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
   NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc]initWithURL:self.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1"
     headerFields:@{@"Content-Type":@"application/json",@"Content-Length":[NSString stringWithFormat:@"%lu",(unsigned long)reply.length]}];
   [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
-  // Chunked delivery also exercises the streaming cap, not just content length.
+  if(overflowBytes){
+   self.fixtureReply=reply;
+   dispatch_async(dispatch_get_main_queue(),^{[self fixtureDeliverNextChunk];});
+   return;
+  }
+  // Normal dictionary fixtures still deliver their original chunked response.
   for(NSUInteger offset=0;offset<reply.length;offset+=32768)
    [self.client URLProtocol:self didLoadData:[reply subdataWithRange:NSMakeRange(offset,MIN((NSUInteger)32768,reply.length-offset))]];
   [self.client URLProtocolDidFinishLoading:self];return;
@@ -116,7 +145,7 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
  [self.client URLProtocol:self didLoadData:[NSJSONSerialization dataWithJSONObject:reply options:0 error:NULL]];
  [self.client URLProtocolDidFinishLoading:self];
 }
-- (void)stopLoading {}
+- (void)stopLoading { self.fixtureStopped=YES; }
 @end
 @interface NSURLSessionConfiguration (MirsaFallbackFixture)
 + (NSURLSessionConfiguration *)mirsaFixtureConfiguration;
@@ -127,7 +156,45 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
  config.protocolClasses=@[MirsaFallbackProtocol.class];return config;
 }
 @end
+// Deterministic fixture-only negative control, independent of network timing.
+// Cancellation queued by the first chunk must run before the next chunk. The
+// negative build removes only the cancellation guard and must fail this check.
+@interface MirsaFixtureCancellationClient : NSObject <NSURLProtocolClient>
+@property(nonatomic) NSUInteger chunks;
+@property(nonatomic) BOOL finished;
+@property(nonatomic) BOOL drained;
+@end
+@implementation MirsaFixtureCancellationClient
+- (void)URLProtocol:(NSURLProtocol *)protocol didLoadData:(NSData *)data {
+ (void)data;self.chunks++;
+ if(self.chunks==1)dispatch_async(dispatch_get_main_queue(),^{
+  [protocol stopLoading];
+  dispatch_async(dispatch_get_main_queue(),^{self.drained=YES;});
+ });
+}
+- (void)URLProtocolDidFinishLoading:(NSURLProtocol *)protocol {(void)protocol;self.finished=YES;}
+- (void)URLProtocol:(NSURLProtocol *)protocol didFailWithError:(NSError *)error {(void)protocol;(void)error;assert(NO);}
+- (void)URLProtocol:(NSURLProtocol *)protocol didReceiveResponse:(NSURLResponse *)response cacheStoragePolicy:(NSURLCacheStoragePolicy)policy {(void)protocol;(void)response;(void)policy;}
+- (void)URLProtocol:(NSURLProtocol *)protocol wasRedirectedToRequest:(NSURLRequest *)request redirectResponse:(NSURLResponse *)response {(void)protocol;(void)request;(void)response;assert(NO);}
+- (void)URLProtocol:(NSURLProtocol *)protocol didReceiveAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {(void)protocol;(void)challenge;assert(NO);}
+- (void)URLProtocol:(NSURLProtocol *)protocol didCancelAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge {(void)protocol;(void)challenge;}
+- (void)URLProtocol:(NSURLProtocol *)protocol cachedResponseIsValid:(NSCachedURLResponse *)cachedResponse {(void)protocol;(void)cachedResponse;}
+@end
+static void FixtureAssertCancelledDeliveryStops(void) {
+ MirsaFixtureCancellationClient *client=[MirsaFixtureCancellationClient new];
+ MirsaFallbackProtocol *protocol=[[MirsaFallbackProtocol alloc] initWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://staging.fixture.invalid/cancellation-probe"]] cachedResponse:nil client:client];
+ protocol.fixtureReply=[NSData dataWithBytesNoCopy:calloc(65537,1) length:65537 freeWhenDone:YES];
+ [protocol fixtureDeliverNextChunk];
+ NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+ while(!client.drained){
+  assert(deadline.timeIntervalSinceNow>0);
+  [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+ }
+ NSLog(@"Cancelled fixture delivery observed chunks=%lu finished=%d",(unsigned long)client.chunks,client.finished);
+ assert(client.chunks==1 && !client.finished);
+}
 int main(int argc,char **argv) {@autoreleasepool {
+ FixtureAssertCancelledDeliveryStops();
  assert(NetworkSafe(@"设置"));
  assert(NetworkSafe(@"设置 %@") && NetworkSafe(@"설정 %lld") && NetworkSafe(@"せってい %.*f"));
  assert(HasCJK(@"せってい") && HasCJK(@"설정") && HasCJK(@"ㄱ"));
@@ -284,6 +351,17 @@ int main(int argc,char **argv) {@autoreleasepool {
  // A session satisfies the delegate API nonnull contract; no task is created.
  NSURLSession *probeSession=[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
  MirsaCancellationProbe *cancelled=[MirsaCancellationProbe new];
+ for(NSNumber *cap in @[@(8*1024*1024),@65536]){
+  for(NSUInteger extra=0;extra<=1;extra++){
+   MirsaNoRedirect *headerProbe=[MirsaNoRedirect new];headerProbe.maximumBodyBytes=cap.unsignedIntegerValue;
+   NSHTTPURLResponse *response=[[NSHTTPURLResponse alloc] initWithURL:[NSURL URLWithString:@"https://staging.fixture.invalid/header-probe"] statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:@{@"Content-Length":[NSString stringWithFormat:@"%lu",(unsigned long)(cap.unsignedIntegerValue+extra)]}];
+   __block BOOL checked=NO;
+   [headerProbe URLSession:probeSession dataTask:(NSURLSessionDataTask *)(id)cancelled didReceiveResponse:response completionHandler:^(NSURLSessionResponseDisposition disposition){
+    assert(disposition==(extra?NSURLSessionResponseCancel:NSURLSessionResponseAllow));checked=YES;
+   }];
+   assert(checked);
+  }
+ }
  MirsaNoRedirect *bounded=[MirsaNoRedirect new];
  [bounded URLSession:probeSession dataTask:(NSURLSessionDataTask *)(id)cancelled didReceiveData:[NSMutableData dataWithLength:8*1024*1024+1]];
  assert(bounded.error && !bounded.body.length && cancelled.cancellations==1);

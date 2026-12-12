@@ -60,6 +60,17 @@ class RuntimeTests(unittest.TestCase):
   for token in ("6*NSEC_PER_SEC","delegate.maximumBodyBytes=items?65536:8*1024*1024",
                 "if(items && delegate.body.length>65536)return nil"):
    self.assertIn(token,transport)
+ def test_overflow_fixture_cancellation_yields(self):
+  smoke=Path("NativePolicySmoke.m").read_text()
+  method=smoke.split("- (void)fixtureDeliverNextChunk {",1)[1].split("+ (BOOL)canInitWithRequest",1)[0]
+  for token in ("if(self.fixtureStopped)return", "dispatch_async(dispatch_get_main_queue()", "fixtureOffset+=length"):
+   self.assertIn(token,method)
+  self.assertIn("- (void)stopLoading { self.fixtureStopped=YES; }",smoke)
+  self.assertIn("assert(client.chunks==1 && !client.finished)",smoke)
+  self.assertIn("disposition==(extra?NSURLSessionResponseCancel:NSURLSessionResponseAllow)",smoke)
+  shell=Path("simulator-smoke.sh").read_text()
+  self.assertIn("-DMIRSA_FIXTURE_NEGATIVE_CANCEL=1",shell)
+  self.assertIn('test "$negative_status" -eq 134',shell)
  def test_overflow_fixture_request_isolation(self):
   smoke=Path("NativePolicySmoke.m").read_text()
   # A cancelled/late overflow probe must not enter the three-label batch mock.
