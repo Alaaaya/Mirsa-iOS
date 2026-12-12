@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+from fixture_diagnostics import emit_tail
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -54,7 +56,7 @@ def main():
                 log.write("Process-group cleanup denied: " + str(error) + "\n")
             process.wait(timeout=2)
             log.write('END status=%d elapsed=%.3f\n' % (result, time.monotonic()-started))
-    print(path.read_text(), end='')
+    emit_tail(path)
     return result if result >= 0 else 1
 
 

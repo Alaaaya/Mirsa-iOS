@@ -3,7 +3,8 @@
 import pathlib, subprocess, unittest
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE="fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0"
-# Exact reviewed integration additions, never a moving revision repin.
+# Exact reviewed integration and release/handoff project additions.
+# Keep the original keyboard baseline, never a moving revision repin.
 REVIEWED43 = {
     "ios-app/Apps/KeyboardBarSettingsView.swift": [
         (
@@ -17,6 +18,30 @@ REVIEWED43 = {
         ),
     ],
     "project.yml": [
+        (
+            '    SWIFT_VERSION: "5.0"\n'
+            '    MARKETING_VERSION: "2.9.7"\n'
+            '    CURRENT_PROJECT_VERSION: "8.539.1"\n',
+            '    SWIFT_VERSION: "5.0"\n'
+            '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
+            '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
+            '    MARKETING_VERSION: "2.9.8"\n'
+            '    CURRENT_PROJECT_VERSION: "8.544.46"\n',
+        ),
+        (
+            '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
+            '    DEVELOPMENT_TEAM: ""\n'
+            '  configs:\n'
+            '    Debug:\n'
+            '      SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MIRSA_TOKEN_HANDOFF_FFI MIRSA_SESSION_PROCESS_TESTS"\n'
+            '\npackages:\n',
+        ),
+        (
+            '      - path: ios-app\n        excludes:\n',
+            '      - path: ios-app\n        excludes:\n'
+            '          # Rejected bundle-secret receiver. Native-first layout2 is integrated separately.\n'
+            '          - Apps/MirsaInstallHandoff.swift\n',
+        ),
         (
             '          - "[Ff]ixtures/foreground/**"\n',
             "          # Standalone @main harness, executed by test-portablebackup43-ownership.py.\n"

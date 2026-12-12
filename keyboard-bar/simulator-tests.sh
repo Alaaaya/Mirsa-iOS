@@ -82,6 +82,7 @@ with (pathlib.Path(sys.argv[1])/'simulator.log').open('w') as log:
  try: subprocess.run(['xcrun','simctl','spawn','booted','log','show','--last','3m','--style','compact','--predicate','process == "KeyboardBarTests"'],stdout=log,stderr=log,timeout=15)
  except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error))
 PYLOG
-  cat build/keyboard-fixture/*.log build/keyboard-fixture/*.json 2>/dev/null || true
+  # Exclude the active wrapper log and bound every diagnostic read.
+  python3 scripts/fixture_diagnostics.py build/keyboard-fixture || true
   exit 1
 fi
