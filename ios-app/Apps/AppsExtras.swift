@@ -517,9 +517,39 @@ final class MirsaUpdater: ObservableObject {
         do {
             let file = try await updaterDownload(url)
             defer { MirsaManagedTmp.end(file.deletingLastPathComponent()) }
+            try MirsaUpdateSource.verifyDigest(file, source: url)
             let facts = try await Self.verifiedUpdate(file)
+            // A newer build number with an older marketing version is a downgrade.
+            guard UpdaterMetadata.acceptsUpdate(remoteBuild: facts.build, installedBuild: Self.currentBuild,
+                                                remoteVersion: facts.version, installedVersion: Self.currentVersion) else { return nil }
             return facts.build
         } catch { return nil }
+    }
+
+    static var currentVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    }
+
+    /// Owner manifest first (exact build + checksum); GitHub "latest" only when no
+    /// manifest is configured. Either way the downgrade guard below decides.
+    private func latestRelease() async -> Release? {
+        if MirsaUpdateSource.configuredURL != nil {
+            guard let m = await MirsaUpdateSource.fetch(),
+                  UpdaterMetadata.acceptsUpdate(remoteBuild: m.build, installedBuild: Self.currentBuild,
+                                                remoteVersion: m.version, installedVersion: Self.currentVersion) else { return nil }
+            MirsaUpdateSource.expect(m.sha256, for: m.ipa_url)
+            let body = (try? JSONSerialization.data(withJSONObject: ["releaseNotes": m.notes ?? [:]]))
+                .flatMap { String(data: $0, encoding: .utf8) }
+            return Release(tag_name: m.build, name: "Mirsa " + m.version, body: body,
+                           assets: [Release.Asset(name: "Mirsa.ipa", browser_download_url: m.ipa_url)])
+        }
+        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("Mirsa", forHTTPHeaderField: "User-Agent")
+        guard let (d, r) = try? await URLSession.shared.data(for: req),
+              (r as? HTTPURLResponse)?.statusCode == 200,
+              let rel = try? JSONDecoder().decode(Release.self, from: d), rel.ipa != nil else { return nil }
+        return rel
     }
 
     private func updaterDownload(_ url: URL) async throws -> URL {
@@ -559,13 +589,7 @@ final class MirsaUpdater: ObservableObject {
         if let feed = try? await MirsaSourceFeed.fetch(), let b = MirsaSourceFeed.latestBuild(in: feed.root),
            !UpdaterMetadata.isNewer(remote: b, installed: Self.currentBuild) { return }
         if Task.isCancelled { return }
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Mirsa", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await URLSession.shared.data(for: req),
-              (r as? HTTPURLResponse)?.statusCode == 200,
-              let rel = try? JSONDecoder().decode(Release.self, from: d),
-              rel.ipa != nil else { return }
+        guard let rel = await latestRelease() else { return }
         guard UpdaterMetadata.isNewer(remote: await actualBuild(rel), installed: Self.currentBuild) else { return }
         available = rel
     }
@@ -579,13 +603,10 @@ final class MirsaUpdater: ObservableObject {
         checking = true; defer { checking = false }
         available = nil
         snoozedUntil = nil
-        var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(Self.repo)/releases/latest")!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
-        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("Mirsa", forHTTPHeaderField: "User-Agent")
-        guard let (d, r) = try? await URLSession.shared.data(for: req),
-              (r as? HTTPURLResponse)?.statusCode == 200,
-              let rel = try? JSONDecoder().decode(Release.self, from: d), rel.ipa != nil else {
-            store.error = tr("Couldn't check for updates. Check your internet.", "ما قدرت أفحص التحديثات. تأكد من الإنترنت.")
+        guard let rel = await latestRelease() else {
+            store.error = MirsaUpdateSource.configuredURL == nil
+                ? tr("Couldn't check for updates. Check your internet.", "ما قدرت أفحص التحديثات. تأكد من الإنترنت.")
+                : MirsaTr.f("upToDate", "\(Self.currentBuild)")
             return
         }
         guard let remoteBuild = await actualBuild(rel) else {
@@ -620,9 +641,13 @@ final class MirsaUpdater: ObservableObject {
             let ipa = try await updaterDownload(url)
             defer { MirsaManagedTmp.end(ipa.deletingLastPathComponent()) }
             InstallTracker.shared.set(updToken, phase: .preparing)
+            try MirsaUpdateSource.verifyDigest(ipa, source: url)
             let verified = try await Self.verifiedUpdate(ipa)
-            guard UpdaterMetadata.isNewer(remote: verified.build, installed: Self.currentBuild) else {
-                throw NSError(domain: "Mirsa", code: 2, userInfo: [NSLocalizedDescriptionKey: "Update build is not newer"])
+            guard UpdaterMetadata.acceptsUpdate(remoteBuild: verified.build, installedBuild: Self.currentBuild,
+                                                remoteVersion: verified.version, installedVersion: Self.currentVersion) else {
+                throw NSError(domain: "Mirsa", code: 2, userInfo: [NSLocalizedDescriptionKey: tr(
+                    "The update is not newer than this copy (installed \(Self.currentBuild)). Nothing was installed.",
+                    "التحديث مو أحدث من نسختك (المثبّتة \(Self.currentBuild)). ما تثبّت شي.")])
             }
             try Task.checkCancellation()
             store.busy = tr("Importing…", "عم يجهّز الملف…")

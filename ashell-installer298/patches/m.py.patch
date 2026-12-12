@@ -1,0 +1,60 @@
+--- upstream/m.py
++++ ashell-installer298/m.py
+@@ -1,13 +1,16 @@
+-# Mirsa a-Shell installer launcher. Pins the exact reviewed release; verifies SHA256 in memory before anything is written or run.
++# Mirsa a-Shell installer launcher (2.9.8 / 8.544.46). Pins the exact reviewed release; verifies SHA256 in memory before anything is written or run.
++# OWNER: the three REPLACE_ values below are placeholders. Fill them from the output of
++# ashell-installer298/build_payload.py after publishing bootstrap.py and the release JSON at an
++# immutable commit. Until then this launcher refuses to run (see PLACEHOLDER check).
+ import contextlib, fcntl, hashlib, json, math, os, pathlib, runpy, secrets, stat, sys, time, urllib.request
+ 
+ os.environ["MIRSA_LANG"] = "ar"
+ 
+-COMMIT = "c027aed9ca662f2551421b5c9f138be5842fb4e6"
++COMMIT = "REPLACE_WITH_PUBLISHED_COMMIT_40HEX"  # was c027aed9ca662f2551421b5c9f138be5842fb4e6 (8.544.45 era)
+ BASE = "https://raw.githubusercontent.com/Alaaaya/Mirsa-iOS/" + COMMIT + "/ashell-port-installer/"
+-RELEASE_SHA256 = "5e2a753eb7a4f4a7c29ebc765e4270622f267024ceb0f640945167e5cf393cda"
++RELEASE_SHA256 = "REPLACE_WITH_SHA256_OF_review-release.json"
+ FILES = (
+-    ("mirsa-terminal-bootstrap.py", "bootstrap.py", "f81d28f9b33234474ccada66f827f63abc451937075bec558951419ea47859f9"),
++    ("mirsa-terminal-bootstrap.py", "bootstrap.py", "REPLACE_WITH_SHA256_OF_PATCHED_bootstrap.py"),
+     ("mirsa-terminal-release.json", "review-release.json", RELEASE_SHA256),
+ )
+ 
+@@ -137,7 +140,24 @@
+             os.close(fd)
+ 
+ 
++PLACEHOLDER = "REPLACE_"
++WRITTEN = tuple(name for name, _remote, _sha in FILES)
++
++
++def remove_launcher_files():
++    """The two verified launcher files are single-use; never leave them in Documents."""
++    for name in WRITTEN:
++        path = pathlib.Path(name)
++        try:
++            if path.is_symlink() or path.is_file():
++                path.unlink()
++        except OSError:
++            pass
++
++
+ def launch():
++    if PLACEHOLDER in COMMIT or any(PLACEHOLDER in sha for _n, _r, sha in FILES):
++        sys.exit(message("verify"))
+     blobs = []
+     for name, remote, sha in FILES:
+         with urllib.request.urlopen(BASE + remote, timeout=60) as response:
+@@ -157,7 +177,10 @@
+         "--release-sha256", RELEASE_SHA256, "--install",
+         "--attempt-id", "web-" + secrets.token_hex(4),
+     ]
+-    runpy.run_path("mirsa-terminal-bootstrap.py", run_name="__main__")
++    try:
++        runpy.run_path("mirsa-terminal-bootstrap.py", run_name="__main__")
++    finally:
++        remove_launcher_files()
+ 
+ 
+ def main():

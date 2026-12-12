@@ -18,6 +18,33 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         deny.tap()
     }
 
+    /// Strict 15 s budget for the fixture result, but the exact Mirsa notification
+    /// prompt is dismissed whenever it appears inside that window. Runs 48838971137
+    /// and 48888233526 timed out at the SEEDED wait because the prompt surfaced
+    /// after the single 3 s check, so didBecomeActive (which starts the fixture)
+    /// never fired. Unrelated alerts are never touched.
+    @MainActor
+    private func waitForFixtureResult(_ element: XCUIElement, expected: String, timeout: TimeInterval = 15) -> String {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let deadline = Date().addingTimeInterval(timeout)
+        var label = ""
+        while Date() < deadline {
+            let alert = springboard.alerts.matching(NSPredicate(
+                format: "label CONTAINS %@ AND label CONTAINS %@",
+                "Mirsa", "Would Like to Send You Notifications")).firstMatch
+            if alert.exists, alert.buttons["Don’t Allow"].exists {
+                alert.buttons["Don’t Allow"].tap()
+                XCUIApplication().activate()
+            }
+            if element.exists {
+                label = element.label
+                if label == expected || label.hasPrefix("FAIL:") { return label }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+        }
+        return label
+    }
+
     @MainActor
     func testCheckedKeychainRestoreAcrossTerminatedAppProcesses() throws {
         continueAfterFailure = false
@@ -29,11 +56,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         dismissMirsaNotificationPromptIfPresent()
         app.activate()
         let resultA = app.staticTexts["sessionReset.result"]
-        XCTAssertTrue(resultA.waitForExistence(timeout: 15))
-        let seeded = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "SEEDED", "FAIL:")
-        expectation(for: seeded, evaluatedWith: resultA)
-        waitForExpectations(timeout: 15)
-        XCTAssertEqual(resultA.label, "SEEDED")
+        XCTAssertEqual(waitForFixtureResult(resultA, expected: "SEEDED"), "SEEDED")
         let processA = app.staticTexts["sessionReset.process"].label
         let identityA = app.staticTexts["sessionReset.identity"].label
         XCTAssertFalse(identityA.isEmpty)
@@ -47,11 +70,7 @@ final class MirsaSessionProcessReset46UITests: XCTestCase {
         dismissMirsaNotificationPromptIfPresent()
         app.activate()
         let resultB = app.staticTexts["sessionReset.result"]
-        XCTAssertTrue(resultB.waitForExistence(timeout: 15))
-        let restored = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "RESTORED_LOCAL_FIXTURE", "FAIL:")
-        expectation(for: restored, evaluatedWith: resultB)
-        waitForExpectations(timeout: 15)
-        XCTAssertEqual(resultB.label, "RESTORED_LOCAL_FIXTURE")
+        XCTAssertEqual(waitForFixtureResult(resultB, expected: "RESTORED_LOCAL_FIXTURE"), "RESTORED_LOCAL_FIXTURE")
         let processB = app.staticTexts["sessionReset.process"].label
         XCTAssertNotEqual(processB, processA)
         XCTAssertNotEqual(processB.split(separator: "|").first, processA.split(separator: "|").first,

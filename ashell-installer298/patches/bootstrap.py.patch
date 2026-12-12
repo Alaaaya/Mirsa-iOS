@@ -1,0 +1,46 @@
+--- a/bootstrap.py
++++ b/bootstrap.py
+@@ -835,11 +835,40 @@
+         return
+     for base, dirs, files in os.walk(root, topdown=False, followlinks=False):
+         for name in files:
+-            (Path(base) / name).unlink()
++            _unlink_quiet(Path(base) / name)
+         for name in dirs:
+             path = Path(base) / name
+-            path.unlink() if path.is_symlink() else path.rmdir()
+-    root.rmdir()
++            if path.is_symlink():
++                _unlink_quiet(path)
++            else:
++                # Runtime may leave __pycache__ or read-only (0400) package files behind.
++                _rmdir_quiet(path)
++    _rmdir_quiet(root)
++
++
++def _unlink_quiet(path):
++    try:
++        path.unlink()
++    except FileNotFoundError:
++        pass
++    except PermissionError:
++        os.chmod(path.parent, 0o700)
++        path.unlink()
++
++
++def _rmdir_quiet(path):
++    try:
++        path.rmdir()
++    except FileNotFoundError:
++        pass
++    except OSError:
++        # Late files (bytecode caches) created after os.walk listed the tree.
++        for child in path.iterdir():
++            if child.is_dir() and not child.is_symlink():
++                safe_remove_tree(child)
++            else:
++                _unlink_quiet(child)
++        path.rmdir()
+ 
+ 
+ class NoRedirect(HTTPRedirectHandler):

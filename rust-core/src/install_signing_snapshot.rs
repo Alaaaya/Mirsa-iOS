@@ -31,8 +31,10 @@ impl Snapshot {
     pub(crate) fn validate_registration_team(&self, team: &str) -> Result<(), String> {
         for id in &self.ids {
             if let Some(value) = installed(&self.apps, id, &self.main) {
-                if super::Identity::installed(value).team.as_deref() != Some(team) {
-                    return Err("Update signing stopped [profile_team]: selected account differs from the installed team. Nothing was uninstalled.".into());
+                let installed_team = super::Identity::installed(value).team;
+                if installed_team.as_deref() != Some(team) {
+                    return Err(format!("Update signing stopped [profile_team]: selected account differs from the installed team (installed {}, signed-in account {}). Nothing was uninstalled.",
+                        super::shown(installed_team.as_deref()), super::shown(Some(team))));
                 }
             }
         }
@@ -58,8 +60,11 @@ impl Snapshot {
         if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
         let observed = plan::ObservedNode { bundle_id: id,
             installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
+        // update_signing_message() is the fixed reason; the detail names the
+        // differing field with installed vs update values (identifiers only).
         plan::plan(self.intent, &observed, id, false, proposed, selected, team)
-            .map_err(|e| e.update_signing_message().to_owned())
+            .map_err(|e| e.update_signing_message_with(
+                plan::explain(e, &observed, id, proposed, selected, team)))
     }
 }
 fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
@@ -298,6 +303,80 @@ mod tests {
                 else { Value::Array(vec!["ungranted.private.group".into()]) });
             assert!(snapshot.apply(id, &proposed, &selected, "TEAM").is_err());
         }
+    }
+
+    /// Exact identity installed on the owner's iPhone (8.544.44): free-provisioning
+    /// keychain wildcard, team-scoped app group. An update must re-sign with exactly
+    /// these values; the old strict parser treated `S72V3W2Y49.*` as unknown metadata.
+    fn installed44() -> (String, Snapshot) {
+        let main = "com.alaa.mirsa.S72V3W2Y49".to_string();
+        let mut e = identity(&format!("S72V3W2Y49.{main}"), "S72V3W2Y49");
+        e.insert("keychain-access-groups".into(), Value::Array(vec!["S72V3W2Y49.*".into()]));
+        e.insert("com.apple.security.application-groups".into(),
+            Value::Array(vec!["group.com.alaa.mirsa.S72V3W2Y49".into()]));
+        let mut d = Dictionary::new(); d.insert("CFBundleIdentifier".into(), main.clone().into());
+        d.insert("Entitlements".into(), e.into());
+        let snapshot = Snapshot { paths: BTreeMap::new(), main: main.clone(), ids: [main.clone()].into_iter().collect(),
+            apps: [(main.clone(), Value::Dictionary(d))].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+        (main, snapshot)
+    }
+    fn free_profile(team: &str, app: &str, group: &str) -> Dictionary {
+        let mut p = identity(app, team);
+        p.insert("keychain-access-groups".into(), Value::Array(vec![format!("{team}.*").into()]));
+        p.insert("com.apple.security.application-groups".into(), Value::Array(vec![group.into()]));
+        p.insert("get-task-allow".into(), true.into());
+        p
+    }
+    #[test] fn update_over_44_keeps_wildcard_keychain_and_groups_exactly() {
+        let (main, snapshot) = installed44();
+        assert_eq!(snapshot.registration_groups().unwrap()[&main], vec!["group.com.alaa.mirsa.S72V3W2Y49"]);
+        assert!(snapshot.validate_registration_team("S72V3W2Y49").is_ok());
+        let profile = free_profile("S72V3W2Y49", &format!("S72V3W2Y49.{main}"), "group.com.alaa.mirsa.S72V3W2Y49");
+        // Proposed = what the profile/signing pipeline would otherwise produce.
+        let planned = snapshot.apply(&main, &profile, &profile, "S72V3W2Y49").unwrap();
+        assert_eq!(planned["application-identifier"].as_string(), Some("S72V3W2Y49.com.alaa.mirsa.S72V3W2Y49"));
+        assert_eq!(planned["com.apple.developer.team-identifier"].as_string(), Some("S72V3W2Y49"));
+        assert_eq!(planned["keychain-access-groups"], Value::Array(vec!["S72V3W2Y49.*".into()]));
+        assert_eq!(planned["com.apple.security.application-groups"],
+            Value::Array(vec!["group.com.alaa.mirsa.S72V3W2Y49".into()]));
+    }
+    #[test] fn genuine_mismatch_still_stops_with_readable_field_and_values() {
+        let (main, snapshot) = installed44();
+        // Wrong team account: stop before Apple registration, naming both teams.
+        let err = snapshot.validate_registration_team("ZZZZZ99999").unwrap_err();
+        assert!(err.contains("installed S72V3W2Y49") && err.contains("ZZZZZ99999"), "{err}");
+        // Profile that does not grant the installed app group.
+        let profile = free_profile("S72V3W2Y49", &format!("S72V3W2Y49.{main}"), "group.other.S72V3W2Y49");
+        let err = snapshot.apply(&main, &profile, &profile, "S72V3W2Y49").unwrap_err();
+        assert!(err.starts_with("Update signing stopped to preserve existing data:"), "{err}");
+        assert!(err.contains("app groups installed group.com.alaa.mirsa.S72V3W2Y49 vs profile allows group.other.S72V3W2Y49"), "{err}");
+        assert!(err.ends_with("Nothing was uninstalled."), "{err}");
+        assert!(!err.contains("[opaque]") && !err.contains("SelectedProfileDoesNotAuthorizeInstalledIdentity"));
+        // Profile for another team.
+        let profile = free_profile("ZZZZZ99999", &format!("ZZZZZ99999.{main}"), "group.com.alaa.mirsa.S72V3W2Y49");
+        let err = snapshot.apply(&main, &profile, &profile, "ZZZZZ99999").unwrap_err();
+        assert!(err.contains("team installed S72V3W2Y49 vs signing profile ZZZZZ99999"), "{err}");
+        // Profile with explicit keychain group list that lacks the wildcard: stop, name both.
+        let mut profile = free_profile("S72V3W2Y49", &format!("S72V3W2Y49.{main}"), "group.com.alaa.mirsa.S72V3W2Y49");
+        profile.insert("keychain-access-groups".into(), Value::Array(vec![format!("S72V3W2Y49.{main}").into()]));
+        let err = snapshot.apply(&main, &profile, &profile, "S72V3W2Y49").unwrap_err();
+        assert!(err.contains("keychain groups installed S72V3W2Y49.* vs profile allows S72V3W2Y49.com.alaa.mirsa.S72V3W2Y49"), "{err}");
+        // No word token >= 24 chars survives that the Swift privacy boundary would hide.
+        for e in [err] {
+            for token in e.split(|c: char| !(c.is_ascii_alphanumeric() || "_+/=-".contains(c))) {
+                assert!(token.len() < 24, "token would be redacted: {token}");
+            }
+        }
+    }
+    #[test] fn unreadable_installed_keychain_value_is_named_not_opaque() {
+        let (main, mut snapshot) = installed44();
+        let ent = snapshot.apps.get_mut(&main).unwrap().as_dictionary_mut().unwrap()
+            .get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        ent.insert("keychain-access-groups".into(), Value::Array(vec!["S72V3W2Y49.*.bad*".into()]));
+        let profile = free_profile("S72V3W2Y49", &format!("S72V3W2Y49.{main}"), "group.com.alaa.mirsa.S72V3W2Y49");
+        let err = snapshot.apply(&main, &profile, &profile, "S72V3W2Y49").unwrap_err();
+        assert!(err.contains("Installed app identity metadata is unknown."), "{err}");
+        assert!(err.contains("installed keychain groups unreadable (found S72V3W2Y49.*.bad*)"), "{err}");
     }
 
 }

@@ -305,11 +305,21 @@ static void HookDrawing(Class c) {
 }
 // SwiftUI often creates attributed strings without UILabel. Intercept its concrete
 // Foundation class-cluster initializers as well as CoreText shaping boundaries.
+// Depth of hooked attributed-string initializers on this thread. A class-cluster
+// initializer may forward to another hooked initializer (plain -> attributes, or a
+// concrete subclass -> its hooked superclass IMP). Only the OUTERMOST call
+// translates; nested calls receive the already-translated text unchanged, so one
+// visible label is never looked up (or queued as missing) twice.
+static __thread unsigned attributedInitDepth;
 static void HookAttributedInit(Class c) {
  SEL sel=@selector(initWithString:attributes:);
  Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP orig=method_getImplementation(m);
  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s,NSDictionary *attrs){
-  id result=((id(*)(id,SEL,id,id))orig)(obj,sel,Translate(s),attrs);
+  NSString *t=attributedInitDepth?s:Translate(s);
+  attributedInitDepth++;
+  id result;
+  @try { result=((id(*)(id,SEL,id,id))orig)(obj,sel,t,attrs); }
+  @finally { attributedInitDepth--; }
   if(!translating && [s isKindOfClass:NSString.class])
    objc_setAssociatedObject(result,&attributedSourceKey,[s copy],OBJC_ASSOCIATION_RETAIN);
   return result;
@@ -322,8 +332,16 @@ static void HookAttributedPlainInit(Class c) {
  SEL sel=@selector(initWithString:);
  Method m=class_getInstanceMethod(c,sel);if(!m)return;IMP original=method_getImplementation(m);
  IMP hook=imp_implementationWithBlock(^id(id obj,NSString *s){
-  id result=((id(*)(id,SEL,id))original)(obj,sel,Translate(s));
-  if(!translating && [s isKindOfClass:NSString.class])
+  // Plain initializers are also used by Foundation/CFNetwork internals on worker
+  // threads (descriptions, logging). Translate only UI construction on the main
+  // thread and only at the outermost hooked initializer; never feed internal
+  // strings into the online missing-label batch (NativePolicySmoke.m:69).
+  NSString *t=(attributedInitDepth || !NSThread.isMainThread)?s:Translate(s);
+  attributedInitDepth++;
+  id result;
+  @try { result=((id(*)(id,SEL,id))original)(obj,sel,t); }
+  @finally { attributedInitDepth--; }
+  if(!translating && NSThread.isMainThread && [s isKindOfClass:NSString.class])
    objc_setAssociatedObject(result,&attributedSourceKey,[s copy],OBJC_ASSOCIATION_RETAIN);
   return result;
  });

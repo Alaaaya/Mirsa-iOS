@@ -37,6 +37,12 @@ private final class MirsaSessionProcessReset46AppDelegate: UIResponder, UIApplic
         self.window = window
         window.makeKeyAndVisible()
         NSLog("[SessionReset46] window-visible")
+        // Backstop: if a system prompt blocks activation, run() still starts (its
+        // bounded active wait, then a fixed-stage FAIL) instead of leaving WAIT.
+        // run() is single-shot, so didBecomeActive cannot execute it twice.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
+            Task { await MirsaSessionProcessReset46Harness.run() }
+        }
         return true
     }
     func applicationDidBecomeActive(_ application: UIApplication) {

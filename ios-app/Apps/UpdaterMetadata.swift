@@ -17,6 +17,26 @@ enum UpdaterMetadata {
         guard let remote, let installed, let a = components(remote), let b = components(installed) else { return false }
         return a.lexicographicallyPrecedes(b) == false && a != b
     }
+
+    /// Downgrade guard. Only a strictly newer build is installable; an equal or
+    /// older build, an unparsable build, or a newer build whose marketing version
+    /// goes BACKWARDS (e.g. a re-tagged 2.3 asset numbered above us) is refused.
+    enum Decision: Equatable { case newer, same, older, invalid }
+    static func decision(remoteBuild: String?, installedBuild: String?,
+                         remoteVersion: String? = nil, installedVersion: String? = nil) -> Decision {
+        guard let rb = remoteBuild, let ib = installedBuild,
+              let a = components(rb), let b = components(ib) else { return .invalid }
+        if a == b { return .same }
+        if a.lexicographicallyPrecedes(b) { return .older }
+        if let rv = remoteVersion.flatMap(components), let iv = installedVersion.flatMap(components),
+           rv.lexicographicallyPrecedes(iv) { return .older }
+        return .newer
+    }
+    static func acceptsUpdate(remoteBuild: String?, installedBuild: String?,
+                              remoteVersion: String? = nil, installedVersion: String? = nil) -> Bool {
+        decision(remoteBuild: remoteBuild, installedBuild: installedBuild,
+                 remoteVersion: remoteVersion, installedVersion: installedVersion) == .newer
+    }
     struct Notes: Decodable {
         let releaseNotes: [String: String]?
     }

@@ -1256,8 +1256,12 @@ final class AppsStore: ObservableObject {
         // Gate every supplied update before network, credential, certificate or signing work.
         // Same-build repair uses the running bundle (source == nil), never a stale external archive.
         if !Self.isSetupMode, let source {
-            let candidate = NSDictionary(contentsOf: source.appendingPathComponent("Info.plist"))?["CFBundleVersion"] as? String
-            guard UpdaterMetadata.isNewer(remote: candidate, installed: MirsaUpdater.currentBuild) else {
+            let candidateInfo = NSDictionary(contentsOf: source.appendingPathComponent("Info.plist"))
+            let candidate = candidateInfo?["CFBundleVersion"] as? String
+            // Downgrade guard: equal/older build, or an older marketing version, never installs.
+            guard UpdaterMetadata.acceptsUpdate(remoteBuild: candidate, installedBuild: MirsaUpdater.currentBuild,
+                    remoteVersion: candidateInfo?["CFBundleShortVersionString"] as? String,
+                    installedVersion: MirsaUpdater.currentVersion) else {
                 error = tr("The update is not newer than this copy.", "التحديث مو أحدث من نسختك.")
                 return
             }
@@ -1332,6 +1336,8 @@ final class AppsStore: ObservableObject {
             // Never carry an old handoff along; Setup writes a fresh one.
             try? fm.removeItem(at: copy.appendingPathComponent(Self.handoffName))
             try? fm.removeItem(at: copy.appendingPathComponent(Self.handoffPairingName))
+            // The a-Shell installer's one-time handoff key belongs to that install only.
+            try? fm.removeItem(at: copy.appendingPathComponent(MirsaInstallHandoff.bundleFileName))
             if Self.isSetupMode {
                 let kc = Keychain.exportAll()
                 if let d = try? JSONSerialization.data(withJSONObject: kc) {

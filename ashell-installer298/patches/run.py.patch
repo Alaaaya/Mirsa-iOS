@@ -1,0 +1,54 @@
+--- a/run.py
++++ b/run.py
+@@ -481,6 +481,19 @@
+                     else:
+                         from mirsa_ashell.provision_resume import profile_for
+                         profiles={bundle:profile_for(private,session,team,app_ids[bundle],cert,udid,bundle)}
++            # 2.9.8: one-time handoff key sealed into the app by THIS signature.
++            # Failure here never blocks the install; Mirsa then asks for one sign-in.
++            handoff_binding = None
++            if UPDATE_MODE:
++                try:
++                    from mirsa_install_handoff import new_binding, inject_binding
++                    handoff_binding = new_binding(bundle, team.team_id)
++                    staged_ipa = tmp / 'handoff-input.ipa'
++                    inject_binding(ipa_path, staged_ipa, handoff_binding)
++                    ipa_path = str(staged_ipa)
++                except Exception:
++                    handoff_binding = None
++                    progress('Session handoff could not be prepared for this install. Mirsa will ask for one sign-in.')
+             ui.begin('signing')
+             with diagnostic_stage("local-signing"):
+                 # Diagnostics only: fixed step labels, elapsed-second progress and
+@@ -528,8 +541,29 @@
+             if result.cleanup_warning:
+                 ui.end('cleanup', 'warn', status_text='warn')
+                 progress('Warning only: staging cleanup failed after confirmed installation. The update is installed.')
+-            ui.end('handoff', 'skipped', status_text='skipped')
+-            progress('Session handoff skipped: Mirsa has no compatible consumer. No session handoff file was created.')
++            if handoff_binding is None:
++                ui.end('handoff', 'skipped', status_text='skipped')
++                progress('Session handoff skipped. Open Mirsa and sign in once.')
++            else:
++                ui.begin('handoff')
++                try:
++                    from mirsa_install_handoff import seal, deliver, session_json
++                    from device_transport.pairing.identity import PairingRecord
++                    pairing_xml = PairingRecord.load(Path(state_dir) / 'pairing.plist').remote_only_xml()
++                    try:
++                        session_payload = session_json(email, account.spd["adsid"], token.token, token.duration,
++                            token.expiry, team.team_id, provider.url, provider.state().to_plist_bytes())
++                    except Exception:
++                        session_payload = None  # pairing still goes over; Mirsa asks for one sign-in
++                    deliver(transport.session, bundle, seal(handoff_binding, pairing_xml, session_payload))
++                    ui.end('handoff', 'done', status_text='done')
++                    progress('Pairing and session handed to Mirsa. Open Mirsa now (within 30 minutes) to finish.'
++                             if session_payload else 'Pairing handed to Mirsa. Open Mirsa and sign in once.')
++                except Exception:
++                    ui.end('handoff', 'warn', status_text='warn')
++                    progress('Session handoff could not be delivered. Mirsa is installed; open it and sign in once.')
++                finally:
++                    handoff_binding = None
+             ui.styled('Mirsa installation completed. Launch has not been tested.' if UPDATE_MODE else 'Installed. This signature test app closes when opened. It contains no account data.', 'green', bold=True, mark='done')
+             if UPDATE_MODE and SIGN_IN_HINT[0]:
+                 ui.styled(SIGN_IN_HINT[0], 'dim')

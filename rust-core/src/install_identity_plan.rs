@@ -1,6 +1,6 @@
 //! Pure update-signing plan. Inputs must be observed installed metadata, never
 //! source-IPA identity masquerading as an installed snapshot. No device mutation.
-use super::{authorized, field, identifier, Identity, APP, TEAM, KEYCHAIN, GROUPS};
+use super::{authorized, field, identifier, shown, shown_set, Identity, APP, TEAM, KEYCHAIN, GROUPS};
 use plist::{Dictionary, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,102 @@ impl PlanError {
                 "Update signing stopped to preserve existing data: The selected profile does not allow the installed app identity. Nothing was uninstalled.",
         }
     }
+}
+
+impl PlanError {
+    /// The fixed reason plus WHICH field differs, installed versus this update
+    /// (or the selected profile). Identifier values only, never credentials.
+    pub(super) fn update_signing_message_with(self, detail: Option<String>) -> String {
+        let fixed = self.update_signing_message();
+        match detail {
+            Some(d) if !d.is_empty() => {
+                let head = fixed.trim_end_matches(" Nothing was uninstalled.");
+                format!("{head} Differs ({d}). Nothing was uninstalled.")
+            }
+            _ => fixed.to_owned(),
+        }
+    }
+}
+
+/// Describe the first concrete difference behind a failed plan. Pure; reads
+/// only the observed installed metadata, the proposed entitlements and the
+/// selected profile that plan() already received.
+pub(super) fn explain(
+    error: PlanError,
+    observed: &ObservedNode<'_>,
+    final_bundle_id: &str,
+    proposed: &Dictionary,
+    selected_profile: &Dictionary,
+    selected_profile_team: &str,
+) -> Option<String> {
+    let old = observed.installed.map(Identity::installed);
+    let new = Identity::entitlements(proposed);
+    let allowed = Identity::entitlements(selected_profile);
+    let mut out = Vec::new();
+    match error {
+        PlanError::BundleChangeNeedsExplicitIntent | PlanError::InstalledIdentityDoesNotMatchBundle => {
+            out.push(format!("bundle installed {} vs update {}", shown(Some(observed.bundle_id)), shown(Some(final_bundle_id))));
+            if let Some(app) = old.as_ref().and_then(|o| o.app.as_deref()) {
+                if app.split_once('.').map(|(_, s)| s) != Some(observed.bundle_id) {
+                    out.push(format!("installed app identity {} does not end with that bundle", shown(Some(app))));
+                }
+            }
+        }
+        PlanError::ExistingInstallNeedsUpdateIntent => {
+            out.push(format!("bundle {} is already installed", shown(Some(final_bundle_id))));
+        }
+        PlanError::InstalledMetadataUnknown => match old.as_ref() {
+            None => out.push(format!("no installed metadata for bundle {}", shown(Some(observed.bundle_id)))),
+            Some(o) => {
+                if o.app.is_none() { out.push("installed app identity is unreadable".into()); }
+                if o.team.is_none() { out.push("installed team is unreadable".into()); }
+                if o.keychain.is_none() {
+                    let raw = observed.installed.and_then(|v| v.as_dictionary())
+                        .and_then(|d| d.get("Entitlements")).and_then(|e| e.as_dictionary())
+                        .and_then(|e| e.get(KEYCHAIN)).and_then(|v| v.as_array())
+                        .map(|a| a.iter().filter_map(|v| v.as_string()).map(|v| shown(Some(v))).collect::<Vec<_>>().join(" + "));
+                    out.push(format!("installed keychain groups unreadable (found {})", raw.unwrap_or_else(|| "a non-list value".into())));
+                }
+                if o.groups.is_none() { out.push("installed app groups are unreadable".into()); }
+            }
+        },
+        PlanError::SelectedProfileDoesNotAuthorizeInstalledIdentity => {
+            let o = old.unwrap_or_default();
+            let profile_team = field(selected_profile, TEAM);
+            if o.team.is_some() && profile_team.as_deref() != o.team.as_deref() {
+                out.push(format!("team installed {} vs signing profile {}", shown(o.team.as_deref()), shown(profile_team.as_deref())));
+            } else if selected_profile_team != profile_team.as_deref().unwrap_or("") {
+                out.push(format!("signing account team {} vs profile team {}", shown(Some(selected_profile_team)), shown(profile_team.as_deref())));
+            }
+            let app_ok = |want: Option<&str>| match (want, selected_profile.get(APP)) {
+                (Some(w), Some(a)) => super::nested::authorized(&Value::String(w.into()), a),
+                _ => false,
+            };
+            if o.app.is_some() && !app_ok(o.app.as_deref()) {
+                out.push(format!("app identity installed {} vs profile allows {}", shown(o.app.as_deref()), shown(allowed.app.as_deref().or(field(selected_profile, APP).as_deref()))));
+            }
+            for (key, label, installed_set) in [(KEYCHAIN, "keychain groups", o.keychain.as_ref()), (GROUPS, "app groups", o.groups.as_ref())] {
+                let Some(set) = installed_set else { continue };
+                if set.is_empty() { continue; }
+                let request = Value::Array(set.iter().cloned().map(Value::String).collect());
+                let granted = selected_profile.get(key)
+                    .is_some_and(|a| super::nested::authorized(&request, a));
+                if !granted {
+                    let profile_set = if key == KEYCHAIN { allowed.keychain.as_ref() } else { allowed.groups.as_ref() };
+                    out.push(format!("{label} installed {} vs profile allows {}", shown_set(Some(set)), shown_set(profile_set)));
+                }
+            }
+            for (k, _) in proposed.iter() {
+                if out.len() >= 4 { break; }
+                if [APP, TEAM, KEYCHAIN, GROUPS].contains(&k.as_str()) { continue; }
+                if selected_profile.get(k).is_none() {
+                    out.push(format!("entitlement {} is not in the signing profile", shown(Some(k))));
+                }
+            }
+            if out.is_empty() && new.app.is_none() { out.push("this update has no app identity".into()); }
+        }
+    }
+    if out.is_empty() { None } else { Some(out.join("; ")) }
 }
 
 /// This is intentionally NOT Deserialize. A caller must supply the snapshot

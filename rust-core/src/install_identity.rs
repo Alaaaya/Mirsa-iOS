@@ -26,12 +26,60 @@ fn identifier(s: &str) -> Option<String> {
 fn field(d: &Dictionary, key: &str) -> Option<String> {
     d.get(key)?.as_string().and_then(identifier)
 }
+/// Keychain access groups may legitimately be the free-provisioning team
+/// wildcard `TEAMID.*` (exactly what an installed Mirsa 8.544.44 carries).
+/// Only a single trailing `.*` after a strict identifier is accepted; the
+/// wildcard is preserved verbatim, never expanded or invented.
+fn access_group(s: &str) -> Option<String> {
+    match s.strip_suffix(".*") {
+        Some(prefix) => identifier(prefix).filter(|p| !p.contains('*')).map(|_| s.to_owned()),
+        None => identifier(s),
+    }
+}
 fn groups(d: &Dictionary, key: &str) -> Option<BTreeSet<String>> {
+    // Application groups stay strict; only keychain groups accept `PREFIX.*`.
+    let parse: fn(&str) -> Option<String> = if key == KEYCHAIN { access_group } else { identifier };
     match d.get(key) {
         None => Some(BTreeSet::new()),
         Some(Value::Array(a)) if a.len() <= 256 =>
-            a.iter().map(|v| v.as_string().and_then(identifier)).collect(),
+            a.iter().map(|v| v.as_string().and_then(parse)).collect(),
         _ => None,
+    }
+}
+/// Bounded, user-readable rendering of an observed identity value. Values are
+/// identifiers (bundle, team, groups), never credentials; anything outside the
+/// identifier alphabet is dropped so no free text can ride along.
+fn shown(value: Option<&str>) -> String {
+    match value {
+        None => "unknown".into(),
+        Some(v) => {
+            let clean: String = v.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '*')).take(120).collect();
+            if clean.is_empty() { "unknown".into() } else { clean }
+        }
+    }
+}
+fn shown_set(value: Option<&BTreeSet<String>>) -> String {
+    match value {
+        None => "unreadable".into(),
+        Some(s) if s.is_empty() => "none".into(),
+        Some(s) => s.iter().take(8).map(|v| shown(Some(v))).collect::<Vec<_>>().join(" + "),
+    }
+}
+/// Human wording for preflight reason codes (no long camel-case tokens, which
+/// the Swift privacy boundary would replace with an opaque marker).
+fn reason_text(reason: &str) -> &'static str {
+    match reason {
+        "identityMismatch" => "app identity or team differs from the installed app",
+        "identityMetadataMissing" => "installed or signed identity metadata is missing",
+        "dataAccessGroupsChanged" => "keychain or app groups differ from the installed app",
+        "dataAccessGroupsUnknown" => "keychain or app groups are unreadable",
+        "extensionMetadataMissing" => "an extension is not installed with this identity",
+        "signedMetadataMissing" | "signedEntitlementsUnknown" | "signedExecutableUnknown" =>
+            "the signed build has unreadable identity metadata",
+        "signedProfileUnknown" | "signedProfileDoesNotAuthorizeIdentity" =>
+            "the signing profile does not allow the installed identity",
+        "lookupUnavailable" => "installed app metadata could not be read",
+        _ => "identity metadata is unknown",
     }
 }
 #[derive(Clone, Default, Debug)]
@@ -180,6 +228,21 @@ fn stop(logger: &Logger, reason: &'static str) -> String {
     logger.log(envelope(UNKNOWN, None, &Identity::default(), &Decision::StopUnknown, reason));
     "Installation stopped to preserve existing data. Identity metadata is unknown or not authorized. A decision is needed; nothing was uninstalled.".to_owned()
 }
+/// Which field differs, installed value versus the value this update would sign.
+fn preflight_detail(id: &str, old: Option<&Identity>, new: &Identity, reason: &str) -> String {
+    let base = format!("Bundle {} stopped because {}.", shown(Some(id)), reason_text(reason));
+    let Some(old) = old else { return base };
+    let mut diffs = Vec::new();
+    if old.app != new.app { diffs.push(format!("app identity installed {} vs update {}", shown(old.app.as_deref()), shown(new.app.as_deref()))); }
+    if old.team != new.team { diffs.push(format!("team installed {} vs update {}", shown(old.team.as_deref()), shown(new.team.as_deref()))); }
+    if old.keychain != new.keychain || old.keychain.is_none() {
+        diffs.push(format!("keychain groups installed {} vs update {}", shown_set(old.keychain.as_ref()), shown_set(new.keychain.as_ref())));
+    }
+    if old.groups != new.groups || old.groups.is_none() {
+        diffs.push(format!("app groups installed {} vs update {}", shown_set(old.groups.as_ref()), shown_set(new.groups.as_ref())));
+    }
+    if diffs.is_empty() { base } else { format!("{base} Differs ({}).", diffs.join("; ")) }
+}
 pub(crate) async fn preflight(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<(), String> {
     preflight_with_setup(root, tunnel, logger, None).await
 }
@@ -201,15 +264,17 @@ async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger:
         let paths = signed.iter().map(|s| (s.relative_path.clone(), s.id.clone())).collect();
         expected.check_setup_lookup(main, &ids, &paths, &apps)?;
     }
-    let mut blocked = false;
+    let mut blocked: Option<String> = None;
     for s in &signed {
         let old = installed(&apps, &s.id, main).map(Identity::installed);
         let (decision, reason) = compare(old.as_ref(), &s.identity, apps.contains_key(main));
         logger.log(envelope(&s.id, old.as_ref(), &s.identity, &decision, reason));
-        blocked |= matches!(decision, Decision::StopMismatch | Decision::StopUnknown);
+        if blocked.is_none() && matches!(decision, Decision::StopMismatch | Decision::StopUnknown) {
+            blocked = Some(preflight_detail(&s.id, old.as_ref(), &s.identity, reason));
+        }
     }
-    if blocked {
-        return Err("Installation stopped to preserve existing data. Installed and signed identity or data-access groups differ, or metadata is unknown. A decision is needed; nothing was uninstalled.".into());
+    if let Some(detail) = blocked {
+        return Err(format!("Installation stopped to preserve existing data. {detail} A decision is needed; nothing was uninstalled."));
     }
     // Scope only. Apple trust, signature, expiry and device authorization remain
     // enforced by installation_proxy. Never report this as verified compatibility.

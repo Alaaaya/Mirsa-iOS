@@ -66,13 +66,30 @@ final class MirsaTokenHandoff: ObservableObject {
         self.acquireLease = acquireLease; self.ownsLease = ownsLease; self.sessionActive = sessionActive
     }
 
+    /// True when the signed keychain-access-groups grant the application identifier
+    /// group: either literally, or through the free-provisioning wildcard `TEAM.*`
+    /// that installed Mirsa 8.544.44 carries. No other wildcard shape is accepted.
+    nonisolated static func keychainGroupsCover(_ groups: [String], appID: String, team: String) -> Bool {
+        if groups.contains(appID) { return true }
+        return groups.contains { group in
+            guard group.hasSuffix(".*") else { return false }
+            let prefix = String(group.dropLast(1)) // keeps the trailing "."
+            return prefix == team + "." && appID.hasPrefix(prefix) && !prefix.contains("*")
+        }
+    }
+
     static func runtimeIdentity() throws -> MirsaTokenHandoffWire.Identity {
         guard let e = MirsaTokenHandoffRuntimeEntitlements(),
               let appID = e["application-identifier"] as? String,
               let team = e["com.apple.developer.team-identifier"] as? String,
               let groups = e["keychain-access-groups"] as? [String],
               let bundle = Bundle.main.bundleIdentifier,
-              groups.contains(appID), appID.hasSuffix("." + bundle) else { throw MirsaTokenHandoffWire.Failure.identity }
+              keychainGroupsCover(groups, appID: appID, team: team),
+              appID.hasSuffix("." + bundle) else { throw MirsaTokenHandoffWire.Failure.identity }
+        // The checked session item always lives in the access group named by the
+        // application identifier (TEAM.bundle). That value is stable across every
+        // in-place re-sign that preserves identity, unlike the signature, profile
+        // or the literal entitlement list (explicit group vs free `TEAM.*`).
         let identity = MirsaTokenHandoffWire.Identity(bundleID: bundle, teamID: team,
             applicationIdentifier: appID, keychainGroup: appID)
         try identity.check(["bundle_id": bundle, "team_id": team, "application_identifier": appID, "keychain_group": appID])
@@ -277,6 +294,30 @@ final class MirsaTokenHandoff: ObservableObject {
         state.pending = nil
         try store.save(state)
         invalidateApproval()
+        restoredThisLaunch = false
+    }
+
+    /// a-Shell installer handoff (MirsaInstallHandoff). Same checked Keychain item and
+    /// access group as every other session restore; nothing is activated here. The
+    /// consumed marker is written in the SAME save, so a replay can never re-apply.
+    /// An already stored, still valid session is never replaced by an installer copy.
+    func persistInstallerSession(_ tokenJSON: String?, consumedID: String) throws {
+        try requireForeground()
+        let identity = try identityProvider()
+        let store = storeProvider(identity.keychainGroup)
+        var state = try store.load()
+        guard state.lastConsumedID != consumedID else { throw MirsaInstallHandoff.Failure.consumed }
+        if let tokenJSON {
+            let data = Data(tokenJSON.utf8)
+            try Self.checkTokenShape(data, expectedTeam: identity.teamID)
+            let object = try MirsaTokenHandoffWire.canonicalObject(data, limit: MirsaTokenHandoffWire.payloadLimit)
+            let expiry = try MirsaTokenHandoffWire.integer(object, "token_expiry")
+            guard expiry == 0 || clock() < expiry else { throw MirsaTokenHandoffWire.Failure.expired }
+            let keep = state.active.map { $0.identity == identity && ($0.tokenExpiry == 0 || clock() < $0.tokenExpiry) } ?? false
+            if !keep { state.active = .init(stateJSON: data, tokenExpiry: expiry, identity: identity) }
+        }
+        state.lastConsumedID = consumedID
+        try store.save(state)
         restoredThisLaunch = false
     }
 

@@ -1,0 +1,17 @@
+--- a/adapter.py
++++ b/adapter.py
+@@ -434,8 +434,12 @@
+                 if attempted_upload:
+                     try:
+                         afc.remove(remote, timeout=45)
+-                    except Exception:
+-                        cleanup_warning = True
++                    except Exception as error:
++                        # installd consumes PublicStaging packages on a successful
++                        # install; AFC then reports ObjectNotFound (8). That is the
++                        # expected clean state, not a cleanup failure.
++                        if getattr(error, 'code', None) != 8:
++                            cleanup_warning = True
+                 _close(afc)
+         if cleanup_warning:
+             warnings.append('cleanup-failed')

@@ -65,7 +65,8 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
   [self.client URLProtocolDidFinishLoading:self];return;
  }
  NSArray *items=request[@"items"];
- if(items.count!=3)NSLog(@"Unexpected fallback fixture request action=%@ path=%@ itemCount=%lu",request[@"action"],self.request.URL.path,(unsigned long)items.count);
+ // Public fixture labels only; name every unexpected text so a regression is diagnosable from CI logs.
+ if(items.count!=3)NSLog(@"Unexpected fallback fixture request action=%@ path=%@ itemCount=%lu texts=%@",request[@"action"],self.request.URL.path,(unsigned long)items.count,[items valueForKey:@"text"]);
  assert([request[@"action"] isEqual:@"missing"] && items.count==3);
  @synchronized(MirsaFallbackProtocol.class){fixtureCalls++;fixtureItems=items.count;fixtureItemTexts=[items valueForKey:@"text"];}
  NSMutableArray *entries=[NSMutableArray array];
