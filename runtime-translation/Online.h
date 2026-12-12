@@ -173,18 +173,28 @@ static NSDictionary *OnlinePostPaged(NSString *action,NSArray *items,NSString *c
  NSURLSessionConfiguration *cfg=NSURLSessionConfiguration.ephemeralSessionConfiguration;
  cfg.timeoutIntervalForRequest=5;cfg.timeoutIntervalForResource=5;cfg.HTTPShouldSetCookies=NO;cfg.HTTPCookieStorage=nil;cfg.URLCache=nil;cfg.URLCredentialStorage=nil;
  MirsaNoRedirect *delegate=[MirsaNoRedirect new];delegate.maximumBodyBytes=items?65536:8*1024*1024;NSOperationQueue *callbacks=[NSOperationQueue new];callbacks.maxConcurrentOperationCount=1;
- NSURLSession *session=[NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:callbacks];
+ // Construct and start loading off the caller's run loop, not just delegate
+ // delivery. Startup refresh may be synchronous on main, whose run loop cannot
+ // service a protocol while this function waits for it. A delayed start must
+ // also become inert when the bounded request has already timed out.
+ __block NSURLSession *session=nil;
+ __block BOOL stopped=NO;
+ dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+  @synchronized(delegate){
+   if(stopped)return;
+   session=[NSURLSession sessionWithConfiguration:cfg delegate:delegate delegateQueue:callbacks];
+   [[session dataTaskWithRequest:req] resume];
+  }
+ });
  @try {
-  NSURLSessionDataTask *task=[session dataTaskWithRequest:req];[task resume];
   BOOL completed=dispatch_semaphore_wait(delegate.finished,dispatch_time(DISPATCH_TIME_NOW,6*NSEC_PER_SEC))==0;
-  if(!completed)[task cancel];
   // HTTP 403 alone is NOT authenticated explicit revocation. Never poison future launches.
   // Local DenyOnline() remains the explicit persistent revocation path.
   if(!completed || delegate.error || delegate.response.statusCode!=200 || !OnlineUsable())return nil;
   if(items && delegate.body.length>65536)return nil;
   id obj=[NSJSONSerialization JSONObjectWithData:delegate.body options:0 error:NULL];
   if([obj isKindOfClass:NSDictionary.class] && [obj[@"bundleId"] isEqual:onlineConfig[@"bundleId"]] && [obj[@"revision"] isEqual:onlineConfig[@"revision"]])return obj;
- } @finally {[session invalidateAndCancel];}
+ } @finally {@synchronized(delegate){stopped=YES;[session invalidateAndCancel];}}
  return nil;
 }
 static NSDictionary *OnlinePost(NSString *action,NSArray *items) { return OnlinePostPaged(action,items,nil,0); }

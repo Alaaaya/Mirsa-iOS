@@ -42,8 +42,27 @@ class RuntimeTests(unittest.TestCase):
   for token in ("i<10000", "RefreshOnlineDictionary();", "LoadOnlineCache();",
                 "onlinePositive.count==10000", "onlinePositive.count==20001",
                 "onlinePositive.count==50000", "fixtureDictionaryPageSize",
-                "fixtureLargeResponse", "8*1024*1024+1", "ApplyEmbeddedConfig"):
+                "FixtureOverflowBytes", "8*1024*1024+1", "ApplyEmbeddedConfig"):
    self.assertIn(token,smoke)
+ def test_overflow_fixture_request_isolation(self):
+  smoke=Path("NativePolicySmoke.m").read_text()
+  # A cancelled/late overflow probe must not enter the three-label batch mock.
+  helper=smoke.split("static NSUInteger FixtureOverflowBytes",1)[1].split("static NSUInteger fixtureOverflow",1)[0]
+  self.assertNotIn("fixtureDictionaryEntries",helper)
+  self.assertNotIn("onlineConfig",helper)
+  self.assertNotIn("fixtureLargeResponse",smoke)
+  for route,size in (("refresh","8*1024*1024+1"),("missing","65537")):
+   self.assertIn('if([request.URL.path isEqual:@"/overflow-'+route+'"])return '+size,helper)
+   self.assertIn('overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-'+route+'"',smoke)
+   self.assertIn("fixtureOverflow"+route.title()+"Calls==1",smoke)
+  clear=smoke.index("fixtureDictionaryEntries=nil;onlineConfig=largeConfig;")
+  late_checks=smoke.index("// Model a late startLoading",clear)
+  self.assertLess(clear,late_checks)
+  self.assertIn('assert(!FixtureOverflowBytes(',smoke[late_checks:])
+  # The real fallback batch/ordering assertions are not relaxed for overflow.
+  self.assertIn('assert([request[@"action"] isEqual:@"missing"] && items.count==3)',smoke)
+  self.assertIn("assert(fixtureCalls==1 && fixtureItems==3)",smoke)
+  self.assertIn("assert([fixtureItemTexts isEqualToArray:sources])",smoke)
  def test_scoped_contract(self):
   s=Path("Online.h").read_text()
   for token in ('@"missing"','@"consent":@YES','@"items"','@"s%lu"','OnlineExpiry','@"mrt1'):

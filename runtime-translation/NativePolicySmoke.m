@@ -8,7 +8,14 @@ static NSArray *fixtureItemTexts;
 // Generated public UI fixtures only, no production text, accounts or network.
 static NSArray *fixtureDictionaryEntries;
 static NSUInteger fixtureDictionaryPageSize; // 0 = one unpaged reply (old clients); >0 = slice by cursor/limit
-static NSData *fixtureLargeResponse;
+// Overflow probes outlive cancellation on a busy simulator. Select their reply
+// from the immutable request path, never a mutable global scenario flag.
+static NSUInteger FixtureOverflowBytes(NSURLRequest *request) {
+ if([request.URL.path isEqual:@"/overflow-refresh"])return 8*1024*1024+1;
+ if([request.URL.path isEqual:@"/overflow-missing"])return 65537;
+ return 0;
+}
+static NSUInteger fixtureOverflowRefreshCalls,fixtureOverflowMissingCalls;
 static NSString *FixtureSource(NSUInteger n) {
  NSMutableString *suffix=[NSMutableString string];
  do{[suffix insertString:[NSString stringWithFormat:@"%c",(int)('a'+n%26)] atIndex:0];n/=26;}while(n);
@@ -37,9 +44,21 @@ static NSTimeInterval FixtureNow(void){return 2000000010;}
   [stream close];body=data;
  }
  NSDictionary *request=[NSJSONSerialization JSONObjectWithData:body options:0 error:NULL];
- if(fixtureDictionaryEntries || fixtureLargeResponse){
+ NSUInteger overflowBytes=FixtureOverflowBytes(self.request);
+ if(fixtureDictionaryEntries || overflowBytes){
   NSData *reply;
-  if(fixtureLargeResponse){reply=fixtureLargeResponse;}
+  if(overflowBytes){
+   if([self.request.URL.path isEqual:@"/overflow-refresh"]){
+    assert([request[@"action"] isEqual:@"refresh"] && !request[@"items"]);
+    @synchronized(MirsaFallbackProtocol.class){fixtureOverflowRefreshCalls++;}
+   }else{
+    NSArray *probeItems=request[@"items"];
+    assert([request[@"action"] isEqual:@"missing"] && probeItems.count==1);
+    assert([probeItems[0][@"text"] isEqual:@"设置"]);
+    @synchronized(MirsaFallbackProtocol.class){fixtureOverflowMissingCalls++;}
+   }
+   reply=[NSMutableData dataWithLength:overflowBytes];
+  }
   else if(fixtureDictionaryPageSize>0){
    // Paged refresh fixture: the cursor is the index of the next entry
    // (an opaque string to the dylib, like the server's uuid cursor).
@@ -228,13 +247,24 @@ int main(int argc,char **argv) {@autoreleasepool {
  NSMutableDictionary *expired=[largeConfig mutableCopy];expired[@"expiresAt"]=@"2000-01-01T00:00:00Z";
  onlineConfig=expired;assert([Translate(last) isEqual:last]);onlineConfig=largeConfig;
  // Refresh response byte overflow fails closed without replacing the cache.
- fixtureLargeResponse=[NSMutableData dataWithLength:8*1024*1024+1];
+ NSMutableDictionary *overflowConfig=[largeConfig mutableCopy];
+ overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-refresh";onlineConfig=overflowConfig;
  assert(!OnlinePost(@"refresh",nil));
+ @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRequests==1);}
+ @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRefreshCalls==1);}
  assert(onlinePositive.count==10000 && [[NSUserDefaults.standardUserDefaults objectForKey:DictionaryCacheKey()] isEqual:cached]);
  // Missing retains its separate 64KiB transport cap even for these larger apps.
- fixtureLargeResponse=[NSMutableData dataWithLength:65537];
+ overflowConfig=[largeConfig mutableCopy];
+ overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-missing";onlineConfig=overflowConfig;
  assert(!OnlinePost(@"missing",@[@{@"id":@"s0",@"text":@"设置"}]));
- fixtureLargeResponse=nil;fixtureDictionaryEntries=nil;
+ @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRequests==2);}
+ @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowMissingCalls==1);}
+ fixtureDictionaryEntries=nil;onlineConfig=largeConfig;
+ // Model a late startLoading after the overflow scenario has ended. Its route
+ // and size stay correct even when all shared dictionary state is cleared.
+ assert(FixtureOverflowBytes([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://staging.fixture.invalid/overflow-refresh"]])==8*1024*1024+1);
+ assert(FixtureOverflowBytes([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://staging.fixture.invalid/overflow-missing"]])==65537);
+ assert(!FixtureOverflowBytes([NSURLRequest requestWithURL:[NSURL URLWithString:@"https://staging.fixture.invalid/runtime"]]));
  // Unknown-length chunked overflow is rejected by the actual delegate as well.
  // A session satisfies the delegate API nonnull contract; no task is created.
  NSURLSession *probeSession=[NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
