@@ -60,15 +60,11 @@ struct MirsaTokenHandoffPresentation: ViewModifier {
         .task {
             guard PortableBackup43Startup.failure == nil, MirsaTokenHandoff.enabled, !AppsStore.isSetupMode, !MirsaUITestHarness.active else { return }
             MirsaTokenHandoff.configureIntegratedBridge()
-            if scenePhase == .active {
-                // a-Shell first-run handoff (pairing + session) before the normal checked restore.
-                await MirsaInstallHandoff.shared.consumeIfPresent()
-                await receiver.foregrounded()
-            }
+            if scenePhase == .active { await receiver.foregrounded() }
         }
         .onChange(of: scenePhase) { _, phase in
             guard PortableBackup43Startup.failure == nil, MirsaTokenHandoff.enabled, !AppsStore.isSetupMode, !MirsaUITestHarness.active else { return }
-            if phase == .active { Task { await MirsaInstallHandoff.shared.consumeIfPresent(); await receiver.foregrounded() } }
+            if phase == .active { Task { await receiver.foregrounded() } }
             else { receiver.backgrounded() }
         }
         .onOpenURL { url in

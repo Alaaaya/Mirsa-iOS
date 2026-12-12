@@ -297,30 +297,6 @@ final class MirsaTokenHandoff: ObservableObject {
         restoredThisLaunch = false
     }
 
-    /// a-Shell installer handoff (MirsaInstallHandoff). Same checked Keychain item and
-    /// access group as every other session restore; nothing is activated here. The
-    /// consumed marker is written in the SAME save, so a replay can never re-apply.
-    /// An already stored, still valid session is never replaced by an installer copy.
-    func persistInstallerSession(_ tokenJSON: String?, consumedID: String) throws {
-        try requireForeground()
-        let identity = try identityProvider()
-        let store = storeProvider(identity.keychainGroup)
-        var state = try store.load()
-        guard state.lastConsumedID != consumedID else { throw MirsaInstallHandoff.Failure.consumed }
-        if let tokenJSON {
-            let data = Data(tokenJSON.utf8)
-            try Self.checkTokenShape(data, expectedTeam: identity.teamID)
-            let object = try MirsaTokenHandoffWire.canonicalObject(data, limit: MirsaTokenHandoffWire.payloadLimit)
-            let expiry = try MirsaTokenHandoffWire.integer(object, "token_expiry")
-            guard expiry == 0 || clock() < expiry else { throw MirsaTokenHandoffWire.Failure.expired }
-            let keep = state.active.map { $0.identity == identity && ($0.tokenExpiry == 0 || clock() < $0.tokenExpiry) } ?? false
-            if !keep { state.active = .init(stateJSON: data, tokenExpiry: expiry, identity: identity) }
-        }
-        state.lastConsumedID = consumedID
-        try store.save(state)
-        restoredThisLaunch = false
-    }
-
     /// Presence is independent of expiry: a failed/expired token must not fall through to password login.
     var hasPersistedTokenState: Bool {
         guard Self.enabled else { return false }

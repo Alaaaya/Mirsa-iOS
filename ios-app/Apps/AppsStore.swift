@@ -1337,7 +1337,7 @@ final class AppsStore: ObservableObject {
             try? fm.removeItem(at: copy.appendingPathComponent(Self.handoffName))
             try? fm.removeItem(at: copy.appendingPathComponent(Self.handoffPairingName))
             // The a-Shell installer's one-time handoff key belongs to that install only.
-            try? fm.removeItem(at: copy.appendingPathComponent(MirsaInstallHandoff.bundleFileName))
+            try? fm.removeItem(at: copy.appendingPathComponent("MirsaInstallHandoff.plist"))
             if Self.isSetupMode {
                 let kc = Keychain.exportAll()
                 if let d = try? JSONSerialization.data(withJSONObject: kc) {
