@@ -60,11 +60,14 @@ impl Snapshot {
         if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
         let observed = plan::ObservedNode { bundle_id: id,
             installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
-        // update_signing_message() is the fixed reason; the detail names the
-        // differing field with installed vs update values (identifiers only).
-        plan::plan(self.intent, &observed, id, false, proposed, selected, team)
-            .map_err(|e| e.update_signing_message_with(
-                plan::explain(e, &observed, id, proposed, selected, team)))
+        let result = plan::plan(self.intent, &observed, id, false, proposed, selected, team);
+        let detail = result.as_ref().err().and_then(|e|
+            plan::explain(*e, &observed, id, proposed, selected, team));
+        // Keep the complete fixed privacy-safe reason intact before appending
+        // identifier-only field diagnostics. Never format the raw planner error.
+        result
+            .map_err(|e| e.update_signing_message().to_owned())
+            .map_err(|fixed| plan::with_detail(fixed, detail))
     }
 }
 fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
