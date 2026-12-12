@@ -65,6 +65,11 @@ struct MirsaStyleShotHost: View {
         case "sources-delete-validation": SourcesDeleteValidationHost()
         case "dock-clearance-29": SourcesDock29ValidationHost()
         case "dock-apps-30": ContentView().onAppear { vm.selectedTab = .apps }
+        case "dock-apps-small-30":
+            ContentView()
+                .frame(width: 320, height: 568)
+                .clipped()
+                .onAppear { vm.selectedTab = .apps }
         case "certificate-parity-29": PersonalProjectDetailView(app: Self.fixturePersonalApp(1))
         case "store-preview-detail": ToolsStorePreviewShotHost(detail: true)
         case "store-preview-card": ToolsStorePreviewShotHost(detail: false)

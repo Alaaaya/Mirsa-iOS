@@ -169,19 +169,48 @@ struct AppsTab: View {
                         DownloadsList(store: store)
                     }
                 } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                        topSection
-                        grid
-                            .mirsaAppear(delay: 0.1)
+                ScrollViewReader { scroll in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+                            topSection
+                            grid
+                                .id("apps-grid")
+                                .mirsaAppear(delay: 0.1)
+                        }
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.top, MirsaSpacing.xs)
+                        // Populated grids retain their existing trailing scroll room.
+                        .padding(.bottom, currentApps.isEmpty ? 0 : 96)
                     }
-                    .padding(.horizontal, MirsaSpacing.page)
-                    .padding(.top, MirsaSpacing.xs)
-                    // Keeps the last row clear of the floating + button.
-                    .padding(.bottom, 96)
+                    // Reserve the FAB's actual vertical lane for the empty card,
+                    // including the expanded dock. Extra content padding alone
+                    // would leave the description under the raised button.
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if currentApps.isEmpty {
+                            Color.clear
+                                .frame(height: MirsaSpacing.xl + MirsaTabBarMetrics.clearance
+                                       + dockState.expansionHeight + 58 + MirsaSpacing.s)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .mirsaStatusBarScrim()
+                    .onChange(of: dockState.expansionHeight) { _, _ in
+                        guard currentApps.isEmpty else { return }
+                        // Run after the new inset is laid out, so the existing
+                        // scroll position cannot leave the description occluded.
+                        DispatchQueue.main.async {
+                            withAnimation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
+                                scroll.scrollTo("apps-grid", anchor: .bottom)
+                            }
+                        }
+                    }
+                    .onAppear {
+                        guard currentApps.isEmpty else { return }
+                        DispatchQueue.main.async { scroll.scrollTo("apps-grid", anchor: .bottom) }
+                    }
                 }
-                .scrollIndicators(.hidden)
-                .mirsaStatusBarScrim()
                 }
 
             fab
@@ -457,6 +486,7 @@ struct AppsTab: View {
             } description: {
                 Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
                     .foregroundStyle(.white.opacity(0.7))
+                    .accessibilityIdentifier("apps-empty-description")
             } actions: {
                 Button { showPicker = true } label: {
                     Label(L.t("empty.import"), systemImage: "square.and.arrow.down")

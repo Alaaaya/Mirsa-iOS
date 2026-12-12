@@ -11,10 +11,11 @@ final class ExpandableDock27UITests: XCTestCase {
         let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         a.name = "dock30-" + name + "-ar"; a.lifetime = .keepAlways; add(a)
     }
-    private func launch() -> XCUIApplication {
+    private func launch(language: String = "ar", small: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-MirsaUITestHarness", "-MirsaStylePage", "dock-apps-30",
-                               "-mirsa.appLanguage", "ar", "-AppleLanguages", "(ar)", "-AppleLocale", "ar"]
+        app.launchArguments = ["-MirsaUITestHarness", "-MirsaStylePage", small ? "dock-apps-small-30" : "dock-apps-30",
+                               "-mirsa.appLanguage", language, "-AppleLanguages", "(\(language))", "-AppleLocale", language,
+                               "-mirsa.apps.homeLayout", "NO"]
         app.launch()
         return app
     }
@@ -44,6 +45,41 @@ final class ExpandableDock27UITests: XCTestCase {
         XCTAssertEqual(ai.frame.maxY, dock.frame.maxY, accuracy: 1, "AI circle must sit on the bar's bottom line")
     }
 
+    private func assertEmptyDescriptionClear(_ app: XCUIApplication, name: String) {
+        let description = app.staticTexts["apps-empty-description"]
+        let fab = app.descendants(matching: .any)["apps-fab"].firstMatch
+        XCTAssertTrue(description.waitForExistence(timeout: 10))
+        XCTAssertTrue(fab.exists)
+        let clear = NSPredicate { _, _ in
+            let text = description.frame
+            let button = fab.frame
+            return !text.isEmpty && !button.isEmpty && !text.intersects(button)
+                && text.minY >= app.frame.minY && text.maxY <= button.minY
+        }
+        wait(for: [XCTNSPredicateExpectation(predicate: clear, object: nil)], timeout: 8)
+        XCTAssertTrue(description.isHittable, "Empty-state explanation stays visible")
+        XCTAssertFalse(description.frame.intersects(fab.frame), "Real text and FAB frames must not intersect")
+        XCTAssertLessThanOrEqual(description.frame.maxY, fab.frame.minY)
+        let geometry = XCTAttachment(string: "description=\(description.frame) FAB=\(fab.frame)")
+        geometry.name = name + "-geometry"; geometry.lifetime = .keepAlways; add(geometry)
+        shot(name)
+    }
+
+    func testEmptyDescriptionAvoidsFabArabicAndEnglishSmallViewport() {
+        for language in ["ar", "en"] {
+            let app = launch(language: language, small: true)
+            defer { app.terminate() }
+            XCTAssertTrue(app.buttons["main-tab-Apps"].waitForExistence(timeout: 20))
+            assertEmptyDescriptionClear(app, name: "empty-small-" + language + "-compact")
+            app.buttons["main-tab-Apps"].tap()
+            XCTAssertTrue(app.otherElements["dock-expanded-card"].waitForExistence(timeout: 5))
+            assertEmptyDescriptionClear(app, name: "empty-small-" + language + "-expanded")
+            app.buttons["main-tab-Apps"].tap()
+            XCTAssertTrue(app.otherElements["dock-expanded-card"].waitForNonExistence(timeout: 5))
+            assertEmptyDescriptionClear(app, name: "empty-small-" + language + "-collapsed")
+        }
+    }
+
     func testTapActiveTabGrowsCardFromBarWithoutFabCollision() {
         let app = launch()
         let dock = app.otherElements["mirsa-tab-dock"]
@@ -58,7 +94,7 @@ final class ExpandableDock27UITests: XCTestCase {
         XCTAssertFalse(card.exists)
         assertTabsCrisp(app)
         assertMirsaAISeparateCircle(app, dock: dock)
-        shot("compact")
+        assertEmptyDescriptionClear(app, name: "compact")
 
         app.buttons["main-tab-Apps"].tap()
         XCTAssertTrue(card.waitForExistence(timeout: 5))
@@ -73,7 +109,7 @@ final class ExpandableDock27UITests: XCTestCase {
         wait(for: [XCTNSPredicateExpectation(predicate: moved, object: nil)], timeout: 5)
         XCTAssertLessThanOrEqual(fab.frame.maxY, card.frame.minY, "FAB must not overlap the expanded card")
         assertTabsCrisp(app)
-        shot("expanded")
+        assertEmptyDescriptionClear(app, name: "expanded")
 
         // Tapping the active tab again closes it; the FAB returns.
         app.buttons["main-tab-Apps"].tap()
