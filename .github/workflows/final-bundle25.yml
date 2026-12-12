@@ -124,6 +124,8 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
+      - name: Root-init staging launcher regression and old-launcher negative control
+        run: python3 scripts/test-runtime-staging-startup.py
       - name: Backend unit and schema type checks
         run: |
           node --test backend/runtime-translate/logic.test.mjs backend/mcp-translation-relay/extension.test.mjs backend/mcp-translation-relay/contract.test.mjs backend/mcp-translation-relay/routing.test.mjs
