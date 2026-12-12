@@ -31,8 +31,11 @@ snapshot_tests = [
     'no_inference_from_prefix_or_main_identity_for_unknown_extension',
     'fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups',
     'intent_is_explicit_and_unknown_is_not_sign_only',
+    'update_over_44_keeps_wildcard_keychain_and_groups_exactly',
+    'genuine_mismatch_still_stops_with_readable_field_and_values',
+    'unreadable_installed_keychain_value_is_named_not_opaque',
 ]
-snapshot_module='mod snapshot { use super::{plan,installed,setup_route45}; use plist::{Dictionary,Value}; use std::{collections::{BTreeMap,BTreeSet,HashMap},path::PathBuf};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n'+function(snapshot,'entry')+'\n'+function(snapshot,'parse_intent')+'\n'+'\n'.join('#[test] '+function(snapshot,name) for name in snapshot_tests)+'\n}'
+snapshot_module='mod snapshot { use super::{plan,installed,setup_route45}; use plist::{Dictionary,Value}; use std::{collections::{BTreeMap,BTreeSet,HashMap},path::PathBuf};\n'+snapshot_core+'\n'+function(snapshot,'identity')+'\n'+function(snapshot,'entry')+'\n'+function(snapshot,'parse_intent')+'\n'+function(snapshot,'installed44')+'\n'+function(snapshot,'free_profile')+'\n'+'\n'.join('#[test] '+function(snapshot,name) for name in snapshot_tests)+'\n}'
 
 with tempfile.TemporaryDirectory(prefix='setup-runtime45-') as tmp:
     p=Path(tmp);(p/'src').mkdir()

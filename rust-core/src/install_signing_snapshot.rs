@@ -351,9 +351,9 @@ mod tests {
         // Profile that does not grant the installed app group.
         let profile = free_profile("S72V3W2Y49", &format!("S72V3W2Y49.{main}"), "group.other.S72V3W2Y49");
         let err = snapshot.apply(&main, &profile, &profile, "S72V3W2Y49").unwrap_err();
-        assert!(err.starts_with("Update signing stopped to preserve existing data:"), "{err}");
+        assert!(err.starts_with(plan::PlanError::SelectedProfileDoesNotAuthorizeInstalledIdentity.update_signing_message()), "{err}");
         assert!(err.contains("app groups installed group.com.alaa.mirsa.S72V3W2Y49 vs profile allows group.other.S72V3W2Y49"), "{err}");
-        assert!(err.ends_with("Nothing was uninstalled."), "{err}");
+        assert!(err.ends_with("Differs (app groups installed group.com.alaa.mirsa.S72V3W2Y49 vs profile allows group.other.S72V3W2Y49)."), "{err}");
         assert!(!err.contains("[opaque]") && !err.contains("SelectedProfileDoesNotAuthorizeInstalledIdentity"));
         // Profile for another team.
         let profile = free_profile("ZZZZZ99999", &format!("ZZZZZ99999.{main}"), "group.com.alaa.mirsa.S72V3W2Y49");
