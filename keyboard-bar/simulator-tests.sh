@@ -48,12 +48,12 @@ if python3 - "$CONTAINER/Documents/KeyboardBarTests.json" "$PID" "$PWD/build/key
 import json,pathlib,sys,time,subprocess,os
 p=pathlib.Path(sys.argv[1]);pid=int(sys.argv[2]);out=pathlib.Path(sys.argv[3]);docs=p.parent
 shots=set()
-start=time.monotonic();sampled=False
-while time.monotonic()-start < 60:
+start=time.monotonic();sampled=False;sample=None
+while time.monotonic()-start < 180:
  if p.exists(): break
  for name in ('single','double'):
   if name not in shots and (docs/('shot-%s.ready'%name)).exists():
-   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=20);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
+   subprocess.run(['xcrun','simctl','io','booted','screenshot',str(out/('keyboard-%s.png'%name))],check=True,timeout=45);shots.add(name);(docs/('shot-%s.done'%name)).write_text('done')
  try: os.kill(pid,0)
  except ProcessLookupError: raise SystemExit('UIKit fixture process exited before writing result')
  if not sampled and time.monotonic()-start >= 10:
@@ -61,11 +61,14 @@ while time.monotonic()-start < 60:
   with (out/'sample-command.log').open('w') as log:
    try:
     subprocess.run(['/bin/ps','-p',str(pid),'-o','pid,stat,%cpu,etime,command'],stdout=log,stderr=log,timeout=5)
-    result=subprocess.run(['/usr/bin/sample',str(pid),'3','-file',str(out/'main-thread-sample.txt')],stdout=log,stderr=log,timeout=12)
-    log.write('sample exit='+str(result.returncode)+'\n')
+    sample=subprocess.Popen(['/usr/bin/sample',str(pid),'3','-file',str(out/'main-thread-sample.txt')],stdout=log,stderr=log)
+    log.write('sample pid='+str(sample.pid)+'\n')
    except (subprocess.TimeoutExpired,OSError) as error: log.write(str(error)+'\n')
  time.sleep(1)
-else: raise SystemExit('UIKit fixture did not produce its result within the 60-second fixture bound within the 610-second script budget')
+else: raise SystemExit('UIKit fixture did not produce its result within the 180-second fixture bound within the unchanged 610-second script budget')
+if sample is not None and sample.poll() is None:
+ try: sample.wait(timeout=5)
+ except subprocess.TimeoutExpired: sample.kill();sample.wait(timeout=5)
 result=json.loads(p.read_text());print(json.dumps(result,indent=2))
 assert result.get('passed') == 1 and not result.get('failures') and result.get('checks',0) >= 117 and shots == {'single','double'} and all((out/('keyboard-%s.png'%n)).stat().st_size > 10000 for n in shots),result
 PYRESULT

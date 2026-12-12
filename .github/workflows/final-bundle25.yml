@@ -232,6 +232,7 @@ jobs:
           python3 keyboard-bar/test_geometry.py
           python3 keyboard-bar/test_glass.py
           python3 scripts/test-fixture-diagnostics.py
+          python3 scripts/test-keyboard-fixture-lifecycle.py
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function -c keyboard-bar/Tests.m -o /tmp/mirsa-keyboard-uikit-tests.o

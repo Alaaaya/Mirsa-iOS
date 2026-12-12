@@ -1,6 +1,9 @@
 #import "KeyboardBar.m"
 static NSMutableArray *failures;
 static NSUInteger checks;
+static NSMutableArray *failureDetails;
+static NSString *fixtureStage;
+static id KBFixtureNumber(CGFloat value){if(isfinite(value))return @(value);return NSNull.null;}
 static NSUInteger protectedDirectoryRequests, protectedWriteRequests;
 static NSDictionary *protectionObservation;
 // Observe real Foundation calls, always forwarding unchanged arguments and results.
@@ -26,14 +29,17 @@ static NSURL *KBFixtureOutput(NSString *name){
     return [documents URLByAppendingPathComponent:name];
 }
 static void KBFixtureStage(NSString *stage){
-    NSDictionary *state=@{@"stage":stage,@"checks":@(checks),@"failures":failures?:@[]};
+    fixtureStage=stage;
+    NSDictionary *state=@{@"stage":stage,@"checks":@(checks),@"failures":failures?:@[],@"failureDetails":failureDetails?:@[]};
     [[NSJSONSerialization dataWithJSONObject:state options:0 error:nil] writeToURL:KBFixtureOutput(@"KeyboardBarProgress.json") atomically:YES];
 }
 static void KBFixtureException(NSException *exception){
-    NSDictionary *state=@{@"passed":@NO,@"checks":@(checks),@"failures":@[exception.name?:@"Exception",exception.reason?:@"Unknown"],@"scope":@"UIKit fixture exception"};
+    NSMutableArray *all=[failures mutableCopy]?:[NSMutableArray array];
+    [all addObject:exception.name?:@"Exception"];[all addObject:exception.reason?:@"Unknown"];
+    NSDictionary *state=@{@"passed":@NO,@"checks":@(checks),@"failures":all,@"failureDetails":failureDetails?:@[],@"scope":@"UIKit fixture exception"};
     [[NSJSONSerialization dataWithJSONObject:state options:0 error:nil] writeToURL:KBFixtureOutput(@"KeyboardBarTests.json") atomically:YES];
 }
-#define CHECK(expr) do {checks++;if(!(expr))[failures addObject:@#expr];}while(0)
+#define CHECK(expr) do {checks++;if(!(expr)){[failures addObject:@#expr];[failureDetails addObject:@{@"expression":@#expr,@"stage":fixtureStage?:@"startup"}];}}while(0)
 @interface KBFixtureHold : UILongPressGestureRecognizer
 @property(nonatomic) UIGestureRecognizerState fixtureState;
 @end
@@ -46,11 +52,12 @@ static void KBFixtureException(NSException *exception){
 @end
 @implementation KBFixtureApp
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options{
-    (void)app;(void)options;NSSetUncaughtExceptionHandler(KBFixtureException);failures=[NSMutableArray array];self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];self.window.rootViewController=[UIViewController new];[self.window makeKeyAndVisible];
+    (void)app;(void)options;NSSetUncaughtExceptionHandler(KBFixtureException);failures=[NSMutableArray array];failureDetails=[NSMutableArray array];self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];self.window.rootViewController=[UIViewController new];[self.window makeKeyAndVisible];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{@try{[self run];}@catch(NSException *exception){KBFixtureException(exception);}});return YES;
 }
 - (void)run{
     KBFixtureStage(@"begin");
+    CHECK(KBFixtureNumber(INFINITY)==NSNull.null);CHECK([KBFixtureNumber(42) isEqual:@42]);
     // Uses the real production view, not a second layout implementation.
     NSMutableArray *hierarchies=[NSMutableArray array];
     NSDictionary *savedPrefs=[KBPrefs() copy];
@@ -171,6 +178,7 @@ static void KBFixtureException(NSException *exception){
 - (void)holdStep:(NSUInteger)i field:(UITextField *)field{
     if(i>=7){[self remainingChecks:field];return;}
     KBFixtureStage([NSString stringWithFormat:@"hold-step-%lu",(unsigned long)i]);
+    CHECK(!KBSuspended);CHECK(field.isFirstResponder&&KBActiveField==field&&field.inputAccessoryView==KBShared);
     NSMutableDictionary *buttons=[KBShared valueForKey:@"buttons"];UIButton *right=buttons[@"right"];
     KBFixtureHold *hold=[KBFixtureHold new];[right addGestureRecognizer:hold];hold.fixtureState=UIGestureRecognizerStateBegan;
     [KBShared cursorHold:hold];NSTimer *timer=[KBShared valueForKey:@"repeat"];CHECK(timer.valid);
@@ -182,11 +190,12 @@ static void KBFixtureException(NSException *exception){
     if(i==5)[KBShared reload]; // intentional active-session reload remains covered
     if(i==6)[KBController detach:field];
     CHECK(!timer.valid);CHECK([KBShared valueForKey:@"repeat"]==nil);
+    if(i==3){[KBController foreground:nil];CHECK(!KBSuspended);}
     [right removeGestureRecognizer:hold];
     // End one interaction before beginning the next, with UIKit event-loop turns between sessions.
     [field resignFirstResponder];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/3),dispatch_get_main_queue(),^{
-        if(i+1<7){[KBController attach:field];[field becomeFirstResponder];}
+        if(i+1<7){[field becomeFirstResponder];[KBController attach:field];}
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/3),dispatch_get_main_queue(),^{[self holdStep:i+1 field:field];});
     });
 }
@@ -230,17 +239,19 @@ static void KBFixtureException(NSException *exception){
     CGRect barScreen=[win convertRect:[KBShared convertRect:KBShared.bounds toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
     UIView *cap=[KBShared valueForKey:@"toolCap"];
     CGRect capScreen=[win convertRect:[cap.superview convertRect:cap.frame toView:nil] toCoordinateSpace:win.screen.coordinateSpace];
-    CGFloat target=CGRectGetMinY(K);
+    CGFloat target=CGRectGetMinY(K);CHECK(isfinite(target));
     CHECK(KBShared.flushShift==0&&CGAffineTransformIsIdentity(KBShared.transform));
     CHECK(CGRectGetMaxY(cap.frame)<=CGRectGetMaxY(KBShared.bounds));
     // Independent edge: the window's keyboardLayoutGuide is computed by UIKit from the live keyboard, not from our notification heuristic.
     CGFloat guideTop=CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]);
     CHECK(isfinite(guideTop)); // Record the independent edge without guessing whether UIKit includes its accessory.
     CHECK(CGRectGetMaxY(capScreen)<=win.screen.bounds.size.height);
-    [self.diagnostics addObject:@{@"layout":mode?@"double":@"single",@"keyboardFrameEnd":NSStringFromCGRect(K),@"barScreen":NSStringFromCGRect(barScreen),@"capsuleScreen":NSStringFromCGRect(capScreen),@"targetKeyboardTop":@(target),@"flushShift":@(KBShared.flushShift),@"barSafeAreaBottom":@(KBShared.safeAreaInsets.bottom),@"windowSafeAreaBottom":@(win.safeAreaInsets.bottom),@"keyboardGuideTop":@(CGRectGetMinY([win convertRect:win.keyboardLayoutGuide.layoutFrame toCoordinateSpace:win.screen.coordinateSpace]))}];
+    [self.diagnostics addObject:@{@"layout":mode?@"double":@"single",@"keyboardFrameEnd":NSStringFromCGRect(K),@"barScreen":NSStringFromCGRect(barScreen),@"capsuleScreen":NSStringFromCGRect(capScreen),@"targetKeyboardTop":KBFixtureNumber(target),@"flushShift":KBFixtureNumber(KBShared.flushShift),@"barSafeAreaBottom":KBFixtureNumber(KBShared.safeAreaInsets.bottom),@"windowSafeAreaBottom":KBFixtureNumber(win.safeAreaInsets.bottom),@"keyboardGuideTop":KBFixtureNumber(guideTop)}];
     NSString *name=mode?@"double":@"single";
     [@"ready" writeToURL:KBFixtureOutput([NSString stringWithFormat:@"shot-%@.ready",name]) atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    NSURL *ack=KBFixtureOutput([NSString stringWithFormat:@"shot-%@.done",name]);NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+    NSURL *ack=KBFixtureOutput([NSString stringWithFormat:@"shot-%@.done",name]);
+    // Cold simulator capture exceeded the old 20s host bound. Keep ack longer than the 45s capture.
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:60];
     __weak KBFixtureApp *weakSelf=self;
     [NSTimer scheduledTimerWithTimeInterval:.2 repeats:YES block:^(NSTimer *timer){
         KBFixtureApp *me=weakSelf;if(!me){[timer invalidate];return;}
@@ -254,9 +265,13 @@ static void KBFixtureException(NSException *exception){
 }
 - (void)finish{
     KBFixtureStage(@"finish");
-    NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"keyboardMeasurements":self.diagnostics?:@[],@"fileProtectionObservation":protectionObservation?:@{},@"scope":@"UIKit fixture with real software keyboard in simulator, not arbitrary apps, device UI, clipboard prompt or SDK26 glass clearance"};
+    NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"failureDetails":failureDetails?:@[],@"passed":@(failures.count==0),@"keyboardMeasurements":self.diagnostics?:@[],@"fileProtectionObservation":protectionObservation?:@{},@"scope":@"UIKit fixture with real software keyboard in simulator, not arbitrary apps, device UI, clipboard prompt or SDK26 glass clearance"};
     NSURL *output=KBFixtureOutput(@"KeyboardBarTests.json");
-    [[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil] writeToURL:output atomically:YES];
+    NSError *jsonError=nil;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:&jsonError];
+    if(!data||![data writeToURL:output atomically:YES]){
+        [NSException raise:@"FixtureResultWriteFailed" format:@"%@",jsonError?:@"Could not write result"];
+    }
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(KBFixtureApp.class));}}
