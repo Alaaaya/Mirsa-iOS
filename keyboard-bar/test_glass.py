@@ -116,7 +116,7 @@ class Glass(unittest.TestCase):
         # diagnostics differ. Production ownership/geometry and original checks
         # remain frozen separately, never repin the original baseline.
         self.assertEqual(hashlib.sha256((ROOT/"keyboard-bar/Tests.m").read_bytes()).hexdigest(),
-                         "805bd6e1f4be5aaaabc75578337a9bae1f83d6c4f6aa547fa4fabb95cc2ece16")
+                         "cf1094e4b30b77f61b822ffa654d647a33fe308893fc44771f4af217bfa5c54f")
 
     def test_exact_reviewed43_integration_only(self):
         # Whole-file equality permits only the anchored additions above. Moving,

@@ -270,7 +270,7 @@ static void KBFixtureException(NSException *exception){
     NSError *jsonError=nil;
     NSData *data=[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:&jsonError];
     if(!data||![data writeToURL:output atomically:YES]){
-        [NSException raise:@"FixtureResultWriteFailed" format:@"%@",jsonError?:@"Could not write result"];
+        [NSException raise:@"FixtureResultWriteFailed" format:@"%@",jsonError.localizedDescription?:@"Could not write result"];
     }
 }
 @end
