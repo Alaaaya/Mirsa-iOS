@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import tempfile
+import shutil
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
@@ -38,19 +39,41 @@ with tempfile.TemporaryDirectory(prefix="update-reasons44-") as tmp:
         assert case not in reason
         assert not re.search(r"[A-Za-z0-9_+/=-]{24,}", reason)
     print("PASS: five distinct production Rust reasons compiled and executed", flush=True)
+    # Execute the current native report formatter too, not only a fabricated envelope.
+    native = (root / "rust-core/src/sideload.rs").read_text()
+    assert '.map_err(|e| rootcause::report!("{e}"))' in native
+    assert '.map_err(|e| format!("Signing failed: {e}"))' in native
+    (tmp / "Cargo.toml").write_text('[package]\nname="reasons-envelope46"\nversion="0.1.0"\nedition="2021"\n[dependencies]\nrootcause="0.12"\n')
+    shutil.copyfile(root / "rust-core/Cargo.lock", tmp / "Cargo.lock")
+    (tmp / "src").mkdir()
+    envelope = production + '\nfn main() {\n'
+    for case in cases:
+        envelope += ('let e = PlanError::' + case + '.update_signing_message().to_owned();\n'
+                     'let e = rootcause::report!("{e}");\n'
+                     'let out = format!("Signing failed: {e}");\n'
+                     'println!("\\u{001e}{out}");\n')
+    envelope += '}\n'
+    (tmp / "src/main.rs").write_text(envelope)
+    subprocess.run(["cargo", "build", "--manifest-path", str(tmp / "Cargo.toml")], check=True, timeout=180)
+    emitted = subprocess.check_output([str(tmp / "target/debug/reasons-envelope46")], text=True)
+    envelopes = [item.strip() for item in emitted.split("\x1e") if item.strip()]
+    assert len(envelopes) == 5
+    assert all(reason in wrapped for reason, wrapped in zip(reasons, envelopes))
+    print("PASS: production native rootcause envelope preserves all five fixed reasons", flush=True)
     if args.rust_only:
         print("Swift privacy boundary NOT executed (--rust-only)", flush=True)
     else:
         source = (root / "ios-app/MirsaDiagnosticPrivacy.swift").read_text()
         source += "\n" + (root / "ios-app/Apps/InstallErrorText.swift").read_text()
         source += "\nlet reasons: [String] = " + json.dumps(reasons) + "\n"
+        source += "\nlet envelopes: [String] = " + json.dumps(envelopes) + "\n"
         source += r'''
 let sentinels = ["sk_" + "live_" + "secretSentinel0123456789abcdef",
                  "ghp_" + "secretSentinel0123456789abcdef",
                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefgh"]
-for reason in reasons {
+for (reason, envelope) in zip(reasons, envelopes) {
     // Match the reported Rust error envelope, including redactable source names.
-    let raw = "Failed sign app\n/private/build/install_signing_snapshot.rs:284\n"
+    let raw = envelope + "\n/private/build/install_signing_snapshot.rs:284\n"
         + reason + "\nsrc/sideload.rs:505"
     for arabic in [false, true] {
         var safe = MirsaDiagnosticPrivacy.line(InstallErrorText.sanitize(raw, arabic: arabic))

@@ -526,6 +526,7 @@ async fn install(
     let identity_snapshot = crate::personal_sign::install_identity::signing::capture(
         &prepared, &crate::personal_sign::Options::default(), &install_intent, &mut tunnel, logger).await?
         .ok_or("Install identity intent is unknown.")?;
+    let observed_groups = identity_snapshot.registration_groups()?;
     let identity_planner = |id: &str, profile: &apple_codesign_quick::ProvisioningProfile, proposed: &plist::Dictionary| {
         identity_snapshot.apply(id, proposed, profile.entitlements(), profile.team_id())
             .map_err(|e| rootcause::report!("{e}"))
@@ -534,6 +535,7 @@ async fn install(
     let mut guard = session_lock().lock().await;
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
     let team = s.team.clone();
+    identity_snapshot.validate_registration_team(&team.team_id)?;
     progress(0.08, "Registering device");
     s.sideloader
         .get_dev_session()
@@ -556,6 +558,7 @@ async fn install(
             None,
             Some(&udid),
             Some(&identity_planner),
+            Some(&observed_groups),
         )
         .await
         .map_err(|e| format!("Signing failed: {e}"))?;

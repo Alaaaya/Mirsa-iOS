@@ -26,6 +26,33 @@ impl Snapshot {
         let current = Snapshot { main: main.into(), ids: ids.clone(), paths: paths.clone(), apps: HashMap::new(), intent };
         self.same_setup_route(&current)
     }
+    /// Configure Apple's registrations from observed data before requesting profiles.
+    /// This does not authorize signing; apply() still checks each selected profile.
+    pub(crate) fn validate_registration_team(&self, team: &str) -> Result<(), String> {
+        for id in &self.ids {
+            if let Some(value) = installed(&self.apps, id, &self.main) {
+                if super::Identity::installed(value).team.as_deref() != Some(team) {
+                    return Err("Update signing stopped [profile_team]: selected account differs from the installed team. Nothing was uninstalled.".into());
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn registration_groups(&self) -> Result<BTreeMap<String, Vec<String>>, String> {
+        let mut result = BTreeMap::new();
+        for id in &self.ids {
+            if let Some(value) = installed(&self.apps, id, &self.main) {
+                let identity = super::Identity::installed(value);
+                let app = identity.app.ok_or("Installed registration identity is unknown.")?;
+                if app.split_once('.').map(|(_, suffix)| suffix) != Some(id.as_str()) {
+                    return Err("Installed registration bundle differs from Lookup.".into());
+                }
+                let groups = identity.groups.ok_or("Installed application groups are unknown.")?;
+                result.insert(id.clone(), groups.into_iter().collect());
+            }
+        }
+        Ok(result)
+    }
     pub(crate) fn apply(&self, id: &str, proposed: &Dictionary,
         selected: &Dictionary, team: &str) -> Result<Dictionary, String> {
         if !self.ids.contains(id) { return Err("Update signing stopped: bundle was not in the observed inventory.".into()); }
@@ -190,17 +217,64 @@ mod tests {
         let mut d = Dictionary::new(); d.insert("Entitlements".into(), identity(app, "TEAM").into()); d.into()
     }
     #[test] fn snapshot_restores_main_and_each_extension_from_its_actual_profile() {
-        let ids = ["com.example.app", "com.example.app.extension"];
-        let snapshot = Snapshot { paths: BTreeMap::new(), main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
-            apps: ids.iter().map(|id| (id.to_string(), entry(&format!("OLD.{id}")))).collect(), intent: plan::Intent::UpdateInstall };
-        for id in ids {
-            let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"),
-                &identity(&format!("OLD.{id}"), "TEAM"), "TEAM").unwrap();
-            assert_eq!(planned["application-identifier"].as_string(), Some(format!("OLD.{id}").as_str()));
+        for ids in [
+            ["com.example.app", "com.example.app.extension"],
+            ["com.alaa.mirsa.S72V3W2Y49", "com.alaa.mirsa.activity.S72V3W2Y49"],
+        ] {
+            let apps = ids.iter().map(|id| {
+                let mut old = entry(&format!("OLD.{id}"));
+                let e = old.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+                e.insert("keychain-access-groups".into(), Value::Array(vec![format!("OLD.{id}.shared").into()]));
+                e.insert("com.apple.security.application-groups".into(), Value::Array(vec![format!("group.historical.{id}").into()]));
+                (id.to_string(), old)
+            }).collect();
+            let snapshot = Snapshot { paths: BTreeMap::new(), main: ids[0].into(), ids: ids.iter().map(|s| s.to_string()).collect(),
+                apps, intent: plan::Intent::UpdateInstall };
+            let groups = snapshot.registration_groups().unwrap();
+            for id in ids {
+                let selected = snapshot.apps[id].as_dictionary().unwrap()["Entitlements"].as_dictionary().unwrap();
+                let planned = snapshot.apply(id, &identity(&format!("NEW.{id}"), "TEAM"), selected, "TEAM").unwrap();
+                assert_eq!(planned["application-identifier"].as_string(), Some(format!("OLD.{id}").as_str()));
+                assert_eq!(planned["keychain-access-groups"], selected["keychain-access-groups"]);
+                assert_eq!(planned["com.apple.security.application-groups"], selected["com.apple.security.application-groups"]);
+                assert_eq!(groups[id], vec![format!("group.historical.{id}")]);
+            }
+            let main_profile = snapshot.apps[ids[0]].as_dictionary().unwrap()["Entitlements"].as_dictionary().unwrap();
+            assert!(snapshot.apply(ids[1], &identity(&format!("NEW.{}", ids[1]), "TEAM"), main_profile, "TEAM").is_err());
+            assert!(snapshot.apply("com.example.unobserved", &Dictionary::new(), &Dictionary::new(), "TEAM").is_err());
         }
-        assert!(snapshot.apply(ids[1], &identity("NEW.com.example.app.extension", "TEAM"),
-            &identity("OLD.com.example.app", "TEAM"), "TEAM").is_err());
-        assert!(snapshot.apply("com.example.unobserved", &Dictionary::new(), &Dictionary::new(), "TEAM").is_err());
+    }
+    #[test] fn observed_registration_groups_and_team_are_strict() {
+        // Confirmed main name, historical child fixture only, not device evidence.
+        let main = "com.alaa.mirsa.S72V3W2Y49";
+        let child = "com.alaa.mirsa.activity.S72V3W2Y49";
+        let mut old = entry(&format!("OLD.{main}"));
+        let ent = old.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        ent.insert("com.apple.security.application-groups".into(), Value::Array(vec!["group.old.not.derived".into()]));
+        ent.insert("keychain-access-groups".into(), Value::Array(vec!["OLD.historical.shared".into()]));
+        let mut snapshot = Snapshot { main: main.into(), ids: [main.into(), child.into()].into_iter().collect(),
+            paths: BTreeMap::new(), apps: [(main.into(), old)].into_iter().collect(), intent: plan::Intent::UpdateInstall };
+        assert!(snapshot.validate_registration_team("TEAM").is_ok());
+        assert!(snapshot.validate_registration_team("OTHER").is_err());
+        let map = snapshot.registration_groups().unwrap();
+        assert_eq!(map[main], vec!["group.old.not.derived"]);
+        assert!(!map.contains_key(child)); // No invented identity or groups.
+        let selected = snapshot.apps[main].as_dictionary().unwrap()["Entitlements"].as_dictionary().unwrap().clone();
+        for key in ["keychain-access-groups", "com.apple.security.application-groups"] {
+            let mut denied = selected.clone();
+            denied.remove(key);
+            assert!(snapshot.apply(main, &selected, &denied, "TEAM").is_err());
+        }
+        let ent = snapshot.apps.get_mut(main).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        ent.insert("com.apple.security.application-groups".into(), Value::Array(vec![]));
+        assert!(snapshot.registration_groups().unwrap()[main].is_empty());
+        let ent = snapshot.apps.get_mut(main).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        ent.insert("com.apple.security.application-groups".into(), "invalid-metadata".into());
+        assert!(snapshot.registration_groups().is_err());
+        let ent = snapshot.apps.get_mut(main).unwrap().as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        ent.insert("com.apple.security.application-groups".into(), Value::Array(vec![]));
+        ent.insert("application-identifier".into(), "OLD.wrong.bundle".into());
+        assert!(snapshot.registration_groups().is_err());
     }
     #[test] fn no_inference_from_prefix_or_main_identity_for_unknown_extension() {
         let id = "com.example.app";

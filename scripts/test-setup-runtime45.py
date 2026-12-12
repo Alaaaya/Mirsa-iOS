@@ -27,6 +27,7 @@ snapshot_tests = [
     'setup_route_must_stay_stable_until_upload',
     'same_id_nested_relocation_stops_before_upload',
     'snapshot_restores_main_and_each_extension_from_its_actual_profile',
+    'observed_registration_groups_and_team_are_strict',
     'no_inference_from_prefix_or_main_identity_for_unknown_extension',
     'fresh_snapshot_cannot_bypass_selected_profile_capabilities_or_groups',
     'intent_is_explicit_and_unknown_is_not_sign_only',
