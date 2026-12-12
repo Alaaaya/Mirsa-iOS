@@ -8,6 +8,16 @@ import subprocess
 import tempfile
 import shutil
 
+def swift_strings(values):
+    # JSON's ASCII-only \uXXXX form is not Swift's \u{XXXX} syntax.
+    # Preserve printable Unicode, while JSON still quotes backslashes/newlines.
+    return json.dumps(values, ensure_ascii=False)
+
+probe = ["●", "╰", "line\nnext", 'quote"', "back\\slash"]
+assert json.loads(swift_strings(probe)) == probe
+assert "●" in swift_strings(probe) and "╰" in swift_strings(probe)
+assert "\\u25cf" not in swift_strings(probe) and "\\u2570" not in swift_strings(probe)
+
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("--rust-only", action="store_true",
@@ -65,8 +75,8 @@ with tempfile.TemporaryDirectory(prefix="update-reasons44-") as tmp:
     else:
         source = (root / "ios-app/MirsaDiagnosticPrivacy.swift").read_text()
         source += "\n" + (root / "ios-app/Apps/InstallErrorText.swift").read_text()
-        source += "\nlet reasons: [String] = " + json.dumps(reasons) + "\n"
-        source += "\nlet envelopes: [String] = " + json.dumps(envelopes) + "\n"
+        source += "\nlet reasons: [String] = " + swift_strings(reasons) + "\n"
+        source += "\nlet envelopes: [String] = " + swift_strings(envelopes) + "\n"
         source += r'''
 let sentinels = ["sk_" + "live_" + "secretSentinel0123456789abcdef",
                  "ghp_" + "secretSentinel0123456789abcdef",
