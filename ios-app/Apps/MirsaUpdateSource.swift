@@ -44,7 +44,9 @@ enum MirsaUpdateSource {
     static func validate(_ m: MirsaUpdateManifest) -> Bool {
         m.schema == 1 && (m.bundle_id == nil || m.bundle_id == bundleID)
             && UpdaterMetadata.components(m.build) != nil
+            && UpdaterMetadata.components(m.version) != nil
             && m.ipa_url.scheme == "https" && m.ipa_url.host?.isEmpty == false
+            && m.ipa_url.user == nil && m.ipa_url.password == nil
             && m.sha256.count == 64 && m.sha256.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
 
@@ -57,9 +59,15 @@ enum MirsaUpdateSource {
     /// Fetch the configured manifest. nil = not configured or unusable.
     static func fetch() async -> MirsaUpdateManifest? {
         guard let url = configuredURL else { return nil }
+        return await fetch(from: url) { try await URLSession.shared.data(for: $0) }
+    }
+
+    /// The injected transport keeps fail-closed behavior testable without network or cache.
+    static func fetch(from url: URL,
+                      load: (URLRequest) async throws -> (Data, URLResponse)) async -> MirsaUpdateManifest? {
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         req.setValue("Mirsa", forHTTPHeaderField: "User-Agent")
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
+        guard let (data, response) = try? await load(req),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return decode(data)
     }

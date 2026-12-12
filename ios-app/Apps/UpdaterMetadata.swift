@@ -26,6 +26,9 @@ enum UpdaterMetadata {
                          remoteVersion: String? = nil, installedVersion: String? = nil) -> Decision {
         guard let rb = remoteBuild, let ib = installedBuild,
               let a = components(rb), let b = components(ib) else { return .invalid }
+        // Missing legacy metadata is allowed, but supplied malformed metadata is not.
+        if let remoteVersion, components(remoteVersion) == nil { return .invalid }
+        if let installedVersion, components(installedVersion) == nil { return .invalid }
         if a == b { return .same }
         if a.lexicographicallyPrecedes(b) { return .older }
         if let rv = remoteVersion.flatMap(components), let iv = installedVersion.flatMap(components),
