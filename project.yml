@@ -9,6 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"
+    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"
     MARKETING_VERSION: "2.9.8"
     CURRENT_PROJECT_VERSION: "8.544.46"
     TARGETED_DEVICE_FAMILY: "1"
