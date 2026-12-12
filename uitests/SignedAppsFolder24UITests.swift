@@ -10,12 +10,15 @@ final class SignedAppsFolder24UITests: XCTestCase {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let alert = springboard.alerts.firstMatch
         if alert.waitForExistence(timeout: 2) { alert.buttons.firstMatch.tap() }
-        let folder = app.buttons["projects-signed-folder"]
+        let folder = app.buttons["projects-signed-apps-card"]
         XCTAssertTrue(folder.waitForExistence(timeout: 25))
         let toggle = app.buttons["تبديل القائمة والشبكة"]
         XCTAssertTrue(toggle.exists)
-        XCTAssertLessThan(folder.frame.midX, toggle.frame.midX, "Arabic must keep the LTR header controls")
-        capture("Arabic-projects-folder-beside-plus")
+        let certificates = app.buttons["projects-certificates-card"]
+        XCTAssertTrue(certificates.exists)
+        XCTAssertLessThan(certificates.frame.midX, folder.frame.midX, "Arabic must keep the LTR projects cards")
+        XCTAssertEqual(certificates.frame.midY, folder.frame.midY, accuracy: 1)
+        capture("Arabic-projects-signed-card-beside-certificates")
         folder.tap()
         let share = app.buttons["signed-file-share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 15), "Real retained signing fixture must be listed")
@@ -82,8 +85,8 @@ final class SignedAppsFolder24UITests: XCTestCase {
                                "-mirsa.appLanguage", "ar", "-AppleLanguages", "(ar)", "-AppleLocale", "ar"]
         app.launch()
         defer { app.terminate() }
-        app.buttons["projects-signed-folder"].waitForExistence(timeout: 20)
-        app.buttons["projects-signed-folder"].tap()
+        app.buttons["projects-signed-apps-card"].waitForExistence(timeout: 20)
+        app.buttons["projects-signed-apps-card"].tap()
         let all = app.buttons["signed-folder-delete-all"]
         XCTAssertTrue(all.waitForExistence(timeout: 15))
         all.tap()

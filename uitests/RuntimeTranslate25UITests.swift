@@ -10,7 +10,7 @@ final class RuntimeTranslate25UITests: XCTestCase {
     func testArabicNativePendingNoticeIsModalOnceAndPersists() {
         let app = XCUIApplication(bundleIdentifier: "app.mirsa.tests.swiftui-refresh")
         let arguments = ["-BannerModalFixture", "-AppleLanguages", "(ar)", "-AppleLocale", "ar"]
-        let message = "في كم كلمة لسا مو معرّبة. سكّر التطبيق وارجع بعدين، بتتعرّب لحالها"
+        let message = "الترجمة عم تنزل على دفعات. ارجع بعد كم دقيقة وبتلاقي التطبيق معرّب، والباقي بيكمل لحالو."
         app.launchArguments = arguments + ["-ResetNotice"]
         app.launch()
         defer { app.terminate() }
