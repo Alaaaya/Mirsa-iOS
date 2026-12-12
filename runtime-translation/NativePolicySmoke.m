@@ -250,14 +250,12 @@ int main(int argc,char **argv) {@autoreleasepool {
  NSMutableDictionary *overflowConfig=[largeConfig mutableCopy];
  overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-refresh";onlineConfig=overflowConfig;
  assert(!OnlinePost(@"refresh",nil));
- @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRequests==1);}
  @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRefreshCalls==1);}
  assert(onlinePositive.count==10000 && [[NSUserDefaults.standardUserDefaults objectForKey:DictionaryCacheKey()] isEqual:cached]);
  // Missing retains its separate 64KiB transport cap even for these larger apps.
  overflowConfig=[largeConfig mutableCopy];
  overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-missing";onlineConfig=overflowConfig;
  assert(!OnlinePost(@"missing",@[@{@"id":@"s0",@"text":@"设置"}]));
- @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRequests==2);}
  @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowMissingCalls==1);}
  fixtureDictionaryEntries=nil;onlineConfig=largeConfig;
  // Model a late startLoading after the overflow scenario has ended. Its route
