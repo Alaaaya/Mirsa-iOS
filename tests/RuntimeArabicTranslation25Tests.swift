@@ -728,6 +728,16 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         throw RuntimeTranslationError.network
     }
 
+    // Explicit own-code fixture manifest, not an allow-any-extra baseline.
+    // The background payload adds these labels after the original three-label scan.
+    // The four manually seeded entries and seven previously reviewed payload labels
+    // retain their distinct provenance; a provider cannot impersonate either.
+    private static let signingSeed = ["Settings": "الإعدادات", "Save %@": "حفظ %@",
+                                      "%d items": "%d عنصر", "Runtime menu": "قائمة التطبيق"]
+    private static let signingBackground = ["Mirsa local notification": "إشعار Mirsa المحلي",
+        "audio": "الصوت", "data": "البيانات", "enabled": "مفعّل",
+        "main thread required": "مطلوب الخيط الرئيسي", "methods": "الطرق", "schema": "المخطط"]
+
     /// Kat-only staging intentionally queues unknown source revisions. Prepare the
     /// own-code fixture through the real public protocol, then wait for the private
     /// operator to save Kat-authored canonical entries. No translation/test override
@@ -758,15 +768,21 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
             var canonical: [String: String] = [:]
             for entry in entries {
                 guard let source = entry["source"] as? String, let value = entry["translation"] as? String,
-                      expected.contains(source),
-                      ArabicIPALocalizer.acceptable(source: source, translated: value) else {
+                      Self.signingSeed[source] != nil || Self.signingBackground[source] != nil,
+                      RuntimeArabicBackendTranslator.safeCanonicalEntry(source: source, value: value) else {
                     XCTFail("Scoped signing fixture refresh has invalid source/value schema or placeholders")
                     throw RuntimeTranslationError.invalid
                 }
                 // Historical provider entries are not Kat approval. Wait for the
                 // canonical CAS review instead of treating pending review as corruption.
+                if let background = Self.signingBackground[source] {
+                    XCTAssertEqual(entry["provenance"] as? String, "muse")
+                    XCTAssertEqual(value, background)
+                    continue
+                }
                 guard entry["provenance"] as? String == "kat" else { continue }
-                canonical[source] = value
+                XCTAssertEqual(value, Self.signingSeed[source])
+                XCTAssertNil(canonical.updateValue(value, forKey: source), "Duplicate scoped seed")
             }
             if Set(canonical.keys) == expected {
                 // Fixture setup has its own quota window. Keep the real per-minute
@@ -854,12 +870,17 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         for entry in entries {
             let source = try XCTUnwrap(entry["source"] as? String)
             let value = try XCTUnwrap(entry["translation"] as? String)
-            XCTAssertEqual(entry["provenance"] as? String, "kat")
-            XCTAssertTrue(ArabicIPALocalizer.acceptable(source: source, translated: value))
+            XCTAssertEqual(entry["provenance"] as? String,
+                           Self.signingSeed[source] == nil ? "muse" : "kat")
+            XCTAssertTrue(RuntimeArabicBackendTranslator.safeCanonicalEntry(source: source, value: value))
             XCTAssertNil(canonical.updateValue(value, forKey: source), "Duplicate scoped source")
         }
-        XCTAssertEqual(canonical, ["Settings": "الإعدادات", "Save %@": "حفظ %@",
-                                   "%d items": "%d عنصر", "Runtime menu": "قائمة التطبيق"])
+        let expectedCanonical = Self.signingSeed.merging(Self.signingBackground) { _, _ in
+            XCTFail("Fixture manifests must not overlap"); return ""
+        }
+        XCTAssertEqual(canonical, expectedCanonical, "Exact reviewed fixture manifest, no unapproved extras")
+        let validated = try RuntimeArabicBackendTranslator.canonicalDictionary(response, bundleID: id, revision: original)
+        XCTAssertEqual(validated.translations, canonical, "Raw export must pass unchanged strict client validation")
         XCTAssertEqual(embedded, canonical, "Signed dictionary must equal ALL canonical scoped entries, not just scanned strings")
         let scopeProof: [String: Any] = ["bundleId": id, "revision": original, "translations": canonical]
         try JSONSerialization.data(withJSONObject: scopeProof, options: [.sortedKeys])
@@ -953,6 +974,41 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         }
         var duplicate = good; duplicate["entries"] = [kat, kat]
         XCTAssertThrowsError(try parse(duplicate))
+    }
+
+    func testCanonicalRefreshStillRejectsNonArabicKeepDispositions() throws {
+        let bundle = "com.mirsa.fixture", revision = String(repeating: "a", count: 64)
+        // Export filtering must not be replaced by weakening strict client parsing.
+        for source in ["RIFF", "plist", "appex", "v16@?0@\"NSError\"8",
+                       "v20@?0B8@\"NSError\"12", "v24@?0@\"UIApplication\"8q16"] {
+            let response: [String: Any] = ["bundleId": bundle, "revision": revision, "entries": [
+                ["source": source, "translation": source, "provenance": "muse", "version": 1]
+            ]]
+            XCTAssertThrowsError(try RuntimeArabicBackendTranslator.canonicalDictionary(response,
+                bundleID: bundle, revision: revision), source)
+        }
+    }
+
+    func testWarmCanonicalScopeNeedsNoFastGroupsButUnresolvedSourcesDo() throws {
+        let bundle = "com.mirsa.fixture", revision = String(repeating: "a", count: 64)
+        let sources = ["Settings", "Save %@", "%d items", "Runtime menu"]
+        let entries: [[String: Any]] = sources.map { source in
+            ["source": source, "translation": Self.signingSeed[source]!, "provenance": "kat", "version": 1]
+        }
+        let canonical = try RuntimeArabicBackendTranslator.canonicalDictionary(
+            ["bundleId": bundle, "revision": revision, "entries": entries], bundleID: bundle, revision: revision)
+        let package = RuntimeTranslationPackage(translations: [:], online: nil, queueReceipts: [],
+            deferredReasons: [], canonicalDictionary: canonical, dictionaryErrors: [])
+        XCTAssertTrue(package.translations.isEmpty)
+        XCTAssertTrue(package.deferredReasons.isEmpty)
+        let scanned = sources.enumerated().map { ArabicIPALocalizer.Item(id: "s\($0.offset)", text: $0.element) }
+        let stored = try XCTUnwrap(package.canonicalDictionary).translations
+        XCTAssertEqual(stored, Self.signingSeed)
+        let missing = scanned.filter { stored[$0.text] == nil }
+        XCTAssertTrue(RuntimeArabicBackendTranslator.fastAttemptGroups(missing).isEmpty)
+        let cold = scanned + [ArabicIPALocalizer.Item(id: "cold", text: "Unreviewed menu")]
+        let groups = RuntimeArabicBackendTranslator.fastAttemptGroups(cold.filter { stored[$0.text] == nil })
+        XCTAssertEqual(groups.map { $0.map(\.text) }, [["Unreviewed menu"]])
     }
 
     func testCanonicalRefreshStillRejectsEntryCountAboveTwentyThousand() throws {

@@ -300,12 +300,16 @@ grant execute on function public.mirsa_runtime_store(text,text,text,jsonb) to se
 
 create or replace function public.mirsa_runtime_refresh(p_hash text,p_bundle text,p_revision text)
 returns jsonb language sql security definer set search_path='' as $$
+ -- Keep-as-is non-Arabic queue dispositions (binary/format fragments)
+ -- remain stored for deduplication but are not translation dictionary entries.
+ -- Apply the same predicate to rows, cursors, has_more and total below.
+ -- Arabic identity text is already valid Arabic and remains exportable.
  -- The capability (c.bundle_id=p_bundle) keeps the exact bundle ID; the
  -- labels (l.bundle_id=store bundle) live under the base bundle ID, so a
  -- .mirsa copy reads the official copy's dictionary (patch #10).
  select coalesce(jsonb_agg(jsonb_build_object('source',l.source,'translation',l.translation,'version',l.version,'provenance',coalesce(l.provenance,'kat')) order by l.id),'[]'::jsonb)
  from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=public.mirsa_runtime_store_bundle(p_bundle) and l.translation is not null;
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=public.mirsa_runtime_store_bundle(p_bundle) and l.translation is not null and (l.translation<>l.source or l.translation ~ '[؀-ۿ]');
 $$;
 revoke all on function public.mirsa_runtime_refresh(text,text,text) from public,anon,authenticated;
 grant execute on function public.mirsa_runtime_refresh(text,text,text) to service_role;
@@ -337,7 +341,7 @@ begin
  with page_window as (
   select l2.id,l2.source,l2.translation,l2.version,coalesce(l2.provenance,'kat') as provenance
   from public.mirsa_runtime_labels l2 join public.mirsa_runtime_caps c on c.user_id=l2.user_id and c.revision=l2.revision
-  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l2.bundle_id=sb and l2.translation is not null
+  where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l2.bundle_id=sb and l2.translation is not null and (l2.translation<>l2.source or l2.translation ~ '[؀-ۿ]')
   and (p_after is null or l2.id>p_after)
   order by l2.id limit lim
  ),
@@ -355,19 +359,19 @@ begin
  -- the byte bound), so its last row is the Nth smallest id overall.
  select id into last_id
  from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null and (l.translation<>l.source or l.translation ~ '[؀-ۿ]')
  and (p_after is null or l.id>p_after)
  order by l.id asc limit 1 offset greatest(jsonb_array_length(page)-1,0);
  if last_id is null then
   has_more := false;
  else
   select exists(select 1 from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
-   where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null
+   where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null and (l.translation<>l.source or l.translation ~ '[؀-ۿ]')
    and l.id>last_id) into has_more;
  end if;
  select count(*) into total_n
  from public.mirsa_runtime_labels l join public.mirsa_runtime_caps c on c.user_id=l.user_id and c.revision=l.revision
- where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null;
+ where c.token_hash=p_hash and not c.revoked and c.expires_at>clock_timestamp() and c.bundle_id=p_bundle and c.revision=p_revision and l.bundle_id=sb and l.translation is not null and (l.translation<>l.source or l.translation ~ '[؀-ۿ]');
  return jsonb_build_object('entries',page,'next',case when has_more then last_id::text else null end,'total',total_n);
 end $$;
 revoke all on function public.mirsa_runtime_refresh_page(text,text,text,uuid,integer) from public,anon,authenticated;

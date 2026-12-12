@@ -46,26 +46,24 @@ final class RuntimeStagingNetwork25Tests: XCTestCase {
             ArabicIPALocalizer.Item(id: "d", text: "Save changes")
         ]
         let revision = String(repeating: "ab", count: 32)
-        // Signing-time dictionary() tries the fast Gemini attempt first
-        // (patch #5): up to 8 groups / 20s for the still-untranslated
-        // visible texts, then stored-only. A fresh probe bundle has no
-        // stored translations, so the package either carries fresh Gemini
-        // Arabic (Gemini available) or is empty with a deferred reason
-        // (quota/throttled) — signing never stops either way, and the
-        // texts complete OTA after install. The attempt is bounded: the
-        // call must return well inside the signing window.
+        // A warm scope returns reviewed values in canonicalDictionary and makes
+        // no provider attempt. Only genuinely missing sources need a fast attempt.
+        // An empty incremental map is not a failure when canonical covers the scan.
         let started = Date()
         let package = try await translator.dictionary(bundleID: "com.example.stagingprobe", revision: revision, items: items)
         XCTAssertLessThan(Date().timeIntervalSince(started), 90, "fast Gemini attempt must stay bounded")
         let arabic = { (s: String) in s.unicodeScalars.contains { (0x0600...0x06FF).contains($0.value) } }
-        if package.translations.isEmpty {
+        let effective = (package.canonicalDictionary?.translations ?? [:])
+            .merging(package.translations) { reviewed, _ in reviewed }
+        let requested = Set(items.map(\.text))
+        if requested.contains(where: { effective[$0] == nil }) {
             XCTAssertFalse(package.deferredReasons.isEmpty && package.dictionaryErrors.isEmpty,
-                           "empty fast attempt must name its reason")
-        } else {
-            for (source, translated) in package.translations {
-                XCTAssertTrue(arabic(translated), "not Arabic: \(source)")
-                for spec in ["%d", "%@"] where source.contains(spec) { XCTAssertTrue(translated.contains(spec), "specifier lost in \(source)") }
-            }
+                           "unresolved requested sources must name their deferred/error reason")
+        }
+        for source in requested {
+            guard let translated = effective[source] else { continue }
+            XCTAssertTrue(arabic(translated), "not Arabic: \(source)")
+            for spec in ["%d", "%@"] where source.contains(spec) { XCTAssertTrue(translated.contains(spec), "specifier lost in \(source)") }
         }
         // Queue receipts, when the attempt posted groups, must be durable.
         for entry in package.queueReceipts {
