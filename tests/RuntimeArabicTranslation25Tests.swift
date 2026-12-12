@@ -25,7 +25,10 @@ private final class RuntimeRefreshCapProtocol27: URLProtocol {
     // Same InputStream approach as StubProtocol in OTATransportTests.
     // URLSession may convert an httpBody into httpBodyStream for URLProtocol.
     static func body(of request: URLRequest) throws -> Data {
-        if let body = request.httpBody { return body }
+        if let body = request.httpBody {
+            guard body.count <= 48 * 1024 else { throw RuntimeTranslationError.invalid }
+            return body
+        }
         guard let stream = request.httpBodyStream else { throw RuntimeTranslationError.invalid }
         stream.open()
         defer { stream.close() }
@@ -42,10 +45,14 @@ private final class RuntimeRefreshCapProtocol27: URLProtocol {
         do {
             let path = request.url!.path
             let data: Data
-            if path.contains("dictionary-oversized") { data = Data(repeating: 32, count: 256 * 1024 + 1) }
+            if path.contains("48k-boundary") {
+                let size = 48 * 1024 + (path.contains("plus-one") ? 1 : 0)
+                let empty = try JSONSerialization.data(withJSONObject: ["padding": ""])
+                data = try JSONSerialization.data(withJSONObject: ["padding": String(repeating: "a", count: size - empty.count)])
+            }
             else if path.contains("oversized") { data = Data(repeating: 32, count: 8 * 1_048_576 + 1) }
             else if path.contains("repeated-cursor") || path.contains("cyclic-cursor") {
-                let object = try JSONSerialization.jsonObject(with: Self.body(of: request)) as! [String: Any]
+                let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Self.body(of: request)) as? [String: Any])
                 let cursor = object["cursor"] as? String
                 let next = path.contains("cyclic") && cursor == "5000" ? "10000" : "5000"
                 data = try JSONSerialization.data(withJSONObject: [
@@ -256,6 +263,26 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertEqual(try RuntimeRefreshCapProtocol27.body(of: request), data)
     }
 
+    func testRefreshFixtureRejectsMissingAndOversizedBodies() {
+        let url = URL(string: "https://runtime-cap.example.invalid/fifty-thousand-paged")!
+        XCTAssertThrowsError(try RuntimeRefreshCapProtocol27.body(of: URLRequest(url: url)))
+        let oversized = Data(repeating: 32, count: 48 * 1024 + 1)
+        var direct = URLRequest(url: url)
+        direct.httpBody = oversized
+        XCTAssertThrowsError(try RuntimeRefreshCapProtocol27.body(of: direct))
+        var streamed = URLRequest(url: url)
+        streamed.httpBodyStream = InputStream(data: oversized)
+        XCTAssertThrowsError(try RuntimeRefreshCapProtocol27.body(of: streamed))
+    }
+
+    func testCanonicalResponseAcceptsExactlyTwentyThousandEntries() throws {
+        let data = try RuntimeRefreshCapProtocol27.dictionary(count: 20_000)
+        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let canonical = try RuntimeArabicBackendTranslator.canonicalDictionary(response,
+            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision)
+        XCTAssertEqual(canonical.translations.count, 20_000)
+    }
+
     func testFastGeminiAttemptGroupsAndBudget() {
         // Fast attempt chunking: <=128 items and <=8192 chars per group,
         // in scanner (visible-first) order; the attempt itself is capped
@@ -303,9 +330,9 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         }
     }
 
-    func testIssueAndMissingResponsesKeep48KiBCap() async {
-        for action in ["issue", "missing"] {
-            for path in ["known", "unknown"] {
+    func testNonRefreshResponsesKeep48KiBCap() async {
+        for action in ["issue", "dictionary", "missing"] {
+            for path in ["known", "unknown", "understated"] {
                 do {
                     _ = try await RuntimeTranslationHTTP().post(
                         URL(string: "https://runtime-cap.example.invalid/\(path)")!, token: "inert-fixture",
@@ -317,24 +344,23 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         }
     }
 
-    func testDictionaryResponsesUseServer256KiBCapForDeclaredAndStreamedLengths() async throws {
-        for path in ["known", "unknown"] {
-            let response = try await RuntimeTranslationHTTP().post(
-                URL(string: "https://runtime-cap.example.invalid/\(path)")!, token: "inert-fixture",
-                object: ["action": "dictionary"], configuration: capConfiguration27())
-            let data = try JSONSerialization.data(withJSONObject: response)
-            XCTAssertGreaterThan(data.count, 48 * 1024)
-            XCTAssertLessThan(data.count, 256 * 1024)
-            XCTAssertEqual((response["entries"] as? [[String: Any]])?.count, 910)
-        }
-        for suffix in ["known", "unknown", "understated"] {
-            do {
-                _ = try await RuntimeTranslationHTTP().post(
-                    URL(string: "https://runtime-cap.example.invalid/dictionary-oversized-\(suffix)")!,
-                    token: "inert-fixture", object: ["action": "dictionary"], configuration: capConfiguration27())
-                XCTFail("Dictionary responses above the server's 256 KiB cap must fail")
-            } catch RuntimeTranslationError.invalid { }
-            catch { XCTFail("Unexpected dictionary size rejection: \(error)") }
+    func testNonRefresh48KiBBoundaryByDeclaredAndActualLength() async throws {
+        for action in ["issue", "dictionary", "missing"] {
+            for length in ["known", "unknown", "understated"] {
+                let endpoint = "https://runtime-cap.example.invalid/48k-boundary-"
+                let accepted = try await RuntimeTranslationHTTP().post(
+                    URL(string: endpoint + length)!, token: "inert-fixture",
+                    object: ["action": action], configuration: capConfiguration27())
+                let data = try JSONSerialization.data(withJSONObject: accepted)
+                XCTAssertEqual(data.count, 48 * 1024)
+                do {
+                    _ = try await RuntimeTranslationHTTP().post(
+                        URL(string: endpoint + "plus-one-" + length)!, token: "inert-fixture",
+                        object: ["action": action], configuration: capConfiguration27())
+                    XCTFail("Even one byte above 48 KiB must be rejected")
+                } catch RuntimeTranslationError.invalid { }
+                catch { XCTFail("Unexpected boundary rejection: \(error)") }
+            }
         }
     }
 
@@ -929,13 +955,11 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertThrowsError(try parse(duplicate))
     }
 
-    func testCanonicalRefreshAcceptsAboveTwentyThousandWithinTransportBound() throws {
+    func testCanonicalRefreshStillRejectsEntryCountAboveTwentyThousand() throws {
         let data = try RuntimeRefreshCapProtocol27.dictionary(count: 20_001)
         let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertLessThan(data.count, 8 * 1_048_576)
-        let canonical = try RuntimeArabicBackendTranslator.canonicalDictionary(response,
-            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision)
-        XCTAssertEqual(canonical.translations.count, 20_001)
+        XCTAssertThrowsError(try RuntimeArabicBackendTranslator.canonicalDictionary(response,
+            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision))
     }
 
     func testRealSigningPipelineEmbedsTenThousandCanonicalTranslations() throws {

@@ -889,7 +889,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
     static func canonicalDictionary(_ response: [String: Any], bundleID: String,
                                     revision: String) throws -> RuntimeCanonicalDictionary {
         guard response["bundleId"] as? String == bundleID, response["revision"] as? String == revision,
-              let entries = response["entries"] as? [[String: Any]] else {
+              let entries = response["entries"] as? [[String: Any]], entries.count <= 20_000 else {
             throw RuntimeTranslationError.invalid
         }
         var table: [String: String] = [:], seen = Set<String>()
@@ -1084,13 +1084,9 @@ final class RuntimeTranslationHTTP: NSObject, URLSessionTaskDelegate, @unchecked
         guard response.statusCode == 200 else { throw RuntimeTranslationError.httpStatus(response.statusCode) }
         // Full canonical refreshes include runtime-learned labels, not just a
         // scanner batch. Match the server's bounded 8 MiB refresh contract.
-        // A dictionary reply carries the batch's translations plus its queue
-        // receipts and canonical entries (three copies of the batch's text),
-        // so a 128-item group of long labels exceeds 48 KiB: the dictionary
-        // action gets the server's matching 256 KiB bound. All other
-        // response types keep the smaller 48 KiB limit.
+        // Every non-refresh reply, including dictionary, retains the 48 KiB cap.
         let action = object["action"] as? String
-        let responseLimit = action == "refresh" ? 8 * 1_048_576 : action == "dictionary" ? 256 * 1024 : 48 * 1024
+        let responseLimit = action == "refresh" ? 8 * 1_048_576 : 48 * 1024
         guard response.expectedContentLength <= Int64(responseLimit) else { throw RuntimeTranslationError.invalid }
         var data = Data()
         for try await byte in bytes {
