@@ -44,6 +44,22 @@ class RuntimeTests(unittest.TestCase):
                 "onlinePositive.count==50000", "fixtureDictionaryPageSize",
                 "FixtureOverflowBytes", "8*1024*1024+1", "ApplyEmbeddedConfig"):
    self.assertIn(token,smoke)
+ def test_overflow_fixture_keeps_ui_loop_live(self):
+  smoke=Path("NativePolicySmoke.m").read_text()
+  helper=smoke.split("static NSDictionary *FixtureOnlinePost",1)[1].split("static NSString *FixtureSource",1)[0]
+  for token in ("assert(NSThread.isMainThread)", "dispatch_group_async", "result=OnlinePost(action,items)",
+                "dispatch_group_wait(group,DISPATCH_TIME_NOW)", "runMode:NSDefaultRunLoopMode",
+                "assert(deadline.timeIntervalSinceNow>0)", "dateWithTimeIntervalSinceNow:8"):
+   self.assertIn(token,helper)
+  self.assertIn('assert(!FixtureOnlinePost(@"refresh",nil))',smoke)
+  self.assertIn('assert(!FixtureOnlinePost(@"missing",@[@{@"id":@"s0",@"text":@"设置"}]))',smoke)
+  for route in ("Refresh","Missing"):
+   self.assertIn("assert(fixtureOverflow"+route+"Calls==1)",smoke)
+  # No production timeout/cap relaxation accompanies a test scheduling fix.
+  transport=Path("Online.h").read_text()
+  for token in ("6*NSEC_PER_SEC","delegate.maximumBodyBytes=items?65536:8*1024*1024",
+                "if(items && delegate.body.length>65536)return nil"):
+   self.assertIn(token,transport)
  def test_overflow_fixture_request_isolation(self):
   smoke=Path("NativePolicySmoke.m").read_text()
   # A cancelled/late overflow probe must not enter the three-label batch mock.

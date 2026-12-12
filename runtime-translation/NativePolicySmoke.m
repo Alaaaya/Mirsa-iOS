@@ -16,6 +16,23 @@ static NSUInteger FixtureOverflowBytes(NSURLRequest *request) {
  return 0;
 }
 static NSUInteger fixtureOverflowRefreshCalls,fixtureOverflowMissingCalls;
+// Real runtime HTTP is called on onlineQueue while the UI run loop remains
+// live. Keep that topology for explicit transport probes too: a nil result
+// from a starved main-thread request is not proof of byte-limit rejection.
+static NSDictionary *FixtureOnlinePost(NSString *action,NSArray *items) {
+ assert(NSThread.isMainThread);
+ __block NSDictionary *result=nil;
+ dispatch_group_t group=dispatch_group_create();
+ dispatch_group_async(group,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+  result=OnlinePost(action,items);
+ });
+ NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:8];
+ while(dispatch_group_wait(group,DISPATCH_TIME_NOW)!=0){
+  assert(deadline.timeIntervalSinceNow>0); // production keeps its own six-second limit
+  [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+ }
+ return result;
+}
 static NSString *FixtureSource(NSUInteger n) {
  NSMutableString *suffix=[NSMutableString string];
  do{[suffix insertString:[NSString stringWithFormat:@"%c",(int)('a'+n%26)] atIndex:0];n/=26;}while(n);
@@ -249,14 +266,14 @@ int main(int argc,char **argv) {@autoreleasepool {
  // Refresh response byte overflow fails closed without replacing the cache.
  NSMutableDictionary *overflowConfig=[largeConfig mutableCopy];
  overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-refresh";onlineConfig=overflowConfig;
- assert(!OnlinePost(@"refresh",nil));
- @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowRefreshCalls==1);}
+ assert(!FixtureOnlinePost(@"refresh",nil));
+ @synchronized(MirsaFallbackProtocol.class){NSLog(@"Overflow refresh observed calls=%lu",(unsigned long)fixtureOverflowRefreshCalls);assert(fixtureOverflowRefreshCalls==1);}
  assert(onlinePositive.count==10000 && [[NSUserDefaults.standardUserDefaults objectForKey:DictionaryCacheKey()] isEqual:cached]);
  // Missing retains its separate 64KiB transport cap even for these larger apps.
  overflowConfig=[largeConfig mutableCopy];
  overflowConfig[@"endpoint"]=@"https://staging.fixture.invalid/overflow-missing";onlineConfig=overflowConfig;
- assert(!OnlinePost(@"missing",@[@{@"id":@"s0",@"text":@"设置"}]));
- @synchronized(MirsaFallbackProtocol.class){assert(fixtureOverflowMissingCalls==1);}
+ assert(!FixtureOnlinePost(@"missing",@[@{@"id":@"s0",@"text":@"设置"}]));
+ @synchronized(MirsaFallbackProtocol.class){NSLog(@"Overflow missing observed calls=%lu",(unsigned long)fixtureOverflowMissingCalls);assert(fixtureOverflowMissingCalls==1);}
  fixtureDictionaryEntries=nil;onlineConfig=largeConfig;
  // Model a late startLoading after the overflow scenario has ended. Its route
  // and size stay correct even when all shared dictionary state is cleared.
