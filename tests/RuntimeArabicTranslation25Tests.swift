@@ -22,25 +22,52 @@ private final class RuntimeRefreshCapProtocol27: URLProtocol {
         request.url?.host == "runtime-cap.example.invalid"
     }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    // Same InputStream approach as StubProtocol in OTATransportTests.
+    // URLSession may convert an httpBody into httpBodyStream for URLProtocol.
+    static func body(of request: URLRequest) throws -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { throw RuntimeTranslationError.invalid }
+        stream.open()
+        defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count >= 0 else { throw stream.streamError ?? RuntimeTranslationError.invalid }
+            if count == 0 { return data }
+            data.append(buffer, count: count)
+            guard data.count <= 48 * 1024 else { throw RuntimeTranslationError.invalid }
+        }
+    }
     override func startLoading() {
         do {
             let path = request.url!.path
             let data: Data
-            if path.contains("oversized") { data = Data(repeating: 32, count: 8 * 1_048_576 + 1) }
+            if path.contains("dictionary-oversized") { data = Data(repeating: 32, count: 256 * 1024 + 1) }
+            else if path.contains("oversized") { data = Data(repeating: 32, count: 8 * 1_048_576 + 1) }
+            else if path.contains("repeated-cursor") || path.contains("cyclic-cursor") {
+                let object = try JSONSerialization.jsonObject(with: Self.body(of: request)) as! [String: Any]
+                let cursor = object["cursor"] as? String
+                let next = path.contains("cyclic") && cursor == "5000" ? "10000" : "5000"
+                data = try JSONSerialization.data(withJSONObject: [
+                    "bundleId": Self.bundleID, "revision": Self.revision, "entries": [], "nextCursor": next
+                ])
+            }
             else if path.contains("paged") {
                 // Paged refresh fixture: the cursor is the index of the next
                 // entry (an opaque string to the client, like the server's
                 // uuid cursor); the client pages until nextCursor is null.
                 let count = path.contains("fifty-thousand") ? 50_000 : 10_000
-                let all = Self.entries(count: count)
-                var cursor = 0, limit = 5000
-                if let body = request.httpBody,
-                   let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
-                    if let c = object["cursor"] as? String, let n = Int(c) { cursor = n }
-                    if let l = object["limit"] as? Int { limit = l }
-                }
+                let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Self.body(of: request)) as? [String: Any])
+                let cursor = try (object["cursor"] as? String).map { try XCTUnwrap(Int($0)) } ?? 0
+                let limit = try XCTUnwrap(object["limit"] as? Int)
+                guard cursor >= 0, cursor < count, limit > 0, limit <= 5000 else { throw RuntimeTranslationError.invalid }
                 let end = min(count, cursor + limit)
-                let page = Array(all[cursor..<end])
+                // Generate only this page, not all 50k entries on every request.
+                let page: [[String: Any]] = (cursor..<end).map { index in
+                    ["source": "Menu item \(index) with more public interface context before confirming selection",
+                     "translation": "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد",
+                     "version": 1, "provenance": "kat"]
+                }
                 let next: Any = end < count ? String(end) : NSNull()
                 data = try JSONSerialization.data(withJSONObject: [
                     "bundleId": Self.bundleID, "revision": Self.revision, "entries": page,
@@ -184,14 +211,16 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
     }
 
     func testPaginatedCanonicalRefreshReturnsFiftyThousandEntries() async throws {
-        // 50k entries arrive in 10 pages of 5000 and merge into one
-        // canonical dictionary; no 20k cap anywhere on the path.
+        // 50k entries arrive in exactly 10 pages of 5000. A lost request
+        // body must not silently restart at page one.
+        var pages: [Int] = []
         let canonical = try await RuntimeArabicBackendTranslator.refreshCanonicalPages(
             http: RuntimeTranslationHTTP(),
             endpoint: URL(string: "https://runtime-cap.example.invalid/fifty-thousand-paged")!,
             token: "inert-fixture", activation: "inert-fixture",
             bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision,
-            configuration: capConfiguration27())
+            configuration: capConfiguration27(), onPage: { page, _, _ in pages.append(page) })
+        XCTAssertEqual(pages, Array(1...10))
         XCTAssertEqual(canonical.translations.count, 50_000)
         XCTAssertEqual(canonical.translations[
             "Menu item 49999 with more public interface context before confirming selection"],
@@ -199,6 +228,32 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertEqual(canonical.translations[
             "Menu item 0 with more public interface context before confirming selection"],
             "خيار من قائمة التطبيق لعرض تفاصيل العنصر المحدد")
+    }
+
+    func testRefreshRejectsRepeatedAndCyclicCursorsWithoutExhaustingPageBudget() async {
+        for (path, expectedPages) in [("repeated-cursor", 2), ("cyclic-cursor", 3)] {
+            var pages = 0
+            do {
+                _ = try await RuntimeArabicBackendTranslator.refreshCanonicalPages(http: RuntimeTranslationHTTP(),
+                    endpoint: URL(string: "https://runtime-cap.example.invalid/\(path)")!,
+                    token: "inert-fixture", activation: "inert-fixture", bundleID: RuntimeRefreshCapProtocol27.bundleID,
+                    revision: RuntimeRefreshCapProtocol27.revision, configuration: capConfiguration27(),
+                    onPage: { page, _, _ in pages = page })
+                XCTFail("A cursor cycle must fail, never return a partial dictionary")
+            } catch RuntimeTranslationError.invalid { }
+            catch { XCTFail("Unexpected cycle rejection: \(error)") }
+            XCTAssertEqual(pages, expectedPages)
+        }
+    }
+
+    func testRefreshFixtureReadsDirectAndStreamedRequestBodies() throws {
+        let data = try JSONSerialization.data(withJSONObject: ["cursor": "45000", "limit": 5000])
+        var request = URLRequest(url: URL(string: "https://runtime-cap.example.invalid/fifty-thousand-paged")!)
+        request.httpBody = data
+        XCTAssertEqual(try RuntimeRefreshCapProtocol27.body(of: request), data)
+        request.httpBody = nil
+        request.httpBodyStream = InputStream(data: data)
+        XCTAssertEqual(try RuntimeRefreshCapProtocol27.body(of: request), data)
     }
 
     func testFastGeminiAttemptGroupsAndBudget() {
@@ -248,8 +303,8 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         }
     }
 
-    func testNonRefreshResponsesKeep48KiBCap() async {
-        for action in ["issue", "dictionary", "missing"] {
+    func testIssueAndMissingResponsesKeep48KiBCap() async {
+        for action in ["issue", "missing"] {
             for path in ["known", "unknown"] {
                 do {
                     _ = try await RuntimeTranslationHTTP().post(
@@ -259,6 +314,27 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
                 } catch RuntimeTranslationError.invalid { }
                 catch { XCTFail("Expected bounded response rejection, got \(error)") }
             }
+        }
+    }
+
+    func testDictionaryResponsesUseServer256KiBCapForDeclaredAndStreamedLengths() async throws {
+        for path in ["known", "unknown"] {
+            let response = try await RuntimeTranslationHTTP().post(
+                URL(string: "https://runtime-cap.example.invalid/\(path)")!, token: "inert-fixture",
+                object: ["action": "dictionary"], configuration: capConfiguration27())
+            let data = try JSONSerialization.data(withJSONObject: response)
+            XCTAssertGreaterThan(data.count, 48 * 1024)
+            XCTAssertLessThan(data.count, 256 * 1024)
+            XCTAssertEqual((response["entries"] as? [[String: Any]])?.count, 910)
+        }
+        for suffix in ["known", "unknown", "understated"] {
+            do {
+                _ = try await RuntimeTranslationHTTP().post(
+                    URL(string: "https://runtime-cap.example.invalid/dictionary-oversized-\(suffix)")!,
+                    token: "inert-fixture", object: ["action": "dictionary"], configuration: capConfiguration27())
+                XCTFail("Dictionary responses above the server's 256 KiB cap must fail")
+            } catch RuntimeTranslationError.invalid { }
+            catch { XCTFail("Unexpected dictionary size rejection: \(error)") }
         }
     }
 
@@ -787,7 +863,7 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         offProof.name = "production-sign-toggle-off-arm64.ipa"; offProof.lifetime = .keepAlways; add(offProof)
     }
 
-    func testRealSigningMissingAccountStopsWithActionableArabicErrorBeforeExport() throws {
+    func testRealSigningMissingAccountContinuesWithHonestRetryNoticeAndNoCapability() throws {
         let oldLanguage = AppLanguageStore.shared.current
         AppLanguageStore.shared.set(.arabic)
         defer { AppLanguageStore.shared.set(oldLanguage) }
@@ -797,11 +873,10 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         var options = PersonalProjectOptions(); options.translateToArabic = true
         let stage = fixture.root.appendingPathComponent("missing-session")
         try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
-        XCTAssertThrowsError(try PersonalCertificateSigner.prepare(ipa: fixture.ipa, stage: stage, options: options)) { error in
-            XCTAssertTrue(error.localizedDescription.contains(RuntimeArabicText.signIn))
-            XCTAssertTrue(error.localizedDescription.contains("RT27-AUTH"))
-            XCTAssertTrue(error.localizedDescription.contains("حسابك"))
-        }
+        let prepared = try PersonalCertificateSigner.prepare(ipa: fixture.ipa, stage: stage, options: options)
+        XCTAssertEqual(ArabicLocalizationPipeline.lastNotice, RuntimeTranslationRetry.notice)
+        XCTAssertNil(store.load())
+        try assertNoRuntime(prepared.app)
         XCTAssertEqual(try RuntimeOriginalIPA.hash(fixture.ipa), original)
     }
 
@@ -854,11 +929,13 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertThrowsError(try parse(duplicate))
     }
 
-    func testCanonicalRefreshStillRejectsEntryCountAboveTwentyThousand() throws {
+    func testCanonicalRefreshAcceptsAboveTwentyThousandWithinTransportBound() throws {
         let data = try RuntimeRefreshCapProtocol27.dictionary(count: 20_001)
         let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertThrowsError(try RuntimeArabicBackendTranslator.canonicalDictionary(response,
-            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision))
+        XCTAssertLessThan(data.count, 8 * 1_048_576)
+        let canonical = try RuntimeArabicBackendTranslator.canonicalDictionary(response,
+            bundleID: RuntimeRefreshCapProtocol27.bundleID, revision: RuntimeRefreshCapProtocol27.revision)
+        XCTAssertEqual(canonical.translations.count, 20_001)
     }
 
     func testRealSigningPipelineEmbedsTenThousandCanonicalTranslations() throws {
@@ -1044,7 +1121,7 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         XCTAssertFalse(originalDependencies.isEmpty, "Real linked fixture must have ordinal-bearing dependencies")
         let en = try Data(contentsOf: fixture.app.appendingPathComponent("en.lproj/Localizable.strings"))
         XCTAssertEqual(RuntimeArabicPipeline.applyBlocking(app: fixture.app, translator: translator, dylib: dylib),
-                       onlineEnabled ? ArabicTranslateText.applied : RuntimeArabicText.offline)
+                       onlineEnabled ? RuntimeArabicText.queued : RuntimeArabicText.offline)
         let config = fixture.app.appendingPathComponent("Frameworks/MirsaTranslations.json")
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any])
         let table = try XCTUnwrap(json["translations"] as? [String: String])

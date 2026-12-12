@@ -3,6 +3,35 @@ import CryptoKit
 @testable import Mirsa
 
 final class ArabicLocalize31Tests: XCTestCase {
+    private final class UnexpectedRuntimeTranslator: RuntimeDictionaryTranslating, @unchecked Sendable {
+        private(set) var calls = 0
+        func dictionary(bundleID: String, revision: String, items: [ArabicIPALocalizer.Item]) async throws -> RuntimeTranslationPackage {
+            calls += 1
+            XCTFail("Explicit static translator must not invoke a second runtime translation path")
+            throw RuntimeTranslationError.network
+        }
+    }
+    private final class CountingStaticTranslator: ArabicTranslating {
+        private(set) var calls = 0
+        func translate(bundleID: String, version: String, contentHash: String, items: [ArabicIPALocalizer.Item]) async throws -> [String: String] {
+            calls += 1
+            return try await Translator().translate(bundleID: bundleID, version: version, contentHash: contentHash, items: items)
+        }
+    }
+    func testExplicitStaticTranslatorDoesNotRunRuntimeTranslationOrOverwriteItsNotice() throws {
+        let dir = try temp(), original = try fixture(at: dir)
+        var options = PersonalProjectOptions(); options.translateToArabic = true
+        let runtime = UnexpectedRuntimeTranslator(), legacy = CountingStaticTranslator()
+        let prepared = try PersonalCertificateSigner.prepare(ipa: original.ipa,
+            stage: dir.appendingPathComponent("single-static-stage"), options: options,
+            arabicTranslator: legacy, runtimeTranslator: runtime)
+        XCTAssertEqual(legacy.calls, 1)
+        XCTAssertEqual(runtime.calls, 0)
+        XCTAssertEqual(ArabicLocalizationPipeline.lastNotice, ArabicTranslateText.applied)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: prepared.app.appendingPathComponent("ar.lproj/Localizable.strings").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.app.appendingPathComponent("Frameworks/MirsaTranslate.dylib").path))
+    }
+
     func testEchoIsNotATranslation() {
         XCTAssertFalse(ArabicIPALocalizer.isArabicTranslation(source: "Welcome back", translated: "Welcome back"))
         XCTAssertFalse(ArabicIPALocalizer.isArabicTranslation(source: "Settings", translated: "Settings"))

@@ -125,9 +125,15 @@ final class RuntimeTranslationScanner25Tests: XCTestCase {
         for text in ["Start Location", "Settings", "Location", "Save", "保存 %@", "已完成 %1$ld / %2$@", "設定", "构建", "説明", "설정"] {
             XCTAssertTrue(RuntimeTranslationScanner.eligible(text), text)
         }
-        for text in ["$s4Main8SettingsV", "_OBJC_CLASS_$_Main", "startLocation", "https://网站.example", "用户 a@b.com", "/用户/目录", "用户 123456789", "密钥 token=abc", "保存 " , String(repeating: "中", count: 513)] {
+        for text in ["$s4Main8SettingsV", "_OBJC_CLASS_$_Main", "startLocation", "https://网站.example", "用户 a@b.com", "/用户/目录", "用户 123456789", "密钥 token=abc", "保存 "] {
             XCTAssertFalse(RuntimeTranslationScanner.eligible(text), text)
         }
+    }
+    func testLongSafeLabelsAreNotDroppedByObsoleteLengthLimit() {
+        for length in [513, 4097] {
+            XCTAssertTrue(RuntimeTranslationScanner.eligible(String(repeating: "中", count: length)))
+        }
+        XCTAssertFalse(RuntimeTranslationScanner.eligible(String(repeating: "中", count: 513) + " token=abc"))
     }
     func testStaticLatinAndLocalizationAndNoOriginalMutation() throws {
         let url = try app(binary("Save"))
@@ -136,7 +142,7 @@ final class RuntimeTranslationScanner25Tests: XCTestCase {
         let resource = english.appendingPathComponent("Localizable.strings")
         let data = try PropertyListSerialization.data(fromPropertyList: ["save": "Save changes %@"], format: .binary, options: 0)
         try data.write(to: resource)
-        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.map(\.text), ["Save", "Save changes %@"])
+        XCTAssertEqual(try RuntimeTranslationScanner.scan(app: url).items.map(\.text), ["Save changes %@", "Save"])
         XCTAssertEqual(try Data(contentsOf: resource), data)
         try FileManager.default.createDirectory(at: url.appendingPathComponent("ar.lproj"), withIntermediateDirectories: true)
         XCTAssertEqual(Set(try RuntimeTranslationScanner.scan(app: url).items.map(\.text)), Set(["Save", "Save changes %@"]))

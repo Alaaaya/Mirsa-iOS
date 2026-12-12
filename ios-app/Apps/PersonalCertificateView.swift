@@ -627,7 +627,9 @@ enum PersonalCertificateSigner {
         RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
         let app = try RuntimeOriginalIPA.diagnosticSpan("prepare-enumerate-app") { try IPAEditorService.app(in: root) }
         ArabicLocalizationPipeline.lastNotice = nil
-        let runtimeAllowed = options.translateToArabic
+        // An explicit static translator selects the legacy localization path.
+        // Production callers omit it and use the runtime translator exclusively.
+        let runtimeAllowed = options.translateToArabic && arabicTranslator == nil
         if options.translateToArabic, let arabicTranslator {
             ArabicLocalizationPipeline.lastNotice = ArabicLocalizationPipeline.applyBlocking(app: app, translator: arabicTranslator)
         }

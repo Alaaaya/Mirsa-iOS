@@ -530,9 +530,9 @@ enum RuntimeArabicPipeline {
             stage = .wait
             let finished = semaphore.wait(timeout: .now() + timeout) == .success
             if !finished { task.cancel() }
-            stage = .dictionary
             let package: RuntimeTranslationPackage
             if finished, let result = box.get() {
+                stage = .dictionary
                 switch result {
                 case .success(let value): package = value
                 case .failure(let error):
@@ -923,6 +923,7 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
         var table: [String: String] = [:]
         var cursor: String? = nil
         var pages = 0
+        var seenCursors = Set<String>()
         for _ in 0..<1000 {
             var object: [String: Any] = ["action": "refresh", "consent": true, "bundleId": bundleID, "revision": revision, "limit": 5000]
             if let cursor { object["cursor"] = cursor }
@@ -935,6 +936,9 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
             guard let next = response["nextCursor"] as? String, !next.isEmpty else {
                 return RuntimeCanonicalDictionary(bundleID: bundleID, revision: revision, translations: table)
             }
+            // A repeated cursor cannot make progress. Reject cycles before
+            // another request, rather than spending the 1000-page safety budget.
+            guard seenCursors.insert(next).inserted else { throw RuntimeTranslationError.invalid }
             cursor = next
         }
         throw RuntimeTranslationError.invalid
