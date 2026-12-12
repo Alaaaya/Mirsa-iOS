@@ -27,6 +27,7 @@ def patch(target_dir, patch_file):
 
 def build(package, bootstrap, out, ipa_url="REPLACE_WITH_IMMUTABLE_URL/mirsa-update-unsigned-8.544.46.ipa",
           ipa_sha256="REPLACE_WITH_SHA256_OF_UNSIGNED_8.544.46_IPA"):
+    raise SystemExit("Legacy bundle-secret handoff is disabled. Use reviewed native-first layout2.")
     if sha(package) != PINNED_PACKAGE or sha(bootstrap) != PINNED_BOOTSTRAP:
         raise SystemExit("Pinned upstream input hash mismatch; refusing to patch unknown bytes.")
     out = pathlib.Path(out); out.mkdir(parents=True, exist_ok=True)

@@ -156,6 +156,7 @@ def remove_launcher_files():
 
 
 def launch():
+    raise SystemExit("Legacy bundle-secret handoff is disabled. Use reviewed native-first layout2.")
     if PLACEHOLDER in COMMIT or any(PLACEHOLDER in sha for _n, _r, sha in FILES):
         sys.exit(message("verify"))
     blobs = []
