@@ -32,7 +32,9 @@ fn field(d: &Dictionary, key: &str) -> Option<String> {
 /// wildcard is preserved verbatim, never expanded or invented.
 fn access_group(s: &str) -> Option<String> {
     match s.strip_suffix(".*") {
-        Some(prefix) => identifier(prefix).filter(|p| !p.contains('*')).map(|_| s.to_owned()),
+        Some(prefix) if !prefix.is_empty() && s.len() <= 200
+            && prefix.bytes().all(|b| b.is_ascii_alphanumeric()) => Some(s.to_owned()),
+        Some(_) => None,
         None => identifier(s),
     }
 }

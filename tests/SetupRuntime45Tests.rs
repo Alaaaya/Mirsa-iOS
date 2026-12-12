@@ -79,3 +79,48 @@
     }
 
 }
+
+#[cfg(test)] mod wildcard_identity_tests {
+    use super::*;
+    fn ent(group: &str) -> Dictionary {
+        let mut e = Dictionary::new();
+        e.insert(APP.into(), "TEAM.com.example.app".into());
+        e.insert(TEAM.into(), "TEAM".into());
+        e.insert(KEYCHAIN.into(), Value::Array(vec![group.into()]));
+        e.insert(GROUPS.into(), Value::Array(vec![]));
+        e
+    }
+    fn update(group: &str, grant: &str) -> Result<Dictionary, plan::PlanError> {
+        let old = ent(group);
+        let mut metadata = Dictionary::new();
+        metadata.insert("Entitlements".into(), old.clone().into());
+        let value = Value::Dictionary(metadata);
+        let observed = plan::ObservedNode { bundle_id: "com.example.app",
+            installed: Some(&value), lookup_succeeded: true };
+        plan::plan(plan::Intent::UpdateInstall, &observed, observed.bundle_id, false,
+            &old, &ent(grant), "TEAM")
+    }
+    #[test] fn observed_team_wildcard_is_preserved_verbatim() {
+        assert_eq!(update("TEAM.*", "TEAM.*").unwrap()[KEYCHAIN], ent("TEAM.*")[KEYCHAIN]);
+    }
+    #[test] fn malformed_wildcards_stop_even_if_profile_repeats_them() {
+        for group in ["*", ".*", "TEAM..*", ".TEAM.*", "TEAM.bad.*", "TEAM-.*", "TEAM.**", "TEAM.*.extra"] {
+            assert!(access_group(group).is_none(), "{group}");
+            assert!(update(group, group).is_err(), "{group}");
+        }
+    }
+    #[test] fn foreign_wildcard_profile_cannot_authorize_observed_team() {
+        assert!(update("TEAM.*", "FOREIGN.*").is_err());
+        assert!(update("FOREIGN.*", "TEAM.*").is_err());
+    }
+    #[test] fn concrete_legacy_groups_are_not_rewritten_or_newly_restricted() {
+        for group in ["OLDPREFIX.com.example.app", "OLD-PREFIX.shared.group"] {
+            assert_eq!(update(group, group).unwrap()[KEYCHAIN], ent(group)[KEYCHAIN]);
+        }
+    }
+    #[test] fn wildcard_is_never_an_application_group() {
+        let mut e = ent("TEAM.*");
+        e.insert(GROUPS.into(), Value::Array(vec!["TEAM.*".into()]));
+        assert!(Identity::entitlements(&e).groups.is_none());
+    }
+}

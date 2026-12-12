@@ -256,6 +256,39 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
         XCTAssertThrowsError(try receiver.persistOwnDeveloperSession("{\"password\":\"forbidden\"}"))
         XCTAssertEqual(store.state, original)
     }
+    func testRuntimeWildcardCoverageRejectsForeignAndMalformedGrants() {
+        let app = identity.applicationIdentifier, team = identity.teamID
+        XCTAssertTrue(MirsaTokenHandoff.keychainGroupsCover([app], appID: app, team: team))
+        XCTAssertTrue(MirsaTokenHandoff.keychainGroupsCover([team + ".*"], appID: app, team: team))
+        for group in ["FOREIGN.*", "*", ".*", team + "..*", team + ".nested.*", team + ".**", team + ".*.extra"] {
+            XCTAssertFalse(MirsaTokenHandoff.keychainGroupsCover([group], appID: app, team: team), group)
+        }
+        XCTAssertFalse(MirsaTokenHandoff.keychainGroupsCover([team + ".*"], appID: "FOREIGN.com.example.app", team: team))
+    }
+    func testWildcardSessionRestoreKeepsConcreteIdentityAcrossReceiverRelaunch() async throws {
+        // Adapter-level proof only. Real wildcard entitlement acceptance still requires an iOS signed run.
+        var queriedGroups: [String] = []
+        func makeReceiver(_ grants: [String]) -> MirsaTokenHandoff {
+            MirsaTokenHandoff(identity: {
+                guard MirsaTokenHandoff.keychainGroupsCover(grants, appID: self.identity.applicationIdentifier,
+                    team: self.identity.teamID) else { throw MirsaTokenHandoffWire.Failure.identity }
+                return self.identity
+            }, store: { group in queriedGroups.append(group); return self.store },
+                files: { _ in self.files }, protectedData: { true }, sessionActive: { self.bridge.commits > 0 },
+                publish: { _, _ in self.published += 1 }, acquireLease: { _ in self.lease },
+                ownsLease: { self.leaseValid && $0 == self.lease }, foreground: { true }, clock: { self.now })
+        }
+        let first = makeReceiver([identity.teamID + ".*"]); first.bridge = bridge
+        try first.persistOwnDeveloperSession(ownRestoreJSON(expiry: 0))
+        let original = store.state
+        let fresh = makeReceiver([identity.applicationIdentifier]); fresh.bridge = bridge
+        await fresh.foregrounded()
+        XCTAssertEqual(bridge.validated, 1); XCTAssertEqual(bridge.commits, 1)
+        XCTAssertEqual(published, 1); XCTAssertEqual(store.state, original)
+        XCTAssertFalse(queriedGroups.isEmpty)
+        XCTAssertTrue(queriedGroups.allSatisfy { $0 == identity.applicationIdentifier })
+        XCTAssertEqual(store.state.active?.identity, identity)
+    }
     func testOnlyParameterlessExactURLAccepted() {
         for url in ["mirsa://token-handoff?token=secret", "mirsa://token-handoff#secret", "mirsa://x@token-handoff", "mirsa://token-handoff/extra"] {
             XCTAssertFalse(MirsaTokenHandoff.accepts(URL(string: url)!))
