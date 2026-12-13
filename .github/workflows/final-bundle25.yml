@@ -391,16 +391,20 @@ jobs:
             build/keyboard-library-signatures.json
           if-no-files-found: error
 
-      - name: Package Setup 6.1.4 from this exact compiled revision
+      - name: Package Setup 6.1.5 with pinned exact Mirsa 8.544.46
         run: |
-          bash scripts/package-setup614.sh
-          python3 scripts/verify-setup614.py
+          python3 scripts/test-embedded46.py
+          python3 scripts/fetch-embedded46.py
+          python3 scripts/test-embedded46-runtime.py
+          python3 scripts/test-setup615-packaging.py
+          bash scripts/package-setup615.sh
+          python3 scripts/verify-setup615.py
       - uses: actions/upload-artifact@v4
         with:
-          name: Mirsa-Setup-6.1.4
+          name: Mirsa-Setup-6.1.5
           path: |
             build/Mirsa-Setup.ipa
-            build/setup614-proof.json
+            build/setup615-proof.json
           if-no-files-found: error
 
   simulator:

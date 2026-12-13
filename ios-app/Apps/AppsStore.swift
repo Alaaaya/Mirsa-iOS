@@ -1382,11 +1382,26 @@ final class AppsStore: ObservableObject {
         // Nested calls (updater) keep the outer request; direct taps own key "self" (prepare/sign/install, not cancellable).
         let selfToken = InstallTracker.shared.begin(key: "self", phase: .installing)
         defer { InstallTracker.shared.end(selfToken) }
+        // Resolve and verify before signing, accounts or device operations. Setup
+        // must never fall back to its own compiled 8.544.45 application.
+        var embedded: SetupEmbedded46.Staged?
+        if Self.isSetupMode {
+            do {
+                let bundle = Bundle.main.bundleURL
+                embedded = try await Task.detached { try SetupEmbedded46.prepare(bundle: bundle) }.value
+            } catch { self.error = error.localizedDescription; return }
+        }
+        defer { embedded?.cleanup() }
+        let installSource = embedded?.app ?? source ?? Bundle.main.bundleURL
         if MirsaInstallMode.ownCertificate {
+            guard !Self.isSetupMode else {
+                error = "Setup requires the paired-device install path to preserve the installed identity. Disable certificate OTA mode."
+                return
+            }
             guard busy == nil else { error = Self.busyMessage(); return }
             busy = personalText("Signing for OTA…", "عم يوقّع لتثبيت OTA…")
             defer { busy = nil }
-            do { try await CertificateOTA.install(source: source ?? Bundle.main.bundleURL) }
+            do { try await CertificateOTA.install(source: installSource) }
             catch { self.error = error.localizedDescription }
             return
         }
@@ -1408,7 +1423,7 @@ final class AppsStore: ObservableObject {
                 do {
                     // The updater deletes its extraction when this failed attempt returns.
                     // Retain an independent copy until the callback retry finishes.
-                    let retained = try source.map { try VPNRetrySource(source: $0) }
+                    let retained = try (embedded?.app ?? source).map { try VPNRetrySource(source: $0) }
                     vpnRetry = { [weak self, weak vm, retained] in
                         await self?.installSelf(vm: vm, from: retained?.app, feedback: feedback)
                     }
@@ -1425,7 +1440,7 @@ final class AppsStore: ObservableObject {
         defer { try? fm.removeItem(at: tmp) }
         do {
             try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-            try fm.copyItem(at: source ?? Bundle.main.bundleURL, to: copy)
+            try fm.copyItem(at: installSource, to: copy)
             // The executing app, not the downloaded build, names an update.
             // Native paired Lookup must corroborate every node before signing.
             try SelfInstallIdentity44.prepare(copy: copy, running: Bundle.main.bundleURL,
