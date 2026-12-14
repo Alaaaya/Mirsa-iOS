@@ -413,6 +413,16 @@ enum SideloadService {
         return json(o)
     }
 
+    /// Explicit signing operation only. Restoring a session never prepares certificates.
+    static func prepareSigningIdentity() throws -> [String: Any] {
+        var out: UnsafeMutablePointer<CChar>?
+        var err: UnsafeMutablePointer<CChar>?
+        let rc = al_sl_prepare_signing_identity(&out, &err)
+        let o = take(out), e = take(err)
+        if rc != 0 { throw SideloadError.message(e ?? "Could not prepare the development certificate") }
+        return json(o)
+    }
+
     final class ProgressBox { let f: (Double, String) -> Void; init(_ f: @escaping (Double, String) -> Void) { self.f = f } }
 
     static func install(appPath: String, explicitIntent: String? = nil, progress: @escaping (Double, String) -> Void) throws -> [String: Any] {

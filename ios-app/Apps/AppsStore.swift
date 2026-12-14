@@ -569,7 +569,6 @@ final class AppsStore: ObservableObject {
             savedDeveloperEmail = email
             if o["certificate_loaded"] as? Bool != false {
                 needsRepair = !Self.isSetupMode && containerCertMismatch
-                await resignContainerIfCertChanged()
             }
         } catch {
             guard ownsAccountRequest(generation, email: email) else { return }
@@ -1015,14 +1014,54 @@ final class AppsStore: ObservableObject {
         let outcome: ContainerResignOutcome
     }
 
+    /// Prepare signing material only for an explicit renewal, never during restore.
+    /// A suspended request must not publish a certificate into another account.
+    func prepareRenewalIdentity() async -> Bool {
+        let generation = accountGeneration
+        guard await ensureSession(), generation == accountGeneration else { return false }
+        guard let current = account else {
+            error = L.t("err.notSignedIn")
+            return false
+        }
+        do {
+            let object = try await Task.detached { try SideloadService.prepareSigningIdentity() }.value
+            guard generation == accountGeneration else { return false }
+            guard let serial = object["cert_serial"] as? String, !serial.isEmpty,
+                  let email = object["email"] as? String,
+                  Self.canonicalDeveloperEmail(email) == Self.canonicalDeveloperEmail(current.email),
+                  object["team_id"] as? String == current.teamID else {
+                error = "Could not verify the development certificate for the current account."
+                return false
+            }
+            var updated = current
+            updated.certSerial = serial
+            if let expires = object["cert_expires"] as? Double {
+                updated.certExpires = Date(timeIntervalSince1970: expires)
+            }
+            account = updated
+            return true
+        } catch {
+            guard generation == accountGeneration else { return false }
+            self.error = error.localizedDescription
+            return false
+        }
+    }
+
     /// Same changed-certificate-only operations as before, now with honest outcomes.
     @discardableResult
     func resignContainerIfCertChanged() async -> [ContainerResignResult] {
-        guard let serial = account?.certSerial, !serial.isEmpty else {
-            return containerApps.map { ContainerResignResult(name: $0.name, outcome: .skipped(L.t("err.notSignedIn"))) }
+        guard !containerApps.isEmpty else { return [] }
+        guard await prepareRenewalIdentity(), let serial = account?.certSerial, !serial.isEmpty else {
+            let reason = error ?? "Could not prepare the development certificate."
+            return containerApps.map { ContainerResignResult(name: $0.name, outcome: .failed(reason)) }
         }
+        let generation = accountGeneration
         var results: [ContainerResignResult] = []
         for var a in containerApps {
+            guard generation == accountGeneration else {
+                results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
+                continue
+            }
             guard a.signedSerial != serial else {
                 results.append(ContainerResignResult(name: a.name, outcome: .skipped(
                     tr5("Certificate unchanged; not attempted.", "الشهادة ما تغيرت؛ ما جربنا نوقّع.", de: "Zertifikat unverändert; nicht versucht.", ckb: "بڕوانامە نەگۆڕاوە؛ هەوڵ نەدرا.", kmr: "Sertîfîka neguheriye; nehat ceribandin."))))
@@ -1031,6 +1070,10 @@ final class AppsStore: ObservableObject {
             let path = Self.appDir(a.id).path
             do {
                 let o = try await Task.detached(operation: { try SideloadService.containerSign(appDir: path) }).value
+                guard generation == accountGeneration else {
+                    results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
+                    continue
+                }
                 Self.freshInodes(Self.appDir(a.id))
                 a.signedSerial = o["cert_serial"] as? String
                 upsert(a)
@@ -1178,7 +1221,7 @@ final class AppsStore: ObservableObject {
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
     /// last failure's reason (nil when everything renewed), like before.
-    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = true) async -> RefreshReport {
+    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = true, renewContainers: Bool = true) async -> RefreshReport {
         var report = RefreshReport()
         let due = { (exp: Date?) -> Bool in
             guard let w = withinDays, let exp else { return true }
@@ -1193,7 +1236,7 @@ final class AppsStore: ObservableObject {
             }
         }
         error = report.failed.last?.reason
-        report.containers = await resignContainerIfCertChanged()
+        if renewContainers { report.containers = await resignContainerIfCertChanged() }
         if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
         if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()
