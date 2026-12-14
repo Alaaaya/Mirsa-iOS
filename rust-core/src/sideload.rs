@@ -353,6 +353,23 @@ async fn identity(s: &mut Session) -> Result<Arc<CertificateIdentity>, String> {
     Ok(id)
 }
 
+/// Explicit signing intent. Restoring or inspecting an imported session must
+/// remain read-only; only a caller about to sign should prepare its identity.
+async fn prepare_signing_identity() -> Result<serde_json::Value, String> {
+    let mut guard = session_lock().lock().await;
+    let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
+    let id = identity(s).await?;
+    Ok(serde_json::json!({
+        "email": s.email,
+        "team_id": s.team.team_id,
+        "team_name": s.team.name.clone().unwrap_or_default(),
+        "team_type": s.team.r#type.clone().unwrap_or_default(),
+        "certificate_loaded": true,
+        "cert_serial": id.get_serial_number(),
+        "cert_expires": time_to_unix(&id.certificate.tbs_certificate.validity.not_after),
+    }))
+}
+
 fn time_to_unix(t: &x509_cert::time::Time) -> u64 {
     t.to_unix_duration().as_secs()
 }
@@ -892,6 +909,19 @@ pub extern "C" fn al_sl_logout_with_lease(lease: u64) -> i32 {
     match runtime().block_on(token_session::logout(lease)) {
         Ok(()) => 0, Err(_) => 1,
     }
+}
+
+/// Explicitly load/create the active session's signing identity. BLOCKS.
+/// Uses the configured certificate prompt; never logs in or retries a login.
+#[no_mangle]
+pub unsafe extern "C" fn al_sl_prepare_signing_identity(
+    out_json: *mut *mut c_char,
+    out_error: *mut *mut c_char,
+) -> i32 {
+    let res = guarded("al_sl_prepare_signing_identity", || {
+        runtime().block_on(prepare_signing_identity())
+    });
+    write_result(res, out_json, out_error)
 }
 
 /// Team, certificate and App ID quota as JSON. BLOCKS.
@@ -1515,5 +1545,68 @@ mod owned_install_input_tests {
         let owned=snapshot_app(&install,&app).unwrap();
         assert!(app.exists()); drop(caller);
         assert_eq!(fs::read(owned.join("_CodeSignature/CodeResources")).unwrap(),b"seal");
+    }
+}
+
+#[cfg(test)]
+mod prepare_signing_identity_tests {
+    fn source() -> &'static str {
+        include_str!("sideload.rs").split("#[cfg(test)]").next().unwrap()
+    }
+
+    fn body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
+        source.split_once(start).unwrap().1.split_once(end).unwrap().0
+    }
+
+    #[test]
+    fn explicit_prepare_is_serialized_and_uses_existing_identity_pipeline() {
+        let code = body(source(), "async fn prepare_signing_identity()", "fn time_to_unix");
+        assert!(code.contains("session_lock().lock().await"));
+        assert!(code.contains("guard.as_mut().ok_or_else("));
+        assert!(code.contains("identity(s).await?"));
+        assert!(code.find("session_lock()").unwrap() < code.find("identity(s)").unwrap());
+        for forbidden in ["login(", "refresh_imported", "list_app_ids", "list_all_development_certs",
+                          "build_sideloader", "get_app_token", "al_sl_begin_account_operation"] {
+            assert!(!code.contains(forbidden), "prepare must not invoke {forbidden}");
+        }
+    }
+
+    #[test]
+    fn explicit_prepare_returns_actual_current_team_and_certificate() {
+        let code = body(source(), "async fn prepare_signing_identity()", "fn time_to_unix");
+        for field in [
+            "\"email\": s.email", "\"team_id\": s.team.team_id",
+            "\"team_name\": s.team.name", "\"team_type\": s.team.r#type",
+            "\"certificate_loaded\": true", "\"cert_serial\": id.get_serial_number()",
+            "\"cert_expires\": time_to_unix(&id.certificate.tbs_certificate.validity.not_after)",
+        ] {
+            assert!(code.contains(field), "missing real identity field {field}");
+        }
+    }
+
+    #[test]
+    fn imported_account_info_remains_read_only_before_identity_lookup() {
+        let code = body(source(), "async fn account_info()", "fn profile_expiry");
+        let branch = code.find("if s.imported_token_expiry.is_some()").unwrap();
+        let refresh = code.find("return token_session::refresh_imported(&mut guard).await;").unwrap();
+        let identity = code.find("identity(s).await?").unwrap();
+        assert!(branch < refresh && refresh < identity);
+        let imported = include_str!("sideload/token_session.rs");
+        let refresh_body = imported.split_once("pub(super) async fn refresh_imported(").unwrap().1;
+        assert!(!refresh_body.split("#[cfg(test)]").next().unwrap().contains("identity(s).await"));
+        assert!(imported.contains("identity: None"));
+    }
+
+    #[test]
+    fn explicit_prepare_ffi_matches_header_and_existing_result_ownership() {
+        let code = body(source(), "pub unsafe extern \"C\" fn al_sl_prepare_signing_identity(",
+                        "/// Team, certificate");
+        assert!(code.contains("out_json: *mut *mut c_char"));
+        assert!(code.contains("out_error: *mut *mut c_char"));
+        assert!(code.contains("guarded(\"al_sl_prepare_signing_identity\","));
+        assert!(code.contains("runtime().block_on(prepare_signing_identity())"));
+        assert!(code.contains("write_result(res, out_json, out_error)"));
+        assert!(include_str!("../include/airlift.h").contains(
+            "int32_t al_sl_prepare_signing_identity(char **out_json, char **out_error);"));
     }
 }

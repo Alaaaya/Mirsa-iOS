@@ -222,6 +222,11 @@ int32_t al_sl_logout_with_lease(uint64_t lease);
 int32_t al_sl_is_logged_in(void);
 void al_sl_logout(void);
 
+// Explicit signing intent only. May load/create a certificate and prompt via the
+// active session callback. Does not sign in or retry. BLOCKS; same result ownership.
+// JSON: email, team_id, team_name, team_type, certificate_loaded, cert_serial, cert_expires
+int32_t al_sl_prepare_signing_identity(char **out_json, char **out_error);
+
 // JSON: email, team_id, team_name, cert_serial, cert_expires, app_ids_available, app_ids_max, app_ids[]
 int32_t al_sl_account_info(char **out_json, char **out_error);
 
