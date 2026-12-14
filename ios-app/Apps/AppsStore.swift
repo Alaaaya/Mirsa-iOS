@@ -493,8 +493,7 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func ensureSession() async -> Bool {
         let generation = accountGeneration
-        do { _ = try SideloadService.beginAccountOperation() }
-        catch { self.error = error.localizedDescription; return false }
+        // Status checks must not invalidate a restore already validating remotely.
         let statusStart = Date()
         let loggedIn = await Task.detached { SideloadService.isLoggedIn }.value
         NSLog("[mirsa-session] stage=session-lock milliseconds=%.0f",
@@ -506,7 +505,9 @@ final class AppsStore: ObservableObject {
                 return generation == accountGeneration
             }
             guard generation == accountGeneration else { return false }
-            error = L.t("err.notSignedIn")
+            error = MirsaTokenHandoff.shared.restoreError ??
+                MirsaTokenHandoff.shared.text("تعذّر التحقق من الجلسة المحفوظة. حاول مجددًا.",
+                                              "Could not verify the saved session. Try again.")
             return false
         }
         // Legacy credentials remain untouched, but a status/renewal check never replays a password.

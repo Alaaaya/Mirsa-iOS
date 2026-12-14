@@ -90,6 +90,14 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
     final class Bridge: MirsaTokenHandoffBridge {
         var commits = 0; var discards = 0; var validated = 0; var failCommit = false
         var onValidate: (() -> Void)?
+        var delayed = false; var failValidation = false
+        var validationStarted: CheckedContinuation<Void, Never>?
+        var validationGate: CheckedContinuation<Void, Never>?
+        func waitForValidation() async {
+            if validationGate != nil { return }
+            await withCheckedContinuation { validationStarted = $0 }
+        }
+        func releaseValidation() { validationGate?.resume(); validationGate = nil }
         var account: [String: Any] { ["team_id": "ABCDEFGHIJ", "session_validated": true, "certificate_loaded": false, "email_verified": false] }
         var operations: UInt64 = 0
         var receivedLease: UInt64?
@@ -97,6 +105,13 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
         func validateDeveloperSession(_ stateJSON: String, activationLease: UInt64) async throws -> [String: Any] {
             receivedLease = activationLease
             validated += 1; onValidate?()
+            if delayed {
+                await withCheckedContinuation { gate in
+                    validationGate = gate
+                    validationStarted?.resume(); validationStarted = nil
+                }
+            }
+            if failValidation { throw MirsaTokenHandoffWire.Failure.unavailable }
             return ["validation_handle": "opaque-test-handle", "token_expiry": 0, "account": account]
         }
         func commitDeveloperSession(_ handle: String) throws -> [String: Any] {
@@ -288,6 +303,114 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
         XCTAssertFalse(queriedGroups.isEmpty)
         XCTAssertTrue(queriedGroups.allSatisfy { $0 == identity.applicationIdentifier })
         XCTAssertEqual(store.state.active?.identity, identity)
+    }
+    /// The actor reaches the shared task's await before this helper returns.
+    private func startRestoreJoiner() async -> Task<Bool, Never> {
+        var task: Task<Bool, Never>!
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            task = Task { @MainActor in
+                started.resume()
+                return await self.receiver.restoreForEnsureSession()
+            }
+        }
+        return task
+    }
+    func testDelayedForegroundRefreshAndRenewShareValidationAndLease() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        bridge.delayed = true
+        let launch = Task { @MainActor in await self.receiver.foregrounded() }
+        await bridge.waitForValidation()
+        let refresh = await startRestoreJoiner()
+        let userRenew = await startRestoreJoiner()
+        XCTAssertEqual(bridge.validated, 1); XCTAssertEqual(bridge.operations, 1)
+        bridge.releaseValidation()
+        await launch.value
+        let refreshOK = await refresh.value, renewOK = await userRenew.value
+        XCTAssertTrue(refreshOK); XCTAssertTrue(renewOK)
+        XCTAssertEqual(bridge.commits, 1); XCTAssertEqual(published, 1)
+        XCTAssertFalse(receiver.working)
+        let later = await receiver.restoreForEnsureSession()
+        XCTAssertTrue(later); XCTAssertEqual(bridge.operations, 1)
+    }
+    func testExplicitSignInOrSignOutInvalidatesAllDelayedWaiters() async throws {
+        for signOut in [false, true] {
+            try await setUp()
+            try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+            bridge.delayed = true
+            let launch = Task { @MainActor in await self.receiver.foregrounded() }
+            await bridge.waitForValidation()
+            let refresh = await startRestoreJoiner()
+            // The actual AppsStore signIn/signOut paths call backgrounded and replace generation.
+            receiver.backgrounded(); leaseValid = false
+            _ = try bridge.beginAccountOperation()
+            if signOut { try receiver.clearImportedSession() }
+            bridge.releaseValidation()
+            await launch.value
+            let result = await refresh.value
+            XCTAssertFalse(result); XCTAssertEqual(bridge.commits, 0)
+            XCTAssertEqual(published, 0); XCTAssertEqual(bridge.discards, 1)
+            XCTAssertFalse(receiver.working)
+        }
+    }
+    func testFailedValidationReleasesTaskAndAllowsFreshRetry() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        bridge.failValidation = true
+        let failed = await receiver.restoreForEnsureSession()
+        XCTAssertFalse(failed); XCTAssertFalse(receiver.working)
+        XCTAssertNotNil(receiver.restoreError)
+        bridge.failValidation = false
+        let retried = await receiver.restoreForEnsureSession()
+        XCTAssertTrue(retried); XCTAssertNil(receiver.restoreError)
+        XCTAssertEqual(bridge.validated, 2); XCTAssertEqual(bridge.operations, 2)
+    }
+    func testExpiryDuringDelayedRestoreCannotCommit() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON(expiry: 1200))
+        bridge.delayed = true
+        let refresh = Task { @MainActor in await self.receiver.restoreForEnsureSession() }
+        await bridge.waitForValidation()
+        now = 1200; bridge.releaseValidation()
+        let result = await refresh.value
+        XCTAssertFalse(result); XCTAssertEqual(bridge.commits, 0)
+        XCTAssertEqual(bridge.discards, 1); XCTAssertFalse(receiver.working)
+    }
+    func testCancelledWaiterDoesNotCancelSharedForegroundRestore() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        bridge.delayed = true
+        let launch = Task { @MainActor in await self.receiver.foregrounded() }
+        await bridge.waitForValidation()
+        let cancelled = await startRestoreJoiner()
+        let renewal = await startRestoreJoiner()
+        cancelled.cancel(); bridge.releaseValidation()
+        await launch.value
+        let cancelledResult = await cancelled.value, renewalResult = await renewal.value
+        XCTAssertFalse(cancelledResult); XCTAssertTrue(renewalResult)
+        XCTAssertEqual(bridge.validated, 1); XCTAssertEqual(bridge.commits, 1)
+    }
+    func testBackgroundInvalidatesDelayedRestoreAndForegroundCanRetry() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        bridge.delayed = true
+        let launch = Task { @MainActor in await self.receiver.foregrounded() }
+        await bridge.waitForValidation()
+        active = false; receiver.backgrounded()
+        bridge.releaseValidation(); await launch.value
+        XCTAssertEqual(bridge.commits, 0); XCTAssertFalse(receiver.working)
+        active = true; bridge.delayed = false
+        let retried = await receiver.restoreForEnsureSession()
+        XCTAssertTrue(retried); XCTAssertEqual(bridge.validated, 2)
+    }
+    func testPendingTransferIsJoinedWithoutRestoringOrReplacingPreview() async {
+        bridge.delayed = true
+        let launch = Task { @MainActor in await self.receiver.foregrounded() }
+        await bridge.waitForValidation()
+        let refresh = await startRestoreJoiner()
+        bridge.releaseValidation(); await launch.value
+        let result = await refresh.value
+        XCTAssertFalse(result); XCTAssertNotNil(receiver.fingerprint)
+        XCTAssertEqual(bridge.validated, 1); XCTAssertEqual(bridge.operations, 1)
+        XCTAssertEqual(bridge.commits, 0)
+        let next = await receiver.restoreForEnsureSession()
+        XCTAssertFalse(next); XCTAssertEqual(bridge.validated, 1)
+        XCTAssertNotNil(receiver.fingerprint)
     }
     func testOnlyParameterlessExactURLAccepted() {
         for url in ["mirsa://token-handoff?token=secret", "mirsa://token-handoff#secret", "mirsa://x@token-handoff", "mirsa://token-handoff/extra"] {

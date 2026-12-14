@@ -28,6 +28,7 @@ jobs:
       - name: Portable production OTA and retained-proof harnesses
         run: |
           set -euo pipefail
+          python3 scripts/test-shared-session299.py
           python3 scripts/test-ota44-manifest.py
           python3 scripts/test-retain-proof44.py
           python3 scripts/test-target-discovery44-runtime.py

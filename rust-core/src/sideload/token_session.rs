@@ -7,6 +7,16 @@ use serde::Deserialize;
 use std::io::Read;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+struct SessionStage(&'static str, Instant);
+impl SessionStage {
+    fn new(stage: &'static str) -> Self { Self(stage, Instant::now()) }
+}
+impl Drop for SessionStage {
+    fn drop(&mut self) {
+        eprintln!("[mirsa-session] stage={} milliseconds={}", self.0, self.1.elapsed().as_millis());
+    }
+}
+
 const INVALID: &str = "Invalid developer session state";
 const SIGN_IN: &str = "Sign-in needed: developer session could not be validated";
 const MAX_STATE: usize = 262144;
@@ -189,15 +199,24 @@ async fn validate(activation_lease: activation::Lease, json: String, prompt: Sen
     let bytes = STANDARD.decode(&state.anisette_state).map_err(|_| INVALID.to_string())?;
     // Typed state length checked above, preventing the upstream fixed-array unwrap panic.
     provider.state = Some(plist::from_bytes(&bytes).map_err(|_| INVALID.to_string())?);
-    let client_info = provider.get_client_info().await.map_err(|_| SIGN_IN.to_string())?;
-    let client = Arc::new(GrandSlam::new(client_info, false, None).await.map_err(|_| SIGN_IN.to_string())?);
+    let client_info = {
+        let _stage = SessionStage::new("client-info");
+        provider.get_client_info().await.map_err(|_| SIGN_IN.to_string())?
+    };
+    let client = {
+        let _stage = SessionStage::new("gsa-lookup");
+        Arc::new(GrandSlam::new(client_info, false, None).await.map_err(|_| SIGN_IN.to_string())?)
+    };
     let generator = AnisetteDataGenerator::new(Arc::new(tokio::sync::RwLock::new(provider)));
     let token = AppToken { token: state.xcode_auth_token, duration: state.token_duration, expiry: state.token_expiry };
     let mut dev = DeveloperSession::new(token, state.adsid.clone(), client, generator);
     // Reject resultCode != 0 even if a malformed/error response also includes teams.
-    let reply = dev.send_dev_request_no_response(
-        "https://developerservices2.apple.com/services/QH65B2/listTeams.action?clientId=XABBG36SBA", None
-    ).await.map_err(|_| SIGN_IN.to_string())?;
+    let reply = {
+        let _stage = SessionStage::new("list-teams");
+        dev.send_dev_request_no_response(
+            "https://developerservices2.apple.com/services/QH65B2/listTeams.action?clientId=XABBG36SBA", None
+        ).await.map_err(|_| SIGN_IN.to_string())?
+    };
     let teams = validated_teams(&reply, &state.adsid)?;
     let team = select_team(teams, &state.team_id)?;
     if state.token_expiry != 0 && state.token_expiry <= now()? { return Err(SIGN_IN.into()); }
@@ -235,6 +254,7 @@ fn take_candidate<T>(candidate: &mut Option<Candidate<T>>, handle: &str, at: u64
     candidate.take().ok_or_else(|| INVALID.into())
 }
 async fn commit(handle: String) -> Result<serde_json::Value, String> {
+    let _stage = SessionStage::new("rust-commit");
     // Same lock order everywhere. No network, allocation of credentials or Keychain writes here.
     let mut candidate = candidates().lock().await;
     let lease = candidate.as_ref().ok_or(INVALID)?.activation_lease;

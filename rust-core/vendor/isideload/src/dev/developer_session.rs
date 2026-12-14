@@ -68,11 +68,10 @@ impl DeveloperSession {
     }
 
     pub async fn get_headers(&mut self) -> Result<HeaderMap, Report> {
-        let mut headers = self
-            .anisette_generator
-            .get_anisette_data(self.client.clone())
-            .await?
-            .get_header_map()?;
+        let started = std::time::Instant::now();
+        let anisette = self.anisette_generator.get_anisette_data(self.client.clone()).await;
+        eprintln!("[mirsa-session] stage=anisette-headers milliseconds={}", started.elapsed().as_millis());
+        let mut headers = anisette?.get_header_map()?;
 
         headers.insert(
             "X-Apple-GS-Token",

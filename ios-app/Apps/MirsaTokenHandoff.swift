@@ -39,6 +39,14 @@ final class MirsaTokenHandoff: ObservableObject {
     private var clock: () -> UInt64
     private var restoredThisLaunch = false
     private var epoch: UInt64 = 0
+    private var foregroundTask: (id: UUID, task: Task<Void, Never>)?
+    private(set) var restoreError: String?
+
+    private func cancelForegroundRestore() {
+        foregroundTask?.task.cancel()
+        foregroundTask = nil
+        working = false
+    }
 
     private struct Approval {
         let snapshot: MirsaTokenHandoffState
@@ -98,6 +106,7 @@ final class MirsaTokenHandoff: ObservableObject {
 
     func present() { showing = true }
     func backgrounded() {
+        cancelForegroundRestore()
         invalidateApproval()
         // A manual comparison never survives scene changes or device lock.
     }
@@ -140,11 +149,40 @@ final class MirsaTokenHandoff: ObservableObject {
 
     /// Runs at foreground / exact parameterless URL only. No timer, background polling or implicit Receive.
     func foregrounded() async {
-        guard !working else { return }
-        working = true; defer { working = false }
+        await joinForegroundRestore()
+    }
+
+    /// Foreground, refresh and renewal share one operation, including any pending transfer.
+    /// A waiter never allocates an activation lease or cancels another waiter's work.
+    private func joinForegroundRestore() async {
+        if let current = foregroundTask { await current.task.value; return }
+        guard !working, !Task.isCancelled else { return }
+        let id = UUID()
+        working = true
+        restoreError = nil
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.foregroundTask?.id == id {
+                    self.foregroundTask = nil
+                    self.working = false
+                }
+            }
+            await self.performForegroundRestore()
+        }
+        foregroundTask = (id, task)
+        await task.value
+    }
+
+    private func performForegroundRestore() async {
         do {
+            try Task.checkCancellation()
             try requireForeground(); let identity = try identityProvider()
-            let store = storeProvider(identity.keychainGroup), snapshot = try store.load()
+            let store = storeProvider(identity.keychainGroup)
+            let keychainStart = Date()
+            let snapshot = try store.load()
+            NSLog("[mirsa-session] stage=keychain-load milliseconds=%.0f",
+                  Date().timeIntervalSince(keychainStart) * 1000)
             guard let pending = snapshot.pending else {
                 try await restoreIfNeeded(snapshot, identity: identity)
                 return
@@ -167,6 +205,7 @@ final class MirsaTokenHandoff: ObservableObject {
             let validated = try await bridge.validateDeveloperSession(json, activationLease: activationLease)
             let handle = try MirsaTokenHandoffWire.string(validated, "validation_handle", max: 512)
             do {
+                try Task.checkCancellation()
                 try requireForeground()
                 guard ownsLease(lease), epoch == validationEpoch, try identityProvider() == identity, try store.load() == snapshot,
                       try files.read("inbox.json", limit: MirsaTokenHandoffWire.inboxLimit) == inbox else { throw MirsaTokenHandoffWire.Failure.changed }
@@ -180,7 +219,19 @@ final class MirsaTokenHandoff: ObservableObject {
                 message = text("قارن الرمز كاملًا مع الرمز الظاهر في a-Shell. وافق فقط إذا تطابقت كل المجموعات. هذه مقارنة يدوية وليست إثباتًا عتاديًا لهوية الجهاز.",
                                "Compare the entire code with the independent code shown in a-Shell. Approve only if every group matches. This is manual recipient binding, not hardware attestation.")
             } catch { bridge.discardDeveloperSession(handle); throw error }
-        } catch { invalidateApproval(); if showing { fail() } }
+        } catch {
+            // Do not let an older suspended operation invalidate a newer foreground/login.
+            guard !Task.isCancelled else { return }
+            invalidateApproval()
+            if let failure = error as? MirsaTokenHandoffWire.Failure, case .expired = failure {
+                restoreError = text("انتهت صلاحية الجلسة المحفوظة. سجّل الدخول من جديد.",
+                                    "The saved session expired. Sign in again.")
+            } else {
+                restoreError = text("تعذّر التحقق من الجلسة المحفوظة. تحقق من الاتصال وحاول مجددًا.",
+                                    "Could not verify the saved session. Check your connection and try again.")
+            }
+            if showing { fail() }
+        }
     }
 
     func approveExactTranscript() {
@@ -243,6 +294,7 @@ final class MirsaTokenHandoff: ObservableObject {
         let candidate = try await bridge.validateDeveloperSession(json, activationLease: activationLease)
         let handle = try MirsaTokenHandoffWire.string(candidate, "validation_handle", max: 512)
         do {
+            try Task.checkCancellation()
             try requireForeground()
             guard let stagedAccount = candidate["account"] as? [String: Any] else { throw MirsaTokenHandoffWire.Failure.invalid }
             try Self.checkValidatedAccount(stagedAccount, expectedTeam: identity.teamID)
@@ -250,7 +302,10 @@ final class MirsaTokenHandoff: ObservableObject {
                   try identityProvider() == identity else { throw MirsaTokenHandoffWire.Failure.changed }
             guard active.tokenExpiry == 0 || clock() < active.tokenExpiry,
                   ownsLease(lease) else { throw MirsaTokenHandoffWire.Failure.expired }
+            let commitStart = Date()
             let account = try bridge.commitDeveloperSession(handle)
+            NSLog("[mirsa-session] stage=commit milliseconds=%.0f",
+                  Date().timeIntervalSince(commitStart) * 1000)
             accountPublisher(account, lease); restoredThisLaunch = true
         } catch { bridge.discardDeveloperSession(handle); throw error }
     }
@@ -314,16 +369,21 @@ final class MirsaTokenHandoff: ObservableObject {
         return active.tokenExpiry == 0 || clock() < active.tokenExpiry
     }
     func restoreForEnsureSession() async -> Bool {
-        guard Self.enabled, !working, bridge != nil else { return false }
-        working = true; defer { working = false }
-        do {
-            try requireForeground(); let identity = try identityProvider()
-            let state = try storeProvider(identity.keychainGroup).load()
-            try await restoreIfNeeded(state, identity: identity)
-            return restoredThisLaunch && sessionActive()
-        } catch { return false }
+        guard Self.enabled, bridge != nil, !Task.isCancelled else { return false }
+        let requestEpoch = epoch
+        await joinForegroundRestore()
+        // Explicit account changes and backgrounding invalidate every old waiter,
+        // even if a different account has become active before it resumes.
+        guard !Task.isCancelled, requestEpoch == epoch, foreground(), protectedData() else { return false }
+        if approval != nil {
+            restoreError = text("أكمل مقارنة رمز نقل الجلسة أولًا.",
+                                "Complete the session transfer code comparison first.")
+            return false
+        }
+        return restoredThisLaunch && sessionActive()
     }
     func clearImportedSession() throws {
+        cancelForegroundRestore()
         invalidateApproval(); let identity = try identityProvider()
         let store = storeProvider(identity.keychainGroup)
         var state = try store.load(); state.active = nil; state.pending = nil
