@@ -31,7 +31,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.49"
+  MIRSA_RELEASE_BUILD: "8.544.50"
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -307,6 +307,7 @@ jobs:
         run: |
           python3 scripts/test-update-signing-reasons44.py
           python3 scripts/test-shared-session299.py
+          python3 scripts/test-renew-identity50.py
           python3 scripts/test-export-diagnostics2910.py
       - name: Test Rust validation
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
