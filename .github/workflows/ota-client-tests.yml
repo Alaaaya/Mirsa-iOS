@@ -30,6 +30,7 @@ jobs:
           set -euo pipefail
           python3 scripts/test-shared-session299.py
           python3 scripts/test-renew-identity50.py
+          python3 scripts/test-renewal50-runtime.py
           python3 scripts/test-export-diagnostics2910.py
           python3 scripts/test-ota44-manifest.py
           python3 scripts/test-retain-proof44.py
