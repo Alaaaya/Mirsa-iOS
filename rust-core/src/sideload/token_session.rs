@@ -82,8 +82,8 @@ impl TokenState {
         let s: Self = serde_json::from_str(json).map_err(|_| Shape)?;
         if s.schema_version != 1 { return Err(Schema); }
         if !safe(&s.email, 254) || !s.email.contains('@') { return Err(Email); }
-        if s.adsid.is_empty() || s.adsid.len() > 32 || !s.adsid.bytes().all(|c| c.is_ascii_digit())
-            || (s.adsid.len() > 1 && s.adsid.starts_with('0')) { return Err(Adsid); }
+        if s.adsid.is_empty() || s.adsid.len() > 128
+            || !s.adsid.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') { return Err(Adsid); }
         if !safe(&s.xcode_auth_token, 16384) { return Err(Token); }
         if !safe(&s.team_id, 32) || !s.team_id.bytes().all(|c| c.is_ascii_alphanumeric()) { return Err(Team); }
         if s.token_duration > MAX_DURATION { return Err(Duration); }
@@ -453,7 +453,7 @@ mod tests {
         let cases = [
             ("schema_version", serde_json::json!(2), Schema),
             ("email", serde_json::json!("secret-no-address"), Email),
-            ("adsid", serde_json::json!("0123"), Adsid),
+            ("adsid", serde_json::json!("12 3"), Adsid),
             ("xcode_auth_token", serde_json::json!(""), Token),
             ("team_id", serde_json::json!("secret!"), Team),
             ("token_duration", serde_json::json!(MAX_DURATION + 1), Duration),
@@ -529,6 +529,27 @@ mod tests {
         assert_eq!(s.adsid, "12345");
         assert_eq!(s.token_expiry, 2000);
     }
+    #[test] fn opaque_adsid_export_and_restore_preserve_exact_bytes() {
+        let token = AppToken { token: "synthetic".into(), duration: 3600, expiry: 0 };
+        let adi = fixture()["anisette_state"].as_str().unwrap().to_owned();
+        for adsid in ["12345", "0123", "000191-10-12345678-1234-1234-1234-123456789abc",
+            "AbC-09", &"a".repeat(128)] {
+            let exported = make_export("a@b.invalid", adsid, &token, "TESTTEAM01",
+                "https://ani.sidestore.io", &adi).unwrap();
+            assert_eq!(TokenState::parse_export(&exported, 1000).unwrap().adsid, adsid);
+            assert_eq!(TokenState::parse(&exported, 1000).unwrap().adsid, adsid);
+            let owner = activation::Lease::from_raw(42).unwrap();
+            assert_eq!(export_snapshot(Some(&(owner, exported.clone())), owner).unwrap(), exported);
+        }
+    }
+    #[test] fn opaque_adsid_rejects_whitespace_controls_unicode_and_oversize() {
+        for adsid in ["", " ", " 123", "123 ", "12\t3", "12\r\nX-Test: yes", "12\0",
+            "12/3", "12_3", "é", "１２３", &"a".repeat(129)] {
+            let mut v = fixture(); v["adsid"] = adsid.into();
+            assert_eq!(TokenState::parse_export(&v.to_string(), 1000).err(), Some(ExportFailure::Adsid));
+            assert!(parse(&v).is_err());
+        }
+    }
     #[test] fn rejects_password_unknown_and_duplicate_keys() {
         let mut v = fixture(); v["password"] = "never".into();
         assert!(parse(&v).is_err());
@@ -546,7 +567,7 @@ mod tests {
         }
     }
     #[test] fn rejects_header_injection_provider_and_identifier_substitution() {
-        for (key, value) in [("adsid","0123"), ("adsid","12\r\n"), ("xcode_auth_token","secret\nheader"),
+        for (key, value) in [("adsid","12 3"), ("adsid","12\r\n"), ("xcode_auth_token","secret\nheader"),
             ("anisette_url","http://ani.sidestore.io"), ("anisette_url","https://evil.invalid"),
             ("anisette_url","https://ani.sidestore.io/redirect"), ("team_id","A B")] {
             let mut v = fixture(); v[key] = value.into(); assert!(parse(&v).is_err(), "{key}");

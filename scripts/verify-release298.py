@@ -18,8 +18,8 @@ with zipfile.ZipFile(path) as archive:
     plists = [roots[0]] + [n for n in archive.namelist() if n.startswith(roots[0].removesuffix("Info.plist")) and n.endswith(".appex/Info.plist")]
     for name in plists:
         info = plistlib.loads(archive.read(name))
-        assert info.get("CFBundleShortVersionString") == "2.9.10", name
-        assert info.get("CFBundleVersion") == "8.544.48", name
+        assert info.get("CFBundleShortVersionString") == "2.9.11", name
+        assert info.get("CFBundleVersion") == "8.544.49", name
         if name != roots[0]:
             assert info.get("CFBundleIdentifier", "").startswith("com.alaa.mirsa."), name
-print(json.dumps({"sha256": hashlib.file_digest(path.open("rb"), "sha256").hexdigest(), "bytes": path.stat().st_size, "version": "2.9.10", "build": "8.544.48", "checkedMainAndExtensions": len(plists)}))
+print(json.dumps({"sha256": hashlib.file_digest(path.open("rb"), "sha256").hexdigest(), "bytes": path.stat().st_size, "version": "2.9.11", "build": "8.544.49", "checkedMainAndExtensions": len(plists)}))

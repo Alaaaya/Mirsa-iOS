@@ -321,8 +321,8 @@ final class MirsaTokenHandoff: ObservableObject {
         try MirsaTokenHandoffWire.exact(o, ["schema_version", "email", "adsid", "xcode_auth_token", "token_duration", "token_expiry", "team_id", "anisette_url", "anisette_state"])
         guard try MirsaTokenHandoffWire.integer(o, "schema_version") == 1,
               try MirsaTokenHandoffWire.string(o, "team_id", max: 32) == expectedTeam else { throw MirsaTokenHandoffWire.Failure.identity }
-        let adsid = try MirsaTokenHandoffWire.string(o, "adsid", max: 32)
-        guard adsid.utf8.allSatisfy({ (48...57).contains($0) }) else { throw MirsaTokenHandoffWire.Failure.invalid }
+        let adsid = try MirsaTokenHandoffWire.string(o, "adsid", max: 128)
+        guard adsid.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 }) else { throw MirsaTokenHandoffWire.Failure.invalid }
         _ = try MirsaTokenHandoffWire.integer(o, "token_duration"); _ = try MirsaTokenHandoffWire.integer(o, "token_expiry")
         _ = try MirsaTokenHandoffWire.string(o, "email", max: 254)
         _ = try MirsaTokenHandoffWire.string(o, "xcode_auth_token", max: 65536)

@@ -227,12 +227,34 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
         XCTAssertEqual(bridge.validated, 0); XCTAssertEqual(bridge.commits, 0)
         XCTAssertEqual(published, 0)
     }
-    private func ownRestoreJSON(expiry: UInt64 = 9000) throws -> String {
-        let o: [String: Any] = ["schema_version": 1, "email": "hint@example.invalid", "adsid": "123",
+    private func ownRestoreJSON(expiry: UInt64 = 9000, adsid: String = "123") throws -> String {
+        let o: [String: Any] = ["schema_version": 1, "email": "hint@example.invalid", "adsid": adsid,
             "xcode_auth_token": "synthetic-own-session", "token_duration": 3600, "token_expiry": expiry,
             "team_id": identity.teamID, "anisette_url": "https://ani.sidestore.io",
             "anisette_state": Data("synthetic-ADI-no-real-secrets".utf8).base64EncodedString()]
         return String(data: try MirsaTokenHandoffWire.canonicalData(o), encoding: .utf8)!
+    }
+    func testOpaqueADSIDShapeAndPersistencePreserveExactBytes() throws {
+        for adsid in ["12345", "0123", "000191-10-12345678-1234-1234-1234-123456789abc",
+                      "AbC-09", String(repeating: "a", count: 128)] {
+            let json = try ownRestoreJSON(adsid: adsid)
+            try MirsaTokenHandoff.checkTokenShape(Data(json.utf8), expectedTeam: identity.teamID)
+            try receiver.persistOwnDeveloperSession(json)
+            XCTAssertEqual(store.state.active?.stateJSON, Data(json.utf8))
+            let saved = try JSONSerialization.jsonObject(with: XCTUnwrap(store.state.active?.stateJSON)) as! [String: Any]
+            XCTAssertEqual(saved["adsid"] as? String, adsid)
+        }
+    }
+    func testOpaqueADSIDInvalidValuesNeverOverwritePersistedState() throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON(adsid: "0123"))
+        let original = store.state
+        for adsid in ["", " ", " 123", "123 ", "12\t3", "12\r\nX-Test: yes", "12\0",
+                      "12/3", "12_3", "é", "１２３", String(repeating: "a", count: 129)] {
+            let json = try ownRestoreJSON(adsid: adsid)
+            XCTAssertThrowsError(try MirsaTokenHandoff.checkTokenShape(Data(json.utf8), expectedTeam: identity.teamID))
+            XCTAssertThrowsError(try receiver.persistOwnDeveloperSession(json))
+            XCTAssertEqual(store.state, original)
+        }
     }
     func testOwnLoginPersistsTokenAndADIInCheckedSameIdentityEnvelope() throws {
         let json = try ownRestoreJSON()
@@ -244,7 +266,7 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
         XCTAssertEqual(bridge.commits, 0); XCTAssertEqual(published, 0)
     }
     func testOwnLoginSnapshotRestoresOnNewReceiverWithoutPasswordOrNewIdentity() async throws {
-        try receiver.persistOwnDeveloperSession(ownRestoreJSON(expiry: 0))
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON(expiry: 0, adsid: "000191-10-12345678-1234-1234-1234-123456789abc"))
         let original = store.state
         // Fresh receiver models process-local receiver/session reset. Only fake checked storage survives.
         let fresh = MirsaTokenHandoff(identity: { self.identity }, store: { _ in self.store }, files: { _ in self.files },
