@@ -2,6 +2,25 @@ import XCTest
 @testable import Mirsa
 
 final class InstallErrorTextTests: XCTestCase {
+    func testSessionSaveFailuresAreLocalizedAndDoNotMasqueradeAsAppleAuthFailures() {
+        for number in 1...21 {
+            let code = String(format: "MSX%02d", number)
+            let raw = "Developer session save failed [\(code)]"
+            let ar = InstallErrorText.sanitize(raw, arabic: true)
+            XCTAssertTrue(ar.contains("نجح تسجيل الدخول إلى Apple"))
+            XCTAssertTrue(ar.contains(code))
+            XCTAssertFalse(ar.contains("Developer session"))
+            for language in ["ar", "en", "de", "kmr", "ckb"] {
+                let localized = InstallErrorText.sanitize(raw, arabic: language == "ar", languageCode: language)
+                XCTAssertTrue(localized.contains(code))
+                XCTAssertEqual(InstallErrorText.sanitize(localized, arabic: language == "ar", languageCode: language), localized)
+            }
+        }
+        XCTAssertNil(InstallErrorText.sessionSaveFailure("secret [MSX12]", languageCode: "ar"))
+        XCTAssertNil(InstallErrorText.sessionSaveFailure("Developer session save failed [MSX99]", languageCode: "ar"))
+        XCTAssertFalse(InstallErrorText.sanitize("Apple ID sign-in failed", arabic: true).contains("نجح تسجيل"))
+    }
+
     func testIdentifierConflictPreservesReasonAndNeverSuggestsDeletingData() {
         let raw = "Install failed: MismatchedApplicationIdentifierEntitlement: installed app has a different application-identifier"
         for language in ["ar", "en", "de", "kmr", "ckb"] {

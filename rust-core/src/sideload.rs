@@ -131,6 +131,7 @@ fn storage() -> Result<SwiftStorage, String> {
 struct Session {
     imported_token_expiry: Option<u64>,
     export_state: Option<(activation::Lease, String)>,
+    export_failure: Option<token_session::ExportFailure>,
     email: String,
     team: DeveloperTeam,
     sideloader: Sideloader<MaxCertsCallbackBox, ExtensionsBehaviorCallbackBox>,
@@ -301,10 +302,11 @@ async fn login(
 
     // A bad/unsupported snapshot must not discard a successful manual login.
     // Explicit export later reports failure without replaying the password.
-    let export_state = captured.lock().ok().and_then(|c| c.clone())
-        .and_then(|adi| token_session::make_export(&email, &adsid, &token,
-            &team.team_id, &export_url, &adi).ok())
-        .map(|json| (activation_lease, json));
+    let (export_state, export_failure) = match token_session::capture_export(
+        &captured, &email, &adsid, &token, &team.team_id, &export_url) {
+        Ok(json) => (Some((activation_lease, json)), None),
+        Err(reason) => (None, Some(reason)),
+    };
     let sideloader = build_sideloader(dev_session, &email, store, prompt, ctx);
     let info = serde_json::json!({
         "email": email,
@@ -318,6 +320,7 @@ async fn login(
     activation::apply(activation_lease, || *active = Some(Session {
         imported_token_expiry: None,
         export_state,
+        export_failure,
         email,
         team,
         sideloader,

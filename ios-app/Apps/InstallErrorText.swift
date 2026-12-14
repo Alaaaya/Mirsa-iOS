@@ -15,6 +15,22 @@ enum InstallErrorText {
         }
     }
 
+    /// Accept only exact native reason messages, never reflect nested errors or session material.
+    static func sessionSaveFailure(_ raw: String, languageCode: String) -> String? {
+        guard let code = (1...21).map({ String(format: "MSX%02d", $0) }).first(where: {
+            raw == "Developer session save failed [\($0)]"
+        }) else { return nil }
+        let message: String
+        switch languageCode {
+        case "ar": message = "نجح تسجيل الدخول إلى Apple، لكن تعذّر حفظ الجلسة للاستعادة. بيانات تسجيل الدخول المحفوظة سابقًا لم تُحذف. لم تتم إعادة المحاولة تلقائيًا."
+        case "de": message = "Die Apple-Anmeldung war erfolgreich, aber die Sitzung konnte nicht zur Wiederherstellung gespeichert werden. Bisher gespeicherte Anmeldedaten wurden nicht gelöscht. Es gab keinen automatischen Wiederholungsversuch."
+        case "kmr": message = "Têketina Apple serketî bû, lê danişîn ji bo vegerandinê nehat tomarkirin. Daneyên têketinê yên berê nehatin jêbirin. Dubarekirina xweber nehat kirin."
+        case "ckb": message = "چوونەژوورەوەی Apple سەرکەوتوو بوو، بەڵام دانیشتنەکە بۆ گەڕاندنەوە پاشەکەوت نەکرا. زانیارییەکانی چوونەژوورەوەی پێشوو نەسڕاونەتەوە. هەوڵی دووبارەی خۆکار نەدرا."
+        default: message = "Apple sign-in succeeded, but the session could not be saved for restoration. Previously saved login data was not deleted. No automatic retry was made."
+        }
+        return message + " [" + code + "]"
+    }
+
     private static func isIdentifierConflict(_ raw: String) -> Bool {
         raw.localizedCaseInsensitiveContains("MismatchedApplicationIdentifierEntitlement") ||
             ["ar", "en", "de", "kmr", "ckb"].contains {
@@ -36,6 +52,9 @@ enum InstallErrorText {
     }
 
     static func nextStep(for raw: String, arabic: Bool, languageCode: String? = nil) -> String {
+        if let message = sessionSaveFailure(raw, languageCode: languageCode ?? (arabic ? "ar" : "en")) {
+            return message
+        }
         if isIdentifierConflict(raw) {
             return identifierConflictMessage(languageCode: languageCode ?? (arabic ? "ar" : "en"))
         }
@@ -82,6 +101,9 @@ enum InstallErrorText {
     }
 
     static func sanitize(_ raw: String, arabic: Bool, languageCode: String? = nil) -> String {
+        if let message = sessionSaveFailure(raw, languageCode: languageCode ?? (arabic ? "ar" : "en")) {
+            return message
+        }
         // Structured native diagnostics are scrubbed field-by-field by the
         // common privacy boundary. Textual path shortening would corrupt JSON.
         if raw.hasPrefix("MIRSA_IDENTITY43|") || raw.hasPrefix("MIRSA_INSTALL_ERROR43|") {

@@ -477,8 +477,16 @@ final class AppsStore: ObservableObject {
             }.value
             guard generation == accountGeneration else { return }
             // No new lease, no await, and no diagnostic exposure of the secret export.
-            try MirsaTokenHandoff.shared.persistOwnDeveloperSession(tokenJSON)
-            try Keychain.writeLogin(email: email, password: password)
+            do {
+                try MirsaTokenHandoff.shared.persistOwnDeveloperSession(tokenJSON)
+            } catch {
+                throw SideloadError.message("Developer session save failed [MSX20]")
+            }
+            do {
+                try Keychain.writeLogin(email: email, password: password)
+            } catch {
+                throw SideloadError.message("Developer session save failed [MSX21]")
+            }
             restoreSavedDeveloperIdentity()
             await refreshAccount()
             scheduleBackgroundRefresh()

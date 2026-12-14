@@ -42,32 +42,63 @@ fn now() -> Result<u64, String> {
 fn safe(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && s.bytes().all(|c| (32..=126).contains(&c))
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExportFailure {
+    MissingCapture, CaptureLock, MissingSession, Superseded, Oversize, Shape,
+    Schema, Email, Adsid, Token, Team, Duration, Expired, Endpoint,
+    Encoding, Plist, PlistShape, Clock, Internal,
+}
+impl ExportFailure {
+    fn code(self) -> &'static str {
+        match self {
+            Self::MissingCapture => "MSX01", Self::CaptureLock => "MSX02",
+            Self::MissingSession => "MSX03", Self::Superseded => "MSX04",
+            Self::Oversize => "MSX05", Self::Shape => "MSX06", Self::Schema => "MSX07",
+            Self::Email => "MSX08", Self::Adsid => "MSX09", Self::Token => "MSX10",
+            Self::Team => "MSX11", Self::Duration => "MSX12", Self::Expired => "MSX13",
+            Self::Endpoint => "MSX14", Self::Encoding => "MSX15", Self::Plist => "MSX16",
+            Self::PlistShape => "MSX17", Self::Clock => "MSX18", Self::Internal => "MSX19",
+        }
+    }
+    fn message(self) -> String { format!("Developer session save failed [{}]", self.code()) }
+    fn redact(raw: String) -> String {
+        for reason in [Self::MissingCapture, Self::CaptureLock, Self::MissingSession,
+            Self::Superseded, Self::Oversize, Self::Shape, Self::Schema, Self::Email,
+            Self::Adsid, Self::Token, Self::Team, Self::Duration, Self::Expired,
+            Self::Endpoint, Self::Encoding, Self::Plist, Self::PlistShape, Self::Clock] {
+            if raw == reason.message() { return reason.message(); }
+        }
+        Self::Internal.message()
+    }
+}
 impl TokenState {
     fn parse(json: &str, at: u64) -> Result<Self, String> {
-        if json.len() > MAX_STATE { return Err(INVALID.into()); }
-        // serde rejects duplicate struct keys, unlike a Value intermediary.
-        let s: Self = serde_json::from_str(json).map_err(|_| INVALID.to_string())?;
-        if s.schema_version != 1 || !safe(&s.email, 254) || !s.email.contains('@')
-            || s.adsid.is_empty() || s.adsid.len() > 32 || !s.adsid.bytes().all(|c| c.is_ascii_digit())
-            || (s.adsid.len() > 1 && s.adsid.starts_with('0'))
-            || !safe(&s.xcode_auth_token, 16384)
-            || !safe(&s.team_id, 32) || !s.team_id.bytes().all(|c| c.is_ascii_alphanumeric())
-            || s.token_duration > MAX_DURATION
-            || (s.token_expiry != 0 && s.token_expiry <= at)
-            || !matches!(s.anisette_url.as_str(),
-                "https://ani.sidestore.io" | "https://new.ani.sidestore.io" |
-                "https://mac-ani.jkcoxson.com" | "https://ani.iloader.app")
-        { return Err(INVALID.into()); }
-        let bytes = STANDARD.decode(&s.anisette_state).map_err(|_| INVALID.to_string())?;
-        if STANDARD.encode(&bytes) != s.anisette_state || bytes.len() > 65536 {
-            return Err(INVALID.into());
-        }
-        let value: plist::Value = plist::from_bytes(&bytes).map_err(|_| INVALID.to_string())?;
-        let d = value.as_dictionary().ok_or(INVALID)?;
+        Self::parse_export(json, at).map_err(|_| INVALID.into())
+    }
+    fn parse_export(json: &str, at: u64) -> Result<Self, ExportFailure> {
+        use ExportFailure::*;
+        if json.len() > MAX_STATE { return Err(Oversize); }
+        // serde still rejects unknown and duplicate struct keys.
+        let s: Self = serde_json::from_str(json).map_err(|_| Shape)?;
+        if s.schema_version != 1 { return Err(Schema); }
+        if !safe(&s.email, 254) || !s.email.contains('@') { return Err(Email); }
+        if s.adsid.is_empty() || s.adsid.len() > 32 || !s.adsid.bytes().all(|c| c.is_ascii_digit())
+            || (s.adsid.len() > 1 && s.adsid.starts_with('0')) { return Err(Adsid); }
+        if !safe(&s.xcode_auth_token, 16384) { return Err(Token); }
+        if !safe(&s.team_id, 32) || !s.team_id.bytes().all(|c| c.is_ascii_alphanumeric()) { return Err(Team); }
+        if s.token_duration > MAX_DURATION { return Err(Duration); }
+        if s.token_expiry != 0 && s.token_expiry <= at { return Err(Expired); }
+        if !matches!(s.anisette_url.as_str(),
+            "https://ani.sidestore.io" | "https://new.ani.sidestore.io" |
+            "https://mac-ani.jkcoxson.com" | "https://ani.iloader.app") { return Err(Endpoint); }
+        let bytes = STANDARD.decode(&s.anisette_state).map_err(|_| Encoding)?;
+        if STANDARD.encode(&bytes) != s.anisette_state || bytes.len() > 65536 { return Err(Encoding); }
+        let value: plist::Value = plist::from_bytes(&bytes).map_err(|_| Plist)?;
+        let d = value.as_dictionary().ok_or(PlistShape)?;
         if d.len() != 2
             || d.get("keychain_identifier").and_then(|v| v.as_data()).map(|v| v.len()) != Some(16)
             || !d.get("adi_pb").and_then(|v| v.as_data()).map(|v| !v.is_empty() && v.len() <= 49152).unwrap_or(false)
-        { return Err(INVALID.into()); }
+        { return Err(PlistShape); }
         Ok(s)
     }
 }
@@ -95,22 +126,29 @@ impl<S: SideloadingStorage> SideloadingStorage for AnisetteCapture<S> {
 }
 
 pub(super) fn make_export(email: &str, adsid: &str, token: &AppToken,
-    team: &str, url: &str, adi: &str) -> Result<String, String> {
+    team: &str, url: &str, adi: &str) -> Result<String, ExportFailure> {
     let json = serde_json::json!({
         "schema_version":1, "email":email, "adsid":adsid,
         "xcode_auth_token":token.token, "token_duration":token.duration,
         "token_expiry":token.expiry, "team_id":team,
         "anisette_url":url, "anisette_state":adi
     }).to_string();
-    TokenState::parse(&json, now()?)?;
+    TokenState::parse_export(&json, now().map_err(|_| ExportFailure::Clock)?)?;
     Ok(json)
 }
 
+pub(super) fn capture_export(captured: &std::sync::Mutex<Option<String>>, email: &str,
+    adsid: &str, token: &AppToken, team: &str, url: &str) -> Result<String, ExportFailure> {
+    let capture = captured.lock().map_err(|_| ExportFailure::CaptureLock)?;
+    let adi = capture.as_deref().ok_or(ExportFailure::MissingCapture)?;
+    make_export(email, adsid, token, team, url, adi)
+}
+
 fn export_snapshot(state: Option<&(activation::Lease, String)>, lease: activation::Lease)
-    -> Result<String, String> {
-    let (owner, json) = state.ok_or("Sign-in needed: no exportable session")?;
-    if *owner != lease { return Err("Account operation superseded".into()); }
-    TokenState::parse(json, now()?)?;
+    -> Result<String, ExportFailure> {
+    let (owner, json) = state.ok_or(ExportFailure::MissingSession)?;
+    if *owner != lease { return Err(ExportFailure::Superseded); }
+    TokenState::parse_export(json, now().map_err(|_| ExportFailure::Clock)?)?;
     Ok(json.clone())
 }
 
@@ -121,15 +159,17 @@ pub unsafe extern "C" fn al_sl_export_developer_session_with_lease(
     lease: u64, out_json: *mut *mut c_char, out_error: *mut *mut c_char,
 ) -> i32 {
     let res = guarded("token_session_export", move || runtime().block_on(async {
-        let lease = activation::Lease::from_raw(lease)?;
+        let lease = activation::Lease::from_raw(lease).map_err(|_| ExportFailure::Superseded.message())?;
         let active = session_lock().lock().await;
         activation::apply(lease, || {
-            let json = export_snapshot(active.as_ref().and_then(|s| s.export_state.as_ref()), lease)?;
-            serde_json::from_str::<serde_json::Value>(&json).map_err(|_| INVALID.to_string())
-        })?
+            let session = active.as_ref().ok_or_else(|| ExportFailure::MissingSession.message())?;
+            if let Some(failure) = session.export_failure { return Err(failure.message()); }
+            let json = export_snapshot(session.export_state.as_ref(), lease).map_err(|e| e.message())?;
+            serde_json::from_str::<serde_json::Value>(&json).map_err(|_| ExportFailure::Shape.message())
+        }).map_err(|_| ExportFailure::Superseded.message())?
     }));
     // Never expose nested token/plist errors.
-    write_result(res.map_err(|_| "Sign-in needed: session export unavailable".into()), out_json, out_error)
+    write_result(res.map_err(ExportFailure::redact), out_json, out_error)
 }
 
 // Attestation initialization must not write receiver Keychain while staging.
@@ -225,6 +265,7 @@ async fn validate(activation_lease: activation::Lease, json: String, prompt: Sen
     let session = Session {
         imported_token_expiry: Some(state.token_expiry),
         export_state: None,
+        export_failure: None,
         sideloader: build_sideloader(dev, &state.email, store, prompt, ctx),
         email: state.email, team, identity: None, prompt, prompt_ctx: ctx,
     };
@@ -358,8 +399,8 @@ mod tests {
         let expired = AppToken { token: "secret-token".into(), duration: 9999, expiry: 1 };
         let err = make_export("a@example.invalid", "12345", &expired, "TESTTEAM01",
             "https://ani.iloader.app", v["anisette_state"].as_str().unwrap()).unwrap_err();
-        assert!(!err.contains("secret-token"));
-        assert!(!err.contains(v["anisette_state"].as_str().unwrap()));
+        assert!(!err.message().contains("secret-token"));
+        assert!(!err.message().contains(v["anisette_state"].as_str().unwrap()));
     }
     #[test] fn export_missing_wrong_owner_and_superseded_leases_fail_closed() {
         let owner = activation::Lease::from_raw(42).unwrap();
@@ -369,7 +410,7 @@ mod tests {
         assert!(export_snapshot(state.as_ref(), other).is_err());
         let expired = Some((owner, "{secret-token}".into()));
         let err = export_snapshot(expired.as_ref(), owner).unwrap_err();
-        assert!(!err.contains("secret-token"));
+        assert!(!err.message().contains("secret-token"));
     }
     #[test] fn anisette_capture_is_per_login_and_only_records_successful_writes() {
         let a = AnisetteCapture::new(VolatileStorage(std::sync::Mutex::new(Default::default())));
@@ -404,7 +445,61 @@ mod tests {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
         assert!(code.contains("activation::apply(lease"));
-        assert!(code.contains("session export unavailable"));
+        assert!(code.contains("ExportFailure::redact"));
+    }
+
+    #[test] fn export_failure_codes_distinguish_every_snapshot_predicate_without_secrets() {
+        use ExportFailure::*;
+        let cases = [
+            ("schema_version", serde_json::json!(2), Schema),
+            ("email", serde_json::json!("secret-no-address"), Email),
+            ("adsid", serde_json::json!("0123"), Adsid),
+            ("xcode_auth_token", serde_json::json!(""), Token),
+            ("team_id", serde_json::json!("secret!"), Team),
+            ("token_duration", serde_json::json!(MAX_DURATION + 1), Duration),
+            ("token_expiry", serde_json::json!(1000), Expired),
+            ("anisette_url", serde_json::json!("https://secret.invalid"), Endpoint),
+            ("anisette_state", serde_json::json!("secret-invalid-base64"), Encoding),
+            ("anisette_state", serde_json::json!(STANDARD.encode([0xff, 0x00, 0xfe])), Plist),
+            ("anisette_state", serde_json::json!(STANDARD.encode(b"<plist version=\"1.0\"><dict/></plist>")), PlistShape),
+        ];
+        let mut codes = std::collections::HashSet::new();
+        for (field, value, expected) in cases {
+            let mut v = fixture(); v[field] = value;
+            let actual = TokenState::parse_export(&v.to_string(), 1000).err().unwrap();
+            assert_eq!(actual, expected);
+            assert!(codes.insert(actual.code()));
+            let message = actual.message();
+            assert!(!message.contains("secret") && !message.contains("example.invalid"));
+            assert_eq!(ExportFailure::redact(message.clone()), message);
+            assert!(TokenState::parse(&v.to_string(), 1000).is_err());
+        }
+        assert_eq!(TokenState::parse_export(&"x".repeat(MAX_STATE + 1), 1000).err(), Some(Oversize));
+        assert_eq!(TokenState::parse_export("{secret}", 1000).err(), Some(Shape));
+        let unknown = ExportFailure::redact("secret token MSX12".into());
+        assert_eq!(unknown, Internal.message());
+        assert!(!unknown.contains("secret"));
+    }
+    #[test] fn missing_poisoned_and_invalid_captures_stay_distinct_and_never_retry() {
+        let token = AppToken { token: "secret-token".into(), duration: 1, expiry: 0 };
+        let empty = std::sync::Mutex::new(None);
+        assert_eq!(capture_export(&empty, "a@b.invalid", "123", &token, "TEAM",
+            "https://ani.iloader.app"), Err(ExportFailure::MissingCapture));
+        let poisoned = std::sync::Mutex::new(None);
+        let _ = std::panic::catch_unwind(|| {
+            let _lock = poisoned.lock().unwrap(); panic!("synthetic poison");
+        });
+        assert_eq!(capture_export(&poisoned, "a@b.invalid", "123", &token, "TEAM",
+            "https://ani.iloader.app"), Err(ExportFailure::CaptureLock));
+        let valid = std::sync::Mutex::new(Some(fixture()["anisette_state"].as_str().unwrap().into()));
+        assert!(capture_export(&valid, "a@b.invalid", "123", &token, "TEAM",
+            "https://ani.iloader.app").is_ok());
+        assert!(valid.lock().unwrap().is_some());
+        let owner = activation::Lease::from_raw(42).unwrap();
+        assert_eq!(export_snapshot(None, owner), Err(ExportFailure::MissingSession));
+        let snapshot = (owner, "secret".into());
+        assert_eq!(export_snapshot(Some(&snapshot), activation::Lease::from_raw(43).unwrap()),
+            Err(ExportFailure::Superseded));
     }
 
     fn fixture() -> serde_json::Value {
