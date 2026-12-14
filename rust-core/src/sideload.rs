@@ -358,6 +358,17 @@ async fn identity(s: &mut Session) -> Result<Arc<CertificateIdentity>, String> {
 async fn prepare_signing_identity() -> Result<serde_json::Value, String> {
     let mut guard = session_lock().lock().await;
     let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
+    // Imported expiry 0 means unknown (the restore path uses the same convention).
+    // Reject a known-expired token before identity() can load or create a cert.
+    if let Some(expiry) = s.imported_token_expiry.filter(|expiry| *expiry != 0) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "Sign-in needed: developer session could not be validated".to_string())?
+            .as_secs();
+        if expiry <= now {
+            return Err("Sign-in needed: developer session could not be validated".into());
+        }
+    }
     let id = identity(s).await?;
     Ok(serde_json::json!({
         "email": s.email,
@@ -1569,6 +1580,16 @@ mod prepare_signing_identity_tests {
                           "build_sideloader", "get_app_token", "al_sl_begin_account_operation"] {
             assert!(!code.contains(forbidden), "prepare must not invoke {forbidden}");
         }
+    }
+
+    #[test]
+    fn known_expired_imported_token_is_rejected_before_any_identity_lookup() {
+        let code = body(source(), "async fn prepare_signing_identity()", "fn time_to_unix");
+        assert!(code.contains("s.imported_token_expiry.filter(|expiry| *expiry != 0)"));
+        assert!(code.contains("duration_since(std::time::UNIX_EPOCH)"));
+        assert!(code.contains("if expiry <= now"));
+        assert!(code.contains("Sign-in needed: developer session could not be validated"));
+        assert!(code.find("if expiry <= now").unwrap() < code.find("identity(s).await?").unwrap());
     }
 
     #[test]
