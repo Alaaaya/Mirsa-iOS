@@ -112,7 +112,8 @@ class InstalledSourceChecks(unittest.TestCase):
     def test_default_changed_certificate_only(self):
         s=read("ios-app/Apps/MirsaNativeRefresh.swift")
         self.assertIn("containerPolicy: ContainerPolicy = .changedCertificateOnly",s)
-        self.assertIn("for result in report.containers",s)
+        self.assertIn("containers = report.containers",s)
+        self.assertIn("for result in containers",s)
         part=section(read("ios-app/Apps/AppsIntents.swift"),"struct RefreshAppsIntent","struct MirsaAppShortcuts")
         self.assertNotIn("containerPolicy: .all",part)
     def test_all_only_existing_all_intent(self):

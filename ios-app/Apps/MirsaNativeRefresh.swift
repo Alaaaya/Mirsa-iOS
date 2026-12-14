@@ -3,12 +3,15 @@ import Foundation
 /// Self-renewal re-signs and reinstalls the CURRENTLY INSTALLED Mirsa bundle
 /// with Mirsa's own Apple ID session and pairing record: the same existing
 /// installSelf path the in-app IPA update uses, with no downloaded IPA. Same
-/// bundle id/team/entitlements, so iOS upgrades in place and keeps data.
+/// bundle id/team/entitlements are required for in-place replacement, but are
+/// not by themselves proof that the session survives the replacement.
 /// iOS terminates Mirsa when the replacement lands, so a returned call is NOT a
 /// receipt; the receipt is checked on the next launch (MirsaSelfRenewReceipt).
 @MainActor
 final class MirsaNativeRefresh {
     static let shared = MirsaNativeRefresh()
+    // Process-reset QA does not install a replacement or exercise production signing.
+    // Keep disabled until the installSelf replacement preserves the checked session.
     static let isReady = false
     private init() {}
     static var statusMessage: String {
@@ -118,12 +121,15 @@ enum MirsaRenewalCoordinator {
         }
         store.error = nil
         await store.refreshAccount()
-        let report = await store.refreshAllDetailed(vm: vm, withinDays: withinDays, includeLegacySelf: false)
-        var lines = [L.f("refresh.report.ok", report.renewed.count, report.attempted)]
+        let report = await store.refreshAllDetailed(vm: vm, withinDays: withinDays, includeLegacySelf: false,
+                                                    renewContainers: containerPolicy == .changedCertificateOnly)
+        var lines: [String] = []
+        var containers: [AppsStore.ContainerResignResult] = []
+        var containersOK = true
         for item in report.failed { lines.append("\(item.name): \(item.reason)") }
         switch containerPolicy {
         case .changedCertificateOnly:
-            for result in report.containers { lines.append(containerLine(result)) }
+            containers = report.containers
         case .all:
             var stopped = false
             for app in store.apps where app.location == .container {
@@ -138,9 +144,31 @@ enum MirsaRenewalCoordinator {
                     case .failed, .skipped: stopped = true
                     }
                 }
-                lines.append(containerLine(AppsStore.ContainerResignResult(name: app.name, outcome: outcome)))
+                containers.append(AppsStore.ContainerResignResult(name: app.name, outcome: outcome))
+                switch outcome {
+                case .completed: break
+                case .failed, .skipped: containersOK = false
+                }
             }
         }
+        var renewed = report.renewed.count
+        var attempted = report.attempted
+        for result in containers {
+            switch result.outcome {
+            case .completed:
+                renewed += 1
+                attempted += 1
+            case .failed:
+                attempted += 1
+                containersOK = false
+            case .skipped:
+                // An unchanged certificate is a normal no-op, not an attempt.
+                // Under .all, a skip means requested work was not completed.
+                break
+            }
+            lines.append(containerLine(result))
+        }
+        lines.insert(L.f("refresh.report.ok", renewed, attempted), at: 0)
         // Mirsa itself goes LAST: iOS terminates this process when the renewed
         // copy replaces it. Only when due (or when no window was given).
         let selfDue: Bool = {
@@ -159,7 +187,7 @@ enum MirsaRenewalCoordinator {
             }
         }
         // Never hide partial failure: any failed app or Mirsa step is not success.
-        let ok = selfOK && report.failed.isEmpty
+        let ok = selfOK && report.failed.isEmpty && containersOK
         return MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
     }
 
