@@ -591,13 +591,11 @@ struct AppsTab: View {
             Button {
                 guard !diagnosticExporting else { return }
                 diagnosticExporting = true
-                let bundleID = app.id
-                let root = AppsStore.dataDir(bundleID)
                 Task {
                     defer { diagnosticExporting = false }
                     do {
                         let output = try await Task.detached {
-                            try GuestProvenanceDiagnostic.export(bundleID: bundleID, guestRoot: root)
+                            try GuestProvenanceDiagnostic.export()
                         }.value
                         diagnosticShareURL = output
                     } catch {
