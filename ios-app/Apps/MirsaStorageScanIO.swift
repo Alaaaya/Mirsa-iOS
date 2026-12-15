@@ -12,6 +12,39 @@ enum MirsaStorageScanIO {
         private let lock = NSLock()
         private var entries = 0
         private var bytes: Int64 = 0
+        private var retainedBytes = 0
+        private var retainedRows = 0
+        private var aggregateRetainedBytes = 0
+        private var retentionExhausted = false
+        func retainRecord(bytes cost: Int) throws {
+            try check()
+            lock.lock()
+            defer { lock.unlock() }
+            guard cost >= 0, cost <= 64 * 1024 * 1024 - aggregateRetainedBytes else {
+                retentionExhausted = true
+                throw failure("Storage inventory incomplete: aggregate retained-byte budget reached")
+            }
+            aggregateRetainedBytes += cost
+        }
+        // Whole-scan conservative accounting includes URLs, row strings, selection
+        // identities, sorting scratch and allocator overhead. Not an RSS estimate.
+        func retain(path: String) throws {
+            try check()
+            lock.lock()
+            defer { lock.unlock() }
+            let cost = 2048 + path.utf8.count * 8
+            guard retainedRows < 12_000, cost <= 16 * 1024 * 1024 - retainedBytes else {
+                retentionExhausted = true
+                throw failure("Storage inventory incomplete: retained-row/byte budget reached")
+            }
+            guard cost <= 64 * 1024 * 1024 - aggregateRetainedBytes else {
+                retentionExhausted = true
+                throw failure("Storage inventory incomplete: aggregate retained-byte budget reached")
+            }
+            retainedRows += 1
+            retainedBytes += cost
+            aggregateRetainedBytes += cost
+        }
         private let maximumEntries: Int
         private let maximumBytes: Int64
         private let deadline: UInt64
@@ -31,6 +64,9 @@ enum MirsaStorageScanIO {
             try Task.checkCancellation()
             lock.lock()
             defer { lock.unlock() }
+            guard !retentionExhausted else {
+                throw failure("Storage inventory incomplete: retained-row/byte budget exhausted")
+            }
             guard DispatchTime.now().uptimeNanoseconds < deadline else {
                 throw failure("Storage inventory incomplete: time budget reached")
             }
@@ -112,18 +148,17 @@ enum MirsaStorageScanIO {
 
     /// opendir streams entries instead of materializing an unbounded directory.
     /// Symlink entries and symlink roots are never traversed.
-    private static func entries(_ root: URL) throws -> [(URL, Bool, Int64)] {
+    private static func entries(_ root: URL, visit: (URL, Bool, Int64) throws -> Void) throws {
         try checkpoint()
         let fd: Int32
         do { fd = try openDirectory(root) }
-        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) { return [] }
+        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) { return }
         guard let directory = fdopendir(fd) else {
             let error = posix(root)
             close(fd)
             throw error
         }
         defer { closedir(directory) }
-        var result: [(URL, Bool, Int64)] = []
         var visited = 0
         while true {
             try checkpoint()
@@ -146,31 +181,40 @@ enum MirsaStorageScanIO {
                 var info = stat()
                 guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw posix(child) }
                 let kind = info.st_mode & mode_t(S_IFMT)
-                if kind == mode_t(S_IFDIR) { result.append((child, true, 0)) }
-                else if kind == mode_t(S_IFREG) { result.append((child, false, Int64(info.st_size))) }
+                if kind == mode_t(S_IFDIR) { try visit(child, true, 0) }
+                else if kind == mode_t(S_IFREG) { try visit(child, false, Int64(info.st_size)) }
             }
+        }
+    }
+
+    static func children(_ root: URL, directories: Bool) throws -> [URL] {
+        var result: [URL] = []
+        // Also bound direct callers without a task-local whole-scan budget.
+        let retention = budget ?? Budget()
+        try entries(root) { url, isDirectory, _ in
+            guard isDirectory == directories else { return }
+            try retention.retain(path: url.path)
+            result.append(url)
         }
         return result
     }
 
-    static func children(_ root: URL, directories: Bool) throws -> [URL] {
-        try entries(root).filter { $0.1 == directories }.map { $0.0 }
-    }
-
     static func walk(_ root: URL, visit: (URL, Int64) throws -> Void) throws {
-        var stack = [(root, 0)]
         var count = 0
-        while let (directory, depth) = stack.popLast() {
+        func descend(_ directory: URL, depth: Int) throws {
             try checkpoint()
             guard depth <= depthLimit else { throw failure("Storage traversal depth limit reached") }
-            for (url, isDirectory, bytes) in try entries(directory) {
+            // Depth-first streaming retains at most depthLimit directory handles,
+            // not every full path in a wide directory or a pending-directory stack.
+            try entries(directory) { url, isDirectory, bytes in
                 try checkpoint()
                 count += 1
                 guard count <= entryLimit else { throw failure("Storage traversal entry limit reached") }
-                if isDirectory { stack.append((url, depth + 1)) }
+                if isDirectory { try descend(url, depth: depth + 1) }
                 else { try pooled { try visit(url, bytes) } }
             }
         }
+        try descend(root, depth: 0)
     }
 
     /// Indexes are optional display labels, bounded before allocation/decode.
@@ -262,7 +306,18 @@ private struct MirsaStorageMetadataArray<T: Decodable>: Decodable {
         var records: [T] = []
         while !container.isAtEnd {
             try MirsaStorageScanIO.checkpoint(entries: 1)
-            records.append(try container.decode(T.self))
+            // Charge fixed DTO/array/set overhead before decode, then retained
+            // display text before appending. Same ledger as every category URL.
+            try MirsaStorageScanIO.budget?.retainRecord(bytes: 512)
+            let record = try container.decode(T.self)
+            let textBytes: Int
+            if let app = record as? MirsaStorageAppMetadata {
+                textBytes = app.name.utf8.count + app.bundleID.utf8.count
+            } else if let tweak = record as? MirsaStorageTweakMetadata {
+                textBytes = tweak.name.utf8.count
+            } else { textBytes = 0 }
+            try MirsaStorageScanIO.budget?.retainRecord(bytes: textBytes * 8)
+            records.append(record)
         }
         values = records
     }

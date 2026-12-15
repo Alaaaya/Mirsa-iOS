@@ -524,7 +524,10 @@ final class MirsaStorageEngine: ObservableObject {
     private nonisolated static func collectFiles(under root: URL, matching names: Set<String>) throws -> [URL] {
         var found: [URL] = []
         try MirsaStorageScanIO.walk(root) { file, _ in
-            if names.contains(file.lastPathComponent) { found.append(file) }
+            if names.contains(file.lastPathComponent) {
+                try MirsaStorageScanIO.budget?.retain(path: file.path)
+                found.append(file)
+            }
         }
         return found
     }

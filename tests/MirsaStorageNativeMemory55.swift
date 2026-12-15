@@ -8,8 +8,49 @@ import Darwin
 #endif
 
 enum NativeFixture {
-    static let anchor = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        .appendingPathComponent("mirsa-memory55-" + UUID().uuidString)
+    // Match production's trusted home anchor, never canonicalize arbitrary roots.
+    static let anchor: URL = {
+        #if canImport(Darwin)
+        var template = Array((NSHomeDirectory() + "/.mirsa-memory55-XXXXXX").utf8CString)
+        guard let path = mkdtemp(&template) else { fatalError("exclusive fixture mkdtemp failed") }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        #else
+        fatalError("Darwin required")
+        #endif
+    }()
+    static func pathPreflight() {
+        #if canImport(Darwin)
+        func emit(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+        func inspect(_ label: String, _ url: URL) {
+            emit("PATH_PREFLIGHT " + label + " path=" + url.path)
+            var fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            defer { if fd >= 0 { close(fd) } }
+            var prefix = ""
+            for part in url.path.split(separator: "/") {
+                prefix += "/" + part
+                var info = stat()
+                errno = 0
+                let ls = lstat(prefix, &info)
+                let le = errno
+                errno = 0
+                let next = fd >= 0 ? openat(fd, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1
+                let oe = errno
+                emit("PATH_COMPONENT path=\(prefix) lstat=\(ls) lstat_errno=\(le) mode=\(info.st_mode) uid=\(info.st_uid) openat=\(next) errno=\(oe)")
+                if next < 0 { break }
+                close(fd); fd = next
+            }
+        }
+        let outside = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        inspect("former-outside-temp", outside)
+        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL
+        inspect("actual-home", home)
+        inspect("resolved-trusted-home", home.resolvingSymlinksInPath())
+        inspect("exclusive-fixture", anchor)
+        let pinned = open(home.resolvingSymlinksInPath().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        emit("TRUSTED_HOME_OPEN fd=\(pinned) errno=\(errno)")
+        if pinned >= 0 { close(pinned) }
+        #endif
+    }
     static let root: URL = {
         var url = anchor
         #if canImport(Darwin)
@@ -178,6 +219,7 @@ enum NativeFixture {
             guard CommandLine.arguments.count == 2 else { throw NSError(domain: "NativeMemory55", code: 3) }
             let mode = CommandLine.arguments[1]
             baseline = try NativeFixture.peakRSS()
+            NativeFixture.pathPreflight()
             let root = NativeFixture.root
             try NativeFixture.fm.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? NativeFixture.fm.removeItem(at: NativeFixture.anchor) } // ONLY this newly-created fixture tree.
@@ -261,16 +303,26 @@ enum NativeFixture {
                 let directory = try NativeFixture.directory("ApplicationSupport/AirCardApps/Originals")
                 try NativeFixture.createRows(directory, longNames: mode == "long-path-rows")
                 setupPeak = try NativeFixture.peakRSS()
+                var boundedOutcomes: [String] = []
                 for _ in 0..<3 {
-                    // Lift ONLY time to allow slow CI filesystems. Keep production
-                    // entry/read limits. Assert all 100k retained actual scanner rows.
-                    let rows = try await MirsaStorageScanIO.background(budget: .init(seconds: 120)) { try NativeScanner.originalRows() }
-                    try NativeFixture.require(rows.count == NativeFixture.rowCount, "100k row retention not reached")
-                    withExtendedLifetime(rows) {}
+                    // Keep all 100k physical fixture files, original long names,
+                    // production row/byte/read caps and the absolute RSS gate.
+                    do {
+                        let rows = try await MirsaStorageScanIO.background(budget: .init(seconds: 120)) { try NativeScanner.originalRows() }
+                        try NativeFixture.require(rows.count == NativeFixture.rowCount, "incomplete rows returned as complete")
+                        withExtendedLifetime(rows) {}
+                        boundedOutcomes.append("complete")
+                    } catch let error as NSError {
+                        try NativeFixture.require(error.domain == "MirsaStorageScan" && error.localizedDescription.contains("retained-row/byte budget"), "unexpected bounded scan error")
+                        boundedOutcomes.append("bounded incomplete: " + error.localizedDescription)
+                    }
                     let iterationPeak = try NativeFixture.peakRSS()
                     result["latest_iteration_peak_rss_bytes"] = iterationPeak
-                    try NativeFixture.require(iterationPeak <= NativeFixture.limit, "retained rows/metadata exceed 256 MiB; count cap is not a retained-byte bound")
+                    try NativeFixture.require(iterationPeak <= NativeFixture.limit, "retained rows/metadata exceed 256 MiB")
                 }
+                result["stress_budget_outcomes"] = boundedOutcomes
+                result["physical_fixture_files"] = NativeFixture.rowCount
+                result["false_complete_rejected"] = true
                 // Independently exercise unchanged default deadline/limits. A slow
                 // filesystem may yield the production incomplete-budget error.
                 var defaultOutcome = "complete"
@@ -282,7 +334,8 @@ enum NativeFixture {
                     defaultOutcome = "bounded incomplete: " + error.localizedDescription
                 }
                 result["iterations"] = 3
-                result["retained_rows_per_iteration"] = NativeFixture.rowCount
+                result["production_retained_row_limit"] = 12_000
+                result["production_retained_byte_limit"] = 16 * 1024 * 1024
                 result["parent_path_utf8_bytes"] = directory.path.utf8.count
                 result["leaf_utf8_bytes"] = mode == "long-path-rows" ? 234 : 10
                 result["retained_bytes_are_not_analytically_bounded_by_entry_count"] = true

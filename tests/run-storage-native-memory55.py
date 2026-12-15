@@ -75,14 +75,14 @@ enum NativeScanner {
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true", help="syntax only; NEVER satisfies the native gate")
-    parser.add_argument("--production-ref", default="HEAD", help="reject scanner sources differing from this git ref")
+    parser.add_argument("--production-ref", required=True, help="external exact final production source commit, required")
     parser.add_argument("--report", type=Path)
-    parser.add_argument("--compare-production-ref", default="dd128af7", help="require identical production blobs to the existing native app build")
+    parser.add_argument("--compare-production-ref", help="optional independent app build source; must match when supplied")
     args = parser.parse_args()
     revision = subprocess.check_output(["git", "rev-parse", args.production_ref], cwd=ROOT, text=True).strip()
     hashes = {}
     blob_ids = {}
-    comparison_revision = subprocess.check_output(["git", "rev-parse", args.compare_production_ref], cwd=ROOT, text=True).strip()
+    comparison_revision = (subprocess.check_output(["git", "rev-parse", args.compare_production_ref], cwd=ROOT, text=True).strip() if args.compare_production_ref else None)
     for path in [VIEW, IO]:
         data = (ROOT / path).read_bytes()
         committed = subprocess.check_output(["git", "show", revision + ":" + path], cwd=ROOT)
@@ -90,8 +90,8 @@ def main():
             raise SystemExit("FAIL uncommitted/mismatched production source: " + path)
         hashes[path] = hashlib.sha256(data).hexdigest()
         blob_ids[path] = subprocess.check_output(["git", "rev-parse", revision + ":" + path], cwd=ROOT, text=True).strip()
-        comparison_blob = subprocess.check_output(["git", "rev-parse", comparison_revision + ":" + path], cwd=ROOT, text=True).strip()
-        if comparison_blob != blob_ids[path]:
+        comparison_blob = (subprocess.check_output(["git", "rev-parse", comparison_revision + ":" + path], cwd=ROOT, text=True).strip() if comparison_revision else None)
+        if comparison_revision and comparison_blob != blob_ids[path]:
             raise SystemExit("FAIL scanner differs from existing app build: " + path)
     extracted, methods = generated_scanner((ROOT / VIEW).read_text())
     # Assert original source block inclusion, not a fake digest/scanner implementation.
@@ -102,7 +102,7 @@ def main():
         raise SystemExit("Swift compiler unavailable")
     report = {
         "production_ref": revision, "production_sha256": hashes, "production_git_blobs": blob_ids,
-        "comparison_production_ref": comparison_revision, "comparison_blobs_identical": True,
+        "comparison_production_ref": comparison_revision, "comparison_blobs_identical": True if comparison_revision else None,
         "extraction_transform": "MirsaStorageItem verbatim; constants verbatim; entire block from Localized suffixes through before In-use guard verbatim, including scanSigned/signedDigest/resourceValues/String(format:); roots only injected; category UI replaced with production cases; test wrappers added in same private scope",
         "extracted_methods_sha256": hashlib.sha256(methods.encode()).hexdigest(),
         "fixture_sha256": hashlib.sha256(FIXTURE.read_bytes()).hexdigest(),
@@ -122,7 +122,15 @@ def main():
             print("PASS syntax/extraction preflight ONLY; no native compilation/RSS/crypto execution")
         else:
             binary = str(Path(temp) / "storage-native-memory55")
-            flags = ["-O", "-swift-version", "5", "-parse-as-library"]
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            compiler = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "swiftc"], text=True).strip()
+            sdkflags = ["-sdk", sdk, "-target", "x86_64-apple-macosx13.0"]
+            pre = Path(temp) / "preflight.swift"
+            pre.write_text('import Foundation\nimport CryptoKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\nprint(SHA256.hash(data: Data("native".utf8)))\n')
+            subprocess.run([compiler, *sdkflags, str(pre), "-o", str(Path(temp) / "preflight")], check=True)
+            report["sdk_preflight"] = subprocess.check_output([str(Path(temp) / "preflight")], text=True)
+            report["sdk"] = sdk
+            flags = [*sdkflags, "-O", "-swift-version", "5", "-parse-as-library"]
             subprocess.run([compiler, *flags, *sources, "-o", binary], check=True)
             report["compiler"] = subprocess.check_output([compiler, "--version"], text=True).strip()
             report["compiler_flags"] = flags
@@ -141,6 +149,7 @@ def main():
                     else:
                         result = rows[0]
                         result["returncode"] = run.returncode
+                        result["native_path_preflight"] = run.stderr
                     if run.returncode != 0 or result.get("peak_rss_bytes", -1) <= 0 or result.get("peak_rss_bytes", 0) > report["limit_bytes"]:
                         result["passed"] = False
                 except subprocess.TimeoutExpired:

@@ -221,6 +221,31 @@ struct StorageScanRegression {
         } catch {}
         print("PASS global cross-category entry cap, broad tree, 4.31 GB stat-only inventory, symlink cycle/ancestor, byte cap and monotonic timeout")
 
+        // One retained ledger spans category arrays, selection/sort overhead,
+        // metadata and matched traversal paths; dropping an array never resets it.
+        let retained = MirsaStorageScanIO.Budget(seconds: 120)
+        for _ in 0..<1000 { try retained.retain(path: "/category-one/" + String(repeating: "a", count: 234)) }
+        for _ in 0..<1000 { try retained.retain(path: "/category-two/" + String(repeating: "b", count: 234)) }
+        var retainedStopped = false
+        do {
+            for _ in 0..<12000 { try retained.retain(path: "/category-three/" + String(repeating: "c", count: 234)) }
+        } catch let error as NSError {
+            precondition(error.localizedDescription.contains("retained-row/byte budget"))
+            retainedStopped = true
+        }
+        precondition(retainedStopped)
+        do {
+            try retained.check()
+            preconditionFailure("Retention failure was swallowed by optional metadata")
+        } catch let error as NSError { precondition(error.localizedDescription.contains("budget exhausted")) }
+        let combined = MirsaStorageScanIO.Budget(seconds: 120)
+        try combined.retainRecord(bytes: 64 * 1024 * 1024 - 4096)
+        try combined.retain(path: "/first")
+        do {
+            try combined.retain(path: "/second")
+            preconditionFailure("Metadata and category retention ledgers separated")
+        } catch let error as NSError { precondition(error.localizedDescription.contains("aggregate retained-byte budget")) }
+        print("PASS cumulative category row/path and combined metadata retention budgets reject honestly")
         #if os(Linux)
         let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
         print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM:") }.joined())
