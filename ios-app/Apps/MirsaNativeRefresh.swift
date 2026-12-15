@@ -174,9 +174,9 @@ enum MirsaRenewalCoordinator {
                 attempted += 1
                 containersOK = false
             case .skipped:
-                // An unchanged certificate is a normal no-op, not an attempt.
-                // Under .all, a skip means requested work was not completed.
-                break
+                // Scheduled unchanged-certificate checks are normal no-ops.
+                // Explicit renewal must not report a skipped guest as success.
+                if withinDays == nil || containerPolicy == .all { containersOK = false }
             }
             lines.append(containerLine(result))
         }

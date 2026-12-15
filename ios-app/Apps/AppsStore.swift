@@ -1047,9 +1047,10 @@ final class AppsStore: ObservableObject {
         }
     }
 
-    /// Same changed-certificate-only operations as before, now with honest outcomes.
+    /// Explicit renewal re-signs even with the same certificate. Background checks
+    /// may retain the changed-certificate-only fast path.
     @discardableResult
-    func resignContainerIfCertChanged() async -> [ContainerResignResult] {
+    func resignContainerIfCertChanged(force: Bool = false) async -> [ContainerResignResult] {
         guard !containerApps.isEmpty else { return [] }
         guard await prepareRenewalIdentity(), let serial = account?.certSerial, !serial.isEmpty else {
             let reason = error ?? "Could not prepare the development certificate."
@@ -1066,7 +1067,7 @@ final class AppsStore: ObservableObject {
                 results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
                 continue
             }
-            guard a.signedSerial != serial else {
+            guard force || a.signedSerial != serial else {
                 results.append(ContainerResignResult(name: a.name, outcome: .skipped(
                     tr5("Certificate unchanged; not attempted.", "الشهادة ما تغيرت؛ ما جربنا نوقّع.", de: "Zertifikat unverändert; nicht versucht.", ckb: "بڕوانامە نەگۆڕاوە؛ هەوڵ نەدرا.", kmr: "Sertîfîka neguheriye; nehat ceribandin."))))
                 continue
@@ -1250,7 +1251,7 @@ final class AppsStore: ObservableObject {
             }
         }
         error = report.failed.last?.reason
-        if renewContainers { report.containers = await resignContainerIfCertChanged() }
+        if renewContainers { report.containers = await resignContainerIfCertChanged(force: withinDays == nil) }
         if report.totalRenewed > 0 { toast = L.f("toast.refreshed", report.totalRenewed) }
         // Self-renewal is exclusively owned by the gated coordinator.
         _ = includeLegacySelf
