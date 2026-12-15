@@ -556,6 +556,21 @@ struct AppsTab: View {
                 }
             } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
             .disabled(store.busy != nil)
+            Button {
+                let bundleID = app.id
+                let root = AppsStore.dataDir(bundleID)
+                Task {
+                    do {
+                        let output = try await Task.detached {
+                            try MirsaGuestFileInventory.export(bundleID: bundleID, guestRoot: root)
+                        }.value
+                        notesRepairMessage = tr("File list saved in Documents/Diagnostics/", "تم حفظ قائمة الملفات في Documents/Diagnostics/") + output.lastPathComponent
+                    } catch {
+                        notesRepairMessage = tr("Could not export the file list. Guest data was not changed.", "تعذر تصدير قائمة الملفات. لم تتغير بيانات التطبيق.")
+                    }
+                }
+            } label: { Label(tr("Export file list", "تصدير قائمة الملفات"), systemImage: "doc.text.magnifyingglass") }
+            .disabled(store.busy != nil)
             Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
             Button { shortcutError = HomeShortcut.add(app) } label: {
                 Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")

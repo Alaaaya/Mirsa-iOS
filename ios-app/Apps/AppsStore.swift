@@ -1679,3 +1679,77 @@ enum MirsaGuestNotesRepair {
         return count
     }
 }
+
+// Metadata-only manual diagnostic. Never opens guest file contents or follows links.
+enum MirsaGuestFileInventory {
+    static func export(bundleID: String, guestRoot: URL) throws -> URL {
+        let fm = FileManager.default
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+            .resolvingSymlinksInPath().standardizedFileURL
+        let guest = guestRoot.resolvingSymlinksInPath().standardizedFileURL
+        let documents = home.appendingPathComponent("Documents", isDirectory: true)
+        let destination = documents.appendingPathComponent("Diagnostics", isDirectory: true)
+        if fm.fileExists(atPath: destination.path) {
+            let attributes = try fm.attributesOfItem(atPath: destination.path)
+            guard attributes[.type] as? FileAttributeType == .typeDirectory,
+                  destination.resolvingSymlinksInPath().standardizedFileURL == destination.standardizedFileURL else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+        }
+        let safeID = bundleID.map { $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_" ? $0 : "_" }
+        let output = destination.appendingPathComponent(String(safeID) + "-files.txt")
+        var lines = ["Mirsa file metadata only", "Generated: " + ISO8601DateFormatter().string(from: Date()),
+                     "No file contents. Cookie/keychain paths omitted. Symbolic links are not followed.",
+                     "Host roots are included for storage discovery; ownership of host files is not inferred.",
+                     "type\tsize_bytes\tmtime_unix\tpath"]
+        let roots = [guest, home.appendingPathComponent("Library/Application Support"),
+                     home.appendingPathComponent("Library/Caches"), home.appendingPathComponent("tmp")]
+        var seen = Set<String>()
+        func sensitive(_ url: URL) -> Bool {
+            url.pathComponents.contains { part in
+                let name = part.lowercased()
+                return name.contains("cookie") || name.contains("keychain")
+            }
+        }
+        for original in roots {
+            guard let rootAttributes = try? fm.attributesOfItem(atPath: original.path),
+                  rootAttributes[.type] as? FileAttributeType == .typeDirectory,
+                  original.resolvingSymlinksInPath().standardizedFileURL == original.standardizedFileURL else {
+                lines.append("unavailable\t0\t0\t" + original.path.debugDescription)
+                continue
+            }
+            guard let walk = fm.enumerator(at: original, includingPropertiesForKeys: nil,
+                                            options: [], errorHandler: { url, _ in
+                if !sensitive(url) { lines.append("unreadable\t0\t0\t" + url.path.debugDescription) }
+                return true
+            }) else { continue }
+            for case let url as URL in walk {
+                if sensitive(url) { walk.skipDescendants(); continue }
+                // Do not inventory another guest's private data through host roots.
+                if original != guest && url.lastPathComponent == "AirCardApps" {
+                    walk.skipDescendants()
+                    continue
+                }
+                guard seen.insert(url.path).inserted else { continue }
+                guard let attributes = try? fm.attributesOfItem(atPath: url.path) else {
+                    lines.append("unreadable\t0\t0\t" + url.path.debugDescription)
+                    continue
+                }
+                let kind = attributes[.type] as? FileAttributeType
+                if kind == .typeSymbolicLink { walk.skipDescendants(); continue }
+                let type = kind == .typeDirectory ? "directory" : (kind == .typeRegular ? "file" : "other")
+                let size = (attributes[.size] as? NSNumber)?.stringValue ?? "0"
+                let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+                lines.append(type + "\t" + size + "\t" + String(modified) + "\t" + url.path.debugDescription)
+            }
+        }
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        if fm.fileExists(atPath: output.path),
+           (try fm.attributesOfItem(atPath: output.path))[.type] as? FileAttributeType != .typeRegular {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        try (lines.joined(separator: "\n") + "\n").write(to: output, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: output.path)
+        return output
+    }
+}
