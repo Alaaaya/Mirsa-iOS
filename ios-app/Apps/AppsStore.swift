@@ -2342,8 +2342,23 @@ final class AppsStore: ObservableObject {
 
     // MARK: Launch
 
+    private var guestLaunchToken: UInt64 = 0
+    // Signing retains the global busy reservation until the worker actually exits.
+    private var guestLaunchSigningToken: UInt64?
+    private var guestLaunchReservationToken: UInt64?
+    func cancelGuestLaunch(background: Bool = false) {
+        MirsaGuestLaunchCancel(guestLaunchToken, background ? 1 : 0)
+        if MirsaGuestLaunchCurrent(guestLaunchToken) == 0,
+           guestLaunchReservationToken == guestLaunchToken {
+            guestLaunchReservationToken = nil
+            if guestLaunchSigningToken == nil { busy = nil }
+        }
+        launchCandidate = nil
+    }
+
     /// Container: hand the app to the loader and relaunch AirCard into it.
     func launch(_ app: ManagedApp) {
+        cancelGuestLaunch()
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
         guard deletingApps.isEmpty, busy == nil else {
             error = "Finish the current operation before launching an app."
@@ -2353,10 +2368,13 @@ final class AppsStore: ObservableObject {
             error = "Finish or cancel the container editor before launching an app."
             return
         }
+        guestLaunchToken = MirsaGuestLaunchBegin()
+        let token = guestLaunchToken
         switch app.location {
         case .real:
             guard let bid = app.installedBundleID else { return }
             _ = AppsStore.openInstalledApp(bundleID: bid)
+            cancelGuestLaunch()
         case .container:
             if containerTeamMismatch { error = L.t("err.teamMismatch"); return }
             if containerCertMismatch { error = L.t("err.certMismatch"); return }
@@ -2366,28 +2384,48 @@ final class AppsStore: ObservableObject {
             if let cur = account?.certSerial, !cur.isEmpty, norm(app.signedSerial) != norm(cur) {
                 // Claim the launch-signing operation before scheduling its task.
                 busy = L.t("busy.signing")
+                guestLaunchSigningToken = token
+                let signingAccountGeneration = accountGeneration
                 Task {
+                    defer {
+                        if guestLaunchSigningToken == token {
+                            guestLaunchSigningToken = nil
+                            busy = nil
+                        }
+                    }
                     var a = app
                     let path = Self.appDir(a.id).path
                     do {
                         let o = try await Task.detached { try SideloadService.containerSign(appDir: path) }.value
+                        guard !Task.isCancelled, MirsaGuestLaunchCurrent(token) != 0,
+                              guestLaunchSigningToken == token,
+                              accountGeneration == signingAccountGeneration,
+                              UIApplication.shared.applicationState == .active,
+                              apps.contains(where: { $0.id == app.id && $0.location == .container }) else { return }
                         Self.freshInodes(Self.appDir(a.id))
                         a.signedSerial = o["cert_serial"] as? String
                         upsert(a)
-                        busy = nil
-                        confirmLaunch(a)
+                        if guestLaunchSigningToken == token { guestLaunchSigningToken = nil; busy = nil }
+                        confirmLaunch(a, token: token)
                     } catch {
-                        busy = nil
-                        self.error = error.localizedDescription
+                        if MirsaGuestLaunchCurrent(token) != 0 {
+                            cancelGuestLaunch()
+                            self.error = error.localizedDescription
+                        }
                     }
                 }
                 return
             }
-            confirmLaunch(app)
+            confirmLaunch(app, token: token)
         }
     }
 
     func confirmLaunch(_ app: ManagedApp) {
+        launch(app)
+    }
+
+    private func confirmLaunch(_ app: ManagedApp, token: UInt64) {
+        guard !Task.isCancelled, MirsaGuestLaunchCurrent(token) != 0 else { return }
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
         guard deletingApps.isEmpty, busy == nil else {
             error = "Finish the current operation before launching an app."
@@ -2399,7 +2437,13 @@ final class AppsStore: ObservableObject {
         }
         launchCandidate = nil
         MirsaTelemetryStore.shared.recordLaunchAttempt(bundleID: app.id)
+        guard UIApplication.shared.applicationState == .active,
+              apps.contains(where: { $0.id == app.id && $0.location == .container }),
+              MirsaGuestLaunchCommit(token) != 0 else { cancelGuestLaunch(); return }
+        guestLaunchReservationToken = token
+        busy = L.t("busy.launching")
         let d = UserDefaults.standard
+        d.set(String(token), forKey: "aircard.guest.launchOwner")
         d.set(Self.appDir(app.id).path, forKey: "aircard.guest.bundlePath")
         d.set(Self.dataDir(app.id).path, forKey: "aircard.guest.dataPath")
         d.removeObject(forKey: "aircard.guest.lastError")
@@ -2408,31 +2452,53 @@ final class AppsStore: ObservableObject {
         // Like LiveContainer: ask iOS to open Mirsa again and end this
         // process; it comes straight back with the guest app.
         // If we are still alive after a moment, fall back to the notification.
-        if MirsaRelaunchSelf() != 0 {
+        if MirsaRelaunchSelf(token) != 0 {
             Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                self.relaunchViaNotification(app)
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                self.relaunchViaNotification(app, token: token)
             }
             return
         }
-        relaunchViaNotification(app)
+        relaunchViaNotification(app, token: token)
     }
 
-    private func relaunchViaNotification(_ app: ManagedApp) {
+    private func relaunchViaNotification(_ app: ManagedApp, token: UInt64) {
+        guard MirsaGuestLaunchCurrent(token) != 0 else { return }
         // Fallback: a notification the user taps to come back.
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if granted {
+            Task { @MainActor in
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                guard granted else {
+                    self.cancelGuestLaunch()
+                    return
+                }
                 let c = UNMutableNotificationContent()
                 c.title = "Mirsa"
                 c.body = L.f("notif.tap", app.name)
-                let req = UNNotificationRequest(identifier: "aircard.guest.relaunch", content: c,
-                                                trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
-                center.add(req)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                UIControl().sendAction(NSSelectorFromString("suspend"), to: UIApplication.shared, for: nil)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { exit(0) }
+                let identifier = "aircard.guest.relaunch." + String(token)
+                let req = UNNotificationRequest(identifier: identifier, content: c,
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                center.add(req) { error in
+                    Task { @MainActor in
+                        guard MirsaGuestLaunchCurrent(token) != 0 else {
+                            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                            return
+                        }
+                        guard error == nil else { self.cancelGuestLaunch(); return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                            UIControl().sendAction(NSSelectorFromString("suspend"), to: UIApplication.shared, for: nil)
+                            guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                                exit(0)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -2485,7 +2551,16 @@ final class AppsStore: ObservableObject {
 func MirsaKernelCheck(_ path: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 
 @_silgen_name("MirsaRelaunchSelf")
-func MirsaRelaunchSelf() -> Int32
+func MirsaRelaunchSelf(_ token: UInt64) -> Int32
+
+@_silgen_name("MirsaGuestLaunchBegin")
+func MirsaGuestLaunchBegin() -> UInt64
+@_silgen_name("MirsaGuestLaunchCurrent")
+func MirsaGuestLaunchCurrent(_ token: UInt64) -> Int32
+@_silgen_name("MirsaGuestLaunchCommit")
+func MirsaGuestLaunchCommit(_ token: UInt64) -> Int32
+@_silgen_name("MirsaGuestLaunchCancel")
+func MirsaGuestLaunchCancel(_ token: UInt64, _ background: Int32)
 
 @_silgen_name("MirsaProcessFlags")
 func MirsaProcessFlags() -> UnsafeMutablePointer<CChar>?

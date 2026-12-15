@@ -21,6 +21,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -31,10 +32,39 @@
 #include <fcntl.h>
 #include <sys/fcntl.h>
 #include <unistd.h>
+#include "MirsaLaunchGeneration.h"
 
 static NSString *const kBundleKey = @"aircard.guest.bundlePath";
 static NSString *const kDataKey   = @"aircard.guest.dataPath";
 static NSString *const kErrorKey  = @"aircard.guest.lastError";
+
+// Every state access and terminal callback is serialized on the main queue.
+static MirsaLaunchGeneration launchGeneration;
+static NSString *const kLaunchOwnerKey = @"aircard.guest.launchOwner";
+static NSString *MirsaLaunchOwner(uint64_t token) { return [NSString stringWithFormat:@"%llu", (unsigned long long)token]; }
+int MirsaGuestLaunchCurrent(uint64_t token) {
+    NSCAssert(NSThread.isMainThread, @"Launch state requires main queue");
+    return MirsaLaunchCurrent(&launchGeneration, token);
+}
+void MirsaGuestLaunchCancel(uint64_t token, int background) {
+    NSCAssert(NSThread.isMainThread, @"Launch state requires main queue");
+    if (!MirsaLaunchInvalidate(&launchGeneration, token, background != 0)) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([[d stringForKey:kLaunchOwnerKey] isEqualToString:MirsaLaunchOwner(token)]) {
+        [d removeObjectForKey:kBundleKey]; [d removeObjectForKey:kDataKey];
+        [d removeObjectForKey:kLaunchOwnerKey]; [d synchronize];
+    }
+    [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:
+        @[[@"aircard.guest.relaunch." stringByAppendingString:MirsaLaunchOwner(token)]]];
+}
+uint64_t MirsaGuestLaunchBegin(void) {
+    MirsaGuestLaunchCancel(launchGeneration.token, 0);
+    return MirsaLaunchBegin(&launchGeneration);
+}
+int MirsaGuestLaunchCommit(uint64_t token) {
+    NSCAssert(NSThread.isMainThread, @"Launch state requires main queue");
+    return MirsaLaunchCommit(&launchGeneration, token);
+}
 
 static NSBundle *gGuestBundle = nil;
 
@@ -239,7 +269,8 @@ char *MirsaKernelCheck(const char *path) {
 // Relaunch Mirsa straight into the guest app: ask LaunchServices to open our
 // own bundle, then end this process. FrontBoard starts us again right away
 // and the loader takes over. Returns 0 when the request could not be made.
-int MirsaRelaunchSelf(void) {
+int MirsaRelaunchSelf(uint64_t token) {
+    if (!MirsaGuestLaunchCurrent(token)) return 0;
     Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
     id ws = [wsClass performSelector:NSSelectorFromString(@"defaultWorkspace")];
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
@@ -247,21 +278,17 @@ int MirsaRelaunchSelf(void) {
     Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
     if (!ws || !bid) return 0;
     void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
-        if (ok) { raise(SIGKILL); }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok && MirsaGuestLaunchCurrent(token)) { raise(SIGKILL); }
+        });
     };
     if (cfgClass && [ws respondsToSelector:withConfig]) {
         id cfg = [[cfgClass alloc] init];
-        for (int i = 0; i < 2; i++) {
-            ((void (*)(id, SEL, NSString *, id, id))objc_msgSend)(ws, withConfig, bid, cfg, done);
-        }
+        ((void (*)(id, SEL, NSString *, id, id))objc_msgSend)(ws, withConfig, bid, cfg, done);
         return 1;
     }
-    SEL simple = NSSelectorFromString(@"openApplicationWithBundleID:");
-    if ([ws respondsToSelector:simple]) {
-        ((BOOL (*)(id, SEL, NSString *))objc_msgSend)(ws, simple, bid);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ raise(SIGKILL); });
-        return 1;
-    }
+    // The legacy selector offers no completion proving a restart. Never kill
+    // solely because it returned; use the verified notification fallback instead.
     return 0;
 }
 

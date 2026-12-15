@@ -89,6 +89,7 @@ struct AppsTab: View {
     @EnvironmentObject var vm: AppViewModel
     @StateObject private var store = AppsStore.shared
     @StateObject private var updater = MirsaUpdater.shared
+    @Environment(\.mirsaTabActive) private var launchTabActive
     @Environment(\.scenePhase) private var scenePhaseForUpdates
     @State private var segment: AppsSegment = .container
     @State private var showPicker = false
@@ -304,8 +305,17 @@ struct AppsTab: View {
             default: break
             }
         }
+        .onChange(of: showSettings) { _, shown in if shown { store.cancelGuestLaunch() } }
+        .onChange(of: showCalculator) { _, shown in if shown { store.cancelGuestLaunch() } }
+        .onChange(of: showPicker) { _, shown in if shown { store.cancelGuestLaunch() } }
+        .onChange(of: showURLImport) { _, shown in if shown { store.cancelGuestLaunch() } }
+        .onChange(of: showBrowser) { _, shown in if shown { store.cancelGuestLaunch() } }
+        .onChange(of: segment) { _, _ in store.cancelGuestLaunch() }
+        .onChange(of: launchTabActive) { _, active in if !active { store.cancelGuestLaunch() } }
+        .onDisappear { store.cancelGuestLaunch(background: scenePhaseForUpdates != .active) }
         .onChange(of: scenePhaseForUpdates) { _, ph in
             if ph != .active { hiddenStore.lock() }
+            if ph == .background { store.cancelGuestLaunch(background: true) }
             if ph == .active { Task { await updater.check(); await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume() } }
         }
         .sheet(item: $updater.available) { rel in
@@ -373,7 +383,7 @@ struct AppsTab: View {
         } message: { Text(store.error ?? "") }
         .alert(L.f("launch.title", store.launchCandidate?.name ?? ""),
                isPresented: Binding(get: { store.launchCandidate != nil }, set: { if !$0 { store.launchCandidate = nil } })) {
-            Button(L.t("choice.cancel"), role: .cancel) { store.launchCandidate = nil }
+            Button(L.t("choice.cancel"), role: .cancel) { store.cancelGuestLaunch() }
             Button(L.t("launch.go")) { if let a = store.launchCandidate { store.confirmLaunch(a) } }
         } message: { Text(L.f("launch.body", store.launchCandidate?.name ?? "")) }
         .alert(L.t("repair.title"), isPresented: Binding(get: { store.needsRepair && store.busy == nil && store.error == nil },
