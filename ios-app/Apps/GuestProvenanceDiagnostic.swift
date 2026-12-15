@@ -17,13 +17,15 @@ enum GuestProvenanceDiagnostic {
 
     /// Uses AppsStore's path layout without calling its directory-creating accessors.
     static func export(root: URL? = nil, documents: URL? = nil,
-                       identities: [[String: Any]]? = nil) throws -> URL {
+                       identities: [[String: Any]]? = nil, archiveURLs: [URL] = []) throws -> URL {
         let fm = FileManager.default
         let base = root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AirCardApps")
         let destination = (documents ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0])
             .appendingPathComponent("Diagnostics", isDirectory: true)
-        let report = collect(root: base, documents: documents, identities: identities)
+        var report = collect(root: base, documents: documents, identities: identities)
+        report["archiveProvenance"] = GuestArchiveProvenance.collect(applicationSupport: base.deletingLastPathComponent(),
+            documents: destination.deletingLastPathComponent(), temporary: fm.temporaryDirectory, archiveURLs: archiveURLs)
         // Only output is created. No guest path is ever written.
         let lexicalDoc = destination.deletingLastPathComponent()
         let doc = lexicalDoc.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(lexicalDoc.lastPathComponent)
@@ -139,7 +141,7 @@ enum GuestProvenanceDiagnostic {
         !value.isEmpty && value != "." && value != ".." && !value.contains("/") && !value.contains("\0")
     }
 
-    private final class Reader {
+    final class Reader {
         let root: URL
         let fd: Int32
         var total = 0
