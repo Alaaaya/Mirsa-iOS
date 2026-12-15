@@ -326,8 +326,8 @@ struct AppsTab: View {
                 }
             }
         } message: {
-            Text(tr("Only these Notes cache files will be renamed. Login data is not targeted. This may not fix the crash.",
-                    "سيتم نقل ملفات كاش Notes التالية فقط. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار.")
+            Text(tr("Only the listed Notes storage files will be quarantined after confirmation. This can reset local Notes cache. Login data is not targeted. This may not fix the crash.",
+                    "سيتم عزل ملفات Notes المعروضة فقط بعد التأكيد. قد يُعاد ضبط كاش Notes المحلي. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار.")
                  + "\n\n" + (notesRepairPlan?.files.joined(separator: "\n") ?? ""))
         }
         .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
@@ -543,21 +543,19 @@ struct AppsTab: View {
             }
             .disabled(store.slotsLeft == 0)
             Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
-            if app.id == "com.burbn.instagram" {
-                Button {
-                    do {
-                        let plan = try MirsaGuestNotesRepair.preview(bundleID: app.id, root: AppsStore.dataDir(app.id))
-                        if plan.files.isEmpty {
-                            notesRepairMessage = tr("No eligible Notes cache files found. Nothing changed.",
-                                                    "لم يتم العثور على ملفات كاش Notes مؤهلة. لم يتغير شيء.")
-                        } else { notesRepairPlan = plan }
-                    } catch {
-                        notesRepairMessage = tr("Could not inspect the cache. Nothing changed.",
-                                                "تعذر فحص الكاش. لم يتغير شيء.")
-                    }
-                } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
-                .disabled(store.busy != nil)
-            }
+            Button {
+                do {
+                    let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))
+                    if plan.files.isEmpty {
+                        notesRepairMessage = tr("No eligible Notes cache files found. Nothing changed.",
+                                                "لم يتم العثور على ملفات كاش Notes مؤهلة. لم يتغير شيء.")
+                    } else { notesRepairPlan = plan }
+                } catch {
+                    notesRepairMessage = tr("Could not inspect the cache. Nothing changed.",
+                                            "تعذر فحص الكاش. لم يتغير شيء.")
+                }
+            } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
+            .disabled(store.busy != nil)
             Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
             Button { shortcutError = HomeShortcut.add(app) } label: {
                 Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")

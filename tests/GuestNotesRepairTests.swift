@@ -19,16 +19,18 @@ final class GuestNotesRepairTests: XCTestCase {
     func testSelectionAndQuarantinePreserveProtectedData() throws {
         let root = try fixture()
         let notes = ["Library/Caches/IGUserScopedDiskStorage/account/notes.cache",
-                     "Library/IGUserScopedDiskStorage/account/Notes.plist"]
+                     "Library/IGUserScopedDiskStorage/account/Notes.plist",
+                     "Library/Caches/Notes/opaque-record",
+                     "Library/Application Support/IGUserScopedDiskStorage/Notes/opaque"]
         let protected = ["Library/Preferences/notes.plist", "Library/Cookies/notes",
                          "Library/Caches/session/notes.cache", "Library/Caches/notes-token.cache",
                          "Library/Caches/auth/notes", "Library/Caches/notes/cookies",
-                         "Library/Caches/Notes/opaque-record", "Documents/notes",
+                         "Library/Application Support/Notes/session.dat", "Documents/notes",
                          "Library/Caches/ordinary.cache", "Library/Keychain/notes"]
         for path in notes + protected { try write(path, root: root) }
-        let plan = try MirsaGuestNotesRepair.preview(bundleID: "com.burbn.instagram", root: root)
+        let plan = try MirsaGuestNotesRepair.preview(root: root)
         XCTAssertEqual(plan.files, notes.sorted())
-        XCTAssertEqual(try MirsaGuestNotesRepair.quarantine(plan), 2)
+        XCTAssertEqual(try MirsaGuestNotesRepair.quarantine(plan), notes.count)
         for path in protected {
             XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(path)), Data(path.utf8))
         }
@@ -37,13 +39,13 @@ final class GuestNotesRepairTests: XCTestCase {
             let saved = root.appendingPathComponent("Library/MirsaCacheQuarantine/\(plan.id)/\(path)")
             XCTAssertEqual(try Data(contentsOf: saved), Data(path.utf8))
         }
-        XCTAssertTrue(try MirsaGuestNotesRepair.preview(bundleID: "com.burbn.instagram", root: root).files.isEmpty)
+        XCTAssertTrue(try MirsaGuestNotesRepair.preview(root: root).files.isEmpty)
     }
 
-    func testWrongGuestAndEmptyRepairDoNothing() throws {
+    func testEmptyRepairDoesNothing() throws {
         let root = try fixture()
-        try write("Library/Caches/notes", root: root)
-        let plan = try MirsaGuestNotesRepair.preview(bundleID: "com.atebits.Tweetie2", root: root)
+        try write("Library/Caches/ordinary.cache", root: root)
+        let plan = try MirsaGuestNotesRepair.preview(root: root)
         XCTAssertTrue(plan.files.isEmpty)
         XCTAssertEqual(try MirsaGuestNotesRepair.quarantine(plan), 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Library/MirsaCacheQuarantine").path))
@@ -57,7 +59,7 @@ final class GuestNotesRepairTests: XCTestCase {
         let fm = FileManager.default
         try fm.createSymbolicLink(at: root.appendingPathComponent("Library/Caches/linked"),
                                   withDestinationURL: outside)
-        let plan = try MirsaGuestNotesRepair.preview(bundleID: "com.burbn.instagram", root: root)
+        let plan = try MirsaGuestNotesRepair.preview(root: root)
         XCTAssertEqual(plan.files, ["Library/Caches/account/notes.cache"])
         let selected = root.appendingPathComponent(plan.files[0])
         try fm.removeItem(at: selected)
@@ -73,6 +75,6 @@ final class GuestNotesRepairTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("Library"), withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Library/Caches"),
                                                   withDestinationURL: outside)
-        XCTAssertTrue(try MirsaGuestNotesRepair.preview(bundleID: "com.burbn.instagram", root: root).files.isEmpty)
+        XCTAssertTrue(try MirsaGuestNotesRepair.preview(root: root).files.isEmpty)
     }
 }

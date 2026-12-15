@@ -1615,15 +1615,15 @@ enum MirsaGuestNotesRepair {
     static func eligible(_ relative: String) -> Bool {
         let parts = relative.lowercased().split(separator: "/").map(String.init)
         guard parts.count >= 3, parts[0] == "library",
-              parts[1] == "caches" || parts[1] == "iguserscopeddiskstorage" else { return false }
+              ["caches", "iguserscopeddiskstorage", "application support"].contains(parts[1]) else { return false }
         let forbidden = ["cookie", "session", "keychain", "credential", "token", "auth", "login", "preferences", "quarantine"]
         guard !parts.contains(where: { part in forbidden.contains(where: { part.contains($0) }) }) else { return false }
-        // Only explicitly named Notes files, not every descendant of a Notes directory.
-        return parts.last?.contains("notes") == true
+        // Hashed filenames inside a Notes-named storage directory must also
+        // appear in the explicit confirmation preview. Never move directories.
+        return parts.dropFirst(2).contains(where: { $0.contains("notes") })
     }
 
-    static func preview(bundleID: String, root: URL) throws -> Plan {
-        guard bundleID == "com.burbn.instagram" else { return Plan(root: root, files: []) }
+    static func preview(root: URL) throws -> Plan {
         let fm = FileManager.default
         guard (try fm.attributesOfItem(atPath: root.path))[.type] as? FileAttributeType == .typeDirectory else {
             return Plan(root: root, files: [])
@@ -1632,7 +1632,7 @@ enum MirsaGuestNotesRepair {
         // but only after refusing a symlink in place of the guest directory.
         let root = root.resolvingSymlinksInPath().standardizedFileURL
         var files: [String] = []
-        for sub in ["Library/Caches", "Library/IGUserScopedDiskStorage"] {
+        for sub in ["Library/Caches", "Library/IGUserScopedDiskStorage", "Library/Application Support"] {
             guard let base = safe(sub, root: root),
                   let walk = fm.enumerator(at: base, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey],
                                            options: [.skipsPackageDescendants]) else { continue }
