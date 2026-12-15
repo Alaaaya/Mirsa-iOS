@@ -86,6 +86,13 @@ assert capture.index('client.get_apps(') < capture.index('setup_route45::select(
 install=(root/'rust-core/src/sideload.rs').read_text()
 install=install[install.index('async fn install('):]
 assert install.index('install_identity::signing::capture(') < install.index('validate_registration_team(') < install.index('.ensure_device_registered(') < install.index('.sign_app_with_identity_plan(')
+# Fresh-only normalization runs on the owned tree using the authenticated team,
+# re-captures Lookup after rewrite, then validates before any Apple mutation.
+assert install.index('let team = s.team.clone();') < install.index('normalize_fresh_registration(')
+assert install.index('normalize_fresh_registration(') < install.index('validate_fresh_registration(') < install.index('.ensure_device_registered(')
+assert 'if install_intent != "setupInstall45"' in install
+assert 'if install_intent == "install" { "install" } else { "freshInstall" }' in install
+assert 'final_intent, &mut tunnel, logger).await?' in install
 with tempfile.TemporaryDirectory(prefix='setup614-routing-') as t:
  p=Path(t);(p/'src').mkdir();(p/'src/lib.rs').write_text(code)
  shutil.copyfile(root/'rust-core/Cargo.lock',p/'Cargo.lock')

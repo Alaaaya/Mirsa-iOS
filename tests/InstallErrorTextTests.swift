@@ -2,6 +2,19 @@ import XCTest
 @testable import Mirsa
 
 final class InstallErrorTextTests: XCTestCase {
+    func testApple9401ExplainsFreshTeamSuffixWithoutRenamingUpdates() {
+        let raw = "Signing failed: Apple response resultCode 9401";
+        let ar = InstallErrorText.sanitize(raw, arabic: true)
+        XCTAssertTrue(ar.contains("9401"))
+        XCTAssertTrue(ar.contains("فريق"))
+        XCTAssertTrue(ar.contains("لا تغيّر المعرّف"))
+        XCTAssertEqual(InstallErrorText.sanitize(ar, arabic: true), ar)
+        let en = InstallErrorText.sanitize(raw, arabic: false)
+        XCTAssertTrue(en.contains("team suffix"))
+        XCTAssertTrue(en.contains("keep the installed identifier"))
+        XCTAssertFalse(InstallErrorText.sanitize("error 194010", arabic: false).contains("team suffix"))
+    }
+
     func testSessionSaveFailuresAreLocalizedAndDoNotMasqueradeAsAppleAuthFailures() {
         for number in 1...21 {
             let code = String(format: "MSX%02d", number)

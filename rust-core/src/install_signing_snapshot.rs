@@ -13,6 +13,50 @@ pub(crate) struct Snapshot {
     intent: plan::Intent,
 }
 impl Snapshot {
+    /// Only a Lookup-proven fresh real install can be rebased. Update/self/setup
+    /// identities stay exact, including historical noncanonical child IDs.
+    pub(crate) fn normalize_fresh_registration(&self, root: &Path, team: &str) -> Result<bool, String> {
+        let fresh = self.intent == plan::Intent::FreshInstall;
+        let ids = self.ids.iter().cloned().collect::<Vec<_>>();
+        let map = super::fresh_registration51::mapping(fresh, &self.main, &ids, team)?;
+        if !fresh { return Ok(false); }
+        self.reject_existing_fresh_nodes()?;
+        let mut nodes = nested::inventory(root, &crate::personal_sign::Options::default())?;
+        let actual = nodes.iter().filter(|n| !n.framework).map(|n| n.id.clone()).collect::<BTreeSet<_>>();
+        if actual != self.ids {
+            return Err("Fresh registration stopped: owned bundle inventory changed.".into());
+        }
+        // Framework identities remain untouched; documented nested Info.plist
+        // references use exactly the same whole-tree map as bundle identifiers.
+        let mut map = map;
+        for node in &nodes {
+            if node.framework { map.insert(node.id.clone(), node.id.clone()); }
+        }
+        let changed = map.iter().any(|(old, new)| old != new);
+        if changed {
+            for node in &mut nodes { nested::rewrite(node, &map)?; }
+        }
+        Ok(changed)
+    }
+    fn reject_existing_fresh_nodes(&self) -> Result<(), String> {
+        if self.intent == plan::Intent::FreshInstall &&
+            self.ids.iter().any(|id| installed(&self.apps, id, &self.main).is_some()) {
+            return Err("Fresh registration stopped: a target bundle is already installed. Choose an in-place update explicitly. Nothing was uninstalled.".into());
+        }
+        Ok(())
+    }
+    /// Strict pre-registration check after the normalized IDs have been Looked
+    /// up again. No raw IDs, accidental rename or existing child may slip through.
+    pub(crate) fn validate_fresh_registration(&self, team: &str) -> Result<(), String> {
+        let ids = self.ids.iter().cloned().collect::<Vec<_>>();
+        let map = super::fresh_registration51::mapping(
+            self.intent == plan::Intent::FreshInstall, &self.main, &ids, team)?;
+        if map.iter().any(|(old, new)| old != new) {
+            return Err("Fresh registration stopped: team suffix is missing before Apple registration.".into());
+        }
+        self.reject_existing_fresh_nodes()
+    }
+
     /// Recheck the Setup route after signing, immediately before native preflight.
     /// Fresh cannot silently become update (or vice versa) during registration.
     pub(crate) fn same_setup_route(&self, current: &Snapshot) -> Result<(), String> {
@@ -138,6 +182,57 @@ pub(crate) fn capture_blocking(root: &Path, opts: &crate::personal_sign::Options
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn fresh_normalization_rewrites_tree_refs_then_requires_new_lookup() {
+        let root = std::env::temp_dir().join(format!("mirsa-fresh51-{}", std::process::id()));
+        // Unique owned fixture only. No production paths are removed.
+        std::fs::create_dir_all(root.join("PlugIns/Share.appex")).unwrap();
+        let main = "com.example.app";
+        let child = "com.example.app.share";
+        let write = |path: &Path, id: &str, containing: Option<&str>| {
+            let mut d = Dictionary::new();
+            d.insert("CFBundleIdentifier".into(), id.into());
+            d.insert("CFBundleExecutable".into(), "Fixture".into());
+            if let Some(parent) = containing {
+                let mut e = Dictionary::new();
+                e.insert("NSExtensionContainingAppBundleIdentifier".into(), parent.into());
+                d.insert("NSExtension".into(), e.into());
+            }
+            Value::Dictionary(d).to_file_xml(path.join("Info.plist")).unwrap();
+        };
+        write(&root, main, None);
+        write(&root.join("PlugIns/Share.appex"), child, Some(main));
+        let make = |intent| Snapshot { main: main.into(), ids: BTreeSet::from([main.into(), child.into()]),
+            paths: BTreeMap::new(), apps: HashMap::new(), intent };
+        let fresh = make(plan::Intent::FreshInstall);
+        assert!(fresh.validate_fresh_registration("TESTTEAM").is_err());
+        assert!(fresh.normalize_fresh_registration(&root, "TESTTEAM").unwrap());
+        // The old snapshot cannot be reused after disk normalization.
+        assert!(fresh.normalize_fresh_registration(&root, "TESTTEAM").is_err());
+        let info = Value::from_file(root.join("PlugIns/Share.appex/Info.plist")).unwrap();
+        let info = info.as_dictionary().unwrap();
+        assert_eq!(info["CFBundleIdentifier"].as_string(), Some("com.example.app.TESTTEAM.share.TESTTEAM"));
+        assert_eq!(info["NSExtension"].as_dictionary().unwrap()["NSExtensionContainingAppBundleIdentifier"].as_string(), Some("com.example.app.TESTTEAM"));
+        let normalized = Snapshot { main: "com.example.app.TESTTEAM".into(),
+            ids: BTreeSet::from(["com.example.app.TESTTEAM".into(), "com.example.app.TESTTEAM.share.TESTTEAM".into()]),
+            paths: BTreeMap::new(), apps: HashMap::new(), intent: plan::Intent::FreshInstall };
+        assert!(!normalized.normalize_fresh_registration(&root, "TESTTEAM").unwrap());
+        assert!(normalized.validate_fresh_registration("TESTTEAM").is_ok());
+        let mut collision = normalized;
+        collision.apps.insert("com.example.app.TESTTEAM.share.TESTTEAM".into(), Value::Dictionary(Dictionary::new()));
+        assert!(collision.validate_fresh_registration("TESTTEAM").is_err());
+        // This fixture is temporary test-owned data only.
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test] fn updates_and_self_keep_identity_without_touching_owned_files() {
+        let main = "com.example.app.LEGACY";
+        let snapshot = Snapshot { main: main.into(),
+            ids: BTreeSet::from([main.into(), "com.example.app.historical.LEGACY".into()]),
+            paths: BTreeMap::new(), apps: HashMap::new(), intent: plan::Intent::UpdateInstall };
+        // A deliberately absent path proves update normalization performs no IO.
+        assert!(!snapshot.normalize_fresh_registration(Path::new("/unavailable-update-fixture"), "TESTTEAM").unwrap());
+        assert!(snapshot.validate_fresh_registration("TESTTEAM").is_ok());
+        assert!(snapshot.validate_fresh_registration("").is_err());
+    }
     #[test] fn setup_route_must_stay_stable_until_upload() {
         let make = |intent, ids: &[&str]| Snapshot { paths: BTreeMap::new(), main: "com.alaa.mirsa.TEAM".into(),
             ids: ids.iter().map(|id| id.to_string()).collect(), apps: HashMap::new(), intent };

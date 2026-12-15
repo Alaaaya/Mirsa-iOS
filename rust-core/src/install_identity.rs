@@ -5,6 +5,8 @@
 pub(super) mod plan;
 #[path = "install_signing_snapshot.rs"]
 pub(crate) mod signing;
+#[path = "fresh_registration51.rs"]
+mod fresh_registration51;
 #[path = "setup_install_route45.rs"]
 mod setup_route45;
 use super::nested;

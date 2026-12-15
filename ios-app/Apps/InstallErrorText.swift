@@ -114,6 +114,13 @@ enum InstallErrorText {
         if raw == "MIRSA_SOURCE_IPA_MISSING" {
             return arabic ? "ملف التثبيت الأصلي مو موجود. استورد ملف الـIPA أو حمّله من الرابط من جديد." : "The original IPA is missing. Import the IPA again or download it from its link."
         }
+        // Apple rejects an App ID owned by another developer with 9401.
+        // Retry is not a promise: keep the code and explain the identity remedy.
+        if raw.range(of: #"(?<![0-9])9401(?![0-9])"#, options: .regularExpression) != nil {
+            return arabic
+                ? "رفضت Apple معرّف التطبيق (9401)، غالباً مستخدم من مطوّر آخر. التثبيت الجديد لازم يستخدم لاحقة فريق حسابك المحدد. سجّل الدخول واختر الفريق وأعد المحاولة. إذا كان تحديثاً، لا تغيّر المعرّف حتى تبقى بياناتك."
+                : "Apple rejected the bundle identifier (9401), usually because another developer owns it. Fresh installs must use the selected account’s team suffix. Sign in, select the team and retry. For an update, keep the installed identifier to preserve data."
+        }
         var text = raw
         // Rootcause appends a compiler-machine source location after the cause.
         text = text.replacingOccurrences(of: #"(?m)^\s*(?:at\s+)?/[^\n]+\.rs:\d+(?::\d+)?\s*$"#,

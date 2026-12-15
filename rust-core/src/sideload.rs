@@ -554,18 +554,33 @@ async fn install(
         }
     };
 
-    let identity_snapshot = crate::personal_sign::install_identity::signing::capture(
+    let mut identity_snapshot = crate::personal_sign::install_identity::signing::capture(
         &prepared, &crate::personal_sign::Options::default(), &install_intent, &mut tunnel, logger).await?
         .ok_or("Install identity intent is unknown.")?;
+    let mut guard = session_lock().lock().await;
+    let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
+    let team = s.team.clone();
+    // The selected authenticated runtime team, never a Swift account hint or
+    // hardcoded suffix. The session lock fences team changes through signing.
+    if install_intent != "setupInstall45" {
+        if identity_snapshot.normalize_fresh_registration(&prepared, &team.team_id)? {
+            // Re-observe FINAL targets. The ordinary install route already
+            // discovers update intent from Lookup; retain that behavior so a
+            // later renewal of the original raw IPA targets this same app.
+            // Explicit fresh intent must still reject any existing target.
+            let final_intent = if install_intent == "install" { "install" } else { "freshInstall" };
+            identity_snapshot = crate::personal_sign::install_identity::signing::capture(
+                &prepared, &crate::personal_sign::Options::default(), final_intent, &mut tunnel, logger).await?
+                .ok_or("Fresh registration identity is unknown.")?;
+        }
+        identity_snapshot.validate_fresh_registration(&team.team_id)?;
+    }
     let observed_groups = identity_snapshot.registration_groups()?;
     let identity_planner = |id: &str, profile: &apple_codesign_quick::ProvisioningProfile, proposed: &plist::Dictionary| {
         identity_snapshot.apply(id, proposed, profile.entitlements(), profile.team_id())
             .map_err(|e| rootcause::report!("{e}"))
     };
 
-    let mut guard = session_lock().lock().await;
-    let s = guard.as_mut().ok_or_else(|| "Not signed in".to_string())?;
-    let team = s.team.clone();
     identity_snapshot.validate_registration_team(&team.team_id)?;
     progress(0.08, "Registering device");
     s.sideloader
