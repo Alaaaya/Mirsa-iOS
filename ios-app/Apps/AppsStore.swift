@@ -1207,7 +1207,7 @@ final class AppsStore: ObservableObject {
     /// `withinDays`: only renew apps that expire within that many days (nil = all).
     /// When Mirsa itself is due too, it renews itself last (which relaunches it).
     func refreshAll(vm: AppViewModel?, withinDays: Int? = nil) async -> Int {
-        (await refreshAllDetailed(vm: vm, withinDays: withinDays)).renewed.count
+        (await refreshAllDetailed(vm: vm, withinDays: withinDays)).totalRenewed
     }
 
     /// Per-app outcome of a refresh run, so the App Intent can report exactly
@@ -1217,6 +1217,12 @@ final class AppsStore: ObservableObject {
         var failed: [(name: String, reason: String)] = []
         var attempted: Int { renewed.count + failed.count }
         var containers: [ContainerResignResult] = []
+        var totalRenewed: Int {
+            renewed.count + containers.reduce(0) { count, result in
+                if case .completed = result.outcome { return count + 1 }
+                return count
+            }
+        }
     }
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
@@ -1237,7 +1243,7 @@ final class AppsStore: ObservableObject {
         }
         error = report.failed.last?.reason
         if renewContainers { report.containers = await resignContainerIfCertChanged() }
-        if !report.renewed.isEmpty { toast = L.f("toast.refreshed", report.renewed.count) }
+        if report.totalRenewed > 0 { toast = L.f("toast.refreshed", report.totalRenewed) }
         if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
             scheduleExpiryReminders()
             await installSelf(vm: vm, feedback: false)
