@@ -122,7 +122,7 @@ void *MirsaInstallOwnedCreate(const char *operation) {
     w->home=MirsaHostHomeDupFD();
     if (w->home < 0 || (w->anchor=mi_anchor(w->home)) < 0) goto fail;
     unsigned char random[16];
-    if (getentropy(random,sizeof(random))) goto fail;
+    arc4random_buf(random,sizeof(random));
     strcpy(w->name,"op-");
     for (unsigned i=0;i<sizeof(random);i++) snprintf(w->name+3+2*i,3,"%02x",random[i]);
     if (mkdirat(w->anchor,w->name,0700) || (w->op=mi_dir(w->anchor,w->name)) < 0) goto fail;
