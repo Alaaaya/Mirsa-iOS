@@ -151,7 +151,7 @@ enum MirsaRenewalCoordinator {
                     outcome = .skipped(tr5("Not attempted after an earlier failure or skip.", "ما جربنا بعد فشل أو تخطي سابق.", de: "Nach vorherigem Fehler oder Überspringen nicht versucht.", ckb: "دوای هەڵە یان تێپەڕاندنی پێشوو هەوڵ نەدرا.", kmr: "Piştî têkçûn an derbaskirina berê nehat ceribandin."))
                 } else {
                     store.error = nil
-                    outcome = await store.resign(app)
+                    outcome = await store.resign(app, editBeforeSigning: false)
                     switch outcome {
                     case .completed: break
                     case .failed, .skipped: stopped = true

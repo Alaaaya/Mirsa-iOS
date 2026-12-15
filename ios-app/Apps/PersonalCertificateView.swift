@@ -638,7 +638,7 @@ enum PersonalCertificateSigner {
         }
         try SigningSoundStore.apply(options.soundReplacements, to: app)
         if !options.existingLibraryEdits.isEmpty {
-            try IPAEditorService.run("edit_existing_libraries", input: app, signingOptions: options)
+            try IPAEditorService.applyExistingLibraryEdits(options.existingLibraryEdits, to: app)
         }
         let originalInfo = try IPAEditorService.info(in: app)
         var info = originalInfo

@@ -140,6 +140,9 @@ struct ExistingProjectLibrary: Codable, Identifiable, Equatable, Sendable {
     let bundledPath: String?
     let provenance: String
     let slices: [String]
+    /// Inspection evidence, not a claim of vendor provenance. Older inventories decode without it.
+    var tweakIdentity: String? = nil
+    var injectionEvidence: String? = nil
 }
 /// Reset means clearing this plan. Original IPA bytes are never modified.
 struct ExistingLibraryEdit: Codable, Equatable, Sendable {

@@ -242,6 +242,27 @@ enum IPAEditorService {
         return map
     }
 
+    /// Removal is explicit and strict. Legacy reorder/disable choices remain signing-only.
+    static func applyExistingLibraryEdits(_ edits: [ExistingLibraryEdit], to app: URL) throws {
+        let removals = edits.filter { !$0.removed.isEmpty }.map { ExistingLibraryEdit(owner: $0.owner, removed: $0.removed) }
+        if !removals.isEmpty {
+            var plan = PersonalProjectOptions()
+            plan.existingLibraryEdits = removals
+            try run("remove_existing_library_binaries", input: app, signingOptions: plan)
+        }
+        let remaining = edits.compactMap { edit -> ExistingLibraryEdit? in
+            let order = edit.order.filter { !edit.removed.contains($0) }
+            let disabled = (edit.disabled ?? []).filter { !edit.removed.contains($0) }
+            guard !order.isEmpty || !disabled.isEmpty else { return nil }
+            return ExistingLibraryEdit(owner: edit.owner, order: order, disabled: disabled.isEmpty ? nil : disabled)
+        }
+        if !remaining.isEmpty {
+            var plan = PersonalProjectOptions()
+            plan.existingLibraryEdits = remaining
+            try run("edit_existing_libraries", input: app, signingOptions: plan)
+        }
+    }
+
     static func existingLibraries(in app: URL) throws -> [ExistingProjectLibrary] {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("libraries-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }
@@ -326,6 +347,9 @@ enum IPAEditorService {
             var info = try self.info(in: app)
             try run("validate", input: app.appendingPathComponent(info["CFBundleExecutable"] as! String))
             let originalID = info["CFBundleIdentifier"] as! String
+            if let expected = pending.replacingContainerID, options.bundleID != expected || originalID != expected {
+                throw SideloadError.message("Container re-signing must keep the existing bundle identifier.")
+            }
             let displayName = options.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             let version = options.version.trimmingCharacters(in: .whitespacesAndNewlines)
             let newID = options.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -373,6 +397,9 @@ enum IPAEditorService {
                 try write(localized, to: strings)
             }
             try SigningSoundStore.apply(options.soundReplacements, to: app)
+            if !options.existingLibraryEdits.isEmpty {
+                try applyExistingLibraryEdits(options.existingLibraryEdits, to: app)
+            }
             if !libraries.isEmpty {
                 try run("inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: libraries)
             }
@@ -460,6 +487,7 @@ struct IPAEditOptions: Sendable {
     var minimumVersion: String = ""
     var iconPNG: Data?
     var tweakIDs: Set<UUID> = []
+    var existingLibraryEdits: [ExistingLibraryEdit] = []
     /// Canonical choice, never temporary editor paths. Baked into both extracted copy and refresh IPA.
     var soundReplacements: [SigningSoundReplacement] = []
 }

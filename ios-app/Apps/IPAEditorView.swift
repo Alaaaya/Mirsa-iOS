@@ -18,6 +18,9 @@ struct IPAEditorView: View {
     @State private var trustsTweaks = false
     @State private var saving = false
     @State private var failure: String?
+    @State private var existingLibraries: [ExistingProjectLibrary] = []
+    @State private var inspectingLibraries = true
+    @State private var inspectionFailure: String?
 
     init(pending: PendingImport, store: AppsStore) {
         self.pending = pending
@@ -41,6 +44,7 @@ struct IPAEditorView: View {
                         identityPanel
                         minimumPanel
                         soundsPanel
+                        embeddedTweaksPanel
                         tweaksPanel
                         Text(editorText("Edits are saved into the IPA used for this installation and future refreshes. The source download stays unchanged.",
                                         "التعديلات بتنحفظ بملف التثبيت والتجديد. ملف التنزيل الأصلي ما بيتغير."))
@@ -61,7 +65,7 @@ struct IPAEditorView: View {
                             .appsGlass(cornerRadius: 18, tint: .purple)
                         }
                         .buttonStyle(.mirsaPress)
-                        .disabled(saving || soundEditor.busy || library.importing || (!options.tweakIDs.isEmpty && !trustsTweaks))
+                        .disabled(saving || inspectingLibraries || soundEditor.busy || library.importing || (!options.tweakIDs.isEmpty && !trustsTweaks))
                     }
                     .padding(20)
                 }
@@ -107,6 +111,37 @@ struct IPAEditorView: View {
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(saving)
         .onAppear { store.injectTweakIDs = nil }
+        .task { await inspectEmbeddedTweaks() }
+    }
+
+    private var embeddedTweaksPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if inspectingLibraries {
+                ProgressView(editorText("Inspecting embedded tweaks", "عم نفحص التويكات الموجودة"))
+                    .font(.caption)
+            } else if let inspectionFailure {
+                Text(inspectionFailure).font(.caption).foregroundStyle(.orange)
+                Button(editorText("Retry inspection", "إعادة الفحص")) { Task { await inspectEmbeddedTweaks() } }
+                    .font(.caption.weight(.semibold))
+            } else {
+                ExistingLibrariesCard(libraries: existingLibraries, sourceIPA: originalSoundIPA, edits: $options.existingLibraryEdits)
+            }
+        }
+    }
+
+    @MainActor private func inspectEmbeddedTweaks() async {
+        inspectingLibraries = true
+        inspectionFailure = nil
+        defer { inspectingLibraries = false }
+        let baseline = pending.workDir.appendingPathComponent("x/Payload").appendingPathComponent(pending.extractedApp.lastPathComponent)
+        do {
+            existingLibraries = try await Task.detached(priority: .userInitiated) {
+                try IPAEditorService.existingLibraries(in: baseline)
+            }.value
+        } catch {
+            existingLibraries = []
+            inspectionFailure = error.localizedDescription
+        }
     }
 
     private var originalSoundIPA: URL { pending.workDir.appendingPathComponent("original.ipa") }
@@ -156,6 +191,7 @@ struct IPAEditorView: View {
             field(editorText("Display name", "اسم التطبيق"), text: $options.displayName)
             field(editorText("Version", "الإصدار"), text: $options.version)
             Toggle(editorText("Change bundle identifier", "غيّر معرّف التطبيق"), isOn: $changeBundleID)
+                .disabled(pending.replacingContainerID != nil)
                 .tint(.purple).font(.subheadline)
                 .onChange(of: changeBundleID) { enabled in
                     if !enabled {
@@ -163,7 +199,11 @@ struct IPAEditorView: View {
                         options.bundleID = (try? IPAEditorService.info(in: baseline)["CFBundleIdentifier"] as? String) ?? pending.bundleID
                     }
                 }
-            if changeBundleID {
+            if let replacement = pending.replacingContainerID {
+                Text(editorText("Keeping the same identifier and existing guest data container.", "رح يضل نفس المعرّف ونفس مجلد بيانات التطبيق.") + "\n" + replacement)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if changeBundleID && pending.replacingContainerID == nil {
                 field("com.example.app", text: $options.bundleID)
                 Text(editorText("Changing the ID can break app groups, keychain sharing, notifications, extensions or login. It creates a separate app. Entitlements are not automatically repaired.",
                                 "تغيير المعرّف ممكن يعطّل الإشعارات والإضافات وتسجيل الدخول ومشاركة البيانات. بيصير تطبيق منفصل، والصلاحيات ما بتتصلّح لحالها."))

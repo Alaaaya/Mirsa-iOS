@@ -1017,11 +1017,13 @@ struct InstallChoiceSheet: View {
 
                     optionCard(selected: true,
                                icon: "shippingbox.fill", iconTint: Color(red: 0.5, green: 0.4, blue: 1),
-                               title: L.t("choice.container"), sub: L.t("choice.containerSub"),
+                               title: current.replacingContainerID == nil ? L.t("choice.container") : tr("Confirm re-signing", "تأكيد إعادة التوقيع"),
+                               sub: current.replacingContainerID == nil ? L.t("choice.containerSub") : tr("Replace this app only. Keep the existing guest data container.", "استبدال التطبيق نفسه فقط، مع إبقاء مجلد بياناته الحالي."),
                                trailing: "∞", disabled: false) {
                         dismissThen(.container)
                     }
 
+                    if current.replacingContainerID == nil {
                     optionCard(selected: false,
                                icon: "app.badge.fill", iconTint: Color(red: 0.2, green: 0.65, blue: 0.95),
                                title: L.t("choice.real"), sub: L.f("choice.realSub", store.realLimit),
@@ -1073,6 +1075,8 @@ struct InstallChoiceSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .appsGlass(cornerRadius: 22)
 
+                    }
+
                     Button(L.t("choice.cancel")) { store.cancelPending(); dismiss() }
                         .disabled(certificateSigning.running)
                         .font(.headline)
@@ -1120,7 +1124,7 @@ struct InstallChoiceSheet: View {
         }
         .task {
             // A Mirsa AI «Inject» choice opens the editor with its tweak already checked.
-            if store.injectTweakIDs != nil { showEditor = true }
+            if store.injectTweakIDs != nil || current.replacingContainerID != nil { showEditor = true }
         }
         .sheet(isPresented: $showLogin, onDismiss: {
             if let l = afterLogin, store.account != nil {
@@ -1134,7 +1138,8 @@ struct InstallChoiceSheet: View {
     }
 
     private func dismissThen(_ l: AppLocation) {
-        guard store.busy == nil, !certificateSigning.running else { return }
+        guard store.busy == nil, !certificateSigning.running,
+              current.replacingContainerID == nil || l == .container else { return }
         if store.account == nil && !store.hasSavedLogin {
             afterLogin = l
             showLogin = true
@@ -1145,6 +1150,7 @@ struct InstallChoiceSheet: View {
 
     /// Sounds are edited once through the purple IPA editor, before any install type.
     private func installWithCertificate(identity: PersonalIdentityVault.SavedIdentity? = nil) {
+        guard current.replacingContainerID == nil else { return }
         if certificateSigning.running {
             if certificateSigning.state?.projectID == current.id { showCertificateLog = true }
             return

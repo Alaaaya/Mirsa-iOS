@@ -106,130 +106,134 @@ enum ExistingLibraryPlan {
         return normalized(out)
     }
 
+
+    struct TweakGroup: Identifiable {
+        let id: String
+        let entries: [ExistingProjectLibrary]
+        var representative: ExistingProjectLibrary { entries[0] }
+        var name: String {
+            let path = representative.bundledPath ?? representative.loadPath
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            return name.hasSuffix(".dylib") ? String(name.dropLast(6)) : name
+        }
+        private var targetNames: Set<String> {
+            Set(entries.map { entry in
+                let parts = (entry.kind == "file" ? (entry.bundledPath ?? entry.owner) : entry.owner).split(separator: "/")
+                if let i = parts.firstIndex(where: { $0.hasSuffix(".appex") }) {
+                    return parts[...i].joined(separator: "/")
+                }
+                return "main"
+            })
+        }
+        var targetNote: String {
+            let extensions = targetNames.filter { $0 != "main" }.count
+            let main = targetNames.contains("main")
+            let count = String(extensions)
+            if main && extensions > 0 {
+                return tr5("Targets: main + \(count) extensions", "الأهداف: الرئيسي + \(count) إضافات", de: "Ziele: Haupt-App + \(count) Erweiterungen", ckb: "ئامانج: سەرەکی + \(count) پاشکۆ", kmr: "Armanc: sereke + \(count) pêvek")
+            }
+            return main
+                ? tr5("Target: main", "الهدف: الرئيسي", de: "Ziel: Haupt-App", ckb: "ئامانج: سەرەکی", kmr: "Armanc: sereke")
+                : tr5("Targets: \(count) extensions", "الأهداف: \(count) إضافات", de: "Ziele: \(count) Erweiterungen", ckb: "ئامانج: \(count) پاشکۆ", kmr: "Armanc: \(count) pêvek")
+        }
+    }
+
+    /// The scanner provides a content-verified identity and explicit injection evidence.
+    /// Basenames and @rpath alone never qualify or merge arbitrary app libraries.
+    static func tweakGroups(_ libraries: [ExistingProjectLibrary]) -> [TweakGroup] {
+        let candidates = libraries.filter {
+            guard let identity = $0.tweakIdentity, !identity.isEmpty,
+                  let evidence = $0.injectionEvidence, !evidence.isEmpty else { return false }
+            return $0.bundledPath != nil
+        }
+        let grouped = Dictionary(grouping: candidates, by: { $0.tweakIdentity! })
+        return grouped.map { TweakGroup(id: $0.key, entries: $0.value.sorted { $0.id < $1.id }) }
+            .sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    }
+
+    static func isRemovalSelected(_ group: TweakGroup, in edits: [ExistingLibraryEdit]) -> Bool {
+        group.entries.allSatisfy { lib in
+            edits.contains { $0.owner == lib.owner && $0.removed.contains(lib.loadPath) }
+        }
+    }
+
+    static func setRemoval(_ selected: Bool, group: TweakGroup, in edits: [ExistingLibraryEdit]) -> [ExistingLibraryEdit] {
+        var result = edits
+        for lib in group.entries {
+            var edit = result.first { $0.owner == lib.owner } ?? ExistingLibraryEdit(owner: lib.owner)
+            edit.removed.removeAll { $0 == lib.loadPath }
+            if selected {
+                edit.removed.append(lib.loadPath)
+                edit.disabled?.removeAll { $0 == lib.loadPath }
+                edit.order.removeAll { $0 == lib.loadPath }
+            }
+            result.removeAll { $0.owner == lib.owner }
+            result.append(edit)
+        }
+        return normalized(result)
+    }
+
     static func reset() -> [ExistingLibraryEdit] { [] }
 }
+
 
 struct ExistingLibrariesCard: View {
     let libraries: [ExistingProjectLibrary]
     var sourceIPA: URL? = nil
-    @State private var exportURL: URL?
-    @State private var exportBusy = false
-    @State private var exportError: String?
     @Binding var edits: [ExistingLibraryEdit]
     @State private var open = false
-    @State private var pendingRemove: ExistingProjectLibrary?
-
-    private var owners: [String] {
-        var seen = Set<String>(); var out: [String] = []
-        for l in libraries where seen.insert(l.owner).inserted { out.append(l.owner) }
-        return out.sorted { ExistingLibraryPlan.isMain($0) && !ExistingLibraryPlan.isMain($1) }
-    }
+    private var groups: [ExistingLibraryPlan.TweakGroup] { ExistingLibraryPlan.tweakGroups(libraries) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { withAnimation(.easeOut(duration: 0.25)) { open.toggle() } } label: {
-                HStack {
-                    Label(tr5("Already present", "موجودة مسبقاً", de: "Bereits vorhanden", ckb: "پێشتر هەیە", kmr: "Jixwe heyî"), systemImage: "books.vertical").font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Text("\(libraries.count)").foregroundStyle(.secondary)
-                    Image(systemName: open ? "chevron.up" : "chevron.down")
-                }
-            }.buttonStyle(.mirsaPress)
-            Text(ExistingLibraryPlan.explainer()).font(.caption2).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            Button { withAnimation(.easeOut(duration: 0.2)) { open.toggle() } } label: {
+                HStack(spacing: 8) {
+                    Text(tr5("Already embedded tweaks", "التويكات الموجودة مسبقاً", de: "Bereits eingebettete Tweaks", ckb: "تویکە هەبووەکان", kmr: "Tweakên jixwe heyî"))
+                        .font(.subheadline.weight(.semibold))
+                    Text("\(groups.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
             if open {
-                ForEach(owners, id: \.self) { owner in
-                    let rows = ExistingLibraryPlan.effective(libraries, owner: owner, edits: edits)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(ExistingLibraryPlan.ownerLabel(owner))
-                            .font(.caption.weight(.semibold))
-                        ForEach(Array(rows.enumerated()), id: \.element.lib.id) { idx, row in
-                            let keptIdx = rows.prefix(idx).filter { !$0.removed && $0.lib.kind != "file" && !ExistingLibraryPlan.isDisabled($0.lib, in: edits) }.count
-                            let keptCount = rows.filter { !$0.removed && $0.lib.kind != "file" && !ExistingLibraryPlan.isDisabled($0.lib, in: edits) }.count
-                            HStack(spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(URL(fileURLWithPath: row.lib.loadPath).lastPathComponent).font(.subheadline.weight(.medium))
-                                        .strikethrough(row.removed)
-                                    Text(row.lib.loadPath).font(.caption2.monospaced()).lineLimit(2)
-                                        .strikethrough(row.removed)
-                                    Text(ExistingLibraryPlan.provenanceLabel(row.lib) + " · " + ExistingLibraryPlan.stateLabel(row.lib))
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 4)
-                                if row.lib.bundledPath != nil, let sourceIPA {
-                                    Button {
-                                        exportBusy = true
-                                        Task {
-                                            do {
-                                                let file = try await Task.detached(priority: .userInitiated) {
-                                                    try IPAEditorService.exportExistingLibrary(row.lib, from: sourceIPA)
-                                                }.value
-                                                exportURL = file
-                                            } catch { exportError = error.localizedDescription }
-                                            exportBusy = false
-                                        }
-                                    } label: { Image(systemName: "square.and.arrow.up") }
-                                    .disabled(exportBusy)
-                                    .accessibilityLabel(tr5("Export library", "تصدير المكتبة", de: "Bibliothek exportieren", ckb: "هەناردەکردنی کتێبخانە", kmr: "Pirtûkxaneyê derxe"))
-                                }
-
-                                if !row.removed && row.lib.kind != "file" && !ExistingLibraryPlan.isDisabled(row.lib, in: edits) {
-                                    Button { edits = ExistingLibraryPlan.move(row.lib, by: -1, libs: libraries, in: edits) } label: { Image(systemName: "arrow.up") }
-                                        .disabled(keptIdx == 0)
-                                        .accessibilityLabel(tr("Move up", "تحريك لفوق", ckb: "بۆ سەرەوە", kmr: "Biçe jor"))
-                                    Button { edits = ExistingLibraryPlan.move(row.lib, by: 1, libs: libraries, in: edits) } label: { Image(systemName: "arrow.down") }
-                                        .disabled(keptIdx >= keptCount - 1)
-                                        .accessibilityLabel(tr("Move down", "تحريك لتحت", ckb: "بۆ خوارەوە", kmr: "Biçe jêr"))
-                                }
-                                if row.lib.kind != "file" {
-                                Toggle(isOn: Binding(get: { !ExistingLibraryPlan.isDisabled(row.lib, in: edits) }, set: { enabled in
-                                    if enabled == ExistingLibraryPlan.isDisabled(row.lib, in: edits) { edits = ExistingLibraryPlan.toggleDisabled(row.lib, in: edits) }
-                                })) {
-                                    Text(tr("Enabled", "مفعّلة", ckb: "چالاکە", kmr: "Çalak"))
-                                }.labelsHidden().disabled(row.removed)
-                                    .accessibilityLabel(tr("Enable library", "تفعيل المكتبة", ckb: "چالاککردنی کتێبخانە", kmr: "Pirtûkxaneyê çalak bike"))
-                                Button { if row.removed { edits = ExistingLibraryPlan.toggleRemoved(row.lib, in: edits) } else { pendingRemove = row.lib } } label: {
-                                    Image(systemName: row.removed ? "arrow.uturn.backward" : "trash")
-                                }.tint(row.removed ? .green : .red)
-                                .accessibilityLabel(row.removed ? tr("Restore", "استرجاع", ckb: "گەڕاندنەوە", kmr: "Vegerîne") : tr("Remove", "إزالة", ckb: "لابردن", kmr: "Rakirin"))
-                                } else {
-                                    Text(tr5("File only", "ملف فقط", de: "Nur Datei", ckb: "تەنها فایل", kmr: "Tenê pel"))
-                                        .font(.caption2).foregroundStyle(.secondary)
-                                }
+                ForEach(groups) { group in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(group.name).font(.subheadline.bold()).lineLimit(2)
+                            Text(group.targetNote).font(.caption2).foregroundStyle(.secondary)
+                            if groups.filter({ $0.name == group.name }).count > 1 {
+                                Text((group.representative.bundledPath ?? "") + " · " + String(group.id.suffix(8)))
+                                    .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
                             }
-                            .buttonStyle(.borderless)
-                            .opacity(row.removed ? 0.55 : 1)
                         }
+                        Spacer(minLength: 4)
+                        Toggle(isOn: Binding(
+                            get: { ExistingLibraryPlan.isRemovalSelected(group, in: edits) },
+                            set: { edits = ExistingLibraryPlan.setRemoval($0, group: group, in: edits) }
+                        )) {
+                            Text(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin"))
+                                .font(.caption.weight(.semibold))
+                        }
+                        .fixedSize().tint(.red)
+                        .accessibilityLabel(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin") + " " + group.name)
                     }
+                    .padding(.vertical, 6)
+                    if group.id != groups.last?.id { Divider().opacity(0.35) }
                 }
-                Text(tr5("Some entries may be original app libraries, not tweaks. Files without a detected load command are read-only.", "بعض الملفات ممكن تكون مكتبات أصلية للتطبيق، مو تويكات. الملف اللي ما لقينا أمر تحميل إلو بيظهر للعرض بس.", de: "Einige Einträge können originale App-Bibliotheken sein, keine Tweaks. Dateien ohne erkannten Ladebefehl sind schreibgeschützt.", ckb: "هەندێک فایل ڕەنگە کتێبخانەی ئەسڵیی ئەپ بن، نەک تویک. فایلە بێ فەرمانی بارکردن تەنها پیشان دەدرێن.", kmr: "Hin pel dikarin pirtûkxaneyên orîjînal ên sepanê bin, ne tweak. Pelên bê fermana barkirinê tenê tên nîşandan."))
+                if groups.isEmpty {
+                    Text(tr5("No verified tweak candidates found.", "ما لقينا تويكات بأدلة كافية.", de: "Keine belegten Tweak-Kandidaten gefunden.", ckb: "تویکی پشتڕاستکراو نەدۆزرایەوە.", kmr: "Tweakên bi delîl nehatin dîtin."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Text(tr5("Removal applies only when re-signing, to every copy and target shown. Required dependencies block unsafe removal. App data is not edited.",
+                         "الإزالة بتتطبق عند إعادة التوقيع فقط، على كل النسخ والأهداف الظاهرة. إذا في اعتماد ضروري بتنوقف الإزالة غير الآمنة. بيانات التطبيق ما بتتعدل.",
+                         de: "Entfernung nur beim erneuten Signieren, für alle angezeigten Kopien und Ziele. Benötigte Abhängigkeiten blockieren unsichere Entfernung. App-Daten bleiben unberührt.",
+                         ckb: "لابردن تەنها لە واژۆکردنەوەدا بۆ هەموو کۆپی و ئامانجەکانە. پشتبەستنی پێویست لابردنی ناسەلامەت ڕادەگرێت. داتای ئەپ ناگۆڕدرێت.",
+                         kmr: "Rakirin tenê di îmzekirina nû de li hemû kopî û armancan tê kirin. Girêdanên pêwîst rakirina neewle radiwestînin. Daneyên sepanê nayên guherandin."))
                     .font(.caption2).foregroundStyle(.secondary)
-                Text(tr("Disabling removes the load command but keeps the file. Deleting also removes an unshared standalone dylib when safe. This cannot disable code loaded dynamically by the app.", "التعطيل بيوقف أمر التحميل وبيخلّي الملف. الحذف بيشيل ملف dylib غير المشترك إذا كان آمن. التحميل الديناميكي من التطبيق ما بيتعطّل بهالطريقة.", ckb: "ناچالاککردن فەرمانی بارکردن لادەبات، فایلەکە دەمێنێتەوە. سڕینەوە فایلە سەلامەت و ناهاوبەشەکان لادەبات. بارکردنی داینامیکی ڕاناگیرێت.", kmr: "Neçalakirin fermana barkirinê radike, pel dimîne. Jêbirin pelên ewle û ne hevpar radike. Barkirina dînamîk nayê rawestandin."))
-                    .font(.caption2).foregroundStyle(.secondary)
-                if libraries.contains(where: { ExistingLibraryPlan.isVerifiedRuntime($0) }) {
-                    Text(tr("Verified Mirsa runtime entries are controlled by their runtime list, not by main executable load commands. Disabling or removing an entry removes it from that list and keeps its bundled file. Shared dependencies cannot be disabled this way. Other loaders remain read-only unless their format is verified.", "الملفات التابعة لمحمّل مرسى المتحقق منه بتتحكّم فيها قائمة التحميل، مو أوامر الملف الرئيسي. التعطيل أو الإزالة بيشيلها من القائمة وبيخلّي الملف. المكتبة اللي غيرها محتاجها ما بتنطفي بهالطريقة. المحمّلات التانية بتضل للعرض بس لنتحقق من صيغتها.", ckb: "دانە پشتڕاستکراوەکانی بارکەری میرسا بە لیست کۆنترۆڵ دەکرێن. ناچالاککردن یان لابردن فایلەکە دەپارێزێت. پشتبەستنە هاوبەشەکان ناچالاک ناکرێن. بارکەرەکانی تر تا پشتڕاستکردنەوە تەنها پیشان دەدرێن.", kmr: "Daneyên barkera Mirsa ya piştrastkirî bi lîsteyê tên kontrolkirin. Neçalakirin an rakirin pel diparêze. Girêdanên hevpar nayên neçalakirin. Barkerên din heta piştrastkirinê tenê tên xwendin."))
-                        .font(.caption2).foregroundStyle(.secondary)
-                }
-                if !edits.isEmpty {
-                    Button { edits = ExistingLibraryPlan.reset() } label: {
-                        Label(tr("Reset libraries", "إعادة المكتبات للأصل", ckb: "گەڕاندنەوەی کتێبخانەکان", kmr: "Pirtûkxaneyan vegerîne"), systemImage: "arrow.counterclockwise")
-                    }.font(.caption.weight(.semibold))
-                }
-            }
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading).appsGlass(cornerRadius: 24)
-        .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 {
-            if let file = exportURL { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            exportURL = nil
-        } })) {
-            if let exportURL {
-                ShareSheet(items: [exportURL])
             }
         }
-        .alert(tr5("Export library", "تصدير المكتبة", de: "Bibliothek exportieren", ckb: "هەناردەکردنی کتێبخانە", kmr: "Pirtûkxaneyê derxe"), isPresented: Binding(get: { exportError != nil }, set: { if !$0 { exportError = nil } })) {
-            Button(MirsaTr.lit("OK")) { exportError = nil }
-        } message: { Text(exportError ?? "") }
-        .confirmationDialog(ExistingLibraryPlan.removeTitle(), isPresented: Binding(get: { pendingRemove != nil }, set: { if !$0 { pendingRemove = nil } }), titleVisibility: .visible, presenting: pendingRemove) { lib in
-            Button(tr("Remove", "إزالة", ckb: "لابردن", kmr: "Rakirin"), role: .destructive) { edits = ExistingLibraryPlan.toggleRemoved(lib, in: edits); pendingRemove = nil }
-            Button(tr("Cancel", "إلغاء", ckb: "پاشگەزبوونەوە", kmr: "Betal"), role: .cancel) { pendingRemove = nil }
-        } message: { _ in Text(ExistingLibraryPlan.removeWarning()) }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appsGlass(cornerRadius: 14)
     }
 }
