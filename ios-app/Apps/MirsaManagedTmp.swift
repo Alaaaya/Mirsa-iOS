@@ -4,11 +4,16 @@ import Foundation
 /// handles stale tmp/cache leftovers without touching current-process or persistent files.
 enum MirsaManagedTmp {
     static let rootName = "mirsa-managed"
-    static var root: URL { FileManager.default.temporaryDirectory.appendingPathComponent(rootName, isDirectory: true) }
+    static var root: URL {
+        // Invalid capture must never select Foundation's possibly guest-bound temporary root.
+        (MirsaContainerCleanup.hostRoot(0) ?? URL(fileURLWithPath: "/mirsa-cleanup-disabled"))
+            .appendingPathComponent(rootName, isDirectory: true)
+    }
     private static let lock = NSLock()
     private static var active = Set<String>()
     private static var served: [String: Date] = [:]
     private static var ending = Set<String>()
+    private static var deletionWarnings = 0
     private static let maintenance = NSLock()
     private static let cleanupQueue = DispatchQueue(label: "mirsa.workspace.cleanup", qos: .utility)
 
@@ -32,8 +37,6 @@ enum MirsaManagedTmp {
             lock.unlock()
             cleanupQueue.async {
                 for item in dirs { MirsaManagedTmp.end(item.directory, archiveReuseRoot: item.archiveReuseRoot) }
-                // One sweep per completed attempt, never one per workspace.
-                _ = MirsaManagedTmp.sweep(maxAge: 0)
             }
         }
         deinit { finish() }
@@ -53,14 +56,13 @@ enum MirsaManagedTmp {
     private static func safeRoot(_ r: URL) -> URL? {
         let u = r.standardizedFileURL
         guard u.isFileURL, u.path != "/" else { return nil }
-        var cursor = URL(fileURLWithPath: "/", isDirectory: true)
-        for component in u.pathComponents.dropFirst() {
-            cursor.appendPathComponent(component)
-            if (try? cursor.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
-                guard cursor.path != u.path, cursor.path == "/var" || cursor.path == "/tmp" else { return nil }
-            }
-        }
-        return u.resolvingSymlinksInPath().standardizedFileURL
+        // A not-yet-created managed root is permitted only immediately under pinned tmp.
+        if MirsaContainerCleanup.hostPathValid(u) { return u }
+        if u.path == root.path, let tmp = MirsaContainerCleanup.hostRoot(0),
+           u.deletingLastPathComponent().path == tmp.path,
+           !FileManager.default.fileExists(atPath: u.path),
+           (try? u.resourceValues(forKeys: [.isSymbolicLinkKey])) == nil { return u }
+        return nil
     }
 
     private static func owned(_ dir: URL, base: URL) -> Bool {
@@ -108,10 +110,20 @@ enum MirsaManagedTmp {
             try? IPAEditorService.run("release_archive_reuse", input: archiveReuseRoot)
         }
         // No traversal, recursive unlink or container scan under the registry lock.
-        try? FileManager.default.removeItem(at: checked)
-        lock.lock()
-        active.remove(path); served[path] = nil; ending.remove(path)
-        lock.unlock()
+        do {
+            try FileManager.default.removeItem(at: checked)
+            lock.lock()
+            active.remove(path); served[path] = nil; ending.remove(path)
+            lock.unlock()
+        } catch {
+            // Failed removal is still owned, never reported as freed or exposed to a sweep.
+            lock.lock()
+            active.insert(path); ending.remove(path)
+            let warn = deletionWarnings < 3
+            if warn { deletionWarnings += 1 }
+            lock.unlock()
+            if warn { NSLog("Mirsa workspace cleanup failed; ownership retained for retry (%@)", String(describing: type(of: error))) }
+        }
     }
 
     /// Transfers active ownership to a bounded consumer lease. Expiry is separate from active work.
@@ -164,7 +176,8 @@ enum MirsaManagedTmp {
     }
 
     private static func containerScan(delete: Bool, maxAge: TimeInterval, now: Date) -> MirsaContainerCleanup.Result {
-        let fm = FileManager.default
+        guard let tmp = MirsaContainerCleanup.hostRoot(0),
+              let caches = MirsaContainerCleanup.hostRoot(1) else { return .init() }
         lock.lock()
         var blocked = active.union(ending).union(served.filter { $0.value > now }.map { $0.key })
         lock.unlock()
@@ -173,9 +186,9 @@ enum MirsaManagedTmp {
         blocked.insert(key(root.path))
         let cutoff = min(MirsaContainerCleanup.processStart.addingTimeInterval(-2),
                          now.addingTimeInterval(-max(0, maxAge)))
-        var total = MirsaContainerCleanup.scan(root: fm.temporaryDirectory, scope: .temporary,
+        var total = MirsaContainerCleanup.scan(root: tmp, scope: .temporary,
             delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now)
-        if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+        do {
             let cache = MirsaContainerCleanup.scan(root: caches, scope: .caches,
                 delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now)
             total.bytes += cache.bytes; total.removed += cache.removed

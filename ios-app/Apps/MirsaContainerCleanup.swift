@@ -1,10 +1,23 @@
 import Foundation
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
+@_silgen_name("MirsaHostRoot") private func capturedHostRoot(_ kind: Int32) -> UnsafePointer<CChar>?
+@_silgen_name("MirsaHostPathValid") private func capturedHostPathValid(_ path: UnsafePointer<CChar>) -> Int32
 
 /// Descriptor-relative cleanup of disposable container storage, never persistent Library/Documents.
 /// Unknown current-process files fail closed: only unchanged files from BEFORE this process are
 /// eligible. This preserves legacy operations that have not migrated to managed workspaces yet.
 enum MirsaContainerCleanup {
+    static func hostRoot(_ kind: Int32) -> URL? {
+        guard let path = capturedHostRoot(kind) else { return nil }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+    }
+    static func hostPathValid(_ url: URL) -> Bool {
+        url.path.withCString { capturedHostPathValid($0) != 0 }
+    }
     static var processStart = Date()
     static func captureProcessStart() { processStart = Date() }
 
@@ -23,9 +36,15 @@ enum MirsaContainerCleanup {
         let bornNanos: Int
         init(_ s: stat) {
             device = s.st_dev; inode = s.st_ino; mode = s.st_mode; size = s.st_size
+#if canImport(Darwin)
             modifiedSeconds = Int(s.st_mtimespec.tv_sec); modifiedNanos = Int(s.st_mtimespec.tv_nsec)
             changedSeconds = Int(s.st_ctimespec.tv_sec); changedNanos = Int(s.st_ctimespec.tv_nsec)
             bornSeconds = Int(s.st_birthtimespec.tv_sec); bornNanos = Int(s.st_birthtimespec.tv_nsec)
+#else
+            modifiedSeconds = Int(s.st_mtim.tv_sec); modifiedNanos = Int(s.st_mtim.tv_nsec)
+            changedSeconds = Int(s.st_ctim.tv_sec); changedNanos = Int(s.st_ctim.tv_nsec)
+            bornSeconds = Int(s.st_ctim.tv_sec); bornNanos = Int(s.st_ctim.tv_nsec)
+#endif
         }
         var born: TimeInterval { Double(bornSeconds) + Double(bornNanos) / 1_000_000_000 }
         var changed: TimeInterval { Double(changedSeconds) + Double(changedNanos) / 1_000_000_000 }
@@ -73,7 +92,9 @@ enum MirsaContainerCleanup {
     /// This is lexical normalization only; openRoot still validates every actual component.
     static func canonicalDarwinPath(_ url: URL) -> String {
         var parts = url.standardizedFileURL.pathComponents.dropFirst().map { $0 }
+        #if canImport(Darwin)
         if parts.first == "var" || parts.first == "tmp" { parts.insert("private", at: 0) }
+        #endif
         return "/" + parts.joined(separator: "/")
     }
 
@@ -81,46 +102,18 @@ enum MirsaContainerCleanup {
     /// Resolve only Darwin's known /var and /tmp aliases. Arbitrary ancestor links fail closed.
     private static func openRoot(_ url: URL) -> (Int32, [Int32], [Link], String)? {
         guard url.isFileURL else { return nil }
-        // iOS permits opening our container roots, but denies opening ancestors such
-        // as /private/var/mobile. Anchor at the exact OS-provided disposable root,
-        // not at /. Arbitrary/test roots still use the strict component walker below.
         let canonical = canonicalDarwinPath(url)
-        let fm = FileManager.default
-        let trusted = [fm.temporaryDirectory] + fm.urls(for: .cachesDirectory, in: .userDomainMask)
-        if trusted.contains(where: { canonicalDarwinPath($0) == canonical }) {
-            let fd = open(canonical, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-            guard fd >= 0 else { return nil }
-            var opened = stat(), named = stat()
-            guard fstat(fd, &opened) == 0,
-                  lstat(canonical, &named) == 0,
-                  sameNode(named, Identity(opened)),
-                  (named.st_mode & S_IFMT) == S_IFDIR else {
-                close(fd); return nil
-            }
-            // Retain a path identity check so a replaced/moved root fails closed.
-            return (fd, [fd], [Link(parent: AT_FDCWD, name: canonical, identity: Identity(opened))], canonical)
+        guard let tmp = hostRoot(0), let cache = hostRoot(1),
+              canonical == canonicalDarwinPath(tmp) || canonical == canonicalDarwinPath(cache),
+              hostPathValid(URL(fileURLWithPath: canonical)) else { return nil }
+        let fd = open(canonical, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        var opened = stat(), named = stat()
+        guard fstat(fd, &opened) == 0, lstat(canonical, &named) == 0,
+              sameNode(named, Identity(opened)), hostPathValid(URL(fileURLWithPath: canonical)) else {
+            close(fd); return nil
         }
-        let parts = canonical.split(separator: "/").map(String.init)
-        guard !parts.isEmpty else { return nil }
-        let first = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-        guard first >= 0 else { return nil }
-        var descriptors = [first], chain: [Link] = []
-        var parent = first
-        for name in parts {
-            guard name != ".", name != "..", !name.contains("/"),
-                  let s = info(parent, name), (s.st_mode & S_IFMT) == S_IFDIR else {
-                descriptors.forEach { close($0) }; return nil
-            }
-            let next = openat(parent, name, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-            var opened = stat()
-            guard next >= 0 else { descriptors.forEach { close($0) }; return nil }
-            guard fstat(next, &opened) == 0, sameNode(opened, Identity(s)) else {
-                close(next); descriptors.forEach { close($0) }; return nil
-            }
-            chain.append(Link(parent: parent, name: name, identity: Identity(s)))
-            descriptors.append(next); parent = next
-        }
-        return (parent, descriptors, chain, "/" + parts.joined(separator: "/"))
+        return (fd, [fd], [Link(parent: AT_FDCWD, name: canonical, identity: Identity(opened))], canonical)
     }
 
     /// Caller serializes this with managed begin/end/leases. No recursive removeItem, no
@@ -143,7 +136,7 @@ enum MirsaContainerCleanup {
             blocked.contains { path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
         }
         func walk(_ directory: Int32, path: String, chain: [Link], depth: Int) {
-            guard depth < 48, intact(chain) else { return }
+            guard depth < 48, hostPathValid(root), intact(chain) else { return }
             // dup shares directory offsets, but each descriptor is enumerated exactly once.
             let copy = dup(directory)
             guard copy >= 0 else { return }
@@ -151,7 +144,7 @@ enum MirsaContainerCleanup {
             defer { closedir(stream) }
             while let entry = readdir(stream) {
                 let name = withUnsafePointer(to: &entry.pointee.d_name) {
-                    $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) { String(cString: $0) }
+                    $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) { String(cString: $0) }
                 }
                 guard name != ".", name != "..", !name.contains("/"), !protected(name),
                       let s = info(directory, name), s.st_dev == rootDevice else { continue }
@@ -179,7 +172,7 @@ enum MirsaContainerCleanup {
                     close(file)
                     guard matches else { continue }
                     beforeDelete?(URL(fileURLWithPath: current))
-                    guard intact(chain), let fresh = info(directory, name),
+                    guard hostPathValid(root), intact(chain), let fresh = info(directory, name),
                           Identity(fresh) == identity, !leased(current),
                           !openNodes.contains(nodeKey(fresh)) else { continue }
                     if unlinkat(directory, name, 0) == 0 { result.removed += 1 }
