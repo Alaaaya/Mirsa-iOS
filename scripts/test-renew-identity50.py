@@ -83,6 +83,6 @@ test=r"""
 # await cannot appear inside precondition's synchronous autoclosure.
 test=test.replace('precondition(awaitValue(await store.prepareRenewalIdentity()))','let success=await store.prepareRenewalIdentity();precondition(success)')
 with tempfile.TemporaryDirectory() as d:
- p=pathlib.Path(d);(p/'main.swift').write_text(shim+report_types+report+production+test)
+ p=pathlib.Path(d);(p/'main.swift').write_text('\n'.join([shim,report_types,report,production,test]))
  subprocess.run([os.environ.get('SWIFTC','swiftc'),'-parse-as-library',str(p/'main.swift'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
