@@ -267,6 +267,99 @@ pub(super) fn apply(app:&Path,edits:&[Edit])->Result<()> {
  for(p,d)in patches{fs::write(p,d).map_err(err)?}
  for p in deletions{fs::remove_file(app.join(p)).map_err(err)?}Ok(())
 }
+/// Explicit removals select a bundled binary, not just one incoming edge.
+/// Every referring owner is rewritten in the disposable staged app. Dependencies
+/// of the selected binary are never recursively removed.
+pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
+ if edits.is_empty(){return Ok(())}
+ if edits.iter().any(|e|e.removed.is_empty()||!e.disabled.is_empty()||!e.order.is_empty()||e.owner==runtime_libraries::OWNER){return Err("Physical removal accepts explicit removed selections only; runtime manifests, disable and order need the legacy operation".into())}
+ if edits.len()>4096{return Err("Too many library edits".into())}
+ let original=graph(app)?;let app=fs::canonicalize(app).map_err(err)?;
+ let mut owners=HashSet::new();let mut planned=edits.to_vec();let mut candidates=HashSet::new();
+ let mut file_inventory=None;
+ for edit in edits {
+  if !owners.insert(&edit.owner)||edit.removed.len()+edit.disabled.len()+edit.order.len()>8192{return Err("Invalid library edits".into())}
+  if edit.owner==runtime_libraries::OWNER {continue}
+  if edit.owner=="Frameworks" {
+   if !edit.disabled.is_empty()||!edit.order.is_empty(){return Err("Unlinked files only support explicit removal".into())}
+   if file_inventory.is_none(){file_inventory=Some(inventory(&app)?);}
+   let mut seen=HashSet::new();
+   for name in &edit.removed {
+    if !seen.insert(name)||!file_inventory.as_ref().unwrap().iter().any(|l|l.kind=="file"&&l.owner==edit.owner&&l.load_path==*name){return Err("Unknown or duplicate unlinked library selection".into())}
+    candidates.insert(name.clone());
+   }
+   continue
+  }
+  let rel=relative(&edit.owner)?;if rel.to_str()!=Some(edit.owner.as_str()){return Err("Noncanonical owner path".into())}
+  for name in edit.removed.iter().chain(&edit.disabled).chain(&edit.order){
+   if !original.iter().any(|l|l.owner==edit.owner&&l.load_path==*name){return Err("Library edit references unknown or system dependency".into())}
+  }
+  for name in &edit.removed {
+   let edge=original.iter().find(|l|l.owner==edit.owner&&l.load_path==*name).ok_or("Unknown selected library")?;
+   let target=edge.bundled_path.as_ref().ok_or("Selected library cannot be resolved safely inside the app")?;
+   let parts:Vec<_>=target.split('/').collect();
+   let standalone=parts.len()==2&&parts[0]=="Frameworks"&&parts[1].ends_with(".dylib");
+   let framework=parts.len()==3&&parts[0]=="Frameworks"&&parts[1].strip_suffix(".framework")==Some(parts[2]);
+   if !(standalone||framework)||parts.last().unwrap().starts_with("libswift"){return Err("Only explicitly selected embedded dylib or framework binaries can be removed".into())}
+   candidates.insert(target.clone());
+  }
+ }
+ // An explicit keep/order/disable on any alias must never be overridden.
+ for edge in &original {
+  if !edge.bundled_path.as_ref().map(|p|candidates.contains(p)).unwrap_or(false){continue}
+  if let Some(e)=planned.iter_mut().find(|e|e.owner==edge.owner) {
+   if e.disabled.contains(&edge.load_path)||e.order.contains(&edge.load_path){return Err("Selected library has conflicting keep, disable or order edits".into())}
+   if !e.removed.contains(&edge.load_path){e.removed.push(edge.load_path.clone());}
+  }else{planned.push(Edit{owner:edge.owner.clone(),removed:vec![edge.load_path.clone()],..Edit::default()})}
+ }
+ let (runtime,runtime_patch)=runtime_libraries::plan(&app,&original,&planned)?;
+ let mut patches=BTreeMap::new();
+ for edit in &planned {
+  if edit.owner==runtime_libraries::OWNER||edit.owner=="Frameworks"||candidates.contains(&edit.owner){continue}
+  if !original.iter().any(|l|l.owner==edit.owner){return Err("Unknown library owner".into())}
+  let path=app.join(relative(&edit.owner)?);let mut d=read_macho(&path)?;
+  for(a,b)in ranges(&d)?{if d[a..a+4]!=[0xcf,0xfa,0xed,0xfe]{return Err("Unsupported Mach-O slice in selected owner".into())}rewrite_in_place(&mut d[a..b],edit)?;}
+  patches.insert(path,d);
+ }
+ // Validate every surviving Mach-O before writing. Unresolved edges may be
+ // inherited rpaths to the selected binary, so removal fails rather than
+ // silently retaining the file and presenting a false successful deletion.
+ if !candidates.is_empty() {
+  if runtime.iter().any(|l|l.bundled_path.as_ref().map(|p|candidates.contains(p)).unwrap_or(false)){return Err("Runtime loader still references selected library".into())}
+  for p in binaries(&app)? {
+   let rel=p.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 owner")?;
+   if candidates.contains(rel){continue}
+   let original_bytes=read_macho(&p)?;let d=patches.get(&p).unwrap_or(&original_bytes);
+   for(a,b)in ranges(d)? {
+    let slice=&d[a..b];if slice[..4]!=[0xcf,0xfa,0xed,0xfe]{return Err("Unsupported slice prevents dependency verification".into())}
+    let cmds=commands(slice)?;
+    for c in cmds.iter().filter(|c|load(c.kind)) {
+     let n=c.name.as_ref().unwrap();if system(n){continue}
+     let target=resolve(&app,&p,n,&cmds)?.ok_or("Unresolved dependency prevents safe binary removal")?;
+     if candidates.contains(&target){return Err("A remaining dependency still loads the selected library".into())}
+    }
+    // Detect literal dynamic loading conservatively. Computed/encrypted paths
+    // cannot be proven absent by static analysis; no runtime guarantee is made.
+    let header=32+u32at(slice,20)? as usize;
+    let body=&slice[header..];
+    let contains=|needle:&[u8]|!needle.is_empty()&&body.windows(needle.len()).any(|w|w==needle);
+    if contains(b"dlopen")||contains(b"NSCreateObjectFileImageFromFile") {
+     for target in &candidates {
+      let base=target.rsplit('/').next().unwrap();
+      if contains(base.as_bytes()){return Err("Detectable dynamic loading may reference selected library".into())}
+     }
+    }
+   }
+  }
+ }
+ // Only disposable copies are written. On IO failure caller must discard the
+ // entire staging directory. Framework resources, identities and entitlements
+ // are untouched; only the explicitly selected executable file is deleted.
+ if let Some(data)=runtime_patch{patches.insert(app.join(runtime_libraries::OWNER),data.into());}
+ for(p,d)in patches{fs::write(p,d).map_err(err)?}
+ for p in candidates{fs::remove_file(app.join(p)).map_err(err)?}
+ Ok(())
+}
 #[cfg(test)]
 mod tests {
  use super::*;

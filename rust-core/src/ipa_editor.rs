@@ -1843,6 +1843,7 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "replacement_candidates" => plugin_replacement::candidates(Path::new(&r.input),Path::new(r.libraries.first().ok_or("Replacement source missing")?),Path::new(&r.output)),
         "existing_libraries" => existing_libraries::inspect(Path::new(&r.input),Path::new(&r.output)),
         "edit_existing_libraries" => existing_libraries::apply(Path::new(&r.input), &r.existing_library_edits),
+        "remove_existing_library_binaries" => existing_libraries::remove_selected_binaries(Path::new(&r.input), &r.existing_library_edits),
         "dependencies" => {
             let list = dependencies(Path::new(&r.input))?;
             let json = serde_json::to_vec(&list).map_err(err)?;
