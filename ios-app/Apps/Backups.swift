@@ -35,39 +35,49 @@ extension AppsStore {
         }.sorted { $0.date > $1.date }
     }
 
-    /// Zips the app's data folder. Returns nil when there is nothing to back up.
+    /// Compatibility API: only a complete archive qualifies as success.
+    /// In particular quiet callers never receive a partial archive URL.
     @discardableResult
     func backupData(_ app: ManagedApp, quiet: Bool = false) async -> URL? {
+        guard let outcome = await backupDataResult(app, quiet: quiet), outcome.isComplete else { return nil }
+        return outcome.archive
+    }
+
+    /// Explicit manual result. Partial ZIPs are restorable but cannot authorize deletion.
+    @discardableResult
+    func backupDataResult(_ app: ManagedApp, quiet: Bool = false) async -> GuestBackup55.Outcome? {
         let fm = FileManager.default
-        let data = Self.dataDir(app.id)
-        guard let items = try? fm.contentsOfDirectory(atPath: data.path), !items.isEmpty else {
-            if !quiet { error = tr("This app has no data yet.", "هالتطبيق ما عنده بيانات لسا.") }
-            return nil
-        }
+        // Canonicalize only the OS-provided host home, never guest ancestry.
+        let data = Self.hostSandboxRoot.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data", isDirectory: true)
+            .appendingPathComponent(app.id, isDirectory: true)
         if !quiet { busy = tr("Backing up…", "عم ياخد نسخة…") }
         defer { if !quiet { busy = nil } }
-        let dir = Self.backupDir(app.id)
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let dest = dir.appendingPathComponent("\(app.name)_\(f.string(from: Date())).zip")
-
-        let result: Result<Void, Error> = await Task.detached {
-            var coordError: NSError?
-            var copyError: Error?
-            // Asking the coordinator to read a folder "for uploading" hands back a zip of it.
-            NSFileCoordinator().coordinate(readingItemAt: data, options: .forUploading, error: &coordError) { zip in
-                do { try FileManager.default.copyItem(at: zip, to: dest) } catch { copyError = error }
+        do {
+            // Same validated host-owned ancestry as the fail-closed deletion path.
+            let dir = try GuestDeletionSafety.backupDirectory(sandbox: Self.hostSandboxRoot, id: app.id)
+            let work = dir.appendingPathComponent("work-" + UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            defer { try? fm.removeItem(at: work) }
+            let temp = work.appendingPathComponent("backup.zip")
+            let result = try await Task.detached {
+                try GuestBackup55.create(root: data, destination: temp)
+            }.value
+            let suffix = result.isComplete ? ".zip" : ".partial.zip"
+            let dest = dir.appendingPathComponent("manual-" + UUID().uuidString + suffix)
+            // Omissions metadata contains only relative paths and fixed reason codes.
+            if !result.isComplete {
+                let report = try JSONEncoder().encode(result.omissions)
+                try report.write(to: dest.appendingPathExtension("omissions.json"), options: .atomic)
             }
-            if let e = coordError ?? copyError { return .failure(e) }
-            return .success(())
-        }.value
-
-        switch result {
-        case .success:
-            for old in backups(for: app).dropFirst(Self.keepBackups) { try? fm.removeItem(at: old.url) }
-            return dest
-        case let .failure(e):
-            if !quiet { error = e.localizedDescription }
+            try fm.moveItem(at: temp, to: dest)
+            let outcome = GuestBackup55.Outcome(archive: dest, omissions: result.omissions)
+            if !quiet && !outcome.isComplete {
+                error = tr("Partial backup saved. Some symbolic links or vanished entries were omitted. See the omissions report beside the ZIP. This backup cannot be used for safe deletion.",
+                           "انحفظت نسخة جزئية. تم تخطي روابط رمزية أو ملفات اختفت. تفاصيلها بملف التقرير جنب النسخة. هالنسخة ما بتسمح بالحذف الآمن.")
+            }
+            return outcome
+        } catch {
+            if !quiet { self.error = error.localizedDescription }
             return nil
         }
     }
@@ -159,23 +169,45 @@ struct BackupsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var list: [DataBackup] = []
     @State private var confirm: DataBackup?
+    @State private var lastBackupOutcome: GuestBackup55.Outcome?
 
     var body: some View {
         NavigationStack {
             Form { Group {
                 Section {
                     Button {
-                        Task { await store.backupData(app); list = store.backups(for: app) }
+                        Task { lastBackupOutcome = await store.backupDataResult(app); list = store.backups(for: app) }
                     } label: { Label(tr("Back up now", "خذ نسخة هلّق"), systemImage: "externaldrive.badge.plus") }
                 } footer: {
                     Text(MirsaTr.f("backups", AppsStore.keepBackups))
+                }
+                if let outcome = lastBackupOutcome, !outcome.isComplete {
+                    Section(tr("Partial backup saved", "انحفظت نسخة جزئية")) {
+                        Label(tr("Not a complete safety backup", "مو نسخة أمان كاملة"), systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                        Text(tr("Symbolic links were not followed. Vanished entries were skipped. The full relative-path report is saved beside the ZIP.",
+                                "الروابط الرمزية ما تم اتباعها والملفات اللي اختفت تم تخطيها. التقرير الكامل بالمسارات النسبية محفوظ جنب النسخة."))
+                            .font(.footnote)
+                        ForEach(Array(outcome.omissions.prefix(20).enumerated()), id: \.offset) { _, omission in
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(omission.relativePath).font(.caption).textSelection(.enabled)
+                                Text(omission.reason).font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
                 if !list.isEmpty {
                     Section(tr("Backups", "النسخ")) {
                         ForEach(list) { b in
                             Button { confirm = b } label: {
                                 HStack {
-                                    Text(b.date.formatted(date: .abbreviated, time: .shortened))
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(b.date.formatted(date: .abbreviated, time: .shortened))
+                                        if b.url.lastPathComponent.hasSuffix(".partial.zip") {
+                                            Label(tr("Partial backup", "نسخة جزئية"), systemImage: "exclamationmark.triangle")
+                                                .font(.caption).foregroundStyle(.orange)
+                                        }
+                                    }
                                     Spacer()
                                     Text(ByteCountFormatter.string(fromByteCount: b.size, countStyle: .file))
                                         .foregroundStyle(.secondary)
@@ -191,8 +223,11 @@ struct BackupsSheet: View {
             }.listRowBackground(MirsaPalette.row) }
             .navigationTitle(app.name)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(tr("Done", "تم")) { dismiss() } } }
-            .confirmationDialog(tr("Restore this backup? The current data is backed up first.",
-                                   "ترجّع هالنسخة؟ البيانات الحالية بتنحفظ أول."),
+            .confirmationDialog(confirm?.url.lastPathComponent.hasSuffix(".partial.zip") == true
+                                ? tr("This backup is partial. Omitted files will not be restored. Replace the current data?",
+                                     "هالنسخة جزئية. الملفات المتخطاة ما رح ترجع. تستبدل البيانات الحالية؟")
+                                : tr("Restore this backup? The current data is backed up first.",
+                                     "ترجّع هالنسخة؟ البيانات الحالية بتنحفظ أول."),
                                 isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                                 titleVisibility: .visible) {
                 Button(tr("Restore", "رجّعها")) {
