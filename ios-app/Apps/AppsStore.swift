@@ -2149,6 +2149,9 @@ final class AppsStore: ObservableObject {
                 throw GuestDeletionSafety.Failure(message: "Deletion blocked: application records changed during backup.")
             }
             try GuestDeletionSafety.revalidate(plan)
+            guard !Self.containerIsLoadedOrLaunching(current.id) else {
+                throw GuestDeletionSafety.Failure(message: "Deletion blocked: the guest became active during backup.")
+            }
             if current.location == .real {
                 guard networkReady(vm), let bid = current.installedBundleID,
                       GuestDeletionSafety.validID(bid), bid != Bundle.main.bundleIdentifier,
@@ -2160,6 +2163,9 @@ final class AppsStore: ObservableObject {
                 guard apps.map(\.id) == plan.ids else {
                     throw GuestDeletionSafety.Failure(message: "Application records changed. Local files and record retained.")
                 }
+            }
+            guard !Self.containerIsLoadedOrLaunching(current.id) else {
+                throw GuestDeletionSafety.Failure(message: "Deletion blocked: the guest became active before local removal.")
             }
             try removeLocalApp(current, plan: plan)
         } catch {
@@ -2339,6 +2345,10 @@ final class AppsStore: ObservableObject {
     /// Container: hand the app to the loader and relaunch AirCard into it.
     func launch(_ app: ManagedApp) {
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
+        guard deletingApps.isEmpty, busy == nil else {
+            error = "Finish the current operation before launching an app."
+            return
+        }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return
@@ -2354,9 +2364,10 @@ final class AppsStore: ObservableObject {
             // changed): sign again with the current one before loading it.
             let norm = { (s: String?) in String((s ?? "").uppercased().drop(while: { $0 == "0" })) }
             if let cur = account?.certSerial, !cur.isEmpty, norm(app.signedSerial) != norm(cur) {
+                // Claim the launch-signing operation before scheduling its task.
+                busy = L.t("busy.signing")
                 Task {
                     var a = app
-                    busy = L.t("busy.signing")
                     let path = Self.appDir(a.id).path
                     do {
                         let o = try await Task.detached { try SideloadService.containerSign(appDir: path) }.value
@@ -2378,6 +2389,10 @@ final class AppsStore: ObservableObject {
 
     func confirmLaunch(_ app: ManagedApp) {
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
+        guard deletingApps.isEmpty, busy == nil else {
+            error = "Finish the current operation before launching an app."
+            return
+        }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return

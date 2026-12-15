@@ -23,6 +23,19 @@ backups = (repo / "ios-app/Apps/Backups.swift").read_text()
 strict = backups.split("func backupDataForDeletion", 1)[1].split("/// Replaces", 1)[0]
 assert "app.name" not in strict and "dropFirst" not in strict and "removeItem" not in strict
 assert "backupDirectory(sandbox: Self.hostSandboxRoot" in strict
+# Source contracts cover actor reentrancy around backup/uninstall suspension.
+launch = source.split("    func launch(_ app: ManagedApp) {", 1)[1].split("    func confirmLaunch", 1)[0]
+confirm = source.split("    func confirmLaunch(_ app: ManagedApp) {", 1)[1].split("    var lastLaunchError", 1)[0]
+for body in [launch, confirm]:
+    assert "guard deletingApps.isEmpty, busy == nil else" in body
+    assert body.index("guard deletingApps.isEmpty") < body.index("containerReplacementInFlight")
+assert launch.index('busy = L.t("busy.signing")') < launch.index("Task {")
+deletion = source.split("    func delete(_ app: ManagedApp", 1)[1].split("    private func removeLocalApp", 1)[0]
+postbackup = deletion.split("try await GuestDeletionSafety.requireBackup", 1)[1]
+assert postbackup.index("guard !Self.containerIsLoadedOrLaunching(current.id)") < postbackup.index("SideloadService.uninstall")
+assert postbackup.rindex("guard !Self.containerIsLoadedOrLaunching(current.id)") > postbackup.index("SideloadService.uninstall")
+assert postbackup.rindex("guard !Self.containerIsLoadedOrLaunching(current.id)") < postbackup.index("try removeLocalApp")
+print("PASS launch/deletion actor-reentrancy source contracts")
 with tempfile.TemporaryDirectory(prefix="guest-delete-tests-") as temporary:
     folder = Path(temporary)
     swift = folder / "main.swift"
