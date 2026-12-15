@@ -4,6 +4,7 @@ use super::*;
 #[path="runtime_libraries.rs"]
 mod runtime_libraries;
 use serde::{Serialize, Deserialize};
+use std::collections::HashMap;
 #[derive(Serialize, Clone)]
 #[serde(rename_all="camelCase")]
 pub(super) struct Library {
@@ -14,8 +15,14 @@ pub(super) struct Library {
     id: String, pub(super) owner: String, pub(super) load_path: String, pub(super) kind: String,
     pub(super) bundled_path: Option<String>, provenance: String, slices: Vec<String>,
 }
+#[derive(Deserialize, Clone)]
+#[serde(rename_all="camelCase")]
+pub(super) struct ExpectedTarget {
+ pub bundled_path: String,
+ pub tweak_identity: String,
+}
 #[derive(Deserialize, Clone, Default)]
-pub(super) struct Edit { pub owner: String, #[serde(default)] pub removed: Vec<String>, #[serde(default)] pub disabled: Vec<String>, #[serde(default)] pub order: Vec<String> }
+pub(super) struct Edit { #[serde(default, rename="expectedTargets")] pub expected_targets: HashMap<String, ExpectedTarget>, pub owner: String, #[serde(default)] pub removed: Vec<String>, #[serde(default)] pub disabled: Vec<String>, #[serde(default)] pub order: Vec<String> }
 #[derive(Clone)]
 struct Cmd { at:usize, size:usize, kind:u32, name:Option<String> }
 fn load(k:u32)->bool { matches!(k,0xc|0x18|0x80000018|0x1f|0x8000001f|0x20|0x23|0x80000023) }
@@ -320,6 +327,24 @@ pub(super) fn apply(app:&Path,edits:&[Edit])->Result<()> {
  for(p,d)in patches{fs::write(p,d).map_err(err)?}
  for p in deletions{fs::remove_file(app.join(p)).map_err(err)?}Ok(())
 }
+// Validate only original user selections, never the internally expanded owner edits.
+// Inventory re-resolves every edge and re-reads exact bytes plus injection evidence.
+fn validate_expected_targets(app:&Path, edits:&[Edit])->Result<()> {
+ let current=inventory(app)?;
+ for edit in edits {
+  for name in &edit.removed {
+   let expected=edit.expected_targets.get(name).ok_or("Removal selection is outdated. Deselect and reselect the embedded tweak, then try again.")?;
+   let row=current.iter().find(|l|l.owner==edit.owner&&l.load_path==*name)
+    .ok_or("Selected target no longer has known injection evidence or resolution")?;
+   if row.bundled_path.as_deref()!=Some(expected.bundled_path.as_str())
+    || row.tweak_identity.as_deref()!=Some(expected.tweak_identity.as_str())
+    || row.injection_evidence.is_none() {
+    return Err("Selected target path or binary identity changed since inspection".into())
+   }
+  }
+ }
+ Ok(())
+}
 /// Explicit removals select a bundled binary, not just one incoming edge.
 /// Every referring owner is rewritten in the disposable staged app. Dependencies
 /// of the selected binary are never recursively removed.
@@ -328,6 +353,7 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
  if edits.iter().any(|e|e.removed.is_empty()||!e.disabled.is_empty()||!e.order.is_empty()||e.owner==runtime_libraries::OWNER){return Err("Physical removal accepts explicit removed selections only; runtime manifests, disable and order need the legacy operation".into())}
  if edits.len()>4096{return Err("Too many library edits".into())}
  let original=graph(app)?;let app=fs::canonicalize(app).map_err(err)?;
+ validate_expected_targets(&app,edits)?;
  let mut owners=HashSet::new();let mut planned=edits.to_vec();let mut candidates=HashSet::new();
  let mut file_inventory=None;
  for edit in edits {
@@ -402,6 +428,8 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
    }
   }
  }
+ // Recheck every original target after planning and before ANY filesystem mutation.
+ validate_expected_targets(&app,edits)?;
  // Only disposable copies are written. On IO failure caller must discard the
  // entire staging directory. Framework resources, identities and entitlements
  // are untouched; only the explicitly selected executable file is deleted.
@@ -417,7 +445,7 @@ mod tests {
  pub(super) fn fixture(loads:&[(u32,&str)],meta:&[Vec<u8>])->Vec<u8>{let mut d=vec![0;4096];put32(&mut d,0,0xfeedfacf);put32(&mut d,4,0x100000c);put32(&mut d,12,2);let mut at=32;for c in loads.iter().map(|(k,n)|command(*k,n)).chain(meta.iter().cloned()){d[at..at+c.len()].copy_from_slice(&c);at+=c.len();}put32(&mut d,16,(loads.len()+meta.len())as u32);put32(&mut d,20,(at-32)as u32);d}
  fn cmd(kind:u32,size:usize)->Vec<u8>{let mut c=vec![0;size];put32(&mut c,0,kind);put32(&mut c,4,size as u32);c}
  fn names(d:&[u8])->Vec<String>{commands(d).unwrap().into_iter().filter(|c|load(c.kind)).map(|c|c.name.unwrap()).collect()}
- fn edit(remove:&[&str],order:&[&str])->Edit{Edit{owner:"Main".into(),disabled:vec![],removed:remove.iter().map(|s|s.to_string()).collect(),order:order.iter().map(|s|s.to_string()).collect()}}
+ fn edit(remove:&[&str],order:&[&str])->Edit{Edit{owner:"Main".into(),disabled:vec![],removed:remove.iter().map(|s|s.to_string()).collect(),order:order.iter().map(|s|s.to_string()).collect(),..Edit::default()}}
  fn linked()->Vec<u8>{
   let mut dyld=cmd(0x80000022,48);put32(&mut dyld,16,1024);put32(&mut dyld,20,6);
   let mut sym=cmd(2,24);put32(&mut sym,8,1100);put32(&mut sym,12,1);
@@ -479,7 +507,7 @@ mod tests {
   assert!(!entries.iter().any(|l|l.load_path.contains(".framework")));
   assert!(!entries.iter().any(|l|l.load_path.starts_with("/usr/lib/")));
   // Inventory-only rows must never enter the editable graph or accept removal.
-  assert!(apply(&app,&[Edit{owner:"Frameworks".into(),removed:vec!["Frameworks/Unused.dylib".into()],order:vec![],disabled:vec![]}]).is_err());
+  assert!(apply(&app,&[Edit{owner:"Frameworks".into(),removed:vec!["Frameworks/Unused.dylib".into()],order:vec![],disabled:vec![],..Edit::default()}]).is_err());
   apply(&app,&[edit(&[load],&[])]).unwrap();assert!(!names(&fs::read(app.join("Main")).unwrap()).contains(&load.to_owned()));
   assert_eq!(fs::read(&ipa).unwrap(),ipa_bytes);fs::remove_dir_all(dir).unwrap();
  }
@@ -522,11 +550,77 @@ mod tests {
 #[cfg(test)]
 mod classification55_tests {
  use super::*;
+ fn selection(row:&Library)->Edit {
+  Edit {owner:row.owner.clone(),removed:vec![row.load_path.clone()],
+   expected_targets:HashMap::from([(row.load_path.clone(),ExpectedTarget {
+    bundled_path:row.bundled_path.clone().unwrap(),tweak_identity:row.tweak_identity.clone().unwrap()
+   })]),..Edit::default()}
+ }
+
  use super::tests::fixture;
  fn root()->PathBuf {
   let p=std::env::temp_dir().join(format!("mirsa55-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
   fs::create_dir_all(p.join("Frameworks")).unwrap();
   fs::create_dir_all(p.join("PlugIns/A.appex/Frameworks")).unwrap();p
+ }
+
+ fn snapshot(p:&Path)->BTreeMap<PathBuf,Vec<u8>> {
+  let mut files=Vec::new();walk(p,&mut files).unwrap();
+  files.into_iter().map(|f|(f.strip_prefix(p).unwrap().to_owned(),fs::read(f).unwrap())).collect()
+ }
+ fn reject_unchanged(p:&Path, edits:&[Edit]) {
+  let before=snapshot(p);assert!(remove_selected_binaries(p,edits).is_err());
+  assert_eq!(snapshot(p),before,"failed validation must not mutate any owner or target");
+ }
+ #[test] fn strict_rejects_replaced_bytes_at_same_path() {
+  let p=root();let load="@executable_path/Frameworks/RyukGram.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load)],&[])).unwrap();
+  let mut d=fixture(&[],&[]);fs::write(p.join("Frameworks/RyukGram.dylib"),&d).unwrap();
+  let edits:Vec<_>=inventory(&p).unwrap().iter().map(selection).collect();
+  d[4095]=42;fs::write(p.join("Frameworks/RyukGram.dylib"),&d).unwrap();
+  reject_unchanged(&p,&edits);fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn strict_rejects_changed_resolved_path_even_with_identical_bytes() {
+  let p=root();let load="@rpath/RyukGram.dylib";
+  fs::create_dir(p.join("Other")).unwrap();
+  let d=fixture(&[],&[]);
+  for target in ["Frameworks/RyukGram.dylib","Other/RyukGram.dylib"] {fs::write(p.join(target),&d).unwrap();}
+  fs::write(p.join("Main"),fixture(&[(0xc,load),(0x8000001c,"@executable_path/Frameworks")],&[])).unwrap();
+  let rows=inventory(&p).unwrap();let e=selection(rows.iter().find(|r|r.owner=="Main").unwrap());
+  fs::write(p.join("Main"),fixture(&[(0xc,load),(0x8000001c,"@executable_path/Other")],&[])).unwrap();
+  reject_unchanged(&p,&[e]);fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn strict_rejects_lost_evidence_even_if_new_hash_is_supplied() {
+  let p=root();let load="@executable_path/Frameworks/Custom.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load)],&[])).unwrap();
+  fs::write(p.join("Frameworks/Custom.dylib"),fixture(&[(0xc,"/usr/lib/libsubstrate.dylib")],&[])).unwrap();
+  let mut e=selection(&inventory(&p).unwrap()[0]);
+  let plain=fixture(&[],&[]);fs::write(p.join("Frameworks/Custom.dylib"),&plain).unwrap();
+  e.expected_targets.get_mut(load).unwrap().tweak_identity=binary_identity(&plain,"Custom.dylib");
+  reject_unchanged(&p,&[e]);fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn strict_requires_identity_for_linked_and_unlinked_entries_before_any_mutation() {
+  let p=root();let load="@executable_path/Frameworks/RyukGram.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load)],&[])).unwrap();
+  for target in ["Frameworks/RyukGram.dylib","Frameworks/asignpatch.dylib"] {fs::write(p.join(target),fixture(&[],&[])).unwrap();}
+  let rows=inventory(&p).unwrap();
+  let linked=selection(rows.iter().find(|r|r.owner=="Main").unwrap());
+  let unlinked=selection(rows.iter().find(|r|r.kind=="file").unwrap());
+  for i in 0..2 {
+   let mut edits=vec![linked.clone(),unlinked.clone()];edits[i].expected_targets.clear();
+   reject_unchanged(&p,&edits);
+  }
+  // Unchanged inventory payloads are valid for both physical selection forms.
+  remove_selected_binaries(&p,&[linked,unlinked]).unwrap();
+  assert!(!p.join("Frameworks/RyukGram.dylib").exists());assert!(!p.join("Frameworks/asignpatch.dylib").exists());
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn expected_targets_camel_case_and_legacy_defaults() {
+  let e:Edit=serde_json::from_str(r#"{"owner":"Main","removed":["load"],"expectedTargets":{"load":{"bundledPath":"Frameworks/RyukGram.dylib","tweakIdentity":"exact"}}}"#).unwrap();
+  assert_eq!(e.expected_targets["load"].tweak_identity,"exact");
+  assert_eq!(e.expected_targets["load"].bundled_path,"Frameworks/RyukGram.dylib");
+  let old:Edit=serde_json::from_str(r#"{"owner":"Main","removed":[]}"#).unwrap();
+  assert!(old.expected_targets.is_empty());
  }
  #[test] fn exact_names_direct_hooks_and_frameworks_only() {
   let plain=fixture(&[],&[]);
@@ -565,7 +659,7 @@ mod classification55_tests {
   fs::write(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib"),&different).unwrap();
   let distinct=inventory(&p).unwrap();assert_ne!(distinct[0].tweak_identity,distinct[1].tweak_identity);
   fs::write(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib"),&lib).unwrap();
-  let edits:Vec<_>=rows.iter().map(|r|Edit{owner:r.owner.clone(),removed:vec![r.load_path.clone()],..Edit::default()}).collect();
+  let edits:Vec<_>=rows.iter().map(selection).collect();
   remove_selected_binaries(&p,&edits).unwrap();
   for path in ["Frameworks/RyukGram.dylib","PlugIns/A.appex/Frameworks/RyukGram.dylib"] {assert!(!p.join(path).exists());}
   assert_eq!(fs::read(p.join("Frameworks/Unrelated.dylib")).unwrap(),lib);
@@ -581,7 +675,7 @@ mod classification55_tests {
    fs::write(p.join(target),&lib).unwrap();
   }
   let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);assert_eq!(rows[0].tweak_identity,rows[1].tweak_identity);
-  remove_selected_binaries(&p,&[Edit{owner:"Main".into(),removed:vec![load.into()],..Edit::default()}]).unwrap();
+  remove_selected_binaries(&p,&[selection(rows.iter().find(|r|r.owner=="Main").unwrap())]).unwrap();
   assert!(!p.join("Frameworks/RyukGram.dylib").exists());
   assert_eq!(fs::read(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib")).unwrap(),lib);
   let g=graph(&p).unwrap();assert_eq!(g.len(),1);assert_eq!(g[0].owner,"PlugIns/A.appex/Extension");
@@ -593,7 +687,7 @@ mod classification55_tests {
   fs::write(p.join("Second"),fixture(&[(0x80000018,load)],&[])).unwrap();
   fs::write(p.join("Frameworks/asignpatch.dylib"),fixture(&[],&[])).unwrap();
   let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);
-  remove_selected_binaries(&p,&[Edit{owner:"Main".into(),removed:vec![load.into()],..Edit::default()}]).unwrap();
+  remove_selected_binaries(&p,&[selection(rows.iter().find(|r|r.owner=="Main").unwrap())]).unwrap();
   assert!(!p.join("Frameworks/asignpatch.dylib").exists());assert!(graph(&p).unwrap().is_empty());
   fs::remove_dir_all(p).unwrap();
  }
