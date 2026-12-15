@@ -28,6 +28,55 @@ import Glibc
         func check(_ b: Bool, _ text: String) throws {
             guard b else { throw GuestBackup55.Failure(message: text) }
         }
+        // Both legitimate persistent root families must work through the same captured anchor.
+        let documents = base.appendingPathComponent("Documents/Backups")
+        let guestLibrary = base.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data/guest/Library")
+        for legitimate in [documents, guestLibrary] {
+            try fm.createDirectory(at: legitimate, withIntermediateDirectories: true)
+            var spellings = [legitimate]
+            #if canImport(Darwin)
+            let canonical = legitimate.path.hasPrefix("/var/") ? "/private" + legitimate.path : legitimate.path
+            if canonical.hasPrefix("/private/var/") {
+                spellings = [URL(fileURLWithPath: canonical), URL(fileURLWithPath: String(canonical.dropFirst(8)))]
+            }
+            #endif
+            for spelling in spellings {
+                let fd = try GuestBackup55.trustedDirectory(spelling)
+                var opened = stat(), expected = stat()
+                try check(fstat(fd, &opened) == 0 && stat(legitimate.path, &expected) == 0 &&
+                          opened.st_dev == expected.st_dev && opened.st_ino == expected.st_ino,
+                          "legitimate root alias lost captured identity")
+                close(fd)
+            }
+        }
+        func rejectRoot(_ candidate: URL) throws {
+            do {
+                let fd = try GuestBackup55.trustedDirectory(candidate); close(fd)
+                throw NSError(domain: "unsafe root accepted", code: 11)
+            } catch is GuestBackup55.Failure {}
+        }
+        let sibling = URL(fileURLWithPath: base.path + "-lookalike")
+        try fm.createDirectory(at: sibling, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: sibling) }
+        try rejectRoot(sibling)
+        for suffix in ["/../", "/%2e%2e/", "/%2E%2E/", "/%2e/"] {
+            let encoded = base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + suffix
+            try rejectRoot(try { guard let u = URL(string: encoded) else { throw NSError(domain: "URL", code: 1) }; return u }())
+        }
+        let linkedRoot = base.appendingPathComponent("linked-legitimate")
+        try fm.createSymbolicLink(at: linkedRoot, withDestinationURL: documents)
+        try rejectRoot(linkedRoot)
+        try rejectRoot(linkedRoot.appendingPathComponent("nested"))
+        print("PASS legitimate Documents/Backups and guest Library roots through OS aliases; lookalike and encoded dot escapes rejected")
+        let hardlinks = try root("hardlinks")
+        try put(hardlinks, "first", "must not back up hardlinks")
+        try fm.linkItem(at: hardlinks.appendingPathComponent("first"), to: hardlinks.appendingPathComponent("second"))
+        do {
+            _ = try GuestBackup55.create(root: hardlinks, destination: zip("hardlinks"))
+            throw NSError(domain: "hardlink accepted", code: 12)
+        } catch is GuestBackup55.Failure {}
+        try check(!fm.fileExists(atPath: zip("hardlinks").path), "hardlink failure ZIP retained")
+        print("PASS hardlinks rejected and failed archive removed")
         let source = try root("source")
         try put(source, "good", "restored bytes")
         try fm.createSymbolicLink(atPath: source.appendingPathComponent("broken").path, withDestinationPath: "missing")

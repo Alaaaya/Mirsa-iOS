@@ -88,6 +88,65 @@ const char *MirsaHostHomePath(void) {
     if (fd < 0) return NULL;
     close(fd); return mh_home;
 }
+// Lexical mapping is limited to the captured home's OS /var spelling, never descendants.
+static const char *mh_relative_home(const char *path, const char *home, char *aliasHome, size_t capacity) {
+    if (!path || !home || path[0] != '/') return NULL;
+    const char *component = path;
+    while (*component) {
+        while (*component == '/') component++;
+        const char *end = component; while (*end && *end != '/') end++;
+        size_t n = (size_t)(end - component);
+        if ((n == 1 && component[0] == '.') || (n == 2 && component[0] == '.' && component[1] == '.')) return NULL;
+        component = end;
+    }
+    size_t n = strlen(home);
+    if (!strncmp(path, home, n) && (!path[n] || path[n] == '/')) return path + n;
+    const char *alias = NULL;
+    if (!strncmp(home, "/private/var/", 13) || !strcmp(home, "/private/var")) alias = home + 8;
+    else if (!strncmp(home, "/var/", 5) || !strcmp(home, "/var")) {
+        if (snprintf(aliasHome, capacity, "/private%s", home) >= (int)capacity) return NULL;
+        alias = aliasHome;
+    }
+    if (!alias) return NULL;
+    if (alias != aliasHome) {
+        if (strlen(alias) >= capacity) return NULL;
+        strcpy(aliasHome, alias);
+    }
+    n = strlen(aliasHome);
+    return !strncmp(path, aliasHome, n) && (!path[n] || path[n] == '/') ? path + n : NULL;
+}
+// Shared trusted-directory API. Caller owns returned FD. Works for persistent guest
+// data and Documents/Backups; disposable-root restrictions remain in MirsaHostPathValid.
+int MirsaHostOpenDirectory(const char *path) {
+    char aliasHome[PATH_MAX] = {0};
+    const char *relative = mh_relative_home(path, mh_home, aliasHome, sizeof(aliasHome));
+    if (!relative) return -1;
+    int fd = MirsaHostHomeDupFD();
+    if (fd < 0) return -1;
+    // An alias is trusted only when that exact home spelling names our pinned OS inode.
+    if (aliasHome[0]) {
+        struct stat alias;
+        if (lstat(aliasHome, &alias) || !mh_same(alias, mh_identity)) { close(fd); return -1; }
+    }
+    char copy[PATH_MAX];
+    if (strlen(relative) >= sizeof(copy)) { close(fd); return -1; }
+    strcpy(copy, relative);
+    char *save = NULL;
+    for (char *part = strtok_r(copy, "/", &save); part; part = strtok_r(NULL, "/", &save)) {
+        struct stat named, opened;
+        if (fstatat(fd, part, &named, AT_SYMLINK_NOFOLLOW) || !S_ISDIR(named.st_mode)) { close(fd); return -1; }
+        int next = openat(fd, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (next < 0) { close(fd); return -1; }
+        if (fstat(next, &opened) || !mh_same(named, opened) || opened.st_uid != getuid()) {
+            close(next); close(fd); return -1;
+        }
+        close(fd); fd = next;
+    }
+    int check = MirsaHostHomeDupFD();
+    if (check < 0) { close(fd); return -1; }
+    close(check);
+    return fd;
+}
 const char *MirsaHostRoot(int kind) {
     const char *path = kind == 0 ? mh_tmp : kind == 1 ? mh_cache : NULL;
     return path && MirsaHostPathValid(path) ? path : NULL;

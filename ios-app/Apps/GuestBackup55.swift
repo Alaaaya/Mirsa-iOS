@@ -7,10 +7,8 @@ import Glibc
 #endif
 
 #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
-@_silgen_name("MirsaHostHomeDupFD")
-private func backup55HostDupFD() -> Int32
-@_silgen_name("MirsaHostHomePath")
-private func backup55HostPath() -> UnsafePointer<CChar>?
+@_silgen_name("MirsaHostOpenDirectory")
+private func backup55HostOpenDirectory(_ path: UnsafePointer<CChar>) -> Int32
 #endif
 
 /// Manual backup only. Never use an omissions-bearing result as a deletion backup.
@@ -47,29 +45,23 @@ enum GuestBackup55 {
     static func posix(_ operation: String) -> Error {
         Failure(message: operation + " failed (errno " + String(errno) + ").")
     }
+    static func validatedRawPath(_ url: URL) throws -> String {
+        guard url.isFileURL,
+              let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath.removingPercentEncoding,
+              !raw.utf8.contains(0),
+              !raw.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }) else {
+            throw Failure(message: "Invalid backup root components.")
+        }
+        return raw
+    }
     static func trustedDirectory(_ url: URL) throws -> Int32 {
         #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
-        guard let path = backup55HostPath() else { throw Failure(message: "Host capture unavailable.") }
-        let home = String(cString: path)
-        guard url.isFileURL, url.path == home || url.path.hasPrefix(home + "/") else {
-            throw Failure(message: "Backup root is outside captured home.")
-        }
-        var fd = backup55HostDupFD()
-        guard fd >= 0 else { throw Failure(message: "Host capture invalid.") }
-        do {
-            let relative = String(url.path.dropFirst(home.count))
-            for part in relative.split(separator: "/") {
-                guard part != ".", part != ".." else { throw Failure(message: "Invalid relative path.") }
-                let next = openat(fd, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                guard next >= 0 else { throw posix("Open anchored directory") }
-                close(fd); fd = next
-            }
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_uid == getuid() else {
-                throw Failure(message: "Backup root ownership is not trusted.")
-            }
-            return fd
-        } catch { close(fd); throw error }
+        // Decode before standardization can erase dot components. The C anchor
+        // validates captured-home identity, exact OS aliases and NOFOLLOW children.
+        let raw = try validatedRawPath(url)
+        let fd = raw.withCString { backup55HostOpenDirectory($0) }
+        guard fd >= 0 else { throw Failure(message: "Backup root is outside or no longer matches captured home.") }
+        return fd
         #else
         guard url.isFileURL, url.path.hasPrefix("/") else { throw Failure(message: "Invalid backup root.") }
         var fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
@@ -93,6 +85,8 @@ enum GuestBackup55 {
     /// Destination must be inside a newly created host-owned private directory.
     /// No source path is passed to ZIPFoundation's path-based APIs.
     static func create(root: URL, destination: URL, hooks: Hooks = Hooks()) throws -> Outcome {
+        // Validate the original destination before deleting its last URL component.
+        _ = try validatedRawPath(destination)
         let rootFD = try trustedDirectory(root)
         defer { close(rootFD) }
         let parent = try trustedDirectory(destination.deletingLastPathComponent())
