@@ -136,6 +136,31 @@ checks = r'''
             precondition(!result.succeeded && s.installCalls == 0)
             precondition(result.requested == 1 && result.completed == 0 && result.failed == 1 && !result.pendingSelf)
         }
+        do {
+            let old = "00000000-0000-0000-0000-000000000001"
+            let new = "00000000-0000-0000-0000-000000000002"
+            let pending: [String: Any] = ["uuid": old, "expiry": 1000.0]
+            func rejected(_ baseline: [String: Any], _ uuid: String?, _ expiry: Date?) {
+                if case .notRenewed = MirsaSelfRenewReceipt.decide(pending: baseline, currentUUID: uuid, currentExpiry: expiry) {} else {
+                    preconditionFailure("unproven renewal receipt accepted")
+                }
+            }
+            let later = Date(timeIntervalSince1970: 2000)
+            rejected([:], new, later)
+            rejected(["uuid": old], new, later)
+            rejected(["expiry": 1000.0], new, later)
+            rejected(["uuid": "invalid", "expiry": 1000.0], new, later)
+            rejected(["uuid": old, "expiry": Double.nan], new, later)
+            rejected(pending, old, later)
+            rejected(pending, nil, later)
+            rejected(pending, "invalid", later)
+            rejected(pending, new, nil)
+            rejected(pending, new, Date(timeIntervalSince1970: 1000))
+            rejected(pending, new, Date(timeIntervalSince1970: 500))
+            if case .renewed(let date) = MirsaSelfRenewReceipt.decide(pending: pending, currentUUID: new, currentExpiry: later) {
+                precondition(date == later)
+            } else { preconditionFailure("valid renewal receipt rejected") }
+        }
         print("PASS production renewal50 coordinator: container totals, failures, unchanged skips, all policy single signing, self-renew safety gate")
     }
 }

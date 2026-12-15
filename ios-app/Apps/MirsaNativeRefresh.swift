@@ -71,9 +71,14 @@ enum MirsaSelfRenewReceipt {
     /// Pure decision, unit-testable without a device.
     static func decide(pending: [String: Any]?, currentUUID: String?, currentExpiry: Date?) -> Outcome {
         guard let pending else { return .none }
-        guard let uuid = currentUUID, let exp = currentExpiry else { return .notRenewed }
-        if let old = pending["uuid"] as? String, old == uuid { return .notRenewed }
-        if let oldExp = pending["expiry"] as? Double, exp.timeIntervalSince1970 <= oldExp { return .notRenewed }
+        // Missing/corrupt baseline is not evidence of renewal. Require both
+        // sides of the comparison, rather than treating absent fields as success.
+        guard let old = pending["uuid"] as? String, UUID(uuidString: old) != nil,
+              let oldExp = pending["expiry"] as? Double, oldExp.isFinite, oldExp > 0,
+              let uuid = currentUUID, UUID(uuidString: uuid) != nil,
+              let exp = currentExpiry, exp.timeIntervalSince1970.isFinite,
+              old.caseInsensitiveCompare(uuid) != .orderedSame,
+              exp.timeIntervalSince1970 > oldExp else { return .notRenewed }
         return .renewed(exp)
     }
     /// Consumes the pending receipt once at launch.
