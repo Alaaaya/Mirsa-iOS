@@ -4,11 +4,13 @@ import XCTest
 final class MirsaManagedTmpTests: XCTestCase {
     private var root: URL!
     private let fm = FileManager.default
-    override func setUp() {
-        root = fm.temporaryDirectory.appendingPathComponent("mt-test-" + UUID().uuidString, isDirectory: true)
-        try! fm.createDirectory(at: root, withIntermediateDirectories: true)
+    override func setUpWithError() throws {
+        // Never recapture or override production roots. Hosted tests require main.m capture.
+        let hostTmp = try XCTUnwrap(MirsaContainerCleanup.hostRoot(0), "Host roots were not captured before guest launch")
+        root = hostTmp.appendingPathComponent("mt-test-" + UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
     }
-    override func tearDown() { try? fm.removeItem(at: root) }
+    override func tearDown() { if let root { try? fm.removeItem(at: root) } }
     private func age(_ u: URL, hours: Double) {
         try! fm.setAttributes([.modificationDate: Date().addingTimeInterval(-hours * 3600)], ofItemAtPath: u.path)
     }
@@ -38,17 +40,18 @@ final class MirsaManagedTmpTests: XCTestCase {
     }
 
     func testDarwinSystemAliasComparesCanonicalPaths() throws {
-        let resolved = fm.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        let resolved = try XCTUnwrap(MirsaContainerCleanup.hostRoot(0)).standardizedFileURL
         guard resolved.path.hasPrefix("/private/var/") else { return }
         let alias = URL(fileURLWithPath: String(resolved.path.dropFirst("/private".count)))
             .appendingPathComponent("alias-" + UUID().uuidString)
+        try fm.createDirectory(at: alias, withIntermediateDirectories: true)
         let dir = try MirsaManagedTmp.begin("alias", root: alias)
         defer { MirsaManagedTmp.end(dir, root: alias); try? fm.removeItem(at: alias) }
         XCTAssertTrue(MirsaManagedTmp.isOwned(dir, root: alias.resolvingSymlinksInPath()))
     }
 
     func testSymlinkRootRejectedWithStageDiagnostic() throws {
-        let outside = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outside = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: outside, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: outside) }
         let link = root.appendingPathComponent("escape")
@@ -134,7 +137,7 @@ final class MirsaManagedTmpTests: XCTestCase {
     }
 
     func testChildLinksAndSizeNeverFollowUserTargets() throws {
-        let user = fm.temporaryDirectory.appendingPathComponent("user-" + UUID().uuidString)
+        let user = root.deletingLastPathComponent().appendingPathComponent("user-" + UUID().uuidString)
         try fm.createDirectory(at: user, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: user) }
         let precious = user.appendingPathComponent("library.ipa")
@@ -154,7 +157,7 @@ final class MirsaManagedTmpTests: XCTestCase {
     }
 
     func testSizeCountsNestedSiblingsBesideLinksInAnyCreationOrder() throws {
-        let user = fm.temporaryDirectory.appendingPathComponent("user-" + UUID().uuidString)
+        let user = root.deletingLastPathComponent().appendingPathComponent("user-" + UUID().uuidString)
         try fm.createDirectory(at: user, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: user) }
         try Data(count: 50_000).write(to: user.appendingPathComponent("original.ipa"))

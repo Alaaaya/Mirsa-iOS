@@ -7,14 +7,29 @@ final class MirsaContainerCleanupTests: XCTestCase {
     private var base: URL!
     private var tmp: URL!
     private var cache: URL!
+    private var hostTmp: URL!
+    private var hostCache: URL!
+    private var baselineBytes: [String: Int64] = [:]
     override func setUpWithError() throws {
-        base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("container-clean-" + UUID().uuidString)
-        tmp = base.appendingPathComponent("tmp")
-        cache = base.appendingPathComponent("Caches")
-        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        // The scanner intentionally accepts only exact captured roots. Keep fixture files
+        // in unique children, protect every unrelated sibling, and subtract the read-only
+        // pre-fixture byte baseline when retaining the original fixture-size assertions.
+        // No recapture, mutable production override, or arbitrary-root test exemption.
+        hostTmp = try XCTUnwrap(MirsaContainerCleanup.hostRoot(0), "Missing startup host capture")
+        hostCache = try XCTUnwrap(MirsaContainerCleanup.hostRoot(1), "Missing startup cache capture")
+        for (host, scope) in [(hostTmp!, MirsaContainerCleanup.Scope.temporary), (hostCache!, .caches)] {
+            baselineBytes[host.path] = MirsaContainerCleanup.scan(root: host, scope: scope,
+                delete: false, cutoff: .distantPast, protectedPaths: []).bytes
+        }
+        let id = "container-clean-" + UUID().uuidString
+        base = hostTmp.deletingLastPathComponent().appendingPathComponent("Documents").appendingPathComponent(id)
+        tmp = hostTmp.appendingPathComponent(id)
+        cache = hostCache.appendingPathComponent(id)
+        for dir in [base!, tmp!, cache!] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
     }
-    override func tearDown() { try? fm.removeItem(at: base) }
+    override func tearDown() {
+        for dir in [base, tmp, cache].compactMap({ $0 }) { try? fm.removeItem(at: dir) }
+    }
     @discardableResult private func file(_ relative: String, under root: URL? = nil, bytes: Int = 31) throws -> URL {
         let url = (root ?? tmp!).appendingPathComponent(relative)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -25,14 +40,30 @@ final class MirsaContainerCleanupTests: XCTestCase {
                       delete: Bool = true, protected: Set<String> = [],
                       cutoff: Date = Date().addingTimeInterval(60),
                       race: ((URL) -> Void)? = nil) -> MirsaContainerCleanup.Result {
-        MirsaContainerCleanup.scan(root: root ?? tmp, scope: scope, delete: delete,
-            cutoff: cutoff, protectedPaths: protected, now: Date().addingTimeInterval(120), beforeDelete: race)
+        let requested = root ?? tmp!
+        let host: URL
+        let fixture: URL
+        if requested == tmp { host = hostTmp; fixture = tmp }
+        else if requested == cache { host = hostCache; fixture = cache }
+        else {
+            // Invalid roots and symlink cases still exercise production rejection directly.
+            return MirsaContainerCleanup.scan(root: requested, scope: scope, delete: delete,
+                cutoff: cutoff, protectedPaths: protected, now: Date().addingTimeInterval(120), beforeDelete: race)
+        }
+        let siblings = (try? fm.contentsOfDirectory(at: host, includingPropertiesForKeys: nil)) ?? []
+        let unrelated = Set(siblings.filter { $0 != fixture }.map { $0.path })
+        var result = MirsaContainerCleanup.scan(root: host, scope: scope, delete: delete,
+            cutoff: cutoff, protectedPaths: protected.union(unrelated),
+            now: Date().addingTimeInterval(120), beforeDelete: race)
+        result.bytes -= baselineBytes[host.path] ?? 0
+        return result
     }
+
     func testOSProvidedTmpRootCountsRealContainerFile() throws {
-        let marker = fm.temporaryDirectory.appendingPathComponent("cleaner-root-" + UUID().uuidString + ".ipa")
+        let marker = hostTmp.appendingPathComponent("cleaner-root-" + UUID().uuidString + ".ipa")
         try Data(count: 4096).write(to: marker)
         defer { try? fm.removeItem(at: marker) }
-        let measured = MirsaContainerCleanup.scan(root: fm.temporaryDirectory, scope: .temporary,
+        let measured = MirsaContainerCleanup.scan(root: hostTmp, scope: .temporary,
             delete: false, cutoff: Date.distantPast, protectedPaths: [])
         XCTAssertGreaterThanOrEqual(measured.bytes, 4096)
     }
@@ -152,7 +183,7 @@ final class MirsaContainerCleanupTests: XCTestCase {
         let rootLink = base.appendingPathComponent("tmp-link")
         try fm.createSymbolicLink(at: rootLink, withDestinationURL: tmp)
         XCTAssertEqual(scan(rootLink).removed, 0)
-        let result = MirsaContainerCleanup.scan(root: tmp, scope: .temporary, delete: true,
+        let result = MirsaContainerCleanup.scan(root: hostTmp, scope: .temporary, delete: true,
             cutoff: Date().addingTimeInterval(60), protectedPaths: [], now: Date.distantPast)
         XCTAssertEqual(result.removed, 0)
         XCTAssertTrue(fm.fileExists(atPath: original.path))
