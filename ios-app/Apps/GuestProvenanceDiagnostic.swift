@@ -140,6 +140,77 @@ enum GuestProvenanceDiagnostic {
                 "truncated": reader.truncated + backupReader.truncated]
     }
 
+    /// Pin and read the report, then share a new private snapshot, never its mutable source URL.
+    static func exportNotesProbe(name: String, trustedHome: URL = URL(fileURLWithPath: NSHomeDirectory())) throws -> URL {
+        guard name.hasPrefix("notes-probe-"), name.hasSuffix(".txt"),
+              UUID(uuidString: String(name.dropFirst(12).dropLast(4))) != nil,
+              validComponent(name) else { throw Failure.message("invalid Notes report name") }
+        let reader = Reader(root: trustedHome, trustedHome: trustedHome)
+        let source = try reader.openRelative("Documents/Diagnostics/" + name)
+        defer { close(source) }
+        func privateReport(_ info: stat) -> Bool {
+            (info.st_mode & S_IFMT) == S_IFREG && info.st_uid == geteuid() &&
+                info.st_nlink == 1 && (info.st_mode & 0o777) == 0o600 &&
+                info.st_size >= 0 && info.st_size <= 32768
+        }
+        func modificationTime(_ info: stat) -> Int64 {
+            #if canImport(Darwin)
+            return Int64(info.st_mtimespec.tv_sec)
+            #else
+            return Int64(info.st_mtim.tv_sec)
+            #endif
+        }
+        var before = stat()
+        guard fstat(source, &before) == 0, privateReport(before) else {
+            throw Failure.message("unsafe Notes report")
+        }
+        var bytes = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = read(source, &buffer, min(buffer.count, 32769 - bytes.count))
+            if n < 0 && errno == EINTR { continue }
+            guard n >= 0 else { throw Failure.message("Notes report read failed") }
+            if n == 0 { break }
+            guard n <= 32768 - bytes.count else { throw Failure.message("Notes report exceeds cap") }
+            bytes.append(contentsOf: buffer.prefix(n))
+        }
+        var after = stat()
+        guard fstat(source, &after) == 0, privateReport(after),
+              after.st_size == before.st_size, bytes.count == Int(after.st_size),
+              modificationTime(after) == modificationTime(before),
+              bytes.starts(with: Data("notes_probe_version=1 mode=discovery_only\n".utf8)) else {
+            throw Failure.message("Notes report changed or is not a probe report")
+        }
+        let temporary = try reader.openRelative("tmp", directory: true)
+        defer { close(temporary) }
+        let folder = "notes-export-" + UUID().uuidString
+        guard mkdirat(temporary, folder, 0o700) == 0 else { throw Failure.message("Notes snapshot directory failed") }
+        let outputDirectory = openat(temporary, folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard outputDirectory >= 0 else { throw Failure.message("Notes snapshot directory unavailable") }
+        defer { close(outputDirectory) }
+        var directoryInfo = stat()
+        guard fstat(outputDirectory, &directoryInfo) == 0,
+              (directoryInfo.st_mode & S_IFMT) == S_IFDIR, directoryInfo.st_uid == geteuid(),
+              (directoryInfo.st_mode & 0o777) == 0o700 else { throw Failure.message("unsafe Notes snapshot directory") }
+        let output = openat(outputDirectory, "notes-probe.txt", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard output >= 0 else { throw Failure.message("Notes snapshot creation failed") }
+        defer { close(output) }
+        var outputInfo = stat()
+        guard fstat(output, &outputInfo) == 0, privateReport(outputInfo), outputInfo.st_size == 0 else {
+            throw Failure.message("unsafe Notes snapshot")
+        }
+        try bytes.withUnsafeBytes { data in
+            var offset = 0
+            while offset < data.count {
+                let n = write(output, data.baseAddress!.advanced(by: offset), data.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw Failure.message("Notes snapshot write failed") }
+                offset += n
+            }
+        }
+        return trustedHome.appendingPathComponent("tmp").appendingPathComponent(folder).appendingPathComponent("notes-probe.txt")
+    }
+
     static func validComponent(_ value: String) -> Bool {
         !value.isEmpty && value != "." && value != ".." && !value.contains("/") && !value.contains("\0")
     }

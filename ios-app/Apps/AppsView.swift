@@ -568,14 +568,13 @@ struct AppsTab: View {
                 }
                 .disabled(store.busy != nil)
                 Button {
-                    // Only our fixed diagnostic directory and UUID report name.
-                    if let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport"),
-                       name.hasPrefix("notes-probe-"), name.hasSuffix(".txt"),
-                       UUID(uuidString: String(name.dropFirst(12).dropLast(4))) != nil {
-                        diagnosticShareURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                            .appendingPathComponent("Diagnostics").appendingPathComponent(name)
-                    } else {
-                        notesRepairMessage = tr("No Notes probe report is available.", "لا يوجد تقرير تشخيص Notes بعد.")
+                    do {
+                        guard let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport") else {
+                            throw GuestProvenanceDiagnostic.Failure.message("No Notes report")
+                        }
+                        diagnosticShareURL = try GuestProvenanceDiagnostic.exportNotesProbe(name: name)
+                    } catch {
+                        notesRepairMessage = tr("No safe Notes probe report is available.", "لا يوجد تقرير تشخيص Notes آمن للمشاركة.")
                     }
                 } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
                 .disabled(store.busy != nil)
