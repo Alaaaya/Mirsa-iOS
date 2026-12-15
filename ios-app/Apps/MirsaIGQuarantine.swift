@@ -1,4 +1,8 @@
 import Foundation
+#if canImport(Security) && canImport(CryptoKit)
+import Security
+import CryptoKit
+#endif
 #if canImport(Darwin)
 import Darwin
 #else
@@ -82,9 +86,8 @@ final class MirsaIGQuarantine {
             self.selections = selections; self.owner = owner; self.root = root
         }
     }
-    // Opaque, non-decodable capability. A modified on-disk receipt can never mint
-    // a restore ticket. Retain tickets in host UI for one-tap session restore.
-    // Restart recovery intentionally requires a future authenticated journal API.
+    // Opaque capability minted only by explicit confirmation or an authenticated
+    // immutable host Keychain commitment. Filesystem receipts alone are untrusted.
     final class RestoreTicket {
         let quarantineName: String
         let originalPaths: [String]
@@ -108,10 +111,23 @@ final class MirsaIGQuarantine {
         let host: Identity
         let guest: Identity
         let selections: [Selection]
+        let operation: String
+        let guestRelative: String
+        let folder: Identity
+        let quarantineRoot: Identity
     }
+    struct RecoveryListing {
+        let tickets: [RestoreTicket]
+        let rejected: [String]
+    }
+    private var hasDiagnostic = true
     #if MIRSA_IGQ_TESTING
     // Fault injection only, production builds have no callback at mutation points.
     var beforeMove: ((Int) -> Void)?
+    var milestone: ((String) throws -> Void)?
+    // Exact-byte test stand-in only. Not production crypto or process-restart proof.
+    private static var testCommitments: [String: Data] = [:]
+    static func forgetTestCommitments() { testCommitments = [:] }
     #endif
     private let lock = NSLock()
     private let owner = UUID()
@@ -188,8 +204,136 @@ final class MirsaIGQuarantine {
         }
     }
 
+    // Recovery does not depend on a diagnostic report surviving an app restart.
+    // This initializer CANNOT authorize a new quarantine preview/confirmation.
+    init(recoveringHostHome: String, actualInstagramData: String) throws {
+        hostPath = recoveringHostHome
+        guard actualInstagramData.hasPrefix(recoveringHostHome + "/") else { throw Failure("Guest outside host") }
+        guestRelative = String(actualInstagramData.dropFirst(recoveringHostHome.count + 1))
+        let h = try Self.openAbsolute(recoveringHostHome); defer { close(h) }
+        hostIdentity = try Self.identity(h)
+        let g = try Self.openDirectory(h, guestRelative); defer { close(g) }
+        guestIdentity = try Self.identity(g)
+        guard hostIdentity.device == guestIdentity.device else { throw Failure("Cross-volume guest") }
+        hasDiagnostic = false
+    }
+
+    // Read-only recovery listing. Invalid or incomplete receipts are retained,
+    // reported, and NEVER treated as authority to move anything.
+    func listRestorable() throws -> RecoveryListing {
+        lock.lock(); defer { lock.unlock() }
+        let (h, g) = try roots(); defer { close(g); close(h) }
+        var st = stat()
+        if fstatat(h, quarantine, &st, AT_SYMLINK_NOFOLLOW) != 0 {
+            guard errno == ENOENT else { throw Failure("Cannot inspect quarantine") }
+            return RecoveryListing(tickets: [], rejected: [])
+        }
+        let q = try Self.openPrivateDirectory(h, quarantine); defer { close(q) }
+        let qi = try Self.identity(q)
+        guard let stream = fdopendir(dup(q)) else { throw Failure("Cannot list quarantine") }
+        defer { closedir(stream) }
+        var tickets: [RestoreTicket] = []; var rejected: [String] = []
+        var count = 0
+        while true {
+            errno = 0
+            guard let ent = readdir(stream) else {
+                guard errno == 0 else { throw Failure("Quarantine enumeration failed") }
+                break
+            }
+            let name = withUnsafePointer(to: &ent.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: 256) { String(cString: $0) }
+            }
+            if name == "." || name == ".." { continue }
+            count += 1
+            guard count <= 10000 else { throw Failure("Recovery listing bound exceeded; retained all folders") }
+            do {
+                guard UUID(uuidString: name)?.uuidString == name else { throw Failure("Invalid operation ID") }
+                let d = try Self.openPrivateDirectory(q, name); defer { close(d) }
+                let data = try Self.readReceipt(d)
+                try authenticate(data, operation: name, create: false)
+                let r = try JSONDecoder().decode(Receipt.self, from: data)
+                let di = try Self.identity(d)
+                guard r.version == 2, r.operation == name, r.guestRelative == guestRelative,
+                      Self.sameRoot(r.host, hostIdentity), Self.sameRoot(r.guest, guestIdentity),
+                      Self.sameRoot(r.folder, di), Self.sameRoot(r.quarantineRoot, qi),
+                      !r.selections.isEmpty, r.selections.count <= 8,
+                      Set(r.selections.map { $0.relativePath }).count == r.selections.count,
+                      r.selections.reduce(0, { $0 + $1.entries.count }) <= maxEntries else {
+                    throw Failure("Authenticated root or operation mismatch")
+                }
+                for (i, item) in r.selections.enumerated() {
+                    try Self.validateNotes(item.relativePath)
+                    var stored = stat()
+                    if fstatat(d, "item-\(i)", &stored, AT_SYMLINK_NOFOLLOW) == 0 {
+                        try verifyStored(d, "item-\(i)", item)
+                    } else {
+                        guard errno == ENOENT, try snapshot(g, item.relativePath) == item else {
+                            throw Failure("Recovery item missing or original replaced")
+                        }
+                    }
+                }
+                tickets.append(RestoreTicket(owner: owner, name: name, receipt: data, folder: di, selections: r.selections))
+            } catch { rejected.append("\(name): \(error)") }
+        }
+        return RecoveryListing(tickets: tickets.sorted { $0.quarantineName < $1.quarantineName }, rejected: rejected)
+    }
+
+    private static func sameRoot(_ a: Identity, _ b: Identity) -> Bool {
+        a.device == b.device && a.inode == b.inode
+    }
+
+    // Immutable per-operation commitment in the host's own Keychain namespace,
+    // outside the guest subtree. No key file in the guest or host filesystem is
+    // trusted. No update/delete or guest authentication-item API is used.
+    // This protects filesystem-tampered receipts, NOT arbitrary code execution
+    // in the host process with its Keychain entitlement.
+    private func authenticate(_ data: Data, operation: String, create: Bool) throws {
+        let account = "\(hostIdentity.device).\(hostIdentity.inode).\(operation)"
+        #if canImport(Security) && canImport(CryptoKit)
+        let digest = Data(SHA256.hash(data: data))
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.alaa.mirsa.ig-quarantine.commitment.v2",
+            kSecAttrAccount as String: account,
+            kSecAttrSynchronizable as String: false
+        ]
+        if create {
+            query[kSecValueData as String] = digest
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            guard SecItemAdd(query as CFDictionary, nil) == errSecSuccess else {
+                throw Failure("Cannot create immutable host recovery commitment; no moves attempted")
+            }
+        }
+        query.removeValue(forKey: kSecValueData as String)
+        query.removeValue(forKey: kSecAttrAccessible as String)
+        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
+        query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let attributes = result as? [String: Any],
+              let accessible = attributes[kSecAttrAccessible as String] as? String,
+              accessible == (kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String),
+              let synchronized = attributes[kSecAttrSynchronizable as String] as? NSNumber,
+              !synchronized.boolValue,
+              let stored = attributes[kSecValueData as String] as? Data, stored == digest else {
+            throw Failure("Host recovery commitment unavailable or receipt modified")
+        }
+        #elseif MIRSA_IGQ_TESTING
+        if create {
+            guard Self.testCommitments[account] == nil else { throw Failure("Duplicate test commitment") }
+            Self.testCommitments[account] = data
+        }
+        guard Self.testCommitments[account] == data else { throw Failure("Test commitment missing or changed") }
+        #else
+        throw Failure("Authenticated recovery requires native Security and CryptoKit")
+        #endif
+    }
+
     func preview(exactRelativePaths: [String], includeWholeCaches: Bool = false) throws -> Preview {
         lock.lock(); defer { lock.unlock() }
+        guard hasDiagnostic else { throw Failure("Recovery-only helper cannot authorize new quarantine") }
         let blocked = includeWholeCaches ? ["Library/Caches blocked: authentication-sensitive subtrees cannot safely be excluded without inspecting contents. Exact numeric Notes remain selectable."] : []
         guard (!exactRelativePaths.isEmpty || includeWholeCaches), exactRelativePaths.count <= 8,
               Set(exactRelativePaths).count == exactRelativePaths.count else { throw Failure("Choose 1...8 distinct existing Notes paths") }
@@ -217,10 +361,22 @@ final class MirsaIGQuarantine {
         let name = UUID().uuidString
         guard mkdirat(q, name, 0o700) == 0 else { throw Failure("Cannot create unique quarantine") }
         let dest = try Self.openDirectory(q, name); defer { close(dest) }
-        let receipt = try JSONEncoder().encode(Receipt(version: 1, host: hostIdentity, guest: guestIdentity, selections: preview.selections))
+        let receipt = try JSONEncoder().encode(Receipt(version: 2, host: hostIdentity, guest: guestIdentity,
+            selections: preview.selections, operation: name, guestRelative: guestRelative,
+            folder: try Self.identity(dest), quarantineRoot: try Self.identity(q)))
         guard receipt.count <= 8 * 1024 * 1024 else { throw Failure("Receipt size bound exceeded; no guest moves attempted") }
+        #if MIRSA_IGQ_TESTING
+        try milestone?("folder-created")
+        #endif
         try Self.writeExclusive(dest, "receipt.json", receipt)
+        #if MIRSA_IGQ_TESTING
+        try milestone?("receipt-written")
+        #endif
         guard fsync(dest) == 0, fsync(q) == 0, fsync(h) == 0 else { throw Failure("Cannot durably save quarantine receipt; no guest moves attempted") }
+        try authenticate(receipt, operation: name, create: true)
+        #if MIRSA_IGQ_TESTING
+        try milestone?("commitment-written")
+        #endif
         let ticket = RestoreTicket(owner: owner, name: name, receipt: receipt, folder: try Self.identity(dest), selections: preview.selections)
         var moved: [String] = []; var errors: [String] = []
         for (i, item) in preview.selections.enumerated() {
@@ -231,9 +387,15 @@ final class MirsaIGQuarantine {
                 guard try snapshot(g, item.relativePath) == item else { throw Failure("Source changed") }
                 let (parent, leaf) = try Self.parent(g, item.relativePath); defer { close(parent) }
                 try Self.move(parent, leaf, dest, "item-\(i)")
+                #if MIRSA_IGQ_TESTING
+                try milestone?("item-moved-\(i)")
+                #endif
                 moved.append(item.relativePath)
                 try verifyStored(dest, "item-\(i)", item)
                 guard fsync(parent) == 0, fsync(dest) == 0 else { throw Failure("Directory sync failed after move") }
+                #if MIRSA_IGQ_TESTING
+                try milestone?("item-synced-\(i)")
+                #endif
             } catch {
                 errors.append("\(item.relativePath): \(error)")
                 // Roll back only objects that still have their exact preview identity.
@@ -258,17 +420,34 @@ final class MirsaIGQuarantine {
         lock.lock(); defer { lock.unlock() }
         guard ticket.owner == owner else { throw Failure("Unknown restore capability") }
         let (h, g) = try roots(); defer { close(g); close(h) }
-        let q = try Self.openDirectory(h, quarantine + "/" + ticket.quarantineName); defer { close(q) }
+        let q = try Self.openPrivateDirectory(h, quarantine + "/" + ticket.quarantineName); defer { close(q) }
         let current = try Self.identity(q)
         guard current.device == ticket.folder.device, current.inode == ticket.folder.inode else { throw Failure("Quarantine replaced") }
         guard try Self.readReceipt(q) == ticket.receipt else { throw Failure("Receipt tampered; nothing restored") }
+        try authenticate(ticket.receipt, operation: ticket.quarantineName, create: false)
+        let receipt = try JSONDecoder().decode(Receipt.self, from: ticket.receipt)
+        let qr = try Self.openPrivateDirectory(h, quarantine); defer { close(qr) }
+        guard Self.sameRoot(receipt.quarantineRoot, try Self.identity(qr)) else { throw Failure("Quarantine root replaced") }
         var conflicts: [String] = []
         for (i, item) in ticket.selections.enumerated() {
             do {
+                var stored = stat()
+                if fstatat(q, "item-\(i)", &stored, AT_SYMLINK_NOFOLLOW) != 0 {
+                    guard errno == ENOENT, try snapshot(g, item.relativePath) == item else {
+                        throw Failure("Item absent from quarantine and original identity not present")
+                    }
+                    continue // Already restored or never moved, including crash recovery.
+                }
                 try verifyStored(q, "item-\(i)", item)
                 let (p, l) = try Self.parent(g, item.relativePath); defer { close(p) }
                 try Self.move(q, "item-\(i)", p, l)
+                #if MIRSA_IGQ_TESTING
+                try milestone?("restore-moved-\(i)")
+                #endif
                 guard fsync(p) == 0, fsync(q) == 0 else { throw Failure("Restore sync failed") }
+                #if MIRSA_IGQ_TESTING
+                try milestone?("restore-synced-\(i)")
+                #endif
             } catch { conflicts.append("\(item.relativePath): \(error). Both locations retained where present; choose manually, no overwrite.") }
         }
         return conflicts
@@ -327,6 +506,14 @@ final class MirsaIGQuarantine {
         let p = try components(path)
         let fd = p.count == 1 ? dup(root) : try openDirectory(root, p.dropLast().joined(separator: "/"))
         guard fd >= 0 else { throw Failure("Cannot pin parent") }; return (fd, p.last!)
+    }
+    private static func openPrivateDirectory(_ root: Int32, _ name: String) throws -> Int32 {
+        let fd = try openDirectory(root, name)
+        var s = stat()
+        guard fstat(fd, &s) == 0, s.st_uid == getuid(), (s.st_mode & 0o777) == 0o700 else {
+            close(fd); throw Failure("Recovery folder must be private")
+        }
+        return fd
     }
     private static func makeDirectory(_ root: Int32, _ name: String) throws -> Int32 {
         if mkdirat(root, name, 0o700) != 0 && errno != EEXIST { throw Failure("Cannot create private quarantine") }
@@ -415,6 +602,7 @@ final class MirsaIGQuarantine {
         var b = [UInt8](repeating: 0, count: Int(s.st_size))
         let n = b.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
         guard n == b.count else { throw Failure("Receipt truncated") }
+        guard try identity(fd) == Identity(s) else { throw Failure("Receipt changed during read") }
         return Data(b)
     }
 }
