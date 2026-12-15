@@ -942,6 +942,35 @@ final class AppsStore: ObservableObject {
         return success
     }
 
+    private struct ContainerDataIdentity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let parentDevice: dev_t
+        let parentInode: ino_t
+    }
+
+    /// lstat rejects symlink leaves and symlink Data roots. Reads metadata only.
+    private static func containerDataIdentity(_ id: String) throws -> ContainerDataIdentity {
+        let data = dataDir(id)
+        let parent = data.deletingLastPathComponent()
+        var leafStat = stat()
+        var parentStat = stat()
+        guard lstat(data.path, &leafStat) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard lstat(parent.path, &parentStat) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard (leafStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              (parentStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              data.resolvingSymlinksInPath().path ==
+                parent.resolvingSymlinksInPath().appendingPathComponent(id).path else {
+            throw SideloadError.message("The guest data path must be its original directory, not a symlink.")
+        }
+        return ContainerDataIdentity(device: leafStat.st_dev, inode: leafStat.st_ino,
+            parentDevice: parentStat.st_dev, parentInode: parentStat.st_ino)
+    }
+
     /// Both publications exchange names on their destination volume. No data-directory
     /// operation belongs in this path. A failed second exchange restores the first.
     private func commitContainerReplacement(_ p: PendingImport) async -> Bool {
@@ -963,7 +992,7 @@ final class AppsStore: ObservableObject {
             MirsaInstallActivity.shared.finish(success: succeeded)
             MirsaCompletionFeedback.shared.finish(operationID: p.id, outcome: succeeded ? .success : .failure)
         }
-        guard await ensureSession() else { return false }
+        let generation = accountGeneration
         let fm = FileManager.default
         let liveApp = Self.appDir(id)
         let liveIPA = Self.originalIPA(id)
@@ -972,15 +1001,25 @@ final class AppsStore: ObservableObject {
         let stagedIPA = liveIPA.deletingLastPathComponent().appendingPathComponent(".resign-\(token).ipa")
         // If rollback itself fails, retain the old app at stagedApp for recovery.
         var retainRecoveryApp = false
+        var retainRecoveryIPA = false
         defer {
             if !retainRecoveryApp { try? fm.removeItem(at: stagedApp) }
-            try? fm.removeItem(at: stagedIPA)
+            if !retainRecoveryIPA { try? fm.removeItem(at: stagedIPA) }
         }
         do {
+            let dataIdentity = try Self.containerDataIdentity(id)
+            guard await ensureSession(), generation == accountGeneration else {
+                throw SideloadError.message("The signing account changed or is no longer available.")
+            }
+            guard let signingAccount = account else {
+                throw SideloadError.message("No validated signing account is available.")
+            }
+            guard try Self.containerDataIdentity(id) == dataIdentity else {
+                throw SideloadError.message("The guest data directory changed before signing.")
+            }
             guard !Self.containerIsLoadedOrLaunching(id),
                   apps.contains(where: { $0.id == id && $0.location == .container }),
                   fm.fileExists(atPath: liveApp.path), fm.fileExists(atPath: liveIPA.path),
-                  fm.fileExists(atPath: Self.dataDir(id).path),
                   try IPAEditorService.info(in: p.extractedApp)["CFBundleIdentifier"] as? String == id else {
                 throw SideloadError.message("The existing container or source identity changed.")
             }
@@ -991,6 +1030,14 @@ final class AppsStore: ObservableObject {
             let result = try await Task.detached {
                 try SideloadService.containerSign(appDir: path)
             }.value
+            guard generation == accountGeneration,
+                  account?.email == signingAccount.email,
+                  account?.teamID == signingAccount.teamID else {
+                throw SideloadError.message("The signing account changed during signing; the original container was retained.")
+            }
+            guard try Self.containerDataIdentity(id) == dataIdentity else {
+                throw SideloadError.message("The guest data directory changed during signing.")
+            }
             guard !Self.containerIsLoadedOrLaunching(id) else {
                 throw SideloadError.message("Close the guest app before replacing its container.")
             }
@@ -1004,6 +1051,24 @@ final class AppsStore: ObservableObject {
                     throw SideloadError.message("IPA publication failed; app rollback failed. Original app retained at \(stagedApp.path). Guest data was not changed.")
                 }
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(publicationError))
+            }
+            do {
+                guard try Self.containerDataIdentity(id) == dataIdentity else {
+                    throw SideloadError.message("The guest data directory changed during publication.")
+                }
+            } catch {
+                // Publication has no suspension points, but fail closed if an external
+                // actor replaced the data directory. Never repair or modify guest data.
+                if renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) != 0 {
+                    retainRecoveryIPA = true
+                }
+                if renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) != 0 {
+                    retainRecoveryApp = true
+                }
+                if retainRecoveryApp || retainRecoveryIPA {
+                    throw SideloadError.message("Data identity changed; rollback incomplete. Original recovery files retained at \(stagedApp.path) and/or \(stagedIPA.path).")
+                }
+                throw error
             }
             app.name = p.name; app.version = p.version; app.sizeBytes = p.sizeBytes
             app.wantsNotifications = p.wantsNotifications; app.hasExtensions = p.hasExtensions
