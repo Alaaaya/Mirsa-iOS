@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import MachO
 import Security
 import SwiftUI
 import UIKit
@@ -44,6 +45,7 @@ struct PendingImport: Identifiable {
     let sizeBytes: Int64
     var editOptions: IPAEditOptions? = nil
     var sourceBundleID: String? = nil
+    var replacingContainerID: String? = nil
 }
 
 struct AccountState: Equatable {
@@ -741,10 +743,69 @@ final class AppsStore: ObservableObject {
         }
     }
 
+    private var containerReplacementInFlight: String?
+
+    private static func containerIsLoadedOrLaunching(_ id: String) -> Bool {
+        let app = appDir(id).standardizedFileURL.resolvingSymlinksInPath().path
+        if let requested = UserDefaults.standard.string(forKey: "aircard.guest.bundlePath"),
+           URL(fileURLWithPath: requested).standardizedFileURL.resolvingSymlinksInPath().path == app {
+            return true
+        }
+        // Container guests are loaded in this process, not an independent app process.
+        for index in 0..<_dyld_image_count() {
+            guard let name = _dyld_get_image_name(index) else { continue }
+            let path = URL(fileURLWithPath: String(cString: name)).standardizedFileURL.resolvingSymlinksInPath().path
+            if path.hasPrefix(app + "/") { return true }
+        }
+        return false
+    }
+
+    /// Opens a private copy of the saved source, never the live app or guest data.
+    func openContainerResignEditor(_ app: ManagedApp) async {
+        guard busy == nil, pending == nil,
+              apps.contains(where: { $0.id == app.id && $0.location == .container }) else { return }
+        guard !Self.containerIsLoadedOrLaunching(app.id) else {
+            error = "Close the guest app before editing its container."
+            return
+        }
+        containerReplacementInFlight = app.id
+        busy = L.t("busy.importing")
+        defer { busy = nil; containerReplacementInFlight = nil }
+        var prepared = false
+        do {
+            let work = try MirsaManagedTmp.begin("container-editor")
+            defer { if !prepared { MirsaManagedTmp.end(work) } }
+            let ipa = work.appendingPathComponent("original.ipa")
+            try FileManager.default.copyItem(at: Self.originalIPA(app.id), to: ipa)
+            let extract = work.appendingPathComponent("x", isDirectory: true)
+            let extracted = try await Task.detached {
+                try IPAEditorService.run("extract", input: ipa, output: extract)
+                return try IPAEditorService.app(in: extract)
+            }.value
+            let info = try IPAEditorService.info(in: extracted)
+            guard info["CFBundleIdentifier"] as? String == app.id else {
+                throw SideloadError.message("The saved IPA does not match this container.")
+            }
+            pending = PendingImport(id: UUID(), originalIPA: ipa, extractedApp: extracted,
+                workDir: work, bundleID: app.id, name: app.name, version: app.version,
+                icon: Self.findIcon(in: extracted, info: info),
+                wantsNotifications: app.wantsNotifications, hasExtensions: app.hasExtensions,
+                sizeBytes: app.sizeBytes, sourceBundleID: app.id, replacingContainerID: app.id)
+            prepared = true
+            MirsaInstallActivity.shared.setPhase(.ready, title: app.name)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// Transactional editor. PendingImport is replaced only after the changed
     /// Payload *and* the saved refresh IPA are ready.
     func editPending(_ options: IPAEditOptions, libraries: [URL]) async throws {
         guard let p = pending, busy == nil else { throw SideloadError.message("No editable IPA is ready.") }
+        if let replacement = p.replacingContainerID,
+           options.bundleID.trimmingCharacters(in: .whitespacesAndNewlines) != replacement {
+            throw SideloadError.message("Keep the existing bundle identifier to preserve this container.")
+        }
         busy = tr("Preparing edits", "عم نجهز التعديلات")
         MirsaInstallActivity.shared.setPhase(.preparing, title: p.name)
         defer { busy = nil }
@@ -761,7 +822,8 @@ final class AppsStore: ObservableObject {
                                     version: options.version.trimmingCharacters(in: .whitespacesAndNewlines),
                                     icon: Self.findIcon(in: edited.app, info: edited.info),
                                     wantsNotifications: p.wantsNotifications, hasExtensions: p.hasExtensions,
-                                    sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID)
+                                    sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID,
+                                    replacingContainerID: p.replacingContainerID)
             // x/ remains the immutable baseline for future editor sessions.
             if p.extractedApp.deletingLastPathComponent().lastPathComponent == "Payload" {
                 let oldStage = p.extractedApp.deletingLastPathComponent().deletingLastPathComponent()
@@ -817,6 +879,21 @@ final class AppsStore: ObservableObject {
         let fm = FileManager.default
         defer { MirsaManagedTmp.end(p.workDir) }
 
+        if p.replacingContainerID != nil {
+            guard location == .container else {
+                error = "An existing container must remain in its current location."
+                MirsaInstallActivity.shared.finish(success: false)
+                return false
+            }
+            let success = await commitContainerReplacement(p)
+            if success {
+                _ = AutoUpdateRecipeCapture.capture(originalBundleID: p.sourceBundleID ?? p.bundleID,
+                    installedBundleID: p.bundleID, options: p.editOptions,
+                    version: p.version, sounds: sounds, location: .container)
+            }
+            return success
+        }
+
         // Keep the original IPA: needed for refresh and for moving between locations.
         let orig = Self.originalIPA(p.bundleID)
         let publication = orig.deletingLastPathComponent().appendingPathComponent(".original-\(UUID().uuidString).ipa")
@@ -863,6 +940,83 @@ final class AppsStore: ObservableObject {
                 version: p.version, sounds: sounds, location: location)
         }
         return success
+    }
+
+    /// Both publications exchange names on their destination volume. No data-directory
+    /// operation belongs in this path. A failed second exchange restores the first.
+    private func commitContainerReplacement(_ p: PendingImport) async -> Bool {
+        guard let id = p.replacingContainerID, p.bundleID == id,
+              var app = apps.first(where: { $0.id == id && $0.location == .container }) else {
+            error = "The original container is no longer available."
+            return false
+        }
+        guard !Self.containerIsLoadedOrLaunching(id) else {
+            error = "Close the guest app before replacing its container."
+            return false
+        }
+        containerReplacementInFlight = id
+        busy = L.t("busy.signing")
+        var succeeded = false
+        defer {
+            busy = nil
+            containerReplacementInFlight = nil
+            MirsaInstallActivity.shared.finish(success: succeeded)
+            MirsaCompletionFeedback.shared.finish(operationID: p.id, outcome: succeeded ? .success : .failure)
+        }
+        guard await ensureSession() else { return false }
+        let fm = FileManager.default
+        let liveApp = Self.appDir(id)
+        let liveIPA = Self.originalIPA(id)
+        let token = UUID().uuidString
+        let stagedApp = liveApp.deletingLastPathComponent().appendingPathComponent(".resign-\(token).app")
+        let stagedIPA = liveIPA.deletingLastPathComponent().appendingPathComponent(".resign-\(token).ipa")
+        // If rollback itself fails, retain the old app at stagedApp for recovery.
+        var retainRecoveryApp = false
+        defer {
+            if !retainRecoveryApp { try? fm.removeItem(at: stagedApp) }
+            try? fm.removeItem(at: stagedIPA)
+        }
+        do {
+            guard !Self.containerIsLoadedOrLaunching(id),
+                  apps.contains(where: { $0.id == id && $0.location == .container }),
+                  fm.fileExists(atPath: liveApp.path), fm.fileExists(atPath: liveIPA.path),
+                  fm.fileExists(atPath: Self.dataDir(id).path),
+                  try IPAEditorService.info(in: p.extractedApp)["CFBundleIdentifier"] as? String == id else {
+                throw SideloadError.message("The existing container or source identity changed.")
+            }
+            try fm.copyItem(at: p.extractedApp, to: stagedApp)
+            try fm.copyItem(at: p.originalIPA, to: stagedIPA)
+            MirsaInstallActivity.shared.setPhase(.signing, title: p.name)
+            let path = stagedApp.path
+            let result = try await Task.detached {
+                try SideloadService.containerSign(appDir: path)
+            }.value
+            guard !Self.containerIsLoadedOrLaunching(id) else {
+                throw SideloadError.message("Close the guest app before replacing its container.")
+            }
+            guard renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            if renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) != 0 {
+                let publicationError = errno
+                if renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) != 0 {
+                    retainRecoveryApp = true
+                    throw SideloadError.message("IPA publication failed; app rollback failed. Original app retained at \(stagedApp.path). Guest data was not changed.")
+                }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(publicationError))
+            }
+            app.name = p.name; app.version = p.version; app.sizeBytes = p.sizeBytes
+            app.wantsNotifications = p.wantsNotifications; app.hasExtensions = p.hasExtensions
+            app.signedSerial = result["cert_serial"] as? String
+            upsert(app)
+            if let png = p.icon?.pngData() { try? png.write(to: Self.iconURL(id), options: .atomic) }
+            toast = L.f("toast.installed", app.name)
+            succeeded = true
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private func upsert(_ a: ManagedApp) {
@@ -1091,8 +1245,20 @@ final class AppsStore: ObservableObject {
     }
 
     @discardableResult
-    func resign(_ app: ManagedApp) async -> ContainerResignOutcome {
-        guard busy == nil else {
+    func resign(_ app: ManagedApp, editBeforeSigning: Bool = true) async -> ContainerResignOutcome {
+        if editBeforeSigning {
+            guard busy == nil, pending == nil, containerReplacementInFlight == nil else {
+                return .skipped("Finish the current operation first.")
+            }
+            error = nil
+            await openContainerResignEditor(app)
+            if pending?.replacingContainerID == app.id {
+                return .skipped("Waiting for editor confirmation; no signing attempted.")
+            }
+            return .failed(error ?? "The container editor could not be opened.")
+        }
+        guard busy == nil, pending?.replacingContainerID == nil,
+              containerReplacementInFlight == nil else {
             return .skipped(tr5("Busy; not attempted.", "مشغول؛ ما جربنا نوقّع.", de: "Beschäftigt; nicht versucht.", ckb: "سەرقاڵە؛ هەوڵ نەدرا.", kmr: "Mijûl e; nehat ceribandin."))
         }
         let operation = MirsaOperationProgress.shared.begin(appID: app.id, phase: .signing)
@@ -1261,6 +1427,10 @@ final class AppsStore: ObservableObject {
     // MARK: Move / delete
 
     func move(_ app: ManagedApp, to location: AppLocation, vm: AppViewModel?) async {
+        guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
+            error = "Finish or cancel the container editor first."
+            return
+        }
         var a = app
         switch location {
         case .real:
@@ -1280,6 +1450,10 @@ final class AppsStore: ObservableObject {
     }
 
     func delete(_ app: ManagedApp, vm: AppViewModel?) async {
+        guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
+            error = "Finish or cancel the container editor first."
+            return
+        }
         guard deletingApps.insert(app.id).inserted else { return }
         defer { deletingApps.remove(app.id) }
         guard let current = apps.first(where: { $0.id == app.id }) else { return }
@@ -1465,6 +1639,10 @@ final class AppsStore: ObservableObject {
 
     /// Container: hand the app to the loader and relaunch AirCard into it.
     func launch(_ app: ManagedApp) {
+        guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
+            error = "Finish or cancel the container editor before launching an app."
+            return
+        }
         switch app.location {
         case .real:
             guard let bid = app.installedBundleID else { return }
@@ -1499,6 +1677,10 @@ final class AppsStore: ObservableObject {
     }
 
     func confirmLaunch(_ app: ManagedApp) {
+        guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
+            error = "Finish or cancel the container editor before launching an app."
+            return
+        }
         launchCandidate = nil
         MirsaTelemetryStore.shared.recordLaunchAttempt(bundleID: app.id)
         let d = UserDefaults.standard
