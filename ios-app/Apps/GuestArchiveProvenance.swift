@@ -8,7 +8,7 @@ import Glibc
 #endif
 
 /// Archive identity is verified from bounded, CRC-checked root Info.plist bytes, never UUID filenames.
-/// WARNING: ZIPFoundation 0.9.20 has malformed-ZIP arithmetic trap/stall risks inside its iterator.
+/// ZIPFoundation is pinned to 0.9.21 with targeted ZIP64/truncated-deflate regressions.
 /// Caller limits cannot bound work before an entry is yielded or catch a Swift trap.
 /// This is NOT an adversarial-archive-safe parser or a sandbox boundary.
 /// No extraction to disk. The only followed alias is a kernel alias for an already-pinned descriptor.
@@ -21,9 +21,9 @@ enum GuestArchiveProvenance {
     static let hashBudget = 4 * 1024 * 1024 * 1024
 
     static func collect(applicationSupport: URL, documents: URL, temporary: URL,
-                        archiveURLs: [URL] = []) -> [String: Any] {
+                        archiveURLs: [URL] = [], trustedHome: URL? = nil) -> [String: Any] {
         let anchors = [applicationSupport, documents, temporary]
-        let readers = anchors.map { GuestProvenanceDiagnostic.Reader(root: $0) }
+        let readers = anchors.map { GuestProvenanceDiagnostic.Reader(root: $0, trustedHome: trustedHome) }
         var candidates: [(Int, String)] = []
         var discoveryErrors: [String] = []
         var discoveryTruncated: [String] = []
@@ -129,10 +129,10 @@ enum GuestArchiveProvenance {
                 "coverage": "bounded known archive roots and explicit manifest paths, not an exhaustive device inventory",
                 "indexHints": indexStatus,
                 "identityAuthority": "archive root Info.plist, never index hints",
-                "parserSafety": ["dependencyTested": "ZIPFoundation 0.9.20",
+                "parserSafety": ["dependencyTested": "ZIPFoundation 0.9.21",
                     "adversarialSafetyVerified": false,
-                    "knownLimitation": "malformed ZIP/ZIP64 can trap or stall inside dependency before caller entry/plist limits run; in-process deadlines cannot contain Swift traps",
-                    "fixtureCoverage": "ordinary invalid ZIP and oversized Info.plist only, not forged ZIP64 arithmetic or endless-loop resistance"]]
+                    "knownLimitation": "in-process parsing is not a sandbox; caller limits cannot bound parser work before an entry is yielded or contain Swift traps",
+                    "fixtureCoverage": "Linux executable fixtures cover ordinary invalid ZIP, oversized Info.plist, overflowing ZIP64 descriptor and truncated deflate; not exhaustive hostile-archive safety"]]
     }
 
     struct Inspection {

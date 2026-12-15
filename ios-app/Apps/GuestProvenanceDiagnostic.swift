@@ -17,19 +17,21 @@ enum GuestProvenanceDiagnostic {
 
     /// Uses AppsStore's path layout without calling its directory-creating accessors.
     static func export(root: URL? = nil, documents: URL? = nil,
-                       identities: [[String: Any]]? = nil, archiveURLs: [URL] = []) throws -> URL {
+                       identities: [[String: Any]]? = nil, archiveURLs: [URL] = [],
+                       trustedHome: URL? = nil) throws -> URL {
         let fm = FileManager.default
         let base = root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AirCardApps")
         let destination = (documents ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0])
             .appendingPathComponent("Diagnostics", isDirectory: true)
-        var report = collect(root: base, documents: documents, identities: identities)
+        let home = trustedHome ?? (root == nil && documents == nil ? URL(fileURLWithPath: NSHomeDirectory()) : nil)
+        var report = collect(root: base, documents: documents, identities: identities, trustedHome: home)
         report["archiveProvenance"] = GuestArchiveProvenance.collect(applicationSupport: base.deletingLastPathComponent(),
-            documents: destination.deletingLastPathComponent(), temporary: fm.temporaryDirectory, archiveURLs: archiveURLs)
+            documents: destination.deletingLastPathComponent(), temporary: fm.temporaryDirectory, archiveURLs: archiveURLs, trustedHome: home)
         // Only output is created. No guest path is ever written.
         let lexicalDoc = destination.deletingLastPathComponent()
-        let doc = lexicalDoc.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(lexicalDoc.lastPathComponent)
-        let docFD = open(doc.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let docReader = Reader(root: lexicalDoc, trustedHome: home)
+        let docFD = dup(docReader.fd)
         guard docFD >= 0 else { throw Failure.message("Documents unavailable") }
         defer { close(docFD) }
         if mkdirat(docFD, "Diagnostics", 0o700) != 0 && errno != EEXIST {
@@ -57,8 +59,9 @@ enum GuestProvenanceDiagnostic {
         return url
     }
 
-    static func collect(root: URL, documents: URL? = nil, identities: [[String: Any]]? = nil) -> [String: Any] {
-        let reader = Reader(root: root)
+    static func collect(root: URL, documents: URL? = nil, identities: [[String: Any]]? = nil,
+                        trustedHome: URL? = nil) -> [String: Any] {
+        let reader = Reader(root: root, trustedHome: trustedHome)
         var sections: [String: Any] = [:]
         let paths = ["", "Container", "Container/Applications", "Container/Data", "Originals"] +
             targets.flatMap { ["Container/Applications/\($0).app", "Container/Data/\($0)", "Originals/\($0).ipa"] }
@@ -101,7 +104,7 @@ enum GuestProvenanceDiagnostic {
         }
         sections["originals"] = targets.map { reader.file("Originals/\($0).ipa", macho: false) }
         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let backupReader = Reader(root: docs)
+        let backupReader = Reader(root: docs, trustedHome: trustedHome)
         sections["backups"] = targets.map { backupReader.directoryMetadata("Backups/" + $0) }
         sections["notesQuarantine"] = targets.map { id -> [String: Any] in
             var entries: [[String: Any]] = []
@@ -149,15 +152,38 @@ enum GuestProvenanceDiagnostic {
         var errors: [String] = []
         var truncated: [String] = []
 
-        init(root: URL) {
+        init(root: URL, trustedHome: URL? = nil) {
             self.root = root
-            // System home aliases may resolve, but the owned root itself must not be a symlink.
-            let parent = root.deletingLastPathComponent().resolvingSymlinksInPath()
-            let parentFD = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-            if parentFD >= 0 {
-                fd = openat(parentFD, root.lastPathComponent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-                close(parentFD)
-            } else { fd = -1 }
+            // Only the trusted sandbox-home anchor may resolve OS aliases (/var on iOS).
+            // Every component below home is opened without following symlinks.
+            // Injected fixture paths without a trusted home use a full lexical nofollow walk.
+            let start: URL
+            let parts: [String]
+            if let home = trustedHome {
+                let homeParts = home.pathComponents
+                let rootParts = root.pathComponents
+                guard rootParts.starts(with: homeParts) else {
+                    fd = -1; errors.append("root outside trusted home"); return
+                }
+                start = home.resolvingSymlinksInPath()
+                parts = Array(rootParts.dropFirst(homeParts.count))
+            } else {
+                start = URL(fileURLWithPath: "/")
+                parts = Array(root.pathComponents.dropFirst())
+            }
+            guard parts.allSatisfy(GuestProvenanceDiagnostic.validComponent) else {
+                fd = -1; errors.append("unsafe root components"); return
+            }
+            var current = open(start.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if current >= 0 {
+                for part in parts {
+                    let next = openat(current, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                    close(current)
+                    current = next
+                    if current < 0 { break }
+                }
+            }
+            fd = current
             if fd < 0 { errors.append("root unavailable errno=\(errno)") }
         }
         deinit { if fd >= 0 { close(fd) } }

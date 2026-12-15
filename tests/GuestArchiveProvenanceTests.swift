@@ -142,4 +142,50 @@ final class GuestArchiveProvenanceTests: XCTestCase {
 #endif
     }
 
+    func testLibraryAndApplicationSupportAliasesDoNotReadExternalBytes() throws {
+        for alias in ["Library", "Library/Application Support"] {
+            let home = try fixture(), external = try fixture()
+            let externalSupport = alias == "Library" ? external.appendingPathComponent("Application Support") : external
+            try FileManager.default.createDirectory(at: externalSupport, withIntermediateDirectories: true)
+            try makeArchive(externalSupport.appendingPathComponent("MirsaVersionArchive/EXTERNAL.ipa"), id: "com.burbn.instagram")
+            let runtime = externalSupport.appendingPathComponent("AirCardApps/Container/Applications/com.burbn.instagram.app/Instagram")
+            try FileManager.default.createDirectory(at: runtime.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("EXTERNAL_RUNTIME_SECRET".utf8).write(to: runtime)
+            try Data("EXTERNAL_INDEX_SECRET".utf8).write(to: externalSupport.appendingPathComponent("MirsaVersionArchive/index.json"))
+            let link = home.appendingPathComponent(alias)
+            try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: external.path)
+            let support = home.appendingPathComponent("Library/Application Support")
+            for anchor: URL? in [home, nil] {
+                let reader = GuestProvenanceDiagnostic.Reader(root: support, trustedHome: anchor)
+                XCTAssertLessThan(reader.fd, 0)
+                XCTAssertThrowsError(try reader.data("MirsaVersionArchive/index.json", limit: 1024))
+                XCTAssertEqual(reader.total, 0)
+                let runtimeReader = GuestProvenanceDiagnostic.Reader(root: support.appendingPathComponent("AirCardApps"), trustedHome: anchor)
+                XCTAssertLessThan(runtimeReader.fd, 0)
+                XCTAssertThrowsError(try runtimeReader.data("Container/Applications/com.burbn.instagram.app/Instagram", limit: 1024))
+                XCTAssertEqual(runtimeReader.total, 0)
+                let report = GuestArchiveProvenance.collect(applicationSupport: support,
+                    documents: home.appendingPathComponent("Documents"), temporary: home.appendingPathComponent("tmp"), trustedHome: anchor)
+                XCTAssertTrue((report["included"] as! [[String: Any]]).isEmpty)
+                let text = String(decoding: try JSONSerialization.data(withJSONObject: report), as: UTF8.self)
+                XCTAssertFalse(text.contains("EXTERNAL_RUNTIME_SECRET"))
+                XCTAssertFalse(text.contains("EXTERNAL_INDEX_SECRET"))
+            }
+        }
+    }
+
+    func testTrustedHomeAliasAllowedButDescendantsRemainConfined() throws {
+        let parent = try fixture(), realHome = try fixture()
+        let aliasHome = parent.appendingPathComponent("home-alias")
+        try FileManager.default.createSymbolicLink(atPath: aliasHome.path, withDestinationPath: realHome.path)
+        let support = realHome.appendingPathComponent("Library/Application Support")
+        try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
+        try Data("inside".utf8).write(to: support.appendingPathComponent("marker"))
+        let reader = GuestProvenanceDiagnostic.Reader(root: aliasHome.appendingPathComponent("Library/Application Support"), trustedHome: aliasHome)
+        XCTAssertEqual(try reader.data("marker", limit: 10), Data("inside".utf8))
+        let outside = GuestProvenanceDiagnostic.Reader(root: parent, trustedHome: aliasHome)
+        XCTAssertLessThan(outside.fd, 0)
+    }
+
 }
