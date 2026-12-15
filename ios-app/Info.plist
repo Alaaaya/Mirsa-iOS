@@ -89,7 +89,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>2.9.12</string>
 	<key>CFBundleVersion</key>
-	<string>8.544.52</string>
+	<string>8.544.53</string>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>localdevvpn</string>

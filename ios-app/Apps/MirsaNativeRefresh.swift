@@ -10,9 +10,10 @@ import Foundation
 @MainActor
 final class MirsaNativeRefresh {
     static let shared = MirsaNativeRefresh()
-    // Process-reset QA does not install a replacement or exercise production signing.
-    // Keep disabled until the installSelf replacement preserves the checked session.
-    static let isReady = false
+    // Enabled at the owner's request after on-device in-place updates preserved
+    // the active session through builds .49, .51 and .52. The next-launch
+    // receipt still decides whether self-renewal actually completed.
+    static let isReady = true
     private init() {}
     static var statusMessage: String {
         tr5("Mirsa renews itself last. iOS closes Mirsa when the renewed copy is installed; reopen Mirsa to see the result.",
