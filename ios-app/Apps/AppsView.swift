@@ -98,6 +98,7 @@ struct AppsTab: View {
     @AppStorage("mirsa.notesProbe.nextGuestID") private var notesProbeNextGuestID = ""
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
+    @State private var igQuarantineApp55: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
     @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
@@ -349,6 +350,9 @@ struct AppsTab: View {
             get: { notesRepairMessage != nil }, set: { if !$0 { notesRepairMessage = nil } })) {
             Button(MirsaTr.lit("OK")) { notesRepairMessage = nil }
         } message: { Text(notesRepairMessage ?? "") }
+        .sheet(item: $igQuarantineApp55) { app in
+            MirsaIGQuarantineSheet55(app: app, store: store)
+        }
         .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
         .sheet(item: Binding(get: { diagnosticShareURL.map { ForgeShareItem(url: $0) } }, set: { _ in diagnosticShareURL = nil })) { ForgeShareSheet(url: $0.url) }
         .alert(tr("Home Screen", "الشاشة الرئيسية"), isPresented: Binding(get: { shortcutError != nil }, set: { if !$0 { shortcutError = nil } })) {
@@ -579,6 +583,12 @@ struct AppsTab: View {
                 } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
                 .disabled(store.busy != nil)
             }
+            if app.id == "com.burbn.instagram" {
+                Button { igQuarantineApp55 = app } label: {
+                    Label(tr("Review Notes quarantine", "مراجعة عزل Notes"), systemImage: "archivebox")
+                }
+                .disabled(store.busy != nil || store.pendingInstallInProgress)
+            } else {
             Button {
                 do {
                     let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))
@@ -604,6 +614,7 @@ struct AppsTab: View {
                 }
             } label: { Label(tr("Restore", "استرجاع"), systemImage: "arrow.uturn.backward") }
             .disabled(store.busy != nil)
+            }
             Button {
                 let bundleID = app.id
                 let root = AppsStore.dataDir(bundleID)
