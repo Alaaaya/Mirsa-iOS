@@ -9,6 +9,8 @@ def method(signature):
   depth+=(s[end]=='{')-(s[end]=='}');end+=1
  return s[start:end]
 production=method('func prepareRenewalIdentity()')
+report=method('struct RefreshReport')
+report_types=method('enum ContainerResignOutcome')+'\n'+method('struct ContainerResignResult')
 restore=method('func ensureSession()')
 assert 'prepareSigningIdentity' not in restore
 assert 'SideloadService.login' not in production
@@ -44,6 +46,10 @@ test=r"""
 @main struct Run {
  @MainActor static func main() async {
   let good:[String:Any]=["email":"fixture@example.invalid","team_id":"SYNTHETIC","cert_serial":"CERT50","cert_expires":2000000000.0]
+  var report=Store.RefreshReport()
+  report.renewed=["real"]
+  report.containers=[.init(name:"container",outcome:.completed),.init(name:"failed",outcome:.failed("failed")),.init(name:"same",outcome:.skipped("unchanged"))]
+  precondition(report.totalRenewed==2)
   let store=Store()
   SideloadService.result=good
   precondition(awaitValue(await store.prepareRenewalIdentity()))
@@ -77,6 +83,6 @@ test=r"""
 # await cannot appear inside precondition's synchronous autoclosure.
 test=test.replace('precondition(awaitValue(await store.prepareRenewalIdentity()))','let success=await store.prepareRenewalIdentity();precondition(success)')
 with tempfile.TemporaryDirectory() as d:
- p=pathlib.Path(d);(p/'main.swift').write_text(shim+production+test)
+ p=pathlib.Path(d);(p/'main.swift').write_text(shim+report_types+report+production+test)
  subprocess.run([os.environ.get('SWIFTC','swiftc'),'-parse-as-library',str(p/'main.swift'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)
