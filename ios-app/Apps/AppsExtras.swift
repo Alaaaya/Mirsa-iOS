@@ -154,6 +154,8 @@ struct GitHubSource: Codable, Identifiable, Hashable {
     var repo: String            // owner/name
     var lastTag: String?
     var appID: String?          // bundle id installed from it
+    var availableTag: String?   // discovery only, not installation consent
+    var availableAssetURL: URL?
     var id: String { repo }
 }
 
@@ -208,7 +210,7 @@ final class GitHubWatcher: ObservableObject {
         return try JSONDecoder().decode(Release.self, from: d)
     }
 
-    /// Checks every source; installs new releases when `install` is true.
+    /// Checks every source; only updates known installed targets when `install` is true.
     /// Returns how many updates were found.
     @discardableResult
     func checkAll(install: Bool) async -> Int {
@@ -222,19 +224,17 @@ final class GitHubWatcher: ObservableObject {
                   let asset = rel.assets.first(where: { $0.name.lowercased().hasSuffix(".ipa") }) else { continue }
             guard rel.tag_name != s.lastTag else { continue }
             found += 1
-            guard install else { continue }
-            let known = s.appID.flatMap { id in store.apps.first(where: { $0.id == id })?.location }
-            if s.lastTag == nil && known == nil {
-                // First time: let the user pick Container or Real App.
-                await store.installFromURL(asset.browser_download_url)
+            // Discovery must not prepare an import that nobody can commit.
+            // Only an existing source-to-installed-app mapping authorizes unattended work.
+            sources[i].availableTag = rel.tag_name
+            sources[i].availableAssetURL = asset.browser_download_url
+            guard install,
+                  let appID = s.appID,
+                  let known = store.apps.first(where: { $0.id == appID })?.location else { continue }
+            if await store.installFromURL(asset.browser_download_url, location: known, appID: appID) {
                 sources[i].lastTag = rel.tag_name
-                sources[i].appID = store.pending?.bundleID
-                break   // one choice sheet at a time
-            }
-            let pendingBID = { () -> String? in store.pending?.bundleID }
-            if await store.installFromURL(asset.browser_download_url, location: known, appID: s.appID) {
-                sources[i].lastTag = rel.tag_name
-                if sources[i].appID == nil { sources[i].appID = pendingBID() ?? store.apps.last?.id }
+                sources[i].availableTag = nil
+                sources[i].availableAssetURL = nil
             }
         }
         lastResult = found == 0 ? tr("Everything is up to date", "كلشي محدّث")
@@ -582,7 +582,12 @@ final class MirsaUpdater: ObservableObject {
     private var snoozedUntil: Date?
     @Published var checking = false
 
+    private var checkInFlight = false
+
     func check(force: Bool = false) async {
+        guard !checkInFlight else { return }
+        checkInFlight = true
+        defer { checkInFlight = false }
         guard !AppsStore.isSetupMode, !MirsaUITestHarness.active, available == nil, !installing else { return }
         if !force, let u = snoozedUntil, u > Date() { return }
         // Cheap check through the shared ordered feed chain first; skip the IPA download when the feed says we are current.

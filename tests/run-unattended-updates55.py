@@ -1,0 +1,217 @@
+#!/usr/bin/env python3
+"""Compile and exercise production methods with instrumented platform boundaries.
+Not an iOS SDK build. No network or device access.
+"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+source = (root / "ios-app/Apps/AppsExtras.swift").read_text()
+def method(signature):
+    start = source.index(signature)
+    brace = source.index("{", start)
+    depth = 1
+    end = brace + 1
+    while depth:
+        if source[end] == "{": depth += 1
+        if source[end] == "}": depth -= 1
+        end += 1
+    return source[start:end]
+
+source_struct = source[source.index("struct GitHubSource:"):source.index("@MainActor\nfinal class GitHubWatcher")]
+harness = r"""
+import Foundation
+enum AppLocation { case container, real }
+struct App { let id: String; let location: AppLocation }
+struct Pending { let bundleID: String }
+struct AppViewModel { static let shared = Self() }
+struct InstallTracker {
+    static let shared = Self()
+    enum Phase { case preparing, installing }
+    func begin(key: String, cancel: () -> Void) -> Int { 1 }
+    static func urlKey(_ url: URL) -> String { url.absoluteString }
+    func end(_ token: Int) {}
+    func set(_ token: Int, phase: Phase) {}
+}
+func tr(_ en: String, _ ar: String) -> String { en }
+enum MirsaTr { static func p(_ s: String, _ n: Int) -> String { String(n) } }
+@MainActor final class AppsStore {
+    static let shared = AppsStore()
+    static var isSetupMode = false
+    var apps: [App] = []
+    var pending: Pending?
+    var downloadTask: Int?
+    var busy: String?
+    var error: String?
+    var installToken: Int?
+    var downloads = 0, imports = 0, commits = 0
+    var commitLocation: AppLocation?
+    var failDownload = false
+    func cancelDownload() {}
+    func downloadIPA(from: URL, message: String, appID: String?) async throws -> URL {
+        downloads += 1
+        if failDownload { throw CancellationError() }
+        return URL(fileURLWithPath: "/tmp/mirsa-fixture-does-not-exist")
+    }
+    func importIPA(from: URL) async { imports += 1; pending = Pending(bundleID: "guest") }
+    func commitPending(to: AppLocation, vm: AppViewModel) async {
+        commits += 1; commitLocation = to; pending = nil
+    }
+    func scheduleExpiryReminders() {}
+    func reset() {
+        apps = []; pending = nil; downloads = 0; imports = 0; commits = 0
+        error = nil; failDownload = false
+    }
+    MANUAL
+}
+SOURCE_STRUCT
+@MainActor final class Watcher {
+    struct Release {
+        struct Asset { let name: String; let browser_download_url: URL }
+        let tag_name: String
+        let assets: [Asset]
+    }
+    var checking = false
+    var lastResult: String?
+    var sources: [GitHubSource] = []
+    func latest(_ repo: String) async throws -> Release {
+        await Task.yield()
+        return Release(tag_name: "v2", assets: [.init(name: "Guest.ipa", browser_download_url: URL(string: "https://example.invalid/Guest.ipa")!)])
+    }
+    GH
+}
+@MainActor enum Probe {
+    static var hold = false
+    static var feedCalls = 0, buildCalls = 0, active = 0, peak = 0
+    static var outcome = "new"
+    static func reset(_ value: String) {
+        hold = true; feedCalls = 0; buildCalls = 0; active = 0; peak = 0; outcome = value
+    }
+}
+enum MirsaUITestHarness { static let active = false }
+@MainActor enum MirsaSourceFeed {
+    struct Feed { let root: String }
+    static func fetch() async throws -> Feed {
+        Probe.feedCalls += 1
+        while Probe.hold { await Task.yield() }
+        if Probe.outcome == "feedFailure" { throw CancellationError() }
+        return Feed(root: Probe.outcome == "current" ? "1" : "2")
+    }
+    static func latestBuild(in root: String) -> String? { root }
+}
+enum UpdaterMetadata {
+    static func isNewer(remote: String?, installed: String) -> Bool { remote == "2" }
+}
+@MainActor final class Updater {
+    struct Release {}
+    var available: Release?
+    var installing = false
+    var checking = false
+    private var checkInFlight = false
+    var snoozedUntil: Date?
+    static let currentBuild = "1"
+    func latestRelease() async -> Release? {
+        await Task.yield()
+        return Probe.outcome == "noRelease" ? nil : Release()
+    }
+    func actualBuild(_ rel: Release) async -> String? {
+        Probe.buildCalls += 1; Probe.active += 1; Probe.peak = max(Probe.peak, Probe.active)
+        defer { Probe.active -= 1 }
+        await Task.yield()
+        if Task.isCancelled || Probe.outcome == "buildFailure" { return nil }
+        return Probe.outcome == "older" ? "0" : "2"
+    }
+    CHECK
+}
+@main struct Tests {
+    @MainActor static func main() async throws {
+        let store = AppsStore.shared
+        // Legacy persisted sources decode with the new optional discovery fields absent.
+        let legacy = try JSONDecoder().decode(GitHubSource.self, from: Data(#"{"repo":"a/b"}"#.utf8))
+        precondition(legacy.availableTag == nil)
+        for install in [false, true] {
+            for source in [
+                GitHubSource(repo: "first"),
+                GitHubSource(repo: "tagOnly", lastTag: "v1"),
+                GitHubSource(repo: "removed", lastTag: "v1", appID: "removed")
+            ] {
+                store.reset()
+                // A matching guessed bundle is not a persisted source mapping.
+                store.apps = [App(id: "guest", location: .real)]
+                let watcher = Watcher(); watcher.sources = [source]
+                let found = await watcher.checkAll(install: install)
+                precondition(found == 1)
+                precondition(store.downloads == 0 && store.imports == 0 && store.pending == nil)
+                precondition(watcher.sources[0].appID == source.appID)
+                precondition(watcher.sources[0].lastTag == source.lastTag)
+                precondition(watcher.sources[0].availableTag == "v2")
+                precondition(watcher.sources[0].availableAssetURL != nil)
+            }
+        }
+        for location in [AppLocation.container, .real] {
+            store.reset(); store.apps = [App(id: "guest", location: location)]
+            let watcher = Watcher()
+            watcher.sources = [GitHubSource(repo: "approved", appID: "guest")]
+            _ = await watcher.checkAll(install: true)
+            precondition(store.downloads == 1 && store.imports == 1 && store.commits == 1)
+            precondition(store.commitLocation == location && store.pending == nil)
+            precondition(watcher.sources[0].lastTag == "v2" && watcher.sources[0].availableTag == nil)
+        }
+        store.reset(); store.apps = [App(id: "guest", location: .real)]; store.failDownload = true
+        let failed = Watcher(); failed.sources = [GitHubSource(repo: "approved", lastTag: "v1", appID: "guest")]
+        _ = await failed.checkAll(install: true)
+        precondition(failed.sources[0].lastTag == "v1" && failed.sources[0].availableTag == "v2")
+        store.reset()
+        let manual = await store.installFromURL(URL(string: "https://example.invalid/manual.ipa")!)
+        precondition(manual && store.downloads == 1 && store.imports == 1 && store.pending != nil && store.commits == 0)
+        store.reset()
+        _ = await store.installFromURL(URL(string: "https://example.invalid/manual.ipa")!, location: .container)
+        precondition(store.commits == 1 && store.pending == nil)
+        print("PASS production GitHub discovery, legacy decoding, approved targets, failure, and manual import paths")
+        for outcome in ["new", "current", "noRelease", "buildFailure", "older", "feedFailure", "cancel"] {
+            Probe.reset(outcome)
+            let updater = Updater()
+            // UI checking belongs to updateNow; background checks must not alter it.
+            updater.checking = true
+            let first = Task { @MainActor in await updater.check() }
+            while Probe.feedCalls == 0 { await Task.yield() }
+            let followers = (0..<100).map { _ in Task { @MainActor in await updater.check(force: true) } }
+            for follower in followers { await follower.value }
+            if outcome == "cancel" { first.cancel() }
+            Probe.hold = false
+            await first.value
+            precondition(Probe.feedCalls == 1)
+            precondition(Probe.buildCalls == (["current", "noRelease", "cancel"].contains(outcome) ? 0 : 1))
+            precondition(Probe.active == 0 && Probe.peak <= 1 && updater.checking)
+            // Every return path releases the gate; retry is real work, not a stuck guard.
+            updater.available = nil
+            await updater.check(force: true)
+            precondition(Probe.feedCalls == 2 && Probe.active == 0)
+        }
+        // Pre-network early returns also release ownership.
+        let updater = Updater()
+        AppsStore.isSetupMode = true; await updater.check()
+        AppsStore.isSetupMode = false; updater.installing = true; await updater.check()
+        updater.installing = false; updater.snoozedUntil = Date().addingTimeInterval(60)
+        await updater.check()
+        Probe.reset("new"); Probe.hold = false
+        await updater.check(force: true)
+        precondition(Probe.buildCalls == 1 && updater.available != nil)
+        print("PASS production updater singleflight: 100 reentrant followers, all outcomes release, no active/orphan work, UI checking preserved")
+    }
+}
+"""
+harness = harness.replace("SOURCE_STRUCT", source_struct)
+harness = harness.replace("MANUAL", method("    func installFromURL("))
+harness = harness.replace("GH", method("    func checkAll("))
+harness = harness.replace("CHECK", method("    func check(force:"))
+compiler = os.environ.get("SWIFTC", "/home/kit/swift62-mirsa-qa/usr/bin/swiftc")
+with tempfile.TemporaryDirectory(prefix="mirsa-unattended55-") as directory:
+    path = Path(directory)
+    (path / "Harness.swift").write_text(harness)
+    subprocess.run([compiler, "-parse", str(root / "ios-app/Apps/AppsExtras.swift")], check=True)
+    subprocess.run([compiler, "-swift-version", "5", "-parse-as-library",
+                    str(path / "Harness.swift"), "-o", str(path / "tests")], check=True)
+    subprocess.run([str(path / "tests")], check=True)
