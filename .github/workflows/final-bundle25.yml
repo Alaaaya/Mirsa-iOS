@@ -6,6 +6,10 @@ on:
         description: Compile-only unverified private IPA, no simulator or snapshots (run OTA client tests separately at exact SHA)
         type: boolean
         default: false
+      skip_tests:
+        description: User-requested manual test IPA, omit automated tests but retain compilation and package verification
+        type: boolean
+        default: false
       compile_only:
         description: Skip only simulator UIKit runtime execution; device compile and all build gates remain mandatory
         type: boolean
@@ -31,7 +35,8 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.50"
+  MIRSA_RELEASE_BUILD: "8.544.51"
+  MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
     if: ${{ inputs.inspector_assets_only == true }}
@@ -173,6 +178,7 @@ jobs:
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
       - name: Test launch error normalization without account or device access
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
           python3 scripts/test-apps-error-recursion.py
           python3 scripts/test-install-sheet-background.py
@@ -220,6 +226,7 @@ jobs:
           python3 scripts/appstore/store-reauth-tests.py
           python3 scripts/test_ui_language_policy.py
       - name: Reject missing or invalid packaged MP3 runtime dependencies
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
           python3 scripts/test-verify-mp3-codec-ipa.py
           python3 scripts/test-sound-voice-preview-source.py
@@ -238,6 +245,7 @@ jobs:
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function -c keyboard-bar/Tests.m -o /tmp/mirsa-keyboard-uikit-tests.o
           nm -u /tmp/mirsa-keyboard-uikit-tests.o | grep -F '_OBJC_CLASS_$_UIGlassEffect'
       - name: Execute production sound encode and decode fixtures on Apple frameworks
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: bash scripts/test-sound-apple.sh
       - name: Verify authorized inspector exact source and native asset proof
         timeout-minutes: 3
@@ -250,7 +258,7 @@ jobs:
           path: build/authorized-inspector/
           if-no-files-found: warn
       - name: Execute inspector and keyboard UIKit fixtures with native glass SDK
-        if: ${{ !cancelled() && inputs.compile_only != true }}
+        if: ${{ !cancelled() && inputs.compile_only != true && !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         timeout-minutes: 15
         run: |
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
@@ -275,13 +283,13 @@ jobs:
           if-no-files-found: ignore
       - name: Rebuild owned device libraries and verify authorized inspector assets
         run: |
-          python3 scripts/test-hook-build-boundary.py
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 scripts/test-hook-build-boundary.py; fi
           python3 scripts/verify-native-fixture-uuid26.py
           rm -f hook-engine/dist/CydiaSubstrate.framework/CydiaSubstrate
           bash hook-engine/build.sh
-          python3 scripts/test-verify-hook-engine.py
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 scripts/test-verify-hook-engine.py; fi
           python3 scripts/verify-hook-engine.py
-          (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race)
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race); fi
           bash runtime-translation/build-apple.sh
           bash background-notifications/build-apple.sh
           # Inspector asset built separately from authorized source, require exact committed proof.
@@ -292,11 +300,11 @@ jobs:
           OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
           OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
           python3 scripts/verify-keyboard-library-signatures.py
-          python3 addons-lock-shot/test_cleanup_source.py
-          python3 background-notifications/test_background.py
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 addons-lock-shot/test_cleanup_source.py; fi
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 background-notifications/test_background.py; fi
           mkdir -p runtime-translation/out
           cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib
-          (cd runtime-translation && python3 test_runtime.py)
+          if [ "$MIRSA_SKIP_TESTS" != "1" ]; then (cd runtime-translation && python3 test_runtime.py); fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -304,6 +312,7 @@ jobs:
         with:
           workspaces: rust-core
       - name: Test self-update diagnostic privacy across Rust and Swift
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
           python3 scripts/test-update-signing-reasons44.py
           python3 scripts/test-shared-session299.py
@@ -311,8 +320,10 @@ jobs:
           python3 scripts/test-renewal50-runtime.py
           python3 scripts/test-export-diagnostics2910.py
       - name: Test Rust validation
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
       - name: Test strict Setup route and verified-build packaging
+        if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
           python3 scripts/test-update-profile-routing46.py
           python3 scripts/test-setup-runtime45.py
