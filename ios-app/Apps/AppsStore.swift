@@ -273,8 +273,16 @@ final class AppsStore: ObservableObject {
 
     private init() {
         restoreSavedDeveloperIdentity()
+        var recoveredPublications: [(URL, ManagedApp)] = []
+        do {
+            for journal in try Self.publicationJournals() {
+                recoveredPublications.append((journal, try Self.recoverPublication(journal)))
+            }
+        } catch {
+            containerRecoveryFailure = error.localizedDescription
+        }
         var stageStart = Date()
-        Self.cleanNestedLeftovers()
+        if containerRecoveryFailure == nil { Self.cleanNestedLeftovers() }
         NSLog("[mirsa-session] stage=init-cleanup milliseconds=%.0f",
               Date().timeIntervalSince(stageStart) * 1000)
         stageStart = Date()
@@ -284,10 +292,18 @@ final class AppsStore: ObservableObject {
         PromptBridge.shared.present = { [weak self] p in self?.prompt = p }
         stageStart = Date()
         load()
+        for (journal, previous) in recoveredPublications {
+            do {
+                try persistPublicationRecord(previous)
+                try Self.removePublicationJournal(journal)
+                Self.cleanupPublicationStages(journal: journal, appID: previous.id)
+            } catch { containerRecoveryFailure = error.localizedDescription }
+        }
         NSLog("[mirsa-session] stage=init-load milliseconds=%.0f",
               Date().timeIntervalSince(stageStart) * 1000)
         // Signing scheme v2: guests are signed under Mirsa's own bundle id.
-        if UserDefaults.standard.integer(forKey: "container.signRev") < 2 {
+        if containerRecoveryFailure == nil,
+           UserDefaults.standard.integer(forKey: "container.signRev") < 2 {
             for var a in apps where a.location == .container { a.signedSerial = nil; upsert(a) }
             UserDefaults.standard.set(2, forKey: "container.signRev")
         }
@@ -770,6 +786,7 @@ final class AppsStore: ObservableObject {
 
     /// Opens a private copy of the saved source, never the live app or guest data.
     func openContainerResignEditor(_ app: ManagedApp) async {
+        guard containerOperationsAllowed() else { return }
         guard busy == nil, pending == nil,
               apps.contains(where: { $0.id == app.id && $0.location == .container }) else { return }
         guard !Self.containerIsLoadedOrLaunching(app.id) else {
@@ -888,6 +905,9 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func commitPending(to location: AppLocation, vm: AppViewModel?) async -> Bool {
         guard busy == nil, let p = pending else { return false }
+        if location == .container || p.replacingContainerID != nil {
+            guard containerOperationsAllowed() else { return false }
+        }
         // Reject a mismatched caller before consuming the pending editor or its files.
         if p.replacingContainerID != nil, location != .container {
             error = "An existing container must remain in its current location."
@@ -978,9 +998,142 @@ final class AppsStore: ObservableObject {
             parentDevice: parentStat.st_dev, parentInode: parentStat.st_ino)
     }
 
+    private struct PublicationIdentity: Codable, Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let type: UInt32
+    }
+
+    private struct ContainerPublicationJournal: Codable {
+        let token: String
+        let previous: ManagedApp
+        let oldApp: PublicationIdentity
+        let newApp: PublicationIdentity
+        let oldIPA: PublicationIdentity
+        let newIPA: PublicationIdentity
+    }
+
+    private var containerRecoveryFailure: String?
+
+    private func containerOperationsAllowed() -> Bool {
+        guard let failure = containerRecoveryFailure else { return true }
+        error = "Container recovery is required before continuing. " + failure
+        return false
+    }
+
+    private static func publicationIdentity(_ url: URL) throws -> PublicationIdentity {
+        var metadata = stat()
+        guard lstat(url.path, &metadata) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        let type = metadata.st_mode & mode_t(S_IFMT)
+        guard type == mode_t(S_IFDIR) || type == mode_t(S_IFREG) else {
+            throw SideloadError.message("A publication path is not a regular file or directory.")
+        }
+        return PublicationIdentity(device: UInt64(metadata.st_dev), inode: UInt64(metadata.st_ino),
+                                   type: UInt32(type))
+    }
+
+    private static func syncPublicationPath(_ url: URL) throws {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(fd) }
+        if fsync(fd) != 0, errno != EINVAL, errno != ENOTSUP {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+    }
+
+    private static func syncPublicationTree(_ root: URL) throws {
+        // Flush staged regular files and directory entries before recording intent.
+        if let enumerator = FileManager.default.enumerator(at: root,
+                includingPropertiesForKeys: [.isSymbolicLinkKey]) {
+            var directories: [URL] = []
+            for case let url as URL in enumerator {
+                if try url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true { continue }
+                let identity = try publicationIdentity(url)
+                if identity.type == UInt32(S_IFDIR) { directories.append(url) }
+                else { try syncPublicationPath(url) }
+            }
+            for directory in directories.reversed() { try syncPublicationPath(directory) }
+        }
+        try syncPublicationPath(root)
+    }
+
+    private static func writePublicationJournal(_ journal: ContainerPublicationJournal, to url: URL) throws {
+        try JSONEncoder().encode(journal).write(to: url, options: .atomic)
+        try syncPublicationPath(url)
+        try syncPublicationPath(url.deletingLastPathComponent())
+    }
+
+    private static func removePublicationJournal(_ url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+        try syncPublicationPath(url.deletingLastPathComponent())
+    }
+
+    /// Always roll back an interrupted journal, regardless of the last recorded phase.
+    /// Inode pairs detect a swap even if the process died before writing any phase.
+    private static func recoverPublication(_ url: URL) throws -> ManagedApp {
+        let journal = try JSONDecoder().decode(ContainerPublicationJournal.self, from: Data(contentsOf: url))
+        let id = journal.previous.id
+        guard journal.previous.location == .container, !id.isEmpty,
+              !id.contains("/"), id != ".", id != "..", UUID(uuidString: journal.token) != nil,
+              url.lastPathComponent == ".container-transaction-" + journal.token + ".json" else {
+            throw SideloadError.message("Invalid container recovery journal.")
+        }
+        let app = appDir(id), ipa = originalIPA(id)
+        let stagedApp = app.deletingLastPathComponent().appendingPathComponent(".resign-" + journal.token + ".app")
+        let stagedIPA = ipa.deletingLastPathComponent().appendingPathComponent(".resign-" + journal.token + ".ipa")
+        func restore(_ live: URL, _ staged: URL, _ old: PublicationIdentity, _ new: PublicationIdentity) throws {
+            let current = try publicationIdentity(live)
+            let backup = try publicationIdentity(staged)
+            if current == old, backup == new { return }
+            guard current == new, backup == old else {
+                throw SideloadError.message("Recovery inode mismatch; retained all transaction files.")
+            }
+            guard renamex_np(staged.path, live.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            try syncPublicationPath(live.deletingLastPathComponent())
+            guard try publicationIdentity(live) == old else {
+                throw SideloadError.message("Recovery did not restore the original inode.")
+            }
+        }
+        // Each restoration is idempotent. A second interruption resumes safely.
+        try restore(ipa, stagedIPA, journal.oldIPA, journal.newIPA)
+        try restore(app, stagedApp, journal.oldApp, journal.newApp)
+        return journal.previous
+    }
+
+    private func persistPublicationRecord(_ app: ManagedApp) throws {
+        var records = apps
+        if let index = records.firstIndex(where: { $0.id == app.id }) { records[index] = app }
+        else { records.append(app) }
+        try JSONEncoder().encode(records).write(to: dbURL, options: .atomic)
+        try Self.syncPublicationPath(dbURL)
+        try Self.syncPublicationPath(dbURL.deletingLastPathComponent())
+        apps = records
+    }
+
+    private static func cleanupPublicationStages(journal: URL, appID: String) {
+        let prefix = ".container-transaction-"
+        let token = String(journal.deletingPathExtension().lastPathComponent.dropFirst(prefix.count))
+        guard UUID(uuidString: token) != nil else { return }
+        try? FileManager.default.removeItem(at: appDir(appID).deletingLastPathComponent()
+            .appendingPathComponent(".resign-" + token + ".app"))
+        try? FileManager.default.removeItem(at: originalIPA(appID).deletingLastPathComponent()
+            .appendingPathComponent(".resign-" + token + ".ipa"))
+    }
+
+    private static func publicationJournals() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: originals, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(".container-transaction-") && $0.pathExtension == "json" }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
     /// Both publications exchange names on their destination volume. No data-directory
     /// operation belongs in this path. A failed second exchange restores the first.
     private func commitContainerReplacement(_ p: PendingImport) async -> Bool {
+        guard containerOperationsAllowed() else { return false }
         guard let id = p.replacingContainerID, p.bundleID == id,
               var app = apps.first(where: { $0.id == id && $0.location == .container }) else {
             error = "The original container is no longer available."
@@ -1006,7 +1159,8 @@ final class AppsStore: ObservableObject {
         let token = UUID().uuidString
         let stagedApp = liveApp.deletingLastPathComponent().appendingPathComponent(".resign-\(token).app")
         let stagedIPA = liveIPA.deletingLastPathComponent().appendingPathComponent(".resign-\(token).ipa")
-        // If rollback itself fails, retain the old app at stagedApp for recovery.
+        let journalURL = Self.originals.appendingPathComponent(".container-transaction-" + token + ".json")
+        var journalMayExist = false
         var retainRecoveryApp = false
         var retainRecoveryIPA = false
         defer {
@@ -1054,48 +1208,52 @@ final class AppsStore: ObservableObject {
             guard !Self.containerIsLoadedOrLaunching(id) else {
                 throw SideloadError.message("Close the guest app before replacing its container.")
             }
+            try Self.syncPublicationTree(stagedApp)
+            try Self.syncPublicationPath(stagedIPA)
+            try Self.syncPublicationPath(stagedApp.deletingLastPathComponent())
+            try Self.syncPublicationPath(stagedIPA.deletingLastPathComponent())
+            let journal = ContainerPublicationJournal(token: token, previous: app,
+                oldApp: try Self.publicationIdentity(liveApp), newApp: try Self.publicationIdentity(stagedApp),
+                oldIPA: try Self.publicationIdentity(liveIPA), newIPA: try Self.publicationIdentity(stagedIPA))
+            journalMayExist = true
+            try Self.writePublicationJournal(journal, to: journalURL)
             guard try Self.containerDataIdentity(id) == dataIdentity else {
                 throw SideloadError.message("The original data directory changed immediately before publication.")
             }
             guard renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            if renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) != 0 {
-                let publicationError = errno
-                if renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) != 0 {
-                    retainRecoveryApp = true
-                    throw SideloadError.message("IPA publication failed; app rollback failed. Original app retained at \(stagedApp.path). Guest data was not changed.")
-                }
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(publicationError))
+            guard renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            do {
-                guard try Self.containerDataIdentity(id) == dataIdentity else {
-                    throw SideloadError.message("The guest data directory changed during publication.")
-                }
-            } catch {
-                // Publication has no suspension points, but fail closed if an external
-                // actor replaced the data directory. Never repair or modify guest data.
-                if renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) != 0 {
-                    retainRecoveryIPA = true
-                }
-                if renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) != 0 {
-                    retainRecoveryApp = true
-                }
-                if retainRecoveryApp || retainRecoveryIPA {
-                    throw SideloadError.message("Data identity changed; rollback incomplete. Original recovery files retained at \(stagedApp.path) and/or \(stagedIPA.path).")
-                }
-                throw error
+            try Self.syncPublicationPath(liveApp.deletingLastPathComponent())
+            try Self.syncPublicationPath(liveIPA.deletingLastPathComponent())
+            guard try Self.containerDataIdentity(id) == dataIdentity else {
+                throw SideloadError.message("The guest data directory changed during publication.")
             }
             app.name = p.name; app.version = p.version; app.sizeBytes = p.sizeBytes
             app.wantsNotifications = p.wantsNotifications; app.hasExtensions = p.hasExtensions
             app.signedSerial = result["cert_serial"] as? String
-            upsert(app)
+            try persistPublicationRecord(app)
+            try Self.removePublicationJournal(journalURL)
+            journalMayExist = false
             if let png = p.icon?.pngData() { try? png.write(to: Self.iconURL(id), options: .atomic) }
             toast = L.f("toast.installed", app.name)
             succeeded = true
             return true
         } catch {
-            self.error = error.localizedDescription
+            let failure = error.localizedDescription
+            if journalMayExist {
+                do {
+                    let previous = try Self.recoverPublication(journalURL)
+                    try persistPublicationRecord(previous)
+                    try Self.removePublicationJournal(journalURL)
+                } catch {
+                    retainRecoveryApp = true; retainRecoveryIPA = true
+                    containerRecoveryFailure = error.localizedDescription
+                }
+            }
+            self.error = containerRecoveryFailure.map { failure + " Recovery blocked: " + $0 } ?? failure
             return false
         }
     }
@@ -1108,6 +1266,7 @@ final class AppsStore: ObservableObject {
     // MARK: Container
 
     private func installToContainer(_ app: inout ManagedApp, extracted: URL?) async -> Bool {
+        guard containerOperationsAllowed() else { return false }
         MirsaInstallActivity.shared.setPhase(.signing, title: app.name)
         var activitySucceeded = false
         let operation = MirsaOperationProgress.shared.begin(appID: app.id, phase: .signing)
@@ -1159,6 +1318,7 @@ final class AppsStore: ObservableObject {
 
     /// After a failed load, sign every container app again on its next launch.
     func forceResignContainer() {
+        guard containerOperationsAllowed() else { return }
         for var a in containerApps { a.signedSerial = nil; upsert(a) }
     }
 
@@ -1286,6 +1446,9 @@ final class AppsStore: ObservableObject {
     /// may retain the changed-certificate-only fast path.
     @discardableResult
     func resignContainerIfCertChanged(force: Bool = false) async -> [ContainerResignResult] {
+        guard containerOperationsAllowed() else {
+            return containerApps.map { ContainerResignResult(name: $0.name, outcome: .failed(error ?? "Container recovery required.")) }
+        }
         guard !containerApps.isEmpty else { return [] }
         guard busy == nil, pending?.replacingContainerID == nil,
               containerReplacementInFlight == nil else {
@@ -1333,6 +1496,7 @@ final class AppsStore: ObservableObject {
 
     @discardableResult
     func resign(_ app: ManagedApp, editBeforeSigning: Bool = true) async -> ContainerResignOutcome {
+        guard containerOperationsAllowed() else { return .failed(error ?? "Container recovery required.") }
         if editBeforeSigning {
             guard busy == nil, pending == nil, containerReplacementInFlight == nil else {
                 return .skipped("Finish the current operation first.")
@@ -1514,6 +1678,7 @@ final class AppsStore: ObservableObject {
     // MARK: Move / delete
 
     func move(_ app: ManagedApp, to location: AppLocation, vm: AppViewModel?) async {
+        guard containerOperationsAllowed() else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor first."
             return
@@ -1537,6 +1702,7 @@ final class AppsStore: ObservableObject {
     }
 
     func delete(_ app: ManagedApp, vm: AppViewModel?) async {
+        guard containerOperationsAllowed() else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor first."
             return
@@ -1726,6 +1892,7 @@ final class AppsStore: ObservableObject {
 
     /// Container: hand the app to the loader and relaunch AirCard into it.
     func launch(_ app: ManagedApp) {
+        guard containerOperationsAllowed() else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return
@@ -1764,6 +1931,7 @@ final class AppsStore: ObservableObject {
     }
 
     func confirmLaunch(_ app: ManagedApp) {
+        guard containerOperationsAllowed() else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return
