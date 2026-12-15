@@ -1206,6 +1206,12 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func resignContainerIfCertChanged(force: Bool = false) async -> [ContainerResignResult] {
         guard !containerApps.isEmpty else { return [] }
+        guard busy == nil, pending?.replacingContainerID == nil,
+              containerReplacementInFlight == nil else {
+            return containerApps.map { ContainerResignResult(name: $0.name, outcome: .skipped("Container editor or another operation is active.")) }
+        }
+        busy = L.t("busy.signing")
+        defer { busy = nil }
         guard await prepareRenewalIdentity(), let serial = account?.certSerial, !serial.isEmpty else {
             let reason = error ?? "Could not prepare the development certificate."
             return containerApps.map { ContainerResignResult(name: $0.name, outcome: .failed(reason)) }
@@ -1267,8 +1273,8 @@ final class AppsStore: ObservableObject {
             MirsaOperationProgress.shared.finish(operation)
             MirsaCompletionFeedback.shared.finish(operationID: operation, outcome: outcome)
         }
-        guard await ensureSession() else { return .failed(error ?? L.t("err.notSignedIn")) }
         busy = L.t("busy.signing"); defer { busy = nil }
+        guard await ensureSession() else { return .failed(error ?? L.t("err.notSignedIn")) }
         var a = app
         let path = Self.appDir(a.id).path
         do {
