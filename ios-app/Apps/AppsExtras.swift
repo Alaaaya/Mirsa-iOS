@@ -113,11 +113,11 @@ extension AppsStore {
         await importIPA(from: file)
         guard let p = pending else { return false }
         let target = location ?? apps.first(where: { $0.id == p.bundleID })?.location
-        guard let target else { return true }   // user picks in the sheet
+        guard let target else { return false }  // user picks in the sheet; not installed yet
         InstallTracker.shared.set(token, phase: .installing)
-        await commitPending(to: target, vm: vm)
-        scheduleExpiryReminders()
-        return error == nil
+        let committed = await commitPending(to: target, vm: vm)
+        if committed { scheduleExpiryReminders() }
+        return committed
     }
 
     /// One local notification per real app (and Mirsa itself), a day before it expires.
@@ -210,7 +210,8 @@ final class GitHubWatcher: ObservableObject {
         return try JSONDecoder().decode(Release.self, from: d)
     }
 
-    /// Checks every source; only updates known installed targets when `install` is true.
+    /// Checks every source; only updates known installed real apps when `install` is true.
+    /// Containers remain discovery-only until an approved noninteractive replacement route exists.
     /// Returns how many updates were found.
     @discardableResult
     func checkAll(install: Bool) async -> Int {
@@ -228,9 +229,12 @@ final class GitHubWatcher: ObservableObject {
             // Only an existing source-to-installed-app mapping authorizes unattended work.
             sources[i].availableTag = rel.tag_name
             sources[i].availableAssetURL = asset.browser_download_url
-            guard install,
+            // Container replacement requires an explicit preserve-data/copy decision.
+            // Re-signing an existing container does not apply a downloaded release.
+            guard install, store.pending == nil,
                   let appID = s.appID,
-                  let known = store.apps.first(where: { $0.id == appID })?.location else { continue }
+                  let known = store.apps.first(where: { $0.id == appID })?.location,
+                  known == .real else { continue }
             if await store.installFromURL(asset.browser_download_url, location: known, appID: appID) {
                 sources[i].lastTag = rel.tag_name
                 sources[i].availableTag = nil

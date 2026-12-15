@@ -49,6 +49,8 @@ enum MirsaTr { static func p(_ s: String, _ n: Int) -> String { String(n) } }
     var downloads = 0, imports = 0, commits = 0
     var commitLocation: AppLocation?
     var failDownload = false
+    var failCommit = false
+    var conflictChoice = false
     func cancelDownload() {}
     func downloadIPA(from: URL, message: String, appID: String?) async throws -> URL {
         downloads += 1
@@ -56,13 +58,23 @@ enum MirsaTr { static func p(_ s: String, _ n: Int) -> String { String(n) } }
         return URL(fileURLWithPath: "/tmp/mirsa-fixture-does-not-exist")
     }
     func importIPA(from: URL) async { imports += 1; pending = Pending(bundleID: "guest") }
-    func commitPending(to: AppLocation, vm: AppViewModel) async {
-        commits += 1; commitLocation = to; pending = nil
+    // Faithful AppsStore.commitPending conflict boundary: false with nil error
+    // and retained pending is a choice, not a successful installation.
+    func commitPending(to: AppLocation, vm: AppViewModel) async -> Bool {
+        commits += 1; commitLocation = to
+        if to == .container, let p = pending,
+           apps.contains(where: { $0.id == p.bundleID && $0.location == .container }) {
+            conflictChoice = true
+            return false
+        }
+        if failCommit { return false }
+        pending = nil
+        return true
     }
     func scheduleExpiryReminders() {}
     func reset() {
         apps = []; pending = nil; downloads = 0; imports = 0; commits = 0
-        error = nil; failDownload = false
+        error = nil; failDownload = false; failCommit = false; conflictChoice = false
     }
     MANUAL
 }
@@ -155,9 +167,15 @@ enum UpdaterMetadata {
             let watcher = Watcher()
             watcher.sources = [GitHubSource(repo: "approved", appID: "guest")]
             _ = await watcher.checkAll(install: true)
-            precondition(store.downloads == 1 && store.imports == 1 && store.commits == 1)
-            precondition(store.commitLocation == location && store.pending == nil)
-            precondition(watcher.sources[0].lastTag == "v2" && watcher.sources[0].availableTag == nil)
+            if location == .container {
+                precondition(store.downloads == 0 && store.imports == 0 && store.commits == 0)
+                precondition(store.pending == nil && !store.conflictChoice)
+                precondition(watcher.sources[0].lastTag == nil && watcher.sources[0].availableTag == "v2")
+            } else {
+                precondition(store.downloads == 1 && store.imports == 1 && store.commits == 1)
+                precondition(store.commitLocation == location && store.pending == nil)
+                precondition(watcher.sources[0].lastTag == "v2" && watcher.sources[0].availableTag == nil)
+            }
         }
         store.reset(); store.apps = [App(id: "guest", location: .real)]; store.failDownload = true
         let failed = Watcher(); failed.sources = [GitHubSource(repo: "approved", lastTag: "v1", appID: "guest")]
@@ -165,11 +183,32 @@ enum UpdaterMetadata {
         precondition(failed.sources[0].lastTag == "v1" && failed.sources[0].availableTag == "v2")
         store.reset()
         let manual = await store.installFromURL(URL(string: "https://example.invalid/manual.ipa")!)
-        precondition(manual && store.downloads == 1 && store.imports == 1 && store.pending != nil && store.commits == 0)
+        precondition(!manual && store.downloads == 1 && store.imports == 1 && store.pending != nil && store.commits == 0)
         store.reset()
         _ = await store.installFromURL(URL(string: "https://example.invalid/manual.ipa")!, location: .container)
         precondition(store.commits == 1 && store.pending == nil)
-        print("PASS production GitHub discovery, legacy decoding, approved targets, failure, and manual import paths")
+        // Manual replacement still opens the real conflict flow without reporting success.
+        store.reset(); store.apps = [App(id: "guest", location: .container)]
+        let conflict = await store.installFromURL(URL(string: "https://example.invalid/manual.ipa")!)
+        precondition(!conflict && store.error == nil && store.pending != nil && store.conflictChoice)
+        // A false commit with nil error must never advance the source installation tag.
+        store.reset(); store.apps = [App(id: "guest", location: .real)]; store.failCommit = true
+        let rejected = Watcher()
+        rejected.sources = [GitHubSource(repo: "approved", lastTag: "v1", appID: "guest")]
+        _ = await rejected.checkAll(install: true)
+        precondition(store.error == nil && store.pending != nil)
+        precondition(rejected.sources[0].lastTag == "v1" && rejected.sources[0].availableTag == "v2")
+        // A user's prepared import must survive unattended discovery unchanged.
+        for location in [AppLocation.container, .real] {
+            store.reset(); store.apps = [App(id: "guest", location: location)]
+            store.pending = Pending(bundleID: "user-prepared")
+            let blocked = Watcher(); blocked.sources = [GitHubSource(repo: "approved", appID: "guest")]
+            _ = await blocked.checkAll(install: true)
+            precondition(store.downloads == 0 && store.imports == 0 && store.commits == 0)
+            precondition(store.pending?.bundleID == "user-prepared")
+            precondition(blocked.sources[0].lastTag == nil && blocked.sources[0].availableTag == "v2")
+        }
+        print("PASS production GitHub discovery, metadata-only containers, preserved real updates, pending protection, false commits and manual choice")
         for outcome in ["new", "current", "noRelease", "buildFailure", "older", "feedFailure", "cancel"] {
             Probe.reset(outcome)
             let updater = Updater()
