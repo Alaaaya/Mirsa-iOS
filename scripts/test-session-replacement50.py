@@ -47,13 +47,28 @@ def validate_receipts(seed, restored, run, builds):
     require(seed['process'].split('|')[1] != restored['process'].split('|')[1], 'process nonce did not change')
 
 
-def command(args, *, env=None, log=None, timeout=180):
+def command(args, *, env=None, log=None, capture_prefix=None, timeout=180):
+    require(log is None or capture_prefix is None, 'choose one command transcript format')
     if log is not None:
         with log.open('w') as stream:
             subprocess.run(args, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=timeout)
         return b''
-    return subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          check=True, timeout=timeout).stdout
+    try:
+        result = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                check=True, timeout=timeout)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        # These commands run only against disposable synthetic fixtures. Preserve
+        # the actual launch diagnostic instead of dropping it behind a traceback.
+        if capture_prefix is not None:
+            Path(str(capture_prefix) + '-stdout.log').write_bytes(error.stdout or b'')
+            Path(str(capture_prefix) + '-stderr.log').write_bytes(error.stderr or b'')
+        if error.stderr:
+            print(error.stderr.decode(errors='replace'), file=sys.stderr)
+        raise
+    if capture_prefix is not None:
+        Path(str(capture_prefix) + '-stdout.log').write_bytes(result.stdout)
+        Path(str(capture_prefix) + '-stderr.log').write_bytes(result.stderr)
+    return result.stdout
 
 
 def signed_identity(app):
@@ -134,7 +149,8 @@ def actual_gate():
             env = dict(os.environ, SIMCTL_CHILD_MIRSA_SESSION_RESET_RUN=run,
                        SIMCTL_CHILD_MIRSA_SESSION_RESET_PHASE=phase,
                        SIMCTL_CHILD_MIRSA_SESSION_REPLACEMENT50='1')
-            launch = command(['xcrun', 'simctl', 'launch', device, bundle, '-MirsaSessionProcessReset46'], env=env).decode()
+            launch = command(['xcrun', 'simctl', 'launch', device, bundle, '-MirsaSessionProcessReset46'],
+                             env=env, capture_prefix=output / (phase + '-launch')).decode()
             proof = wait_receipt(device, bundle, run, phase)
             launch_pid = launch.strip().rsplit(':', 1)[-1].strip()
             require(proof['process'].split('|')[0] == launch_pid, 'receipt does not belong to the launched process')
@@ -156,6 +172,35 @@ def actual_gate():
         # Only the disposable simulator created by this invocation is removed.
         subprocess.run(['xcrun', 'simctl', 'shutdown', device], capture_output=True, timeout=60)
         subprocess.run(['xcrun', 'simctl', 'delete', device], capture_output=True, timeout=60)
+
+
+class CommandDiagnosticsTests(unittest.TestCase):
+    def test_success_keeps_launch_pid_and_transcripts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            prefix = Path(directory) / 'seed-launch'
+            result = subprocess.CompletedProcess(['fixture'], 0, b'fixture: 123\\n', b'')
+            with patch(__name__ + '.subprocess.run', return_value=result):
+                self.assertEqual(command(['fixture'], capture_prefix=prefix), result.stdout)
+            self.assertEqual(Path(str(prefix) + '-stdout.log').read_bytes(), result.stdout)
+            self.assertEqual(Path(str(prefix) + '-stderr.log').read_bytes(), b'')
+
+    def test_failure_preserves_original_error_and_both_streams(self):
+        for error in (
+            subprocess.CalledProcessError(1, ['fixture'], output=b'launch output', stderr=b'launch denied'),
+            subprocess.TimeoutExpired(['fixture'], 180, output=b'partial output', stderr=b'partial error'),
+        ):
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as directory:
+                prefix = Path(directory) / 'seed-launch'
+                with patch(__name__ + '.subprocess.run', side_effect=error), patch(__name__ + '.sys.stderr'):
+                    with self.assertRaises(type(error)) as caught:
+                        command(['fixture'], capture_prefix=prefix)
+                self.assertIs(caught.exception, error)
+                self.assertEqual(Path(str(prefix) + '-stdout.log').read_bytes(), error.stdout)
+                self.assertEqual(Path(str(prefix) + '-stderr.log').read_bytes(), error.stderr)
+
+    def test_transcript_modes_are_exclusive(self):
+        with self.assertRaisesRegex(RuntimeError, 'choose one command transcript format'):
+            command(['fixture'], log=Path('unused'), capture_prefix=Path('unused'))
 
 
 class SignedIdentityTests(unittest.TestCase):

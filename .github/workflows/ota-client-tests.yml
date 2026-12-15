@@ -108,5 +108,7 @@ jobs:
             build/source-sha.txt
             build/SessionReplacement50/*-build.log
             build/SessionReplacement50/*-sign.log
+            build/SessionReplacement50/*-launch-stdout.log
+            build/SessionReplacement50/*-launch-stderr.log
             build/SessionReplacement50/*-receipt.json
             build/SessionReplacement50/proof.json
