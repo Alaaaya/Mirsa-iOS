@@ -4,6 +4,7 @@
 // starts; otherwise hands over to the SwiftUI app (AirCardApp).
 #import <Foundation/Foundation.h>
 #include "MirsaHostRoots.h"
+#include "MirsaInstallOwnership.h"
 
 extern int MirsaGuestLaunchIfRequested(int argc, char *argv[]);
 extern void mirsa_swift_main(void);
@@ -23,6 +24,7 @@ int main(int argc, char *argv[]) {
             MirsaHostRootsCapture(NULL, NULL); // permanently disabled, no runtime fallback
     }
     MirsaGuestLaunchIfRequested(argc, argv); // returns only when nothing to launch / failed
+    MirsaInstallOwnedRecover(); // host only, never while a guest owns this process
     mirsa_swift_main();
     return 0;
 }

@@ -1421,6 +1421,34 @@ final class AppsStore: ObservableObject {
         let newIPA: PublicationIdentity
     }
 
+    // Synchronous owner token held across the recovery preview/confirmation sheet.
+    private var igQuarantineLease55: UUID?
+    private var igQuarantineLeaseBusy55: String?
+
+    func beginIGQuarantineLease55() -> UUID? {
+        guard igQuarantineLease55 == nil, containerOperationsAllowed(), busy == nil,
+              pending == nil, !pendingInstallInProgress, containerReplacementInFlight == nil,
+              deletingApps.isEmpty, guestLaunchSigningToken == nil,
+              guestLaunchReservationToken == nil,
+              !Self.containerIsLoadedOrLaunching("com.burbn.instagram") else { return nil }
+        let token = UUID()
+        let message = tr5("Reviewing Instagram recovery", "مراجعة استعادة إنستغرام",
+                          de: "Instagram-Wiederherstellung prüfen",
+                          ckb: "پێداچوونەوەی گەڕاندنەوەی ئینستاگرام",
+                          kmr: "Vekolîna vegerandina Instagram")
+        igQuarantineLease55 = token
+        igQuarantineLeaseBusy55 = message
+        busy = message
+        return token
+    }
+
+    func endIGQuarantineLease55(_ token: UUID) {
+        guard igQuarantineLease55 == token else { return }
+        if busy == igQuarantineLeaseBusy55 { busy = nil }
+        igQuarantineLease55 = nil
+        igQuarantineLeaseBusy55 = nil
+    }
+
     private var containerRecoveryFailure: String?
 
     private func containerOperationsAllowed() -> Bool {
@@ -2251,11 +2279,15 @@ final class AppsStore: ObservableObject {
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("self-\(UUID().uuidString)", isDirectory: true)
+        guard let ownership = "swift-self".withCString({ MirsaInstallOwnedCreate($0) }) else {
+            error = "Self install stopped: trusted install ownership is unavailable."
+            return
+        }
+        defer { _ = MirsaInstallOwnedFinish(ownership) }
+        guard let ownedPath = MirsaInstallOwnedPath(ownership) else { return }
+        let tmp = URL(fileURLWithPath: String(cString: ownedPath), isDirectory: true)
         let copy = tmp.appendingPathComponent("Mirsa.app", isDirectory: true)
-        defer { try? fm.removeItem(at: tmp) }
         do {
-            try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
             try fm.copyItem(at: source ?? Bundle.main.bundleURL, to: copy)
             // The executing app, not the downloaded build, names an update.
             // Native paired Lookup must corroborate every node before signing.
@@ -2546,6 +2578,13 @@ final class AppsStore: ObservableObject {
         try? BGTaskScheduler.shared.submit(req)
     }
 }
+
+@_silgen_name("MirsaInstallOwnedCreate")
+private func MirsaInstallOwnedCreate(_ operation: UnsafePointer<CChar>) -> UnsafeMutableRawPointer?
+@_silgen_name("MirsaInstallOwnedPath")
+private func MirsaInstallOwnedPath(_ handle: UnsafeMutableRawPointer) -> UnsafePointer<CChar>?
+@_silgen_name("MirsaInstallOwnedFinish")
+private func MirsaInstallOwnedFinish(_ handle: UnsafeMutableRawPointer) -> Int32
 
 @_silgen_name("MirsaKernelCheck")
 func MirsaKernelCheck(_ path: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?

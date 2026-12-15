@@ -632,7 +632,13 @@ async fn install(
             isideload::sideload::install::install_app(&provider, &signed, cb).await
         }
     };
-    // workspace owns only this operation; retained through the complete AFC upload.
+    // The pinned native pipeline awaits recursive AFC upload and closes each
+    // remote file before installation_proxy receives only PublicStaging/<name>.
+    // No child/local file consumer survives process death. The durable workspace
+    // lease remains held through this entire future; host-only next-start recovery
+    // can reclaim it even if self replacement prevents Rust Drop / Swift defer.
+    // Evidence: vendor/isideload/src/sideload/install.rs install_app + install_app_rsd,
+    // afc_upload_dir. This does not assert either Instagram crash theory.
     res.map_err(|e| {
         let reason = e.to_string();
         if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }

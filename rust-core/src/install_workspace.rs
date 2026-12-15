@@ -3,11 +3,37 @@
 use std::{fs::{self, File, OpenOptions}, io, path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering}};
 static NEXT: AtomicU64 = AtomicU64::new(0);
-pub(crate) struct InstallWorkspace { root: PathBuf }
+pub(crate) struct InstallWorkspace {
+    root: PathBuf,
+    #[cfg(target_os = "ios")]
+    ownership: usize,
+}
+#[cfg(target_os = "ios")]
+extern "C" {
+    fn MirsaInstallOwnedCreate(operation: *const std::ffi::c_char) -> *mut std::ffi::c_void;
+    fn MirsaInstallOwnedPath(handle: *mut std::ffi::c_void) -> *const std::ffi::c_char;
+    fn MirsaInstallOwnedFinish(handle: *mut std::ffi::c_void) -> i32;
+}
 impl InstallWorkspace {
     pub(crate) fn new() -> Result<Self, String> {
+        #[cfg(target_os = "ios")]
+        unsafe {
+            let handle = MirsaInstallOwnedCreate(b"rust-install\0".as_ptr().cast());
+            if handle.is_null() { return Err("Trusted install ownership is unavailable".into()); }
+            let path = MirsaInstallOwnedPath(handle);
+            if path.is_null() {
+                MirsaInstallOwnedFinish(handle);
+                return Err("Trusted install workspace changed".into());
+            }
+            use std::os::unix::ffi::OsStrExt;
+            let root = PathBuf::from(std::ffi::OsStr::from_bytes(std::ffi::CStr::from_ptr(path).to_bytes()));
+            return Ok(Self { root, ownership: handle as usize });
+        }
+        #[cfg(not(target_os = "ios"))]
         Self::under(&std::env::temp_dir())
     }
+    // Non-iOS isolated fixtures retain their existing allocation behavior.
+    #[cfg(not(target_os = "ios"))]
     fn under(parent: &Path) -> Result<Self, String> {
         fs::create_dir_all(parent).map_err(|e| format!("Preparing install workspace: {e}"))?;
         loop {
@@ -64,7 +90,12 @@ impl InstallWorkspace {
     }
 }
 impl Drop for InstallWorkspace {
-    fn drop(&mut self) { let _ = fs::remove_dir_all(&self.root); }
+    fn drop(&mut self) {
+        #[cfg(target_os = "ios")]
+        unsafe { MirsaInstallOwnedFinish(self.ownership as *mut std::ffi::c_void); }
+        #[cfg(not(target_os = "ios"))]
+        { let _ = fs::remove_dir_all(&self.root); }
+    }
 }
 #[cfg(test)]
 mod tests {
