@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Darwin-only production backup and C anchor gate, no Linux substitutes."""
+import argparse, hashlib, json, os, pathlib, platform, resource, subprocess, tempfile, time
+p=argparse.ArgumentParser()
+p.add_argument('--zip-root', required=True, type=pathlib.Path)
+p.add_argument('--report', required=True, type=pathlib.Path)
+a=p.parse_args()
+root=pathlib.Path(__file__).resolve().parents[1]
+def out(cmd, **kw): return subprocess.check_output(cmd,text=True,**kw).strip()
+assert platform.system()=='Darwin', 'Native Darwin required'
+source='842df879e47dc6a27b5165a866be342764989a98'
+paths=['ios-app/Apps/GuestBackup55.swift','ios-app/Apps/MirsaHostRoots.h']
+provenance={}
+for path in paths:
+    b=(root/path).read_bytes()
+    expected=subprocess.check_output(['git','show',source+':'+path],cwd=root)
+    assert b==expected, 'Production changed: '+path
+    provenance[path]={'gitBlob':out(['git','rev-parse',source+':'+path],cwd=root),'sha256':hashlib.sha256(b).hexdigest()}
+z=a.zip_root.resolve()
+assert out(['git','describe','--tags','--exact-match','HEAD'],cwd=z)=='0.9.21'
+assert not out(['git','status','--porcelain','--untracked-files=no'],cwd=z)
+swift=out(['xcrun','--find','swift'])
+swiftc=out(['xcrun','--find','swiftc'])
+report={'sourceCommit':source,'testCommit':out(['git','rev-parse','HEAD'],cwd=root),'production':provenance,
+        'zipTag':'0.9.21','zipCommit':out(['git','rev-parse','HEAD'],cwd=z),'platform':platform.platform(),
+        'swift':out([swiftc,'--version']),'rssLimitBytes':268435456,'runtimeLimitSeconds':180,'status':'started'}
+a.report.parent.mkdir(parents=True,exist_ok=True)
+try:
+    subprocess.run([swift,'build','--package-path',str(z),'-c','release'],check=True,timeout=600)
+    build=pathlib.Path(out([swift,'build','--package-path',str(z),'-c','release','--show-bin-path']))
+    with tempfile.TemporaryDirectory(prefix='native-backup55-') as td:
+        t=pathlib.Path(td)
+        c=t/'anchor.c'
+        c.write_text('#include "'+str(root/paths[1])+'"\n')
+        subprocess.run(['xcrun','clang','-Wall','-Wextra','-Werror','-c',str(c),'-o',str(t/'anchor.o')],check=True)
+        cmd=[swiftc,'-O','-D','MIRSA_BACKUP55_FIXTURE','-I',str(build/'Modules'),'-I',str(z/'Sources/CZLib'),
+             str(root/paths[0]),str(root/'tests/native-backup55-fixtures.swift'),str(t/'anchor.o')]
+        objects=sorted((build/'ZIPFoundation.build').glob('*.swift.o'))
+        assert objects, 'ZIPFoundation object files missing'
+        cmd+=list(map(str,objects))+['-lz','-o',str(t/'native-backup55')]
+        subprocess.run(cmd,check=True,timeout=180)
+        start=time.monotonic()
+        # time measures only fixture process, not the compiler or SwiftPM.
+        result=subprocess.run(['/usr/bin/time','-l',str(t/'native-backup55')],text=True,capture_output=True,timeout=180)
+        report['runtimeSeconds']=time.monotonic()-start
+        report['stdout']=result.stdout; report['stderr']=result.stderr
+        print(result.stdout,flush=True); print(result.stderr,flush=True)
+        rss=[int(line.split()[0]) for line in result.stderr.splitlines() if 'maximum resident set size' in line]
+        assert len(rss)==1, 'Missing native RSS'
+        report['peakRSSBytes']=rss[0]
+        assert result.returncode==0, 'Native fixture failure'
+        assert rss[0]<=report['rssLimitBytes'], 'Native RSS limit exceeded'
+        assert report['runtimeSeconds']<=report['runtimeLimitSeconds']
+        report['status']='passed'
+except BaseException as e:
+    report['status']='failed'; report['error']=str(e)
+    raise
+finally:
+    a.report.write_text(json.dumps(report,indent=2)+'\n')
