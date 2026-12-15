@@ -8,6 +8,9 @@ import Glibc
 #endif
 
 /// Archive identity is verified from bounded, CRC-checked root Info.plist bytes, never UUID filenames.
+/// WARNING: ZIPFoundation 0.9.20 has malformed-ZIP arithmetic trap/stall risks inside its iterator.
+/// Caller limits cannot bound work before an entry is yielded or catch a Swift trap.
+/// This is NOT an adversarial-archive-safe parser or a sandbox boundary.
 /// No extraction to disk. The only followed alias is a kernel alias for an already-pinned descriptor.
 enum GuestArchiveProvenance {
     static let roots = ["MirsaPersonalApps", "MirsaVersionArchive", "MirsaSignedExports", "EncryptedApps"]
@@ -125,7 +128,11 @@ enum GuestArchiveProvenance {
                              "archive entry payloads except selected root Info.plist", "recursive temporary-directory scan"],
                 "coverage": "bounded known archive roots and explicit manifest paths, not an exhaustive device inventory",
                 "indexHints": indexStatus,
-                "identityAuthority": "archive root Info.plist, never index hints"]
+                "identityAuthority": "archive root Info.plist, never index hints",
+                "parserSafety": ["dependencyTested": "ZIPFoundation 0.9.20",
+                    "adversarialSafetyVerified": false,
+                    "knownLimitation": "malformed ZIP/ZIP64 can trap or stall inside dependency before caller entry/plist limits run; in-process deadlines cannot contain Swift traps",
+                    "fixtureCoverage": "ordinary invalid ZIP and oversized Info.plist only, not forged ZIP64 arithmetic or endless-loop resistance"]]
     }
 
     struct Inspection {
