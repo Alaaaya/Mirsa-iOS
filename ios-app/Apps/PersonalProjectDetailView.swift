@@ -387,59 +387,41 @@ struct PersonalProjectDetailView: View {
             HStack {
                 Label(personalText("Injected tweaks", "الإضافات المحقونة"), systemImage: "puzzlepiece.extension.fill").font(.subheadline.weight(.semibold))
                 Spacer()
-                addTweakMenu { Image(systemName: "plus.circle.fill").font(.title3) }
+                addTweakMenu { Label(personalText("Add", "إضافة"), systemImage: "plus") }
             }
             tweakNotices
             let comps = visibleComponents()
-            VStack(spacing: 8) {
             ForEach(Array(comps.enumerated()), id: \.element.id) { index, comp in
-                DisclosureGroup {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if let staged = draft.originalPluginReplacements?[comp.id] {
-                            Text(personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath)
-                                .font(.caption).textSelection(.enabled)
-                            Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(.secondary)
-                            Button(personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط")) {
-                                draft.originalPluginReplacements?.removeValue(forKey: comp.id)
-                            }
-                        } else {
-                            methodControls(comp)
-                        }
-                        replacementControls(comp)
-                    }.padding(.top, 6)
-                } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(comp.title).font(.subheadline.weight(.bold)).lineLimit(1)
-                            Text(compactInjectionSummary(comp)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        Menu {
-                            ShareLink(item: comp.url) { Label(personalText("Share", "مشاركة"), systemImage: "square.and.arrow.up") }
-                            Button { moveComponent(comp.id, -1) } label: { Label(personalText("Move up", "تحريك لفوق"), systemImage: "arrow.up") }.disabled(index == 0)
-                            Button { moveComponent(comp.id, 1) } label: { Label(personalText("Move down", "تحريك لتحت"), systemImage: "arrow.down") }.disabled(index == comps.count - 1)
-                            Button(role: .destructive) { removeComponent(comp) } label: { Label(personalText("Remove", "حذف"), systemImage: "trash") }
-                        } label: {
-                            Image(systemName: "ellipsis.circle").font(.body).frame(width: 36, height: 36).contentShape(Rectangle())
-                        }
+                VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Button { removeComponent(comp) } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                    }.buttonStyle(.mirsaPress)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(comp.title).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                        if comp.subtitle != comp.title { Text(comp.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
                     }
+                    Spacer()
+                    ShareLink(item: comp.url) { Image(systemName: "square.and.arrow.up") }
+                    Button { moveComponent(comp.id, -1) } label: { Image(systemName: "arrow.up") }.disabled(index == 0)
+                    Button { moveComponent(comp.id, 1) } label: { Image(systemName: "arrow.down") }.disabled(index == comps.count - 1)
+                }.buttonStyle(.mirsaPress)
+                Divider()
+                if let staged = draft.originalPluginReplacements?[comp.id] {
+                    Text(personalText("Replace on signing", "استبدال عند التوقيع") + " · " + staged.bundledPath)
+                        .font(.caption).textSelection(.enabled)
+                    Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(.secondary)
+                    Button(personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط")) {
+                        draft.originalPluginReplacements?.removeValue(forKey: comp.id)
+                    }
+                } else {
+                    methodControls(comp)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
-                .background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .contextMenu {
-                    ShareLink(item: comp.url) { Label(personalText("Share", "مشاركة"), systemImage: "square.and.arrow.up") }
-                    Button(role: .destructive) { removeComponent(comp) } label: { Label(personalText("Remove", "حذف"), systemImage: "trash") }
-                }
-            }
+                replacementControls(comp)
+                }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
         }.lcCard()
-    }
-    /// One muted line: injection method (or staged replacement) for the compact row.
-    private func compactInjectionSummary(_ comp: TweakComponent) -> String {
-        if draft.originalPluginReplacements?[comp.id] != nil { return personalText("Replace on signing", "استبدال عند التوقيع") }
-        let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
-        let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
-        return (configured ? "" : personalText("Follow global setting", "حسب الإعداد العام") + " · ") + (current?.title ?? "?")
     }
     /// "Add" menu: import a file or pick one already in the tweak library.
     private func addTweakMenu<MenuLabel: View>(@ViewBuilder label: () -> MenuLabel) -> some View {
