@@ -96,6 +96,8 @@ struct AppsTab: View {
     @State private var showLogin = false
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
+    @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
+    @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
     @State private var shortcutError: String?
     @State private var showCalculator = false
@@ -309,6 +311,29 @@ struct AppsTab: View {
                 .presentationDetents([.large])
                 .mirsaSheetBackground()
         }
+        .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
+            get: { notesRepairPlan != nil }, set: { if !$0 { notesRepairPlan = nil } })) {
+            Button(L.t("choice.cancel"), role: .cancel) { notesRepairPlan = nil }
+            Button(tr("Quarantine listed files", "عزل الملفات المعروضة")) {
+                guard let plan = notesRepairPlan, store.busy == nil else { return }
+                notesRepairPlan = nil
+                do {
+                    let count = try MirsaGuestNotesRepair.quarantine(plan)
+                    notesRepairMessage = tr("Files quarantined", "تم عزل الملفات") + " (\(count))."
+                } catch {
+                    notesRepairMessage = tr("Repair stopped. Already moved files remain in Library/MirsaCacheQuarantine with their original paths.",
+                                            "توقف الإصلاح. الملفات المنقولة محفوظة في Library/MirsaCacheQuarantine بمساراتها الأصلية.")
+                }
+            }
+        } message: {
+            Text(tr("Only these Notes cache files will be renamed. Login data is not targeted. This may not fix the crash.",
+                    "سيتم نقل ملفات كاش Notes التالية فقط. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار.")
+                 + "\n\n" + (notesRepairPlan?.files.joined(separator: "\n") ?? ""))
+        }
+        .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
+            get: { notesRepairMessage != nil }, set: { if !$0 { notesRepairMessage = nil } })) {
+            Button(MirsaTr.lit("OK")) { notesRepairMessage = nil }
+        } message: { Text(notesRepairMessage ?? "") }
         .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
         .alert(tr("Home Screen", "الشاشة الرئيسية"), isPresented: Binding(get: { shortcutError != nil }, set: { if !$0 { shortcutError = nil } })) {
             Button(MirsaTr.lit("OK")) { shortcutError = nil }
@@ -518,6 +543,21 @@ struct AppsTab: View {
             }
             .disabled(store.slotsLeft == 0)
             Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
+            if app.id == "com.burbn.instagram" {
+                Button {
+                    do {
+                        let plan = try MirsaGuestNotesRepair.preview(bundleID: app.id, root: AppsStore.dataDir(app.id))
+                        if plan.files.isEmpty {
+                            notesRepairMessage = tr("No eligible Notes cache files found. Nothing changed.",
+                                                    "لم يتم العثور على ملفات كاش Notes مؤهلة. لم يتغير شيء.")
+                        } else { notesRepairPlan = plan }
+                    } catch {
+                        notesRepairMessage = tr("Could not inspect the cache. Nothing changed.",
+                                                "تعذر فحص الكاش. لم يتغير شيء.")
+                    }
+                } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
+                .disabled(store.busy != nil)
+            }
             Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
             Button { shortcutError = HomeShortcut.add(app) } label: {
                 Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")

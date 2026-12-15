@@ -1590,3 +1590,91 @@ func MirsaRelaunchSelf() -> Int32
 
 @_silgen_name("MirsaProcessFlags")
 func MirsaProcessFlags() -> UnsafeMutablePointer<CChar>?
+// Manual recovery only. Never called by launch, renewal, or cleanup.
+enum MirsaGuestNotesRepair {
+    struct Plan: Identifiable {
+        let id = UUID()
+        let root: URL
+        let files: [String]
+    }
+
+    private static func safe(_ relative: String, root: URL) -> URL? {
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        var url = root
+        // Refuse symlinks at every level, including the guest root.
+        guard root.resolvingSymlinksInPath().standardizedFileURL == root.standardizedFileURL else { return nil }
+        for part in parts {
+            url.appendPathComponent(String(part))
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attributes[.type] as? FileAttributeType != .typeSymbolicLink else { return nil }
+        }
+        return url
+    }
+
+    static func eligible(_ relative: String) -> Bool {
+        let parts = relative.lowercased().split(separator: "/").map(String.init)
+        guard parts.count >= 3, parts[0] == "library",
+              parts[1] == "caches" || parts[1] == "iguserscopeddiskstorage" else { return false }
+        let forbidden = ["cookie", "session", "keychain", "credential", "token", "auth", "login", "preferences", "quarantine"]
+        guard !parts.contains(where: { part in forbidden.contains(where: { part.contains($0) }) }) else { return false }
+        // Only explicitly named Notes files, not every descendant of a Notes directory.
+        return parts.last?.contains("notes") == true
+    }
+
+    static func preview(bundleID: String, root: URL) throws -> Plan {
+        guard bundleID == "com.burbn.instagram" else { return Plan(root: root, files: []) }
+        let fm = FileManager.default
+        guard (try fm.attributesOfItem(atPath: root.path))[.type] as? FileAttributeType == .typeDirectory else {
+            return Plan(root: root, files: [])
+        }
+        // iOS /var itself may alias /private/var. Canonicalize that system prefix,
+        // but only after refusing a symlink in place of the guest directory.
+        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        var files: [String] = []
+        for sub in ["Library/Caches", "Library/IGUserScopedDiskStorage"] {
+            guard let base = safe(sub, root: root),
+                  let walk = fm.enumerator(at: base, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey],
+                                           options: [.skipsPackageDescendants]) else { continue }
+            for case let url as URL in walk {
+                let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                if values.isSymbolicLink == true { walk.skipDescendants(); continue }
+                let relative = String(url.path.dropFirst(root.path.count + 1))
+                if values.isRegularFile == true, eligible(relative), safe(relative, root: root) != nil {
+                    files.append(relative)
+                }
+            }
+        }
+        return Plan(root: root, files: files.sorted())
+    }
+
+    static func quarantine(_ plan: Plan) throws -> Int {
+        guard !plan.files.isEmpty else { return 0 }
+        let fm = FileManager.default
+        var count = 0
+        // Unique sibling of Caches; rename only. Original relative paths are retained
+        // so every moved file can be restored without guessing its old location.
+        let relativeDestination = "Library/MirsaCacheQuarantine"
+        guard safe("Library", root: plan.root) != nil else { return 0 }
+        let parent = plan.root.appendingPathComponent(relativeDestination, isDirectory: true)
+        if fm.fileExists(atPath: parent.path) {
+            guard safe(relativeDestination, root: plan.root) != nil else { return 0 }
+        } else {
+            try fm.createDirectory(at: parent, withIntermediateDirectories: false)
+        }
+        let batch = parent.appendingPathComponent(plan.id.uuidString, isDirectory: true)
+        try fm.createDirectory(at: batch, withIntermediateDirectories: false)
+        // Write intent before any rename. A partial failure remains recoverable.
+        let manifest = try JSONSerialization.data(withJSONObject: ["files": plan.files], options: [.prettyPrinted])
+        try manifest.write(to: batch.appendingPathComponent("manifest.json"), options: .atomic)
+        for relative in plan.files {
+            guard eligible(relative), let source = safe(relative, root: plan.root),
+                  (try fm.attributesOfItem(atPath: source.path))[.type] as? FileAttributeType == .typeRegular else { continue }
+            let target = batch.appendingPathComponent(relative)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: source, to: target)
+            count += 1
+        }
+        return count
+    }
+}
