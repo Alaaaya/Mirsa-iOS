@@ -95,6 +95,7 @@ struct AppsTab: View {
     @State private var showPicker = false
     @State private var showURLImport = false
     @State private var showLogin = false
+    @AppStorage("mirsa.notesProbe.nextGuestID") private var notesProbeNextGuestID = ""
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
@@ -558,6 +559,27 @@ struct AppsTab: View {
             }
             .disabled(store.slotsLeft == 0)
             Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
+            if app.id == "com.burbn.instagram" {
+                Toggle(isOn: Binding(
+                    get: { notesProbeNextGuestID == app.id },
+                    set: { notesProbeNextGuestID = $0 ? app.id : "" }
+                )) {
+                    Label(tr("Notes metadata probe (next launch only)", "تشخيص بيانات Notes الوصفية (للتشغيل القادم فقط)"), systemImage: "stethoscope")
+                }
+                .disabled(store.busy != nil)
+                Button {
+                    // Only our fixed diagnostic directory and UUID report name.
+                    if let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport"),
+                       name.hasPrefix("notes-probe-"), name.hasSuffix(".txt"),
+                       UUID(uuidString: String(name.dropFirst(12).dropLast(4))) != nil {
+                        diagnosticShareURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                            .appendingPathComponent("Diagnostics").appendingPathComponent(name)
+                    } else {
+                        notesRepairMessage = tr("No Notes probe report is available.", "لا يوجد تقرير تشخيص Notes بعد.")
+                    }
+                } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
+                .disabled(store.busy != nil)
+            }
             Button {
                 do {
                     let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))

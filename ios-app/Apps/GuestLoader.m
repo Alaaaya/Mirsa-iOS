@@ -32,7 +32,12 @@
 #include <fcntl.h>
 #include <sys/fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <limits.h>
+#include <errno.h>
+#include <stdlib.h>
 #include "MirsaLaunchGeneration.h"
+#include "MirsaNotesReadProbe.h"
 
 static NSString *const kBundleKey = @"aircard.guest.bundlePath";
 static NSString *const kDataKey   = @"aircard.guest.dataPath";
@@ -169,6 +174,30 @@ static void MirsaPrepareDataDir(NSString *data) {
     setenv("TMPDIR", tmp.fileSystemRepresentation, 1);
 }
 
+// Host-only output. Pin the trusted sandbox first, then never follow descendant
+// symlinks. This never creates or opens a report in the guest data tree.
+static int MirsaNotesHostReport(NSUserDefaults *defaults) {
+    char host[PATH_MAX];
+    if (!realpath(NSHomeDirectory().fileSystemRepresentation, host)) return -1;
+    int home = open(host, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (home < 0) return -1;
+    int documents = openat(home, "Documents", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(home);
+    if (documents < 0) return -1;
+    if (mkdirat(documents, "Diagnostics", 0700) != 0 && errno != EEXIST) { close(documents); return -1; }
+    int diagnostics = openat(documents, "Diagnostics", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(documents);
+    if (diagnostics < 0) return -1;
+    NSString *name = [NSString stringWithFormat:@"notes-probe-%@.txt", NSUUID.UUID.UUIDString];
+    int fd = openat(diagnostics, name.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    close(diagnostics);
+    if (fd >= 0) {
+        [defaults setObject:name forKey:@"mirsa.notesProbe.lastHostReport"];
+        [defaults synchronize];
+    }
+    return fd;
+}
+
 /// Returns only when no guest launch is pending or the launch failed.
 /// On success the guest's main() runs and the process exits with its status.
 int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
@@ -190,6 +219,21 @@ int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
             return -1;
         }
 
+        // Consume the selected guest's one-use host opt-in before any guest code
+        // or HOME redirection. Never inspect guest defaults or Notes payloads.
+        BOOL notesProbe = [[guest bundleIdentifier] isEqualToString:@"com.burbn.instagram"] &&
+            [[d stringForKey:@"mirsa.notesProbe.nextGuestID"] isEqualToString:@"com.burbn.instagram"];
+        int notesReportFD = -1;
+        if (notesProbe) {
+            [d removeObjectForKey:@"mirsa.notesProbe.nextGuestID"];
+            notesProbe = [d synchronize]; // Do not run unless consumption was persisted.
+            // The selected installed guest must still have its exact host data path.
+            NSString *expected = [NSHomeDirectory() stringByAppendingPathComponent:
+                @"Library/Application Support/AirCardApps/Container/Data/com.burbn.instagram"];
+            if (![dataPath.stringByStandardizingPath isEqualToString:expected.stringByStandardizingPath]) notesProbe = NO;
+            if (notesProbe) notesReportFD = MirsaNotesHostReport(d);
+        }
+
         // Remember Mirsa's own environment so a failed launch can put it back;
         // otherwise Mirsa keeps running with the guest's HOME and nests its files.
         const char *oh = getenv("HOME"), *oc = getenv("CFFIXED_USER_HOME"), *ot = getenv("TMPDIR");
@@ -203,11 +247,16 @@ int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
         Method m = class_getClassMethod(NSBundle.class, @selector(mainBundle));
         IMP original = method_setImplementation(m, (IMP)MirsaGuestMainBundle);
 
+        bool notesProbeStarted = MirsaNotesReadProbeBegin(notesProbe, notesReportFD, getenv("HOME"), dataPath.fileSystemRepresentation);
+        if (notesReportFD >= 0) close(notesReportFD); // Helper duplicates, never reopens.
         void *handle = dlopen(exe.fileSystemRepresentation, RTLD_LAZY | RTLD_GLOBAL);
+        // Capture dlerror first; runtime discovery must not clobber launch diagnostics.
+        const char *loadError = handle ? NULL : dlerror();
+        NSString *loadErrorText = handle ? nil : [NSString stringWithUTF8String:loadError ?: "unknown"];
+        if (notesProbeStarted) MirsaNotesReadProbeDiscoverLoadedClass(); // Once, including dlopen failure.
         if (!handle) {
-            const char *err = dlerror();
             NSString *kc = MirsaKernelSignatureCheck(exe.fileSystemRepresentation);
-            MirsaGuestFail([NSString stringWithFormat:@"[kernel] %@\n\ndlopen failed: %s", kc, err ? err : "unknown"]);
+            MirsaGuestFail([NSString stringWithFormat:@"[kernel] %@\n\ndlopen failed: %@", kc, loadErrorText]);
             // Restore so AirCard itself keeps working.
             gGuestBundle = nil;
             method_setImplementation(m, original);
