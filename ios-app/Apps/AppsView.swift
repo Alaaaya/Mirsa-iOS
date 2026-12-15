@@ -83,6 +83,54 @@ enum IconTint {
 
 // MARK: - Root
 
+// A separate generic boundary keeps Notes presentation out of AppsTab's large
+// modifier expression. Keep concrete Bool bindings and String labels explicit.
+@MainActor
+private struct MirsaNotesRepairAlerts55: ViewModifier {
+    @Binding var plan: MirsaGuestNotesRepair.Plan?
+    @Binding var message: String?
+    let store: AppsStore
+
+    private var repairTitle: String { tr("Repair cache", "إصلاح الكاش") }
+    private var planPresented: Binding<Bool> {
+        Binding<Bool>(get: { plan != nil }, set: { shown in if !shown { plan = nil } })
+    }
+    private var messagePresented: Binding<Bool> {
+        Binding<Bool>(get: { message != nil }, set: { shown in if !shown { message = nil } })
+    }
+    private var actionTitle: String {
+        plan?.restoring == true ? tr("Restore", "استرجاع") : tr("Quarantine listed files", "عزل الملفات المعروضة")
+    }
+    private var planDescription: String {
+        (plan?.restoring == true ? tr("Only your previously quarantined files listed below will be restored. Existing files are never overwritten.", "سيتم استرجاع ملفاتك المعزولة المعروضة فقط. لن يتم استبدال أي ملف موجود.") : tr("Only the listed Notes storage files will be quarantined after confirmation. This can reset local Notes cache. Login data is not targeted. This may not fix the crash.",
+                    "سيتم عزل ملفات Notes المعروضة فقط بعد التأكيد. قد يُعاد ضبط كاش Notes المحلي. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار."))
+                 + "\n\n" + (plan?.files.joined(separator: "\n") ?? "")
+    }
+    func body(content: Content) -> some View {
+        content
+            .alert(repairTitle, isPresented: planPresented) {
+                Button(L.t("choice.cancel"), role: .cancel) { plan = nil }
+                Button(actionTitle, action: performRepair)
+            } message: { Text(planDescription) }
+            .alert(repairTitle, isPresented: messagePresented) {
+                Button(MirsaTr.lit("OK")) { message = nil }
+            } message: { Text(message ?? "") }
+    }
+    private func performRepair() {
+        guard let currentPlan = plan, store.busy == nil else { return }
+        plan = nil
+        do {
+            let count: Int
+            if currentPlan.restoring { count = try MirsaGuestNotesRepair.restore(currentPlan) }
+            else { count = try MirsaGuestNotesRepair.quarantine(currentPlan) }
+            message = (currentPlan.restoring ? tr("Files restored", "تم استرجاع الملفات") : tr("Files quarantined", "تم عزل الملفات")) + " (\(count))."
+        } catch {
+            message = tr("Operation stopped. Quarantined files remain beside their originals with a .mirsa-quarantine timestamp suffix and can be restored from the menu.",
+                                    "توقفت العملية. الملفات المعزولة محفوظة بجانب الأصل بلاحقة .mirsa-quarantine وتاريخ العزل، ويمكن استرجاعها من القائمة.")
+        }
+    }
+}
+
 enum AppsSegment { case container, real, downloads }
 
 struct AppsTab: View {
@@ -325,31 +373,8 @@ struct AppsTab: View {
                 .presentationDetents([.large])
                 .mirsaSheetBackground()
         }
-        .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
-            get: { notesRepairPlan != nil }, set: { if !$0 { notesRepairPlan = nil } })) {
-            Button(L.t("choice.cancel"), role: .cancel) { notesRepairPlan = nil }
-            Button(notesRepairPlan?.restoring == true ? tr("Restore", "استرجاع") : tr("Quarantine listed files", "عزل الملفات المعروضة")) {
-                guard let plan = notesRepairPlan, store.busy == nil else { return }
-                notesRepairPlan = nil
-                do {
-                    let count: Int
-                    if plan.restoring { count = try MirsaGuestNotesRepair.restore(plan) }
-                    else { count = try MirsaGuestNotesRepair.quarantine(plan) }
-                    notesRepairMessage = (plan.restoring ? tr("Files restored", "تم استرجاع الملفات") : tr("Files quarantined", "تم عزل الملفات")) + " (\(count))."
-                } catch {
-                    notesRepairMessage = tr("Operation stopped. Quarantined files remain beside their originals with a .mirsa-quarantine timestamp suffix and can be restored from the menu.",
-                                            "توقفت العملية. الملفات المعزولة محفوظة بجانب الأصل بلاحقة .mirsa-quarantine وتاريخ العزل، ويمكن استرجاعها من القائمة.")
-                }
-            }
-        } message: {
-            Text((notesRepairPlan?.restoring == true ? tr("Only your previously quarantined files listed below will be restored. Existing files are never overwritten.", "سيتم استرجاع ملفاتك المعزولة المعروضة فقط. لن يتم استبدال أي ملف موجود.") : tr("Only the listed Notes storage files will be quarantined after confirmation. This can reset local Notes cache. Login data is not targeted. This may not fix the crash.",
-                    "سيتم عزل ملفات Notes المعروضة فقط بعد التأكيد. قد يُعاد ضبط كاش Notes المحلي. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار."))
-                 + "\n\n" + (notesRepairPlan?.files.joined(separator: "\n") ?? ""))
-        }
-        .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
-            get: { notesRepairMessage != nil }, set: { if !$0 { notesRepairMessage = nil } })) {
-            Button(MirsaTr.lit("OK")) { notesRepairMessage = nil }
-        } message: { Text(notesRepairMessage ?? "") }
+        .modifier(MirsaNotesRepairAlerts55(plan: $notesRepairPlan,
+                                          message: $notesRepairMessage, store: store))
         .sheet(item: $igQuarantineApp55) { app in
             MirsaIGQuarantineSheet55(app: app, store: store)
         }
