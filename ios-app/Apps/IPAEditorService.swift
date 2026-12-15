@@ -244,7 +244,7 @@ enum IPAEditorService {
 
     /// Removal is explicit and strict. Legacy reorder/disable choices remain signing-only.
     static func applyExistingLibraryEdits(_ edits: [ExistingLibraryEdit], to app: URL) throws {
-        let removals = edits.filter { !$0.removed.isEmpty }.map { ExistingLibraryEdit(owner: $0.owner, removed: $0.removed) }
+        let removals = edits.filter { !$0.removed.isEmpty }.map { ExistingLibraryEdit(owner: $0.owner, removed: $0.removed, expectedTargets: $0.expectedTargets) }
         if !removals.isEmpty {
             var plan = PersonalProjectOptions()
             plan.existingLibraryEdits = removals

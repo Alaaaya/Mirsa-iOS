@@ -162,7 +162,12 @@ enum ExistingLibraryPlan {
         for lib in group.entries {
             var edit = result.first { $0.owner == lib.owner } ?? ExistingLibraryEdit(owner: lib.owner)
             edit.removed.removeAll { $0 == lib.loadPath }
+            edit.expectedTargets?.removeValue(forKey: lib.loadPath)
             if selected {
+                guard let path = lib.bundledPath, let identity = lib.tweakIdentity else { continue }
+                var expected = edit.expectedTargets ?? [:]
+                expected[lib.loadPath] = ExistingLibraryExpectedTarget(bundledPath: path, tweakIdentity: identity)
+                edit.expectedTargets = expected
                 edit.removed.append(lib.loadPath)
                 edit.disabled?.removeAll { $0 == lib.loadPath }
                 edit.order.removeAll { $0 == lib.loadPath }

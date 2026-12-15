@@ -145,12 +145,18 @@ struct ExistingProjectLibrary: Codable, Identifiable, Equatable, Sendable {
     var injectionEvidence: String? = nil
 }
 /// Reset means clearing this plan. Original IPA bytes are never modified.
+struct ExistingLibraryExpectedTarget: Codable, Equatable, Sendable {
+    var bundledPath: String
+    var tweakIdentity: String
+}
 struct ExistingLibraryEdit: Codable, Equatable, Sendable {
     var owner: String
     var removed: [String] = []
     var order: [String] = []
     /// Optional so plans saved before disable support still decode.
     var disabled: [String]? = nil
+    /// Bound to the inspected target, so a later replacement cannot inherit its removal consent.
+    var expectedTargets: [String: ExistingLibraryExpectedTarget]? = nil
 }
 
 /// Shared copy for the certificate-only option and its recoverable device warning.
