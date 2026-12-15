@@ -167,11 +167,36 @@ jobs:
   build:
     if: ${{ always() && inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
     needs: [simulator, backend, native-hook-smoke]
-    runs-on: macos-26
+    # Standard free Intel runner, isolated fallback for hosted arm64 capacity.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: fad79ffd6d3fade8818e941332d56934951f3f00
           fetch-depth: 0
+      - name: Record pinned application source and fallback runner provenance
+        run: |
+          test "$MIRSA_SKIP_TESTS" = "1"
+          test '${{ inputs.compile_only }}' = 'true'
+          test "$(git rev-parse HEAD)" = "fad79ffd6d3fade8818e941332d56934951f3f00"
+          mkdir -p build
+          python3 - <<'PYPROVENANCE'
+          import json, os, pathlib, platform, subprocess
+          proof = {
+              "applicationSourceSHA": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "workflowSHA": os.environ["GITHUB_SHA"],
+              "workflowRef": os.environ["GITHUB_WORKFLOW_REF"],
+              "runID": os.environ["GITHUB_RUN_ID"],
+              "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+              "runnerLabel": "macos-26-intel",
+              "runnerName": os.environ.get("RUNNER_NAME"),
+              "hostArchitecture": platform.machine(),
+              "testsSkipped": True,
+              "reason": "Hosted macOS arm64 runner capacity failure on run 49578630944; application source unchanged."
+          }
+          pathlib.Path("build/workflow-source-provenance.json").write_text(json.dumps(proof, indent=2) + "\n")
+          print(json.dumps(proof, indent=2))
+          PYPROVENANCE
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -393,6 +418,7 @@ jobs:
             build/SigningMP3Codec-source.zip
             build/device.sha256
             build/source-revision.txt
+            build/workflow-source-provenance.json
             build/keyboard-library-signatures.json
           if-no-files-found: error
 
