@@ -99,6 +99,8 @@ struct AppsTab: View {
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
     @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
+    @State private var diagnosticShareURL: URL?
+    @State private var diagnosticExporting = false
     @State private var shortcutError: String?
     @State private var showCalculator = false
     @State private var pendingPrivateLaunch: ManagedApp?
@@ -337,6 +339,7 @@ struct AppsTab: View {
             Button(MirsaTr.lit("OK")) { notesRepairMessage = nil }
         } message: { Text(notesRepairMessage ?? "") }
         .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
+        .sheet(item: Binding(get: { diagnosticShareURL.map { ForgeShareItem(url: $0) } }, set: { _ in diagnosticShareURL = nil })) { ForgeShareSheet(url: $0.url) }
         .alert(tr("Home Screen", "الشاشة الرئيسية"), isPresented: Binding(get: { shortcutError != nil }, set: { if !$0 { shortcutError = nil } })) {
             Button(MirsaTr.lit("OK")) { shortcutError = nil }
         } message: { Text(shortcutError ?? "") }
@@ -585,6 +588,24 @@ struct AppsTab: View {
                 }
             } label: { Label(tr("Export file list", "تصدير قائمة الملفات"), systemImage: "doc.text.magnifyingglass") }
             .disabled(store.busy != nil)
+            Button {
+                guard !diagnosticExporting else { return }
+                diagnosticExporting = true
+                let bundleID = app.id
+                let root = AppsStore.dataDir(bundleID)
+                Task {
+                    defer { diagnosticExporting = false }
+                    do {
+                        let output = try await Task.detached {
+                            try GuestProvenanceDiagnostic.export(bundleID: bundleID, guestRoot: root)
+                        }.value
+                        diagnosticShareURL = output
+                    } catch {
+                        notesRepairMessage = tr("Could not export guest diagnostics. Guest data was not changed.", "تعذر تصدير تشخيص الحاوية. لم تتغير بيانات التطبيق.")
+                    }
+                }
+            } label: { Label(tr("Export guest diagnostics", "تصدير تشخيص الحاوية"), systemImage: "stethoscope") }
+            .disabled(store.busy != nil || diagnosticExporting)
             Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
             Button { shortcutError = HomeShortcut.add(app) } label: {
                 Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")
