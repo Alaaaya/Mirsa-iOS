@@ -46,6 +46,8 @@ extension AppsStore {
     /// Explicit manual result. Partial ZIPs are restorable but cannot authorize deletion.
     @discardableResult
     func backupDataResult(_ app: ManagedApp, quiet: Bool = false) async -> GuestBackup55.Outcome? {
+        guard let activity = beginBackupActivity55() else { return nil }
+        defer { endBackupActivity55(activity) }
         let fm = FileManager.default
         // Canonicalize only the OS-provided host home, never guest ancestry.
         let data = Self.hostSandboxRoot.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data", isDirectory: true)
@@ -85,6 +87,10 @@ extension AppsStore {
     /// Strict deletion-only backup gate. No data is treated differently from an
     /// unreadable directory; the latter must stop deletion, including quiet mode.
     func backupDataForDeletion(_ app: ManagedApp) async throws {
+        guard let activity = beginBackupActivity55() else {
+            throw GuestDeletionSafety.Failure(message: "Close Instagram recovery before backing up for deletion. Nothing was deleted.")
+        }
+        defer { endBackupActivity55(activity) }
         let data = Self.dataDir(app.id)
         guard let before = try GuestDeletionSafety.identity(data) else { return }
         guard before.type == UInt32(S_IFDIR) else {
@@ -138,6 +144,8 @@ extension AppsStore {
 
     /// Replaces the app's data with a backup. The current data is backed up first.
     func restoreData(_ app: ManagedApp, from backup: DataBackup) async {
+        guard let activity = beginBackupActivity55() else { return }
+        defer { endBackupActivity55(activity) }
         let fm = FileManager.default
         busy = tr("Restoring…", "عم يرجّع النسخة…")
         defer { busy = nil }
@@ -215,6 +223,8 @@ struct BackupsSheet: View {
                             }
                         }
                         .onDelete { idx in
+                            guard let activity = store.beginBackupActivity55() else { return }
+                            defer { store.endBackupActivity55(activity) }
                             for i in idx { try? FileManager.default.removeItem(at: list[i].url) }
                             list = store.backups(for: app)
                         }

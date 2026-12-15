@@ -1424,9 +1424,31 @@ final class AppsStore: ObservableObject {
     // Synchronous owner token held across the recovery preview/confirmation sheet.
     private var igQuarantineLease55: UUID?
     private var igQuarantineLeaseBusy55: String?
+    private var backupActivities55: Set<UUID> = []
+
+    // MainActor reservations, acquired synchronously before any backup suspension.
+    // Nested quiet backups are intentional; only quarantine excludes these leases.
+    func beginBackupActivity55() -> UUID? {
+        guard igQuarantineOperationsAllowed55() else { return nil }
+        let token = UUID()
+        backupActivities55.insert(token)
+        return token
+    }
+
+    func endBackupActivity55(_ token: UUID) {
+        backupActivities55.remove(token)
+    }
+
+    private func igQuarantineOperationsAllowed55() -> Bool {
+        guard igQuarantineLease55 == nil else {
+            error = "Close Instagram recovery before starting another operation."
+            return false
+        }
+        return true
+    }
 
     func beginIGQuarantineLease55() -> UUID? {
-        guard igQuarantineLease55 == nil, containerOperationsAllowed(), busy == nil,
+        guard igQuarantineLease55 == nil, backupActivities55.isEmpty, containerOperationsAllowed(), busy == nil,
               pending == nil, !pendingInstallInProgress, containerReplacementInFlight == nil,
               deletingApps.isEmpty, guestLaunchSigningToken == nil,
               guestLaunchReservationToken == nil,
@@ -1452,6 +1474,7 @@ final class AppsStore: ObservableObject {
     private var containerRecoveryFailure: String?
 
     private func containerOperationsAllowed() -> Bool {
+        guard igQuarantineOperationsAllowed55() else { return false }
         guard let failure = containerRecoveryFailure else { return true }
         error = "Container recovery is required before continuing. " + failure
         return false
@@ -1714,6 +1737,7 @@ final class AppsStore: ObservableObject {
                 outcome: activitySucceeded ? .success : operationOutcome)
         }
         guard await ensureSession() else { return false }
+        guard igQuarantineOperationsAllowed55() else { return false }
         busy = L.t("busy.signing")
         defer { busy = nil }
         let fm = FileManager.default
@@ -1983,6 +2007,7 @@ final class AppsStore: ObservableObject {
     // MARK: Real apps
 
     private func installAsReal(_ app: inout ManagedApp, vm: AppViewModel?, feedback: Bool = true) async -> Bool {
+        guard igQuarantineOperationsAllowed55() else { return false }
         MirsaInstallActivity.shared.setPhase(.signing, title: app.name)
         var activitySucceeded = false
         let operation = MirsaOperationProgress.shared.begin(appID: app.id, phase: .signing)
@@ -2008,7 +2033,9 @@ final class AppsStore: ObservableObject {
             }
             return false
         }
+        guard igQuarantineOperationsAllowed55() else { return false }
         guard await ensureSession() else { return false }
+        guard igQuarantineOperationsAllowed55() else { return false }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
         let ipa = Self.originalIPA(app.id).path
@@ -2123,7 +2150,11 @@ final class AppsStore: ObservableObject {
     // MARK: Move / delete
 
     func move(_ app: ManagedApp, to location: AppLocation, vm: AppViewModel?) async {
-        guard containerOperationsAllowed() else { return }
+        guard containerOperationsAllowed(), busy == nil else { return }
+        // Hold the same exclusion reservation across nested installer awaits and
+        // the final local removal, including the child's busy-state teardown.
+        guard let activity = beginBackupActivity55() else { return }
+        defer { endBackupActivity55(activity) }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor first."
             return
@@ -2276,6 +2307,7 @@ final class AppsStore: ObservableObject {
             return
         }
         guard await ensureSession() else { return }
+        guard igQuarantineOperationsAllowed55() else { return }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
         let fm = FileManager.default
