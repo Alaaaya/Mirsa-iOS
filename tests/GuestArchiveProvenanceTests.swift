@@ -1,5 +1,5 @@
 import XCTest
-import ZIPFoundation
+@testable import ZIPFoundation
 #if canImport(Darwin)
 import Darwin
 #else
@@ -110,4 +110,36 @@ final class GuestArchiveProvenanceTests: XCTestCase {
         XCTAssertNotNil(result.match?["sha256Unavailable"])
         XCTAssertEqual(result.hashedBytes, 0)
     }
+    // Upstream 0.9.21 ZIP64 overflow regression resource, embedded for reproducibility.
+    // These malformed inputs must never be run in-process against 0.9.20.
+    func testZIP64DescriptorOffsetOverflowRegression() throws {
+        let root = try fixture()
+        let path = root.appendingPathComponent("overflow.ipa")
+        try XCTUnwrap(Data(base64Encoded: "UEsDBC0ACAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAYVBLAQItAC0ACAAAAAAAAAAAAAAA//////////8BABQAAAAAAAAAAAAAAAAAAABhAQAQAP////////////////////9QSwUGAAAAAAEAAQBDAAAAHwAAAAAA")).write(to: path)
+        let archive = try Archive(url: path, accessMode: .read)
+        XCTAssertEqual(archive.map { $0.path }, ["a"])
+        let fd = open(path.path, O_RDONLY | O_NOFOLLOW)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        defer { close(fd) }
+        XCTAssertThrowsError(try GuestArchiveProvenance.inspect(fd: fd, remainingHashBytes: 1024)) { error in
+            XCTAssertTrue(String(describing: error).contains("root Info.plist absent"))
+        }
+    }
+
+    func testTruncatedDeflateTerminatesWithCorruption() throws {
+#if os(Linux)
+        // Nonfinal stored deflate block followed by premature provider EOF.
+        let truncated = Data([0x00, 0x03, 0x00, 0xfc, 0xff, 0x41, 0x42, 0x43])
+        var calls = 0
+        XCTAssertThrowsError(try Data.decode(bufferSize: 32768, skipCRC32: true,
+            provider: { _, _ in
+                calls += 1
+                return calls == 1 ? truncated : Data()
+            }, consumer: { _ in })) { error in
+                XCTAssertEqual(error as? Data.CompressionError, .corruptedData)
+            }
+        XCTAssertEqual(calls, 2)
+#endif
+    }
+
 }

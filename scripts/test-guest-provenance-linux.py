@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run actual diagnostic Swift helpers + real ZIPFoundation 0.9.20 on Linux.
+"""Run actual diagnostic Swift helpers + real ZIPFoundation 0.9.21 on Linux.
 CryptoKit ONLY is substituted with an OpenSSL-backed fixture shim.
 This verifies IO/privacy behavior, not hostile-ZIP crash resistance or iOS compilation.
 
@@ -9,7 +9,7 @@ python3 scripts/test-guest-provenance-linux.py \
   --zip-source /tmp/guest-archive-qa/ZIPFoundation
 
 Obtain the dependency separately if absent:
-git clone --depth 1 --branch 0.9.20 https://github.com/weichsel/ZIPFoundation.git /tmp/guest-archive-qa/ZIPFoundation
+git clone --depth 1 --branch 0.9.21 https://github.com/weichsel/ZIPFoundation.git /tmp/guest-archive-qa/ZIPFoundation
 """
 import argparse
 import glob
@@ -19,7 +19,7 @@ import re
 import subprocess
 import tempfile
 
-PIN = "22787ffb59de99e5dc1fbfe80b19c97a904ad48d"
+PIN = "e7048f0569f0ba37df26f8357f560b9d25e9a284"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--swift-root", type=Path, required=True)
 parser.add_argument("--zip-source", type=Path, required=True)
@@ -29,11 +29,11 @@ zip_source = args.zip_source.resolve()
 swift = args.swift_root.resolve() / "bin"
 
 def run(command, **kwargs):
-    subprocess.run([str(x) for x in command], check=True, **kwargs)
+    subprocess.run([str(x) for x in command], check=True, timeout=180, **kwargs)
 
 actual = subprocess.check_output(["git", "-C", str(zip_source), "rev-parse", "HEAD"], text=True).strip()
 if actual != PIN:
-    raise SystemExit("ZIPFoundation checkout must be exact 0.9.20 " + PIN)
+    raise SystemExit("ZIPFoundation checkout must be exact 0.9.21 " + PIN)
 run([swift / "swift", "build", "-c", "debug", "-j", "2"], cwd=zip_source)
 production_files = [repo / "ios-app/Apps/GuestProvenanceDiagnostic.swift",
                     repo / "ios-app/Apps/GuestArchiveProvenance.swift"]
@@ -87,5 +87,5 @@ with tempfile.TemporaryDirectory(prefix="guest-provenance-tests-") as temp:
     run([swift / "swiftc", *flags, production, work / "main.swift", *objects,
          "-lz", "-o", work / "fixtures"])
     run([work / "fixtures"])
-    print(f"PASS {count} executable fixtures using real ZIPFoundation 0.9.20 and OpenSSL CryptoKit-only shim")
+    print(f"PASS {count} executable fixtures using real ZIPFoundation 0.9.21 and OpenSSL CryptoKit-only shim")
     print("NOT VERIFIED: native iOS typecheck, Darwin FD aliases, hostile-ZIP parser trap/stall resistance")
