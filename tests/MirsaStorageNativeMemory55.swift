@@ -8,8 +8,49 @@ import Darwin
 #endif
 
 enum NativeFixture {
-    static let anchor = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-        .appendingPathComponent("mirsa-memory55-" + UUID().uuidString)
+    // Match production's trusted home anchor, never canonicalize arbitrary roots.
+    static let anchor: URL = {
+        #if canImport(Darwin)
+        var template = Array((NSHomeDirectory() + "/.mirsa-memory55-XXXXXX").utf8CString)
+        guard let path = mkdtemp(&template) else { fatalError("exclusive fixture mkdtemp failed") }
+        return URL(fileURLWithPath: String(cString: path), isDirectory: true)
+        #else
+        fatalError("Darwin required")
+        #endif
+    }()
+    static func pathPreflight() {
+        #if canImport(Darwin)
+        func emit(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+        func inspect(_ label: String, _ url: URL) {
+            emit("PATH_PREFLIGHT " + label + " path=" + url.path)
+            var fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            defer { if fd >= 0 { close(fd) } }
+            var prefix = ""
+            for part in url.path.split(separator: "/") {
+                prefix += "/" + part
+                var info = stat()
+                errno = 0
+                let ls = lstat(prefix, &info)
+                let le = errno
+                errno = 0
+                let next = fd >= 0 ? openat(fd, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1
+                let oe = errno
+                emit("PATH_COMPONENT path=\(prefix) lstat=\(ls) lstat_errno=\(le) mode=\(info.st_mode) uid=\(info.st_uid) openat=\(next) errno=\(oe)")
+                if next < 0 { break }
+                close(fd); fd = next
+            }
+        }
+        let outside = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        inspect("former-outside-temp", outside)
+        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL
+        inspect("actual-home", home)
+        inspect("resolved-trusted-home", home.resolvingSymlinksInPath())
+        inspect("exclusive-fixture", anchor)
+        let pinned = open(home.resolvingSymlinksInPath().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        emit("TRUSTED_HOME_OPEN fd=\(pinned) errno=\(errno)")
+        if pinned >= 0 { close(pinned) }
+        #endif
+    }
     static let root: URL = {
         var url = anchor
         #if canImport(Darwin)
@@ -178,6 +219,7 @@ enum NativeFixture {
             guard CommandLine.arguments.count == 2 else { throw NSError(domain: "NativeMemory55", code: 3) }
             let mode = CommandLine.arguments[1]
             baseline = try NativeFixture.peakRSS()
+            NativeFixture.pathPreflight()
             let root = NativeFixture.root
             try NativeFixture.fm.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? NativeFixture.fm.removeItem(at: NativeFixture.anchor) } // ONLY this newly-created fixture tree.

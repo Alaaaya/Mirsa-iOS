@@ -122,7 +122,15 @@ def main():
             print("PASS syntax/extraction preflight ONLY; no native compilation/RSS/crypto execution")
         else:
             binary = str(Path(temp) / "storage-native-memory55")
-            flags = ["-O", "-swift-version", "5", "-parse-as-library"]
+            sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
+            compiler = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "swiftc"], text=True).strip()
+            sdkflags = ["-sdk", sdk, "-target", "x86_64-apple-macosx13.0"]
+            pre = Path(temp) / "preflight.swift"
+            pre.write_text('import Foundation\nimport CryptoKit\nprint(ProcessInfo.processInfo.operatingSystemVersionString)\nprint(SHA256.hash(data: Data("native".utf8)))\n')
+            subprocess.run([compiler, *sdkflags, str(pre), "-o", str(Path(temp) / "preflight")], check=True)
+            report["sdk_preflight"] = subprocess.check_output([str(Path(temp) / "preflight")], text=True)
+            report["sdk"] = sdk
+            flags = [*sdkflags, "-O", "-swift-version", "5", "-parse-as-library"]
             subprocess.run([compiler, *flags, *sources, "-o", binary], check=True)
             report["compiler"] = subprocess.check_output([compiler, "--version"], text=True).strip()
             report["compiler_flags"] = flags
@@ -141,6 +149,7 @@ def main():
                     else:
                         result = rows[0]
                         result["returncode"] = run.returncode
+                        result["native_path_preflight"] = run.stderr
                     if run.returncode != 0 or result.get("peak_rss_bytes", -1) <= 0 or result.get("peak_rss_bytes", 0) > report["limit_bytes"]:
                         result["passed"] = False
                 except subprocess.TimeoutExpired:
