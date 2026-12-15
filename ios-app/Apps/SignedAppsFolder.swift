@@ -337,6 +337,12 @@ struct SignedAppsFolderView: View {
     static var title: String { personalText("Signed apps", "التطبيقات الموقّعة") }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @EnvironmentObject private var vm: AppViewModel
+    @ObservedObject private var store = AppsStore.shared
+    @State private var containerImport: SignedAppsCatalog.Item?
+    @State private var containerPreparing = false
+    @State private var containerCommitting = false
+    @State private var containerStatus: String?
     @State private var items: [SignedAppsCatalog.Item] = []
     @State private var loading = true
     @State private var error: String?
@@ -432,13 +438,14 @@ struct SignedAppsFolderView: View {
                                         .accessibilityLabel(SignedFolderLabels.install + " " + item.name)
                                         .accessibilityIdentifier("signed-file-install")
                                         Button {
-                                            Task { await AppsStore.shared.importIPA(from: item.url) }
+                                            beginContainerImport(item)
                                         } label: {
                                             MirsaRoundIcon(systemName: "plus.app")
                                         }
                                         .buttonStyle(.mirsaPress)
                                         .accessibilityLabel(SignedFolderLabels.addToApps + " " + item.name)
                                         .accessibilityIdentifier("signed-file-add-to-apps")
+                                        .disabled(containerPreparing || containerImport != nil || containerCommitting || store.busy != nil || store.pending != nil)
                                     }
                                     Button {
                                         guard SignedAppsCatalog.available(item.url) else {
@@ -502,8 +509,48 @@ struct SignedAppsFolderView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if containerPreparing || containerCommitting || store.pendingInstallInProgress {
+                HStack {
+                    ProgressView().tint(.white)
+                    Text(store.pendingInstallMessage ?? store.busy ?? personalText("Preparing installation…", "عم حضّر التثبيت…"))
+                }.padding().frame(maxWidth: .infinity).background(LCPalette.bg)
+                    .accessibilityIdentifier("signed-container-progress")
+            } else if let status = store.pendingInstallMessage ?? containerStatus {
+                Text(status).font(.footnote).padding().frame(maxWidth: .infinity)
+                    .background(LCPalette.bg).accessibilityIdentifier("signed-container-result")
+            }
+        }
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(containerPreparing || containerCommitting || store.pendingInstallInProgress)
+        .sheet(item: $containerImport, onDismiss: {
+            if !containerCommitting { store.cancelPending() }
+            store.explicitIncomingInstall = false
+        }) { _ in
+            if let pending = store.pending {
+                InstallChoiceSheet(pending: pending, store: store) { location in
+                    // Latch before scheduling or dismissing. The pending files belong
+                    // to commitPending from here, never the sheet dismissal callback.
+                    guard !containerCommitting else { return }
+                    containerCommitting = true
+                    Task { @MainActor in
+                        let success = await store.commitPending(to: location, vm: vm)
+                        if store.pending == nil { containerImport = nil }
+                        containerStatus = success
+                            ? personalText("Installation completed.", "تم التثبيت.")
+                            : store.pendingInstallMessage ?? store.error ?? personalText("Installation did not complete. Try again.", "ما اكتمل التثبيت. جرّب مرة تانية.")
+                        containerCommitting = false
+                    }
+                }
+                .presentationDetents([.large])
+            }
+        }
+        .onChange(of: store.pending?.id) { _, id in
+            if id == nil, containerImport != nil, !containerCommitting {
+                containerImport = nil
+            }
+        }
         .task { await reload() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await reload() } }
@@ -532,6 +579,34 @@ struct SignedAppsFolderView: View {
         .sheet(item: $sharing) { item in
             // Export the existing retained IPA, never the original unsigned import.
             PersonalSignedShare(url: item.url)
+        }
+    }
+
+    /// Keep chooser ownership on this folder rather than the obscured Apps tab.
+    @MainActor private func beginContainerImport(_ item: SignedAppsCatalog.Item) {
+        guard !containerPreparing, !containerCommitting, containerImport == nil,
+              store.busy == nil, store.pending == nil, !store.explicitIncomingInstall else {
+            containerStatus = personalText("Finish the current import first.", "خلّص الاستيراد الحالي أولاً.")
+            return
+        }
+        guard SignedAppsCatalog.available(item.url) else {
+            containerStatus = personalText("This signed file is no longer available.", "ملف التوقيع ما عاد متاح.")
+            return
+        }
+        containerPreparing = true
+        containerStatus = nil
+        store.error = nil
+        // Reserve the chooser before the import publishes pending. AppsView must
+        // not try to present another sheet beneath the signed-folder sheet.
+        store.explicitIncomingInstall = true
+        Task { @MainActor in
+            await store.importIPA(from: item.url)
+            containerPreparing = false
+            if store.pending != nil { containerImport = item }
+            else {
+                store.explicitIncomingInstall = false
+                containerStatus = store.error ?? personalText("Couldn’t prepare installation.", "ما قدرت حضّر التثبيت.")
+            }
         }
     }
 

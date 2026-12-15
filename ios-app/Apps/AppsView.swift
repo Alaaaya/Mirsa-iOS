@@ -990,6 +990,8 @@ struct InstallChoiceSheet: View {
     @State private var resolvingDefault = false
     @State private var certificateError: String?
     @State private var certificateRetainedURL: URL?
+    @EnvironmentObject private var vm: AppViewModel
+    @State private var resolvingContainerConflict = false
 
     var body: some View {
         ZStack {
@@ -998,6 +1000,12 @@ struct InstallChoiceSheet: View {
                 VStack(spacing: 18) {
                     Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
                     appHeader
+                    if let status = store.pendingInstallMessage ?? store.error {
+                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("install-choice-status")
+                    }
+                    if store.pendingInstallInProgress || resolvingContainerConflict { ProgressView() }
                     Button { showEditor = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "slider.horizontal.3").font(.title3)
@@ -1126,6 +1134,29 @@ struct InstallChoiceSheet: View {
             // A Mirsa AI «Inject» choice opens the editor with its tweak already checked.
             if store.injectTweakIDs != nil || current.replacingContainerID != nil { showEditor = true }
         }
+        .confirmationDialog(
+            tr("This container already exists", "الحاوية موجودة مسبقاً"),
+            isPresented: Binding(get: { store.containerInstallConflict != nil }, set: { _ in }),
+            titleVisibility: .visible,
+            presenting: store.containerInstallConflict
+        ) { conflict in
+            if conflict.canReplaceKeepingData {
+                Button(tr("Replace existing app, keep its data", "استبدال التطبيق الحالي مع إبقاء بياناته")) {
+                    resolveContainerConflict(.replaceKeepingData)
+                }
+            }
+            Button(tr("Install a separate copy with new data", "تثبيت نسخة منفصلة ببيانات جديدة")) {
+                resolveContainerConflict(.newIsolated)
+            }
+            Button(tr("Cancel", "إلغاء"), role: .cancel) {
+                resolveContainerConflict(.cancel)
+            }
+        } message: { conflict in
+            Text(conflict.incomingName + "\n" + conflict.existingID + "\n" +
+                 tr("Replacing keeps this exact guest’s data. A separate copy uses an isolated identity and new data. Cancel changes nothing.",
+                    "الاستبدال بيحافظ على بيانات هالحاوية نفسها. النسخة المنفصلة إلها هوية وبيانات جديدة. الإلغاء ما بيغيّر شي."))
+        }
+        .interactiveDismissDisabled(store.pendingInstallInProgress || resolvingContainerConflict)
         .sheet(isPresented: $showLogin, onDismiss: {
             if let l = afterLogin, store.account != nil {
                 afterLogin = nil
@@ -1137,8 +1168,18 @@ struct InstallChoiceSheet: View {
         }
     }
 
+    private func resolveContainerConflict(_ choice: ContainerInstallConflictChoice) {
+        guard !resolvingContainerConflict, !store.pendingInstallInProgress else { return }
+        resolvingContainerConflict = true
+        Task { @MainActor in
+            _ = await store.resolveContainerInstallConflict(choice, vm: vm)
+            resolvingContainerConflict = false
+        }
+    }
+
     private func dismissThen(_ l: AppLocation) {
-        guard store.busy == nil, !certificateSigning.running,
+        guard store.busy == nil, !store.pendingInstallInProgress, !resolvingContainerConflict,
+              store.containerInstallConflict == nil, !certificateSigning.running,
               current.replacingContainerID == nil || l == .container else { return }
         if store.account == nil && !store.hasSavedLogin {
             afterLogin = l
