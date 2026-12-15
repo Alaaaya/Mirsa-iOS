@@ -13,6 +13,8 @@ import plistlib
 import subprocess
 import sys
 import time
+import tempfile
+from unittest.mock import patch
 import unittest
 import uuid
 
@@ -106,6 +108,13 @@ def actual_gate():
         app = output / phase / 'Mirsa.app'
         app.parent.mkdir()
         command(['ditto', str(output / 'DerivedData/Build/Products/Debug-iphonesimulator/Mirsa.app'), str(app)])
+        # Xcode puts simulator fixture entitlements in a separate simulated
+        # section, but its ad-hoc code signature has an empty entitlement set.
+        # Sign each copied disposable app explicitly so the signature check
+        # below validates real signed entitlements, not an inferred identity.
+        command(['codesign', '--force', '--sign', '-', '--entitlements',
+                 str(root / 'scripts/session-reset46-simulator-only.entitlements'),
+                 '--generate-entitlement-der', str(app)], log=output / (phase + '-sign.log'))
         identity, actual_build = signed_identity(app)
         require(actual_build == build, 'xcodebuild did not create the requested build identifier')
         apps.append(app)
@@ -147,6 +156,45 @@ def actual_gate():
         # Only the disposable simulator created by this invocation is removed.
         subprocess.run(['xcrun', 'simctl', 'shutdown', device], capture_output=True, timeout=60)
         subprocess.run(['xcrun', 'simctl', 'delete', device], capture_output=True, timeout=60)
+
+
+class SignedIdentityTests(unittest.TestCase):
+    def identity(self, entitlements):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory)
+            (app / 'Info.plist').write_bytes(plistlib.dumps({
+                'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleVersion': '850001'}))
+            with patch(__name__ + '.command', side_effect=[b'', plistlib.dumps(entitlements)]):
+                return signed_identity(app)
+
+    def test_exact_signed_identity(self):
+        result, build = self.identity({
+            'com.apple.developer.team-identifier': 'QASESSION46',
+            'application-identifier': 'QASESSION46.com.alaa.mirsa',
+            'keychain-access-groups': ['QASESSION46.com.alaa.mirsa']})
+        self.assertEqual(result, ('com.alaa.mirsa', 'QASESSION46',
+                                  'QASESSION46.com.alaa.mirsa', ('QASESSION46.com.alaa.mirsa',)))
+        self.assertEqual(build, '850001')
+
+    def test_missing_signed_entitlements_rejected(self):
+        expected = {'com.apple.developer.team-identifier': 'QASESSION46',
+                    'application-identifier': 'QASESSION46.com.alaa.mirsa',
+                    'keychain-access-groups': ['QASESSION46.com.alaa.mirsa']}
+        for key in expected:
+            with self.subTest(key=key), self.assertRaises(KeyError):
+                self.identity({k: v for k, v in expected.items() if k != key})
+        with self.assertRaises(KeyError):
+            self.identity({})
+
+    def test_mismatched_signed_identity_rejected(self):
+        expected = {'com.apple.developer.team-identifier': 'QASESSION46',
+                    'application-identifier': 'QASESSION46.com.alaa.mirsa',
+                    'keychain-access-groups': ['QASESSION46.com.alaa.mirsa']}
+        for key, value in (('com.apple.developer.team-identifier', 'OTHERTEAM'),
+                           ('application-identifier', 'QASESSION46.other.bundle'),
+                           ('keychain-access-groups', ['OTHERTEAM.com.alaa.mirsa'])):
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'expected isolated simulator signing identity missing'):
+                self.identity(dict(expected, **{key: value}))
 
 
 class ReceiptTests(unittest.TestCase):

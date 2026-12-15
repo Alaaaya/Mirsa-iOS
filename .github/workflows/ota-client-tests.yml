@@ -107,5 +107,6 @@ jobs:
             build/ota-tests.log
             build/source-sha.txt
             build/SessionReplacement50/*-build.log
+            build/SessionReplacement50/*-sign.log
             build/SessionReplacement50/*-receipt.json
             build/SessionReplacement50/proof.json
