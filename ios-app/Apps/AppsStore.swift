@@ -1425,7 +1425,7 @@ final class AppsStore: ObservableObject {
                 defaults.removeObject(forKey: "mirsa.install.selfPreviousBuild")
             }
             let path = copy.path
-            let selfIntent = Self.isSetupMode ? "setupInstall45" : "updateInstall"
+            let selfIntent = Self.isSetupMode ? "setupInstall45" : (source == nil ? "selfRenew54" : "updateInstall")
             let o = try await Task.detached {
                 try SideloadService.install(appPath: path, explicitIntent: selfIntent) { f, stage in
                     Task { @MainActor in

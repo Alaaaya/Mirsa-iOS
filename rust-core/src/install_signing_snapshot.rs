@@ -117,7 +117,7 @@ impl Snapshot {
 fn parse_intent(intent: &str) -> Result<Option<plan::Intent>, String> {
     match intent {
         "signOnly" => Ok(None), "freshInstall" => Ok(Some(plan::Intent::FreshInstall)),
-        "updateInstall" => Ok(Some(plan::Intent::UpdateInstall)),
+        "updateInstall" | "selfRenew54" => Ok(Some(plan::Intent::UpdateInstall)),
         _ => Err("Unknown install_intent. Use signOnly, freshInstall or updateInstall.".into()),
     }
 }
@@ -145,8 +145,9 @@ pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
     }).collect::<Result<BTreeMap<_, _>, String>>()?;
     let mut client = tunnel.connect_installation_proxy(logger).await
         .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
-    let apps = client.get_apps(Some("Any"), Some(ids.iter().cloned().collect())).await
+    let mut apps = client.get_apps(Some("Any"), Some(ids.iter().cloned().collect())).await
         .map_err(|_| "Update signing stopped: actual installed metadata is unavailable. Nothing was changed.")?;
+    if requested == "selfRenew54" { super::recover_self_extensions(root, &mut apps)?; }
     let intent = if requested == "setupInstall45" {
         super::setup_route45::select(target, &ids, Ok(&apps))?
     } else { intent.unwrap_or_else(|| if apps.contains_key(target) {

@@ -615,6 +615,8 @@ async fn install(
     let expires = profile_expiry(&signed);
     if install_intent == "setupInstall45" {
         crate::personal_sign::install_identity::preflight_setup(&signed, &mut tunnel, logger, &identity_snapshot).await?;
+    } else if install_intent == "selfRenew54" {
+        crate::personal_sign::install_identity::preflight_self_renew(&signed, &mut tunnel, logger).await?;
     } else {
         crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
     }
@@ -1011,8 +1013,8 @@ pub unsafe extern "C" fn al_sl_install_intent43(
     let c = SendPtr(ctx as usize);
     let pcb = progress_cb.map(|f| SendPtr(f as usize));
     let res = guarded("al_sl_install_intent43", move || {
-        if !matches!(intent.as_str(), "freshInstall" | "updateInstall" | "setupInstall45") {
-            return Err("Explicit install intent must be freshInstall, updateInstall or setupInstall45.".into());
+        if !matches!(intent.as_str(), "freshInstall" | "updateInstall" | "setupInstall45" | "selfRenew54") {
+            return Err("Explicit install intent must be freshInstall, updateInstall, setupInstall45 or selfRenew54.".into());
         }
         let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };
         let progress = move |f: f64, stage: &str| {

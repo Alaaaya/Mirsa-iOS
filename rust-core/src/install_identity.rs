@@ -228,6 +228,94 @@ fn installed<'a>(apps: &'a HashMap<String, Value>, id: &str, main: &str) -> Opti
         _ => None,
     }
 }
+/// Only native self-renewal may fill an OS-omitted extension entry. The trust
+/// root is the executing binary's installed bundle, never the mutable signing
+/// copy, a downloaded IPA, a caller-supplied path or a profile's broad grants.
+fn recover_self_extensions(root: &Path, apps: &mut HashMap<String, Value>) -> Result<(), String> {
+    let fail = |reason: &str| format!("Self renewal stopped to preserve existing data: {reason}. Nothing was uninstalled.");
+    if !cfg!(target_os = "ios") {
+        return Err(fail("the executing installed bundle is unavailable"));
+    }
+    let executable = std::env::current_exe().and_then(std::fs::canonicalize)
+        .map_err(|_| fail("the executing installed bundle is unavailable"))?;
+    let running = executable.parent().filter(|p| p.extension().and_then(|s| s.to_str()) == Some("app"))
+        .ok_or_else(|| fail("the executing installed bundle is unavailable"))?;
+    let running_nodes = nested::inventory(running, &super::Options::default())
+        .map_err(|_| fail("the installed bundle inventory is unreadable"))?;
+    let running_main = running_nodes.iter().find(|n| n.path == running)
+        .ok_or_else(|| fail("the installed main bundle is unknown"))?;
+    if running_main.executable().and_then(|p| std::fs::canonicalize(p).map_err(|e| e.to_string()))
+        .map_err(|_| fail("the installed executable is unknown"))? != executable {
+        return Err(fail("the installed executable differs"));
+    }
+    let candidates = nested::inventory(root, &super::Options::default())
+        .map_err(|_| fail("the renewal inventory is unreadable"))?;
+    let candidate_paths = candidates.iter().filter(|n| !n.framework).map(|n| {
+        let path = n.path.strip_prefix(root).map_err(|_| fail("the renewal bundle path differs"))?;
+        Ok((path.to_path_buf(), n.id.clone()))
+    }).collect::<Result<std::collections::BTreeMap<_, _>, String>>()?;
+    // Reads effective Mach-O signed entitlements for main and each child, and
+    // checks their own embedded profiles only as authorization constraints.
+    // Wildcard profile app/keychain grants are NEVER used as effective values.
+    let observed = signed_identities(running).map_err(|_| fail("the installed signed identity is unreadable or unauthorized"))?;
+    let running_paths = observed.iter().map(|s| (s.relative_path.clone(), s.id.clone()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if candidate_paths != running_paths || candidates.iter().find(|n| n.path == root)
+        .map(|n| n.id.as_str()) != Some(running_main.id.as_str()) {
+        return Err(fail("the renewal bundle IDs or nested locations differ from the executing app"));
+    }
+    let main = &observed[0].id;
+    let main_metadata = apps.get(main).ok_or_else(|| fail("the installed main app was not observed on the paired device"))?;
+    let old_main = Identity::installed(main_metadata);
+    if compare(Some(&old_main), &observed[0].identity, true).0 != Decision::ObservedMatch {
+        return Err(fail("the paired device main identity or data access groups differ or are unknown"));
+    }
+    // Validate the entire observation before adding anything. Existing Lookup
+    // entries win, including conflicts/unreadable entries. Only absent direct
+    // PlugIns/*.appex metadata can be recovered, never unrelated apps or nodes.
+    let mut missing = Vec::new();
+    for s in observed.iter().skip(1) {
+        let mut entries = Vec::new();
+        if let Some(value) = apps.get(&s.id) { entries.push(value); }
+        if let Some(plugins) = apps.get(main).and_then(Value::as_dictionary).and_then(|d| d.get("PlugIns")) {
+            match plugins {
+                Value::Dictionary(d) => { if let Some(value) = d.get(&s.id) { entries.push(value); } }
+                Value::Array(a) => entries.extend(a.iter().filter(|v| v.as_dictionary()
+                    .and_then(|d| d.get("CFBundleIdentifier")).and_then(Value::as_string) == Some(s.id.as_str()))),
+                _ => return Err(fail("observed extension inventory is unreadable")),
+            }
+        }
+        for value in &entries {
+            let old = Identity::installed(value);
+            let reported_id = value.as_dictionary().and_then(|d| d.get("CFBundleIdentifier"));
+            if reported_id.is_some_and(|id| id.as_string() != Some(s.id.as_str()))
+                || compare(Some(&old), &s.identity, true).0 != Decision::ObservedMatch {
+                return Err(fail("observed extension identity or data access groups differ or are unknown"));
+            }
+        }
+        if entries.is_empty() {
+            let components = s.relative_path.components().collect::<Vec<_>>();
+            if components.len() != 2 || components[0].as_os_str() != "PlugIns"
+                || s.relative_path.extension().and_then(|v| v.to_str()) != Some("appex") {
+                return Err(fail("missing metadata is not an own PlugIns extension"));
+            }
+            let mut e = Dictionary::new();
+            e.insert(APP.into(), s.identity.app.clone().ok_or_else(|| fail("the extension app identity is unknown"))?.into());
+            e.insert(TEAM.into(), s.identity.team.clone().ok_or_else(|| fail("the extension team is unknown"))?.into());
+            for (key, groups) in [(KEYCHAIN, &s.identity.keychain), (GROUPS, &s.identity.groups)] {
+                let groups = groups.as_ref().ok_or_else(|| fail("the extension data access groups are unknown"))?;
+                // Explicit empty arrays retain the observed absence of groups.
+                e.insert(key.into(), Value::Array(groups.iter().cloned().map(Value::String).collect()));
+            }
+            let mut entry = Dictionary::new();
+            entry.insert("CFBundleIdentifier".into(), s.id.clone().into());
+            entry.insert("Entitlements".into(), e.into());
+            missing.push((s.id.clone(), Value::Dictionary(entry)));
+        }
+    }
+    for (id, value) in missing { apps.insert(id, value); }
+    Ok(())
+}
 fn stop(logger: &Logger, reason: &'static str) -> String {
     logger.log(envelope(UNKNOWN, None, &Identity::default(), &Decision::StopUnknown, reason));
     "Installation stopped to preserve existing data. Identity metadata is unknown or not authorized. A decision is needed; nothing was uninstalled.".to_owned()
@@ -248,20 +336,24 @@ fn preflight_detail(id: &str, old: Option<&Identity>, new: &Identity, reason: &s
     if diffs.is_empty() { base } else { format!("{base} Differs ({}).", diffs.join("; ")) }
 }
 pub(crate) async fn preflight(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<(), String> {
-    preflight_with_setup(root, tunnel, logger, None).await
+    preflight_with_setup(root, tunnel, logger, None, false).await
 }
 pub(crate) async fn preflight_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger,
     expected: &signing::Snapshot) -> Result<(), String> {
-    preflight_with_setup(root, tunnel, logger, Some(expected)).await
+    preflight_with_setup(root, tunnel, logger, Some(expected), false).await
+}
+pub(crate) async fn preflight_self_renew(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<(), String> {
+    preflight_with_setup(root, tunnel, logger, None, true).await
 }
 async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger,
-    expected: Option<&signing::Snapshot>) -> Result<(), String> {
+    expected: Option<&signing::Snapshot>, self_renew: bool) -> Result<(), String> {
     let signed = signed_identities(root).map_err(|r| stop(logger, r))?;
     let main = &signed[0].id;
     let mut client = tunnel.connect_installation_proxy(logger).await
         .map_err(|_| stop(logger, "lookupUnavailable"))?;
-    let apps = client.get_apps(Some("Any"), Some(signed.iter().map(|s| s.id.clone()).collect()))
+    let mut apps = client.get_apps(Some("Any"), Some(signed.iter().map(|s| s.id.clone()).collect()))
         .await.map_err(|_| stop(logger, "lookupUnavailable"))?;
+    if self_renew { recover_self_extensions(root, &mut apps)?; }
     if let Some(expected) = expected {
         // Strict route/inventory and signed identity checks consume ONE Lookup.
         let ids = signed.iter().map(|s| s.id.clone()).collect();
