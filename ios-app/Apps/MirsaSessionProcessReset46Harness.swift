@@ -114,6 +114,59 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
         func discardDeveloperSession(_ supplied: String) { discards += 1 }
     }
 
+    // Replacement evidence contains only public fixture metadata, never Keychain/session bytes.
+    private struct ReplacementMarker: Codable, Equatable {
+        let run: UUID
+        let nonce: UUID
+        let pid: Int32
+        let build: String
+        let identity: String
+    }
+    private var replacementMarker: ReplacementMarker?
+    private var replacementDirectory: URL?
+
+    private func checkReplacementMarker(run: UUID, phase: String, identity: String) throws {
+        guard ProcessInfo.processInfo.environment["MIRSA_SESSION_REPLACEMENT50"] == "1" else { return }
+        let fm = FileManager.default
+        let directory = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                   appropriateFor: nil, create: phase == "seed")
+            .appendingPathComponent("MirsaReplacement50-" + run.uuidString, isDirectory: true)
+        let url = directory.appendingPathComponent("marker.json")
+        guard let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+              !build.isEmpty else { throw MirsaTokenHandoffWire.Failure.invalid }
+        if phase == "seed" {
+            guard !fm.fileExists(atPath: directory.path) else { throw MirsaTokenHandoffWire.Failure.changed }
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+            let marker = ReplacementMarker(run: run, nonce: UUID(), pid: getpid(), build: build, identity: identity)
+            try JSONEncoder().encode(marker).write(to: url, options: .atomic)
+            guard try JSONDecoder().decode(ReplacementMarker.self, from: Data(contentsOf: url)) == marker else {
+                throw MirsaTokenHandoffWire.Failure.storage
+            }
+            replacementMarker = marker
+        } else {
+            // No create, reseed, fallback or marker rewrite in the replacement process.
+            let marker = try JSONDecoder().decode(ReplacementMarker.self, from: Data(contentsOf: url))
+            guard marker.run == run, marker.identity == identity, marker.pid != getpid(),
+                  marker.build != build else { throw MirsaTokenHandoffWire.Failure.changed }
+            replacementMarker = marker
+        }
+        replacementDirectory = directory
+    }
+
+    private func writeReplacementReceipt() {
+        guard let directory = replacementDirectory, let marker = replacementMarker,
+              let phase = ProcessInfo.processInfo.environment["MIRSA_SESSION_RESET_PHASE"] else { return }
+        let proof: [String: Any] = ["schema": 1, "scope": "synthetic-simulator-only",
+            "run": marker.run.uuidString, "marker": marker.nonce.uuidString,
+            "phase": phase, "result": result, "process": process, "identity": identitySummary,
+            "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+            "seedPID": marker.pid, "seedBuild": marker.build, "counters": counters]
+        // Failure to write evidence fails the external gate via its bounded receipt wait.
+        if let data = try? JSONSerialization.data(withJSONObject: proof, options: [.sortedKeys]) {
+            try? data.write(to: directory.appendingPathComponent(phase + "-receipt.json"), options: .atomic)
+        }
+    }
+
     func run() async {
         guard !ran else { return }; ran = true
         guard MirsaSessionProcessReset46Harness.active, let runID = MirsaSessionProcessReset46Harness.runID else {
@@ -125,6 +178,7 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
             if UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        defer { writeReplacementReceipt() }
         var stage = "runtime-identity"
         do {
             // No fake/migrated access group. Simulator must expose its actual signed identity or fail.
@@ -153,6 +207,8 @@ fileprivate final class MirsaSessionProcessReset46Model: ObservableObject {
                 foreground: { UIApplication.shared.applicationState == .active }, clock: { 2000 })
             self.receiver = receiver; receiver.bridge = local
             let phase = ProcessInfo.processInfo.environment["MIRSA_SESSION_RESET_PHASE"]
+            stage = "replacement-container-marker"
+            try checkReplacementMarker(run: runID, phase: phase ?? "", identity: identitySummary)
             if phase == "seed" {
                 stage = "seed-read"
                 let prior = try store.load()

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Actual signed simulator install-over-install gate. No Apple authentication claim.
+
+Run from the generated Xcode project after simulator FFI/SDK fixture preparation.
+Only a newly created disposable simulator is installed into. Never uninstalls.
+"""
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import time
+import unittest
+import uuid
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def validate_receipts(seed, restored, run, builds):
+    for proof, phase, result, build, counters in (
+        (seed, 'seed', 'SEEDED', builds[0], 'operations=0;validations=0;commits=0;discards=0'),
+        (restored, 'restore', 'RESTORED_LOCAL_FIXTURE', builds[1], 'operations=1;validations=1;commits=1;discards=0'),
+    ):
+        require(proof.get('schema') == 1 and proof.get('scope') == 'synthetic-simulator-only', 'wrong proof scope')
+        require(proof.get('run') == run and proof.get('phase') == phase, 'wrong run or phase')
+        require(proof.get('result') == result and proof.get('build') == build, 'fixture did not pass on expected build')
+        require(proof.get('counters') == counters, 'unexpected restore/seed operation counts')
+        require(isinstance(proof.get('identity'), str) and len(proof['identity'].split('|')) == 4, 'missing runtime identity')
+        parts = proof.get('process', '').split('|')
+        require(len(parts) == 2 and parts[0].isdigit() and int(parts[0]) > 0, 'invalid OS PID')
+        uuid.UUID(parts[1])
+        uuid.UUID(proof.get('marker', ''))
+        require(proof.get('seedBuild') == builds[0], 'original marker build lost')
+        require(proof.get('seedPID') == int(seed['process'].split('|')[0]), 'original marker PID lost')
+    require(builds[0] != builds[1], 'build identifier must change')
+    for field in ('identity', 'marker', 'seedBuild', 'seedPID'):
+        require(seed[field] == restored[field], 'preserved marker/identity mismatch')
+    require(seed['process'].split('|')[0] != restored['process'].split('|')[0], 'PID did not change')
+    require(seed['process'].split('|')[1] != restored['process'].split('|')[1], 'process nonce did not change')
+
+
+def command(args, *, env=None, log=None, timeout=180):
+    if log is not None:
+        with log.open('w') as stream:
+            subprocess.run(args, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=timeout)
+        return b''
+    return subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=True, timeout=timeout).stdout
+
+
+def signed_identity(app):
+    command(['codesign', '--verify', '--deep', '--strict', str(app)])
+    entitlements = plistlib.loads(command(['codesign', '-d', '--entitlements', ':-', str(app)]))
+    info = plistlib.loads((app / 'Info.plist').read_bytes())
+    bundle = info['CFBundleIdentifier']
+    team = entitlements['com.apple.developer.team-identifier']
+    app_id = entitlements['application-identifier']
+    groups = entitlements['keychain-access-groups']
+    require(team == 'QASESSION46' and app_id == team + '.' + bundle and groups == [app_id],
+            'expected isolated simulator signing identity missing')
+    require('UIApplicationSceneManifest' not in info, 'fixture must use its debug-only application delegate')
+    return (bundle, team, app_id, tuple(groups)), info['CFBundleVersion']
+
+
+def wait_receipt(device, bundle, run, phase):
+    container = Path(command(['xcrun', 'simctl', 'get_app_container', device, bundle, 'data']).decode().strip())
+    receipt = container / 'Library' / 'Application Support' / ('MirsaReplacement50-' + run) / (phase + '-receipt.json')
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if receipt.exists():
+            require(receipt.stat().st_size < 16384, 'oversized public receipt')
+            proof = json.loads(receipt.read_text())
+            require(not proof.get('result', '').startswith('FAIL:'), 'fixture failed at a bounded internal stage')
+            return proof
+        time.sleep(0.25)
+    raise RuntimeError('timed out waiting for public fixture receipt; no session contents collected')
+
+
+def actual_gate():
+    require(sys.platform == 'darwin', 'actual gate requires Xcode and iOS Simulator on macOS')
+    root = Path(__file__).resolve().parents[1]
+    os.chdir(root)
+    output = root / 'build' / 'SessionReplacement50'
+    output.mkdir(parents=True, exist_ok=False)
+    run = str(uuid.uuid4()).upper()
+    builds = ('850001', '850002')
+    devices = json.loads(command(['xcrun', 'simctl', 'list', 'devices', 'available', '-j']))['devices']
+    runtime, template = next((runtime, d) for runtime, items in devices.items() for d in items
+                             if d['name'].startswith('iPhone') and d.get('isAvailable'))
+    apps = []
+    identities = []
+    for phase, build in zip(('seed', 'replacement'), builds):
+        # Two actual xcodebuild invocations. Incremental compilation is fine, but
+        # the installed signed products have independently processed versioned plists.
+        command(['xcodebuild', '-project', 'Mirsa.xcodeproj', '-scheme', 'Mirsa', '-configuration', 'Debug',
+                 '-destination', 'generic/platform=iOS Simulator', '-derivedDataPath', str(output / 'DerivedData'),
+                 'build', 'CURRENT_PROJECT_VERSION=' + build, 'CODE_SIGNING_ALLOWED=YES', 'CODE_SIGN_IDENTITY=-',
+                 'CODE_SIGN_ENTITLEMENTS=' + str(root / 'scripts/session-reset46-simulator-only.entitlements')],
+                log=output / (phase + '-build.log'), timeout=1800)
+        app = output / phase / 'Mirsa.app'
+        app.parent.mkdir()
+        command(['ditto', str(output / 'DerivedData/Build/Products/Debug-iphonesimulator/Mirsa.app'), str(app)])
+        identity, actual_build = signed_identity(app)
+        require(actual_build == build, 'xcodebuild did not create the requested build identifier')
+        apps.append(app)
+        identities.append(identity)
+    require(identities[0] == identities[1], 'signed identity changed between builds')
+    bundle = identities[0][0]
+    device = command(['xcrun', 'simctl', 'create', 'MirsaReplacement50-' + run,
+                      template['deviceTypeIdentifier'], runtime]).decode().strip()
+    try:
+        command(['xcrun', 'simctl', 'boot', device])
+        command(['xcrun', 'simctl', 'bootstatus', device, '-b'], timeout=300)
+        proofs = []
+        for app, phase in zip(apps, ('seed', 'restore')):
+            # This is the operation under test, including the second install.
+            # No uninstall, erase, test-runner reinstall, reseed or login occurs.
+            command(['xcrun', 'simctl', 'install', device, str(app)])
+            env = dict(os.environ, SIMCTL_CHILD_MIRSA_SESSION_RESET_RUN=run,
+                       SIMCTL_CHILD_MIRSA_SESSION_RESET_PHASE=phase,
+                       SIMCTL_CHILD_MIRSA_SESSION_REPLACEMENT50='1')
+            launch = command(['xcrun', 'simctl', 'launch', device, bundle, '-MirsaSessionProcessReset46'], env=env).decode()
+            proof = wait_receipt(device, bundle, run, phase)
+            launch_pid = launch.strip().rsplit(':', 1)[-1].strip()
+            require(proof['process'].split('|')[0] == launch_pid, 'receipt does not belong to the launched process')
+            proofs.append(proof)
+            (output / (phase + '-receipt.json')).write_text(json.dumps(proof, indent=2) + '\n')
+            command(['xcrun', 'simctl', 'terminate', device, bundle])
+        validate_receipts(*proofs, run, builds)
+        signed = identities[0]
+        require(proofs[0]['identity'] == '|'.join((*signed[:3], signed[3][0])),
+                'runtime checked identity does not match signed app entitlements')
+        (output / 'proof.json').write_text(json.dumps({
+            'passed': True, 'scope': 'synthetic-simulator-only', 'installOverInstall': True,
+            'uninstall': False, 'appleAuthenticationValidated': False,
+            'source': command(['git', 'rev-parse', 'HEAD']).decode().strip(),
+            'seed': proofs[0], 'restored': proofs[1],
+        }, indent=2) + '\n')
+        print('PASS actual simulator same-app replacement, preserved checked Keychain + container marker; no Apple auth claim')
+    finally:
+        # Only the disposable simulator created by this invocation is removed.
+        subprocess.run(['xcrun', 'simctl', 'shutdown', device], capture_output=True, timeout=60)
+        subprocess.run(['xcrun', 'simctl', 'delete', device], capture_output=True, timeout=60)
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.run = str(uuid.uuid4()).upper()
+        self.builds = ('850001', '850002')
+        self.seed = dict(schema=1, scope='synthetic-simulator-only', run=self.run, phase='seed', result='SEEDED',
+                         build=self.builds[0], seedBuild=self.builds[0], seedPID=123, identity='bundle|team|app|group',
+                         marker=str(uuid.uuid4()), process='123|' + str(uuid.uuid4()),
+                         counters='operations=0;validations=0;commits=0;discards=0')
+        self.restored = dict(self.seed, phase='restore', result='RESTORED_LOCAL_FIXTURE', build=self.builds[1],
+                             process='456|' + str(uuid.uuid4()), counters='operations=1;validations=1;commits=1;discards=0')
+
+    def test_valid(self):
+        validate_receipts(self.seed, self.restored, self.run, self.builds)
+
+    def test_reject_corrupt_or_reseeded_proof(self):
+        changes = dict(schema=2, scope='physical', run=str(uuid.uuid4()), phase='seed', result='SEEDED',
+                       build=self.builds[0], seedBuild=self.builds[1], seedPID=456, identity='changed',
+                       marker=str(uuid.uuid4()), process=self.seed['process'],
+                       counters='operations=0;validations=0;commits=0;discards=0')
+        for field, value in changes.items():
+            with self.subTest(field=field), self.assertRaises((RuntimeError, ValueError)):
+                modified = copy.deepcopy(self.restored)
+                modified[field] = value
+                validate_receipts(self.seed, modified, self.run, self.builds)
+
+    def test_reject_same_build_pair(self):
+        with self.assertRaises(RuntimeError):
+            validate_receipts(self.seed, self.restored, self.run, (self.builds[0], self.builds[0]))
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--self-test', action='store_true', help='portable public-proof validation regression only')
+    args = parser.parse_args()
+    if args.self_test:
+        unittest.main(argv=[sys.argv[0]])
+    else:
+        actual_gate()
