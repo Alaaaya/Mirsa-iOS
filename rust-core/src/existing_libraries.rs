@@ -573,6 +573,20 @@ mod classification55_tests {
   assert!(inventory(&p).unwrap().is_empty());
   fs::remove_dir_all(p).unwrap();
  }
+ #[test] fn unselected_identical_copy_is_not_implicitly_removed() {
+  let p=root();let load="@loader_path/Frameworks/RyukGram.dylib";
+  let lib=fixture(&[],&[]);
+  for (owner,target) in [("Main","Frameworks/RyukGram.dylib"),("PlugIns/A.appex/Extension","PlugIns/A.appex/Frameworks/RyukGram.dylib")] {
+   fs::write(p.join(owner),fixture(&[(0xc,load)],&[])).unwrap();
+   fs::write(p.join(target),&lib).unwrap();
+  }
+  let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);assert_eq!(rows[0].tweak_identity,rows[1].tweak_identity);
+  remove_selected_binaries(&p,&[Edit{owner:"Main".into(),removed:vec![load.into()],..Edit::default()}]).unwrap();
+  assert!(!p.join("Frameworks/RyukGram.dylib").exists());
+  assert_eq!(fs::read(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib")).unwrap(),lib);
+  let g=graph(&p).unwrap();assert_eq!(g.len(),1);assert_eq!(g[0].owner,"PlugIns/A.appex/Extension");
+  fs::remove_dir_all(p).unwrap();
+ }
  #[test] fn same_physical_library_all_referring_owners_removed() {
   let p=root();let load="@executable_path/Frameworks/asignpatch.dylib";
   fs::write(p.join("Main"),fixture(&[(0xc,load)],&[])).unwrap();
