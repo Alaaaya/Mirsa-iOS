@@ -199,11 +199,11 @@ final class MirsaStorageEngine: ObservableObject {
     // MARK: Scan (background, progressive per category)
 
     func scan(preservingResult: Bool = false) {
-        guard !deleting else { return }
-        scanTask?.cancel()
+        guard !deleting, !scanning else { return }
         scanning = true
+        scannedAt = nil
         if !preservingResult { lastResult = nil }
-        // Snapshots taken on the MainActor: the detached walk must never touch
+        // Snapshots taken on the MainActor: the structured worker must never touch
         // @MainActor state or tr() (language store) from a background thread.
         let libraryApps = PersonalAppsLibrary.shared.apps
         let tweakItems = IPATweakLibrary.shared.items
@@ -215,23 +215,35 @@ final class MirsaStorageEngine: ObservableObject {
             appIcons: tr("App icons", "أيقونات التطبيقات", ckb: "ئایکۆنە ئەپەکان", kmr: "Îkonên sepanan"),
             files: tr("files", "ملفات", ckb: "فایلەکان", kmr: "Pel"))
         scanTask = Task {
-            for category in MirsaStorageCategory.allCases {
-                if Task.isCancelled { return }
-                let found = await Task.detached(priority: .userInitiated) {
-                    Self.scanCategory(category, libraryApps: libraryApps, tweakItems: tweakItems, labels: labels)
-                }.value
-                if Task.isCancelled { return }
-                sizes[category] = found.reduce(0) { $0 + $1.size }
-                items[category] = found
-                total = sizes.values.reduce(0, +)
-                if category.preselected {
-                    for item in found where !isInUse(item) { selection.insert(item.url) }
+            defer { scanning = false; scanTask = nil }
+            do {
+                for category in MirsaStorageCategory.allCases {
+                    if Task.isCancelled { return }
+                    let found = try await MirsaStorageScanIO.background {
+                        try Self.scanCategory(category, libraryApps: libraryApps, tweakItems: tweakItems, labels: labels)
+                    }
+                    if Task.isCancelled { return }
+                    sizes[category] = try found.reduce(0) { try MirsaStorageScanIO.add($0, $1.size) }
+                    items[category] = found
+                    total = try sizes.values.reduce(0) { try MirsaStorageScanIO.add($0, $1) }
+                    if category.preselected {
+                        for item in found where !isInUse(item) { selection.insert(item.url) }
+                    }
                 }
+                selection.formIntersection(Set(allItems.map(\.url)))
+                scannedAt = Date()
+            } catch is CancellationError {
+                // Completed categories may remain visible; canceled scans are never marked complete.
+            } catch {
+                scannedAt = nil
+                lastResult = error.localizedDescription
             }
-            selection.formIntersection(Set(allItems.map(\.url)))
-            scannedAt = Date()
-            scanning = false
         }
+    }
+
+    func cancelScan() {
+        scanTask?.cancel()
+        // The in-flight guard stays set until structured children have exited.
     }
 
     /// Localized suffixes, resolved on the MainActor before the background walk.
@@ -239,37 +251,39 @@ final class MirsaStorageEngine: ObservableObject {
         let icon, settings, installedApp, appData, appIcons, files: String
     }
 
-    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [PersonalLibraryApp], tweakItems: [IPATweak], labels: ScanLabels) -> [MirsaStorageItem] {
+    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [PersonalLibraryApp], tweakItems: [IPATweak], labels: ScanLabels) throws -> [MirsaStorageItem] {
+        try Task.checkCancellation()
         switch category {
-        case .projects: return scanProjects(libraryApps: libraryApps, labels: labels)
-        case .signed: return scanSigned()
-        case .originals: return scanOriginals(libraryApps: libraryApps)
-        case .tweaks: return scanTweaks(tweakItems: tweakItems, labels: labels)
-        case .cache: return scanCache()
-        case .translations: return scanTranslations()
-        case .certificates: return scanCertificates()
+        case .projects: return try scanProjects(libraryApps: libraryApps, labels: labels)
+        case .signed: return try scanSigned()
+        case .originals: return try scanOriginals(libraryApps: libraryApps)
+        case .tweaks: return try scanTweaks(tweakItems: tweakItems, labels: labels)
+        case .cache: return try scanCache()
+        case .translations: return try scanTranslations()
+        case .certificates: return try scanCertificates()
         }
     }
 
     // MARK: Per-category enumeration (background thread)
 
-    private nonisolated static func scanProjects(libraryApps: [PersonalLibraryApp], labels: ScanLabels) -> [MirsaStorageItem] {
+    private nonisolated static func scanProjects(libraryApps: [PersonalLibraryApp], labels: ScanLabels) throws -> [MirsaStorageItem] {
         let fm = FileManager.default
         let library = libraryApps
         var out: [MirsaStorageItem] = []
         // New per-project folders: Documents/Projects/<uuid>/
-        for folder in childDirs(of: projectsRoot) {
+        for folder in try childDirs(of: projectsRoot) {
             let app = library.first { $0.id.uuidString == folder.lastPathComponent }
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: folder,
                                         name: app?.name ?? folder.lastPathComponent,
                                         detail: app?.bundleID,
-                                        size: treeSize(folder, excludingNames: translationFileNames),
+                                        size: try treeSize(folder, excludingNames: translationFileNames),
                                         category: .projects,
                                         libraryAppID: app?.id,
                                         tweakID: nil))
         }
         // Legacy flat files: Application Support/MirsaPersonalApps/<uuid>.ipa (+ icon/project json)
-        for file in childFiles(of: personalAppsRoot) where !protectedNames.contains(file.lastPathComponent) {
+        for file in try childFiles(of: personalAppsRoot) where !protectedNames.contains(file.lastPathComponent) {
             let stem = file.deletingPathExtension().lastPathComponent
             let uuid = UUID(uuidString: stem) ?? UUID(uuidString: stem.replacingOccurrences(of: "icon-", with: "").replacingOccurrences(of: "project-", with: ""))
             let app = uuid.flatMap { id in library.first { $0.id == id } }
@@ -278,55 +292,60 @@ final class MirsaStorageEngine: ObservableObject {
             else if file.lastPathComponent.hasPrefix("icon-") { name = (app?.name ?? stem) + " • " + labels.icon
             } else if file.lastPathComponent.hasPrefix("project-") { name = (app?.name ?? stem) + " • " + labels.settings
             } else { name = file.lastPathComponent }
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: file, name: name, detail: app?.bundleID,
-                                        size: fileSize(file), category: .projects,
+                                        size: try fileSize(file), category: .projects,
                                         libraryAppID: file.pathExtension.lowercased() == "ipa" ? app?.id : nil,
                                         tweakID: nil))
         }
         // Installed app containers: AirCardApps/Container/Applications/<id>.app + Container/Data/<id>
         let container = airCardRoot.appendingPathComponent("Container", isDirectory: true)
-        for bundle in childDirs(of: container.appendingPathComponent("Applications", isDirectory: true)) {
+        for bundle in try childDirs(of: container.appendingPathComponent("Applications", isDirectory: true)) {
             let id = UUID(uuidString: bundle.deletingPathExtension().lastPathComponent)
             let app = id.flatMap { uuid in library.first { $0.id == uuid } }
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: bundle,
                                         name: (app?.name ?? bundle.lastPathComponent) + " • " + labels.installedApp,
                                         detail: app?.bundleID,
-                                        size: treeSize(bundle, excludingNames: translationFileNames),
+                                        size: try treeSize(bundle, excludingNames: translationFileNames),
                                         category: .projects, libraryAppID: nil, tweakID: nil))
         }
-        for data in childDirs(of: container.appendingPathComponent("Data", isDirectory: true)) {
+        for data in try childDirs(of: container.appendingPathComponent("Data", isDirectory: true)) {
             let id = UUID(uuidString: data.lastPathComponent)
             let app = id.flatMap { uuid in library.first { $0.id == uuid } }
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: data,
                                         name: (app?.name ?? data.lastPathComponent) + " • " + labels.appData,
                                         detail: app?.bundleID,
-                                        size: treeSize(data, excludingNames: translationFileNames),
+                                        size: try treeSize(data, excludingNames: translationFileNames),
                                         category: .projects, libraryAppID: nil, tweakID: nil))
         }
         // Library icons, one item (regenerable).
         let icons = airCardRoot.appendingPathComponent("Icons", isDirectory: true)
         if fm.fileExists(atPath: icons.path) {
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: icons,
                                         name: labels.appIcons,
-                                        detail: nil, size: treeSize(icons),
+                                        detail: nil, size: try treeSize(icons),
                                         category: .projects, libraryAppID: nil, tweakID: nil))
         }
         return out.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanSigned() -> [MirsaStorageItem] {
+    private nonisolated static func scanSigned() throws -> [MirsaStorageItem] {
         // A row is one actual IPA, not its containing directory. Canonical path
         // identity prevents aliases from inflating selection/count/size.
         var seen = Set<String>()
         var found: [MirsaStorageItem] = []
-        for folder in childDirs(of: signedExportsRoot) {
-            for file in childFiles(of: folder) where file.pathExtension.lowercased() == "ipa" {
-                guard let canonical = try? validatedSignedIPA(file),
-                      seen.insert(canonical.path).inserted else { continue }
+        for folder in try childDirs(of: signedExportsRoot) where UUID(uuidString: folder.lastPathComponent) != nil {
+            for file in try childFiles(of: folder) where file.pathExtension.lowercased() == "ipa" {
+                try Task.checkCancellation()
+                let canonical = try validatedSignedIPA(file)
+                guard seen.insert(canonical.path).inserted else { continue }
                 var item = MirsaStorageItem(url: canonical,
                     name: canonical.deletingPathExtension().lastPathComponent,
                     detail: canonical.deletingLastPathComponent().lastPathComponent,
-                    size: fileSize(canonical), category: .signed, libraryAppID: nil, tweakID: nil)
+                    size: try fileSize(canonical), category: .signed, libraryAppID: nil, tweakID: nil)
                 item.scannedModification = try? canonical.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 found.append(item)
             }
@@ -336,19 +355,16 @@ final class MirsaStorageEngine: ObservableObject {
         let counts = Dictionary(grouping: found.indices, by: { found[$0].size })
         for indices in counts.values where indices.count > 1 {
             for index in indices {
-                found[index].contentDigest = try? signedDigest(found[index].url)
+                try Task.checkCancellation()
+                found[index].contentDigest = try signedDigest(found[index].url)
             }
         }
         return found.sorted { $0.size == $1.size ? $0.url.path < $1.url.path : $0.size > $1.size }
     }
 
     private nonisolated static func signedDigest(_ url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
         var hash = SHA256()
-        while let bytes = try handle.read(upToCount: 1024 * 1024), !bytes.isEmpty {
-            hash.update(data: bytes)
-        }
+        try MirsaStorageScanIO.readChunks(url) { hash.update(data: $0) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
@@ -368,41 +384,43 @@ final class MirsaStorageEngine: ObservableObject {
         return canonical
     }
 
-    private nonisolated static func scanOriginals(libraryApps: [PersonalLibraryApp]) -> [MirsaStorageItem] {
+    private nonisolated static func scanOriginals(libraryApps: [PersonalLibraryApp]) throws -> [MirsaStorageItem] {
         let library = libraryApps
         let dir = airCardRoot.appendingPathComponent("Originals", isDirectory: true)
-        return childFiles(of: dir).map { file in
+        return try childFiles(of: dir).map { file in
             let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent)
             let app = id.flatMap { uuid in library.first { $0.id == uuid } }
             return MirsaStorageItem(url: file, name: app?.name ?? file.lastPathComponent,
-                                    detail: app?.bundleID, size: fileSize(file),
+                                    detail: app?.bundleID, size: try fileSize(file),
                                     category: .originals, libraryAppID: nil, tweakID: nil)
         }.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanTweaks(tweakItems: [IPATweak], labels: ScanLabels) -> [MirsaStorageItem] {
+    private nonisolated static func scanTweaks(tweakItems: [IPATweak], labels: ScanLabels) throws -> [MirsaStorageItem] {
         let known = tweakItems
-        return childDirs(of: tweakLibraryRoot).map { folder in
+        return try childDirs(of: tweakLibraryRoot).map { folder in
             let id = UUID(uuidString: folder.lastPathComponent)
             let tweak = id.flatMap { uuid in known.first { $0.id == uuid } }
             return MirsaStorageItem(url: folder, name: tweak?.name ?? folder.lastPathComponent,
                                     detail: tweak.map { "\($0.roots.count) " + labels.files },
-                                    size: treeSize(folder), category: .tweaks,
+                                    size: try treeSize(folder), category: .tweaks,
                                     libraryAppID: nil, tweakID: id)
         }.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanCache() -> [MirsaStorageItem] {
+    private nonisolated static func scanCache() throws -> [MirsaStorageItem] {
         var out: [MirsaStorageItem] = []
-        for dir in childDirs(of: MirsaManagedTmp.root) {
+        for dir in try childDirs(of: MirsaManagedTmp.root) {
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: dir, name: dir.lastPathComponent, detail: nil,
-                                        size: treeSize(dir), category: .cache,
+                                        size: try treeSize(dir), category: .cache,
                                         libraryAppID: nil, tweakID: nil))
         }
-        for entry in childDirs(of: caches) + childFiles(of: caches) {
+        for entry in try childDirs(of: caches) + childFiles(of: caches) {
             guard entry.lastPathComponent.localizedCaseInsensitiveContains("mirsa") else { continue }
-            let size = (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-                ? treeSize(entry) : fileSize(entry)
+            let size = try ((try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                ? treeSize(entry) : fileSize(entry))
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: entry, name: entry.lastPathComponent, detail: nil,
                                         size: size, category: .cache,
                                         libraryAppID: nil, tweakID: nil))
@@ -410,31 +428,34 @@ final class MirsaStorageEngine: ObservableObject {
         return out.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanTranslations() -> [MirsaStorageItem] {
+    private nonisolated static func scanTranslations() throws -> [MirsaStorageItem] {
         var out: [MirsaStorageItem] = []
         let roots = [signedExportsRoot, airCardRoot.appendingPathComponent("Container", isDirectory: true)]
         for root in roots {
-            for file in collectFiles(under: root, matching: translationFileNames) {
-                out.append(MirsaStorageItem(url: file, name: file.lastPathComponent,
+            for file in try collectFiles(under: root, matching: translationFileNames) {
+                try Task.checkCancellation()
+            out.append(MirsaStorageItem(url: file, name: file.lastPathComponent,
                                             detail: file.deletingLastPathComponent().lastPathComponent,
-                                            size: fileSize(file), category: .translations,
+                                            size: try fileSize(file), category: .translations,
                                             libraryAppID: nil, tweakID: nil))
             }
         }
         return out.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanCertificates() -> [MirsaStorageItem] {
+    private nonisolated static func scanCertificates() throws -> [MirsaStorageItem] {
         let exts: Set<String> = ["p12", "mobileprovision", "cer", "crt"]
         var out: [MirsaStorageItem] = []
-        for file in childFiles(of: documents) where exts.contains(file.pathExtension.lowercased()) {
+        for file in try childFiles(of: documents) where exts.contains(file.pathExtension.lowercased()) {
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: file, name: file.lastPathComponent, detail: nil,
-                                        size: fileSize(file), category: .certificates,
+                                        size: try fileSize(file), category: .certificates,
                                         libraryAppID: nil, tweakID: nil))
         }
-        for file in childFiles(of: appSupport) where exts.contains(file.pathExtension.lowercased()) {
+        for file in try childFiles(of: appSupport) where exts.contains(file.pathExtension.lowercased()) {
+            try Task.checkCancellation()
             out.append(MirsaStorageItem(url: file, name: file.lastPathComponent, detail: nil,
-                                        size: fileSize(file), category: .certificates,
+                                        size: try fileSize(file), category: .certificates,
                                         libraryAppID: nil, tweakID: nil))
         }
         return out.sorted { $0.size > $1.size }
@@ -442,51 +463,33 @@ final class MirsaStorageEngine: ObservableObject {
 
     // MARK: Filesystem helpers (background thread, symlink-safe)
 
-    private nonisolated static func childDirs(of url: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]))?
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]))?.isDirectory == true
-                && (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true } ?? []
+    private nonisolated static func childDirs(of url: URL) throws -> [URL] {
+        try MirsaStorageScanIO.children(url, directories: true)
     }
 
-    private nonisolated static func childFiles(of url: URL) -> [URL] {
-        (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]))?
-            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]))?.isRegularFile == true
-                && (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true } ?? []
+    private nonisolated static func childFiles(of url: URL) throws -> [URL] {
+        try MirsaStorageScanIO.children(url, directories: false)
     }
 
-    private nonisolated static func fileSize(_ url: URL) -> Int64 {
-        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+    private nonisolated static func fileSize(_ url: URL) throws -> Int64 {
+        try Task.checkCancellation()
+        return Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
-    /// Iterative walk: never follows symlinks, never leaves the given tree.
-    private nonisolated static func treeSize(_ url: URL, excludingNames: Set<String> = []) -> Int64 {
-        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey, .fileSizeKey]
+    private nonisolated static func treeSize(_ url: URL, excludingNames: Set<String> = []) throws -> Int64 {
         var total: Int64 = 0
-        var stack = [url]
-        while let dir = stack.popLast() {
-            guard let children = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys)) else { continue }
-            for child in children {
-                guard let v = try? child.resourceValues(forKeys: keys), v.isSymbolicLink != true else { continue }
-                if v.isDirectory == true { stack.append(child) }
-                else if v.isRegularFile == true, !excludingNames.contains(child.lastPathComponent) {
-                    total += Int64(v.fileSize ?? 0)
-                }
+        try MirsaStorageScanIO.walk(url) { file, bytes in
+            if !excludingNames.contains(file.lastPathComponent) {
+                total = try MirsaStorageScanIO.add(total, bytes)
             }
         }
         return total
     }
 
-    private nonisolated static func collectFiles(under root: URL, matching names: Set<String>) -> [URL] {
-        let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey]
+    private nonisolated static func collectFiles(under root: URL, matching names: Set<String>) throws -> [URL] {
         var found: [URL] = []
-        var stack = [root]
-        while let dir = stack.popLast() {
-            guard let children = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys)) else { continue }
-            for child in children {
-                guard let v = try? child.resourceValues(forKeys: keys), v.isSymbolicLink != true else { continue }
-                if v.isDirectory == true { stack.append(child) }
-                else if v.isRegularFile == true, names.contains(child.lastPathComponent) { found.append(child) }
-            }
+        try MirsaStorageScanIO.walk(root) { file, _ in
+            if names.contains(file.lastPathComponent) { found.append(file) }
         }
         return found
     }
