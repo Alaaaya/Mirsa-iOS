@@ -5,6 +5,13 @@ import Darwin
 import Glibc
 #endif
 
+#if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+@_silgen_name("MirsaHostHomeDupFD")
+private func inventory55HostDupFD() -> Int32
+@_silgen_name("MirsaHostHomePath")
+private func inventory55HostPath() -> UnsafePointer<CChar>?
+#endif
+
 /// Metadata only. Never opens a regular input file, follows a link, or claims a
 /// missing path proves a dangling link. Output is JSON Lines streamed to a private FD.
 enum MirsaGuestFileInventory55 {
@@ -37,8 +44,23 @@ enum MirsaGuestFileInventory55 {
         guard fd >= 0 else { throw Failure(operation: "open_directory", code: errno) }
         return fd
     }
-    /// Start at / and validate every component, not just the final directory.
+    private static func capturedHome() throws -> URL {
+        #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+        guard let path = inventory55HostPath() else { throw Failure(operation: "host_capture_unavailable", code: EPERM) }
+        return URL(fileURLWithPath: String(cString: path))
+        #else
+        throw Failure(operation: "explicit_fixture_home_required", code: EPERM)
+        #endif
+    }
     private static func pinHome(_ path: String) throws -> Int32 {
+        #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+        guard let captured = inventory55HostPath(), path == String(cString: captured) else {
+            throw Failure(operation: "host_capture_mismatch", code: EPERM)
+        }
+        let fd = inventory55HostDupFD()
+        guard fd >= 0 else { throw Failure(operation: "host_capture_invalid", code: EPERM) }
+        return fd
+        #else
         guard path.hasPrefix("/"), !path.utf8.contains(0) else {
             throw Failure(operation: "invalid_home", code: EINVAL)
         }
@@ -52,6 +74,7 @@ enum MirsaGuestFileInventory55 {
             }
             return fd
         } catch { close(fd); throw error }
+        #endif
     }
     private static func pin(_ home: Int32, _ parts: [String]) throws -> Int32 {
         var fd = dup(home)
@@ -65,8 +88,8 @@ enum MirsaGuestFileInventory55 {
         } catch { close(fd); throw error }
     }
     static func export(bundleID: String, guestRoot: URL,
-                       trustedHome: URL = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath()) throws -> URL {
-        try export(bundleID: bundleID, guestRoot: guestRoot, trustedHome: trustedHome, limits: Limits())
+                       trustedHome: URL? = nil) throws -> URL {
+        try export(bundleID: bundleID, guestRoot: guestRoot, trustedHome: try trustedHome ?? capturedHome(), limits: Limits())
     }
     // Internal overload enables deterministic bounded fixtures, not caller-controlled UI budgets.
     static func export(bundleID: String, guestRoot: URL, trustedHome: URL, limits: Limits) throws -> URL {

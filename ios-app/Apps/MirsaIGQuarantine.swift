@@ -7,6 +7,13 @@ import Glibc
 private func igRenameExclusive(_ a: Int32, _ b: UnsafePointer<CChar>, _ c: Int32, _ d: UnsafePointer<CChar>, _ flags: UInt32) -> Int32
 #endif
 
+#if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+@_silgen_name("MirsaHostHomeDupFD")
+private func igq55HostDupFD() -> Int32
+@_silgen_name("MirsaHostHomePath")
+private func igq55HostPath() -> UnsafePointer<CChar>?
+#endif
+
 // Deliberately not wired to UI. Trusted host code must supply the actual IG data
 // root, a completed private diagnostic FD, then retain Preview for confirmation.
 // No guest-provided paths, automatic recovery, guest contents inspection or deletion.
@@ -293,10 +300,17 @@ final class MirsaIGQuarantine {
         var s = stat(); guard fstat(fd, &s) == 0 else { throw Failure("fstat failed") }; return Identity(s)
     }
     private static func openAbsolute(_ path: String) throws -> Int32 {
+        #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+        guard let captured = igq55HostPath(), path == String(cString: captured) else { throw Failure("Host capture mismatch") }
+        let fd = igq55HostDupFD()
+        guard fd >= 0 else { throw Failure("Host capture unavailable") }
+        return fd
+        #else
         guard path.hasPrefix("/"), path != "/" else { throw Failure("Canonical absolute home required") }
         let root = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard root >= 0 else { throw Failure("Cannot anchor filesystem") }; defer { close(root) }
         return try openDirectory(root, String(path.dropFirst()))
+        #endif
     }
     private static func openDirectory(_ root: Int32, _ path: String) throws -> Int32 {
         let parts = try components(path)

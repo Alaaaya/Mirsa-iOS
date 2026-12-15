@@ -6,6 +6,13 @@ import Darwin
 import Glibc
 #endif
 
+#if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+@_silgen_name("MirsaHostHomeDupFD")
+private func backup55HostDupFD() -> Int32
+@_silgen_name("MirsaHostHomePath")
+private func backup55HostPath() -> UnsafePointer<CChar>?
+#endif
+
 /// Manual backup only. Never use an omissions-bearing result as a deletion backup.
 /// Paths are opened component-by-component, then all traversal and reads use pinned FDs.
 enum GuestBackup55 {
@@ -41,6 +48,29 @@ enum GuestBackup55 {
         Failure(message: operation + " failed (errno " + String(errno) + ").")
     }
     static func trustedDirectory(_ url: URL) throws -> Int32 {
+        #if canImport(Darwin) || MIRSA_HOST_ANCHOR_CONTRACT
+        guard let path = backup55HostPath() else { throw Failure(message: "Host capture unavailable.") }
+        let home = String(cString: path)
+        guard url.isFileURL, url.path == home || url.path.hasPrefix(home + "/") else {
+            throw Failure(message: "Backup root is outside captured home.")
+        }
+        var fd = backup55HostDupFD()
+        guard fd >= 0 else { throw Failure(message: "Host capture invalid.") }
+        do {
+            let relative = String(url.path.dropFirst(home.count))
+            for part in relative.split(separator: "/") {
+                guard part != ".", part != ".." else { throw Failure(message: "Invalid relative path.") }
+                let next = openat(fd, String(part), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+                guard next >= 0 else { throw posix("Open anchored directory") }
+                close(fd); fd = next
+            }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_uid == getuid() else {
+                throw Failure(message: "Backup root ownership is not trusted.")
+            }
+            return fd
+        } catch { close(fd); throw error }
+        #else
         guard url.isFileURL, url.path.hasPrefix("/") else { throw Failure(message: "Invalid backup root.") }
         var fd = open("/", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw posix("Open root") }
@@ -57,13 +87,52 @@ enum GuestBackup55 {
             }
             return fd
         } catch { close(fd); throw error }
+        #endif
     }
+
     /// Destination must be inside a newly created host-owned private directory.
     /// No source path is passed to ZIPFoundation's path-based APIs.
     static func create(root: URL, destination: URL, hooks: Hooks = Hooks()) throws -> Outcome {
         let rootFD = try trustedDirectory(root)
         defer { close(rootFD) }
-        let archive = try Archive(url: destination, accessMode: .create)
+        let parent = try trustedDirectory(destination.deletingLastPathComponent())
+        defer { close(parent) }
+        var parentInfo = stat()
+        guard fstat(parent, &parentInfo) == 0, parentInfo.st_uid == getuid(),
+              parentInfo.st_mode & 0o022 == 0 else {
+            throw Failure(message: "Archive destination directory is not private.")
+        }
+        let name = destination.lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", !name.utf8.contains(0) else {
+            throw Failure(message: "Invalid destination name.")
+        }
+        let output = openat(parent, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard output >= 0 else { throw posix("Create anchored archive") }
+        defer { close(output) }
+        var outputInfo = stat()
+        guard fstat(output, &outputInfo) == 0 else { throw posix("Inspect archive") }
+        var success = false
+        defer {
+            if !success {
+                var named = stat()
+                if fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                   named.st_dev == outputInfo.st_dev, named.st_ino == outputInfo.st_ino {
+                    _ = unlinkat(parent, name, 0)
+                }
+            }
+        }
+        // Empty ZIP end record, then ZIPFoundation updates the already pinned file.
+        // /dev/fd is the Darwin descriptor device, not an ancestry walk.
+        let emptyZIP: [UInt8] = [0x50, 0x4b, 0x05, 0x06] + Array(repeating: 0, count: 18)
+        guard emptyZIP.withUnsafeBytes({ write(output, $0.baseAddress, $0.count) }) == emptyZIP.count else {
+            throw posix("Initialize archive")
+        }
+        #if canImport(Darwin)
+        let descriptorPath = "/dev/fd/" + String(output)
+        #else
+        let descriptorPath = "/proc/self/fd/" + String(output)
+        #endif
+        let archive = try Archive(url: URL(fileURLWithPath: descriptorPath), accessMode: .update)
         var omissions: [Omission] = []
         var entryCount = 0
         do {
@@ -142,10 +211,17 @@ enum GuestBackup55 {
                 }
             }
             try walk(rootFD, "", 0)
+            guard fsync(output) == 0 else { throw posix("Sync archive") }
+            var named = stat()
+            guard fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0,
+                  named.st_dev == outputInfo.st_dev, named.st_ino == outputInfo.st_ino else {
+                throw Failure(message: "Archive destination changed.")
+            }
+            success = true
             return Outcome(archive: destination, omissions: omissions)
         } catch {
             // Only the newly created private work product, never source data.
-            try? FileManager.default.removeItem(at: destination)
+            // Deferred inode-checked unlinkat only, never path-based removal.
             throw error
         }
     }
