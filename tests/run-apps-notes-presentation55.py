@@ -27,7 +27,11 @@ enum MirsaTr { static func lit(_ value: String) -> String { value } }
 '''
 report={'sourceCommit':ref,'appsViewSHA256':hashlib.sha256(source.encode()).hexdigest(),'modifierSHA256':hashlib.sha256(modifier.encode()).hexdigest(),'nativeSwiftUITypecheck':False,'scope':'exact production Notes modifier; app service shells only; excludes full AppsTab and iPhone runtime'}
 with tempfile.TemporaryDirectory(prefix='notes-presentation55-') as td:
-    t=pathlib.Path(td);compiler=os.environ.get('SWIFTC','swiftc')
+    t=pathlib.Path(td);compiler=os.environ.get('SWIFTC','swiftc');sdkflags=[]
+    if platform.system()=='Darwin':
+        compiler=subprocess.check_output(['xcrun','--sdk','macosx','--find','swiftc'],text=True).strip()
+        sdk=subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'],text=True).strip()
+        sdkflags=['-sdk',sdk,'-target','x86_64-apple-macosx13.0']
     # Compile and run actual binding/action bodies without pretending SwiftUI exists on Linux.
     body_start=modifier.index('    func body(content: Content) -> some View {');body_end=modifier.index('    private func performRepair()',body_start)
     portable=modifier[:body_start]+modifier[body_end:]
@@ -60,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='notes-presentation55-') as td:
 }
 '''
     f=t/'Bindings.swift';f.write_text(shell+binding+portable+tests)
-    subprocess.run([compiler,'-swift-version','5','-parse-as-library',str(f),'-o',str(t/'bindings')],check=True,timeout=90)
+    subprocess.run([compiler,*sdkflags,'-swift-version','5','-parse-as-library',str(f),'-o',str(t/'bindings')],check=True,timeout=90)
     subprocess.run([str(t/'bindings')],check=True,timeout=15);report['portableCompiledActions']=True
     if platform.system()=='Darwin':
         compiler=subprocess.check_output(['xcrun','--sdk','macosx','--find','swiftc'],text=True).strip();sdk=subprocess.check_output(['xcrun','--sdk','macosx','--show-sdk-path'],text=True).strip()
