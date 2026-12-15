@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import SwiftUI
 
 // MARK: - Container app data backups
@@ -68,6 +69,60 @@ extension AppsStore {
         case let .failure(e):
             if !quiet { error = e.localizedDescription }
             return nil
+        }
+    }
+
+    /// Strict deletion-only backup gate. No data is treated differently from an
+    /// unreadable directory; the latter must stop deletion, including quiet mode.
+    func backupDataForDeletion(_ app: ManagedApp) async throws {
+        let data = Self.dataDir(app.id)
+        guard let before = try GuestDeletionSafety.identity(data) else { return }
+        guard before.type == UInt32(S_IFDIR) else {
+            throw GuestDeletionSafety.Failure(message: "Backup blocked: guest data is not a directory.")
+        }
+        let items = try FileManager.default.contentsOfDirectory(atPath: data.path)
+        guard !items.isEmpty else { return }
+        // Do not reuse the legacy backup path containing untrusted display names,
+        // and do not prune older backups while preparing an explicit deletion.
+        let directory = try GuestDeletionSafety.backupDirectory(sandbox: Self.hostSandboxRoot, id: app.id)
+        let parents = [Self.hostSandboxRoot, Self.hostSandboxRoot.appendingPathComponent("Documents", isDirectory: true),
+                       directory.deletingLastPathComponent(), directory]
+        let ancestry = try parents.map { path -> GuestDeletionSafety.Identity in
+            guard let identity = try GuestDeletionSafety.identity(path), identity.type == UInt32(S_IFDIR),
+                  path.resolvingSymlinksInPath().path == path.path else {
+                throw GuestDeletionSafety.Failure(message: "Backup blocked: backup ancestry changed.")
+            }
+            return identity
+        }
+        let archive = directory.appendingPathComponent("delete-" + UUID().uuidString + ".zip")
+        try await Task.detached {
+            var coordinationError: NSError?
+            var copyError: Error?
+            var copied = false
+            NSFileCoordinator().coordinate(readingItemAt: data, options: .forUploading, error: &coordinationError) { zip in
+                do {
+                    try FileManager.default.copyItem(at: zip, to: archive)
+                    copied = true
+                } catch { copyError = error }
+            }
+            if let failure = coordinationError ?? copyError { throw failure }
+            guard copied else {
+                throw GuestDeletionSafety.Failure(message: "Backup coordinator did not produce an archive.")
+            }
+        }.value
+        for (path, expected) in zip(parents, ancestry) {
+            guard try GuestDeletionSafety.identity(path) == expected,
+                  path.resolvingSymlinksInPath().path == path.path else {
+                throw GuestDeletionSafety.Failure(message: "Backup ancestry changed during backup. Nothing was deleted.")
+            }
+        }
+        guard let archiveID = try GuestDeletionSafety.identity(archive),
+              archiveID.type == UInt32(S_IFREG), archiveID.links == 1,
+              archive.resolvingSymlinksInPath().path == archive.path,
+              let size = try FileManager.default.attributesOfItem(atPath: archive.path)[.size] as? NSNumber,
+              size.int64Value > 0,
+              try GuestDeletionSafety.identity(data) == before else {
+            throw GuestDeletionSafety.Failure(message: "A verified data backup could not be created. Nothing was deleted.")
         }
     }
 

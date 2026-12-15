@@ -56,6 +56,279 @@ struct PendingImport: Identifiable {
     var replacementDataIdentity: ContainerDataIdentity? = nil
 }
 
+/// Read-only ownership plan, revalidated after backup and before each explicit deletion.
+/// The trusted parent is the host application-support directory, never guest metadata.
+enum GuestDeletionSafety {
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+    struct Identity: Equatable {
+        let device: UInt64
+        let inode: UInt64
+        let type: UInt32
+        let links: UInt64
+    }
+    struct Plan: Equatable {
+        let root: URL
+        let anchor: URL
+        let sandbox: URL
+        let ids: [String]
+        let target: String
+        let targets: [URL]
+        let identities: [String: Identity]
+    }
+    static func validID(_ id: String) -> Bool {
+        let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+        return id.utf8.count <= 255 && parts.count >= 2 && parts.allSatisfy { part in
+            !part.isEmpty && part.utf8.allSatisfy { byte in
+                (65...90).contains(byte) || (97...122).contains(byte) ||
+                (48...57).contains(byte) || byte == 45 || byte == 95
+            }
+        }
+    }
+    static func identity(_ url: URL) throws -> Identity? {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else {
+            if errno == ENOENT { return nil }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        return Identity(device: UInt64(st.st_dev), inode: UInt64(st.st_ino),
+                        type: UInt32(st.st_mode & mode_t(S_IFMT)),
+                        links: (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) ? 1 : UInt64(st.st_nlink))
+    }
+    static func plan(root: URL, trustedParent: URL, trustedSandboxRoot: URL, ids: [String], target: String) throws -> Plan {
+        guard validID(target), ids.allSatisfy(validID), Set(ids).count == ids.count,
+              ids.filter({ $0 == target }).count == 1 else {
+            throw Failure(message: "Deletion blocked: invalid or duplicate application identity.")
+        }
+        // Only the OS-level aliases ABOVE the sandbox home may resolve. Every
+        // descendant (Library, Application Support and storage roots) must be real.
+        let sandbox = trustedSandboxRoot.resolvingSymlinksInPath().standardizedFileURL
+        let library = sandbox.appendingPathComponent("Library", isDirectory: true)
+        let anchor = library.appendingPathComponent("Application Support", isDirectory: true)
+        let canonicalRoot = anchor.appendingPathComponent("AirCardApps", isDirectory: true)
+        guard trustedParent.resolvingSymlinksInPath().standardizedFileURL.path == anchor.path,
+              root.standardizedFileURL.path == trustedParent.standardizedFileURL.appendingPathComponent("AirCardApps").path,
+              root.resolvingSymlinksInPath().path == canonicalRoot.path,
+              let homeID = try identity(sandbox), homeID.type == UInt32(S_IFDIR) else {
+            throw Failure(message: "Deletion blocked: application storage root is not owned by this host.")
+        }
+        var snapshots: [String: Identity] = [sandbox.path: homeID]
+        for directory in [library, anchor] {
+            guard let value = try identity(directory), value.type == UInt32(S_IFDIR),
+                  directory.resolvingSymlinksInPath().path == directory.path else {
+                throw Failure(message: "Deletion blocked: host storage ancestry is aliased.")
+            }
+            snapshots[directory.path] = value
+        }
+        var owners: [String: String] = [:]
+        func inspect(_ url: URL, directory: Bool, owner: String? = nil) throws {
+            guard url.path.hasPrefix(anchor.path + "/") else {
+                throw Failure(message: "Deletion blocked: path escaped application storage.")
+            }
+            if let value = try identity(url) {
+                guard value.type == UInt32(directory ? S_IFDIR : S_IFREG),
+                      url.resolvingSymlinksInPath().path == url.path,
+                      directory || value.links == 1 else {
+                    throw Failure(message: "Deletion blocked: symlink, shared inode or unexpected storage type.")
+                }
+                snapshots[url.path] = value
+                if let owner {
+                    let key = "\(value.device):\(value.inode)"
+                    guard owners[key] == nil else {
+                        throw Failure(message: "Deletion blocked: application paths share an inode.")
+                    }
+                    owners[key] = owner
+                }
+            }
+        }
+        try inspect(canonicalRoot, directory: true)
+        let containers = canonicalRoot.appendingPathComponent("Container")
+        let applications = containers.appendingPathComponent("Applications")
+        let data = containers.appendingPathComponent("Data")
+        let originals = canonicalRoot.appendingPathComponent("Originals")
+        let icons = canonicalRoot.appendingPathComponent("Icons")
+        for directory in [containers, applications, data, originals, icons] {
+            try inspect(directory, directory: true)
+        }
+        func paths(_ id: String) -> [URL] {
+            [applications.appendingPathComponent(id + ".app", isDirectory: true), data.appendingPathComponent(id, isDirectory: true),
+             originals.appendingPathComponent(id + ".ipa", isDirectory: false), icons.appendingPathComponent(id + ".png", isDirectory: false)]
+        }
+        for id in ids {
+            for (index, path) in paths(id).enumerated() {
+                try inspect(path, directory: index < 2, owner: id)
+            }
+        }
+        return Plan(root: root, anchor: trustedParent, sandbox: trustedSandboxRoot, ids: ids, target: target,
+                    targets: paths(target), identities: snapshots)
+    }
+    static func revalidate(_ expected: Plan) throws {
+        guard try plan(root: expected.root, trustedParent: expected.anchor,
+                       trustedSandboxRoot: expected.sandbox, ids: expected.ids, target: expected.target) == expected else {
+            throw Failure(message: "Deletion blocked: application storage changed during backup or deletion.")
+        }
+    }
+    private static func checked(_ result: Int32) throws {
+        guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+    }
+    private static func matches(_ st: stat, _ expected: Identity) -> Bool {
+        UInt64(st.st_dev) == expected.device && UInt64(st.st_ino) == expected.inode &&
+        UInt32(st.st_mode & mode_t(S_IFMT)) == expected.type
+    }
+    /// All traversal and removals are relative to pinned, no-follow directory FDs.
+    /// This confines traversal, not a claim of immunity to every concurrent rename.
+    private static func pinnedRemove(_ path: URL, plan: Plan) throws {
+        let anchor = plan.sandbox.resolvingSymlinksInPath().standardizedFileURL
+        var descriptor = open(anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { close(descriptor) }
+        var current = anchor
+        var status = stat()
+        try checked(fstat(descriptor, &status))
+        guard let expectedAnchor = plan.identities[anchor.path], matches(status, expectedAnchor) else {
+            throw Failure(message: "Deletion blocked: host storage identity changed.")
+        }
+        let relative = path.path.dropFirst(anchor.path.count + 1).split(separator: "/").map(String.init)
+        for component in relative.dropLast() {
+            current.appendPathComponent(component)
+            let next = openat(descriptor, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            guard next >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            do {
+                try checked(fstat(next, &status))
+                guard let expected = plan.identities[current.path], matches(status, expected) else {
+                    throw Failure(message: "Deletion blocked: pinned parent identity changed.")
+                }
+            } catch { close(next); throw error }
+            close(descriptor)
+            descriptor = next
+        }
+        guard let name = relative.last, let expected = plan.identities[path.path] else {
+            throw Failure(message: "Deletion blocked: path was not in the approved ownership plan.")
+        }
+        try removeEntry(parent: descriptor, name: name, expected: expected, device: expected.device)
+    }
+    private static func removeEntry(parent: Int32, name: String, expected: Identity? = nil, device: UInt64) throws {
+        var before = stat()
+        try checked(fstatat(parent, name, &before, AT_SYMLINK_NOFOLLOW))
+        guard UInt64(before.st_dev) == device else {
+            throw Failure(message: "Deletion blocked: nested path crossed a filesystem boundary.")
+        }
+        if let expected, !matches(before, expected) {
+            throw Failure(message: "Deletion blocked: target identity changed.")
+        }
+        if (before.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) {
+            let child = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+            guard child >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            defer { close(child) }
+            var opened = stat()
+            try checked(fstat(child, &opened))
+            guard opened.st_dev == before.st_dev, opened.st_ino == before.st_ino else {
+                throw Failure(message: "Deletion blocked: directory was replaced while opening.")
+            }
+            let listingFD = dup(child)
+            guard listingFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+            guard let listing = fdopendir(listingFD) else {
+                close(listingFD)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            defer { closedir(listing) }
+            while true {
+                errno = 0
+                guard let entry = readdir(listing) else {
+                    if errno != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+                    break
+                }
+                let entryName = withUnsafePointer(to: &entry.pointee.d_name) {
+                    $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) {
+                        String(cString: $0)
+                    }
+                }
+                if entryName != ".", entryName != ".." {
+                    try removeEntry(parent: child, name: entryName, device: device)
+                }
+            }
+            var remaining = stat()
+            try checked(fstatat(parent, name, &remaining, AT_SYMLINK_NOFOLLOW))
+            guard remaining.st_dev == opened.st_dev, remaining.st_ino == opened.st_ino else {
+                throw Failure(message: "Deletion blocked: directory entry changed during removal.")
+            }
+            try checked(unlinkat(parent, name, AT_REMOVEDIR))
+        } else {
+            // Symlinks encountered INSIDE an owned tree are unlinked, never followed.
+            var remaining = stat()
+            try checked(fstatat(parent, name, &remaining, AT_SYMLINK_NOFOLLOW))
+            guard remaining.st_dev == before.st_dev, remaining.st_ino == before.st_ino else {
+                throw Failure(message: "Deletion blocked: file entry changed during removal.")
+            }
+            try checked(unlinkat(parent, name, 0))
+        }
+    }
+    static func backupDirectory(sandbox: URL, id: String) throws -> URL {
+        guard validID(id) else { throw Failure(message: "Backup blocked: invalid application identity.") }
+        let home = sandbox.resolvingSymlinksInPath().standardizedFileURL
+        let documents = home.appendingPathComponent("Documents", isDirectory: true)
+        let backups = documents.appendingPathComponent("Backups", isDirectory: true)
+        let directory = backups.appendingPathComponent(id, isDirectory: true)
+        guard let homeID = try identity(home), homeID.type == UInt32(S_IFDIR) else {
+            throw Failure(message: "Backup blocked: sandbox home is unavailable.")
+        }
+        for folder in [documents, backups, directory] {
+            if let value = try identity(folder) {
+                guard value.type == UInt32(S_IFDIR), folder.resolvingSymlinksInPath().path == folder.path else {
+                    throw Failure(message: "Backup blocked: aliased backup ancestry.")
+                }
+            } else if folder == documents {
+                throw Failure(message: "Backup blocked: Documents is unavailable.")
+            } else {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            }
+        }
+        return directory
+    }
+    @MainActor
+    static func requireBackup(_ expected: Plan, backup: () async throws -> Void) async throws {
+        try revalidate(expected)
+        try await backup()
+        try revalidate(expected)
+    }
+    static func removeAndCommit(_ expected: Plan,
+                                remover: ((URL) throws -> Void)? = nil,
+                                commit: () throws -> Void) throws {
+        try remove(expected, remover: remover)
+        try commit()
+    }
+    static func remove(_ expected: Plan, remover: ((URL) throws -> Void)? = nil) throws {
+        try revalidate(expected)
+        // Keep all surviving inode expectations, including other guests and every parent.
+        var remaining = expected
+        for path in expected.targets {
+            try revalidate(remaining)
+            guard remaining.identities[path.path] != nil else { continue }
+            if let remover { try remover(path) }
+            else { try pinnedRemove(path, plan: remaining) }
+            guard try identity(path) == nil else {
+                throw Failure(message: "Deletion failed: a requested path still exists. The application record was retained.")
+            }
+            var identities = remaining.identities
+            identities.removeValue(forKey: path.path)
+            remaining = Plan(root: remaining.root, anchor: remaining.anchor, sandbox: remaining.sandbox, ids: remaining.ids,
+                             target: remaining.target, targets: remaining.targets, identities: identities)
+        }
+    }
+}
+
+enum ContainerInstallConflictChoice { case replaceKeepingData, newIsolated, cancel }
+
+struct ContainerInstallConflict: Identifiable {
+    let id: UUID
+    let existingID: String
+    let incomingName: String
+    let canReplaceKeepingData: Bool
+    let dataIdentity: ContainerDataIdentity?
+}
+
 struct AccountState: Equatable {
     var email: String = ""
     var teamName: String = ""
@@ -153,6 +426,10 @@ final class AppsStore: ObservableObject {
     var downloadID: UUID?
     var downloadOperationID: UUID?
     @Published var pending: PendingImport? = nil
+    @Published private(set) var containerInstallConflict: ContainerInstallConflict?
+    @Published private(set) var pendingInstallInProgress = false
+    @Published private(set) var pendingInstallMessage: String?
+    @Published private(set) var lastPendingInstallSucceeded: Bool?
     @Published var prompt: SideloadPrompt? = nil
     @Published var errorOffersReimport = false
     @Published var errorOffersSettings = false
@@ -225,7 +502,10 @@ final class AppsStore: ObservableObject {
 
     // MARK: Paths
 
+    static let hostSandboxRoot = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).resolvingSymlinksInPath().standardizedFileURL
+
     static let root: URL = {
+        _ = hostSandboxRoot
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AirCardApps", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
@@ -258,10 +538,8 @@ final class AppsStore: ObservableObject {
 
     /// Removes folders a failed launch nested inside a guest's data folder.
     static func cleanNestedLeftovers() {
-        let fm = FileManager.default
-        for d in (try? fm.contentsOfDirectory(at: containerData, includingPropertiesForKeys: nil)) ?? [] {
-            try? fm.removeItem(at: d.appendingPathComponent("Library/Application Support/AirCardApps"))
-        }
+        // Deliberately disabled. A nested folder may be user data or an aliased
+        // host/guest tree. Startup must never automatically delete either.
     }
 
     static func appDir(_ id: String) -> URL { containerApps.appendingPathComponent("\(id).app", isDirectory: true) }
@@ -274,8 +552,15 @@ final class AppsStore: ObservableObject {
     private init() {
         restoreSavedDeveloperIdentity()
         var recoveredPublications: [(URL, ManagedApp)] = []
+        var recoveryRecords: [ManagedApp]?
         do {
-            for journal in try Self.publicationJournals() {
+            let journals = try Self.publicationJournals()
+            // A journal must never turn a missing/unreadable/corrupt database into
+            // a new database containing only the recovered guest.
+            if !journals.isEmpty {
+                recoveryRecords = try JSONDecoder().decode([ManagedApp].self, from: Data(contentsOf: dbURL))
+            }
+            for journal in journals {
                 recoveredPublications.append((journal, try Self.recoverPublication(journal)))
             }
         } catch {
@@ -292,6 +577,7 @@ final class AppsStore: ObservableObject {
         PromptBridge.shared.present = { [weak self] p in self?.prompt = p }
         stageStart = Date()
         load()
+        if let recoveryRecords { apps = recoveryRecords }
         for (journal, previous) in recoveredPublications {
             do {
                 try persistPublicationRecord(previous)
@@ -484,6 +770,12 @@ final class AppsStore: ObservableObject {
     // MARK: Account
 
     func signIn(email: String, password: String) async {
+        guard containerOperationsAllowed(), !pendingInstallInProgress,
+              containerReplacementInFlight == nil, pending?.replacingContainerID == nil,
+              deletingApps.isEmpty else {
+            if error == nil { error = "Finish container recovery or the active editor/install/delete operation first." }
+            return
+        }
         accountGeneration = UUID()
         importedTokenGeneration = nil
         MirsaTokenHandoff.shared.backgrounded()
@@ -603,6 +895,12 @@ final class AppsStore: ObservableObject {
     }
 
     func signOut() {
+        guard containerOperationsAllowed(), !pendingInstallInProgress,
+              containerReplacementInFlight == nil, pending?.replacingContainerID == nil,
+              deletingApps.isEmpty else {
+            if error == nil { error = "Finish container recovery or the active editor/install/delete operation first." }
+            return
+        }
         let activationLease: UInt64
         do { activationLease = try SideloadService.beginAccountOperation() }
         catch { self.error = error.localizedDescription; return }
@@ -713,7 +1011,10 @@ final class AppsStore: ObservableObject {
     }
 
     func importIPA(from url: URL) async {
-        guard busy == nil, pending == nil else { return }
+        guard busy == nil, pending == nil, !pendingInstallInProgress else {
+            error = "Finish the current import or installation first."
+            return
+        }
         let feedbackID = UUID()
         busy = L.t("busy.importing")
         MirsaInstallActivity.shared.setPhase(.preparing, title: url.deletingPathExtension().lastPathComponent)
@@ -894,6 +1195,7 @@ final class AppsStore: ObservableObject {
     func cancelPending() {
         guard busy == nil else { return }
         injectTweakIDs = nil
+        containerInstallConflict = nil
         guard let p = pending else { return }
         AutoUpdateSoundHandoff.discard(pendingID: p.id)
         MirsaInstallActivity.shared.cancel()
@@ -901,10 +1203,99 @@ final class AppsStore: ObservableObject {
         pending = nil
     }
 
+    /// This is the only conflict-choice entry point. Merely detecting a conflict
+    /// does not publish an IPA, sign anything, or alter an existing guest.
+    @discardableResult
+    func resolveContainerInstallConflict(_ choice: ContainerInstallConflictChoice, vm: AppViewModel?) async -> Bool {
+        guard !pendingInstallInProgress, busy == nil else {
+            error = "An installation is already in progress."
+            return false
+        }
+        guard let conflict = containerInstallConflict, let p = pending,
+              p.id == conflict.id, p.bundleID == conflict.existingID else {
+            error = "The installation choice expired. Open the IPA again."
+            return false
+        }
+        if case .cancel = choice {
+            containerInstallConflict = nil
+            pendingInstallMessage = "Installation cancelled. No existing app or data was changed."
+            lastPendingInstallSucceeded = nil
+            return false
+        }
+        do {
+            switch choice {
+            case .replaceKeepingData:
+                guard conflict.canReplaceKeepingData, let baseline = conflict.dataIdentity,
+                      try Self.containerDataIdentity(conflict.existingID) == baseline else {
+                    throw SideloadError.message("The original guest data directory changed. Open the installation choice again.")
+                }
+                var replacement = p
+                replacement.replacingContainerID = conflict.existingID
+                replacement.replacementDataIdentity = baseline
+                pending = replacement
+            case .newIsolated:
+                // Reuse the editor's tested identity rewrite on private staging only.
+                var options = p.editOptions ?? IPAEditOptions(displayName: p.name, version: p.version, bundleID: p.bundleID)
+                var newID: String
+                repeat {
+                    newID = p.bundleID + ".copy" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                } while apps.contains(where: { $0.id == newID }) ||
+                    FileManager.default.fileExists(atPath: Self.appDir(newID).path) ||
+                    FileManager.default.fileExists(atPath: Self.dataDir(newID).path) ||
+                    FileManager.default.fileExists(atPath: Self.originalIPA(newID).path)
+                options.bundleID = newID
+                let libraries = try IPATweakLibrary.shared.urls(for: options.tweakIDs)
+                try await editPending(options, libraries: libraries)
+            case .cancel: return false
+            }
+            containerInstallConflict = nil
+            return await commitPending(to: .container, vm: vm)
+        } catch {
+            self.error = error.localizedDescription
+            pendingInstallMessage = self.error
+            lastPendingInstallSucceeded = false
+            return false
+        }
+    }
+
     /// Finish the import into the chosen location.
     @discardableResult
     func commitPending(to location: AppLocation, vm: AppViewModel?) async -> Bool {
-        guard busy == nil, let p = pending else { return false }
+        guard !pendingInstallInProgress, busy == nil else {
+            error = "An installation is already in progress. Wait for it to finish."
+            return false
+        }
+        guard let p = pending else {
+            error = "No IPA is ready to install. Open the signed file again."
+            pendingInstallMessage = error
+            lastPendingInstallSucceeded = false
+            return false
+        }
+        guard FileManager.default.fileExists(atPath: p.originalIPA.path),
+              FileManager.default.fileExists(atPath: p.extractedApp.path) else {
+            errorOffersReimport = true
+            error = "The prepared IPA or extracted app is missing. Open the signed file again."
+            pendingInstallMessage = error
+            lastPendingInstallSucceeded = false
+            return false
+        }
+        if location == .container, p.replacingContainerID == nil {
+            let existing = apps.first(where: { $0.id == p.bundleID && $0.location == .container })
+            let fm = FileManager.default
+            if existing != nil || fm.fileExists(atPath: Self.appDir(p.bundleID).path) ||
+                fm.fileExists(atPath: Self.dataDir(p.bundleID).path) {
+                let baseline = try? Self.containerDataIdentity(p.bundleID)
+                containerInstallConflict = ContainerInstallConflict(id: p.id, existingID: p.bundleID,
+                    incomingName: p.name,
+                    canReplaceKeepingData: existing != nil && baseline != nil &&
+                        fm.fileExists(atPath: Self.appDir(p.bundleID).path) &&
+                        fm.fileExists(atPath: Self.originalIPA(p.bundleID).path),
+                    dataIdentity: baseline)
+                pendingInstallMessage = "Choose whether to keep the existing guest data or create a separate copy."
+                lastPendingInstallSucceeded = nil
+                return false
+            }
+        }
         if location == .container || p.replacingContainerID != nil {
             guard containerOperationsAllowed() else { return false }
         }
@@ -913,6 +1304,21 @@ final class AppsStore: ObservableObject {
             error = "An existing container must remain in its current location."
             return false
         }
+        error = nil
+        pendingInstallInProgress = true
+        pendingInstallMessage = "Preparing installation of " + p.name
+        lastPendingInstallSucceeded = nil
+        var completed = false
+        defer {
+            pendingInstallInProgress = false
+            lastPendingInstallSucceeded = completed
+            if completed { pendingInstallMessage = "Installation completed: " + p.name }
+            else {
+                if error == nil { error = "Installation did not complete. Try again." }
+                pendingInstallMessage = error
+            }
+        }
+        containerInstallConflict = nil
         let sounds = AutoUpdateSoundHandoff.take(pendingID: p.id)
         pending = nil
         let fm = FileManager.default
@@ -920,6 +1326,7 @@ final class AppsStore: ObservableObject {
 
         if p.replacingContainerID != nil {
             let success = await commitContainerReplacement(p)
+            completed = success
             if success {
                 _ = AutoUpdateRecipeCapture.capture(originalBundleID: p.sourceBundleID ?? p.bundleID,
                     installedBundleID: p.bundleID, options: p.editOptions,
@@ -967,6 +1374,7 @@ final class AppsStore: ObservableObject {
         case .real:
             success = await installAsReal(&app, vm: vm)
         }
+        completed = success
         if success {
             upsert(app)
             _ = AutoUpdateRecipeCapture.capture(originalBundleID: p.sourceBundleID ?? p.bundleID,
@@ -1282,7 +1690,10 @@ final class AppsStore: ObservableObject {
         defer { busy = nil }
         let fm = FileManager.default
         let dest = Self.appDir(app.id)
-        try? fm.removeItem(at: dest)
+        guard !fm.fileExists(atPath: dest.path), !fm.fileExists(atPath: Self.dataDir(app.id).path) else {
+            error = "An existing guest requires an explicit keep-data or separate-copy choice."
+            return false
+        }
         do {
             if let extracted {
                 try fm.moveItem(at: extracted, to: dest)
@@ -1341,6 +1752,12 @@ final class AppsStore: ObservableObject {
     /// If A passes and B fails, the signer output is at fault; if both fail,
     /// iOS refuses developer-signed code loaded from the data container.
     func signerSelfTest() async -> String {
+        guard containerOperationsAllowed(), busy == nil, !pendingInstallInProgress,
+              pending?.replacingContainerID == nil, containerReplacementInFlight == nil else {
+            return "[self-test] Finish container recovery or the current editor/install operation first."
+        }
+        busy = L.t("busy.signing")
+        defer { busy = nil }
         let probe = Bundle.main.bundleURL.appendingPathComponent("Frameworks/MirsaProbe.dylib")
         let fm = FileManager.default
         guard fm.fileExists(atPath: probe.path) else { return "[self-test] probe library missing" }
@@ -1701,43 +2118,66 @@ final class AppsStore: ObservableObject {
         }
     }
 
+    private func deletionPlan(_ id: String) throws -> GuestDeletionSafety.Plan {
+        let parent = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return try GuestDeletionSafety.plan(root: Self.root, trustedParent: parent,
+                                            trustedSandboxRoot: Self.hostSandboxRoot, ids: apps.map(\.id), target: id)
+    }
+
     func delete(_ app: ManagedApp, vm: AppViewModel?) async {
         guard containerOperationsAllowed() else { return }
-        guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
-            error = "Finish or cancel the container editor first."
+        guard busy == nil, !pendingInstallInProgress, containerReplacementInFlight == nil,
+              pending == nil else {
+            error = "Finish the current editor or installation before deleting an app."
             return
         }
         guard deletingApps.insert(app.id).inserted else { return }
         defer { deletingApps.remove(app.id) }
         guard let current = apps.first(where: { $0.id == app.id }) else { return }
-        if current.location == .real {
-            do {
-                try await RealAppDeletion.perform(
-                    networkReady: networkReady(vm), bundleID: current.installedBundleID,
-                    uninstall: { bid in
-                        // The existing bridge throws unless installation_proxy's
-                        // terminal completion response confirms the uninstall.
-                        try await Task.detached { try SideloadService.uninstall(bundleID: bid) }.value
-                        return true
-                    },
-                    commit: { self.removeLocalApp(current) })
-            } catch {
-                fail(RealAppDeletion.failureMessage, offersSettings: true)
+        busy = tr("Deleting", "عم يحذف")
+        defer { busy = nil }
+        do {
+            guard !Self.containerIsLoadedOrLaunching(current.id) else {
+                throw GuestDeletionSafety.Failure(message: "Close the running guest before deleting it.")
             }
-            return
+            let plan = try deletionPlan(current.id)
+            // Never remove local data or uninstall the real app without a verified backup.
+            try await GuestDeletionSafety.requireBackup(plan) {
+                try await self.backupDataForDeletion(current)
+            }
+            guard apps.map(\.id) == plan.ids else {
+                throw GuestDeletionSafety.Failure(message: "Deletion blocked: application records changed during backup.")
+            }
+            try GuestDeletionSafety.revalidate(plan)
+            if current.location == .real {
+                guard networkReady(vm), let bid = current.installedBundleID,
+                      GuestDeletionSafety.validID(bid), bid != Bundle.main.bundleIdentifier,
+                      apps.filter({ $0.installedBundleID == bid }).count == 1,
+                      !apps.contains(where: { $0.id != current.id && $0.id == bid }) else {
+                    throw RealAppDeletion.Failure.notConfirmed
+                }
+                try await Task.detached { try SideloadService.uninstall(bundleID: bid) }.value
+                guard apps.map(\.id) == plan.ids else {
+                    throw GuestDeletionSafety.Failure(message: "Application records changed. Local files and record retained.")
+                }
+            }
+            try removeLocalApp(current, plan: plan)
+        } catch {
+            self.error = "Deletion did not complete. The application record was retained. " + error.localizedDescription
         }
-        await backupData(current, quiet: true)
-        removeLocalApp(current)
     }
 
-    private func removeLocalApp(_ app: ManagedApp) {
-        let fm = FileManager.default
-        try? fm.removeItem(at: Self.appDir(app.id))
-        try? fm.removeItem(at: Self.dataDir(app.id))
-        try? fm.removeItem(at: Self.originalIPA(app.id))
-        try? fm.removeItem(at: Self.iconURL(app.id))
-        apps.removeAll { $0.id == app.id }
-        save()
+    private func removeLocalApp(_ app: ManagedApp, plan: GuestDeletionSafety.Plan) throws {
+        guard apps.map(\.id) == plan.ids else {
+            throw GuestDeletionSafety.Failure(message: "Application records changed before deletion.")
+        }
+        // Checked removals. A partial filesystem failure never silently drops the index.
+        try GuestDeletionSafety.removeAndCommit(plan) {
+            let remaining = apps.filter { $0.id != app.id }
+            let encoded = try JSONEncoder().encode(remaining)
+            try encoded.write(to: dbURL, options: .atomic)
+            apps = remaining
+        }
     }
 
     // MARK: Self-install (AirCard signed by the user's Apple ID)
@@ -1745,6 +2185,12 @@ final class AppsStore: ObservableObject {
     /// Container apps must be signed by the same team as the AirCard that loads
     /// them. This installs a copy of AirCard signed with the user's Apple ID.
     func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true) async {
+        guard containerOperationsAllowed(), !pendingInstallInProgress,
+              containerReplacementInFlight == nil, pending?.replacingContainerID == nil,
+              deletingApps.isEmpty else {
+            if error == nil { error = "Finish container recovery or the active editor/install/delete operation first." }
+            return
+        }
         // Gate every supplied update before network, credential, certificate or signing work.
         // Same-build repair uses the running bundle (source == nil), never a stale external archive.
         if !Self.isSetupMode, let source {
@@ -1892,7 +2338,7 @@ final class AppsStore: ObservableObject {
 
     /// Container: hand the app to the loader and relaunch AirCard into it.
     func launch(_ app: ManagedApp) {
-        guard containerOperationsAllowed() else { return }
+        guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return
@@ -1931,7 +2377,7 @@ final class AppsStore: ObservableObject {
     }
 
     func confirmLaunch(_ app: ManagedApp) {
-        guard containerOperationsAllowed() else { return }
+        guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
             return
