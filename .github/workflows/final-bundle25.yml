@@ -167,11 +167,23 @@ jobs:
   build:
     if: ${{ always() && inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
     needs: [simulator, backend, native-hook-smoke]
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 3ba126ce1ba5dfcf45e2b889ae686709e3be8173
           fetch-depth: 0
+      - name: Record exact integrated application and workflow source
+        run: |
+          test "$MIRSA_SKIP_TESTS" = "1"
+          test "$(git rev-parse HEAD)" = "3ba126ce1ba5dfcf45e2b889ae686709e3be8173"
+          mkdir -p build
+          python3 - <<'PYPROVENANCE'
+          import json,os,pathlib,platform,subprocess
+          p={"applicationSourceSHA":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"workflowSHA":os.environ["GITHUB_SHA"],"workflowRef":os.environ["GITHUB_WORKFLOW_REF"],"runID":os.environ["GITHUB_RUN_ID"],"runAttempt":os.environ["GITHUB_RUN_ATTEMPT"],"runnerLabel":"macos-26-intel","runnerName":os.environ.get("RUNNER_NAME"),"hostArchitecture":platform.machine(),"testsSkipped":True,"reason":"Requested full native combined .55 build on standard Intel runner; separate Darwin fixture gates remain required before delivery."}
+          pathlib.Path("build/workflow-source-provenance.json").write_text(json.dumps(p,indent=2)+"\n")
+          print(json.dumps(p,indent=2))
+          PYPROVENANCE
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
@@ -393,6 +405,7 @@ jobs:
             build/SigningMP3Codec-source.zip
             build/device.sha256
             build/source-revision.txt
+            build/workflow-source-provenance.json
             build/keyboard-library-signatures.json
           if-no-files-found: error
 
