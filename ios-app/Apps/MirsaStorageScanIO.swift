@@ -113,6 +113,58 @@ enum MirsaStorageScanIO {
         }
     }
 
+    /// Indexes are optional display labels, bounded before allocation/decode.
+    /// Sixteen MiB accommodates large libraries without unbounded JSON work.
+    static let indexByteLimit = 16 * 1024 * 1024
+
+    static func optionalIndex<T: Decodable & Identifiable>(_ url: URL) throws -> [T] {
+        try Task.checkCancellation()
+        // Open parent separately so a symlinked bucket cannot redirect this read.
+        let parent = url.deletingLastPathComponent()
+        let directory = open(parent.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if directory < 0 {
+            if errno == ENOENT { return [] }
+            throw posix(parent)
+        }
+        defer { close(directory) }
+        let fd = openat(directory, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        if fd < 0 {
+            if errno == ENOENT { return [] }
+            throw posix(url)
+        }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0 else { throw posix(url) }
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw failure("Storage index is not a regular file: \(url.path)")
+        }
+        guard info.st_size >= 0, info.st_size <= Int64(indexByteLimit) else {
+            throw failure("Storage index exceeds the 16 MiB limit: \(url.path)")
+        }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        while true {
+            try Task.checkCancellation()
+            let count = read(fd, &buffer, buffer.count)
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw posix(url)
+            }
+            if count == 0 { break }
+            guard count <= indexByteLimit - data.count else {
+                throw failure("Storage index exceeds the 16 MiB limit: \(url.path)")
+            }
+            data.append(contentsOf: buffer[0..<count])
+        }
+        try Task.checkCancellation()
+        let decoded = try pooled { try JSONDecoder().decode([T].self, from: data) }
+        try Task.checkCancellation()
+        guard Set(decoded.map(\.id)).count == decoded.count else {
+            throw failure("Storage display metadata contains duplicate IDs: \(url.path)")
+        }
+        return decoded
+    }
+
     /// Fixed-size POSIX buffer avoids FileHandle/NSData autorelease accumulation.
     static func readChunks(_ url: URL, consume: (Data) throws -> Void) throws {
         try Task.checkCancellation()
@@ -135,5 +187,35 @@ enum MirsaStorageScanIO {
             if count == 0 { break }
             try pooled { try consume(Data(buffer[0..<count])) }
         }
+    }
+}
+
+// Storage-private display records intentionally exclude filenames, project paths,
+// tweak payload paths and all mutation authority.
+struct MirsaStorageAppMetadata: Decodable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let bundleID: String
+}
+
+struct MirsaStorageTweakMetadata: Decodable, Identifiable, Sendable {
+    let id: UUID
+    let name: String
+    let rootCount: Int
+
+    private enum CodingKeys: String, CodingKey { case id, name, roots }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        var roots = try values.nestedUnkeyedContainer(forKey: .roots)
+        var count = 0
+        while !roots.isAtEnd {
+            try Task.checkCancellation()
+            _ = try roots.decode(String.self)
+            count += 1
+        }
+        rootCount = count
     }
 }

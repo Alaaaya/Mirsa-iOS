@@ -1,5 +1,10 @@
 #if MIRSA_STORAGE_SCAN_REGRESSION
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 final class ScanProbe: @unchecked Sendable {
     let started = DispatchSemaphore(value: 0)
@@ -96,6 +101,68 @@ struct StorageScanRegression {
         do { _ = try MirsaStorageScanIO.children(invalid, directories: false); preconditionFailure("I/O error swallowed") }
         catch {}
         print("PASS depth cap, overflow, optional missing root, actual I/O error")
+        let metadataRoot = root.appendingPathComponent("metadata")
+        try fm.createDirectory(at: metadataRoot, withIntermediateDirectories: true)
+        let appIndex = metadataRoot.appendingPathComponent("library.json")
+        let tweakIndex = metadataRoot.appendingPathComponent("index.json")
+        let uuid = "00000000-0000-4000-8000-000000000001"
+        let appRecord = #"{"id":"\#(uuid)","name":"Example","bundleID":"example.app","filename":"../../outside"}"#
+        let tweakRecord = #"{"id":"\#(uuid)","name":"Example tweak","roots":["../../outside","/etc/passwd"]}"#
+        try Data("[\(appRecord)]".utf8).write(to: appIndex)
+        try Data("[\(tweakRecord)]".utf8).write(to: tweakIndex)
+        let appBytes = try Data(contentsOf: appIndex)
+        let tweakBytes = try Data(contentsOf: tweakIndex)
+        let apps: [MirsaStorageAppMetadata] = try MirsaStorageScanIO.optionalIndex(appIndex)
+        let tweaks: [MirsaStorageTweakMetadata] = try MirsaStorageScanIO.optionalIndex(tweakIndex)
+        precondition(apps.count == 1 && apps[0].name == "Example")
+        precondition(tweaks.count == 1 && tweaks[0].rootCount == 2)
+        let unchangedApps = try Data(contentsOf: appIndex)
+        let unchangedTweaks = try Data(contentsOf: tweakIndex)
+        precondition(unchangedApps == appBytes && unchangedTweaks == tweakBytes)
+        print("PASS optional DTO metadata decodes display fields, discards paths, no index writes")
+
+        func rejectIndex(_ url: URL) throws {
+            do {
+                let _: [MirsaStorageAppMetadata] = try MirsaStorageScanIO.optionalIndex(url)
+                preconditionFailure("Invalid index accepted")
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {}
+        }
+        let missingIndex: [MirsaStorageAppMetadata] = try MirsaStorageScanIO.optionalIndex(metadataRoot.appendingPathComponent("absent.json"))
+        precondition(missingIndex.isEmpty)
+        try Data("[\(appRecord),\(appRecord)]".utf8).write(to: appIndex)
+        try rejectIndex(appIndex)
+        try Data("broken".utf8).write(to: appIndex)
+        try rejectIndex(appIndex)
+        let oversize = try FileHandle(forWritingTo: appIndex)
+        try oversize.truncate(atOffset: UInt64(MirsaStorageScanIO.indexByteLimit + 1))
+        try oversize.close()
+        try rejectIndex(appIndex)
+        let linkedIndex = metadataRoot.appendingPathComponent("linked.json")
+        try fm.createSymbolicLink(at: linkedIndex, withDestinationURL: tweakIndex)
+        try rejectIndex(linkedIndex)
+        let linkedRoot = root.appendingPathComponent("metadata-link")
+        try fm.createSymbolicLink(at: linkedRoot, withDestinationURL: metadataRoot)
+        try rejectIndex(linkedRoot.appendingPathComponent("index.json"))
+        try rejectIndex(metadataRoot) // Directory is not a regular index.
+        try rejectIndex(file.appendingPathComponent("unreadable.json")) // ENOTDIR, not ENOENT.
+        let fifo = metadataRoot.appendingPathComponent("fifo")
+        precondition(mkfifo(fifo.path, 0o600) == 0)
+        try rejectIndex(fifo) // Must reject without blocking on FIFO input.
+        print("PASS duplicate UUID, malformed/oversized index, symlink file/bucket, nonregular and non-ENOENT errors")
+
+        let cancelGate = DispatchSemaphore(value: 0)
+        let cancelIndex = Task.detached {
+            cancelGate.wait()
+            let _: [MirsaStorageAppMetadata] = try MirsaStorageScanIO.optionalIndex(tweakIndex)
+        }
+        cancelIndex.cancel()
+        cancelGate.signal()
+        do { try await cancelIndex.value; preconditionFailure("Index cancellation swallowed") }
+        catch is CancellationError {}
+        print("PASS canceled metadata read remains CancellationError")
+
         #if os(Linux)
         let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
         print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM:") }.joined())

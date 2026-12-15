@@ -12,6 +12,14 @@ root = Path(__file__).resolve().parents[1]
 swiftc = os.environ.get("SWIFTC", "swiftc")
 source = (root / "ios-app/Apps/MirsaStorageView.swift").read_text()
 helper = str(root / "ios-app/Apps/MirsaStorageScanIO.swift")
+assert "PersonalAppsLibrary.shared" not in source
+assert "IPATweakLibrary.shared" not in source
+io_source = Path(helper).read_text()
+index_reader = io_source[io_source.index("    static func optionalIndex"):io_source.index("    /// Fixed-size POSIX buffer")]
+assert index_reader.index("guard info.st_size >= 0") < index_reader.index("var data = Data()")
+assert index_reader.index("guard count <= indexByteLimit - data.count") < index_reader.index("data.append")
+assert index_reader.index("data.append") < index_reader.index("JSONDecoder().decode")
+assert "createDirectory" not in index_reader and ".write(" not in index_reader
 
 def run(*args):
     subprocess.run(args, check=True, cwd=root)
@@ -25,12 +33,10 @@ with tempfile.TemporaryDirectory(prefix="mirsa-storage-compile-") as work:
     # Exact scanner methods, with only unavailable app/CryptoKit data types stubbed.
     body = source[source.index("    // MARK: Roots"):source.index("    // MARK: In-use guard")]
     body = body[:body.index("    func scan(")] + body[body.index("    /// Localized suffixes"):]
-    body = body.replace("private nonisolated static", "static").replace("private struct ScanLabels", "struct ScanLabels")
+    body = body.replace("private nonisolated static", "static").replace("private struct ScanLabels", "struct ScanLabels").replace("private struct ScanMetadata", "struct ScanMetadata")
     stub = """
 import Foundation
 enum MirsaStorageCategory: CaseIterable { case projects, signed, originals, tweaks, cache, translations, certificates }
-struct PersonalLibraryApp { var id: UUID; var name: String; var bundleID: String }
-struct IPATweak { var id: UUID; var name: String; var roots: [String] }
 struct MirsaStorageItem {
 let url: URL; let name: String; let detail: String?; let size: Int64; let category: MirsaStorageCategory
 let libraryAppID: UUID?; let tweakID: UUID?
@@ -53,8 +59,8 @@ import Foundation
 @propertyWrapper struct Published<T> { var wrappedValue: T }
 enum MirsaStorageCategory: CaseIterable { case signed; var preselected: Bool { false } }
 struct MirsaStorageItem { let url: URL; let size: Int64 }
-@MainActor enum PersonalAppsLibrary { static let shared = PersonalAppsLibrary(); var apps: [Int] { [] } }
-@MainActor enum IPATweakLibrary { static let shared = IPATweakLibrary(); var items: [Int] { [] } }
+@MainActor enum PersonalAppsLibrary { static var shared: PersonalAppsLibrary { fatalError("Cold singleton accessed") }; var apps: [MirsaStorageAppMetadata] { fatalError() } }
+@MainActor enum IPATweakLibrary { static var shared: IPATweakLibrary { fatalError("Cold singleton accessed") }; var items: [MirsaStorageTweakMetadata] { fatalError() } }
 func tr(_ en: String, _ ar: String, ckb: String, kmr: String) -> String { en }
 final class Probe: @unchecked Sendable {
     let started = DispatchSemaphore(value: 0)
@@ -72,14 +78,15 @@ final class Probe: @unchecked Sendable {
     }
 }
 let probe = Probe()
+let fixtureRoot = FileManager.default.temporaryDirectory.appendingPathComponent("storage-cold-" + UUID().uuidString)
 @MainActor final class MirsaStorageEngine {
 """
-    # Enum stubs above cannot be instantiated, use struct namespaces.
-    harness = harness.replace("@MainActor enum PersonalAppsLibrary", "@MainActor struct PersonalAppsLibrary")
-    harness = harness.replace("@MainActor enum IPATweakLibrary", "@MainActor struct IPATweakLibrary")
     harness += props + lifecycle + labels + """
+    private nonisolated static let personalAppsRoot = fixtureRoot.appendingPathComponent("apps")
+    private nonisolated static let tweakLibraryRoot = fixtureRoot.appendingPathComponent("tweaks")
+
     func isInUse(_ item: MirsaStorageItem) -> Bool { false }
-    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [Int], tweakItems: [Int], labels: ScanLabels) throws -> [MirsaStorageItem] {
+    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [MirsaStorageAppMetadata], tweakItems: [MirsaStorageTweakMetadata], labels: ScanLabels) throws -> [MirsaStorageItem] {
         try probe.work()
         return []
     }
@@ -103,6 +110,34 @@ let probe = Probe()
         precondition(!engine.scanning && engine.scannedAt != nil && probe.active == 0)
         precondition(probe.calls == 2 && probe.peak == 1)
         print("PASS 400 repeated appear/refresh calls, cancel/restart, peak workers 1, no orphan")
+        precondition(!FileManager.default.fileExists(atPath: fixtureRoot.path))
+        print("PASS cold scan never initialized singleton or created missing metadata directories")
+        let fm = FileManager.default
+        let apps = fixtureRoot.appendingPathComponent("apps")
+        try fm.createDirectory(at: apps, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fixtureRoot) }
+        let index = apps.appendingPathComponent("library.json")
+        let malformed = Data("invalid json".utf8)
+        try malformed.write(to: index)
+        engine.scan()
+        while probe.started.wait(timeout: .now()) != .success { await Task.yield() }
+        probe.release.signal()
+        await engine.wait()
+        precondition(engine.scannedAt != nil && engine.items[.signed] != nil)
+        precondition(engine.lastResult?.contains("library.json") == true)
+        let unchanged = try Data(contentsOf: index)
+        precondition(unchanged == malformed)
+        precondition(!fm.fileExists(atPath: fixtureRoot.appendingPathComponent("tweaks").path))
+        print("PASS malformed metadata publishes warning on MainActor, inventory completes, index unchanged")
+        let oversized = try FileHandle(forWritingTo: index)
+        try oversized.truncate(atOffset: UInt64(MirsaStorageScanIO.indexByteLimit + 1))
+        try oversized.close()
+        engine.scan()
+        while probe.started.wait(timeout: .now()) != .success { await Task.yield() }
+        probe.release.signal()
+        await engine.wait()
+        precondition(engine.scannedAt != nil && engine.lastResult?.contains("16 MiB") == true)
+        print("PASS oversized optional metadata warns without suppressing filesystem inventory")
     }
 }
 """

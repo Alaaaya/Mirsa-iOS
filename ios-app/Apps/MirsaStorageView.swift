@@ -203,10 +203,8 @@ final class MirsaStorageEngine: ObservableObject {
         scanning = true
         scannedAt = nil
         if !preservingResult { lastResult = nil }
-        // Snapshots taken on the MainActor: the structured worker must never touch
-        // @MainActor state or tr() (language store) from a background thread.
-        let libraryApps = PersonalAppsLibrary.shared.apps
-        let tweakItems = IPATweakLibrary.shared.items
+        // Only localized labels are captured on MainActor. Loading either
+        // library singleton here would perform synchronous I/O and normalization.
         let labels = ScanLabels(
             icon: tr("Icon", "الأيقونة", ckb: "ئایکۆن", kmr: "Îkon"),
             settings: tr("Settings", "الإعدادات", ckb: "ڕێکخستنەکان", kmr: "Mîheng"),
@@ -217,10 +215,17 @@ final class MirsaStorageEngine: ObservableObject {
         scanTask = Task {
             defer { scanning = false; scanTask = nil }
             do {
+                let metadata = try await MirsaStorageScanIO.background {
+                    try Self.loadScanMetadata()
+                }
+                try Task.checkCancellation()
+                if !metadata.warnings.isEmpty {
+                    lastResult = ([lastResult].compactMap { $0 } + metadata.warnings).joined(separator: "\n")
+                }
                 for category in MirsaStorageCategory.allCases {
                     if Task.isCancelled { return }
                     let found = try await MirsaStorageScanIO.background {
-                        try Self.scanCategory(category, libraryApps: libraryApps, tweakItems: tweakItems, labels: labels)
+                        try Self.scanCategory(category, libraryApps: metadata.apps, tweakItems: metadata.tweaks, labels: labels)
                     }
                     if Task.isCancelled { return }
                     sizes[category] = try found.reduce(0) { try MirsaStorageScanIO.add($0, $1.size) }
@@ -251,7 +256,33 @@ final class MirsaStorageEngine: ObservableObject {
         let icon, settings, installedApp, appData, appIcons, files: String
     }
 
-    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [PersonalLibraryApp], tweakItems: [IPATweak], labels: ScanLabels) throws -> [MirsaStorageItem] {
+    private struct ScanMetadata: Sendable {
+        let apps: [MirsaStorageAppMetadata]
+        let tweaks: [MirsaStorageTweakMetadata]
+        let warnings: [String]
+    }
+
+    /// Display metadata only: never initializes a library, creates a directory,
+    /// normalizes saved tweaks, or validates paths from an index.
+    private nonisolated static func loadScanMetadata() throws -> ScanMetadata {
+        var warnings: [String] = []
+        func labels<T: Decodable & Identifiable>(_ url: URL, as: T.Type) throws -> [T] {
+            do {
+                return try MirsaStorageScanIO.optionalIndex(url)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try Task.checkCancellation()
+                warnings.append("Storage display metadata (\(url.lastPathComponent)): \(error.localizedDescription)")
+                return []
+            }
+        }
+        let apps = try labels(personalAppsRoot.appendingPathComponent("library.json"), as: MirsaStorageAppMetadata.self)
+        let tweaks = try labels(tweakLibraryRoot.appendingPathComponent("index.json"), as: MirsaStorageTweakMetadata.self)
+        return ScanMetadata(apps: apps, tweaks: tweaks, warnings: warnings)
+    }
+
+    private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [MirsaStorageAppMetadata], tweakItems: [MirsaStorageTweakMetadata], labels: ScanLabels) throws -> [MirsaStorageItem] {
         try Task.checkCancellation()
         switch category {
         case .projects: return try scanProjects(libraryApps: libraryApps, labels: labels)
@@ -266,7 +297,7 @@ final class MirsaStorageEngine: ObservableObject {
 
     // MARK: Per-category enumeration (background thread)
 
-    private nonisolated static func scanProjects(libraryApps: [PersonalLibraryApp], labels: ScanLabels) throws -> [MirsaStorageItem] {
+    private nonisolated static func scanProjects(libraryApps: [MirsaStorageAppMetadata], labels: ScanLabels) throws -> [MirsaStorageItem] {
         let fm = FileManager.default
         let library = libraryApps
         var out: [MirsaStorageItem] = []
@@ -384,7 +415,7 @@ final class MirsaStorageEngine: ObservableObject {
         return canonical
     }
 
-    private nonisolated static func scanOriginals(libraryApps: [PersonalLibraryApp]) throws -> [MirsaStorageItem] {
+    private nonisolated static func scanOriginals(libraryApps: [MirsaStorageAppMetadata]) throws -> [MirsaStorageItem] {
         let library = libraryApps
         let dir = airCardRoot.appendingPathComponent("Originals", isDirectory: true)
         return try childFiles(of: dir).map { file in
@@ -396,13 +427,13 @@ final class MirsaStorageEngine: ObservableObject {
         }.sorted { $0.size > $1.size }
     }
 
-    private nonisolated static func scanTweaks(tweakItems: [IPATweak], labels: ScanLabels) throws -> [MirsaStorageItem] {
+    private nonisolated static func scanTweaks(tweakItems: [MirsaStorageTweakMetadata], labels: ScanLabels) throws -> [MirsaStorageItem] {
         let known = tweakItems
         return try childDirs(of: tweakLibraryRoot).map { folder in
             let id = UUID(uuidString: folder.lastPathComponent)
             let tweak = id.flatMap { uuid in known.first { $0.id == uuid } }
             return MirsaStorageItem(url: folder, name: tweak?.name ?? folder.lastPathComponent,
-                                    detail: tweak.map { "\($0.roots.count) " + labels.files },
+                                    detail: tweak.map { "\($0.rootCount) " + labels.files },
                                     size: try treeSize(folder), category: .tweaks,
                                     libraryAppID: nil, tweakID: id)
         }.sorted { $0.size > $1.size }
