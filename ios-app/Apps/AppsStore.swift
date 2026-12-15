@@ -874,17 +874,17 @@ final class AppsStore: ObservableObject {
     @discardableResult
     func commitPending(to location: AppLocation, vm: AppViewModel?) async -> Bool {
         guard busy == nil, let p = pending else { return false }
+        // Reject a mismatched caller before consuming the pending editor or its files.
+        if p.replacingContainerID != nil, location != .container {
+            error = "An existing container must remain in its current location."
+            return false
+        }
         let sounds = AutoUpdateSoundHandoff.take(pendingID: p.id)
         pending = nil
         let fm = FileManager.default
         defer { MirsaManagedTmp.end(p.workDir) }
 
         if p.replacingContainerID != nil {
-            guard location == .container else {
-                error = "An existing container must remain in its current location."
-                MirsaInstallActivity.shared.finish(success: false)
-                return false
-            }
             let success = await commitContainerReplacement(p)
             if success {
                 _ = AutoUpdateRecipeCapture.capture(originalBundleID: p.sourceBundleID ?? p.bundleID,
