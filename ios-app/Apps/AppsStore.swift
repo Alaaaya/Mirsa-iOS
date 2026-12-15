@@ -1597,14 +1597,31 @@ enum MirsaGuestNotesRepair {
         let id = UUID()
         let root: URL
         let files: [String]
+        var restores: [String: String] = [:]
+        var restoring: Bool { !restores.isEmpty }
     }
+    private struct Receipt: Codable {
+        let root: String
+        let original: String
+        let quarantined: String
+    }
+    // Host preferences, not guest-auth/session files or a guest-supplied manifest.
+    private static let receiptKey = "mirsa.notesRepair.quarantines54"
+    private static let suffix = ".mirsa-quarantine-"
 
+    private static func receipts() throws -> [Receipt] {
+        guard let data = UserDefaults.standard.data(forKey: receiptKey) else { return [] }
+        return try JSONDecoder().decode([Receipt].self, from: data)
+    }
+    private static func save(_ receipts: [Receipt]) throws {
+        UserDefaults.standard.set(try JSONEncoder().encode(receipts), forKey: receiptKey)
+        guard UserDefaults.standard.synchronize() else { throw CocoaError(.fileWriteUnknown) }
+    }
     private static func safe(_ relative: String, root: URL) -> URL? {
         let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
-        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        guard !parts.isEmpty, parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+              root.resolvingSymlinksInPath().standardizedFileURL == root.standardizedFileURL else { return nil }
         var url = root
-        // Refuse symlinks at every level, including the guest root.
-        guard root.resolvingSymlinksInPath().standardizedFileURL == root.standardizedFileURL else { return nil }
         for part in parts {
             url.appendPathComponent(String(part))
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
@@ -1612,68 +1629,97 @@ enum MirsaGuestNotesRepair {
         }
         return url
     }
-
-    static func eligible(_ relative: String) -> Bool {
-        let parts = relative.lowercased().split(separator: "/").map(String.init)
-        guard parts.count >= 3, parts[0] == "library",
-              ["caches", "iguserscopeddiskstorage", "application support"].contains(parts[1]) else { return false }
-        let forbidden = ["cookie", "session", "keychain", "credential", "token", "auth", "login", "preferences", "quarantine"]
-        guard !parts.contains(where: { part in forbidden.contains(where: { part.contains($0) }) }) else { return false }
-        // Hashed filenames inside a Notes-named storage directory must also
-        // appear in the explicit confirmation preview. Never move directories.
-        return parts.dropFirst(2).contains(where: { $0.contains("notes") })
+    private static func numeric(_ name: String) -> Bool {
+        !name.isEmpty && name.count <= 32 && name.utf8.allSatisfy { $0 >= 48 && $0 <= 57 }
     }
-
+    static func eligible(_ relative: String) -> Bool {
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 5, parts[0] == "Library", parts[1] == "Application Support",
+              numeric(parts[2]), parts[3] == "Notes", parts[4].hasSuffix(".plist"),
+              parts[4].count > 6, !parts[4].hasPrefix("."), !parts[4].contains("\\") else { return false }
+        let name = parts[4].lowercased()
+        let forbidden = ["cookie", "session", "keychain", "credential", "token", "auth", "login", "preferences", "quarantine"]
+        return !forbidden.contains(where: { name.contains($0) })
+    }
+    private static func canonicalRoot(_ root: URL) throws -> URL {
+        guard (try FileManager.default.attributesOfItem(atPath: root.path))[.type] as? FileAttributeType == .typeDirectory else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        return root.resolvingSymlinksInPath().standardizedFileURL
+    }
     static func preview(root: URL) throws -> Plan {
         let fm = FileManager.default
-        guard (try fm.attributesOfItem(atPath: root.path))[.type] as? FileAttributeType == .typeDirectory else {
-            return Plan(root: root, files: [])
-        }
-        // iOS /var itself may alias /private/var. Canonicalize that system prefix,
-        // but only after refusing a symlink in place of the guest directory.
-        let root = root.resolvingSymlinksInPath().standardizedFileURL
+        let root = try canonicalRoot(root)
+        guard let base = safe("Library/Application Support", root: root) else { return Plan(root: root, files: []) }
         var files: [String] = []
-        for sub in ["Library/Caches", "Library/IGUserScopedDiskStorage", "Library/Application Support"] {
-            guard let base = safe(sub, root: root),
-                  let walk = fm.enumerator(at: base, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey],
-                                           options: [.skipsPackageDescendants]) else { continue }
-            for case let url as URL in walk {
-                let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
-                if values.isSymbolicLink == true { walk.skipDescendants(); continue }
-                let relative = String(url.path.dropFirst(root.path.count + 1))
-                if values.isRegularFile == true, eligible(relative), safe(relative, root: root) != nil {
+        // Inspect exactly numeric-account/Notes/*.plist, not opaque directories,
+        // unrelated caches, databases, preferences or descendants of Notes.
+        for account in try fm.contentsOfDirectory(atPath: base.path) where numeric(account) {
+            let relativeNotes = "Library/Application Support/" + account + "/Notes"
+            guard let notes = safe(relativeNotes, root: root),
+                  (try fm.attributesOfItem(atPath: notes.path))[.type] as? FileAttributeType == .typeDirectory else { continue }
+            for name in try fm.contentsOfDirectory(atPath: notes.path) {
+                let relative = relativeNotes + "/" + name
+                if eligible(relative), let file = safe(relative, root: root),
+                   (try fm.attributesOfItem(atPath: file.path))[.type] as? FileAttributeType == .typeRegular {
                     files.append(relative)
                 }
             }
         }
         return Plan(root: root, files: files.sorted())
     }
-
     static func quarantine(_ plan: Plan) throws -> Int {
-        guard !plan.files.isEmpty else { return 0 }
+        guard !plan.restoring else { return 0 }
         let fm = FileManager.default
+        let stamp = String(Int64(Date().timeIntervalSince1970 * 1000))
+        var owned = try receipts()
         var count = 0
-        // Unique sibling of Caches; rename only. Original relative paths are retained
-        // so every moved file can be restored without guessing its old location.
-        let relativeDestination = "Library/MirsaCacheQuarantine"
-        guard safe("Library", root: plan.root) != nil else { return 0 }
-        let parent = plan.root.appendingPathComponent(relativeDestination, isDirectory: true)
-        if fm.fileExists(atPath: parent.path) {
-            guard safe(relativeDestination, root: plan.root) != nil else { return 0 }
-        } else {
-            try fm.createDirectory(at: parent, withIntermediateDirectories: false)
-        }
-        let batch = parent.appendingPathComponent(plan.id.uuidString, isDirectory: true)
-        try fm.createDirectory(at: batch, withIntermediateDirectories: false)
-        // Write intent before any rename. A partial failure remains recoverable.
-        let manifest = try JSONSerialization.data(withJSONObject: ["files": plan.files], options: [.prettyPrinted])
-        try manifest.write(to: batch.appendingPathComponent("manifest.json"), options: .atomic)
         for relative in plan.files {
             guard eligible(relative), let source = safe(relative, root: plan.root),
                   (try fm.attributesOfItem(atPath: source.path))[.type] as? FileAttributeType == .typeRegular else { continue }
-            let target = batch.appendingPathComponent(relative)
-            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let renamed = relative + suffix + stamp
+            let target = plan.root.appendingPathComponent(renamed)
+            guard !fm.fileExists(atPath: target.path) else { throw CocoaError(.fileWriteFileExists) }
+            // Persist ownership/undo intent before a same-directory atomic rename.
+            // No contents are read, copied, removed or overwritten.
+            owned.append(Receipt(root: plan.root.path, original: relative, quarantined: renamed))
+            try save(owned)
             try fm.moveItem(at: source, to: target)
+            count += 1
+        }
+        return count
+    }
+    static func previewRestore(root: URL) throws -> Plan {
+        let root = try canonicalRoot(root)
+        let fm = FileManager.default
+        var restores: [String: String] = [:]
+        for receipt in try receipts() where receipt.root == root.path && eligible(receipt.original) {
+            let prefix = receipt.original + suffix
+            guard receipt.quarantined.hasPrefix(prefix), numeric(String(receipt.quarantined.dropFirst(prefix.count))),
+                  let source = safe(receipt.quarantined, root: root),
+                  (try fm.attributesOfItem(atPath: source.path))[.type] as? FileAttributeType == .typeRegular,
+                  safe(String(receipt.original.split(separator: "/").dropLast().joined(separator: "/")), root: root) != nil,
+                  !fm.fileExists(atPath: root.appendingPathComponent(receipt.original).path) else { continue }
+            // Restore only this tool's recorded renames, never filename guesses.
+            restores[receipt.original] = receipt.quarantined
+        }
+        return Plan(root: root, files: restores.keys.sorted(), restores: restores)
+    }
+    static func restore(_ plan: Plan) throws -> Int {
+        let fm = FileManager.default
+        var owned = try receipts()
+        var count = 0
+        for relative in plan.files {
+            guard eligible(relative), let renamed = plan.restores[relative],
+                  owned.contains(where: { $0.root == plan.root.path && $0.original == relative && $0.quarantined == renamed }),
+                  let source = safe(renamed, root: plan.root),
+                  (try fm.attributesOfItem(atPath: source.path))[.type] as? FileAttributeType == .typeRegular,
+                  safe(String(relative.split(separator: "/").dropLast().joined(separator: "/")), root: plan.root) != nil else { continue }
+            let target = plan.root.appendingPathComponent(relative)
+            guard !fm.fileExists(atPath: target.path) else { continue }
+            try fm.moveItem(at: source, to: target)
+            owned.removeAll { $0.root == plan.root.path && $0.original == relative && $0.quarantined == renamed }
+            try save(owned)
             count += 1
         }
         return count

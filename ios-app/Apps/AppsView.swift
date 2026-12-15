@@ -314,20 +314,22 @@ struct AppsTab: View {
         .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
             get: { notesRepairPlan != nil }, set: { if !$0 { notesRepairPlan = nil } })) {
             Button(L.t("choice.cancel"), role: .cancel) { notesRepairPlan = nil }
-            Button(tr("Quarantine listed files", "عزل الملفات المعروضة")) {
+            Button(notesRepairPlan?.restoring == true ? tr("Restore", "استرجاع") : tr("Quarantine listed files", "عزل الملفات المعروضة")) {
                 guard let plan = notesRepairPlan, store.busy == nil else { return }
                 notesRepairPlan = nil
                 do {
-                    let count = try MirsaGuestNotesRepair.quarantine(plan)
-                    notesRepairMessage = tr("Files quarantined", "تم عزل الملفات") + " (\(count))."
+                    let count: Int
+                    if plan.restoring { count = try MirsaGuestNotesRepair.restore(plan) }
+                    else { count = try MirsaGuestNotesRepair.quarantine(plan) }
+                    notesRepairMessage = (plan.restoring ? tr("Files restored", "تم استرجاع الملفات") : tr("Files quarantined", "تم عزل الملفات")) + " (\(count))."
                 } catch {
-                    notesRepairMessage = tr("Repair stopped. Already moved files remain in Library/MirsaCacheQuarantine with their original paths.",
-                                            "توقف الإصلاح. الملفات المنقولة محفوظة في Library/MirsaCacheQuarantine بمساراتها الأصلية.")
+                    notesRepairMessage = tr("Operation stopped. Quarantined files remain beside their originals with a .mirsa-quarantine timestamp suffix and can be restored from the menu.",
+                                            "توقفت العملية. الملفات المعزولة محفوظة بجانب الأصل بلاحقة .mirsa-quarantine وتاريخ العزل، ويمكن استرجاعها من القائمة.")
                 }
             }
         } message: {
-            Text(tr("Only the listed Notes storage files will be quarantined after confirmation. This can reset local Notes cache. Login data is not targeted. This may not fix the crash.",
-                    "سيتم عزل ملفات Notes المعروضة فقط بعد التأكيد. قد يُعاد ضبط كاش Notes المحلي. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار.")
+            Text((notesRepairPlan?.restoring == true ? tr("Only your previously quarantined files listed below will be restored. Existing files are never overwritten.", "سيتم استرجاع ملفاتك المعزولة المعروضة فقط. لن يتم استبدال أي ملف موجود.") : tr("Only the listed Notes storage files will be quarantined after confirmation. This can reset local Notes cache. Login data is not targeted. This may not fix the crash.",
+                    "سيتم عزل ملفات Notes المعروضة فقط بعد التأكيد. قد يُعاد ضبط كاش Notes المحلي. بيانات تسجيل الدخول غير مستهدفة. قد لا يحل هذا الانهيار."))
                  + "\n\n" + (notesRepairPlan?.files.joined(separator: "\n") ?? ""))
         }
         .alert(tr("Repair cache", "إصلاح الكاش"), isPresented: Binding(
@@ -555,6 +557,18 @@ struct AppsTab: View {
                                             "تعذر فحص الكاش. لم يتغير شيء.")
                 }
             } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
+            .disabled(store.busy != nil)
+            Button {
+                do {
+                    let plan = try MirsaGuestNotesRepair.previewRestore(root: AppsStore.dataDir(app.id))
+                    if plan.files.isEmpty {
+                        notesRepairMessage = tr("No recorded quarantines can be restored. Existing files are kept unchanged.",
+                                                "لا توجد ملفات معزولة قابلة للاسترجاع. الملفات الموجودة تبقى دون تغيير.")
+                    } else { notesRepairPlan = plan }
+                } catch {
+                    notesRepairMessage = tr("Could not inspect quarantines. Nothing changed.", "تعذر فحص الملفات المعزولة. لم يتغير شيء.")
+                }
+            } label: { Label(tr("Restore", "استرجاع"), systemImage: "arrow.uturn.backward") }
             .disabled(store.busy != nil)
             Button {
                 let bundleID = app.id
