@@ -1540,7 +1540,7 @@ struct AppsSettingsSheet: View {
                     }
                 }
                 .onAppear {
-                    if storage.scannedAt == nil { storage.scan() }
+                    if !storage.scanAttempted { storage.scan() }
                 }
                 Section {
                     NavigationLink {

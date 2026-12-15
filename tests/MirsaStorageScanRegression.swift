@@ -163,6 +163,64 @@ struct StorageScanRegression {
         catch is CancellationError {}
         print("PASS canceled metadata read remains CancellationError")
 
+        // A broad tree spends one budget across separate category-like walks.
+        let broad = root.appendingPathComponent("broad")
+        try fm.createDirectory(at: broad, withIntermediateDirectories: true)
+        for group in 0..<8 {
+            let folder = broad.appendingPathComponent("d" + String(group))
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            for index in 0..<80 {
+                precondition(fm.createFile(atPath: folder.appendingPathComponent(String(index)).path, contents: Data([1])))
+            }
+        }
+        let shared = MirsaStorageScanIO.Budget(entries: 200)
+        do {
+            try await MirsaStorageScanIO.background(budget: shared) {
+                try MirsaStorageScanIO.walk(broad.appendingPathComponent("d0")) { _, _ in }
+            }
+            try await MirsaStorageScanIO.background(budget: shared) {
+                try MirsaStorageScanIO.walk(broad.appendingPathComponent("d1")) { _, _ in }
+            }
+            try await MirsaStorageScanIO.background(budget: shared) {
+                try MirsaStorageScanIO.walk(broad.appendingPathComponent("d2")) { _, _ in }
+            }
+            preconditionFailure("Per-category reset escaped global entry cap")
+        } catch let error as NSError { precondition(error.domain == "MirsaStorageScan") }
+
+        let hugeTmp = root.appendingPathComponent("huge-tmp")
+        try fm.createDirectory(at: hugeTmp, withIntermediateDirectories: true)
+        let huge = hugeTmp.appendingPathComponent("4.31GB")
+        precondition(fm.createFile(atPath: huge.path, contents: nil))
+        let hugeWriter = try FileHandle(forWritingTo: huge)
+        try hugeWriter.truncate(atOffset: 4_310_000_000)
+        try hugeWriter.close()
+        try fm.createSymbolicLink(at: hugeTmp.appendingPathComponent("cycle"), withDestinationURL: hugeTmp)
+        let logical: Int64 = try await MirsaStorageScanIO.background(budget: .init(bytes: 1)) {
+            var logical: Int64 = 0
+            try MirsaStorageScanIO.walk(hugeTmp) { _, bytes in logical = try MirsaStorageScanIO.add(logical, bytes) }
+            return logical
+        }
+        precondition(logical == 4_310_000_000) // Inventory uses stat, not payload reads.
+        do {
+            try await MirsaStorageScanIO.background(budget: .init(bytes: 300_000)) {
+                try MirsaStorageScanIO.readChunks(huge) { _ in }
+            }
+            preconditionFailure("Hash read cap ignored")
+        } catch let error as NSError { precondition(error.domain == "MirsaStorageScan") }
+        do {
+            try await MirsaStorageScanIO.background(budget: .init(seconds: 0)) {
+                try MirsaStorageScanIO.walk(broad) { _, _ in }
+            }
+            preconditionFailure("Monotonic deadline ignored")
+        } catch let error as NSError { precondition(error.domain == "MirsaStorageScan") }
+        let ancestorLink = root.appendingPathComponent("ancestor")
+        try fm.createSymbolicLink(at: ancestorLink, withDestinationURL: broad)
+        do {
+            _ = try MirsaStorageScanIO.children(ancestorLink.appendingPathComponent("d0"), directories: false)
+            preconditionFailure("Symlink ancestor traversed")
+        } catch {}
+        print("PASS global cross-category entry cap, broad tree, 4.31 GB stat-only inventory, symlink cycle/ancestor, byte cap and monotonic timeout")
+
         #if os(Linux)
         let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
         print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM:") }.joined())

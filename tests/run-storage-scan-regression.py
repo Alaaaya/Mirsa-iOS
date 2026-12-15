@@ -14,6 +14,15 @@ source = (root / "ios-app/Apps/MirsaStorageView.swift").read_text()
 helper = str(root / "ios-app/Apps/MirsaStorageScanIO.swift")
 assert "PersonalAppsLibrary.shared" not in source
 assert "IPATweakLibrary.shared" not in source
+temp_row = (root / "ios-app/Apps/MirsaTempCleanRow.swift").read_text()
+apps_view = (root / "ios-app/Apps/AppsView.swift").read_text()
+assert ".onAppear" not in temp_row
+assert temp_row.count("MirsaManagedTmp.sizeText") == 1  # Explicit cleanup only.
+assert temp_row.index("MirsaManagedTmp.cleanNow()") < temp_row.index("MirsaManagedTmp.sizeText")
+assert "if !storage.scanAttempted { storage.scan() }" in apps_view
+assert "if !engine.scanAttempted { engine.scan() }" in source
+assert '?? "?"' in source
+print("PASS both Settings row chains: no automatic legacy temp scan, one-attempt storage gate, unknown categories")
 io_source = Path(helper).read_text()
 index_reader = io_source[io_source.index("    static func optionalIndex"):io_source.index("    /// Fixed-size POSIX buffer")]
 assert index_reader.index("guard info.st_size >= 0") < index_reader.index("var data = Data()")

@@ -152,6 +152,7 @@ final class MirsaStorageEngine: ObservableObject {
     @Published private(set) var total: Int64 = 0
     @Published private(set) var scanning = false
     @Published private(set) var deleting = false
+    @Published private(set) var scanAttempted = false
     @Published private(set) var scannedAt: Date?
     @Published var selection = Set<URL>()
     @Published var lastResult: String?
@@ -159,7 +160,7 @@ final class MirsaStorageEngine: ObservableObject {
     private var scanTask: Task<Void, Never>?
 
     var totalText: String {
-        scannedAt == nil ? "…" : Self.format(total)
+        scannedAt == nil ? (scanning ? "…" : "≥ " + Self.format(total) + " (?)") : Self.format(total)
     }
 
     var selectedSize: Int64 {
@@ -201,7 +202,9 @@ final class MirsaStorageEngine: ObservableObject {
     func scan(preservingResult: Bool = false) {
         guard !deleting, !scanning else { return }
         scanning = true
+        scanAttempted = true
         scannedAt = nil
+        sizes = [:]; items = [:]; total = 0; selection.removeAll()
         if !preservingResult { lastResult = nil }
         // Only localized labels are captured on MainActor. Loading either
         // library singleton here would perform synchronous I/O and normalization.
@@ -213,18 +216,19 @@ final class MirsaStorageEngine: ObservableObject {
             appIcons: tr("App icons", "أيقونات التطبيقات", ckb: "ئایکۆنە ئەپەکان", kmr: "Îkonên sepanan"),
             files: tr("files", "ملفات", ckb: "فایلەکان", kmr: "Pel"))
         scanTask = Task {
+            let budget = MirsaStorageScanIO.Budget()
             defer { scanning = false; scanTask = nil }
             do {
-                let metadata = try await MirsaStorageScanIO.background {
+                let metadata = try await MirsaStorageScanIO.background(budget: budget) {
                     try Self.loadScanMetadata()
                 }
-                try Task.checkCancellation()
+                try MirsaStorageScanIO.checkpoint()
                 if !metadata.warnings.isEmpty {
                     lastResult = ([lastResult].compactMap { $0 } + metadata.warnings).joined(separator: "\n")
                 }
                 for category in MirsaStorageCategory.allCases {
                     if Task.isCancelled { return }
-                    let found = try await MirsaStorageScanIO.background {
+                    let found = try await MirsaStorageScanIO.background(budget: budget) {
                         try Self.scanCategory(category, libraryApps: metadata.apps, tweakItems: metadata.tweaks, labels: labels)
                     }
                     if Task.isCancelled { return }
@@ -241,7 +245,7 @@ final class MirsaStorageEngine: ObservableObject {
                 // Completed categories may remain visible; canceled scans are never marked complete.
             } catch {
                 scannedAt = nil
-                lastResult = error.localizedDescription
+                lastResult = tr("Storage inventory incomplete", "حساب التخزين غير مكتمل", ckb: "ژماردنی بیرگە تەواو نییە", kmr: "Hejmartina bîrê ne temam e") + "\n" + error.localizedDescription
             }
         }
     }
@@ -272,7 +276,7 @@ final class MirsaStorageEngine: ObservableObject {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                try Task.checkCancellation()
+                try MirsaStorageScanIO.checkpoint()
                 warnings.append("Storage display metadata (\(url.lastPathComponent)): \(error.localizedDescription)")
                 return []
             }
@@ -283,7 +287,7 @@ final class MirsaStorageEngine: ObservableObject {
     }
 
     private nonisolated static func scanCategory(_ category: MirsaStorageCategory, libraryApps: [MirsaStorageAppMetadata], tweakItems: [MirsaStorageTweakMetadata], labels: ScanLabels) throws -> [MirsaStorageItem] {
-        try Task.checkCancellation()
+        try MirsaStorageScanIO.checkpoint()
         switch category {
         case .projects: return try scanProjects(libraryApps: libraryApps, labels: labels)
         case .signed: return try scanSigned()
@@ -304,7 +308,7 @@ final class MirsaStorageEngine: ObservableObject {
         // New per-project folders: Documents/Projects/<uuid>/
         for folder in try childDirs(of: projectsRoot) {
             let app = library.first { $0.id.uuidString == folder.lastPathComponent }
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: folder,
                                         name: app?.name ?? folder.lastPathComponent,
                                         detail: app?.bundleID,
@@ -323,7 +327,7 @@ final class MirsaStorageEngine: ObservableObject {
             else if file.lastPathComponent.hasPrefix("icon-") { name = (app?.name ?? stem) + " • " + labels.icon
             } else if file.lastPathComponent.hasPrefix("project-") { name = (app?.name ?? stem) + " • " + labels.settings
             } else { name = file.lastPathComponent }
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: file, name: name, detail: app?.bundleID,
                                         size: try fileSize(file), category: .projects,
                                         libraryAppID: file.pathExtension.lowercased() == "ipa" ? app?.id : nil,
@@ -334,7 +338,7 @@ final class MirsaStorageEngine: ObservableObject {
         for bundle in try childDirs(of: container.appendingPathComponent("Applications", isDirectory: true)) {
             let id = UUID(uuidString: bundle.deletingPathExtension().lastPathComponent)
             let app = id.flatMap { uuid in library.first { $0.id == uuid } }
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: bundle,
                                         name: (app?.name ?? bundle.lastPathComponent) + " • " + labels.installedApp,
                                         detail: app?.bundleID,
@@ -344,7 +348,7 @@ final class MirsaStorageEngine: ObservableObject {
         for data in try childDirs(of: container.appendingPathComponent("Data", isDirectory: true)) {
             let id = UUID(uuidString: data.lastPathComponent)
             let app = id.flatMap { uuid in library.first { $0.id == uuid } }
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: data,
                                         name: (app?.name ?? data.lastPathComponent) + " • " + labels.appData,
                                         detail: app?.bundleID,
@@ -354,7 +358,7 @@ final class MirsaStorageEngine: ObservableObject {
         // Library icons, one item (regenerable).
         let icons = airCardRoot.appendingPathComponent("Icons", isDirectory: true)
         if fm.fileExists(atPath: icons.path) {
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: icons,
                                         name: labels.appIcons,
                                         detail: nil, size: try treeSize(icons),
@@ -370,7 +374,7 @@ final class MirsaStorageEngine: ObservableObject {
         var found: [MirsaStorageItem] = []
         for folder in try childDirs(of: signedExportsRoot) where UUID(uuidString: folder.lastPathComponent) != nil {
             for file in try childFiles(of: folder) where file.pathExtension.lowercased() == "ipa" {
-                try Task.checkCancellation()
+                try MirsaStorageScanIO.checkpoint()
                 let canonical = try validatedSignedIPA(file)
                 guard seen.insert(canonical.path).inserted else { continue }
                 var item = MirsaStorageItem(url: canonical,
@@ -386,7 +390,7 @@ final class MirsaStorageEngine: ObservableObject {
         let counts = Dictionary(grouping: found.indices, by: { found[$0].size })
         for indices in counts.values where indices.count > 1 {
             for index in indices {
-                try Task.checkCancellation()
+                try MirsaStorageScanIO.checkpoint()
                 found[index].contentDigest = try signedDigest(found[index].url)
             }
         }
@@ -442,7 +446,7 @@ final class MirsaStorageEngine: ObservableObject {
     private nonisolated static func scanCache() throws -> [MirsaStorageItem] {
         var out: [MirsaStorageItem] = []
         for dir in try childDirs(of: MirsaManagedTmp.root) {
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: dir, name: dir.lastPathComponent, detail: nil,
                                         size: try treeSize(dir), category: .cache,
                                         libraryAppID: nil, tweakID: nil))
@@ -451,7 +455,7 @@ final class MirsaStorageEngine: ObservableObject {
             guard entry.lastPathComponent.localizedCaseInsensitiveContains("mirsa") else { continue }
             let size = try ((try entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
                 ? treeSize(entry) : fileSize(entry))
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: entry, name: entry.lastPathComponent, detail: nil,
                                         size: size, category: .cache,
                                         libraryAppID: nil, tweakID: nil))
@@ -464,7 +468,7 @@ final class MirsaStorageEngine: ObservableObject {
         let roots = [signedExportsRoot, airCardRoot.appendingPathComponent("Container", isDirectory: true)]
         for root in roots {
             for file in try collectFiles(under: root, matching: translationFileNames) {
-                try Task.checkCancellation()
+                try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: file, name: file.lastPathComponent,
                                             detail: file.deletingLastPathComponent().lastPathComponent,
                                             size: try fileSize(file), category: .translations,
@@ -478,13 +482,13 @@ final class MirsaStorageEngine: ObservableObject {
         let exts: Set<String> = ["p12", "mobileprovision", "cer", "crt"]
         var out: [MirsaStorageItem] = []
         for file in try childFiles(of: documents) where exts.contains(file.pathExtension.lowercased()) {
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: file, name: file.lastPathComponent, detail: nil,
                                         size: try fileSize(file), category: .certificates,
                                         libraryAppID: nil, tweakID: nil))
         }
         for file in try childFiles(of: appSupport) where exts.contains(file.pathExtension.lowercased()) {
-            try Task.checkCancellation()
+            try MirsaStorageScanIO.checkpoint()
             out.append(MirsaStorageItem(url: file, name: file.lastPathComponent, detail: nil,
                                         size: try fileSize(file), category: .certificates,
                                         libraryAppID: nil, tweakID: nil))
@@ -503,7 +507,7 @@ final class MirsaStorageEngine: ObservableObject {
     }
 
     private nonisolated static func fileSize(_ url: URL) throws -> Int64 {
-        try Task.checkCancellation()
+        try MirsaStorageScanIO.checkpoint()
         return Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
     }
 
@@ -677,7 +681,7 @@ struct MirsaStorageView: View {
                 .background(Color(uiColor: .systemBackground))
         }
         .onAppear {
-            if engine.scannedAt == nil { engine.scan() }
+            if !engine.scanAttempted { engine.scan() }
         }
         .alert(tr("Delete selected files?", "تمسح الملفات المحددة؟", ckb: "فایلە هەڵبژێردراوەکان بسڕیتەوە؟", kmr: "Pelên hilbijartî jê bibî?"),
                isPresented: $showConfirmDelete) {
@@ -701,10 +705,10 @@ struct MirsaStorageView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(tr("Total size", "الحجم الكلي", ckb: "قەبارەی گشتی", kmr: "Mezinahiya giştî"))
                 .font(.footnote).foregroundStyle(.secondary)
-            Text(MirsaStorageEngine.format(engine.total))
+            Text(engine.totalText)
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
-            if engine.total > 0 {
+            if engine.scannedAt != nil && engine.total > 0 {
                 GeometryReader { geo in
                     HStack(spacing: 2) {
                         ForEach(sortedCategories) { category in
@@ -743,7 +747,7 @@ struct MirsaStorageView: View {
                     HStack {
                         Text(category.name).font(.headline)
                         Spacer()
-                        Text(MirsaStorageEngine.format(engine.sizes[category] ?? 0))
+                        Text(engine.sizes[category].map { MirsaStorageEngine.format($0) } ?? "?")
                             .font(.subheadline.weight(.semibold)).monospacedDigit()
                     }
                     HStack {
@@ -751,7 +755,7 @@ struct MirsaStorageView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                             .lineLimit(2)
                         Spacer()
-                        if engine.total > 0 {
+                        if engine.scannedAt != nil && engine.total > 0 {
                             Text("\(Int((Double(engine.sizes[category] ?? 0) / Double(engine.total)) * 100))%")
                                 .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
                         }
