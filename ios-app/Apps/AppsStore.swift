@@ -1559,9 +1559,9 @@ final class AppsStore: ObservableObject {
                 await AutoUpdateRunner.runAll(vm: AppViewModel.shared)
                 let store = AppsStore.shared
                 let result: MirsaRenewalResult?
-                if store.autoRefresh, !Task.isCancelled {
+                if store.autoRefresh, !Task.isCancelled, let vm = AppViewModel.shared {
                     _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
-                    result = await MirsaRenewalCoordinator.run(store: store, vm: AppViewModel.shared, withinDays: 2)
+                    result = await MirsaRenewalCoordinator.run(store: store, vm: vm, withinDays: 2)
                 } else { result = nil }
                 AppsStore.shared.scheduleBackgroundRefresh()
                 task.setTaskCompleted(success: !Task.isCancelled && (result?.succeeded ?? !AppsStore.shared.autoRefresh))
