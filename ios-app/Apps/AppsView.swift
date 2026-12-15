@@ -58,7 +58,7 @@ struct AuroraBackground: View {
                 ]
             )
         }
-        .overlay(Color.black.opacity(0.25))
+            .overlay(Color.black.opacity(0.25))
     }
 }
 
@@ -171,116 +171,24 @@ struct AppsTab: View {
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
     private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: theme == MirsaTheme.liquid.rawValue ? 14 : 18), count: theme == MirsaTheme.liquid.rawValue ? 4 : 3) }
 
-    var body: some View {
+    // Each opaque result is a separate constraint-solving boundary. Keep presentation
+    // order and state in AppsTab; do not erase views or recreate state in helpers.
+    var body: some View { startupTasks }
+
+    private var contentLayout: some View {
         ZStack(alignment: .bottomTrailing) {
             AuroraBackground()
 
-            if homeLayout {
-                if homeStyle == "iphone" {
-                    MirsaIPhoneHome(apps: hiddenStore.visible(store.containerApps + store.realApps, ns: .main, id: { $0.id }),
-                                    allAppIDs: (store.containerApps + store.realApps).map(\.id),
-                                    onLaunch: { launchIfIdle($0) },
-                                    onSettings: { showSettings = true },
-                                    onImport: { showPicker = true },
-                                    onImportLink: { showURLImport = true },
-                                    onDownloads: { segment = .downloads },
-                                    // Same path as the context menu's Delete (store.delete); the «−» alert is the confirmation.
-                                    onDelete: { app in Task { await store.delete(app, vm: vm) } },
-                                    menu: { app in menu(for: app) })
-                } else {
-                    MirsaHomeScreen(apps: hiddenStore.visible(store.containerApps + store.realApps, ns: .main, id: { $0.id }),
-                                    allAppIDs: (store.containerApps + store.realApps).map(\.id),
-                                    onLaunch: { launchIfIdle($0) },
-                                    onSettings: { showSettings = true },
-                                    onImport: { showPicker = true },
-                                    onImportLink: { showURLImport = true },
-                                    onDownloads: { segment = .downloads },
-                                    menu: { app in menu(for: app) })
-                }
-                if segment == .downloads {
-                    VStack {
-                        HStack {
-                            Text(tr("Downloads", "التنزيلات")).font(.headline)
-                            Spacer()
-                            Button(L.t("settings.done")) { segment = .container }
-                        }
-                        // Patch #68 — the List scrolls on its own; no
-                        // ScrollView wrapper (nested scrolling).
-                        DownloadsList(store: store)
-                        Spacer()
-                    }
-                    .padding(MirsaSpacing.page)
-                    .background(MirsaPalette.sheet.ignoresSafeArea())
-                }
-            } else {
-                // Patch #68 — downloads use a native List (swipe actions), so
-                // the top section stays fixed and the List scrolls on its own.
-                // A List inside the ScrollView below would nest scrolling.
-                if segment == .downloads {
-                    VStack(spacing: 0) {
-                        topSection
-                            .padding(.horizontal, MirsaSpacing.page)
-                            .padding(.top, MirsaSpacing.xs)
-                        DownloadsList(store: store)
-                    }
-                } else {
-                ScrollViewReader { scroll in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: MirsaSpacing.l) {
-                            topSection
-                            grid
-                                .id("apps-grid")
-                                .mirsaAppear(delay: 0.1)
-                        }
-                        .padding(.horizontal, MirsaSpacing.page)
-                        .padding(.top, MirsaSpacing.xs)
-                        // Populated grids retain their existing trailing scroll room.
-                        .padding(.bottom, currentApps.isEmpty ? 0 : 96)
-                    }
-                    // Reserve the FAB's actual vertical lane for the empty card,
-                    // including the expanded dock. Extra content padding alone
-                    // would leave the description under the raised button.
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if currentApps.isEmpty {
-                            Color.clear
-                                .frame(height: MirsaSpacing.xl + MirsaTabBarMetrics.clearance
-                                       + dockState.expansionHeight + 58 + MirsaSpacing.s)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .mirsaStatusBarScrim()
-                    .onChange(of: dockState.expansionHeight) { _, _ in
-                        guard currentApps.isEmpty else { return }
-                        // Run after the new inset is laid out, so the existing
-                        // scroll position cannot leave the description occluded.
-                        DispatchQueue.main.async {
-                            withAnimation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
-                                scroll.scrollTo("apps-grid", anchor: .bottom)
-                            }
-                        }
-                    }
-                    .onAppear {
-                        guard currentApps.isEmpty else { return }
-                        DispatchQueue.main.async { scroll.scrollTo("apps-grid", anchor: .bottom) }
-                    }
-                }
-                }
-
-            fab
-                .padding(.trailing, MirsaSpacing.page)
-                // Clear gap above the floating dock (the tab already reserves the dock's own room).
-                // The dock publishes its expanded card height: the button rides above it.
-                .padding(.bottom, MirsaSpacing.xl + MirsaTabBarMetrics.clearance + dockState.expansionHeight)
-                .animation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: dockState.expansionHeight)
-
-            }
+            if homeLayout { homeLayoutContent } else { listLayoutContent }
 
             if let busy = store.busy, !(store.isDownloading && operationOnTile) { BusyOverlay(text: busy, progress: store.progress, isDownloading: store.isDownloading, hasKnownSize: store.downloadHasKnownSize, onCancel: { store.cancelDownload() }) }
         }
-        .preferredColorScheme(.dark)
-        .sheet(isPresented: $showURLImport) {
+    }
+
+    private var importPresentations: some View {
+        contentLayout
+            .preferredColorScheme(.dark)
+            .sheet(isPresented: $showURLImport) {
             // Same downloader as the personal library; importIPA copies the file into
             // its own work folder, then the Container/Real App choice sheet follows.
             PersonalURLImportSheet(disabled: store.busy != nil || store.pending != nil) { url in
@@ -292,18 +200,20 @@ struct AppsTab: View {
                 if let message = store.error { store.error = nil; throw SideloadError.message(message) }
             }
         }
-        .sheet(isPresented: $showPicker) {
+            .sheet(isPresented: $showPicker) {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data, .zip]) { url in
                 Task { await store.importIPA(from: url) }
             }
         }
         // Patch #64: Browser from the FAB menu — same presentation as the
         // Projects page (full-screen, closes on an incoming IPA).
-        .fullScreenCover(isPresented: $showBrowser) { MirsaBrowserView(initialURL: nil) { showBrowser = false } }
-        .onReceive(NotificationCenter.default.publisher(for: .mirsaIncomingIPA)) { _ in showBrowser = false }
-        .sheet(item: Binding(get: { showURLImport || showPicker || store.explicitIncomingInstall ? nil : store.pending }, set: {
-            if $0 == nil && !showURLImport && !showPicker && !store.explicitIncomingInstall { store.cancelPending() }
-        })) { p in
+            .fullScreenCover(isPresented: $showBrowser) { MirsaBrowserView(initialURL: nil) { showBrowser = false } }
+            .onReceive(NotificationCenter.default.publisher(for: .mirsaIncomingIPA)) { _ in showBrowser = false }
+    }
+
+    private var installPresentations: some View {
+        importPresentations
+            .sheet(item: pendingInstallBinding) { p in
             InstallChoiceSheet(pending: p, store: store, onPersonal: {
                 Task {
                     do {
@@ -317,23 +227,27 @@ struct AppsTab: View {
             }
             .presentationDetents([.large])
         }
-        .sheet(isPresented: $showLogin) {
+            .sheet(isPresented: $showLogin) {
             LoginSheet(store: store)
                 .presentationDetents([.large])
                 .mirsaSheetBackground()
         }
-        .sheet(item: $store.prompt) { p in
+            .sheet(item: $store.prompt) { p in
             PromptSheet(prompt: p) { store.prompt = nil }
                 .presentationDetents([.medium, .large])
                 .mirsaSheetBackground()
                 .interactiveDismissDisabled()
         }
-        .modifier(MirsaHandoffDisabledPresentation())
-        .sheet(isPresented: $showSettings) {
+    }
+
+    private var settingsPresentations: some View {
+        installPresentations
+            .modifier(MirsaHandoffDisabledPresentation())
+            .sheet(isPresented: $showSettings) {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
         }
-        .sheet(isPresented: $showCalculator, onDismiss: {
+            .sheet(isPresented: $showCalculator, onDismiss: {
             hiddenStore.lock()
             if let app = pendingPrivateLaunch {
                 pendingPrivateLaunch = nil
@@ -347,7 +261,11 @@ struct AppsTab: View {
                 })
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .mirsaDockAction)) { n in
+    }
+
+    private var dockLaunchEvents: some View {
+        settingsPresentations
+            .onReceive(NotificationCenter.default.publisher(for: .mirsaDockAction)) { n in
             switch n.object as? String {
             case "apps-files": showPicker = true
             case "apps-link": showURLImport = true
@@ -355,40 +273,60 @@ struct AppsTab: View {
             default: break
             }
         }
-        .onChange(of: showSettings) { _, shown in if shown { store.cancelGuestLaunch() } }
-        .onChange(of: showCalculator) { _, shown in if shown { store.cancelGuestLaunch() } }
-        .onChange(of: showPicker) { _, shown in if shown { store.cancelGuestLaunch() } }
-        .onChange(of: showURLImport) { _, shown in if shown { store.cancelGuestLaunch() } }
-        .onChange(of: showBrowser) { _, shown in if shown { store.cancelGuestLaunch() } }
-        .onChange(of: segment) { _, _ in store.cancelGuestLaunch() }
-        .onChange(of: launchTabActive) { _, active in if !active { store.cancelGuestLaunch() } }
-        .onDisappear { store.cancelGuestLaunch(background: scenePhaseForUpdates != .active) }
-        .onChange(of: scenePhaseForUpdates) { _, ph in
+            .onChange(of: showSettings) { _, shown in if shown { store.cancelGuestLaunch() } }
+            .onChange(of: showCalculator) { _, shown in if shown { store.cancelGuestLaunch() } }
+            .onChange(of: showPicker) { _, shown in if shown { store.cancelGuestLaunch() } }
+    }
+
+    private var sceneLaunchEvents: some View {
+        dockLaunchEvents
+            .onChange(of: showURLImport) { _, shown in if shown { store.cancelGuestLaunch() } }
+            .onChange(of: showBrowser) { _, shown in if shown { store.cancelGuestLaunch() } }
+            .onChange(of: segment) { _, _ in store.cancelGuestLaunch() }
+            .onChange(of: launchTabActive) { _, active in if !active { store.cancelGuestLaunch() } }
+            .onDisappear { store.cancelGuestLaunch(background: scenePhaseForUpdates != .active) }
+            .onChange(of: scenePhaseForUpdates) { _, ph in
             if ph != .active { hiddenStore.lock() }
             if ph == .background { store.cancelGuestLaunch(background: true) }
             if ph == .active { Task { await updater.check(); await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume() } }
         }
-        .sheet(item: $updater.available) { rel in
+    }
+
+    private var utilityPresentations: some View {
+        sceneLaunchEvents
+            .sheet(item: $updater.available) { rel in
             MirsaUpdateSheet(release: rel, updater: updater) { Task { await updater.install(rel, vm: vm) } }
                 .presentationDetents([.large])
                 .mirsaSheetBackground()
         }
-        .modifier(MirsaNotesRepairAlerts55(plan: $notesRepairPlan,
+            .modifier(MirsaNotesRepairAlerts55(plan: $notesRepairPlan,
                                           message: $notesRepairMessage, store: store))
-        .sheet(item: $igQuarantineApp55) { app in
+            .sheet(item: $igQuarantineApp55) { app in
             MirsaIGQuarantineSheet55(app: app, store: store)
         }
-        .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
-        .sheet(item: Binding(get: { diagnosticShareURL.map { ForgeShareItem(url: $0) } }, set: { _ in diagnosticShareURL = nil })) { ForgeShareSheet(url: $0.url) }
-        .alert(tr("Home Screen", "الشاشة الرئيسية"), isPresented: Binding(get: { shortcutError != nil }, set: { if !$0 { shortcutError = nil } })) {
+            .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
+            .sheet(item: diagnosticShareBinding) { ForgeShareSheet(url: $0.url) }
+    }
+
+    private var shortcutAlert: some View {
+        utilityPresentations
+            .alert(shortcutTitle, isPresented: shortcutPresented) {
             Button(MirsaTr.lit("OK")) { shortcutError = nil }
         } message: { Text(shortcutError ?? "") }
-        .sheet(item: $infoApp) { a in
+    }
+
+    private var infoPresentation: some View {
+        shortcutAlert
+            .sheet(item: $infoApp) { a in
             AppInfoSheet(app: a, store: store)
                 .presentationDetents([.medium])
                 .mirsaSheetBackground()
         }
-        .alert(L.t("tab"), isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+    }
+
+    private var errorAlert: some View {
+        infoPresentation
+            .alert(errorTitle, isPresented: errorPresented) {
             if store.errorOffersReimport {
                 Button(tr("Import IPA again", "استيراد الـIPA من جديد")) { store.error = nil; showPicker = true }
                 Button(tr("Download from link again", "تحميل من الرابط من جديد")) { store.error = nil; showURLImport = true }
@@ -411,19 +349,29 @@ struct AppsTab: View {
             }
             Button(MirsaTr.lit("OK")) { store.error = nil }
         } message: { Text(store.error ?? "") }
-        .alert(L.f("launch.title", store.launchCandidate?.name ?? ""),
-               isPresented: Binding(get: { store.launchCandidate != nil }, set: { if !$0 { store.launchCandidate = nil } })) {
+    }
+
+    private var launchAlert: some View {
+        errorAlert
+            .alert(launchTitle, isPresented: launchPresented) {
             Button(L.t("choice.cancel"), role: .cancel) { store.cancelGuestLaunch() }
             Button(L.t("launch.go")) { if let a = store.launchCandidate { store.confirmLaunch(a) } }
         } message: { Text(L.f("launch.body", store.launchCandidate?.name ?? "")) }
-        .alert(L.t("repair.title"), isPresented: Binding(get: { store.needsRepair && store.busy == nil && store.error == nil },
-                                                         set: { if !$0 { store.needsRepair = false } })) {
+    }
+
+    private var repairAlert: some View {
+        launchAlert
+            .alert(repairTitle, isPresented: repairPresented) {
             Button(L.t("choice.cancel"), role: .cancel) { store.needsRepair = false }
             Button(L.t("repair.go")) { Task { await store.installSelf(vm: vm) } }
         } message: { Text(L.t("repair.body")) }
-        .overlay(alignment: .top) { toast }
-        .task { if !MirsaUITestHarness.active { await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume(); await AutoUpdateRunner.runAll(vm: vm) } }
-        .task {
+    }
+
+    private var startupTasks: some View {
+        repairAlert
+            .overlay(alignment: .top) { toast }
+            .task { if !MirsaUITestHarness.active { await RuntimeTranslationBootstrap.resume(); await RuntimeTranslationRetry.resume(); await AutoUpdateRunner.runAll(vm: vm) } }
+            .task {
             // Screenshot fixture must never refresh credentials, install, or persist test data.
             if MirsaUITestHarness.active && MirsaStyleShots.page == "apps-design" { return }
             let launchErr = store.lastLaunchError
@@ -446,6 +394,163 @@ struct AppsTab: View {
             }
             vm.refreshNetworkStatus()
             store.scheduleBackgroundRefresh()
+        }
+    }
+
+    private var shortcutTitle: String { tr("Home Screen", "الشاشة الرئيسية") }
+    private var errorTitle: String { L.t("tab") }
+    private var launchTitle: String { L.f("launch.title", store.launchCandidate?.name ?? "") }
+    private var repairTitle: String { L.t("repair.title") }
+    private var pendingInstallBinding: Binding<PendingImport?> {
+        Binding<PendingImport?>(get: {
+            showURLImport || showPicker || store.explicitIncomingInstall ? nil : store.pending
+        }, set: { pending in
+            if pending == nil && !showURLImport && !showPicker && !store.explicitIncomingInstall {
+                store.cancelPending()
+            }
+        })
+    }
+    private var diagnosticShareBinding: Binding<ForgeShareItem?> {
+        Binding<ForgeShareItem?>(get: {
+            diagnosticShareURL.map { ForgeShareItem(url: $0) }
+        }, set: { _ in diagnosticShareURL = nil })
+    }
+    private var shortcutPresented: Binding<Bool> {
+        Binding<Bool>(get: { shortcutError != nil }, set: { shown in
+            if !shown { shortcutError = nil }
+        })
+    }
+    private var errorPresented: Binding<Bool> {
+        Binding<Bool>(get: { store.error != nil }, set: { shown in
+            if !shown { store.error = nil }
+        })
+    }
+    private var launchPresented: Binding<Bool> {
+        Binding<Bool>(get: { store.launchCandidate != nil }, set: { shown in
+            if !shown { store.launchCandidate = nil }
+        })
+    }
+    private var repairPresented: Binding<Bool> {
+        Binding<Bool>(get: { store.needsRepair && store.busy == nil && store.error == nil }, set: { shown in
+            if !shown { store.needsRepair = false }
+        })
+    }
+    private var visibleHomeApps: [ManagedApp] {
+        hiddenStore.visible(store.containerApps + store.realApps, ns: .main, id: { $0.id })
+    }
+    private var allHomeAppIDs: [String] { (store.containerApps + store.realApps).map(\.id) }
+
+    @ViewBuilder
+    private var homeLayoutContent: some View {
+        homeVariants
+        if segment == .downloads {
+            VStack {
+                HStack {
+                    Text(tr("Downloads", "التنزيلات")).font(.headline)
+                    Spacer()
+                    Button(L.t("settings.done")) { segment = .container }
+                }
+                // Patch #68 — the List scrolls on its own; no
+                // ScrollView wrapper (nested scrolling).
+                DownloadsList(store: store)
+                Spacer()
+            }
+            .padding(MirsaSpacing.page)
+            .background(MirsaPalette.sheet.ignoresSafeArea())
+        }
+    }
+
+    @ViewBuilder
+    private var homeVariants: some View {
+        if homeStyle == "iphone" {
+            MirsaIPhoneHome(apps: visibleHomeApps,
+                            allAppIDs: allHomeAppIDs,
+                            onLaunch: { launchIfIdle($0) },
+                            onSettings: { showSettings = true },
+                            onImport: { showPicker = true },
+                            onImportLink: { showURLImport = true },
+                            onDownloads: { segment = .downloads },
+                            // Same path as the context menu's Delete (store.delete); the «−» alert is the confirmation.
+                            onDelete: { app in Task { await store.delete(app, vm: vm) } },
+                            menu: { app in menu(for: app) })
+        } else {
+            MirsaHomeScreen(apps: visibleHomeApps,
+                            allAppIDs: allHomeAppIDs,
+                            onLaunch: { launchIfIdle($0) },
+                            onSettings: { showSettings = true },
+                            onImport: { showPicker = true },
+                            onImportLink: { showURLImport = true },
+                            onDownloads: { segment = .downloads },
+                            menu: { app in menu(for: app) })
+        }
+    }
+
+    @ViewBuilder
+    private var listLayoutContent: some View {
+        // Patch #68 — downloads use a native List (swipe actions), so
+            // the top section stays fixed and the List scrolls on its own.
+            // A List inside the ScrollView below would nest scrolling.
+            if segment == .downloads {
+                VStack(spacing: 0) {
+                    topSection
+                        .padding(.horizontal, MirsaSpacing.page)
+                        .padding(.top, MirsaSpacing.xs)
+                    DownloadsList(store: store)
+                }
+            } else {
+            appGridScroll
+            }
+
+        fab
+            .padding(.trailing, MirsaSpacing.page)
+            // Clear gap above the floating dock (the tab already reserves the dock's own room).
+            // The dock publishes its expanded card height: the button rides above it.
+            .padding(.bottom, MirsaSpacing.xl + MirsaTabBarMetrics.clearance + dockState.expansionHeight)
+            .animation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: dockState.expansionHeight)
+    }
+
+    private var appGridScroll: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+                    topSection
+                    grid
+                        .id("apps-grid")
+                        .mirsaAppear(delay: 0.1)
+                }
+                .padding(.horizontal, MirsaSpacing.page)
+                .padding(.top, MirsaSpacing.xs)
+                // Populated grids retain their existing trailing scroll room.
+                .padding(.bottom, currentApps.isEmpty ? 0 : 96)
+            }
+            // Reserve the FAB's actual vertical lane for the empty card,
+            // including the expanded dock. Extra content padding alone
+            // would leave the description under the raised button.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if currentApps.isEmpty {
+                    Color.clear
+                        .frame(height: MirsaSpacing.xl + MirsaTabBarMetrics.clearance
+                               + dockState.expansionHeight + 58 + MirsaSpacing.s)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .scrollIndicators(.hidden)
+            .mirsaStatusBarScrim()
+            .onChange(of: dockState.expansionHeight) { _, _ in
+                guard currentApps.isEmpty else { return }
+                // Run after the new inset is laid out, so the existing
+                // scroll position cannot leave the description occluded.
+                DispatchQueue.main.async {
+                    withAnimation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
+                        scroll.scrollTo("apps-grid", anchor: .bottom)
+                    }
+                }
+            }
+            .onAppear {
+                guard currentApps.isEmpty else { return }
+                DispatchQueue.main.async { scroll.scrollTo("apps-grid", anchor: .bottom) }
+            }
         }
     }
 
@@ -497,10 +602,10 @@ struct AppsTab: View {
             segButton(.real, title: L.t("seg.real"), trailing: "\(store.slotsUsed)/\(store.realLimit)")
             segButton(.downloads, title: tr("Downloads", "التنزيلات"), trailing: "\(downloads.items.count)")
         }
-        .frame(maxWidth: .infinity)
-        .padding(4)
-        .appsGlassCapsule()
-        .environment(\.layoutDirection, .leftToRight)
+            .frame(maxWidth: .infinity)
+            .padding(4)
+            .appsGlassCapsule()
+            .environment(\.layoutDirection, .leftToRight)
     }
 
     private func segButton(_ s: AppsSegment, title: String, trailing: String) -> some View {
@@ -583,98 +688,7 @@ struct AppsTab: View {
     private func menu(for app: ManagedApp) -> some View {
         Button { launchIfIdle(app) } label: { Label(L.t("menu.open"), systemImage: "arrow.up.forward.app") }
         if app.location == .container {
-            Button { Task { await store.move(app, to: .real, vm: vm) } } label: {
-                Label(L.t("menu.toReal"), systemImage: "iphone.and.arrow.forward")
-            }
-            .disabled(store.slotsLeft == 0)
-            Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
-            if app.id == "com.burbn.instagram" {
-                Toggle(isOn: Binding(
-                    get: { notesProbeNextGuestID == app.id },
-                    set: { notesProbeNextGuestID = $0 ? app.id : "" }
-                )) {
-                    Label(tr("Notes metadata probe (next launch only)", "تشخيص بيانات Notes الوصفية (للتشغيل القادم فقط)"), systemImage: "stethoscope")
-                }
-                .disabled(store.busy != nil)
-                Button {
-                    do {
-                        guard let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport") else {
-                            throw GuestProvenanceDiagnostic.Failure.message("No Notes report")
-                        }
-                        diagnosticShareURL = try GuestProvenanceDiagnostic.exportNotesProbe(name: name)
-                    } catch {
-                        notesRepairMessage = tr("No safe Notes probe report is available.", "لا يوجد تقرير تشخيص Notes آمن للمشاركة.")
-                    }
-                } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
-                .disabled(store.busy != nil)
-            }
-            if app.id == "com.burbn.instagram" {
-                Button { igQuarantineApp55 = app } label: {
-                    Label(tr("Review Notes quarantine", "مراجعة عزل Notes"), systemImage: "archivebox")
-                }
-                .disabled(store.busy != nil || store.pendingInstallInProgress)
-            } else {
-            Button {
-                do {
-                    let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))
-                    if plan.files.isEmpty {
-                        notesRepairMessage = tr("No eligible Notes cache files found. Nothing changed.",
-                                                "لم يتم العثور على ملفات كاش Notes مؤهلة. لم يتغير شيء.")
-                    } else { notesRepairPlan = plan }
-                } catch {
-                    notesRepairMessage = tr("Could not inspect the cache. Nothing changed.",
-                                            "تعذر فحص الكاش. لم يتغير شيء.")
-                }
-            } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
-            .disabled(store.busy != nil)
-            Button {
-                do {
-                    let plan = try MirsaGuestNotesRepair.previewRestore(root: AppsStore.dataDir(app.id))
-                    if plan.files.isEmpty {
-                        notesRepairMessage = tr("No recorded quarantines can be restored. Existing files are kept unchanged.",
-                                                "لا توجد ملفات معزولة قابلة للاسترجاع. الملفات الموجودة تبقى دون تغيير.")
-                    } else { notesRepairPlan = plan }
-                } catch {
-                    notesRepairMessage = tr("Could not inspect quarantines. Nothing changed.", "تعذر فحص الملفات المعزولة. لم يتغير شيء.")
-                }
-            } label: { Label(tr("Restore", "استرجاع"), systemImage: "arrow.uturn.backward") }
-            .disabled(store.busy != nil)
-            }
-            Button {
-                let bundleID = app.id
-                let root = AppsStore.dataDir(bundleID)
-                Task {
-                    do {
-                        let output = try await Task.detached {
-                            try MirsaGuestFileInventory.export(bundleID: bundleID, guestRoot: root)
-                        }.value
-                        notesRepairMessage = tr("File list saved in Documents/Diagnostics/", "تم حفظ قائمة الملفات في Documents/Diagnostics/") + output.lastPathComponent
-                    } catch {
-                        notesRepairMessage = tr("Could not export the file list. Guest data was not changed.", "تعذر تصدير قائمة الملفات. لم تتغير بيانات التطبيق.")
-                    }
-                }
-            } label: { Label(tr("Export file list", "تصدير قائمة الملفات"), systemImage: "doc.text.magnifyingglass") }
-            .disabled(store.busy != nil)
-            Button {
-                guard !diagnosticExporting else { return }
-                diagnosticExporting = true
-                Task {
-                    defer { diagnosticExporting = false }
-                    do {
-                        let output = try await Task.detached {
-                            try GuestProvenanceDiagnostic.export()
-                        }.value
-                        diagnosticShareURL = output
-                    } catch {
-                        notesRepairMessage = tr("Could not export guest diagnostics. Guest data was not changed.", "تعذر تصدير تشخيص الحاوية. لم تتغير بيانات التطبيق.")
-                    }
-                }
-            } label: { Label(tr("Export guest diagnostics", "تصدير تشخيص الحاوية"), systemImage: "stethoscope") }
-            .disabled(store.busy != nil || diagnosticExporting)
-            Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
-            Button { shortcutError = HomeShortcut.add(app) } label: {
-                Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")
-            }
+            containerMenu(for: app)
         } else {
             Button { Task { await store.move(app, to: .container, vm: vm) } } label: {
                 Label(L.t("menu.toContainer"), systemImage: "shippingbox")
@@ -694,6 +708,117 @@ struct AppsTab: View {
         }
     }
 
+    @ViewBuilder
+    private func containerMenu(for app: ManagedApp) -> some View {
+        Button { Task { await store.move(app, to: .real, vm: vm) } } label: {
+            Label(L.t("menu.toReal"), systemImage: "iphone.and.arrow.forward")
+        }
+        .disabled(store.slotsLeft == 0)
+        Button { Task { _ = await store.resign(app) } } label: { Label(L.t("menu.resign"), systemImage: "signature") }
+        notesMenu(for: app)
+        Button {
+            let bundleID = app.id
+            let root = AppsStore.dataDir(bundleID)
+            Task {
+                do {
+                    let output = try await Task.detached {
+                        try MirsaGuestFileInventory.export(bundleID: bundleID, guestRoot: root)
+                    }.value
+                    notesRepairMessage = tr("File list saved in Documents/Diagnostics/", "تم حفظ قائمة الملفات في Documents/Diagnostics/") + output.lastPathComponent
+                } catch {
+                    notesRepairMessage = tr("Could not export the file list. Guest data was not changed.", "تعذر تصدير قائمة الملفات. لم تتغير بيانات التطبيق.")
+                }
+            }
+        } label: { Label(tr("Export file list", "تصدير قائمة الملفات"), systemImage: "doc.text.magnifyingglass") }
+        .disabled(store.busy != nil)
+        Button {
+            guard !diagnosticExporting else { return }
+            diagnosticExporting = true
+            Task {
+                defer { diagnosticExporting = false }
+                do {
+                    let output = try await Task.detached {
+                        try GuestProvenanceDiagnostic.export()
+                    }.value
+                    diagnosticShareURL = output
+                } catch {
+                    notesRepairMessage = tr("Could not export guest diagnostics. Guest data was not changed.", "تعذر تصدير تشخيص الحاوية. لم تتغير بيانات التطبيق.")
+                }
+            }
+        } label: { Label(tr("Export guest diagnostics", "تصدير تشخيص الحاوية"), systemImage: "stethoscope") }
+        .disabled(store.busy != nil || diagnosticExporting)
+        Button { backupApp = app } label: { Label(tr("Data backups", "نسخ البيانات"), systemImage: "externaldrive") }
+        Button { shortcutError = HomeShortcut.add(app) } label: {
+            Label(tr("Add to Home Screen", "إضافة للشاشة الرئيسية"), systemImage: "plus.app")
+        }
+    }
+
+    @ViewBuilder
+    private func notesMenu(for app: ManagedApp) -> some View {
+        notesProbeMenu(for: app)
+        notesRepairMenu(for: app)
+    }
+
+    @ViewBuilder
+    private func notesProbeMenu(for app: ManagedApp) -> some View {
+        if app.id == "com.burbn.instagram" {
+            Toggle(isOn: Binding<Bool>(
+                get: { notesProbeNextGuestID == app.id },
+                set: { notesProbeNextGuestID = $0 ? app.id : "" }
+            )) {
+                Label(tr("Notes metadata probe (next launch only)", "تشخيص بيانات Notes الوصفية (للتشغيل القادم فقط)"), systemImage: "stethoscope")
+            }
+            .disabled(store.busy != nil)
+            Button {
+                do {
+                    guard let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport") else {
+                        throw GuestProvenanceDiagnostic.Failure.message("No Notes report")
+                    }
+                    diagnosticShareURL = try GuestProvenanceDiagnostic.exportNotesProbe(name: name)
+                } catch {
+                    notesRepairMessage = tr("No safe Notes probe report is available.", "لا يوجد تقرير تشخيص Notes آمن للمشاركة.")
+                }
+            } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
+            .disabled(store.busy != nil)
+        }
+    }
+
+    @ViewBuilder
+    private func notesRepairMenu(for app: ManagedApp) -> some View {
+        if app.id == "com.burbn.instagram" {
+            Button { igQuarantineApp55 = app } label: {
+                Label(tr("Review Notes quarantine", "مراجعة عزل Notes"), systemImage: "archivebox")
+            }
+            .disabled(store.busy != nil || store.pendingInstallInProgress)
+        } else {
+        Button {
+            do {
+                let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))
+                if plan.files.isEmpty {
+                    notesRepairMessage = tr("No eligible Notes cache files found. Nothing changed.",
+                                            "لم يتم العثور على ملفات كاش Notes مؤهلة. لم يتغير شيء.")
+                } else { notesRepairPlan = plan }
+            } catch {
+                notesRepairMessage = tr("Could not inspect the cache. Nothing changed.",
+                                        "تعذر فحص الكاش. لم يتغير شيء.")
+            }
+        } label: { Label(tr("Repair cache", "إصلاح الكاش"), systemImage: "wrench.and.screwdriver") }
+        .disabled(store.busy != nil)
+        Button {
+            do {
+                let plan = try MirsaGuestNotesRepair.previewRestore(root: AppsStore.dataDir(app.id))
+                if plan.files.isEmpty {
+                    notesRepairMessage = tr("No recorded quarantines can be restored. Existing files are kept unchanged.",
+                                            "لا توجد ملفات معزولة قابلة للاسترجاع. الملفات الموجودة تبقى دون تغيير.")
+                } else { notesRepairPlan = plan }
+            } catch {
+                notesRepairMessage = tr("Could not inspect quarantines. Nothing changed.", "تعذر فحص الملفات المعزولة. لم يتغير شيء.")
+            }
+        } label: { Label(tr("Restore", "استرجاع"), systemImage: "arrow.uturn.backward") }
+        .disabled(store.busy != nil)
+        }
+    }
+
     private var fab: some View {
         Menu {
             MirsaAddMenu(onFiles: { showPicker = true }, onLink: { showURLImport = true }, onBrowser: { showBrowser = true })
@@ -706,9 +831,9 @@ struct AppsTab: View {
                 .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                 .shadow(color: MirsaPalette.accent.opacity(0.5), radius: 14, y: 6)
         }
-        .buttonStyle(.mirsaPress)
-        .accessibilityIdentifier("apps-fab")
-        .accessibilityLabel(L.t("empty.import"))
+            .buttonStyle(.mirsaPress)
+            .accessibilityIdentifier("apps-fab")
+            .accessibilityLabel(L.t("empty.import"))
     }
 
     @ViewBuilder
@@ -806,10 +931,10 @@ struct HeroCard: View {
                           spoken: L.f("hero.slots", store.slotsLeft, store.realLimit))
             }
         }
-        .padding(14)
+            .padding(14)
         // The root dock stays fixed LTR; only the localized account card mirrors.
-        .environment(\.layoutDirection, (L.lang == .arabic || L.lang == .sorani) ? .rightToLeft : .leftToRight)
-        .appsGlass(cornerRadius: 26, tint: Color(red: 0.45, green: 0.35, blue: 1))
+            .environment(\.layoutDirection, (L.lang == .arabic || L.lang == .sorani) ? .rightToLeft : .leftToRight)
+            .appsGlass(cornerRadius: 26, tint: Color(red: 0.45, green: 0.35, blue: 1))
     }
 }
 
@@ -860,16 +985,16 @@ struct HeroQuota: View {
             }
             .frame(height: 5)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
+            .padding(.horizontal, 11)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.white.opacity(0.06))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 1))
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spoken)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
     }
 }
 
@@ -896,9 +1021,9 @@ struct RenewalRing: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
         }
-        .frame(width: size, height: size)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(days ?? 0) \(L.t("hero.days")) \(L.t("hero.renews"))")
+            .frame(width: size, height: size)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(days ?? 0) \(L.t("hero.days")) \(L.t("hero.renews"))")
     }
 }
 
@@ -949,8 +1074,8 @@ struct AppTile: View {
                 .lineLimit(1)
                 .frame(maxWidth: liquid ? 82 : 96)
         }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .contain)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -1018,8 +1143,8 @@ struct WarningPill: View {
             Text(text).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.85))
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .appsGlass(cornerRadius: 16, tint: .orange)
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .appsGlass(cornerRadius: 16, tint: .orange)
     }
 }
 
@@ -1049,7 +1174,7 @@ struct BusyOverlay: View {
             .padding(28)
             .appsGlass(cornerRadius: 26)
         }
-        .transition(.opacity)
+            .transition(.opacity)
     }
 }
 
@@ -1079,7 +1204,9 @@ struct InstallChoiceSheet: View {
     @EnvironmentObject private var vm: AppViewModel
     @State private var resolvingContainerConflict = false
 
-    var body: some View {
+    var body: some View { loginPresentation }
+
+    private var choiceLayout: some View {
         ZStack {
             AuroraBackground().ignoresSafeArea(edges: .bottom)
             ScrollView {
@@ -1092,84 +1219,12 @@ struct InstallChoiceSheet: View {
                             .accessibilityIdentifier("install-choice-status")
                     }
                     if store.pendingInstallInProgress || resolvingContainerConflict { ProgressView() }
-                    Button { showEditor = true } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "slider.horizontal.3").font(.title3)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(tr("Edit IPA & inject tweaks", "تعديل التطبيق والتويكس")).font(.headline)
-                                Text(SigningSoundText.text(.editSubtitle))
-                                    .font(.caption).foregroundStyle(.white.opacity(0.6))
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(.white).padding(16).appsGlass(cornerRadius: 22, tint: .purple)
-                    }
-                    .buttonStyle(.mirsaPress)
-                    .disabled(store.busy != nil)
+                    editIPAButton
 
 
-                    optionCard(selected: true,
-                               icon: "shippingbox.fill", iconTint: Color(red: 0.5, green: 0.4, blue: 1),
-                               title: current.replacingContainerID == nil ? L.t("choice.container") : tr("Confirm re-signing", "تأكيد إعادة التوقيع"),
-                               sub: current.replacingContainerID == nil ? L.t("choice.containerSub") : tr("Replace this app only. Keep the existing guest data container.", "استبدال التطبيق نفسه فقط، مع إبقاء مجلد بياناته الحالي."),
-                               trailing: "∞", disabled: false) {
-                        dismissThen(.container)
-                    }
+                    containerChoice
 
-                    if current.replacingContainerID == nil {
-                    optionCard(selected: false,
-                               icon: "app.badge.fill", iconTint: Color(red: 0.2, green: 0.65, blue: 0.95),
-                               title: L.t("choice.real"), sub: L.f("choice.realSub", store.realLimit),
-                               trailing: "\(store.slotsLeft)/\(store.realLimit)", disabled: store.slotsLeft == 0) {
-                        dismissThen(.real)
-                    }
-
-                    optionCard(selected: false,
-                               icon: "key.fill", iconTint: Color(red: 0.95, green: 0.7, blue: 0.2),
-                               title: personalText("Install with certificate", "تثبيت عبر الشهادة"),
-                               sub: personalText("Saved P12, no Apple ID. ∞ does not bypass certificate, profile or device limits.", "شهادتك المحفوظة، بدون Apple ID. علامة ∞ ما بتتجاوز حدود الشهادة أو البروفايل أو الجهاز."),
-                               trailing: "∞", disabled: (store.busy != nil && !certificateSigning.running) || resolvingDefault) {
-                        installWithCertificate()
-                    }
-                    .onChange(of: showCertificate) { _, shown in
-                        if !shown { certificateError = nil; certificateRetainedURL = nil }
-                    }
-                    if resolvingDefault { ProgressView() }
-                    if let onPersonal {
-                        optionCard(selected: false, icon: "square.stack.3d.up.fill", iconTint: .teal,
-                                   title: tr("Certificate Library", "مكتبة الشهادة", ckb: "کتێبخانەی بڕوانامە", kmr: "Pirtûkxaneya sertîfîkayê"),
-                                   sub: tr("Save only. No Apple ID or installation.", "حفظ فقط، بدون Apple ID أو تثبيت."),
-                                   trailing: "+", disabled: store.busy != nil || savingPersonal) {
-                            store.error = nil
-                            savingPersonal = true
-                            onPersonal()
-                        }
-                    }
-                    if savingPersonal { ProgressView() }
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .top, spacing: 10) {
-                            Image(systemName: "bell.badge.fill").foregroundStyle(.yellow)
-                            Text(L.t("choice.note")).font(.footnote).foregroundStyle(.white.opacity(0.85))
-                        }
-                        Divider().overlay(.white.opacity(0.15))
-                        Label(L.f("choice.slots", store.slotsLeft, store.realLimit), systemImage: "square.grid.3x3.fill")
-                            .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                        if let a = store.account, let avail = a.appIDsAvailable, let max = a.appIDsMax {
-                            Label(L.f("choice.appIDs", avail, max), systemImage: "number.circle.fill")
-                                .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
-                        }
-                        if store.slotsLeft == 0 {
-                            Label(L.t("choice.full"), systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption).foregroundStyle(.orange)
-                        }
-                    }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .appsGlass(cornerRadius: 22)
-
-                    }
+                    alternativeChoices
 
                     Button(L.t("choice.cancel")) { store.cancelPending(); dismiss() }
                         .disabled(certificateSigning.running)
@@ -1181,15 +1236,23 @@ struct InstallChoiceSheet: View {
                 .padding(.bottom, 30)
             }
         }
-        .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
-        .preferredColorScheme(.dark)
-        .environment(\.layoutDirection, .leftToRight)
-        .interactiveDismissDisabled(savingPersonal || certificateSigning.running)
-        .disabled(savingPersonal)
-        .onChange(of: store.error) { _, error in
+    }
+
+    private var choiceAppearance: some View {
+        choiceLayout
+            .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
+            .preferredColorScheme(.dark)
+            .environment(\.layoutDirection, .leftToRight)
+            .interactiveDismissDisabled(savingPersonal || certificateSigning.running)
+            .disabled(savingPersonal)
+            .onChange(of: store.error) { _, error in
             if error != nil { savingPersonal = false }
         }
-        .fullScreenCover(isPresented: $showCertificateLog, onDismiss: {
+    }
+
+    private var certificatePresentations: some View {
+        choiceAppearance
+            .fullScreenCover(isPresented: $showCertificateLog, onDismiss: {
             if certificateSelectionPending {
                 certificateSelectionPending = false
                 showCertificate = true
@@ -1199,7 +1262,7 @@ struct InstallChoiceSheet: View {
                 showCertificateLog = false
             }
         }
-        .sheet(isPresented: $showCertificate, onDismiss: {
+            .sheet(isPresented: $showCertificate, onDismiss: {
             if let identity = certificateChosen {
                 certificateChosen = nil
                 installWithCertificate(identity: identity)
@@ -1213,16 +1276,24 @@ struct InstallChoiceSheet: View {
                 showCertificate = false
             })
         }
-        .sheet(isPresented: $showEditor) {
+    }
+
+    private var editorPresentation: some View {
+        certificatePresentations
+            .sheet(isPresented: $showEditor) {
             IPAEditorView(pending: current, store: store)
         }
-        .task {
+            .task {
             // A Mirsa AI «Inject» choice opens the editor with its tweak already checked.
             if store.injectTweakIDs != nil || current.replacingContainerID != nil { showEditor = true }
         }
-        .confirmationDialog(
-            tr("This container already exists", "الحاوية موجودة مسبقاً"),
-            isPresented: Binding(get: { store.containerInstallConflict != nil }, set: { _ in }),
+    }
+
+    private var conflictPresentation: some View {
+        editorPresentation
+            .confirmationDialog(
+            conflictTitle,
+            isPresented: conflictPresented,
             titleVisibility: .visible,
             presenting: store.containerInstallConflict
         ) { conflict in
@@ -1238,12 +1309,14 @@ struct InstallChoiceSheet: View {
                 resolveContainerConflict(.cancel)
             }
         } message: { conflict in
-            Text(conflict.incomingName + "\n" + conflict.existingID + "\n" +
-                 tr("Replacing keeps this exact guest’s data. A separate copy uses an isolated identity and new data. Cancel changes nothing.",
-                    "الاستبدال بيحافظ على بيانات هالحاوية نفسها. النسخة المنفصلة إلها هوية وبيانات جديدة. الإلغاء ما بيغيّر شي."))
+            Text(conflictDescription(conflict))
         }
-        .interactiveDismissDisabled(store.pendingInstallInProgress || resolvingContainerConflict)
-        .sheet(isPresented: $showLogin, onDismiss: {
+    }
+
+    private var loginPresentation: some View {
+        conflictPresentation
+            .interactiveDismissDisabled(store.pendingInstallInProgress || resolvingContainerConflict)
+            .sheet(isPresented: $showLogin, onDismiss: {
             if let l = afterLogin, store.account != nil {
                 afterLogin = nil
                 onChoose(l)
@@ -1252,6 +1325,108 @@ struct InstallChoiceSheet: View {
             LoginSheet(store: store)
                 .mirsaSheetBackground()
         }
+    }
+
+    private var conflictTitle: String { tr("This container already exists", "الحاوية موجودة مسبقاً") }
+    private var conflictPresented: Binding<Bool> {
+        // The conflict is resolved only by an explicit choice, never sheet dismissal.
+        Binding<Bool>(get: { store.containerInstallConflict != nil }, set: { _ in })
+    }
+    private func conflictDescription(_ conflict: ContainerInstallConflict) -> String {
+        let explanation: String = tr("Replacing keeps this exact guest’s data. A separate copy uses an isolated identity and new data. Cancel changes nothing.",
+            "الاستبدال بيحافظ على بيانات هالحاوية نفسها. النسخة المنفصلة إلها هوية وبيانات جديدة. الإلغاء ما بيغيّر شي.")
+        return [conflict.incomingName, conflict.existingID, explanation].joined(separator: "\n")
+    }
+
+    @ViewBuilder
+    private var editIPAButton: some View {
+        Button { showEditor = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "slider.horizontal.3").font(.title3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(tr("Edit IPA & inject tweaks", "تعديل التطبيق والتويكس")).font(.headline)
+                    Text(SigningSoundText.text(.editSubtitle))
+                        .font(.caption).foregroundStyle(.white.opacity(0.6))
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white).padding(16).appsGlass(cornerRadius: 22, tint: .purple)
+        }
+            .buttonStyle(.mirsaPress)
+            .disabled(store.busy != nil)
+    }
+
+    @ViewBuilder
+    private var containerChoice: some View {
+        optionCard(selected: true,
+                   icon: "shippingbox.fill", iconTint: Color(red: 0.5, green: 0.4, blue: 1),
+                   title: current.replacingContainerID == nil ? L.t("choice.container") : tr("Confirm re-signing", "تأكيد إعادة التوقيع"),
+                   sub: current.replacingContainerID == nil ? L.t("choice.containerSub") : tr("Replace this app only. Keep the existing guest data container.", "استبدال التطبيق نفسه فقط، مع إبقاء مجلد بياناته الحالي."),
+                   trailing: "∞", disabled: false) {
+            dismissThen(.container)
+        }
+    }
+
+    @ViewBuilder
+    private var alternativeChoices: some View {
+        if current.replacingContainerID == nil {
+        optionCard(selected: false,
+                   icon: "app.badge.fill", iconTint: Color(red: 0.2, green: 0.65, blue: 0.95),
+                   title: L.t("choice.real"), sub: L.f("choice.realSub", store.realLimit),
+                   trailing: "\(store.slotsLeft)/\(store.realLimit)", disabled: store.slotsLeft == 0) {
+            dismissThen(.real)
+        }
+
+        optionCard(selected: false,
+                   icon: "key.fill", iconTint: Color(red: 0.95, green: 0.7, blue: 0.2),
+                   title: personalText("Install with certificate", "تثبيت عبر الشهادة"),
+                   sub: personalText("Saved P12, no Apple ID. ∞ does not bypass certificate, profile or device limits.", "شهادتك المحفوظة، بدون Apple ID. علامة ∞ ما بتتجاوز حدود الشهادة أو البروفايل أو الجهاز."),
+                   trailing: "∞", disabled: (store.busy != nil && !certificateSigning.running) || resolvingDefault) {
+            installWithCertificate()
+        }
+            .onChange(of: showCertificate) { _, shown in
+            if !shown { certificateError = nil; certificateRetainedURL = nil }
+        }
+        if resolvingDefault { ProgressView() }
+        if let onPersonal {
+            optionCard(selected: false, icon: "square.stack.3d.up.fill", iconTint: .teal,
+                       title: tr("Certificate Library", "مكتبة الشهادة", ckb: "کتێبخانەی بڕوانامە", kmr: "Pirtûkxaneya sertîfîkayê"),
+                       sub: tr("Save only. No Apple ID or installation.", "حفظ فقط، بدون Apple ID أو تثبيت."),
+                       trailing: "+", disabled: store.busy != nil || savingPersonal) {
+                store.error = nil
+                savingPersonal = true
+                onPersonal()
+            }
+        }
+        if savingPersonal { ProgressView() }
+
+        choiceNotes
+
+        }
+    }
+
+    private var choiceNotes: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "bell.badge.fill").foregroundStyle(.yellow)
+                Text(L.t("choice.note")).font(.footnote).foregroundStyle(.white.opacity(0.85))
+            }
+            Divider().overlay(.white.opacity(0.15))
+            Label(L.f("choice.slots", store.slotsLeft, store.realLimit), systemImage: "square.grid.3x3.fill")
+                .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+            if let a = store.account, let avail = a.appIDsAvailable, let max = a.appIDsMax {
+                Label(L.f("choice.appIDs", avail, max), systemImage: "number.circle.fill")
+                    .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+            }
+            if store.slotsLeft == 0 {
+                Label(L.t("choice.full"), systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .appsGlass(cornerRadius: 22)
     }
 
     private func resolveContainerConflict(_ choice: ContainerInstallConflictChoice) {
@@ -1316,8 +1491,8 @@ struct InstallChoiceSheet: View {
             }
             Spacer()
         }
-        .padding(16)
-        .appsGlass(cornerRadius: 24)
+            .padding(16)
+            .appsGlass(cornerRadius: 24)
     }
 
     private func optionCard(selected: Bool, icon: String, iconTint: Color, title: String, sub: String,
@@ -1408,8 +1583,8 @@ struct LoginSheet: View {
             }
             .padding(.horizontal, 24)
         }
-        .preferredColorScheme(.dark)
-        .sheet(item: $store.prompt) { p in
+            .preferredColorScheme(.dark)
+            .sheet(item: $store.prompt) { p in
             PromptSheet(prompt: p) { store.prompt = nil }
                 .presentationDetents([.medium, .large])
                 .mirsaSheetBackground()
@@ -1447,8 +1622,8 @@ struct PromptSheet: View {
             }
             .padding(24)
         }
-        .preferredColorScheme(.dark)
-        .onDisappear { answer("abort") }
+            .preferredColorScheme(.dark)
+            .onDisappear { answer("abort") }
     }
 
     private var twoFactor: some View {
@@ -1536,191 +1711,30 @@ struct AppsSettingsSheet: View {
     var body: some View {
         NavigationStack {
             Form { Group {
-                Section(tr("Admin access", "صلاحية المشرف", ckb: "دەسەڵاتی بەڕێوەبەر", kmr: "Gihîştina rêveber")) {
-                    SecureField(tr("One-time code", "كود لمرة وحدة", ckb: "کۆدی یەکجار", kmr: "Koda carekê"), text: $adminCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                    Button(tr("Claim", "تفعيل", ckb: "چالاک بکە", kmr: "Çalak bike")) { Task { await claim() } }.disabled(adminCode.count < 19)
-                    if let adminNote { Text(adminNote).font(.footnote) }
-                }
-                Section(L.t("settings.account")) {
-                    if let a = store.account {
-                        LabeledContent("Apple ID", value: a.email)
-                        LabeledContent("Team", value: a.teamName.isEmpty ? a.teamID : "\(a.teamName) (\(a.teamID))")
-                        if let avail = a.appIDsAvailable, let max = a.appIDsMax {
-                            LabeledContent("App IDs", value: "\(avail) / \(max)")
-                        }
-                        Button(L.t("settings.signOut"), role: .destructive) { store.signOut() }
-                    } else {
-                        Button(L.t("hero.signIn"), action: onSignIn)
-                    }
-                }
-                Section(tr("Install mode", "طريقة التثبيت")) {
-                    Picker(tr("Install mode", "طريقة التثبيت"), selection: $installMode) {
-                        Text("Apple ID").tag("appleID")
-                        Text(tr("My certificate", "شهادتي")).tag("certificate")
-                    }
-                    if installMode == "certificate" {
-                        // The manager owns a NavigationStack (it is also a sheet elsewhere); pushing it
-                        // nested a second stack with a duplicate bar and back button.
-                        Button { showCertificates = true } label: {
-                            HStack {
-                                Label(tr("Certificates", "الشهادات"), systemImage: "signature").foregroundStyle(.primary)
-                                Spacer()
-                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                            }.contentShape(Rectangle())
-                        }
-                        Text(tr5("Self-install and updates use your certificate and a private HTTPS link valid for 15 minutes, OTA installation does not use VPN. Only the signed IPA and public profile are uploaded, never your P12, password or private key. The profile must cover Mirsa and this device. Keychain data may reset; certificate revocation stops the app. Other Apple ID operations still require VPN.", "تثبيت مرسى وتحديثاته بشهادتك ورابط HTTPS خاص لمدة 15 دقيقة، التثبيت OTA ما بيحتاج VPN. بينرفع ملف IPA الموقّع والبروفايل العام فقط، مو ملف P12 ولا كلمة السر ولا المفتاح الخاص. لازم البروفايل يدعم مرسى وجهازك. ممكن بيانات سلسلة المفاتيح تنمسح، وإلغاء الشهادة بيوقف التطبيق. عمليات Apple ID التانية بعدها بحاجة VPN.", de: "Selbstinstallation und Updates nutzen dein Zertifikat und einen privaten HTTPS-Link, der 15 Minuten gilt. Die OTA-Installation benötigt kein VPN. Hochgeladen werden nur die signierte IPA und das öffentliche Profil, nie deine P12, dein Passwort oder dein privater Schlüssel. Das Profil muss Mirsa und dieses Gerät abdecken. Schlüsselbunddaten können zurückgesetzt werden; ein Zertifikatswiderruf stoppt die App. Andere Apple-ID-Vorgänge benötigen weiterhin VPN.", ckb: "دامەزراندنی میرسا و نوێکردنەوەکان بڕوانامەکەت و بەستەری HTTPSی تایبەت بەکاردەهێنن کە 15 خولەک کار دەکات. دامەزراندنی OTA پێویستی بە VPN نییە. تەنها IPAی واژۆکراو و پرۆفایلی گشتی بار دەکرێن، نە P12 و وشەی نهێنی و کلیلی تایبەتەکەت. پرۆفایلەکە دەبێت میرسا و ئەم ئامێرە بگرێتەوە. ڕەنگە داتای Keychain بسڕدرێتەوە؛ هەڵوەشاندنەوەی بڕوانامە ئەپەکە ڕادەگرێت. کردارەکانی تری Apple ID هێشتا پێویستیان بە VPN هەیە.", kmr: "Xwesazkirin û nûkirin sertîfîkaya te û girêdaneke HTTPS ya taybet a 15 deqîqeyan bi kar tînin. Sazkirina OTA hewceyê VPN nîne. Tenê IPA-ya îmzekirî û profîla giştî tên barkirin, ne P12, şîfre an mifteya te ya taybet. Divê profîl Mirsa û vê amûrê bigire. Dibe ku daneyên Keychain ji nû ve bên saz kirin; betalkirina sertîfîkayê sepanê disekinîne. Karên din ên Apple ID hîn jî hewceyê VPN ne."))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Section(tr("Apps layout", "واجهة التطبيقات")) {
-                    Toggle(tr("Home Screen", "الشاشة الرئيسية"), isOn: $homeLayout)
-                    Text(tr("Off keeps your current apps view unchanged. Home Screen uses pages and a glass dock.", "لما تطفّي الخيار بتضل الواجهة الحالية نفسها. الشاشة الرئيسية فيها صفحات ودوك زجاجي."))
-                        .font(.caption).foregroundStyle(.secondary)
-                    if homeLayout {
-                        Picker(tr("Style", "الشكل", ckb: "شێواز", kmr: "Şêwaz"), selection: $homeStyle) {
-                            Text(tr("Pages", "صفحات", ckb: "پەڕەکان", kmr: "Rûpel")).tag("pages")
-                            Text(tr("iPhone", "متل الآيفون", ckb: "وەک ئایفۆن", kmr: "Wek iPhone")).tag("iphone")
-                        }
-                    }
-                    if homeLayout && homeStyle != "iphone" {
-                        Picker(tr("Wallpaper", "الخلفية"), selection: $wallpaper) {
-                            Text(tr("Ocean", "بحر")).tag("ocean")
-                            Text(tr("Sunset", "غروب")).tag("sunset")
-                            Text(tr("Graphite", "داكن")).tag("graphite")
-                        }
-                    }
-                }
-                Section {
-                    Toggle(tr("Completion sound & haptic", "صوت واهتزاز عند الانتهاء"), isOn: $completionFeedback)
-                }
-                Section { AutoUpdateSettingsView(apps: store.apps) }
-                MirsaTempCleanRow()
-                Section(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar")) {
-                    NavigationLink {
-                        MirsaStorageView()
-                    } label: {
-                        HStack {
-                            Label(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar"), systemImage: "internaldrive")
-                            Spacer()
-                            Text(storage.totalText).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                    }
-                }
-                .onAppear {
-                    if !storage.scanAttempted { storage.scan() }
-                }
-                Section {
-                    NavigationLink {
-                        MirsaTabBarSettingsView()
-                    } label: {
-                        Label(tr("Navigation bar", "شريط التنقل"), systemImage: "menubar.rectangle")
-                    }
-                }
-                MirsaAppIconPickerSection()
-                Section(tr("Theme", "الثيم")) {
-                    Picker(tr("Theme", "الثيم"), selection: $theme) {
-                        ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                Section {
-                    StoreStylePicker()
-                } header: { Text(StoreStyle.settingTitle) } footer: { Text(StoreStyle.explanation) }
-                Section {
-                    Stepper(value: $store.realLimit, in: 1...100) {
-                        LabeledContent(L.t("settings.limit"), value: "\(store.realLimit)")
-                    }
-                    Toggle(L.t("settings.autoRefresh"), isOn: $store.autoRefresh)
-                } footer: { Text(L.t("settings.limitFoot")) }
-
-                Section {
-                    Button { showDailyShortcut = true } label: {
-                        Label(tr5("Add daily refresh shortcut", "ضيف شورتكت التجديد اليومي", de: "Kurzbefehl zur täglichen Erneuerung hinzufügen", ckb: "شۆرتکەتی نوێکردنەوەی ڕۆژانە زیاد بکە", kmr: "Kurteriya nûkirina rojane zêde bike"), systemImage: "arrow.triangle.2.circlepath")
-                    }
-                } footer: {
-                    Text(tr5("Schedule renewal through Shortcuts. Mirsa must open and stay in the foreground; check the result afterward.", "حدّد موعد التجديد من Shortcuts. لازم مرسى يفتح ويضل بالواجهة؛ تأكد من النتيجة بعدين.", de: "Erneuerung über Kurzbefehle planen. Mirsa muss geöffnet im Vordergrund bleiben; danach das Ergebnis prüfen.", ckb: "کاتی نوێکردنەوە لە Shortcuts دیاری بکە. میرسا دەبێت بکرێتەوە و لە پێشەوە بمێنێتەوە؛ دواتر ئەنجامەکە بپشکنە.", kmr: "Nûkirinê bi Shortcuts demdar bike. Divê Mirsa vekirî li pêş bimîne; paşê encamê kontrol bike."))
-                }
-
-                Section {
-                    Button {
-                        Task { await MirsaUpdater.shared.updateNow(vm: vm) }
-                    } label: {
-                        InstallKeyedLabel(key: "mirsa-update") {
-                            Label(tr("Update Mirsa", "حدّث مرسى"), systemImage: "arrow.triangle.2.circlepath")
-                        }
-                    }
-                    .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
-                } footer: {
-                    Text(MirsaTr.f("checks", "\(MirsaUpdater.currentBuild)"))
-                }
-                Section {
-                    Button {
-                        Task { await store.installSelf(vm: vm) }
-                    } label: {
-                        InstallKeyedLabel(key: "self") {
-                            Label(L.t("settings.selfInstall"), systemImage: "arrow.down.app")
-                        }
-                    }
-                    .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
-                } footer: { Text(L.t("settings.selfInstallFoot")) }
-
-                Section {
-                    Button(role: .destructive) { MirsaHandoffPresentation.shared.revoke() } label: {
-                        Label(MirsaHandoffCopy.revoke, systemImage: "link.badge.plus")
-                    }
-                    .disabled(true) // No enrollment is persisted in this disabled candidate.
-                } footer: { Text(MirsaHandoffCopy.refusal) }
-
-                Section {
-                    NavigationLink { KeyboardBarSettingsView() } label: {
-                        Label(KeyboardBarSettingsView.title, systemImage: "keyboard")
-                    }
-                }
-
-                MirsaNotificationSettings()
-
-                Section(L.t("settings.anisette")) {
-                    TextField("https://ani.sidestore.io", text: $store.anisetteURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                }
-
-                Section(tr("Days left", "الأيام الباقية")) {
-                    ExpiryListView(store: store)
-                }
-
-                Section(tr("Get apps", "جيب تطبيقات")) {
-                    NavigationLink { GitHubSourcesView() } label: {
-                        Label(tr("GitHub Updates", "تحديثات GitHub"), systemImage: "shippingbox.and.arrow.backward")
-                    }
-                }
-
-                // Patch #85: file transfer moved here from the file browser
-                // (its download menu + Wi-Fi button); all four are plain
-                // pages now, and downloads land in the Download Inbox.
-                Section(tr("File transfer", "نقل الملفات")) {
-                    NavigationLink { WebUploadView() } label: {
-                        Label(tr("Upload from Computer", "رفع من الكمبيوتر"), systemImage: "laptopcomputer.and.arrow.down")
-                    }
-                    NavigationLink {
-                        MirsaFileDownloadLinkView { url in
-                            MirsaFileDownloads.shared.start(url: url, onComplete: MirsaFileDownloads.moveToDownloadInbox)
-                        }
-                    } label: {
-                        Label(MirsaTr.ft("Enter link"), systemImage: "link")
-                    }
-                    NavigationLink { MirsaWebDAVView(onFile: MirsaFileDownloads.moveToDownloadInbox) } label: {
-                        Label(MirsaTr.ft("Remote WebDAV"), systemImage: "server.rack")
-                    }
-                    NavigationLink { MirsaFileDownloadsView() } label: {
-                        Label(MirsaTr.ft("Downloads"), systemImage: "arrow.down.circle")
-                    }
-                }
-
-                Section {
-                    NavigationLink(L.t("settings.licenses")) { LicensesView() }
-                }
+                adminSection
+                accountSection
+                installModeSection
+                layoutSection
+                completionSection
+                autoUpdateSection
+                temporaryStorageRow
+                storageSection
+                navigationSection
+                iconSection
+                themeSection
+                storeStyleSection
+                refreshSection
+                shortcutSection
+                updateSection
+                selfInstallSection
+                handoffSection
+                keyboardSection
+                notificationsSection
+                anisetteSection
+                expirySection
+                sourcesSection
+                transferSection
+                licensesSection
             }.listRowBackground(MirsaPalette.row) }
             .mirsaScreen()
             .sheet(isPresented: $showDailyShortcut) { DailyRefreshShortcutSheet() }
@@ -1731,6 +1745,254 @@ struct AppsSettingsSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button(L.t("settings.done")) { dismiss() } }
             }
             .sheet(isPresented: $showCertificates) { PersonalCertificateManagerView() }
+        }
+    }
+
+    private var adminSection: some View {
+        Section(tr("Admin access", "صلاحية المشرف", ckb: "دەسەڵاتی بەڕێوەبەر", kmr: "Gihîştina rêveber")) {
+            SecureField(tr("One-time code", "كود لمرة وحدة", ckb: "کۆدی یەکجار", kmr: "Koda carekê"), text: $adminCode).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            Button(tr("Claim", "تفعيل", ckb: "چالاک بکە", kmr: "Çalak bike")) { Task { await claim() } }.disabled(adminCode.count < 19)
+            if let adminNote { Text(adminNote).font(.footnote) }
+        }
+    }
+
+    private var accountSection: some View {
+        Section(L.t("settings.account")) {
+            if let a = store.account {
+                LabeledContent("Apple ID", value: a.email)
+                LabeledContent("Team", value: a.teamName.isEmpty ? a.teamID : "\(a.teamName) (\(a.teamID))")
+                if let avail = a.appIDsAvailable, let max = a.appIDsMax {
+                    LabeledContent("App IDs", value: "\(avail) / \(max)")
+                }
+                Button(L.t("settings.signOut"), role: .destructive) { store.signOut() }
+            } else {
+                Button(L.t("hero.signIn"), action: onSignIn)
+            }
+        }
+    }
+
+    private var installModeSection: some View {
+        Section(tr("Install mode", "طريقة التثبيت")) {
+            Picker(tr("Install mode", "طريقة التثبيت"), selection: $installMode) {
+                Text("Apple ID").tag("appleID")
+                Text(tr("My certificate", "شهادتي")).tag("certificate")
+            }
+            if installMode == "certificate" {
+                // The manager owns a NavigationStack (it is also a sheet elsewhere); pushing it
+                // nested a second stack with a duplicate bar and back button.
+                Button { showCertificates = true } label: {
+                    HStack {
+                        Label(tr("Certificates", "الشهادات"), systemImage: "signature").foregroundStyle(.primary)
+                        Spacer()
+                        Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                    }.contentShape(Rectangle())
+                }
+                Text(tr5("Self-install and updates use your certificate and a private HTTPS link valid for 15 minutes, OTA installation does not use VPN. Only the signed IPA and public profile are uploaded, never your P12, password or private key. The profile must cover Mirsa and this device. Keychain data may reset; certificate revocation stops the app. Other Apple ID operations still require VPN.", "تثبيت مرسى وتحديثاته بشهادتك ورابط HTTPS خاص لمدة 15 دقيقة، التثبيت OTA ما بيحتاج VPN. بينرفع ملف IPA الموقّع والبروفايل العام فقط، مو ملف P12 ولا كلمة السر ولا المفتاح الخاص. لازم البروفايل يدعم مرسى وجهازك. ممكن بيانات سلسلة المفاتيح تنمسح، وإلغاء الشهادة بيوقف التطبيق. عمليات Apple ID التانية بعدها بحاجة VPN.", de: "Selbstinstallation und Updates nutzen dein Zertifikat und einen privaten HTTPS-Link, der 15 Minuten gilt. Die OTA-Installation benötigt kein VPN. Hochgeladen werden nur die signierte IPA und das öffentliche Profil, nie deine P12, dein Passwort oder dein privater Schlüssel. Das Profil muss Mirsa und dieses Gerät abdecken. Schlüsselbunddaten können zurückgesetzt werden; ein Zertifikatswiderruf stoppt die App. Andere Apple-ID-Vorgänge benötigen weiterhin VPN.", ckb: "دامەزراندنی میرسا و نوێکردنەوەکان بڕوانامەکەت و بەستەری HTTPSی تایبەت بەکاردەهێنن کە 15 خولەک کار دەکات. دامەزراندنی OTA پێویستی بە VPN نییە. تەنها IPAی واژۆکراو و پرۆفایلی گشتی بار دەکرێن، نە P12 و وشەی نهێنی و کلیلی تایبەتەکەت. پرۆفایلەکە دەبێت میرسا و ئەم ئامێرە بگرێتەوە. ڕەنگە داتای Keychain بسڕدرێتەوە؛ هەڵوەشاندنەوەی بڕوانامە ئەپەکە ڕادەگرێت. کردارەکانی تری Apple ID هێشتا پێویستیان بە VPN هەیە.", kmr: "Xwesazkirin û nûkirin sertîfîkaya te û girêdaneke HTTPS ya taybet a 15 deqîqeyan bi kar tînin. Sazkirina OTA hewceyê VPN nîne. Tenê IPA-ya îmzekirî û profîla giştî tên barkirin, ne P12, şîfre an mifteya te ya taybet. Divê profîl Mirsa û vê amûrê bigire. Dibe ku daneyên Keychain ji nû ve bên saz kirin; betalkirina sertîfîkayê sepanê disekinîne. Karên din ên Apple ID hîn jî hewceyê VPN ne."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var layoutSection: some View {
+        Section(tr("Apps layout", "واجهة التطبيقات")) {
+            Toggle(tr("Home Screen", "الشاشة الرئيسية"), isOn: $homeLayout)
+            Text(tr("Off keeps your current apps view unchanged. Home Screen uses pages and a glass dock.", "لما تطفّي الخيار بتضل الواجهة الحالية نفسها. الشاشة الرئيسية فيها صفحات ودوك زجاجي."))
+                .font(.caption).foregroundStyle(.secondary)
+            if homeLayout {
+                Picker(tr("Style", "الشكل", ckb: "شێواز", kmr: "Şêwaz"), selection: $homeStyle) {
+                    Text(tr("Pages", "صفحات", ckb: "پەڕەکان", kmr: "Rûpel")).tag("pages")
+                    Text(tr("iPhone", "متل الآيفون", ckb: "وەک ئایفۆن", kmr: "Wek iPhone")).tag("iphone")
+                }
+            }
+            if homeLayout && homeStyle != "iphone" {
+                Picker(tr("Wallpaper", "الخلفية"), selection: $wallpaper) {
+                    Text(tr("Ocean", "بحر")).tag("ocean")
+                    Text(tr("Sunset", "غروب")).tag("sunset")
+                    Text(tr("Graphite", "داكن")).tag("graphite")
+                }
+            }
+        }
+    }
+
+    private var completionSection: some View {
+        Section {
+            Toggle(tr("Completion sound & haptic", "صوت واهتزاز عند الانتهاء"), isOn: $completionFeedback)
+        }
+    }
+
+    private var autoUpdateSection: some View {
+        Section { AutoUpdateSettingsView(apps: store.apps) }
+    }
+
+    private var temporaryStorageRow: some View {
+        MirsaTempCleanRow()
+    }
+
+    private var storageSection: some View {
+        Section(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar")) {
+            NavigationLink {
+                MirsaStorageView()
+            } label: {
+                HStack {
+                    Label(tr("Storage", "التخزين", ckb: "هەڵگرتن", kmr: "Embar"), systemImage: "internaldrive")
+                    Spacer()
+                    Text(storage.totalText).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+        }
+            .onAppear {
+            if !storage.scanAttempted { storage.scan() }
+        }
+    }
+
+    private var navigationSection: some View {
+        Section {
+            NavigationLink {
+                MirsaTabBarSettingsView()
+            } label: {
+                Label(tr("Navigation bar", "شريط التنقل"), systemImage: "menubar.rectangle")
+            }
+        }
+    }
+
+    private var iconSection: some View {
+        MirsaAppIconPickerSection()
+    }
+
+    private var themeSection: some View {
+        Section(tr("Theme", "الثيم")) {
+            Picker(tr("Theme", "الثيم"), selection: $theme) {
+                ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    private var storeStyleSection: some View {
+        Section {
+            StoreStylePicker()
+        } header: { Text(StoreStyle.settingTitle) } footer: { Text(StoreStyle.explanation) }
+    }
+
+    private var refreshSection: some View {
+        Section {
+            Stepper(value: $store.realLimit, in: 1...100) {
+                LabeledContent(L.t("settings.limit"), value: "\(store.realLimit)")
+            }
+            Toggle(L.t("settings.autoRefresh"), isOn: $store.autoRefresh)
+        } footer: { Text(L.t("settings.limitFoot")) }
+    }
+
+    private var shortcutSection: some View {
+        Section {
+            Button { showDailyShortcut = true } label: {
+                Label(tr5("Add daily refresh shortcut", "ضيف شورتكت التجديد اليومي", de: "Kurzbefehl zur täglichen Erneuerung hinzufügen", ckb: "شۆرتکەتی نوێکردنەوەی ڕۆژانە زیاد بکە", kmr: "Kurteriya nûkirina rojane zêde bike"), systemImage: "arrow.triangle.2.circlepath")
+            }
+        } footer: {
+            Text(tr5("Schedule renewal through Shortcuts. Mirsa must open and stay in the foreground; check the result afterward.", "حدّد موعد التجديد من Shortcuts. لازم مرسى يفتح ويضل بالواجهة؛ تأكد من النتيجة بعدين.", de: "Erneuerung über Kurzbefehle planen. Mirsa muss geöffnet im Vordergrund bleiben; danach das Ergebnis prüfen.", ckb: "کاتی نوێکردنەوە لە Shortcuts دیاری بکە. میرسا دەبێت بکرێتەوە و لە پێشەوە بمێنێتەوە؛ دواتر ئەنجامەکە بپشکنە.", kmr: "Nûkirinê bi Shortcuts demdar bike. Divê Mirsa vekirî li pêş bimîne; paşê encamê kontrol bike."))
+        }
+    }
+
+    private var updateSection: some View {
+        Section {
+            Button {
+                Task { await MirsaUpdater.shared.updateNow(vm: vm) }
+            } label: {
+                InstallKeyedLabel(key: "mirsa-update") {
+                    Label(tr("Update Mirsa", "حدّث مرسى"), systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
+        } footer: {
+            Text(MirsaTr.f("checks", "\(MirsaUpdater.currentBuild)"))
+        }
+    }
+
+    private var selfInstallSection: some View {
+        Section {
+            Button {
+                Task { await store.installSelf(vm: vm) }
+            } label: {
+                InstallKeyedLabel(key: "self") {
+                    Label(L.t("settings.selfInstall"), systemImage: "arrow.down.app")
+                }
+            }
+            .disabled(installMode != "certificate" && store.account == nil && !store.hasSavedLogin)
+        } footer: { Text(L.t("settings.selfInstallFoot")) }
+    }
+
+    private var handoffSection: some View {
+        Section {
+            Button(role: .destructive) { MirsaHandoffPresentation.shared.revoke() } label: {
+                Label(MirsaHandoffCopy.revoke, systemImage: "link.badge.plus")
+            }
+            .disabled(true) // No enrollment is persisted in this disabled candidate.
+        } footer: { Text(MirsaHandoffCopy.refusal) }
+    }
+
+    private var keyboardSection: some View {
+        Section {
+            NavigationLink { KeyboardBarSettingsView() } label: {
+                Label(KeyboardBarSettingsView.title, systemImage: "keyboard")
+            }
+        }
+    }
+
+    private var notificationsSection: some View {
+        MirsaNotificationSettings()
+    }
+
+    private var anisetteSection: some View {
+        Section(L.t("settings.anisette")) {
+            TextField("https://ani.sidestore.io", text: $store.anisetteURL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+        }
+    }
+
+    private var expirySection: some View {
+        Section(tr("Days left", "الأيام الباقية")) {
+            ExpiryListView(store: store)
+        }
+    }
+
+    private var sourcesSection: some View {
+        Section(tr("Get apps", "جيب تطبيقات")) {
+            NavigationLink { GitHubSourcesView() } label: {
+                Label(tr("GitHub Updates", "تحديثات GitHub"), systemImage: "shippingbox.and.arrow.backward")
+            }
+        }
+
+        // Patch #85: file transfer moved here from the file browser
+        // (its download menu + Wi-Fi button); all four are plain
+        // pages now, and downloads land in the Download Inbox.
+    }
+
+    private var transferSection: some View {
+        Section(tr("File transfer", "نقل الملفات")) {
+            NavigationLink { WebUploadView() } label: {
+                Label(tr("Upload from Computer", "رفع من الكمبيوتر"), systemImage: "laptopcomputer.and.arrow.down")
+            }
+            NavigationLink {
+                MirsaFileDownloadLinkView { url in
+                    MirsaFileDownloads.shared.start(url: url, onComplete: MirsaFileDownloads.moveToDownloadInbox)
+                }
+            } label: {
+                Label(MirsaTr.ft("Enter link"), systemImage: "link")
+            }
+            NavigationLink { MirsaWebDAVView(onFile: MirsaFileDownloads.moveToDownloadInbox) } label: {
+                Label(MirsaTr.ft("Remote WebDAV"), systemImage: "server.rack")
+            }
+            NavigationLink { MirsaFileDownloadsView() } label: {
+                Label(MirsaTr.ft("Downloads"), systemImage: "arrow.down.circle")
+            }
+        }
+    }
+
+    private var licensesSection: some View {
+        Section {
+            NavigationLink(L.t("settings.licenses")) { LicensesView() }
         }
     }
 }
@@ -1866,9 +2128,9 @@ struct LicensesView: View {
                 .accessibilityIdentifier("licenses-open")
             }
         }.listRowBackground(MirsaPalette.row) }
-        .mirsaScreen()
-        .navigationTitle(tr("About", "حول التطبيق"))
-        .sheet(isPresented: $showLicenses) {
+            .mirsaScreen()
+            .navigationTitle(tr("About", "حول التطبيق"))
+            .sheet(isPresented: $showLicenses) {
             NavigationStack {
                 List { Group { ForEach(items) { i in licenseRow(i) } }.listRowBackground(MirsaPalette.row) }
                     .mirsaScreen()
