@@ -99,6 +99,12 @@ enum MirsaSelfRenewReceipt {
 struct MirsaRenewalResult {
     let succeeded: Bool
     let message: String
+    var requested = 0
+    var attempted = 0
+    var completed = 0
+    var failed = 0
+    var skipped = 0
+    var pendingSelf = false
 }
 
 @MainActor
@@ -107,6 +113,7 @@ enum MirsaRenewalCoordinator {
     private static var running = false
     static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil,
                     containerPolicy: ContainerPolicy = .changedCertificateOnly) async -> MirsaRenewalResult {
+        guard !Task.isCancelled else { return failure("Renewal cancelled.") }
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
             return failure(tr5("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من ملف الاقتران.", de: "LocalDevVPN aktivieren und Kopplungsdatei prüfen.", ckb: "LocalDevVPN چالاک بکە و فایلی هاوتاکردن بپشکنە.", kmr: "LocalDevVPN çalak bike û pelê cotkirinê kontrol bike."))
@@ -117,7 +124,7 @@ enum MirsaRenewalCoordinator {
         running = true
         defer { running = false }
         guard await store.ensureSession() else {
-            return failure(L.t("err.notSignedIn"))
+            return failure(store.error ?? L.t("err.notSignedIn"))
         }
         store.error = nil
         await store.refreshAccount()
@@ -176,10 +183,12 @@ enum MirsaRenewalCoordinator {
             return own.timeIntervalSinceNow <= Double(w) * 86_400
         }()
         var selfOK = true
-        if selfDue {
+        var pendingSelf = false
+        if selfDue, !Task.isCancelled {
             do {
                 try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm)
                 // A returned call is not a receipt; the next launch confirms it.
+                pendingSelf = true
                 lines.append(MirsaNativeRefresh.statusMessage)
             } catch {
                 selfOK = false
@@ -187,8 +196,15 @@ enum MirsaRenewalCoordinator {
             }
         }
         // Never hide partial failure: any failed app or Mirsa step is not success.
-        let ok = selfOK && report.failed.isEmpty && containersOK
-        return MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
+        let ok = !Task.isCancelled && !pendingSelf && selfOK && report.failed.isEmpty && containersOK
+        var result = MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
+        result.requested = report.attempted + containers.count + (selfDue ? 1 : 0)
+        result.attempted = attempted + (selfDue && !Task.isCancelled ? 1 : 0)
+        result.completed = renewed
+        result.failed = report.failed.count + containers.filter { if case .failed = $0.outcome { return true }; return false }.count + (selfOK ? 0 : 1)
+        result.skipped = containers.filter { if case .skipped = $0.outcome { return true }; return false }.count
+        result.pendingSelf = pendingSelf
+        return result
     }
 
     private static func containerLine(_ result: AppsStore.ContainerResignResult) -> String {

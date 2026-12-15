@@ -73,6 +73,7 @@ checks = r'''
             s.changedContainers = [row("one", .completed), row("two", .completed)]
             let result = await MirsaRenewalCoordinator.run(store: s, vm: vm, withinDays: 1)
             precondition(result.succeeded && result.message.hasPrefix("3/3\n"))
+            precondition(result.requested == 3 && result.attempted == 3 && result.completed == 3 && result.failed == 0)
             precondition(s.changedCalls == 1 && s.resignCalls == 0 && s.installCalls == 0)
         }
         do {
@@ -133,6 +134,7 @@ checks = r'''
             precondition(UserDefaults.standard.dictionary(forKey: MirsaSelfRenewReceipt.key) as? [String: String] == sentinel)
             let result = await MirsaRenewalCoordinator.run(store: s, vm: vm)
             precondition(!result.succeeded && s.installCalls == 0)
+            precondition(result.requested == 1 && result.completed == 0 && result.failed == 1 && !result.pendingSelf)
         }
         print("PASS production renewal50 coordinator: container totals, failures, unchanged skips, all policy single signing, self-renew safety gate")
     }

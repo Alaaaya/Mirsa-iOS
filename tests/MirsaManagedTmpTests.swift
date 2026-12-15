@@ -30,6 +30,37 @@ final class MirsaManagedTmpTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: ipa), Data("pending archive".utf8))
     }
 
+    func testStandardizedRootCreatesOwnedWorkspace() throws {
+        let alias = root.appendingPathComponent(".", isDirectory: true)
+        let dir = try MirsaManagedTmp.begin("normalized", root: alias)
+        defer { MirsaManagedTmp.end(dir, root: root) }
+        XCTAssertTrue(MirsaManagedTmp.isOwned(dir, root: root))
+    }
+
+    func testDarwinSystemAliasComparesCanonicalPaths() throws {
+        let resolved = fm.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL
+        guard resolved.path.hasPrefix("/private/var/") else { return }
+        let alias = URL(fileURLWithPath: String(resolved.path.dropFirst("/private".count)))
+            .appendingPathComponent("alias-" + UUID().uuidString)
+        let dir = try MirsaManagedTmp.begin("alias", root: alias)
+        defer { MirsaManagedTmp.end(dir, root: alias); try? fm.removeItem(at: alias) }
+        XCTAssertTrue(MirsaManagedTmp.isOwned(dir, root: alias.resolvingSymlinksInPath()))
+    }
+
+    func testSymlinkRootRejectedWithStageDiagnostic() throws {
+        let outside = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: outside) }
+        let link = root.appendingPathComponent("escape")
+        try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+        XCTAssertThrowsError(try MirsaManagedTmp.begin("no", root: link)) { error in
+            let e = error as NSError
+            XCTAssertEqual(e.code, 514)
+            XCTAssertEqual(e.userInfo["MirsaWorkspaceStage"] as? String, "root-validation")
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+    }
+
     func testSuccessAndThrowingFailureReleaseOwnership() throws {
         let success = try MirsaManagedTmp.begin("ok", root: root)
         MirsaManagedTmp.end(success, root: root)

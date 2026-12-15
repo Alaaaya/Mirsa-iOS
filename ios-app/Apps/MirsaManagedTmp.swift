@@ -64,16 +64,24 @@ enum MirsaManagedTmp {
     }
 
     private static func owned(_ dir: URL, base: URL) -> Bool {
-        guard let checked = safeRoot(dir), checked.deletingLastPathComponent().path == base.path,
+        guard let checked = safeRoot(dir), checked.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == base.resolvingSymlinksInPath().standardizedFileURL.path,
               (try? checked.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return false }
         return true
     }
 
+    private static func validationError(_ stage: String) -> NSError {
+        NSError(domain: NSCocoaErrorDomain, code: CocoaError.fileWriteInvalidFileName.rawValue,
+                userInfo: [NSLocalizedDescriptionKey: "Workspace path validation failed (stage=\(stage)).",
+                           "MirsaWorkspaceStage": stage])
+    }
+
     @discardableResult
     static func begin(_ label: String, root r: URL? = nil) throws -> URL {
-        guard let base = safeRoot(r ?? root) else { throw CocoaError(.fileWriteInvalidFileName) }
+        guard let base = safeRoot(r ?? root) else { throw validationError("root-validation") }
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        guard safeRoot(base)?.path == base.path else { throw CocoaError(.fileWriteInvalidFileName) }
+        guard let checked = safeRoot(base),
+              checked.resolvingSymlinksInPath().standardizedFileURL.path == base.resolvingSymlinksInPath().standardizedFileURL.path
+        else { throw validationError("post-create-validation") }
         let safe = String(label.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(24))
         let dir = base.appendingPathComponent(safe + "-" + UUID().uuidString, isDirectory: true)
         let path = key(dir.path)

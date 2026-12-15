@@ -281,7 +281,7 @@ final class MirsaTokenHandoff: ObservableObject {
         } catch { fail() }
     }
 
-    private func restoreIfNeeded(_ state: MirsaTokenHandoffState, identity: MirsaTokenHandoffWire.Identity) async throws {
+    private func restoreIfNeeded(_ state: MirsaTokenHandoffState, identity: MirsaTokenHandoffWire.Identity, background: Bool = false) async throws {
         // Never replace an already working manually signed-in account on foreground/launch.
         guard !sessionActive(), !restoredThisLaunch, let active = state.active, let bridge else { return }
         guard active.identity == identity, active.tokenExpiry == 0 || clock() < active.tokenExpiry,
@@ -295,7 +295,7 @@ final class MirsaTokenHandoff: ObservableObject {
         let handle = try MirsaTokenHandoffWire.string(candidate, "validation_handle", max: 512)
         do {
             try Task.checkCancellation()
-            try requireForeground()
+            if !background { try requireForeground() }
             guard let stagedAccount = candidate["account"] as? [String: Any] else { throw MirsaTokenHandoffWire.Failure.invalid }
             try Self.checkValidatedAccount(stagedAccount, expectedTeam: identity.teamID)
             guard ownsLease(lease), epoch == validationEpoch, try storeProvider(identity.keychainGroup).load() == state,
@@ -368,6 +368,26 @@ final class MirsaTokenHandoff: ObservableObject {
               let active = state.active, active.identity == identity else { return false }
         return active.tokenExpiry == 0 || clock() < active.tokenExpiry
     }
+    /// Restores only a previously approved active session. No inbox, password or UI.
+    /// Keychain denies access before first unlock. Identity, lease, epoch, expiry,
+    /// remote validation and staged commit are identical to foreground restoration.
+    func restoreForBackgroundRenewal() async -> Bool {
+        guard Self.enabled, bridge != nil, !working, approval == nil,
+              !Task.isCancelled else { return false }
+        working = true
+        defer { working = false }
+        do {
+            let identity = try identityProvider()
+            let state = try storeProvider(identity.keychainGroup).load()
+            guard state.pending == nil, state.active != nil else { return false }
+            try await restoreIfNeeded(state, identity: identity, background: true)
+            return !Task.isCancelled && sessionActive()
+        } catch {
+            restoreError = error.localizedDescription
+            return false
+        }
+    }
+
     func restoreForEnsureSession() async -> Bool {
         guard Self.enabled, bridge != nil, !Task.isCancelled else { return false }
         let requestEpoch = epoch

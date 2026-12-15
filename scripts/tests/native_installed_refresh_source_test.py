@@ -45,9 +45,11 @@ class InstalledSourceChecks(unittest.TestCase):
         self.assertIn("includeLegacySelf: false",s)          # no second, hidden self path
         self.assertEqual(s.count("await store.installSelf(vm: vm, from: nil, feedback: false)"),1)
         self.assertNotIn("succeeded: true",s)
-        self.assertIn("let ok = selfOK && report.failed.isEmpty",s)
+        self.assertIn("!pendingSelf && selfOK && report.failed.isEmpty",s)
         self.assertIn("if hadInterruptedInstall && !completedUpdate && !renewed",read("ios-app/Apps/AppsStore.swift"))
-        self.assertIn("if includeLegacySelf, withinDays != nil",read("ios-app/Apps/AppsStore.swift"))
+        self.assertNotIn("if includeLegacySelf, withinDays != nil",read("ios-app/Apps/AppsStore.swift"))
+        self.assertIn("let result: MirsaRenewalResult?",read("ios-app/Apps/AppsStore.swift"))
+        self.assertIn("result?.succeeded",read("ios-app/Apps/AppsStore.swift"))
     def test_detailed_app_and_container_results_preserved(self):
         s=read("ios-app/Apps/MirsaNativeRefresh.swift")
         for text in ["refreshAllDetailed", "report.renewed.count", "report.attempted", "report.failed", ".container", "await store.resign(app)", "app.name", "defer { running = false }"]:

@@ -234,6 +234,44 @@ final class MirsaTokenHandoffReceiverTests: XCTestCase {
             "anisette_state": Data("synthetic-ADI-no-real-secrets".utf8).base64EncodedString()]
         return String(data: try MirsaTokenHandoffWire.canonicalData(o), encoding: .utf8)!
     }
+    func testBackgroundRestoresApprovedSessionWhileLockedWithoutTransferUI() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        let original = store.state
+        let fresh = MirsaTokenHandoff(identity: { self.identity }, store: { _ in self.store }, files: { _ in self.files },
+            protectedData: { false }, sessionActive: { self.bridge.commits > 0 },
+            publish: { _, _ in self.published += 1 }, acquireLease: { _ in self.lease },
+            ownsLease: { self.leaseValid && $0 == self.lease }, foreground: { false }, clock: { self.now })
+        fresh.bridge = bridge
+        let restored = await fresh.restoreForBackgroundRenewal()
+        XCTAssertTrue(restored)
+        XCTAssertEqual(bridge.validated, 1); XCTAssertEqual(bridge.commits, 1)
+        XCTAssertEqual(store.state, original); XCTAssertFalse(fresh.showing)
+    }
+
+    func testBackgroundDoesNotAcceptPendingTransfer() async {
+        let restored = await receiver.restoreForBackgroundRenewal()
+        XCTAssertFalse(restored); XCTAssertEqual(bridge.validated, 0)
+        XCTAssertEqual(bridge.commits, 0); XCTAssertFalse(receiver.showing)
+    }
+
+    func testBackgroundPreservesLeaseAndRemoteValidationChecks() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON())
+        let original = store.state
+        bridge.onValidate = { self.leaseValid = false }
+        let restored = await receiver.restoreForBackgroundRenewal()
+        XCTAssertFalse(restored); XCTAssertEqual(bridge.commits, 0)
+        XCTAssertEqual(bridge.discards, 1); XCTAssertEqual(store.state, original)
+    }
+
+    func testBackgroundRejectsExpiredTokenWithoutPortalOrCommit() async throws {
+        try receiver.persistOwnDeveloperSession(ownRestoreJSON(expiry: 1200))
+        now = 1201
+        let original = store.state
+        let restored = await receiver.restoreForBackgroundRenewal()
+        XCTAssertFalse(restored); XCTAssertEqual(bridge.validated, 0)
+        XCTAssertEqual(bridge.commits, 0); XCTAssertEqual(store.state, original)
+    }
+
     func testOpaqueADSIDShapeAndPersistencePreserveExactBytes() throws {
         for adsid in ["12345", "0123", "000191-10-12345678-1234-1234-1234-123456789abc",
                       "AbC-09", String(repeating: "a", count: 128)] {

@@ -59,13 +59,16 @@ struct MirsaTokenHandoffKeychain: MirsaTokenHandoffStateStore {
         guard status == errSecSuccess, let data = value as? Data, data.count <= 1048576 else { throw MirsaTokenHandoffWire.Failure.storage }
         let state = try JSONDecoder().decode(MirsaTokenHandoffState.self, from: data)
         guard state.version == 3 else { throw MirsaTokenHandoffWire.Failure.storage }
+        let migration = SecItemUpdate(query as CFDictionary,
+            [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly] as CFDictionary)
+        guard migration == errSecSuccess else { throw MirsaTokenHandoffWire.Failure.storage }
         return state
     }
     func save(_ state: MirsaTokenHandoffState) throws {
         let data = try JSONEncoder().encode(state)
         guard data.count <= 1048576 else { throw MirsaTokenHandoffWire.Failure.storage }
         let attrs: [String: Any] = [kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let status = SecItemUpdate(query as CFDictionary, attrs as CFDictionary)
         if status == errSecSuccess { return }
         guard status == errSecItemNotFound else { throw MirsaTokenHandoffWire.Failure.storage }

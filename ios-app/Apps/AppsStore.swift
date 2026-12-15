@@ -662,7 +662,7 @@ final class AppsStore: ObservableObject {
 
     /// The date shown on the hero ring: soonest real-app expiry, else AirCard's own.
     var nextRenewal: Date? {
-        let dates = realApps.compactMap(\.expires) + [ownExpiry].compactMap { $0 }
+        let dates = apps.compactMap(\.expires) + [ownExpiry].compactMap { $0 }
         return dates.min()
     }
 
@@ -1058,6 +1058,10 @@ final class AppsStore: ObservableObject {
         let generation = accountGeneration
         var results: [ContainerResignResult] = []
         for var a in containerApps {
+            guard !Task.isCancelled else {
+                results.append(ContainerResignResult(name: a.name, outcome: .failed("Renewal cancelled before attempt.")))
+                continue
+            }
             guard generation == accountGeneration else {
                 results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
                 continue
@@ -1227,13 +1231,17 @@ final class AppsStore: ObservableObject {
 
     /// Same as refreshAll, but with the per-app outcome. `error` ends up as the
     /// last failure's reason (nil when everything renewed), like before.
-    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = true, renewContainers: Bool = true) async -> RefreshReport {
+    func refreshAllDetailed(vm: AppViewModel?, withinDays: Int? = nil, includeLegacySelf: Bool = false, renewContainers: Bool = true) async -> RefreshReport {
         var report = RefreshReport()
         let due = { (exp: Date?) -> Bool in
             guard let w = withinDays, let exp else { return true }
             return exp.timeIntervalSinceNow <= Double(w) * 86_400
         }
         for app in realApps where due(app.expires) {
+            guard !Task.isCancelled else {
+                report.failed.append((app.name, "Renewal cancelled before attempt."))
+                continue
+            }
             error = nil
             if await renewCurrent(app.id, vm: vm, feedback: false) {
                 report.renewed.append(app.name)
@@ -1244,10 +1252,8 @@ final class AppsStore: ObservableObject {
         error = report.failed.last?.reason
         if renewContainers { report.containers = await resignContainerIfCertChanged() }
         if report.totalRenewed > 0 { toast = L.f("toast.refreshed", report.totalRenewed) }
-        if includeLegacySelf, withinDays != nil, let own = ownExpiry, due(own) {
-            scheduleExpiryReminders()
-            await installSelf(vm: vm, feedback: false)
-        }
+        // Self-renewal is exclusively owned by the gated coordinator.
+        _ = includeLegacySelf
         return report
     }
 
@@ -1551,9 +1557,14 @@ final class AppsStore: ObservableObject {
             let work = Task { @MainActor in
                 if GitHubWatcher.shared.autoInstall { await GitHubWatcher.shared.checkAll(install: true) }
                 await AutoUpdateRunner.runAll(vm: AppViewModel.shared)
-                let n = await AppsStore.shared.refreshAll(vm: AppViewModel.shared, withinDays: 2)
+                let store = AppsStore.shared
+                let result: MirsaRenewalResult?
+                if store.autoRefresh, !Task.isCancelled {
+                    _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
+                    result = await MirsaRenewalCoordinator.run(store: store, vm: AppViewModel.shared, withinDays: 2)
+                } else { result = nil }
                 AppsStore.shared.scheduleBackgroundRefresh()
-                task.setTaskCompleted(success: n >= 0)
+                task.setTaskCompleted(success: !Task.isCancelled && (result?.succeeded ?? !AppsStore.shared.autoRefresh))
             }
             task.expirationHandler = { work.cancel() }
         }
@@ -1561,7 +1572,7 @@ final class AppsStore: ObservableObject {
 
     func scheduleBackgroundRefresh() {
         scheduleExpiryReminders()
-        guard autoRefresh, !realApps.isEmpty || !GitHubWatcher.shared.sources.isEmpty else { return }
+        guard (autoRefresh && (!apps.isEmpty || ownExpiry != nil)) || !GitHubWatcher.shared.sources.isEmpty else { return }
         let req = BGProcessingTaskRequest(identifier: Self.bgTaskID)
         req.requiresNetworkConnectivity = true
         // Aim for ~2 days before the soonest expiry; iOS decides the exact time.
