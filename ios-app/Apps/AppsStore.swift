@@ -30,6 +30,13 @@ struct ManagedApp: Codable, Identifiable, Hashable {
     }
 }
 
+struct ContainerDataIdentity: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let parentDevice: dev_t
+    let parentInode: ino_t
+}
+
 /// An imported IPA waiting for the user to pick Container or Real App.
 struct PendingImport: Identifiable {
     let id: UUID
@@ -46,6 +53,7 @@ struct PendingImport: Identifiable {
     var editOptions: IPAEditOptions? = nil
     var sourceBundleID: String? = nil
     var replacingContainerID: String? = nil
+    var replacementDataIdentity: ContainerDataIdentity? = nil
 }
 
 struct AccountState: Equatable {
@@ -773,6 +781,7 @@ final class AppsStore: ObservableObject {
         defer { busy = nil; containerReplacementInFlight = nil }
         var prepared = false
         do {
+            let dataIdentity = try Self.containerDataIdentity(app.id)
             let work = try MirsaManagedTmp.begin("container-editor")
             defer { if !prepared { MirsaManagedTmp.end(work) } }
             let ipa = work.appendingPathComponent("original.ipa")
@@ -786,11 +795,15 @@ final class AppsStore: ObservableObject {
             guard info["CFBundleIdentifier"] as? String == app.id else {
                 throw SideloadError.message("The saved IPA does not match this container.")
             }
+            guard try Self.containerDataIdentity(app.id) == dataIdentity else {
+                throw SideloadError.message("The guest data directory changed while opening the editor.")
+            }
             pending = PendingImport(id: UUID(), originalIPA: ipa, extractedApp: extracted,
                 workDir: work, bundleID: app.id, name: app.name, version: app.version,
                 icon: Self.findIcon(in: extracted, info: info),
                 wantsNotifications: app.wantsNotifications, hasExtensions: app.hasExtensions,
-                sizeBytes: app.sizeBytes, sourceBundleID: app.id, replacingContainerID: app.id)
+                sizeBytes: app.sizeBytes, sourceBundleID: app.id, replacingContainerID: app.id,
+                replacementDataIdentity: dataIdentity)
             prepared = true
             MirsaInstallActivity.shared.setPhase(.ready, title: app.name)
         } catch {
@@ -823,7 +836,8 @@ final class AppsStore: ObservableObject {
                                     icon: Self.findIcon(in: edited.app, info: edited.info),
                                     wantsNotifications: p.wantsNotifications, hasExtensions: p.hasExtensions,
                                     sizeBytes: edited.size, editOptions: options, sourceBundleID: p.sourceBundleID ?? p.bundleID,
-                                    replacingContainerID: p.replacingContainerID)
+                                    replacingContainerID: p.replacingContainerID,
+                                    replacementDataIdentity: p.replacementDataIdentity)
             // x/ remains the immutable baseline for future editor sessions.
             if p.extractedApp.deletingLastPathComponent().lastPathComponent == "Payload" {
                 let oldStage = p.extractedApp.deletingLastPathComponent().deletingLastPathComponent()
@@ -942,13 +956,6 @@ final class AppsStore: ObservableObject {
         return success
     }
 
-    private struct ContainerDataIdentity: Equatable {
-        let device: dev_t
-        let inode: ino_t
-        let parentDevice: dev_t
-        let parentInode: ino_t
-    }
-
     /// lstat rejects symlink leaves and symlink Data roots. Reads metadata only.
     private static func containerDataIdentity(_ id: String) throws -> ContainerDataIdentity {
         let data = dataDir(id)
@@ -1007,12 +1014,16 @@ final class AppsStore: ObservableObject {
             if !retainRecoveryIPA { try? fm.removeItem(at: stagedIPA) }
         }
         do {
-            let dataIdentity = try Self.containerDataIdentity(id)
+            guard let dataIdentity = p.replacementDataIdentity,
+                  try Self.containerDataIdentity(id) == dataIdentity else {
+                throw SideloadError.message("The original editor data directory is no longer present.")
+            }
             guard await ensureSession(), generation == accountGeneration else {
                 throw SideloadError.message("The signing account changed or is no longer available.")
             }
-            guard let signingAccount = account else {
-                throw SideloadError.message("No validated signing account is available.")
+            guard let signingAccount = account, let hostTeam = ownTeamID,
+                  !hostTeam.isEmpty, signingAccount.teamID == hostTeam else {
+                throw SideloadError.message("The selected signing team must match the host application team.")
             }
             guard try Self.containerDataIdentity(id) == dataIdentity else {
                 throw SideloadError.message("The guest data directory changed before signing.")
@@ -1032,7 +1043,9 @@ final class AppsStore: ObservableObject {
             }.value
             guard generation == accountGeneration,
                   account?.email == signingAccount.email,
-                  account?.teamID == signingAccount.teamID else {
+                  account?.teamID == signingAccount.teamID,
+                  signingAccount.teamID == hostTeam, ownTeamID == hostTeam,
+                  result["team_id"] as? String == hostTeam else {
                 throw SideloadError.message("The signing account changed during signing; the original container was retained.")
             }
             guard try Self.containerDataIdentity(id) == dataIdentity else {
@@ -1040,6 +1053,9 @@ final class AppsStore: ObservableObject {
             }
             guard !Self.containerIsLoadedOrLaunching(id) else {
                 throw SideloadError.message("Close the guest app before replacing its container.")
+            }
+            guard try Self.containerDataIdentity(id) == dataIdentity else {
+                throw SideloadError.message("The original data directory changed immediately before publication.")
             }
             guard renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
