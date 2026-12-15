@@ -48,14 +48,15 @@ enum MirsaManagedTmp {
     // Foundation can expose the same iOS workspace through /var or /private/var.
     // Every registry lookup, including directory enumeration, needs the same key.
     private static func key(_ path: String) -> String {
-        MirsaContainerCleanup.canonicalDarwinPath(URL(fileURLWithPath: path).resolvingSymlinksInPath())
+        MirsaContainerCleanup.canonicalDarwinPath(URL(fileURLWithPath: path))
     }
 
     // Reject symlinks at every caller-controlled component, including the root itself.
-    // Darwin's system /var and /tmp aliases are permitted, not arbitrary parent links.
+    // Only the OS /var container alias is normalized; arbitrary parent links are rejected.
     private static func safeRoot(_ r: URL) -> URL? {
-        let u = r.standardizedFileURL
-        guard u.isFileURL, u.path != "/" else { return nil }
+        guard r.isFileURL else { return nil }
+        let u = MirsaContainerCleanup.canonicalHostContainerURL(r)
+        guard u.path != "/" else { return nil }
         // A not-yet-created managed root is permitted only immediately under pinned tmp.
         if MirsaContainerCleanup.hostPathValid(u) { return u }
         if u.path == root.path, let tmp = MirsaContainerCleanup.hostRoot(0),
@@ -66,7 +67,7 @@ enum MirsaManagedTmp {
     }
 
     private static func owned(_ dir: URL, base: URL) -> Bool {
-        guard let checked = safeRoot(dir), checked.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path == base.resolvingSymlinksInPath().standardizedFileURL.path,
+        guard let checked = safeRoot(dir), checked.deletingLastPathComponent().path == base.path,
               (try? checked.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return false }
         return true
     }
@@ -82,7 +83,7 @@ enum MirsaManagedTmp {
         guard let base = safeRoot(r ?? root) else { throw validationError("root-validation") }
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         guard let checked = safeRoot(base),
-              checked.resolvingSymlinksInPath().standardizedFileURL.path == base.resolvingSymlinksInPath().standardizedFileURL.path
+              checked.path == base.path
         else { throw validationError("post-create-validation") }
         let safe = String(label.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(24))
         let dir = base.appendingPathComponent(safe + "-" + UUID().uuidString, isDirectory: true)

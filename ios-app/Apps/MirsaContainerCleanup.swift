@@ -15,8 +15,25 @@ enum MirsaContainerCleanup {
         guard let path = capturedHostRoot(kind) else { return nil }
         return URL(fileURLWithPath: String(cString: path), isDirectory: true)
     }
+    /// Pure lexical spelling conversion for the one OS container alias. Never realpath
+    /// caller-controlled descendants, and never broaden this to arbitrary symlinks.
+    static func canonicalHostContainerPath(_ path: String, darwinAliases: Bool) -> String {
+        guard darwinAliases else { return path }
+        if path == "/var" || path.hasPrefix("/var/") { return "/private" + path }
+        return path
+    }
+    static func canonicalHostContainerURL(_ url: URL) -> URL {
+        #if canImport(Darwin)
+        let darwinAliases = true
+        #else
+        let darwinAliases = false
+        #endif
+        return URL(fileURLWithPath: canonicalHostContainerPath(url.standardizedFileURL.path,
+                                                              darwinAliases: darwinAliases), isDirectory: true)
+    }
     static func hostPathValid(_ url: URL) -> Bool {
-        url.path.withCString { capturedHostPathValid($0) != 0 }
+        guard url.isFileURL else { return false }
+        return canonicalHostContainerURL(url).path.withCString { capturedHostPathValid($0) != 0 }
     }
     static var processStart = Date()
     static func captureProcessStart() { processStart = Date() }
@@ -124,7 +141,7 @@ enum MirsaContainerCleanup {
                      beforeDelete: ((URL) -> Void)? = nil) -> Result {
         guard let (fd, descriptors, initialChain, canonical) = openRoot(root) else { return Result() }
         defer { descriptors.forEach { close($0) } }
-        let blocked = protectedPaths.map { canonicalDarwinPath(URL(fileURLWithPath: $0).resolvingSymlinksInPath()) }
+        let blocked = protectedPaths.map { canonicalDarwinPath(URL(fileURLWithPath: $0)) }
         var result = Result()
         var rootStat = stat()
         guard fstat(fd, &rootStat) == 0 else { return result }
