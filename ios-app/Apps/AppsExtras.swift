@@ -515,7 +515,7 @@ final class MirsaUpdater: ObservableObject {
     }
 
     /// Legacy GitHub tags and feed marketing versions are not actual IPA builds.
-    /// Inspect the shipped plist before offering an update, without cached installed state.
+    /// Explicit installation inspects the shipped plist; discovery never calls this.
     private func actualBuild(_ rel: Release) async -> String? {
         guard let url = rel.ipa else { return nil }
         do {
@@ -594,13 +594,38 @@ final class MirsaUpdater: ObservableObject {
         defer { checkInFlight = false }
         guard !AppsStore.isSetupMode, !MirsaUITestHarness.active, available == nil, !installing else { return }
         if !force, let u = snoozedUntil, u > Date() { return }
-        // Cheap check through the shared ordered feed chain first; skip the IPA download when the feed says we are current.
-        if let feed = try? await MirsaSourceFeed.fetch(), let b = MirsaSourceFeed.latestBuild(in: feed.root),
-           !UpdaterMetadata.isNewer(remote: b, installed: Self.currentBuild) { return }
-        if Task.isCancelled { return }
-        guard let rel = await latestRelease() else { return }
-        guard UpdaterMetadata.isNewer(remote: await actualBuild(rel), installed: Self.currentBuild) else { return }
-        available = rel
+        // Discovery reads metadata only. A candidate is not a verified IPA;
+        // explicit installation still checks digest, bundle identity and versions.
+        let build: String
+        let version: String
+        let url: URL
+        let body: String?
+        if MirsaUpdateSource.configuredURL != nil {
+            guard let manifest = await MirsaUpdateSource.fetch() else { return }
+            build = manifest.build; version = manifest.version; url = manifest.ipa_url
+            MirsaUpdateSource.expect(manifest.sha256, for: url)
+            body = (try? JSONSerialization.data(withJSONObject: ["releaseNotes": manifest.notes ?? [:]]))
+                .flatMap { String(data: $0, encoding: .utf8) }
+        } else {
+            guard let feed = try? await MirsaSourceFeed.fetch(),
+                  let apps = feed.root["apps"] as? [[String: Any]],
+                  let app = apps.first(where: { $0["bundleIdentifier"] as? String == "com.alaa.mirsa" }),
+                  let entry = (app["versions"] as? [[String: Any]])?.first,
+                  let advertisedBuild = entry["buildVersion"] as? String,
+                  let advertisedVersion = entry["version"] as? String,
+                  let link = entry["downloadURL"] as? String,
+                  let assetURL = URL(string: link),
+                  assetURL.scheme == "https", assetURL.host?.isEmpty == false,
+                  assetURL.user == nil, assetURL.password == nil else { return }
+            build = advertisedBuild; version = advertisedVersion; url = assetURL
+            body = nil
+        }
+        guard !Task.isCancelled,
+              UpdaterMetadata.acceptsUpdate(remoteBuild: build, installedBuild: Self.currentBuild,
+                                            remoteVersion: version, installedVersion: Self.currentVersion) else { return }
+        // Never use a GitHub tag as evidence of the archive's actual build.
+        available = Release(tag_name: build, name: "Mirsa " + version, body: body,
+                            assets: [Release.Asset(name: "Mirsa.ipa", browser_download_url: url)])
     }
 
     /// Hide the prompt for now; it comes back the next time Mirsa is opened.

@@ -104,37 +104,54 @@ SOURCE_STRUCT
 }
 enum MirsaUITestHarness { static let active = false }
 @MainActor enum MirsaSourceFeed {
-    struct Feed { let root: String }
+    struct Feed { let root: [String: Any] }
     static func fetch() async throws -> Feed {
         Probe.feedCalls += 1
         while Probe.hold { await Task.yield() }
-        if Probe.outcome == "feedFailure" { throw CancellationError() }
-        return Feed(root: Probe.outcome == "current" ? "1" : "2")
+        if Probe.outcome == "error" { throw CancellationError() }
+        var entry: [String: Any] = ["version": "2", "buildVersion": "2", "downloadURL": "https://example.invalid/Mirsa.ipa"]
+        if Probe.outcome == "current" { entry["buildVersion"] = "1" }
+        if Probe.outcome == "olderVersion" { entry["version"] = "0" }
+        if Probe.outcome == "tagOnly" { entry.removeValue(forKey: "buildVersion"); entry["tag_name"] = "999" }
+        if Probe.outcome == "invalidBuild" { entry["buildVersion"] = "v999" }
+        if Probe.outcome == "badURL" { entry["downloadURL"] = "http://example.invalid/Mirsa.ipa" }
+        return Feed(root: ["apps": [["bundleIdentifier": Probe.outcome == "wrongApp" ? "com.other" : "com.alaa.mirsa", "versions": [entry]]]])
     }
-    static func latestBuild(in root: String) -> String? { root }
 }
-enum UpdaterMetadata {
-    static func isNewer(remote: String?, installed: String) -> Bool { remote == "2" }
+struct Manifest {
+    let build: String
+    let version: String
+    let ipa_url = URL(string: "https://example.invalid/Mirsa.ipa")!
+    let sha256 = String(repeating: "a", count: 64)
+    let notes: [String: String]? = nil
+}
+@MainActor enum MirsaUpdateSource {
+    static var configuredURL: URL?
+    static func fetch() async -> Manifest? {
+        Probe.feedCalls += 1
+        while Probe.hold { await Task.yield() }
+        if Probe.outcome == "error" { return nil }
+        return Manifest(build: Probe.outcome == "current" ? "1" : "2", version: "2")
+    }
+    static func expect(_ digest: String, for url: URL) {}
 }
 @MainActor final class Updater {
-    struct Release {}
+    struct Release {
+        struct Asset { let name: String; let browser_download_url: URL }
+        let tag_name: String; let name: String?; let body: String?; let assets: [Asset]
+    }
     var available: Release?
     var installing = false
     var checking = false
     private var checkInFlight = false
     var snoozedUntil: Date?
     static let currentBuild = "1"
-    func latestRelease() async -> Release? {
-        await Task.yield()
-        return Probe.outcome == "noRelease" ? nil : Release()
-    }
-    func actualBuild(_ rel: Release) async -> String? {
-        Probe.buildCalls += 1; Probe.active += 1; Probe.peak = max(Probe.peak, Probe.active)
-        defer { Probe.active -= 1 }
-        await Task.yield()
-        if Task.isCancelled || Probe.outcome == "buildFailure" { return nil }
-        return Probe.outcome == "older" ? "0" : "2"
-    }
+    static let currentVersion = "1"
+    // These boundaries are traps/counters: discovery must never touch payloads or GitHub tags.
+    func latestRelease() async -> Release? { fatalError("tag lookup reached") }
+    func actualBuild(_ rel: Release) async -> String? { Probe.buildCalls += 1; fatalError("payload reached") }
+    func updaterDownload(_ url: URL) async throws -> URL { fatalError("payload reached") }
+    static func verifiedUpdate(_ url: URL) async throws { fatalError("payload reached") }
     CHECK
 }
 @main struct Tests {
@@ -209,10 +226,11 @@ enum UpdaterMetadata {
             precondition(blocked.sources[0].lastTag == nil && blocked.sources[0].availableTag == "v2")
         }
         print("PASS production GitHub discovery, metadata-only containers, preserved real updates, pending protection, false commits and manual choice")
-        for outcome in ["new", "current", "noRelease", "buildFailure", "older", "feedFailure", "cancel"] {
+        for manifest in [false, true] {
+          MirsaUpdateSource.configuredURL = manifest ? URL(string: "https://example.invalid/manifest.json") : nil
+          for outcome in (manifest ? ["new", "current", "error", "cancel"] : ["new", "current", "error", "olderVersion", "tagOnly", "invalidBuild", "badURL", "wrongApp", "cancel"]) {
             Probe.reset(outcome)
             let updater = Updater()
-            // UI checking belongs to updateNow; background checks must not alter it.
             updater.checking = true
             let first = Task { @MainActor in await updater.check() }
             while Probe.feedCalls == 0 { await Task.yield() }
@@ -221,14 +239,15 @@ enum UpdaterMetadata {
             if outcome == "cancel" { first.cancel() }
             Probe.hold = false
             await first.value
-            precondition(Probe.feedCalls == 1)
-            precondition(Probe.buildCalls == (["current", "noRelease", "cancel"].contains(outcome) ? 0 : 1))
-            precondition(Probe.active == 0 && Probe.peak <= 1 && updater.checking)
-            // Every return path releases the gate; retry is real work, not a stuck guard.
+            precondition(Probe.feedCalls == 1 && Probe.buildCalls == 0)
+            precondition((updater.available != nil) == (outcome == "new"))
+            precondition(Probe.active == 0 && updater.checking)
             updater.available = nil
             await updater.check(force: true)
-            precondition(Probe.feedCalls == 2 && Probe.active == 0)
+            precondition(Probe.feedCalls == 2 && Probe.buildCalls == 0)
+          }
         }
+        MirsaUpdateSource.configuredURL = nil
         // Pre-network early returns also release ownership.
         let updater = Updater()
         AppsStore.isSetupMode = true; await updater.check()
@@ -237,8 +256,8 @@ enum UpdaterMetadata {
         await updater.check()
         Probe.reset("new"); Probe.hold = false
         await updater.check(force: true)
-        precondition(Probe.buildCalls == 1 && updater.available != nil)
-        print("PASS production updater singleflight: 100 reentrant followers, all outcomes release, no active/orphan work, UI checking preserved")
+        precondition(Probe.buildCalls == 0 && updater.available != nil)
+        print("PASS metadata-only updater: zero payload paths, manifest/feed new/current/error/cancel, invalid/tag-only rejected, 100 reentrant checks coalesced, guards released")
     }
 }
 """
@@ -252,5 +271,5 @@ with tempfile.TemporaryDirectory(prefix="mirsa-unattended55-") as directory:
     (path / "Harness.swift").write_text(harness)
     subprocess.run([compiler, "-parse", str(root / "ios-app/Apps/AppsExtras.swift")], check=True)
     subprocess.run([compiler, "-swift-version", "5", "-parse-as-library",
-                    str(path / "Harness.swift"), "-o", str(path / "tests")], check=True)
+                    str(path / "Harness.swift"), str(root / "ios-app/Apps/UpdaterMetadata.swift"), "-o", str(path / "tests")], check=True)
     subprocess.run([str(path / "tests")], check=True)
