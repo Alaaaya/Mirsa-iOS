@@ -7,6 +7,10 @@ use serde::{Serialize, Deserialize};
 #[derive(Serialize, Clone)]
 #[serde(rename_all="camelCase")]
 pub(super) struct Library {
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(super) tweak_identity: Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(super) injection_evidence: Option<String>,
     id: String, pub(super) owner: String, pub(super) load_path: String, pub(super) kind: String,
     pub(super) bundled_path: Option<String>, provenance: String, slices: Vec<String>,
 }
@@ -114,7 +118,7 @@ fn scan(app:&Path,list_only:bool)->Result<Vec<Library>> {
   for (a,b) in ranges(&d)? {let s=&d[a..b];if s[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}let cmds=commands(s)?;let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);
    for c in cmds.iter().filter(|c|load(c.kind)) {let name=c.name.as_ref().unwrap();if system(name){continue}let id=format!("{owner}|{name}");let resolved=resolve(&app,&p,name,&cmds)?;
     let index=out.iter().position(|l|l.id==id).unwrap_or(out.len());
-    if index==out.len(){if out.len()>=32768{return Err("Dependency graph exceeds safe limits".into())}out.push(Library{id,owner:owner.clone(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});}
+    if index==out.len(){if out.len()>=32768{return Err("Dependency graph exceeds safe limits".into())}out.push(Library{tweak_identity:None,injection_evidence:None,id,owner:owner.clone(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});}
     let entry=&mut out[index];
     if entry.bundled_path!=resolved {entry.bundled_path=None;entry.provenance="unresolvedDependency".into()}
     if !entry.slices.contains(&arch){entry.slices.push(arch.clone())}
@@ -124,20 +128,69 @@ fn scan(app:&Path,list_only:bool)->Result<Vec<Library>> {
 }
 // Inspection-only inventory. Never add synthetic edges to graph(): editing, target
 // selection and ordinal remapping must operate on real load commands only.
+/// Identity is exact content, not a basename. This intentionally does not
+/// merge rebuilt or differently signed binaries without evidence of equality.
+fn binary_identity(d:&[u8],basename:&str)->String {
+ use sha2::Digest;
+ format!("embedded:{basename}:{:x}",sha2::Sha256::digest(d))
+}
+// Exact recognizable binary names only. A name is evidence, not authenticity.
+fn known_tweak(name:&str)->bool {
+ matches!(name,"RyukGram"|"RyukGram.dylib"|"zxPluginsInject"|"zxPluginsInject.dylib"|
+ "CydiaSubstrate"|"CydiaSubstrate.dylib"|"BHTikTokPlus"|"BHTikTokPlus.dylib"|
+ "BH++Fix"|"BH++Fix.dylib"|"AutoCacheDelete"|"AutoCacheDelete.dylib"|
+ "asignpatch"|"asignpatch.dylib")
+}
+fn hook_runtime(name:&str)->bool {
+ matches!(name.rsplit('/').next().unwrap_or(name),
+ "CydiaSubstrate"|"libsubstrate.dylib"|"libellekit.dylib"|"ElleKit"|
+ "libhooker.dylib"|"libsubstitute.dylib")
+}
+fn injection_evidence(d:&[u8],basename:&str)->Result<bool> {
+ let mut found=false;
+ for(a,b)in ranges(d)? {
+  let slice=&d[a..b];
+  if slice.get(..4)!=Some(&[0xcf,0xfa,0xed,0xfe]){return Ok(false)}
+  let cmds=commands(slice)?;
+  let hook=cmds.iter().filter(|c|load(c.kind))
+   .any(|c|c.name.as_deref().map(hook_runtime).unwrap_or(false));
+  // Every architecture must carry evidence, not just one slice.
+  if !known_tweak(basename)&&!hook{return Ok(false)}found=true;
+ }
+ Ok(found)
+}
+fn injected_binary_path(relative:&str)->bool {
+ if relative.split('/').any(|c|c=="System"||c=="usr"){return false}
+ let parts:Vec<_>=relative.split('/').collect();
+ let base=parts.last().copied().unwrap_or("");
+ if base.starts_with("libswift"){return false}
+ // Only code embedded directly in an app/appex Frameworks directory.
+ if parts.len()<2{return false}
+ let direct=parts[parts.len()-2]=="Frameworks"&&base.ends_with(".dylib");
+ let framework=parts.len()>=3&&parts[parts.len()-3]=="Frameworks"&&parts[parts.len()-2].strip_suffix(".framework")==Some(base);
+ direct||framework
+}
 fn inventory(app:&Path)->Result<Vec<Library>> {
- let mut entries=scan(app,true)?;let root=fs::canonicalize(app).map_err(err)?;
- let runtime=runtime_libraries::entries(&root,&entries)?;
- entries.retain(|l|list_edge_eligible(&l.load_path,l.bundled_path.as_deref()));
- entries.extend(runtime);
- for p in binaries_filtered(&root,true)? {
+ let root=fs::canonicalize(app).map_err(err)?;
+ let graph=graph(&root)?;
+ let mut entries=Vec::new();
+ for p in binaries(&root)? {
   let relative=p.strip_prefix(&root).map_err(err)?.to_str().ok_or("Non UTF8 library path")?.to_owned();
-  let parts:Vec<_>=relative.split('/').collect();
-  // Top-level Frameworks only; never mistake app extensions or resources for tweaks.
-  let dylib=parts.len()==2&&parts[0]=="Frameworks"&&relative.ends_with(".dylib");
-  if !dylib {continue}
-  if entries.iter().any(|l|l.bundled_path.as_deref()==Some(&relative)||l.load_path.strip_prefix("@rpath/")==relative.strip_prefix("Frameworks/")) {continue}
+  if !injected_binary_path(&relative){continue}
+  let d=read_macho(&p)?;
+  if !injection_evidence(&d,p.file_name().and_then(|n|n.to_str()).unwrap_or(""))?{continue}
+  let identity=binary_identity(&d,p.file_name().and_then(|n|n.to_str()).unwrap_or(""));
   if entries.len()>=32768{return Err("Library inventory exceeds safe limits".into())}
-  entries.push(Library{id:format!("file|{relative}"),owner:"Frameworks".into(),load_path:relative.clone(),kind:"file".into(),bundled_path:Some(relative),provenance:"bundledFile".into(),slices:Vec::new()});
+  let edges:Vec<_>=graph.iter().filter(|l|l.bundled_path.as_deref()==Some(relative.as_str())).collect();
+  if edges.is_empty(){
+   entries.push(Library{injection_evidence:Some("recognizedNameOrDirectHookDependency".into()),tweak_identity:Some(identity),id:format!("file|{relative}"),owner:"Frameworks".into(),load_path:relative.clone(),kind:"file".into(),bundled_path:Some(relative),provenance:"injectionEvidence".into(),slices:Vec::new()});
+  }else{
+   // Preserve every raw owner/load edge. Consumers may group by tweakIdentity
+   // while retaining all targets needed by strict removal.
+   for edge in edges {
+    let mut row=edge.clone();row.tweak_identity=Some(identity.clone());row.injection_evidence=Some("recognizedNameOrDirectHookDependency".into());row.provenance="injectionEvidence".into();entries.push(row);
+   }
+  }
  }
  Ok(entries)
 }
@@ -297,10 +350,7 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
   for name in &edit.removed {
    let edge=original.iter().find(|l|l.owner==edit.owner&&l.load_path==*name).ok_or("Unknown selected library")?;
    let target=edge.bundled_path.as_ref().ok_or("Selected library cannot be resolved safely inside the app")?;
-   let parts:Vec<_>=target.split('/').collect();
-   let standalone=parts.len()==2&&parts[0]=="Frameworks"&&parts[1].ends_with(".dylib");
-   let framework=parts.len()==3&&parts[0]=="Frameworks"&&parts[1].strip_suffix(".framework")==Some(parts[2]);
-   if !(standalone||framework)||parts.last().unwrap().starts_with("libswift"){return Err("Only explicitly selected embedded dylib or framework binaries can be removed".into())}
+   if !injected_binary_path(target){return Err("Only explicitly selected embedded dylib or framework binaries can be removed".into())}
    candidates.insert(target.clone());
   }
  }
@@ -425,9 +475,7 @@ mod tests {
   }
   archive.finish().unwrap();let ipa_bytes=fs::read(&ipa).unwrap();
   let extract=dir.join("extracted");zip::ZipArchive::new(File::open(&ipa).unwrap()).unwrap().extract(&extract).unwrap();let app=extract.join("Payload/Test.app");
-  let entries=inventory(&app).unwrap();assert_eq!(entries.len(),2);
-  assert_eq!(entries.iter().filter(|l|l.kind=="file").count(),1);
-  assert!(entries.iter().any(|l|l.load_path==load&&l.kind=="load"));
+  let entries=inventory(&app).unwrap();assert_eq!(entries.len(),0);
   assert!(!entries.iter().any(|l|l.load_path.contains(".framework")));
   assert!(!entries.iter().any(|l|l.load_path.starts_with("/usr/lib/")));
   // Inventory-only rows must never enter the editable graph or accept removal.
@@ -444,8 +492,8 @@ mod tests {
   fs::write(root.join("Frameworks/Tweak.dylib"),fixture(&[(0xc,"@rpath/Bad.framework/Bad")],&[])).unwrap();
   let rels:Vec<String>=binaries_filtered(&root,true).unwrap().iter().map(|p|p.strip_prefix(&root).unwrap().to_str().unwrap().to_owned()).collect();
   assert_eq!(rels,vec!["Frameworks/Tweak.dylib".to_owned(),"Main".to_owned()],"excluded candidates must not even be opened");
-  let entries=inventory(&root).unwrap();
-  assert_eq!(entries.iter().map(|l|l.load_path.as_str()).collect::<Vec<_>>(),vec!["@executable_path/Frameworks/Tweak.dylib"]);
+  // Inventory now parses framework evidence; malformed Mach-O is rejected.
+  assert!(inventory(&root).is_err());
   // Signing/edit enumeration still covers every Mach-O (including frameworks and swift libs).
   assert_eq!(binaries(&root).unwrap().len(),7);assert!(graph(&root).is_ok()||graph(&root).is_err());
   fs::remove_dir_all(root).unwrap();
@@ -469,4 +517,70 @@ mod tests {
   let e:Edit=serde_json::from_str(r#"{"owner":"Main","removed":[],"order":[]}"#).unwrap();assert!(e.disabled.is_empty());
  }
  #[test] fn threaded_bind_and_resize_fail_closed(){let mut d=linked();d[1024]=0xd0;assert!(rewrite(&d,&edit(&["@rpath/Unused.dylib"],&[])).unwrap_err().contains("Threaded"));assert!(replace_uleb(&mut [0;2],0,2,1).is_err());}
+}
+
+#[cfg(test)]
+mod classification55_tests {
+ use super::*;
+ use super::tests::fixture;
+ fn root()->PathBuf {
+  let p=std::env::temp_dir().join(format!("mirsa55-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+  fs::create_dir_all(p.join("Frameworks")).unwrap();
+  fs::create_dir_all(p.join("PlugIns/A.appex/Frameworks")).unwrap();p
+ }
+ #[test] fn exact_names_direct_hooks_and_frameworks_only() {
+  let plain=fixture(&[],&[]);
+  for name in ["RyukGram.dylib","zxPluginsInject.dylib","CydiaSubstrate","CydiaSubstrate.dylib","BHTikTokPlus.dylib","BH++Fix.dylib","AutoCacheDelete.dylib","asignpatch.dylib"] {
+   assert!(injection_evidence(&plain,name).unwrap(),"{name}");
+  }
+  for name in ["Foo.dylib","NotRyukGram.dylib","RyukGramHelper.dylib","asignpatch2.dylib"] {
+   assert!(!injection_evidence(&plain,name).unwrap());
+  }
+  assert!(injection_evidence(&fixture(&[(0x80000018,"@rpath/ElleKit.framework/ElleKit")],&[]),"Unknown.dylib").unwrap());
+  assert!(!injection_evidence(&fixture(&[(0xd,"@rpath/asignpatch.dylib"),(0xc,"@rpath/Anything.dylib")],&[]),"Unknown.dylib").unwrap());
+  for excluded in ["usr/lib/asignpatch.dylib","System/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate","Frameworks/libswiftRyukGram.dylib"] {assert!(!injected_binary_path(excluded));}
+  let p=root();
+  fs::create_dir_all(p.join("Frameworks/CydiaSubstrate.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/Ordinary.framework")).unwrap();
+  fs::write(p.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate"),&plain).unwrap();
+  fs::write(p.join("Frameworks/Ordinary.framework/Ordinary"),&plain).unwrap();
+  fs::write(p.join("Frameworks/Unrelated.dylib"),&plain).unwrap();
+  let rows=inventory(&p).unwrap();assert_eq!(rows.len(),1);
+  assert!(rows[0].bundled_path.as_ref().unwrap().contains("CydiaSubstrate.framework"));
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn raw_edges_group_copies_not_names_and_strict_remove_all_targets() {
+  let p=root();let lib=fixture(&[],&[]);
+  let load="@loader_path/Frameworks/RyukGram.dylib";
+  let keep="@executable_path/Frameworks/Unrelated.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load),(0xc,keep)],&[])).unwrap();
+  fs::write(p.join("PlugIns/A.appex/Extension"),fixture(&[(0x80000018,load)],&[])).unwrap();
+  for path in ["Frameworks/RyukGram.dylib","PlugIns/A.appex/Frameworks/RyukGram.dylib","Frameworks/Unrelated.dylib"] {fs::write(p.join(path),&lib).unwrap();}
+  let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);
+  assert_eq!(rows[0].tweak_identity,rows[1].tweak_identity);
+  assert!(rows.iter().all(|r|r.injection_evidence.is_some()));
+  assert!(graph(&p).unwrap().iter().all(|r|r.tweak_identity.is_none()&&r.injection_evidence.is_none()));
+  assert_ne!(binary_identity(&lib,"RyukGram.dylib"),binary_identity(&lib,"Other.dylib"));
+  let mut different=lib.clone();different[4095]=42;
+  fs::write(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib"),&different).unwrap();
+  let distinct=inventory(&p).unwrap();assert_ne!(distinct[0].tweak_identity,distinct[1].tweak_identity);
+  fs::write(p.join("PlugIns/A.appex/Frameworks/RyukGram.dylib"),&lib).unwrap();
+  let edits:Vec<_>=rows.iter().map(|r|Edit{owner:r.owner.clone(),removed:vec![r.load_path.clone()],..Edit::default()}).collect();
+  remove_selected_binaries(&p,&edits).unwrap();
+  for path in ["Frameworks/RyukGram.dylib","PlugIns/A.appex/Frameworks/RyukGram.dylib"] {assert!(!p.join(path).exists());}
+  assert_eq!(fs::read(p.join("Frameworks/Unrelated.dylib")).unwrap(),lib);
+  let g=graph(&p).unwrap();assert_eq!(g.len(),1);assert_eq!(g[0].load_path,keep);
+  assert!(inventory(&p).unwrap().is_empty());
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn same_physical_library_all_referring_owners_removed() {
+  let p=root();let load="@executable_path/Frameworks/asignpatch.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load)],&[])).unwrap();
+  fs::write(p.join("Second"),fixture(&[(0x80000018,load)],&[])).unwrap();
+  fs::write(p.join("Frameworks/asignpatch.dylib"),fixture(&[],&[])).unwrap();
+  let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);
+  remove_selected_binaries(&p,&[Edit{owner:"Main".into(),removed:vec![load.into()],..Edit::default()}]).unwrap();
+  assert!(!p.join("Frameworks/asignpatch.dylib").exists());assert!(graph(&p).unwrap().is_empty());
+  fs::remove_dir_all(p).unwrap();
+ }
 }
