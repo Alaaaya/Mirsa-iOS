@@ -147,6 +147,7 @@ struct AppsTab: View {
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
     @State private var igQuarantineApp55: ManagedApp?
+    @State private var igStorageRepairApp56: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
     @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
@@ -303,6 +304,9 @@ struct AppsTab: View {
                                           message: $notesRepairMessage, store: store))
             .sheet(item: $igQuarantineApp55) { app in
             MirsaIGQuarantineSheet55(app: app, store: store)
+        }
+            .sheet(item: $igStorageRepairApp56) { app in
+            MirsaIGStorageRepairSheet56(app: app, store: store)
         }
             .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
             .sheet(item: diagnosticShareBinding) { ForgeShareSheet(url: $0.url) }
@@ -786,6 +790,10 @@ struct AppsTab: View {
     @ViewBuilder
     private func notesRepairMenu(for app: ManagedApp) -> some View {
         if app.id == "com.burbn.instagram" {
+            Button { igStorageRepairApp56 = app } label: {
+                Label(tr("Repair Instagram storage", "إصلاح تخزين إنستغرام"), systemImage: "wrench.and.screwdriver")
+            }
+            .disabled(store.busy != nil || store.pendingInstallInProgress)
             Button { igQuarantineApp55 = app } label: {
                 Label(tr("Review Notes quarantine", "مراجعة عزل Notes"), systemImage: "archivebox")
             }

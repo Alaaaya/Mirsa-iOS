@@ -1070,7 +1070,7 @@ final class AppsStore: ObservableObject {
 
     private var containerReplacementInFlight: String?
 
-    private static func containerIsLoadedOrLaunching(_ id: String) -> Bool {
+    static func containerIsLoadedOrLaunching(_ id: String) -> Bool {
         let app = appDir(id).standardizedFileURL.resolvingSymlinksInPath().path
         if let requested = UserDefaults.standard.string(forKey: "aircard.guest.bundlePath"),
            URL(fileURLWithPath: requested).standardizedFileURL.resolvingSymlinksInPath().path == app {

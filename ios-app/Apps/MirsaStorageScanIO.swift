@@ -7,22 +7,189 @@ import Glibc
 
 /// Read-only, bounded storage inventory primitives. No deletion or cleanup.
 enum MirsaStorageScanIO {
-    /// Shared across every category and metadata stage of one inventory.
+    typealias Clock = @Sendable () -> UInt64
+
+    struct CategoryReserve: Sendable {
+        let entries: Int
+        let bytes: Int64
+        let seconds: Double
+        let retainedRows: Int
+        let retainedBytes: Int
+    }
+
+    /// Whole-scan aggregate cap and per-category reservation coordinator.
+    /// Prevents one huge category from exhausting time, entry, read, or
+    /// retention budgets needed by remaining categories.
+    final class WholeBudget: @unchecked Sendable {
+        private let lock = NSLock()
+        private let clock: Clock
+        private let deadline: UInt64
+        private let maximumEntries: Int
+        private let maximumBytes: Int64
+        private let maximumRetainedRows: Int
+        private let maximumRetainedBytes: Int
+        private let maximumAggregateRetainedBytes: Int
+
+        private var entries = 0
+        private var bytes: Int64 = 0
+        private var retainedRows = 0
+        private var retainedBytes = 0
+        private var aggregateRetainedBytes = 0
+
+        init(entries: Int = 200_000,
+             bytes: Int64 = 512 * 1024 * 1024,
+             seconds: Double = 12,
+             retainedRows: Int = 24_000,
+             retainedBytes: Int = 24 * 1024 * 1024,
+             aggregateRetainedBytes: Int = 64 * 1024 * 1024,
+             clock: @escaping Clock = { DispatchTime.now().uptimeNanoseconds }) {
+            self.clock = clock
+            self.maximumEntries = entries
+            self.maximumBytes = bytes
+            self.maximumRetainedRows = retainedRows
+            self.maximumRetainedBytes = retainedBytes
+            self.maximumAggregateRetainedBytes = aggregateRetainedBytes
+            self.deadline = clock() &+ UInt64(max(0, seconds) * 1_000_000_000)
+        }
+
+        func makeCategoryBudget(remainingAfter: Int, reserve: CategoryReserve, cap: CategoryReserve) throws -> Budget {
+            try Task.checkCancellation()
+            lock.lock()
+            defer { lock.unlock() }
+            let now = clock()
+            guard now < deadline else {
+                throw failure("Storage inventory incomplete: global time budget reached")
+            }
+            let remainingEntries = maximumEntries - entries
+            guard remainingEntries > 0 else {
+                throw failure("Storage inventory incomplete: global entry budget reached")
+            }
+            let remainingAgg = maximumAggregateRetainedBytes - aggregateRetainedBytes
+            guard remainingAgg > 0 else {
+                throw failure("Storage inventory incomplete: global aggregate retained-byte budget reached")
+            }
+            let remainingRows = maximumRetainedRows - retainedRows
+            let remainingRetBytes = maximumRetainedBytes - retainedBytes
+            let remainingBytes = maximumBytes - bytes
+
+            let slots = max(1, remainingAfter + 1)
+            let remTimeNs = deadline - now
+            let reservedTimeNs = UInt64(max(0, Double(remainingAfter) * reserve.seconds) * 1_000_000_000)
+            let availTimeNs = remTimeNs > reservedTimeNs ? (remTimeNs - reservedTimeNs) : max(1, remTimeNs / UInt64(slots))
+            let capTimeNs = UInt64(max(0, cap.seconds) * 1_000_000_000)
+            let grantedTimeNs = min(availTimeNs, capTimeNs)
+
+            func availInt(_ rem: Int, _ res: Int, _ c: Int) -> Int {
+                guard rem > 0 else { return 0 }
+                let floor = remainingAfter * res
+                let unreserved = rem > floor ? (rem - floor) : max(1, rem / slots)
+                return min(unreserved, c)
+            }
+            func availInt64(_ rem: Int64, _ res: Int64, _ c: Int64) -> Int64 {
+                guard rem > 0 else { return 0 }
+                let floor = Int64(remainingAfter) * res
+                let unreserved = rem > floor ? (rem - floor) : max(1, rem / Int64(slots))
+                return min(unreserved, c)
+            }
+
+            return Budget(
+                entries: availInt(remainingEntries, reserve.entries, cap.entries),
+                bytes: availInt64(remainingBytes, reserve.bytes, cap.bytes),
+                deadlineNanoseconds: now &+ grantedTimeNs,
+                retainedRows: availInt(remainingRows, reserve.retainedRows, cap.retainedRows),
+                retainedBytes: availInt(remainingRetBytes, reserve.retainedBytes, cap.retainedBytes),
+                aggregateRetainedBytes: min(remainingAgg, 64 * 1024 * 1024),
+                clock: clock,
+                whole: self
+            )
+        }
+
+        func readCapacity(requested: Int) throws -> Int {
+            try Task.checkCancellation()
+            lock.lock()
+            defer { lock.unlock() }
+            guard clock() < deadline else {
+                throw failure("Storage inventory incomplete: global time budget reached")
+            }
+            guard bytes < maximumBytes else {
+                throw failure("Storage inventory incomplete: global read-byte budget reached")
+            }
+            return min(requested, Int(maximumBytes - bytes))
+        }
+
+        func check(entries added: Int, bytes read: Int64) throws {
+            try Task.checkCancellation()
+            lock.lock()
+            defer { lock.unlock() }
+            guard clock() < deadline else {
+                throw failure("Storage inventory incomplete: global time budget reached")
+            }
+            guard added <= maximumEntries - entries, read <= maximumBytes - bytes else {
+                throw failure("Storage inventory incomplete: global entry or read-byte budget reached")
+            }
+            entries += added
+            bytes += read
+        }
+
+        func retain(pathCost cost: Int) throws {
+            lock.lock()
+            defer { lock.unlock() }
+            guard clock() < deadline else {
+                throw failure("Storage inventory incomplete: global time budget reached")
+            }
+            guard retainedRows < maximumRetainedRows, cost <= maximumRetainedBytes - retainedBytes else {
+                throw failure("Storage inventory incomplete: global retained-row/byte budget reached")
+            }
+            guard cost <= maximumAggregateRetainedBytes - aggregateRetainedBytes else {
+                throw failure("Storage inventory incomplete: global aggregate retained-byte budget reached")
+            }
+            retainedRows += 1
+            retainedBytes += cost
+            aggregateRetainedBytes += cost
+        }
+
+        func retainRecord(bytes cost: Int) throws {
+            lock.lock()
+            defer { lock.unlock() }
+            guard clock() < deadline else {
+                throw failure("Storage inventory incomplete: global time budget reached")
+            }
+            guard cost >= 0, cost <= maximumAggregateRetainedBytes - aggregateRetainedBytes else {
+                throw failure("Storage inventory incomplete: global aggregate retained-byte budget reached")
+            }
+            aggregateRetainedBytes += cost
+        }
+    }
+
+    /// Per-category or standalone inventory budget. Optional `whole` parent enforces
+    /// aggregate caps without letting one category latch `retentionExhausted` globally.
     final class Budget: @unchecked Sendable {
         private let lock = NSLock()
+        private let clock: Clock
+        private let whole: WholeBudget?
         private var entries = 0
         private var bytes: Int64 = 0
         private var retainedBytes = 0
         private var retainedRows = 0
         private var aggregateRetainedBytes = 0
         private var retentionExhausted = false
+        private let maximumRetainedRows: Int
+        private let maximumRetainedBytes: Int
+        private let maximumAggregateRetainedBytes: Int
+
         func retainRecord(bytes cost: Int) throws {
             try check()
             lock.lock()
             defer { lock.unlock() }
-            guard cost >= 0, cost <= 64 * 1024 * 1024 - aggregateRetainedBytes else {
+            guard cost >= 0, cost <= maximumAggregateRetainedBytes - aggregateRetainedBytes else {
                 retentionExhausted = true
                 throw failure("Storage inventory incomplete: aggregate retained-byte budget reached")
+            }
+            do {
+                try whole?.retainRecord(bytes: cost)
+            } catch {
+                retentionExhausted = true
+                throw error
             }
             aggregateRetainedBytes += cost
         }
@@ -33,13 +200,19 @@ enum MirsaStorageScanIO {
             lock.lock()
             defer { lock.unlock() }
             let cost = 2048 + path.utf8.count * 8
-            guard retainedRows < 12_000, cost <= 16 * 1024 * 1024 - retainedBytes else {
+            guard retainedRows < maximumRetainedRows, cost <= maximumRetainedBytes - retainedBytes else {
                 retentionExhausted = true
                 throw failure("Storage inventory incomplete: retained-row/byte budget reached")
             }
-            guard cost <= 64 * 1024 * 1024 - aggregateRetainedBytes else {
+            guard cost <= maximumAggregateRetainedBytes - aggregateRetainedBytes else {
                 retentionExhausted = true
                 throw failure("Storage inventory incomplete: aggregate retained-byte budget reached")
+            }
+            do {
+                try whole?.retain(pathCost: cost)
+            } catch {
+                retentionExhausted = true
+                throw error
             }
             retainedRows += 1
             retainedBytes += cost
@@ -48,17 +221,46 @@ enum MirsaStorageScanIO {
         private let maximumEntries: Int
         private let maximumBytes: Int64
         private let deadline: UInt64
-        init(entries: Int = 100_000, bytes: Int64 = 512 * 1024 * 1024, seconds: Double = 8) {
-            maximumEntries = entries
-            maximumBytes = bytes
-            deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1_000_000_000)
+        init(entries: Int = 100_000,
+             bytes: Int64 = 512 * 1024 * 1024,
+             seconds: Double = 8,
+             retainedRows: Int = 12_000,
+             retainedBytes: Int = 16 * 1024 * 1024,
+             aggregateRetainedBytes: Int = 64 * 1024 * 1024,
+             clock: @escaping Clock = { DispatchTime.now().uptimeNanoseconds }) {
+            self.clock = clock
+            self.whole = nil
+            self.maximumEntries = entries
+            self.maximumBytes = bytes
+            self.maximumRetainedRows = retainedRows
+            self.maximumRetainedBytes = retainedBytes
+            self.maximumAggregateRetainedBytes = aggregateRetainedBytes
+            self.deadline = clock() &+ UInt64(max(0, seconds) * 1_000_000_000)
+        }
+        fileprivate init(entries: Int,
+                         bytes: Int64,
+                         deadlineNanoseconds: UInt64,
+                         retainedRows: Int,
+                         retainedBytes: Int,
+                         aggregateRetainedBytes: Int,
+                         clock: @escaping Clock,
+                         whole: WholeBudget?) {
+            self.clock = clock
+            self.whole = whole
+            self.maximumEntries = entries
+            self.maximumBytes = bytes
+            self.maximumRetainedRows = retainedRows
+            self.maximumRetainedBytes = retainedBytes
+            self.maximumAggregateRetainedBytes = aggregateRetainedBytes
+            self.deadline = deadlineNanoseconds
         }
         func readCapacity(_ requested: Int) throws -> Int {
             try check()
+            let wholeCap = try whole?.readCapacity(requested: requested) ?? requested
             lock.lock()
             defer { lock.unlock() }
             guard bytes < maximumBytes else { throw failure("Storage inventory incomplete: read-byte budget reached") }
-            return min(requested, Int(maximumBytes - bytes))
+            return min(wholeCap, Int(maximumBytes - bytes))
         }
         func check(entries added: Int = 0, bytes read: Int64 = 0) throws {
             try Task.checkCancellation()
@@ -67,12 +269,13 @@ enum MirsaStorageScanIO {
             guard !retentionExhausted else {
                 throw failure("Storage inventory incomplete: retained-row/byte budget exhausted")
             }
-            guard DispatchTime.now().uptimeNanoseconds < deadline else {
+            guard clock() < deadline else {
                 throw failure("Storage inventory incomplete: time budget reached")
             }
             guard added <= maximumEntries - entries, read <= maximumBytes - bytes else {
                 throw failure("Storage inventory incomplete: entry or read-byte budget reached")
             }
+            try whole?.check(entries: added, bytes: read)
             entries += added
             bytes += read
         }
@@ -185,6 +388,29 @@ enum MirsaStorageScanIO {
                 else if kind == mode_t(S_IFREG) { try visit(child, false, Int64(info.st_size)) }
             }
         }
+    }
+
+    static func visitEntries(_ root: URL, visit: (URL, Bool, Int64) throws -> Void) throws {
+        try entries(root, visit: visit)
+    }
+
+    static func inspectSymlinkFreePath(_ url: URL) throws -> (exists: Bool, isDirectory: Bool, isRegularFile: Bool, size: Int64) {
+        try checkpoint()
+        let parent = url.deletingLastPathComponent()
+        let directory: Int32
+        do { directory = try openDirectory(parent) }
+        catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+            return (false, false, false, 0)
+        }
+        defer { close(directory) }
+        var info = stat()
+        if fstatat(directory, url.lastPathComponent, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+            if errno == ENOENT { return (false, false, false, 0) }
+            throw posix(url)
+        }
+        let kind = info.st_mode & mode_t(S_IFMT)
+        if kind == mode_t(S_IFLNK) { return (false, false, false, 0) }
+        return (true, kind == mode_t(S_IFDIR), kind == mode_t(S_IFREG), Int64(info.st_size))
     }
 
     static func children(_ root: URL, directories: Bool) throws -> [URL] {

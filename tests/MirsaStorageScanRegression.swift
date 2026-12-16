@@ -245,7 +245,59 @@ struct StorageScanRegression {
             try combined.retain(path: "/second")
             preconditionFailure("Metadata and category retention ledgers separated")
         } catch let error as NSError { precondition(error.localizedDescription.contains("aggregate retained-byte budget")) }
-        print("PASS cumulative category row/path and combined metadata retention budgets reject honestly")
+
+        // Deterministic fake-clock + WholeBudget fair reservation across categories
+        final class FakeClock: @unchecked Sendable {
+            private let lock = NSLock()
+            var nowNs: UInt64 = 1_000_000_000
+            func read() -> UInt64 { lock.lock(); defer { lock.unlock() }; return nowNs }
+            func advance(seconds: Double) {
+                lock.lock(); nowNs &+= UInt64(seconds * 1_000_000_000.0); lock.unlock()
+            }
+        }
+        let clock = FakeClock()
+        let reserve = MirsaStorageScanIO.CategoryReserve(entries: 5, bytes: 1_000, seconds: 2.0, retainedRows: 2, retainedBytes: 256)
+        let cap = MirsaStorageScanIO.CategoryReserve(entries: 20, bytes: 4_000, seconds: 5.0, retainedRows: 6, retainedBytes: 1_024)
+        let whole = MirsaStorageScanIO.WholeBudget(entries: 25, bytes: 5_000, seconds: 7.0, retainedRows: 8, retainedBytes: 1_280, aggregateRetainedBytes: 4096, clock: { clock.read() })
+        let cat0 = try whole.makeCategoryBudget(remainingAfter: 1, reserve: reserve, cap: cap)
+        clock.advance(seconds: 4.5)
+        try cat0.accountEntry(); try cat0.accountRead(3_500); try cat0.retain(path: "/p0/a")
+        clock.advance(seconds: 0.6)
+        do {
+            try MirsaStorageScanIO.withBudget(cat0) { try MirsaStorageScanIO.checkpoint() }
+            preconditionFailure("Expected cat0 time cap at 5.0s")
+        } catch let error as NSError {
+            precondition(error.localizedDescription.contains("time budget"))
+        }
+        // cat1 still receives at least its reserved 5 entries / 1000 bytes / 2.0s / 2 retained rows!
+        let cat1 = try whole.makeCategoryBudget(remainingAfter: 0, reserve: reserve, cap: cap)
+        try MirsaStorageScanIO.withBudget(cat1) {
+            for i in 0..<5 { try cat1.accountEntry(); if i < 2 { try cat1.retain(path: "/c1/\(i)") } }
+            try cat1.accountRead(1_000)
+            clock.advance(seconds: 1.5)
+            try MirsaStorageScanIO.checkpoint()
+        }
+        // Exhausting aggregate whole deadline stops before granting future categories
+        clock.advance(seconds: 1.0)
+        do {
+            _ = try whole.makeCategoryBudget(remainingAfter: 0, reserve: reserve, cap: cap)
+            preconditionFailure("Expected exhausted whole-scan time budget")
+        } catch let error as NSError {
+            precondition(error.localizedDescription.contains("time budget"))
+        }
+        // Missing root vs non-ENOENT error (regular file in path -> ENOTDIR)
+        let missingRoot = temp.appendingPathComponent("does-not-exist")
+        let missingChildren = try MirsaStorageScanIO.children(of: missingRoot)
+        precondition(missingChildren.isEmpty)
+        let fileAsRoot = temp.appendingPathComponent("not-a-dir")
+        try Data("x".utf8).write(to: fileAsRoot)
+        do {
+            _ = try MirsaStorageScanIO.children(of: fileAsRoot)
+            preconditionFailure("Regular file root must throw, not look missing")
+        } catch let error as POSIXError {
+            precondition(error.code == .ENOTDIR)
+        }
+        print("PASS cumulative retention, fake-clock WholeBudget reservation, and missing-vs-ENOTDIR distinction")
         #if os(Linux)
         let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
         print(status.split(separator: "\n").filter { $0.hasPrefix("VmHWM:") }.joined())
