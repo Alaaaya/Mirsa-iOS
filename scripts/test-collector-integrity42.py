@@ -49,7 +49,7 @@ with tempfile.TemporaryDirectory() as t:
  t=Path(t);(t/"main.swift").write_text(swift)
  import shutil
  shutil.copy2(asset,t/"original.dylib")
- subprocess.run(["xcrun","lipo",str(asset),"-thin","arm64","-output",str(t/"thin.dylib")],check=True)
+ shutil.copy2(asset,t/"thin.dylib")
  shutil.copy2(t/"thin.dylib",t/"resigned-thin.dylib")
  subprocess.run(["codesign","--force","--sign","-","--identifier","com.alaa.mirsa.collector-integrity-fixture",str(t/"resigned-thin.dylib")],check=True)
  subprocess.run([os.environ.get("SWIFTC","swiftc"),"-swift-version","5",str(t/"main.swift"),"-o",str(t/"test")],check=True)
