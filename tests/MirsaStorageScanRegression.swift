@@ -294,8 +294,8 @@ struct StorageScanRegression {
         do {
             _ = try MirsaStorageScanIO.children(fileAsRoot, directories: true)
             preconditionFailure("Regular file root must throw, not look missing")
-        } catch let error as POSIXError {
-            precondition(error.code == .ENOTDIR)
+        } catch let error as NSError {
+            precondition(error.domain == NSPOSIXErrorDomain && error.code == Int(ENOTDIR))
         }
         print("PASS cumulative retention, fake-clock WholeBudget reservation, and missing-vs-ENOTDIR distinction")
         #if os(Linux)
