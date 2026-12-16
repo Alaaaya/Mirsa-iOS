@@ -1445,11 +1445,13 @@ struct PersonalProjectDetailView: View {
         options.additionalProfiles = identities.filter { (draft.additionalProfileIDs ?? []).contains($0.id) }.map { $0.material.profile }
         let minimum = draft.minimumOS.trimmingCharacters(in: .whitespacesAndNewlines)
         options.minimumOS = minimum.isEmpty ? nil : minimum
+        var explicitCollisionURLs: [URL] = []
         do {
             if let overlay = draft.bundleOverlay, !overlay.isEmpty {
                 options.bundleOverlay = overlay; options.bundleBlobs = bundleDirs.staging; options.bundleOriginal = bundleDirs.original
             }
             let comps = try components(requireAvailable: true)
+            explicitCollisionURLs = comps.filter { draft.originalPluginReplacements?[$0.id] == nil }.map(\.url)
             options.libraries = comps.map(\.url)
             options.selectedComponentIDs = comps.map(\.id)
             options.draftRevision = try PersonalInjectionProof.revision(draft)
@@ -1480,11 +1482,10 @@ struct PersonalProjectDetailView: View {
         if confirmedCollisionReplace {
             options.replaceCollisions = true
         } else {
-            let explicitURLs = comps.filter { draft.originalPluginReplacements?[$0.id] == nil }.map(\.url)
             let collided = InjectionCollisionPlan.preflightCollisions(
                 existingLibraries: existingLibraries,
                 edits: options.existingLibraryEdits,
-                explicitAddonURLs: explicitURLs,
+                explicitAddonURLs: explicitCollisionURLs,
                 builtInNames: options.builtInCollisionCandidates()
             )
             if !collided.isEmpty {
