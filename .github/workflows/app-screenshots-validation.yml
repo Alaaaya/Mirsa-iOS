@@ -1,5 +1,6 @@
 name: Screen export verification
 on:
+  workflow_dispatch:
   push:
     branches: [feature/screen-export-dec16]
 permissions:
