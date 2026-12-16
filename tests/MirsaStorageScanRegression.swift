@@ -22,7 +22,7 @@ final class ScanProbe: @unchecked Sendable {
 struct StorageScanRegression {
     static func main() async throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("mirsa-storage-regression-" + UUID().uuidString)
+        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("mirsa-storage-regression-" + UUID().uuidString)
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         let file = root.appendingPathComponent("large.ipa")

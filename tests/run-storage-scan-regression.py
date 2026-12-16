@@ -125,7 +125,7 @@ final class TestClock: @unchecked Sendable {
     }
 }
 let probe = Probe()
-let fixtureRoot = FileManager.default.temporaryDirectory.appendingPathComponent("storage-cold-" + UUID().uuidString)
+let fixtureRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("storage-cold-" + UUID().uuidString)
 @MainActor final class MirsaStorageEngine {
 """
     harness += props + scan_policy + lifecycle + labels + """
