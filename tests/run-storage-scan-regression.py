@@ -46,6 +46,11 @@ with tempfile.TemporaryDirectory(prefix="mirsa-storage-compile-") as work:
     body = body.replace("private nonisolated static", "static").replace("private struct ScanLabels", "struct ScanLabels").replace("private struct ScanMetadata", "struct ScanMetadata")
     stub = """
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 enum MirsaStorageCategory: CaseIterable { case projects, signed, originals, tweaks, cache, translations, certificates }
 struct MirsaStorageItem {
 let url: URL; let name: String; let detail: String?; let size: Int64; let category: MirsaStorageCategory
@@ -70,6 +75,11 @@ enum ExtractedScanner {
     assert "IPATweakLibrary.shared" not in lifecycle
     harness = """
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 @propertyWrapper struct Published<T> { var wrappedValue: T }
 enum MirsaStorageCategory: String, CaseIterable {
     case projects, signed, originals, tweaks, cache, translations, certificates
@@ -125,7 +135,15 @@ final class TestClock: @unchecked Sendable {
     }
 }
 let probe = Probe()
-let fixtureRoot = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("storage-cold-" + UUID().uuidString)
+let fixtureRoot: URL = {
+    let rawTemp = FileManager.default.temporaryDirectory.path
+    let realTemp = rawTemp.withCString { cPath -> String in
+        guard let rp = realpath(cPath, nil) else { return rawTemp }
+        defer { free(rp) }
+        return String(cString: rp)
+    }
+    return URL(fileURLWithPath: realTemp, isDirectory: true).appendingPathComponent("storage-cold-" + UUID().uuidString)
+}()
 @MainActor final class MirsaStorageEngine {
 """
     harness += props + scan_policy + lifecycle + labels + """
