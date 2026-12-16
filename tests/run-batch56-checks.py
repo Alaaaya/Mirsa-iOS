@@ -406,7 +406,9 @@ struct BundleOverlay: Codable, Sendable { var isEmpty: Bool { true } }
             precondition(!InjectionCollisionPlan.replaceButtonTitle(language: lang).isEmpty)
             precondition(!InjectionCollisionPlan.cancelButtonTitle(language: lang).isEmpty)
         }
-        let legacyJSON = Data("{}".utf8)
+        var encodedMap = try JSONSerialization.jsonObject(with: try JSONEncoder().encode(PersonalProjectOptions())) as! [String: Any]
+        encodedMap.removeValue(forKey: "replaceCollisions")
+        let legacyJSON = try JSONSerialization.data(withJSONObject: encodedMap)
         let decoded = try JSONDecoder().decode(PersonalProjectOptions.self, from: legacyJSON)
         precondition(!decoded.shouldReplaceCollisions)
         var arbitrated = decoded
