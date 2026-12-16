@@ -15,26 +15,27 @@ with tempfile.TemporaryDirectory(prefix="mirsa-launch-") as d:
 subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-parse",
     str(r / "ios-app/Apps/AppsStore.swift"), str(r / "ios-app/Apps/AppsView.swift")], check=True)
 launch = store[store.index("    // MARK: Launch"):store.index("    /// Last loader error")]
+resign_helper = store[store.index("    private func performStagedContainerResign"):store.index("    /// Explicit renewal re-signs")]
 assert "guestLaunchSigningToken == token" in launch
 assert "accountGeneration == signingAccountGeneration" in launch
 assert "UIApplication.shared.applicationState == .active" in launch
-assert launch.index("let token = guestLaunchToken") < launch.index("await Task.detached")
-after_sign = launch[launch.index("await Task.detached"):launch.index("Self.freshInodes")]
-assert "MirsaGuestLaunchCurrent(token)" in after_sign
+assert "performStagedContainerResign" in launch
+assert "MirsaGuestLaunchCurrent(launchToken)" in resign_helper
 assert "deletingApps.isEmpty, busy == nil" in launch
 assert "guestLaunchReservationToken = token" in launch
+assert "aircard.guest.launchRequestedAt" in launch
 fallback = launch[launch.index("private func relaunchViaNotification"):]
 assert fallback.index("guard granted else") < fallback.index("center.add(req)")
 assert fallback.index("guard error == nil") < fallback.index('NSSelectorFromString("suspend")')
-assert "try? await Task.sleep" not in launch
 assert "aircard.guest.relaunch." in fallback
 for terminal in ['UIControl().sendAction', 'exit(0)']:
     before = fallback[:fallback.index(terminal)]
     assert "guard MirsaGuestLaunchCurrent(token) != 0 else { return }" in before[-230:]
 native = loader[loader.index("int MirsaRelaunchSelf"):loader.index("// Targeted, read-only local query")]
 assert native.count("raise(SIGKILL)") == 1
-assert "if (ok && MirsaGuestLaunchCurrent(token)) { raise(SIGKILL); }" in native
-assert "dispatch_get_main_queue()" in native
+assert "UIApplicationStateActive" in native
+assert "if (ok && MirsaGuestLaunchCurrent(token) &&" in native
+assert "kLaunchRequestedAtKey" in loader and "kLaunchRequestMaxAgeSeconds" in loader
 assert "for (int i = 0; i < 2" not in native
 assert "dispatch_after" not in native # Removed unacknowledged legacy blind-kill timer.
 assert "isEqualToString:MirsaLaunchOwner(token)" in loader
@@ -42,5 +43,5 @@ assert 'if ph == .background { store.cancelGuestLaunch(background: true) }' in v
 assert ".onChange(of: launchTabActive)" in view
 for state in ["showSettings", "showCalculator", "showPicker", "showURLImport", "showBrowser", "segment"]:
     assert ".onChange(of: " + state + ")" in view
-print("PASS integration source guards: sign/account/busy, denial/add-error, fallback/suspend/exit/native completion, token-owned keys and notifications, navigation/background hooks")
+print("PASS integration source guards: staged resign on launch, active foreground non-kill guard, stale launch TTL, token-owned keys and notifications, navigation/background hooks")
 print("LIMIT native Objective-C/UIKit/LaunchServices compilation and device lifecycle remain unverified")

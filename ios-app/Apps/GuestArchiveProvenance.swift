@@ -21,7 +21,8 @@ enum GuestArchiveProvenance {
     static let hashBudget = 4 * 1024 * 1024 * 1024
 
     static func collect(applicationSupport: URL, documents: URL, temporary: URL,
-                        archiveURLs: [URL] = [], trustedHome: URL? = nil) -> [String: Any] {
+                        archiveURLs: [URL] = [], trustedHome: URL? = nil,
+                        targets: Set<String> = Set(GuestProvenanceDiagnostic.targets)) -> [String: Any] {
         let anchors = [applicationSupport, documents, temporary]
         let readers = anchors.map { GuestProvenanceDiagnostic.Reader(root: $0, trustedHome: trustedHome) }
         var candidates: [(Int, String)] = []
@@ -40,7 +41,7 @@ enum GuestArchiveProvenance {
                 }
                 var selected = 0
                 for row in rows.prefix(4096) {
-                    guard let id = row["bundleID"] as? String, GuestProvenanceDiagnostic.targets.contains(id),
+                    guard let id = row["bundleID"] as? String, targets.contains(id),
                           let rawUUID = row["id"] as? String, let uuid = UUID(uuidString: rawUUID) else { continue }
                     candidates.append((0, directory + "/" + uuid.uuidString + ".ipa"))
                     selected += 1
@@ -104,7 +105,7 @@ enum GuestArchiveProvenance {
             do {
                 let fd = try readers[index].openRelative(relative)
                 defer { close(fd) }
-                let result = try inspect(fd: fd, remainingHashBytes: hashBudget - hashed)
+                let result = try inspect(fd: fd, remainingHashBytes: hashBudget - hashed, targets: targets)
                 hashed += result.hashedBytes
                 if var match = result.match {
                     match["archivePath"] = anchors[index].appendingPathComponent(relative).path
@@ -140,7 +141,8 @@ enum GuestArchiveProvenance {
         var hashedBytes: Int
     }
 
-    static func inspect(fd: Int32, remainingHashBytes: Int) throws -> Inspection {
+    static func inspect(fd: Int32, remainingHashBytes: Int,
+                        targets: Set<String> = Set(GuestProvenanceDiagnostic.targets)) throws -> Inspection {
         typealias Failure = GuestProvenanceDiagnostic.Failure
         var before = stat()
         guard fstat(fd, &before) == 0, (before.st_mode & S_IFMT) == S_IFREG,
@@ -180,7 +182,7 @@ enum GuestArchiveProvenance {
         }
         guard let info = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
               let id = info["CFBundleIdentifier"] as? String else { throw Failure.message("invalid root Info identity") }
-        guard GuestProvenanceDiagnostic.targets.contains(id) else { return Inspection(match: nil, hashedBytes: 0) }
+        guard targets.contains(id) else { return Inspection(match: nil, hashedBytes: 0) }
         let appPrefix = infoEntry.path.dropLast("Info.plist".count)
         let executable = info["CFBundleExecutable"] as? String ?? ""
         guard GuestProvenanceDiagnostic.validComponent(executable), executable.utf8.count <= 256 else {

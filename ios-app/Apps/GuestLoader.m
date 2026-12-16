@@ -46,6 +46,8 @@ static NSString *const kErrorKey  = @"aircard.guest.lastError";
 // Every state access and terminal callback is serialized on the main queue.
 static MirsaLaunchGeneration launchGeneration;
 static NSString *const kLaunchOwnerKey = @"aircard.guest.launchOwner";
+static NSString *const kLaunchRequestedAtKey = @"aircard.guest.launchRequestedAt";
+static const NSTimeInterval kLaunchRequestMaxAgeSeconds = 120.0;
 static NSString *MirsaLaunchOwner(uint64_t token) { return [NSString stringWithFormat:@"%llu", (unsigned long long)token]; }
 int MirsaGuestLaunchCurrent(uint64_t token) {
     NSCAssert(NSThread.isMainThread, @"Launch state requires main queue");
@@ -57,7 +59,8 @@ void MirsaGuestLaunchCancel(uint64_t token, int background) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if ([[d stringForKey:kLaunchOwnerKey] isEqualToString:MirsaLaunchOwner(token)]) {
         [d removeObjectForKey:kBundleKey]; [d removeObjectForKey:kDataKey];
-        [d removeObjectForKey:kLaunchOwnerKey]; [d synchronize];
+        [d removeObjectForKey:kLaunchOwnerKey]; [d removeObjectForKey:kLaunchRequestedAtKey];
+        [d synchronize];
     }
     [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:
         @[[@"aircard.guest.relaunch." stringByAppendingString:MirsaLaunchOwner(token)]]];
@@ -176,6 +179,7 @@ static void MirsaPrepareDataDir(NSString *data) {
 
 // Host-only output. Pin the trusted sandbox first, then never follow descendant
 // symlinks. This never creates or opens a report in the guest data tree.
+__attribute__((unused))
 static int MirsaNotesHostReport(NSUserDefaults *defaults) {
     char host[PATH_MAX];
     if (!realpath(NSHomeDirectory().fileSystemRepresentation, host)) return -1;
@@ -205,12 +209,24 @@ int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
         NSString *bundlePath = [d stringForKey:kBundleKey];
         NSString *dataPath = [d stringForKey:kDataKey];
+        double requestedAt = [d doubleForKey:kLaunchRequestedAtKey];
+        // Disarm removed temporary Notes probe flag in host prefs before any guest HOME mutation.
+        if ([d objectForKey:@"mirsa.notesProbe.nextGuestID"] != nil) {
+            [d removeObjectForKey:@"mirsa.notesProbe.nextGuestID"];
+            [d synchronize];
+        }
         if (bundlePath.length == 0) return -1;
 
         // One-shot: the next normal launch of AirCard opens AirCard again.
         [d removeObjectForKey:kBundleKey];
         [d removeObjectForKey:kDataKey];
+        [d removeObjectForKey:kLaunchOwnerKey];
+        [d removeObjectForKey:kLaunchRequestedAtKey];
         [d synchronize];
+
+        if (requestedAt > 0.0 && (NSDate.date.timeIntervalSince1970 - requestedAt) > kLaunchRequestMaxAgeSeconds) {
+            return -1; // Expired pending launch must never hijack ordinary Mirsa icon taps.
+        }
 
         NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
         NSString *exe = guest.executablePath;
@@ -219,20 +235,9 @@ int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
             return -1;
         }
 
-        // Consume the selected guest's one-use host opt-in before any guest code
-        // or HOME redirection. Never inspect guest defaults or Notes payloads.
-        BOOL notesProbe = [[guest bundleIdentifier] isEqualToString:@"com.burbn.instagram"] &&
-            [[d stringForKey:@"mirsa.notesProbe.nextGuestID"] isEqualToString:@"com.burbn.instagram"];
+        BOOL notesProbe = NO;
         int notesReportFD = -1;
-        if (notesProbe) {
-            [d removeObjectForKey:@"mirsa.notesProbe.nextGuestID"];
-            notesProbe = [d synchronize]; // Do not run unless consumption was persisted.
-            // The selected installed guest must still have its exact host data path.
-            NSString *expected = [NSHomeDirectory() stringByAppendingPathComponent:
-                @"Library/Application Support/AirCardApps/Container/Data/com.burbn.instagram"];
-            if (![dataPath.stringByStandardizingPath isEqualToString:expected.stringByStandardizingPath]) notesProbe = NO;
-            if (notesProbe) notesReportFD = MirsaNotesHostReport(d);
-        }
+        (void)notesReportFD;
 
         // Remember Mirsa's own environment so a failed launch can put it back;
         // otherwise Mirsa keeps running with the guest's HOME and nests its files.
@@ -315,11 +320,15 @@ char *MirsaKernelCheck(const char *path) {
     return strdup(MirsaKernelSignatureCheck(path).UTF8String);
 }
 
-// Relaunch Mirsa straight into the guest app: ask LaunchServices to open our
-// own bundle, then end this process. FrontBoard starts us again right away
-// and the loader takes over. Returns 0 when the request could not be made.
+// Ask LaunchServices to reopen Mirsa ONLY when already suspended/entitled.
+// While Mirsa is active in the foreground without launch entitlements, calling
+// openApplicationWithBundleIdentifier: on self immediately invokes done(YES) as
+// a no-op and raise(SIGKILL) would dump the user to Home Screen with no relaunch.
 int MirsaRelaunchSelf(uint64_t token) {
     if (!MirsaGuestLaunchCurrent(token)) return 0;
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        return 0;
+    }
     Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
     id ws = [wsClass performSelector:NSSelectorFromString(@"defaultWorkspace")];
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
@@ -327,8 +336,12 @@ int MirsaRelaunchSelf(uint64_t token) {
     Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
     if (!ws || !bid) return 0;
     void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
+        (void)err;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (ok && MirsaGuestLaunchCurrent(token)) { raise(SIGKILL); }
+            if (ok && MirsaGuestLaunchCurrent(token) &&
+                UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+                raise(SIGKILL);
+            }
         });
     };
     if (cfgClass && [ws respondsToSelector:withConfig]) {
@@ -336,8 +349,6 @@ int MirsaRelaunchSelf(uint64_t token) {
         ((void (*)(id, SEL, NSString *, id, id))objc_msgSend)(ws, withConfig, bid, cfg, done);
         return 1;
     }
-    // The legacy selector offers no completion proving a restart. Never kill
-    // solely because it returned; use the verified notification fallback instead.
     return 0;
 }
 

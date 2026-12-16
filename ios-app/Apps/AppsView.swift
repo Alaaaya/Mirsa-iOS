@@ -143,11 +143,8 @@ struct AppsTab: View {
     @State private var showPicker = false
     @State private var showURLImport = false
     @State private var showLogin = false
-    @AppStorage("mirsa.notesProbe.nextGuestID") private var notesProbeNextGuestID = ""
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
-    @State private var igQuarantineApp55: ManagedApp?
-    @State private var igStorageRepairApp56: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
     @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
@@ -302,12 +299,6 @@ struct AppsTab: View {
         }
             .modifier(MirsaNotesRepairAlerts55(plan: $notesRepairPlan,
                                           message: $notesRepairMessage, store: store))
-            .sheet(item: $igQuarantineApp55) { app in
-            MirsaIGQuarantineSheet55(app: app, store: store)
-        }
-            .sheet(item: $igStorageRepairApp56) { app in
-            MirsaIGStorageRepairSheet56(app: app, store: store)
-        }
             .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
             .sheet(item: diagnosticShareBinding) { ForgeShareSheet(url: $0.url) }
     }
@@ -738,11 +729,12 @@ struct AppsTab: View {
         Button {
             guard !diagnosticExporting else { return }
             diagnosticExporting = true
+            let selectedTargets = [app.id] + store.apps.map(\.id)
             Task {
                 defer { diagnosticExporting = false }
                 do {
                     let output = try await Task.detached {
-                        try GuestProvenanceDiagnostic.export()
+                        try GuestProvenanceDiagnostic.export(targets: selectedTargets)
                     }.value
                     diagnosticShareURL = output
                 } catch {
@@ -759,46 +751,12 @@ struct AppsTab: View {
 
     @ViewBuilder
     private func notesMenu(for app: ManagedApp) -> some View {
-        notesProbeMenu(for: app)
         notesRepairMenu(for: app)
     }
 
     @ViewBuilder
-    private func notesProbeMenu(for app: ManagedApp) -> some View {
-        if app.id == "com.burbn.instagram" {
-            Toggle(isOn: Binding<Bool>(
-                get: { notesProbeNextGuestID == app.id },
-                set: { notesProbeNextGuestID = $0 ? app.id : "" }
-            )) {
-                Label(tr("Notes metadata probe (next launch only)", "تشخيص بيانات Notes الوصفية (للتشغيل القادم فقط)"), systemImage: "stethoscope")
-            }
-            .disabled(store.busy != nil)
-            Button {
-                do {
-                    guard let name = UserDefaults.standard.string(forKey: "mirsa.notesProbe.lastHostReport") else {
-                        throw GuestProvenanceDiagnostic.Failure.message("No Notes report")
-                    }
-                    diagnosticShareURL = try GuestProvenanceDiagnostic.exportNotesProbe(name: name)
-                } catch {
-                    notesRepairMessage = tr("No safe Notes probe report is available.", "لا يوجد تقرير تشخيص Notes آمن للمشاركة.")
-                }
-            } label: { Label(tr("Share Notes probe report", "مشاركة تقرير تشخيص Notes"), systemImage: "square.and.arrow.up") }
-            .disabled(store.busy != nil)
-        }
-    }
-
-    @ViewBuilder
     private func notesRepairMenu(for app: ManagedApp) -> some View {
-        if app.id == "com.burbn.instagram" {
-            Button { igStorageRepairApp56 = app } label: {
-                Label(tr("Repair Instagram storage", "إصلاح تخزين إنستغرام"), systemImage: "wrench.and.screwdriver")
-            }
-            .disabled(store.busy != nil || store.pendingInstallInProgress)
-            Button { igQuarantineApp55 = app } label: {
-                Label(tr("Review Notes quarantine", "مراجعة عزل Notes"), systemImage: "archivebox")
-            }
-            .disabled(store.busy != nil || store.pendingInstallInProgress)
-        } else {
+        if app.id != "com.burbn.instagram" {
         Button {
             do {
                 let plan = try MirsaGuestNotesRepair.preview(root: AppsStore.dataDir(app.id))

@@ -287,12 +287,12 @@ struct StorageScanRegression {
         }
         // Missing root vs non-ENOENT error (regular file in path -> ENOTDIR)
         let missingRoot = temp.appendingPathComponent("does-not-exist")
-        let missingChildren = try MirsaStorageScanIO.children(of: missingRoot)
+        let missingChildren = try MirsaStorageScanIO.children(missingRoot, directories: true)
         precondition(missingChildren.isEmpty)
         let fileAsRoot = temp.appendingPathComponent("not-a-dir")
         try Data("x".utf8).write(to: fileAsRoot)
         do {
-            _ = try MirsaStorageScanIO.children(of: fileAsRoot)
+            _ = try MirsaStorageScanIO.children(fileAsRoot, directories: true)
             preconditionFailure("Regular file root must throw, not look missing")
         } catch let error as POSIXError {
             precondition(error.code == .ENOTDIR)

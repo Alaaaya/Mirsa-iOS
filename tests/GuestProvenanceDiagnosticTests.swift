@@ -80,4 +80,19 @@ final class GuestProvenanceDiagnosticTests: XCTestCase {
         XCTAssertFalse(text.contains("SECRET_SYMLINK"))
         XCTAssertEqual(url.deletingLastPathComponent().lastPathComponent, "Diagnostics")
     }
+    func testAllInstalledContainerTargetsIncludingBeegram() throws {
+        let root = try fixture(), docs = try fixture()
+        let beegram = "com.beegram.app"
+        let app = "Container/Applications/\(beegram).app"
+        let plist: [String: String] = ["CFBundleIdentifier": beegram, "CFBundleExecutable": "Beegram"]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try put(app + "/Info.plist", String(decoding: data, as: UTF8.self), root: root)
+        try put(app + "/Beegram", "bee", root: root)
+        try put("Backups/\(beegram)/backup.zip", "BACKUP", root: docs)
+        let report = GuestProvenanceDiagnostic.collect(root: root, documents: docs, targets: [beegram])
+        let text = try serialized(report)
+        XCTAssertTrue(text.contains(beegram))
+        XCTAssertTrue(text.contains("Container/Applications/\(beegram).app"))
+        XCTAssertTrue(text.contains("backup.zip"))
+    }
 }

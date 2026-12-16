@@ -19,8 +19,26 @@
 
 extern int MirsaHostHomeDupFD(void);
 extern const char *MirsaHostHomePath(void);
+#ifdef MIRSA_INSTALL_OWNERSHIP_TEST
+static const char *mi_host_err_str(void) { return "test_host"; }
+#else
+extern const char *MirsaHostRootsLastError(void);
+static const char *mi_host_err_str(void) { return MirsaHostRootsLastError(); }
+#endif
 #define MI_ANCHOR ".mirsa-install-owned-v1"
+#define MI_LIB_ANCHOR "Library/.mirsa-install-owned-v1"
 #define MI_MAX_ENTRIES 200000
+static _Thread_local char mi_last_error[160] = "ok";
+const char *MirsaInstallOwnedLastError(void) { return mi_last_error; }
+static void mi_set_error(const char *stage, int code) {
+    snprintf(mi_last_error, sizeof(mi_last_error), "%s_errno=%d", stage, code);
+}
+static int mi_sync_dir(int fd, int allow_eperm) {
+    if (!fsync(fd)) return 0;
+    if (errno == EINVAL || errno == ENOTSUP) return 0;
+    if (allow_eperm && (errno == EPERM || errno == EACCES)) return 0;
+    return -1;
+}
 typedef struct {
     uint64_t magic, home_dev, home_ino, anchor_dev, anchor_ino, op_dev, op_ino;
     uint64_t lease_dev, lease_ino, data_dev, data_ino, pid, boot_sec, boot_usec, nonce[2];
@@ -28,7 +46,7 @@ typedef struct {
 } MIReceipt;
 typedef struct {
     int home, anchor, op, lease;
-    char name[48], path[PATH_MAX];
+    char anchor_rel[64], name[48], path[PATH_MAX];
     MIReceipt receipt;
 } MIWorkspace;
 static int mi_same(struct stat a, struct stat b) {
@@ -41,19 +59,86 @@ static int mi_private(int fd, int directory, struct stat *s) {
 static int mi_dir(int parent, const char *name) {
     int fd = openat(parent,name,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     struct stat s;
-    if (fd >= 0 && !mi_private(fd,1,&s)) { close(fd); return -1; }
+    if (fd >= 0 && !mi_private(fd,1,&s)) {
+        snprintf(mi_last_error, sizeof(mi_last_error), "dir_not_private_uid=%u_mode=%03o",
+                 (unsigned)s.st_uid, (unsigned)(s.st_mode & 0777));
+        close(fd); return -1;
+    }
     return fd;
 }
-static int mi_anchor(int home) {
-    if (mkdirat(home,MI_ANCHOR,0700) && errno != EEXIST) return -1;
-    return mi_dir(home,MI_ANCHOR);
+static int mi_anchor_open_or_create(int parent, const char *name) {
+    int created = (mkdirat(parent, name, 0700) == 0);
+    if (!created && errno != EEXIST) {
+        mi_set_error("anchor_mkdir", errno);
+        return -1;
+    }
+    int fd = openat(parent, name, O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+    if (fd < 0) { mi_set_error("anchor_open", errno); return -1; }
+    struct stat s;
+    if (fstat(fd, &s) || !S_ISDIR(s.st_mode) || s.st_uid != geteuid() || (s.st_mode & S_IWOTH)) {
+        snprintf(mi_last_error, sizeof(mi_last_error), "anchor_untrusted_uid=%u_mode=%03o",
+                 (unsigned)s.st_uid, (unsigned)(s.st_mode & 0777));
+        close(fd); return -1;
+    }
+    if ((s.st_mode & 0077) && fchmod(fd, 0700)) {
+        mi_set_error("anchor_fchmod", errno);
+        close(fd); return -1;
+    }
+    if (!mi_private(fd, 1, &s)) {
+        mi_set_error("anchor_private", errno);
+        close(fd); return -1;
+    }
+    return fd;
+}
+static int mi_anchor_at(int home, const char *rel) {
+    if (!strcmp(rel, MI_ANCHOR)) return mi_anchor_open_or_create(home, MI_ANCHOR);
+    if (!strcmp(rel, MI_LIB_ANCHOR)) {
+        int lib = openat(home, "Library", O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if (lib < 0) { mi_set_error("anchor_open_library", errno); return -1; }
+        struct stat ls;
+        if (fstat(lib, &ls) || !S_ISDIR(ls.st_mode) || ls.st_uid != geteuid()) {
+            mi_set_error("anchor_library_owner", errno);
+            close(lib); return -1;
+        }
+        int fd = mi_anchor_open_or_create(lib, MI_ANCHOR);
+        close(lib);
+        return fd;
+    }
+    return -1;
+}
+static int mi_anchor(int home, char *anchor_rel, size_t anchor_rel_sz) {
+    int fd = mi_anchor_open_or_create(home, MI_ANCHOR);
+    int saved_err = errno;
+    if (fd >= 0) {
+        snprintf(anchor_rel, anchor_rel_sz, "%s", MI_ANCHOR);
+        return fd;
+    }
+    if (saved_err == EPERM || saved_err == EACCES || saved_err == EROFS) {
+        int fallback = mi_anchor_at(home, MI_LIB_ANCHOR);
+        if (fallback >= 0) {
+            snprintf(anchor_rel, anchor_rel_sz, "%s", MI_LIB_ANCHOR);
+            return fallback;
+        }
+    }
+    return -1;
+}
+static int mi_bound_anchor_stat(int home, const char *anchor_rel, struct stat *out) {
+    if (!strcmp(anchor_rel, MI_ANCHOR)) return fstatat(home, MI_ANCHOR, out, AT_SYMLINK_NOFOLLOW);
+    if (!strcmp(anchor_rel, MI_LIB_ANCHOR)) {
+        int lib = openat(home, "Library", O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if (lib < 0) return -1;
+        int rc = fstatat(lib, MI_ANCHOR, out, AT_SYMLINK_NOFOLLOW);
+        close(lib);
+        return rc;
+    }
+    return -1;
 }
 static int mi_bound(MIWorkspace *w) {
     int home = MirsaHostHomeDupFD();
     struct stat h,a,o,d,n,l;
     int ok = home >= 0 && !fstat(home,&h) &&
         h.st_dev == w->receipt.home_dev && h.st_ino == w->receipt.home_ino &&
-        !fstat(w->anchor,&a) && !fstatat(home,MI_ANCHOR,&n,AT_SYMLINK_NOFOLLOW) && mi_same(a,n) &&
+        !fstat(w->anchor,&a) && !mi_bound_anchor_stat(home, w->anchor_rel, &n) && mi_same(a,n) &&
         a.st_dev == w->receipt.anchor_dev && a.st_ino == w->receipt.anchor_ino &&
         !fstat(w->op,&o) && !fstatat(w->anchor,w->name,&n,AT_SYMLINK_NOFOLLOW) && mi_same(o,n) &&
         o.st_dev == w->receipt.op_dev && o.st_ino == w->receipt.op_ino &&
@@ -93,20 +178,20 @@ static int mi_empty(int fd, unsigned depth, unsigned *budget, dev_t dev) {
     closedir(dir); return result;
 }
 static int mi_clean(MIWorkspace *w, unsigned *budget) {
-    if (!mi_bound(w)) return -1;
+    if (!mi_bound(w)) { mi_set_error("clean_bound", errno); return -1; }
     struct stat s;
     if (!fstatat(w->op,"data",&s,AT_SYMLINK_NOFOLLOW)) {
         int data = openat(w->op,"data",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
         struct stat n;
         int ok = data >= 0 && !fstat(data,&n) && mi_same(s,n) && !mi_empty(data,0,budget,s.st_dev);
         if (data >= 0) close(data);
-        if (!ok || !mi_bound(w) || unlinkat(w->op,"data",AT_REMOVEDIR) || fsync(w->op)) return -1;
+        if (!ok || !mi_bound(w) || unlinkat(w->op,"data",AT_REMOVEDIR) || mi_sync_dir(w->op, 0)) return -1;
     } else if (errno != ENOENT) return -1;
     // Ownership is retired only once the registered payload inode is gone.
-    if (unlinkat(w->op,"receipt",0) || fsync(w->op)) return -1;
+    if (unlinkat(w->op,"receipt",0) || mi_sync_dir(w->op, 0)) return -1;
     if (unlinkat(w->op,"lease",0)) return -1;
     if (unlinkat(w->anchor,w->name,AT_REMOVEDIR)) return -1;
-    return fsync(w->anchor);
+    return mi_sync_dir(w->anchor, 0);
 }
 static void mi_close(MIWorkspace *w) {
     if (w->lease >= 0) close(w->lease);
@@ -115,23 +200,30 @@ static void mi_close(MIWorkspace *w) {
     if (w->home >= 0) close(w->home);
 }
 void *MirsaInstallOwnedCreate(const char *operation) {
-    if (!operation || (strcmp(operation,"swift-self") && strcmp(operation,"rust-install"))) return NULL;
+    if (!operation || (strcmp(operation,"swift-self") && strcmp(operation,"rust-install"))) {
+        snprintf(mi_last_error, sizeof(mi_last_error), "invalid_operation");
+        return NULL;
+    }
     MIWorkspace *w = calloc(1,sizeof(*w));
-    if (!w) return NULL;
+    if (!w) { snprintf(mi_last_error, sizeof(mi_last_error), "oom"); return NULL; }
     w->home=w->anchor=w->op=w->lease=-1;
     w->home=MirsaHostHomeDupFD();
-    if (w->home < 0 || (w->anchor=mi_anchor(w->home)) < 0) goto fail;
+    if (w->home < 0) {
+        snprintf(mi_last_error, sizeof(mi_last_error), "home_fd_unavailable(%s)", mi_host_err_str());
+        goto fail;
+    }
+    if ((w->anchor=mi_anchor(w->home, w->anchor_rel, sizeof(w->anchor_rel))) < 0) goto fail;
     unsigned char random[16];
     arc4random_buf(random,sizeof(random));
     strcpy(w->name,"op-");
     for (unsigned i=0;i<sizeof(random);i++) snprintf(w->name+3+2*i,3,"%02x",random[i]);
-    if (mkdirat(w->anchor,w->name,0700) || (w->op=mi_dir(w->anchor,w->name)) < 0) goto fail;
+    if (mkdirat(w->anchor,w->name,0700) || (w->op=mi_dir(w->anchor,w->name)) < 0) { mi_set_error("op_dir", errno); goto fail; }
     w->lease=openat(w->op,"lease",O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-    if (w->lease < 0 || flock(w->lease,LOCK_EX|LOCK_NB)) goto fail;
-    if (mkdirat(w->op,"data",0700)) goto fail;
+    if (w->lease < 0 || flock(w->lease,LOCK_EX|LOCK_NB)) { mi_set_error("lease_flock", errno); goto fail; }
+    if (mkdirat(w->op,"data",0700)) { mi_set_error("data_mkdir", errno); goto fail; }
     struct stat h,a,o,d,l;
     if (fstat(w->lease,&l) || fstat(w->home,&h) || fstat(w->anchor,&a) || fstat(w->op,&o) ||
-        fstatat(w->op,"data",&d,AT_SYMLINK_NOFOLLOW)) goto fail;
+        fstatat(w->op,"data",&d,AT_SYMLINK_NOFOLLOW)) { mi_set_error("fstat", errno); goto fail; }
     w->receipt=(MIReceipt){.magic=0x4d49524f574e3031ULL,
         .home_dev=h.st_dev,.home_ino=h.st_ino,.anchor_dev=a.st_dev,.anchor_ino=a.st_ino,
         .op_dev=o.st_dev,.op_ino=o.st_ino,.lease_dev=l.st_dev,.lease_ino=l.st_ino,.data_dev=d.st_dev,.data_ino=d.st_ino,.pid=(uint64_t)getpid()};
@@ -139,20 +231,28 @@ void *MirsaInstallOwnedCreate(const char *operation) {
     strcpy(w->receipt.operation,operation);
 #ifdef __APPLE__
     struct timeval boot; size_t len=sizeof(boot); int mib[2]={CTL_KERN,KERN_BOOTTIME};
-    if (sysctl(mib,2,&boot,&len,NULL,0)) goto fail;
+    if (sysctl(mib,2,&boot,&len,NULL,0)) { mi_set_error("sysctl_boottime", errno); goto fail; }
     w->receipt.boot_sec=boot.tv_sec; w->receipt.boot_usec=boot.tv_usec;
 #else
     // Fixture metadata, never an iOS anchor bypass. Kernel lock is the liveness proof.
     w->receipt.boot_sec=1;
 #endif
     int receipt=openat(w->op,"receipt.new",O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-    if (receipt < 0) goto fail;
+    if (receipt < 0) { mi_set_error("receipt_open", errno); goto fail; }
     int saved = write(receipt,&w->receipt,sizeof(w->receipt)) == sizeof(w->receipt) && !fsync(receipt);
+    int wr_err = errno;
     close(receipt);
-    if (!saved || renameat(w->op,"receipt.new",w->op,"receipt") || fsync(w->op) || fsync(w->anchor) || fsync(w->home)) goto fail;
+    if (!saved) { mi_set_error("receipt_write", wr_err); goto fail; }
+    if (renameat(w->op,"receipt.new",w->op,"receipt")) { mi_set_error("receipt_rename", errno); goto fail; }
+    if (mi_sync_dir(w->op, 0) || mi_sync_dir(w->anchor, 0) || mi_sync_dir(w->home, 1)) { mi_set_error("dir_sync", errno); goto fail; }
     const char *home=MirsaHostHomePath();
-    if (!home || snprintf(w->path,sizeof(w->path),"%s/%s/%s/data",home,MI_ANCHOR,w->name) >= (int)sizeof(w->path) ||
-        !mi_bound(w)) goto fail;
+    if (!home) { mi_set_error("host_path_null", errno); goto fail; }
+    if (snprintf(w->path,sizeof(w->path),"%s/%s/%s/data",home,w->anchor_rel,w->name) >= (int)sizeof(w->path)) {
+        snprintf(mi_last_error, sizeof(mi_last_error), "path_overflow");
+        goto fail;
+    }
+    if (!mi_bound(w)) { mi_set_error("bound_postcheck", errno); goto fail; }
+    snprintf(mi_last_error, sizeof(mi_last_error), "ok");
     return w;
 fail:
     // An incompletely registered directory is deliberately not inferred as owned.
@@ -167,11 +267,16 @@ int MirsaInstallOwnedFinish(void *handle) {
     int result=mi_clean(w,&budget);
     mi_close(w); free(w); return result;
 }
-int MirsaInstallOwnedRecover(void) {
+static int mi_recover_anchor_rel(const char *anchor_rel) {
     MIWorkspace base={.home=-1,.anchor=-1,.op=-1,.lease=-1};
+    snprintf(base.anchor_rel, sizeof(base.anchor_rel), "%s", anchor_rel);
     base.home=MirsaHostHomeDupFD();
     if (base.home < 0) return -1;
-    base.anchor=mi_anchor(base.home);
+    struct stat existing;
+    if (mi_bound_anchor_stat(base.home, anchor_rel, &existing) && errno == ENOENT) {
+        mi_close(&base); return 0;
+    }
+    base.anchor=mi_anchor_at(base.home, anchor_rel);
     if (base.anchor < 0) { mi_close(&base); return -1; }
     int scan=openat(base.anchor,".",O_RDONLY|O_DIRECTORY|O_CLOEXEC);
     DIR *dir=scan>=0 ? fdopendir(scan) : NULL;
@@ -208,6 +313,11 @@ next:
         close(w.op);
     }
     closedir(dir); mi_close(&base); return failed ? -1 : 0;
+}
+int MirsaInstallOwnedRecover(void) {
+    int a = mi_recover_anchor_rel(MI_ANCHOR);
+    int b = mi_recover_anchor_rel(MI_LIB_ANCHOR);
+    return (a || b) ? -1 : 0;
 }
 
 #ifdef MIRSA_INSTALL_OWNERSHIP_TEST

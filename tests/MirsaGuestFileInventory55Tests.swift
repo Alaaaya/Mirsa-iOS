@@ -139,6 +139,19 @@ import Glibc
         try fm.createSymbolicLink(at: home.appendingPathComponent("Documents/Diagnostics"), withDestinationURL: outside)
         do { _ = try export(); fatalError("symlink output accepted") }
         catch is MirsaGuestFileInventory55.Failure {}
-        print("PASS real Swift metadata fixtures: internal/broken/external/sensitive links, FIFO, privacy, UUID, entry/link limits, vanished errno, traversal race, ancestor/output/host symlink rejection, output/time/depth/path caps, real permission failure")
+        // Verify app bundle files (.app) are also included when present (all-target file list).
+        try fm.removeItem(at: home.appendingPathComponent("Documents/Diagnostics"))
+        try fm.createDirectory(at: home.appendingPathComponent("Documents/Diagnostics"), withIntermediateDirectories: true)
+        let appDir = home.appendingPathComponent("Library/Application Support/AirCardApps/Container/Applications/com.beegram.app.app")
+        let beeData = home.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data/com.beegram.app")
+        try fm.createDirectory(at: appDir.appendingPathComponent("Frameworks"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: beeData, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: appDir.appendingPathComponent("Beegram"))
+        try Data("tweak".utf8).write(to: appDir.appendingPathComponent("Frameworks/CustomTweak.dylib"))
+        let beeURL = try MirsaGuestFileInventory55.export(bundleID: "com.beegram.app", guestRoot: beeData, trustedHome: home)
+        let beeText = try String(contentsOf: beeURL, encoding: .utf8)
+        require(beeText.contains("Container/Applications/com.beegram.app.app/Beegram"), "app bundle executable listed")
+        require(beeText.contains("CustomTweak.dylib"), "app bundle framework listed")
+        print("PASS real Swift metadata fixtures: internal/broken/external/sensitive links, FIFO, privacy, UUID, entry/link limits, vanished errno, traversal race, ancestor/output/host symlink rejection, output/time/depth/path caps, real permission failure, all-target app+data file list")
     }
 }

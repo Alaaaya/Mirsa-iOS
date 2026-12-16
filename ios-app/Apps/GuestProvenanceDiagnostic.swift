@@ -18,16 +18,17 @@ enum GuestProvenanceDiagnostic {
     /// Uses AppsStore's path layout without calling its directory-creating accessors.
     static func export(root: URL? = nil, documents: URL? = nil,
                        identities: [[String: Any]]? = nil, archiveURLs: [URL] = [],
-                       trustedHome: URL? = nil) throws -> URL {
+                       trustedHome: URL? = nil, targets: [String]? = nil) throws -> URL {
         let fm = FileManager.default
         let base = root ?? fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AirCardApps")
         let destination = (documents ?? fm.urls(for: .documentDirectory, in: .userDomainMask)[0])
             .appendingPathComponent("Diagnostics", isDirectory: true)
         let home = trustedHome ?? (root == nil && documents == nil ? URL(fileURLWithPath: NSHomeDirectory()) : nil)
-        var report = collect(root: base, documents: documents, identities: identities, trustedHome: home)
+        var report = collect(root: base, documents: documents, identities: identities, trustedHome: home, targets: targets)
+        let resolvedTargets = Set((report["targets"] as? [String]) ?? GuestProvenanceDiagnostic.targets)
         report["archiveProvenance"] = GuestArchiveProvenance.collect(applicationSupport: base.deletingLastPathComponent(),
-            documents: destination.deletingLastPathComponent(), temporary: fm.temporaryDirectory, archiveURLs: archiveURLs, trustedHome: home)
+            documents: destination.deletingLastPathComponent(), temporary: fm.temporaryDirectory, archiveURLs: archiveURLs, trustedHome: home, targets: resolvedTargets)
         // Only output is created. No guest path is ever written.
         let lexicalDoc = destination.deletingLastPathComponent()
         let docReader = Reader(root: lexicalDoc, trustedHome: home)
@@ -59,12 +60,35 @@ enum GuestProvenanceDiagnostic {
         return url
     }
 
+    static func resolveTargets(reader: Reader, explicitTargets: [String]?) -> [String] {
+        var ordered: [String] = []
+        var seen = Set<String>()
+        func add(_ raw: String) {
+            let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard validComponent(id), !id.isEmpty, ordered.count < maxEntries, seen.insert(id).inserted else { return }
+            ordered.append(id)
+        }
+        for id in explicitTargets ?? [] { add(id) }
+        if let appBundles = try? reader.children("Container/Applications") {
+            for name in appBundles where name.hasSuffix(".app") { add(String(name.dropLast(4))) }
+        }
+        if let dataDirs = try? reader.children("Container/Data") {
+            for name in dataDirs { add(name) }
+        }
+        if let origFiles = try? reader.children("Originals") {
+            for name in origFiles where name.lowercased().hasSuffix(".ipa") { add(String(name.dropLast(4))) }
+        }
+        for id in targets { add(id) }
+        return ordered
+    }
+
     static func collect(root: URL, documents: URL? = nil, identities: [[String: Any]]? = nil,
-                        trustedHome: URL? = nil) -> [String: Any] {
+                        trustedHome: URL? = nil, targets explicitTargets: [String]? = nil) -> [String: Any] {
         let reader = Reader(root: root, trustedHome: trustedHome)
+        let activeTargets = resolveTargets(reader: reader, explicitTargets: explicitTargets)
         var sections: [String: Any] = [:]
         let paths = ["", "Container", "Container/Applications", "Container/Data", "Originals"] +
-            targets.flatMap { ["Container/Applications/\($0).app", "Container/Data/\($0)", "Originals/\($0).ipa"] }
+            activeTargets.flatMap { ["Container/Applications/\($0).app", "Container/Data/\($0)", "Originals/\($0).ipa"] }
         sections["paths"] = paths.map { reader.pathRecord($0) }
         var rows = identities
         var dbStatus = "caller snapshot"
@@ -75,12 +99,12 @@ enum GuestProvenanceDiagnostic {
                 dbStatus = rows == nil ? "unsupported database shape" : "decoded apps.json"
             } catch { dbStatus = String(describing: error) }
         }
-        let selected = (rows ?? []).filter { targets.contains($0["id"] as? String ?? "") }
+        let selected = (rows ?? []).filter { activeTargets.contains($0["id"] as? String ?? "") }
         sections["identities"] = ["source": dbStatus, "duplicatesPreserved": true,
             "included": selected.prefix(maxEntries).map { row in
                 row.filter { identityKeys.contains($0.key) && ($0.value is String || $0.value is Bool) }
             }, "truncated": selected.count > maxEntries] as [String: Any]
-        sections["runtime"] = targets.map { id -> [String: Any] in
+        sections["runtime"] = activeTargets.map { id -> [String: Any] in
             let app = "Container/Applications/\(id).app"
             var result: [String: Any] = ["id": id, "files": []]
             do {
@@ -102,11 +126,11 @@ enum GuestProvenanceDiagnostic {
             } catch { result["error"] = String(describing: error) }
             return result
         }
-        sections["originals"] = targets.map { reader.file("Originals/\($0).ipa", macho: false) }
+        sections["originals"] = activeTargets.map { reader.file("Originals/\($0).ipa", macho: false) }
         let docs = documents ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let backupReader = Reader(root: docs, trustedHome: trustedHome)
-        sections["backups"] = targets.map { backupReader.directoryMetadata("Backups/" + $0) }
-        sections["notesQuarantine"] = targets.map { id -> [String: Any] in
+        sections["backups"] = activeTargets.map { backupReader.directoryMetadata("Backups/" + $0) }
+        sections["notesQuarantine"] = activeTargets.map { id -> [String: Any] in
             var entries: [[String: Any]] = []
             for base in ["Library/Application Support", "Library/Caches"] {
                 let parent = "Container/Data/" + id + "/" + base
@@ -128,6 +152,7 @@ enum GuestProvenanceDiagnostic {
         return ["schema": 1, "createdUTC": ISO8601DateFormatter().string(from: Date()),
                 "hostVersion": bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
                 "hostBuild": bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
+                "targets": activeTargets,
                 "included": sections,
                 "excluded": ["preferences", "cookies", "keychain", "auth contents", "full apps database",
                              "data contents and recursive hashes", "backup/quarantine payloads",

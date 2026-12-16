@@ -8,31 +8,82 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
 static int mh_attempted, mh_homefd = -1;
 static char mh_home[PATH_MAX], mh_tmp[PATH_MAX], mh_cache[PATH_MAX];
+static char mh_last_error[128] = "host_capture_not_run";
 static struct stat mh_identity, mh_roots_identity[2];
 static int mh_roots_fd[2] = {-1, -1};
+const char *MirsaHostRootsLastError(void) { return mh_last_error; }
 static int mh_same(struct stat a, struct stat b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino &&
         (a.st_mode & S_IFMT) == (b.st_mode & S_IFMT);
+}
+static int mh_resolve_dir(const char *path, char *out, size_t out_sz) {
+    if (!path || out_sz < PATH_MAX) return 0;
+    if (realpath(path, out)) return 1;
+#ifdef F_GETPATH
+    int saved_err = errno;
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        int rc = fcntl(fd, F_GETPATH, out);
+        int getpath_err = errno;
+        close(fd);
+        if (rc == 0) return 1;
+        errno = getpath_err;
+    } else {
+        errno = saved_err;
+    }
+#endif
+    return 0;
 }
 // Called only at entry, before the guest loader can mutate process globals.
 void MirsaHostRootsCapture(const char *home, const char *initialHome) {
     if (mh_attempted++) return;
     char real[PATH_MAX], initial[PATH_MAX]; struct stat named, opened;
-    if (!home || !initialHome || !realpath(home, real) || !realpath(initialHome, initial) ||
-        strcmp(real, initial) || strstr(real, "/AirCardApps/") || strstr(real, "/Container/Data") ||
-        !strcmp(real, "/") || lstat(real, &named) || !S_ISDIR(named.st_mode)) return;
+    if (!home || !initialHome) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_capture_rejected_args");
+        return;
+    }
+    if (!mh_resolve_dir(home, real, sizeof(real))) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_resolve_home_errno=%d", errno);
+        return;
+    }
+    if (!mh_resolve_dir(initialHome, initial, sizeof(initial))) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_resolve_initial_errno=%d", errno);
+        return;
+    }
+    if (strcmp(real, initial)) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_home_env_mismatch");
+        return;
+    }
+    if (strstr(real, "/AirCardApps/") || strstr(real, "/Container/Data") || !strcmp(real, "/")) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_path_inside_guest");
+        return;
+    }
+    if (lstat(real, &named) || !S_ISDIR(named.st_mode)) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_lstat_errno=%d", errno);
+        return;
+    }
     // Require only the OS container itself, never sandbox-inaccessible /var/mobile ancestors.
     int fd = open(real, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0) return;
-    if (fstat(fd, &opened) || !mh_same(named, opened)) { close(fd); return; }
+    if (fd < 0) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_open_errno=%d", errno);
+        return;
+    }
+    if (fstat(fd, &opened) || !mh_same(named, opened)) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_stat_mismatch");
+        close(fd);
+        return;
+    }
     mh_homefd = fd; mh_identity = opened;
     strcpy(mh_home, real);
     if (snprintf(mh_tmp, sizeof(mh_tmp), "%s/tmp", real) >= (int)sizeof(mh_tmp) ||
         snprintf(mh_cache, sizeof(mh_cache), "%s/Library/Caches", real) >= (int)sizeof(mh_cache)) {
+        snprintf(mh_last_error, sizeof(mh_last_error), "host_path_too_long");
         close(fd); mh_homefd = -1; return;
     }
+    snprintf(mh_last_error, sizeof(mh_last_error), "ok");
     int library = openat(fd, "Library", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     mh_roots_fd[0] = openat(fd, "tmp", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (library >= 0) {

@@ -13,13 +13,22 @@ extern "C" {
     fn MirsaInstallOwnedCreate(operation: *const std::ffi::c_char) -> *mut std::ffi::c_void;
     fn MirsaInstallOwnedPath(handle: *mut std::ffi::c_void) -> *const std::ffi::c_char;
     fn MirsaInstallOwnedFinish(handle: *mut std::ffi::c_void) -> i32;
+    fn MirsaInstallOwnedLastError() -> *const std::ffi::c_char;
 }
 impl InstallWorkspace {
     pub(crate) fn new() -> Result<Self, String> {
         #[cfg(target_os = "ios")]
         unsafe {
             let handle = MirsaInstallOwnedCreate(b"rust-install\0".as_ptr().cast());
-            if handle.is_null() { return Err("Trusted install ownership is unavailable".into()); }
+            if handle.is_null() {
+                let err_ptr = MirsaInstallOwnedLastError();
+                let reason = if !err_ptr.is_null() {
+                    std::ffi::CStr::from_ptr(err_ptr).to_string_lossy().into_owned()
+                } else {
+                    "unknown".to_string()
+                };
+                return Err(format!("Trusted install ownership is unavailable ({reason})"));
+            }
             let path = MirsaInstallOwnedPath(handle);
             if path.is_null() {
                 MirsaInstallOwnedFinish(handle);

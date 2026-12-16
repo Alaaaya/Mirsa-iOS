@@ -142,6 +142,17 @@ enum MirsaGuestFileInventory55 {
                          "link_policy": "never followed; target metadata unverified",
                          "ownership": "host-root ownership is not inferred"], terminal: true)
         try writer.walk(fd: guest, path: parts.joined(separator: "/"), depth: 0, hostRoot: false)
+        if !writer.stopped {
+            let appParts = ["Library", "Application Support", "AirCardApps", "Container", "Applications", bundleID + ".app"]
+            do {
+                let appFD = try pin(home, appParts)
+                defer { close(appFD) }
+                try writer.walk(fd: appFD, path: appParts.joined(separator: "/"), depth: 0, hostRoot: false)
+            } catch let failure as Failure where failure.code != ENOENT {
+                try writer.emit(["record": "error", "path": appParts.joined(separator: "/"),
+                                 "classification": errorKind(failure.code), "errno": Int(failure.code)])
+            } catch {}
+        }
         for root in [["Library", "Application Support"], ["Library", "Caches"], ["tmp"]] {
             if writer.stopped { break }
             do {

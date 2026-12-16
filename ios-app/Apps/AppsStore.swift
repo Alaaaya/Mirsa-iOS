@@ -604,6 +604,8 @@ final class AppsStore: ObservableObject {
             current: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
         ud.removeObject(forKey: "mirsa.install.selfTargetBuild")
         ud.removeObject(forKey: "mirsa.install.selfPreviousBuild")
+        // Disarm removed temporary Notes probe UI flag using host prefs.
+        ud.removeObject(forKey: "mirsa.notesProbe.nextGuestID")
         legacyInstallDiagnostics = MirsaDiagnosticPrivacy.migrateInstallBreadcrumbs(ud)
         // Self-renewal keeps the same build number, so its receipt is the
         // installed profile (new UUID, later expiry), checked once here.
@@ -1070,7 +1072,7 @@ final class AppsStore: ObservableObject {
 
     private var containerReplacementInFlight: String?
 
-    static func containerIsLoadedOrLaunching(_ id: String) -> Bool {
+    private static func containerIsLoadedOrLaunching(_ id: String) -> Bool {
         let app = appDir(id).standardizedFileURL.resolvingSymlinksInPath().path
         if let requested = UserDefaults.standard.string(forKey: "aircard.guest.bundlePath"),
            URL(fileURLWithPath: requested).standardizedFileURL.resolvingSymlinksInPath().path == app {
@@ -1417,8 +1419,8 @@ final class AppsStore: ObservableObject {
         let previous: ManagedApp
         let oldApp: PublicationIdentity
         let newApp: PublicationIdentity
-        let oldIPA: PublicationIdentity
-        let newIPA: PublicationIdentity
+        let oldIPA: PublicationIdentity?
+        let newIPA: PublicationIdentity?
     }
 
     // Synchronous owner token held across the recovery preview/confirmation sheet.
@@ -1558,7 +1560,9 @@ final class AppsStore: ObservableObject {
             }
         }
         // Each restoration is idempotent. A second interruption resumes safely.
-        try restore(ipa, stagedIPA, journal.oldIPA, journal.newIPA)
+        if let oldIPA = journal.oldIPA, let newIPA = journal.newIPA {
+            try restore(ipa, stagedIPA, oldIPA, newIPA)
+        }
         try restore(app, stagedApp, journal.oldApp, journal.newApp)
         return journal.previous
     }
@@ -1911,6 +1915,120 @@ final class AppsStore: ObservableObject {
         }
     }
 
+    /// Shared staged container re-signing pipeline used by manual re-sign,
+    /// renewal, certificate-change updates, and launch auto-resign.
+    /// Always stages from `originalIPA` (when present) and atomically swaps via
+    /// `RENAME_SWAP` + journal so any failure leaves the working copy untouched.
+    private func performStagedContainerResign(_ app: ManagedApp,
+                                              guardGeneration: Int? = nil,
+                                              launchToken: UInt64? = nil) async -> (outcome: ContainerResignOutcome, app: ManagedApp) {
+        var updated = app
+        guard containerOperationsAllowed() else { return (.failed(error ?? "Container recovery required."), updated) }
+        guard !Self.containerIsLoadedOrLaunching(app.id) else {
+            return (.failed("Close the guest app before re-signing its container."), updated)
+        }
+        guard containerReplacementInFlight == nil else {
+            return (.skipped("Finish or cancel the container editor before re-signing."), updated)
+        }
+        containerReplacementInFlight = app.id
+        defer { if containerReplacementInFlight == app.id { containerReplacementInFlight = nil } }
+        let fm = FileManager.default
+        let liveApp = Self.appDir(app.id)
+        let liveIPA = Self.originalIPA(app.id)
+        let token = UUID().uuidString
+        let work = try? MirsaManagedTmp.begin("container-resign")
+        let stagedApp = liveApp.deletingLastPathComponent().appendingPathComponent(".resign-\(token).app")
+        let journalURL = Self.originals.appendingPathComponent(".container-transaction-" + token + ".json")
+        var journalMayExist = false
+        var retainRecoveryApp = false
+        defer {
+            if let work { MirsaManagedTmp.end(work) }
+            if !retainRecoveryApp { try? fm.removeItem(at: stagedApp) }
+        }
+        do {
+            let signingAccount = account
+            let hostTeam = ownTeamID
+            if fm.fileExists(atPath: liveIPA.path) {
+                guard let work else { throw SideloadError.message("Could not allocate container signing stage.") }
+                let extractDir = work.appendingPathComponent("x", isDirectory: true)
+                let extractedApp = try await Task.detached {
+                    try IPAEditorService.run("extract", input: liveIPA, output: extractDir)
+                    return try IPAEditorService.app(in: extractDir)
+                }.value
+                let info = try IPAEditorService.info(in: extractedApp)
+                guard info["CFBundleIdentifier"] as? String == app.id else {
+                    throw SideloadError.message("The saved IPA does not match this container.")
+                }
+                try fm.moveItem(at: extractedApp, to: stagedApp)
+            } else if fm.fileExists(atPath: liveApp.path) {
+                try fm.copyItem(at: liveApp, to: stagedApp)
+            } else {
+                throw SideloadError.message("The original container is no longer available.")
+            }
+            if let launchToken {
+                guard !Task.isCancelled, MirsaGuestLaunchCurrent(launchToken) != 0,
+                      apps.contains(where: { $0.id == app.id && $0.location == .container }) else {
+                    return (.skipped("Launch cancelled before signing."), updated)
+                }
+            }
+            let stagePath = stagedApp.path
+            let result = try await Task.detached {
+                try SideloadService.containerSign(appDir: stagePath)
+            }.value
+            if let guardGeneration, guardGeneration != accountGeneration {
+                return (.failed("Account changed during renewal."), updated)
+            }
+            if let launchToken {
+                guard !Task.isCancelled, MirsaGuestLaunchCurrent(launchToken) != 0,
+                      UIApplication.shared.applicationState == .active,
+                      apps.contains(where: { $0.id == app.id && $0.location == .container }) else {
+                    return (.skipped("Launch cancelled during signing."), updated)
+                }
+            }
+            if let hostTeam, !hostTeam.isEmpty {
+                guard result["team_id"] as? String == hostTeam, ownTeamID == hostTeam,
+                      signingAccount?.teamID == nil || signingAccount?.teamID == hostTeam else {
+                    throw SideloadError.message("The signing account changed during signing; the original container was retained.")
+                }
+            }
+            guard !Self.containerIsLoadedOrLaunching(app.id),
+                  fm.fileExists(atPath: liveApp.path) else {
+                throw SideloadError.message("Close the guest app before replacing its container.")
+            }
+            try Self.syncPublicationTree(stagedApp)
+            try Self.syncPublicationPath(stagedApp.deletingLastPathComponent())
+            let journal = ContainerPublicationJournal(token: token, previous: app,
+                oldApp: try Self.publicationIdentity(liveApp), newApp: try Self.publicationIdentity(stagedApp),
+                oldIPA: nil, newIPA: nil)
+            journalMayExist = true
+            try Self.writePublicationJournal(journal, to: journalURL)
+            guard renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            try Self.syncPublicationPath(liveApp.deletingLastPathComponent())
+            Self.freshInodes(liveApp)
+            updated.signedSerial = result["cert_serial"] as? String
+            try persistPublicationRecord(updated)
+            try Self.removePublicationJournal(journalURL)
+            journalMayExist = false
+            return (.completed, updated)
+        } catch {
+            let failure = error.localizedDescription
+            if journalMayExist {
+                do {
+                    let previous = try Self.recoverPublication(journalURL)
+                    try persistPublicationRecord(previous)
+                    try Self.removePublicationJournal(journalURL)
+                } catch {
+                    retainRecoveryApp = true
+                    containerRecoveryFailure = error.localizedDescription
+                    return (.failed(failure + " Recovery blocked: " + error.localizedDescription), updated)
+                }
+            }
+            return (.failed(failure), updated)
+        }
+    }
+
     /// Explicit renewal re-signs even with the same certificate. Background checks
     /// may retain the changed-certificate-only fast path.
     @discardableResult
@@ -1929,9 +2047,10 @@ final class AppsStore: ObservableObject {
             let reason = error ?? "Could not prepare the development certificate."
             return containerApps.map { ContainerResignResult(name: $0.name, outcome: .failed(reason)) }
         }
+        let norm = { (s: String?) in String((s ?? "").uppercased().drop(while: { $0 == "0" })) }
         let generation = accountGeneration
         var results: [ContainerResignResult] = []
-        for var a in containerApps {
+        for a in containerApps {
             guard !Task.isCancelled else {
                 results.append(ContainerResignResult(name: a.name, outcome: .failed("Renewal cancelled before attempt.")))
                 continue
@@ -1940,25 +2059,13 @@ final class AppsStore: ObservableObject {
                 results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
                 continue
             }
-            guard force || a.signedSerial != serial else {
+            guard force || a.signedSerial == nil || norm(a.signedSerial) != norm(serial) else {
                 results.append(ContainerResignResult(name: a.name, outcome: .skipped(
                     tr5("Certificate unchanged; not attempted.", "الشهادة ما تغيرت؛ ما جربنا نوقّع.", de: "Zertifikat unverändert; nicht versucht.", ckb: "بڕوانامە نەگۆڕاوە؛ هەوڵ نەدرا.", kmr: "Sertîfîka neguheriye; nehat ceribandin."))))
                 continue
             }
-            let path = Self.appDir(a.id).path
-            do {
-                let o = try await Task.detached(operation: { try SideloadService.containerSign(appDir: path) }).value
-                guard generation == accountGeneration else {
-                    results.append(ContainerResignResult(name: a.name, outcome: .failed("Account changed during renewal.")))
-                    continue
-                }
-                Self.freshInodes(Self.appDir(a.id))
-                a.signedSerial = o["cert_serial"] as? String
-                upsert(a)
-                results.append(ContainerResignResult(name: a.name, outcome: .completed))
-            } catch {
-                results.append(ContainerResignResult(name: a.name, outcome: .failed(error.localizedDescription)))
-            }
+            let res = await performStagedContainerResign(a, guardGeneration: generation)
+            results.append(ContainerResignResult(name: a.name, outcome: res.outcome))
         }
         return results
     }
@@ -1989,18 +2096,17 @@ final class AppsStore: ObservableObject {
         }
         busy = L.t("busy.signing"); defer { busy = nil }
         guard await ensureSession() else { return .failed(error ?? L.t("err.notSignedIn")) }
-        var a = app
-        let path = Self.appDir(a.id).path
-        do {
-            let o = try await Task.detached { try SideloadService.containerSign(appDir: path) }.value
-            a.signedSerial = o["cert_serial"] as? String
-            upsert(a)
+        let res = await performStagedContainerResign(app)
+        switch res.outcome {
+        case .completed:
             outcome = .success
             return .completed
-        } catch {
-            outcome = MirsaCompletionFeedback.outcome(for: error)
-            self.error = error.localizedDescription
-            return .failed(error.localizedDescription)
+        case .failed(let reason):
+            outcome = MirsaCompletionFeedback.outcome(for: SideloadError.message(reason))
+            self.error = reason
+            return .failed(reason)
+        case .skipped(let reason):
+            return .skipped(reason)
         }
     }
 
@@ -2312,7 +2418,8 @@ final class AppsStore: ObservableObject {
         defer { busy = nil }
         let fm = FileManager.default
         guard let ownership = "swift-self".withCString({ MirsaInstallOwnedCreate($0) }) else {
-            error = "Self install stopped: trusted install ownership is unavailable."
+            let reason = MirsaInstallOwnedLastError().map { String(cString: $0) } ?? "unknown"
+            error = "Self install stopped: trusted install ownership is unavailable (\(reason))."
             return
         }
         defer { _ = MirsaInstallOwnedFinish(ownership) }
@@ -2445,7 +2552,8 @@ final class AppsStore: ObservableObject {
             // Signed with an older certificate (or never re-signed since Mirsa
             // changed): sign again with the current one before loading it.
             let norm = { (s: String?) in String((s ?? "").uppercased().drop(while: { $0 == "0" })) }
-            if let cur = account?.certSerial, !cur.isEmpty, norm(app.signedSerial) != norm(cur) {
+            if let cur = account?.certSerial, !cur.isEmpty,
+               (app.signedSerial == nil || norm(app.signedSerial) != norm(cur)) {
                 // Claim the launch-signing operation before scheduling its task.
                 busy = L.t("busy.signing")
                 guestLaunchSigningToken = token
@@ -2457,25 +2565,21 @@ final class AppsStore: ObservableObject {
                             busy = nil
                         }
                     }
-                    var a = app
-                    let path = Self.appDir(a.id).path
-                    do {
-                        let o = try await Task.detached { try SideloadService.containerSign(appDir: path) }.value
-                        guard !Task.isCancelled, MirsaGuestLaunchCurrent(token) != 0,
-                              guestLaunchSigningToken == token,
-                              accountGeneration == signingAccountGeneration,
-                              UIApplication.shared.applicationState == .active,
-                              apps.contains(where: { $0.id == app.id && $0.location == .container }) else { return }
-                        Self.freshInodes(Self.appDir(a.id))
-                        a.signedSerial = o["cert_serial"] as? String
-                        upsert(a)
-                        if guestLaunchSigningToken == token { guestLaunchSigningToken = nil; busy = nil }
-                        confirmLaunch(a, token: token)
-                    } catch {
-                        if MirsaGuestLaunchCurrent(token) != 0 {
-                            cancelGuestLaunch()
-                            self.error = error.localizedDescription
-                        }
+                    let res = await performStagedContainerResign(app, guardGeneration: signingAccountGeneration, launchToken: token)
+                    guard !Task.isCancelled, MirsaGuestLaunchCurrent(token) != 0,
+                          guestLaunchSigningToken == token,
+                          accountGeneration == signingAccountGeneration,
+                          UIApplication.shared.applicationState == .active,
+                          apps.contains(where: { $0.id == app.id && $0.location == .container }) else { return }
+                    if guestLaunchSigningToken == token { guestLaunchSigningToken = nil; busy = nil }
+                    switch res.outcome {
+                    case .completed:
+                        confirmLaunch(res.app, token: token)
+                    case .failed(let reason):
+                        cancelGuestLaunch()
+                        self.error = reason
+                    case .skipped:
+                        cancelGuestLaunch()
                     }
                 }
                 return
@@ -2510,12 +2614,12 @@ final class AppsStore: ObservableObject {
         d.set(String(token), forKey: "aircard.guest.launchOwner")
         d.set(Self.appDir(app.id).path, forKey: "aircard.guest.bundlePath")
         d.set(Self.dataDir(app.id).path, forKey: "aircard.guest.dataPath")
+        d.set(Date().timeIntervalSince1970, forKey: "aircard.guest.launchRequestedAt")
         d.removeObject(forKey: "aircard.guest.lastError")
         d.synchronize()
 
-        // Like LiveContainer: ask iOS to open Mirsa again and end this
-        // process; it comes straight back with the guest app.
-        // If we are still alive after a moment, fall back to the notification.
+        // Only use LSApplicationWorkspace relaunch when supported (e.g. suspended/entitled).
+        // When active without launch entitlements, fall straight to the verified notification handoff.
         if MirsaRelaunchSelf(token) != 0 {
             Task { @MainActor in
                 do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
@@ -2535,6 +2639,8 @@ final class AppsStore: ObservableObject {
             Task { @MainActor in
                 guard MirsaGuestLaunchCurrent(token) != 0 else { return }
                 guard granted else {
+                    self.error = tr("Allow notifications in Settings so Mirsa can switch into \(app.name), or tap the Mirsa icon after closing.",
+                                    "فعّل الإشعارات من الإعدادات ليقدر مرسى يبدّل إلى \(app.name)، أو افتح مرسى مباشرة.")
                     self.cancelGuestLaunch()
                     return
                 }
@@ -2617,6 +2723,8 @@ private func MirsaInstallOwnedCreate(_ operation: UnsafePointer<CChar>) -> Unsaf
 private func MirsaInstallOwnedPath(_ handle: UnsafeMutableRawPointer) -> UnsafePointer<CChar>?
 @_silgen_name("MirsaInstallOwnedFinish")
 private func MirsaInstallOwnedFinish(_ handle: UnsafeMutableRawPointer) -> Int32
+@_silgen_name("MirsaInstallOwnedLastError")
+private func MirsaInstallOwnedLastError() -> UnsafePointer<CChar>?
 
 @_silgen_name("MirsaKernelCheck")
 func MirsaKernelCheck(_ path: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
