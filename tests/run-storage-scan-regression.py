@@ -110,7 +110,7 @@ final class Probe: @unchecked Sendable {
         precondition(!Thread.isMainThread)
         lock.lock()
         let firstInScan = (category == MirsaStorageCategory.scanOrder.first)
-        if firstInScan || customHandler == nil { calls += 1 }
+        if firstInScan { calls += 1 }
         active += 1; peak = max(peak, active)
         let shouldBlock = blockOnFirstCategory && firstInScan
         let handler = customHandler
