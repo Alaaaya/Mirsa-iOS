@@ -133,22 +133,25 @@ static int mi_bound_anchor_stat(int home, const char *anchor_rel, struct stat *o
     }
     return -1;
 }
+static int mi_stat_eq_ids(const struct stat *s, uint64_t dev, uint64_t ino) {
+    return (uint64_t)s->st_dev == dev && (uint64_t)s->st_ino == ino;
+}
 static int mi_bound(MIWorkspace *w) {
     int home = MirsaHostHomeDupFD();
     struct stat h,a,o,d,n,l;
     int ok = home >= 0 && !fstat(home,&h) &&
-        h.st_dev == w->receipt.home_dev && h.st_ino == w->receipt.home_ino &&
+        mi_stat_eq_ids(&h, w->receipt.home_dev, w->receipt.home_ino) &&
         !fstat(w->anchor,&a) && !mi_bound_anchor_stat(home, w->anchor_rel, &n) && mi_same(a,n) &&
-        a.st_dev == w->receipt.anchor_dev && a.st_ino == w->receipt.anchor_ino &&
+        mi_stat_eq_ids(&a, w->receipt.anchor_dev, w->receipt.anchor_ino) &&
         !fstat(w->op,&o) && !fstatat(w->anchor,w->name,&n,AT_SYMLINK_NOFOLLOW) && mi_same(o,n) &&
-        o.st_dev == w->receipt.op_dev && o.st_ino == w->receipt.op_ino &&
+        mi_stat_eq_ids(&o, w->receipt.op_dev, w->receipt.op_ino) &&
         !fstat(w->lease,&l) && !fstatat(w->op,"lease",&n,AT_SYMLINK_NOFOLLOW) && mi_same(l,n) &&
-        l.st_dev == w->receipt.lease_dev && l.st_ino == w->receipt.lease_ino;
+        mi_stat_eq_ids(&l, w->receipt.lease_dev, w->receipt.lease_ino);
     if (home >= 0) close(home);
     if (!ok) return 0;
     if (fstatat(w->op,"data",&d,AT_SYMLINK_NOFOLLOW))
         return errno == ENOENT; // deletion completed before receipt retirement
-    return S_ISDIR(d.st_mode) && d.st_dev == w->receipt.data_dev && d.st_ino == w->receipt.data_ino;
+    return S_ISDIR(d.st_mode) && mi_stat_eq_ids(&d, w->receipt.data_dev, w->receipt.data_ino);
 }
 // Bounded no-follow descent. Links are unlinked, never dereferenced. A changed
 // inode/mount or an exhausted budget leaves the receipt for a later safe retry.
