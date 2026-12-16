@@ -15,7 +15,7 @@ struct MirsaTempCleanRow: View {
             } label: {
                 HStack {
                     Text(tr("Clean temporary files", "تنظيف الملفات المؤقتة", ckb: "پاککردنەوەی فایلە کاتییەکان", kmr: "Pelên demkî paqij bike"))
-                        .foregroundStyle(MirsaPalette.text)
+                        .foregroundStyle(MirsaPalette.textPrimary)
                     Spacer()
                     if cleaning {
                         ProgressView()
