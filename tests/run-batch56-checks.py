@@ -230,7 +230,17 @@ import Darwin
             # 7. Run embedded tweak grouping + TikDog/BHTikTokPlus5 checks on Darwin swiftc.
             subprocess.run(
                 ["python3", str(ROOT / "scripts/tests/embedded_tweak_plan_test.py")],
-                env={**os.environ, "SWIFTC": swiftc}, check=True, timeout=90
+                env={**os.environ, "SWIFTC": swiftc, "SDKROOT": sdk, "SWIFTC_SDK": sdk}, check=True, timeout=90
+            )
+
+            # 7b. Verify ObjC entry point main.m + GuestLoader.m syntax on iphoneos SDK before Xcode build.
+            iphone_sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+            iphone_cc = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--find", "clang"], text=True).strip()
+            subprocess.run(
+                [iphone_cc, "-fobjc-arc", "-fmodules", "-fsyntax-only", "-target", "arm64-apple-ios18.0",
+                 "-isysroot", iphone_sdk, "-Werror=implicit-function-declaration",
+                 str(ROOT / "ios-app/Apps/main.m"), str(ROOT / "ios-app/Apps/GuestLoader.m")],
+                check=True, timeout=60
             )
 
             # 8. Compile & execute MirsaShareValidation & InjectionCapabilities methodState tests on Darwin.

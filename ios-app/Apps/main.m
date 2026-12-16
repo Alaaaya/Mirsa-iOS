@@ -9,21 +9,22 @@
 extern int MirsaGuestLaunchIfRequested(int argc, char *argv[]);
 extern void mirsa_swift_main(void);
 
+static NSString *MirsaNormalizeRootPath(NSString *p) {
+    if (!p) return nil;
+    NSString *r = p.stringByResolvingSymlinksInPath;
+    if ([r hasPrefix:@"/var/"]) r = [@"/private" stringByAppendingString:r];
+    while ([r hasSuffix:@"/"] && r.length > 1) r = [r substringToIndex:r.length - 1];
+    return r;
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
-        NSString *normalize = ^NSString *(NSString *p) {
-            if (!p) return nil;
-            NSString *r = p.stringByResolvingSymlinksInPath;
-            if ([r hasPrefix:@"/var/"]) r = [@"/private" stringByAppendingString:r];
-            while ([r hasSuffix:@"/"] && r.length > 1) r = [r substringToIndex:r.length - 1];
-            return r;
-        };
-        NSString *home = normalize(NSHomeDirectory());
+        NSString *home = MirsaNormalizeRootPath(NSHomeDirectory());
         // Only the canonical OS application-data container is an acceptable anchor.
         NSString *prefix = @"/private/var/mobile/Containers/Data/Application/";
         NSString *leaf = [home substringFromIndex:MIN(home.length, prefix.length)];
         const char *fixed = getenv("CFFIXED_USER_HOME");
-        NSString *fixedNorm = fixed ? normalize([NSString stringWithUTF8String:fixed]) : nil;
+        NSString *fixedNorm = fixed ? MirsaNormalizeRootPath([NSString stringWithUTF8String:fixed]) : nil;
         BOOL fixedMatches = !fixed || [fixedNorm isEqualToString:home];
         if ([home hasPrefix:prefix] && [[NSUUID alloc] initWithUUIDString:leaf] && fixedMatches)
             MirsaHostRootsCapture(home.fileSystemRepresentation, getenv("HOME"));

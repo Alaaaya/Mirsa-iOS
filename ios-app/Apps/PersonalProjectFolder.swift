@@ -553,7 +553,7 @@ enum MirsaSharePresenter {
         _ urls: [URL],
         sourceView: UIView? = nil,
         afterMenuDismissal: Bool = false,
-        completion: @escaping @MainActor (Result<Void, Error>) -> Void = { _ in }
+        completion: @escaping @MainActor @Sendable (Result<Void, Error>) -> Void = { _ in }
     ) {
         let validated: [URL]
         do {

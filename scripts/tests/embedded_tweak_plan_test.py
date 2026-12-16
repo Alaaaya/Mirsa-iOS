@@ -92,5 +92,10 @@ with tempfile.TemporaryDirectory(prefix="mirsa55-plan-") as directory:
     source = directory / "main.swift"
     binary = directory / "test"
     source.write_text(stub + models + plan + tests)
-    subprocess.run([swift, str(source), "-o", str(binary)], check=True)
+    sdk = os.environ.get("SWIFTC_SDK") or os.environ.get("SDKROOT")
+    cmd = [swift]
+    if sdk:
+        cmd += ["-sdk", sdk]
+    cmd += [str(source), "-o", str(binary)]
+    subprocess.run(cmd, check=True)
     subprocess.run([str(binary)], check=True)
