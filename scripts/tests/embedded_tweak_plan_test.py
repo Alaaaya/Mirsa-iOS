@@ -53,8 +53,38 @@ let legacyJSON = """
 {"id":"old","owner":"App","loadPath":"@rpath/Ordinary.dylib","kind":"load","bundledPath":"Frameworks/Ordinary.dylib","provenance":"bundledDependency","slices":[]}
 """
 let legacy = try JSONDecoder().decode(ExistingProjectLibrary.self, from: Data(legacyJSON.utf8))
-precondition(legacy.tweakIdentity == nil && legacy.injectionEvidence == nil)
+precondition(legacy.tweakIdentity == nil && legacy.injectionEvidence == nil && legacy.associatedBundles == nil)
 precondition(ExistingLibraryPlan.tweakGroups([legacy]).isEmpty)
+
+// Root tikdog.dylib + TikDog.bundle pairing + BHTikTokPlus 5 preservation via mergedDetected:
+let tikdogMain = ExistingProjectLibrary(
+    id: "Main|@executable_path/tikdog.dylib", owner: "Main",
+    loadPath: "@executable_path/tikdog.dylib", kind: "load",
+    bundledPath: "tikdog.dylib", provenance: "bundledDependency", slices: ["100000c:0"],
+    tweakIdentity: "embedded:tikdog.dylib:tikhash", injectionEvidence: "machoLoadOrFrameworksTweak",
+    associatedBundles: ["TikDog.bundle"]
+)
+let tikdogExt = ExistingProjectLibrary(
+    id: "PlugIns/Share.appex/Share|@executable_path/tikdog.dylib", owner: "PlugIns/Share.appex/Share",
+    loadPath: "@executable_path/tikdog.dylib", kind: "load",
+    bundledPath: "tikdog.dylib", provenance: "bundledDependency", slices: ["100000c:0"],
+    tweakIdentity: "embedded:tikdog.dylib:tikhash", injectionEvidence: "machoLoadOrFrameworksTweak",
+    associatedBundles: ["TikDog.bundle"]
+)
+let bhTweaks = ["BHTikTokPlus.dylib", "BH++Fix.dylib", "AutoCacheDelete.dylib", "RyukGram.dylib", "asignpatch.dylib"].enumerated().map { idx, file in
+    lib("main|\(file)", "App", "@executable_path/Frameworks/\(file)", "embedded:\(file):bh\(idx)", "Frameworks/\(file)")
+}
+let merged = ExistingLibraryPlan.mergedDetected(existing: bhTweaks, injected: [tikdogMain, tikdogExt])
+let mergedGroups = ExistingLibraryPlan.tweakGroups(merged)
+precondition(mergedGroups.count == 6, "5 BHTikTokPlus tweaks + 1 deduped tikdog group")
+let tikdogGroup = mergedGroups.first { $0.id == "embedded:tikdog.dylib:tikhash" }!
+precondition(tikdogGroup.name == "tikdog")
+precondition(tikdogGroup.associatedBundles == ["TikDog.bundle"])
+precondition(tikdogGroup.associatedBundleNote == "Bundle: TikDog.bundle")
+precondition(tikdogGroup.entries.count == 2)
+precondition(tikdogGroup.targetNote == "Targets: main + 1 extensions")
+precondition(!tikdogGroup.canRemove)
+
 print("Mirsa55 production grouping and all-target selection checks passed")
 '''
 with tempfile.TemporaryDirectory(prefix="mirsa55-plan-") as directory:

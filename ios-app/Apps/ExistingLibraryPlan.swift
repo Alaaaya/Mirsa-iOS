@@ -113,8 +113,29 @@ enum ExistingLibraryPlan {
         var representative: ExistingProjectLibrary { entries[0] }
         var name: String {
             let path = representative.bundledPath ?? representative.loadPath
-            let name = URL(fileURLWithPath: path).lastPathComponent
-            return name.hasSuffix(".dylib") ? String(name.dropLast(6)) : name
+            let last = URL(fileURLWithPath: path).lastPathComponent
+            return last.lowercased().hasSuffix(".dylib") ? String(last.dropLast(6)) : last
+        }
+        var associatedBundles: [String] {
+            var seen = Set<String>()
+            var out: [String] = []
+            for entry in entries {
+                for bundle in entry.associatedBundles ?? [] where !bundle.isEmpty {
+                    if seen.insert(bundle).inserted { out.append(bundle) }
+                }
+            }
+            return out.sorted()
+        }
+        var associatedBundleNote: String? {
+            let bundles = associatedBundles
+            guard !bundles.isEmpty else { return nil }
+            let joined = bundles.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", ")
+            return tr5("Bundle: \(joined)", "الحزمة المرافقة: \(joined)", de: "Bundle: \(joined)", ckb: "گورزەی هاوپێچ: \(joined)", kmr: "Pakêta pêve: \(joined)")
+        }
+        var canRemove: Bool {
+            entries.allSatisfy {
+                $0.bundledPath != nil && $0.tweakIdentity != nil && $0.injectionEvidence == "recognizedNameOrDirectHookDependency"
+            }
         }
         private var targetNames: Set<String> {
             Set(entries.map { entry in
@@ -149,6 +170,38 @@ enum ExistingLibraryPlan {
         let grouped = Dictionary(grouping: candidates, by: { $0.tweakIdentity! })
         return grouped.map { TweakGroup(id: $0.key, entries: $0.value.sorted { $0.id < $1.id }) }
             .sorted { ($0.name, $0.id) < ($1.name, $1.id) }
+    }
+
+    /// Merges strict removable `existing_libraries` rows with broader read-only `injected_dylibs`
+    /// rows (e.g. root `.dylib` + companion `.bundle`), preserving every removable entry and exact identity.
+    static func mergedDetected(existing: [ExistingProjectLibrary], injected: [ExistingProjectLibrary]) -> [ExistingProjectLibrary] {
+        var bundleMap: [String: [String]] = [:]
+        for item in injected {
+            let bundles = item.associatedBundles ?? []
+            guard !bundles.isEmpty else { continue }
+            if let bp = item.bundledPath { bundleMap[bp.lowercased(), default: []].append(contentsOf: bundles) }
+            if let tid = item.tweakIdentity { bundleMap[tid, default: []].append(contentsOf: bundles) }
+        }
+        var merged: [ExistingProjectLibrary] = existing.map { row in
+            var copy = row
+            var extra = copy.associatedBundles ?? []
+            if let bp = copy.bundledPath, let found = bundleMap[bp.lowercased()] { extra.append(contentsOf: found) }
+            if let tid = copy.tweakIdentity, let found = bundleMap[tid] { extra.append(contentsOf: found) }
+            if !extra.isEmpty {
+                copy.associatedBundles = Array(Set(extra)).sorted()
+            }
+            return copy
+        }
+        let existingPaths = Set(existing.compactMap { $0.bundledPath?.lowercased() })
+        let existingIdentities = Set(existing.compactMap { $0.tweakIdentity })
+        var seenIDs = Set(existing.map(\.id))
+        for item in injected {
+            let pathCovered = item.bundledPath.map { existingPaths.contains($0.lowercased()) } ?? false
+            let identityCovered = item.tweakIdentity.map { existingIdentities.contains($0) } ?? false
+            if pathCovered || identityCovered { continue }
+            if seenIDs.insert(item.id).inserted { merged.append(item) }
+        }
+        return merged
     }
 
     static func isRemovalSelected(_ group: TweakGroup, in edits: [ExistingLibraryEdit]) -> Bool {
@@ -206,21 +259,30 @@ struct ExistingLibrariesCard: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(group.name).font(.subheadline.bold()).lineLimit(2)
                             Text(group.targetNote).font(.caption2).foregroundStyle(.secondary)
+                            if let bundleNote = group.associatedBundleNote {
+                                Text(bundleNote).font(.caption2).foregroundStyle(.secondary)
+                            }
                             if groups.filter({ $0.name == group.name }).count > 1 {
                                 Text((group.representative.bundledPath ?? "") + " · " + String(group.id.suffix(8)))
                                     .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 4)
-                        Toggle(isOn: Binding(
-                            get: { ExistingLibraryPlan.isRemovalSelected(group, in: edits) },
-                            set: { edits = ExistingLibraryPlan.setRemoval($0, group: group, in: edits) }
-                        )) {
-                            Text(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin"))
-                                .font(.caption.weight(.semibold))
+                        if group.canRemove {
+                            Toggle(isOn: Binding(
+                                get: { ExistingLibraryPlan.isRemovalSelected(group, in: edits) },
+                                set: { edits = ExistingLibraryPlan.setRemoval($0, group: group, in: edits) }
+                            )) {
+                                Text(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin"))
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .fixedSize().tint(.red)
+                            .accessibilityLabel(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin") + " " + group.name)
+                        } else {
+                            Text(tr5("Detected", "مكتشفة", de: "Erkannt", ckb: "دۆزرایەوە", kmr: "Hat dîtin"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
                         }
-                        .fixedSize().tint(.red)
-                        .accessibilityLabel(tr5("Remove", "إزالة", de: "Entfernen", ckb: "لابردن", kmr: "Rakirin") + " " + group.name)
                     }
                     .padding(.vertical, 6)
                     if group.id != groups.last?.id { Divider().opacity(0.35) }

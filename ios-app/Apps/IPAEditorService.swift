@@ -275,6 +275,27 @@ enum IPAEditorService {
         }
     }
 
+    static func injectedDylibs(in app: URL) throws -> [ExistingProjectLibrary] {
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("injected-dylibs-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: out) }
+        try run("injected_dylibs", input: app, output: out)
+        guard let size = try out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 * 1024 else {
+            throw SideloadError.message("Injected dylib inspection exceeds safe limits.")
+        }
+        return try RuntimeOriginalIPA.diagnosticParse(stage: "read-injected-dylibs", file: "injected.json") {
+            try JSONDecoder().decode([ExistingProjectLibrary].self, from: Data(contentsOf: out))
+        }
+    }
+
+    static func detectedEmbeddedTweaks(in app: URL) throws -> [ExistingProjectLibrary] {
+        let injected = (try? injectedDylibs(in: app)) ?? []
+        if let strict = try? existingLibraries(in: app) {
+            return ExistingLibraryPlan.mergedDetected(existing: strict, injected: injected)
+        }
+        if !injected.isEmpty { return injected }
+        return try existingLibraries(in: app)
+    }
+
     /// Export a bundled file from a fresh, unmodified extraction. Never follow paths outside the app.
     static func exportExistingLibrary(_ library: ExistingProjectLibrary, from ipa: URL) throws -> URL {
         let fm = FileManager.default

@@ -95,7 +95,9 @@ struct BundleFileBrowserView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                     Spacer()
                     if !selected.isEmpty {
-                        ShareLink(items: selectedURLs) {
+                        Button {
+                            shareSelection(selectedURLs)
+                        } label: {
                             Label(MirsaTr.ft("Share"), systemImage: "square.and.arrow.up")
                         }
                     }
@@ -203,9 +205,9 @@ struct BundleFileBrowserView: View {
                 if isMachOFile(e) {
                     Button { dumpFile(e) } label: { Label(MirsaTr.ft("Class dump"), systemImage: "list.bullet.rectangle") }
                 }
-                if let url = try? manager.fileURL(of: e.path) {
-                    ShareLink(item: url) { Label(MirsaTr.ft("Share"), systemImage: "square.and.arrow.up") }
-                }
+                Button {
+                    shareEntry(e)
+                } label: { Label(MirsaTr.ft("Share"), systemImage: "square.and.arrow.up") }
                 if reason == nil {
                     Button(role: .destructive) { confirmDelete = e } label: { Label(MirsaTr.ft("Delete"), systemImage: "trash") }
                 }
@@ -352,6 +354,23 @@ struct BundleFileBrowserView: View {
     private func toggleSelection(_ e: BundleEntry) {
         if selected.contains(e.path) { selected.remove(e.path) }
         else { selected.insert(e.path) }
+    }
+
+    private func shareEntry(_ entry: BundleEntry) {
+        do {
+            let url = try manager.fileURL(of: entry.path)
+            MirsaSharePresenter.present([url], afterMenuDismissal: true) { result in
+                if case .failure(let err) = result { self.error = err.localizedDescription }
+            }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func shareSelection(_ urls: [URL]) {
+        MirsaSharePresenter.present(urls) { result in
+            if case .failure(let err) = result { self.error = err.localizedDescription }
+        }
     }
 
     /// URLs of the selected entries (files only — folders cannot be shared).

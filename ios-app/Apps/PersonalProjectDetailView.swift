@@ -449,14 +449,16 @@ struct PersonalProjectDetailView: View {
                 resetInjectionOverride(comp.id)
             }
             AddonMethodList(options: InjectionMethod.allCases.map {
-                AddonMethodOption(id: $0.rawValue, title: $0.title, icon: methodIcon($0), selected: configured && $0 == current, enabled: injectionCaps.isEnabled($0, component: comp.id))
+                let state = injectionCaps.methodState($0, component: comp.id, loading: targetsLoading)
+                return AddonMethodOption(id: $0.rawValue, title: $0.title, icon: methodIcon($0), selected: configured && $0 == current, enabled: state.enabled, disabledReason: state.disabledReason)
             }) { option in
                 var d = draft.injectionMethods ?? [:]; d[comp.id] = option.id; draft.injectionMethods = d
             }
+            if let targetsError, injectionCaps.component(comp.id) == nil {
+                Text(targetsError).font(.caption2).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let current {
-                if configured || injectionCaps.component(comp.id) != nil, let reason = injectionCaps.disabledReason(current, component: comp.id) {
-                    Text(reason).font(.caption2).foregroundStyle(.orange)
-                }
                 switch current {
                 case .direct: targetMenu(comp)
                 case .load_control: targetMenu(comp, method: .load_control)
@@ -465,6 +467,9 @@ struct PersonalProjectDetailView: View {
                 }
             }
             AddonPopoverAction(title: targetsLoading ? tr("Reading app…", "عم أقرأ التطبيق…", ckb: "ئەپەکە دەخوێنرێتەوە…", kmr: "Sepan tê xwendin…") : tr("Reload targets", "إعادة تحميل الأهداف", ckb: "دووبارە بارکردنی ئامانجەکان", kmr: "Armancan ji nû ve bar bike"), icon: "arrow.clockwise", enabled: !targetsLoading) { loadTargets() }
+                .onAppear {
+                    if injectionCaps.component(comp.id) == nil && !targetsLoading { maybeLoadTargets() }
+                }
             replacementControls(comp)
         }
         AddonPopoverDivider()
@@ -717,8 +722,8 @@ struct PersonalProjectDetailView: View {
                 ? personalText("Saved custom target; method follows the global setting. Reset to follow the global main-app default.", "هدف مخصص محفوظ؛ طريقة الحقن حسب الإعداد العام. اختار «حسب الإعداد العام» لترجع للملف الرئيسي.")
                 : personalText("Uses the global setting on the main executable. Choosing a method here overrides it for this add-on only.", "بيستخدم الإعداد العام على الملف الرئيسي. اختيار طريقة هون بيخصص هالإضافة بس.")))
                 .font(.caption2).foregroundStyle(.secondary)
-            // Show why a method is unavailable whether or not it was configured, once this component was inspected.
-            if cc != nil || configured, let reason = injectionCaps.disabledReason(current, component: comp.id), configured || cc != nil {
+            // Show why each unavailable method is blocked instead of silently disabling it.
+            if let reason = injectionCaps.disabledReason(current, component: comp.id, loading: targetsLoading) {
                 Text(reason).font(.caption2).foregroundStyle(.orange)
             }
             switch current {
@@ -804,7 +809,13 @@ struct PersonalProjectDetailView: View {
     }
     private func loadTargets() {
         guard !targetsLoading else { return }
+        if targetDiscovery.hasActiveLease {
+            targetsError = nil
+            targetDiscovery.whenLeaseAvailable { maybeLoadTargets() }
+            return
+        }
         targetsLoading = true
+        targetsError = nil
         // Drop old capabilities first so stale ones can never be used while re-inspecting.
         injectionCaps = InjectionCapabilities()
         targetList = []
@@ -828,15 +839,25 @@ struct PersonalProjectDetailView: View {
                 let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
                 return (list, caps)
         }, complete: { result in
-            guard targetContext == context, targetDiscoveryContext == context else { cancelTargetDiscovery(); return }
+            guard targetContext == context, targetDiscoveryContext == context else {
+                cancelTargetDiscovery()
+                maybeLoadTargets()
+                return
+            }
             targetsLoading = false
             switch result {
-            case .success(let loaded): targetList = loaded.0; injectionCaps = loaded.1
+            case .success(let loaded):
+                targetsError = nil
+                targetList = loaded.0; injectionCaps = loaded.1
             case .failure(InjectionTargetDiscovery.Failure.timeout):
-                message = personalText("Reading targets took too long. Retry using Reload targets. The previous scan must finish first.", "قراءة الأهداف طولت. جرّب إعادة تحميل الأهداف؛ لازم الفحص السابق يوقف أولاً.")
+                let msg = personalText("Reading targets took too long. Retry using Reload targets. The previous scan must finish first.", "قراءة الأهداف طولت. جرّب إعادة تحميل الأهداف؛ لازم الفحص السابق يوقف أولاً.")
+                targetsError = msg; message = msg
             case .failure(InjectionTargetDiscovery.Failure.draining):
-                message = personalText("The previous scan is still stopping. Retry Reload targets shortly.", "الفحص السابق لسه عم يوقف. جرّب إعادة تحميل الأهداف بعد شوي.")
-            case .failure(let error): message = tr5("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)", de: "App-Targets konnten nicht gelesen werden: \(error.localizedDescription)", ckb: "نەتوانرا ئامانجەکانی بەرنامەکە بخوێندرێنەوە: \(error.localizedDescription)", kmr: "Hedefên sepanê nehatin xwendin: \(error.localizedDescription)")
+                targetsError = personalText("The previous scan is still stopping. Retrying automatically…", "الفحص السابق لسه عم يوقف؛ جاري إعادة المحاولة تلقائياً…")
+                targetDiscovery.whenLeaseAvailable { maybeLoadTargets() }
+            case .failure(let error):
+                let msg = tr5("Could not read the app targets: \(error.localizedDescription)", "ما قدرت أقرأ أهداف التطبيق: \(error.localizedDescription)", de: "App-Targets konnten nicht gelesen werden: \(error.localizedDescription)", ckb: "نەتوانرا ئامانجەکانی بەرنامەکە بخوێندرێنەوە: \(error.localizedDescription)", kmr: "Hedefên sepanê nehatin xwendin: \(error.localizedDescription)")
+                targetsError = msg; message = msg
             }
         })
     }
@@ -845,6 +866,7 @@ struct PersonalProjectDetailView: View {
     @State private var injectionCaps = InjectionCapabilities()
     @State private var targetList: [(id: String, kind: String, label: String)] = []
     @State private var targetsLoading = false
+    @State private var targetsError: String?
     @State private var targetDiscovery = InjectionTargetDiscovery()
     @State private var targetContext: String?
     private var targetDiscoveryContext: String {
@@ -856,7 +878,10 @@ struct PersonalProjectDetailView: View {
             visibleComponents().map { $0.id + "|" + stamp($0.url) }.joined(separator: ";")
     }
     private func invalidateChangedTargets() {
-        if targetContext != nil && targetContext != targetDiscoveryContext { cancelTargetDiscovery() }
+        if targetContext != nil && targetContext != targetDiscoveryContext {
+            cancelTargetDiscovery()
+            maybeLoadTargets()
+        }
     }
     private func cancelTargetDiscovery() {
         targetDiscovery.cancel()
@@ -1260,7 +1285,12 @@ struct PersonalProjectDetailView: View {
         #if DEBUG
         if MirsaUITestHarness.active { return }
         #endif
-        if !draft.tweakIDs.isEmpty && injectionCaps.mainTarget == nil { loadTargets() }
+        let comps = visibleComponents()
+        guard !comps.isEmpty else { return }
+        let missingComponent = comps.contains { injectionCaps.component($0.id) == nil }
+        if injectionCaps.mainTarget == nil || targetContext != targetDiscoveryContext || missingComponent {
+            loadTargets()
+        }
     }
     /// Names the failing tweak, method and target for a plan error. (#53, audit b-12)
     private func planMessage(component: TweakComponent, error: InjectionMethodStore.PlanError) -> String {

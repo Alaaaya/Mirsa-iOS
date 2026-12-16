@@ -67,6 +67,26 @@ def main():
     assert "MirsaInstallOwnedLastError" in ownership_h and "MirsaHostRootsLastError" in host_roots_h
     assert "MirsaInstallOwnedLastError" in apps_store and "MirsaInstallOwnedLastError" in rust_ws
 
+    # 4b. Verify TikDog/embedded tweak detection, injection-style reloading/reasons, and extracted-app UIActivityViewController share wiring.
+    ipa_svc = (ROOT / "ios-app/Apps/IPAEditorService.swift").read_text()
+    perf_src = (ROOT / "ios-app/Apps/PersonalProjectPerformance.swift").read_text()
+    editor_src = (ROOT / "ios-app/Apps/IPAEditorView.swift").read_text()
+    detail_src = (ROOT / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
+    addon_src = (ROOT / "ios-app/Apps/AddonRows.swift").read_text()
+    folder_src = (ROOT / "ios-app/Apps/PersonalProjectFolder.swift").read_text()
+    browser_src = (ROOT / "ios-app/Apps/BundleFileBrowserView.swift").read_text()
+    assert "static func detectedEmbeddedTweaks(" in ipa_svc
+    assert "detectedEmbeddedTweaks(in: app)" in perf_src and "detectedEmbeddedTweaks(in: baseline)" in editor_src
+    assert "var disabledReason: String? = nil" in addon_src and "let reason = o.disabledReason" in addon_src
+    assert "injectionCaps.methodState(" in detail_src
+    assert "let missingComponent = comps.contains { injectionCaps.component($0.id) == nil }" in detail_src
+    assert "targetDiscovery.whenLeaseAvailable" in detail_src
+    assert "UIActivityViewController(activityItems: validated" in folder_src
+    assert "popoverPresentationController" in folder_src and "topPresentingViewController" in folder_src
+    assert "MirsaShareValidation.validateFileURLs" in folder_src
+    assert "MirsaSharePresenter.present(" in folder_src and "MirsaSharePresenter.present(" in browser_src
+    assert "ShareLink(" not in browser_src, "ShareLink silently fails in BundleFileBrowserView contextMenu/toolbar"
+
     # 5. Compile & execute native C self-renew ownership fixture (normal, HOME mutated, 0755 repair, 0777 reject, Library fallback).
     with tempfile.TemporaryDirectory(prefix="mi-own56-") as td:
         tmp = pathlib.Path(td)
@@ -206,6 +226,76 @@ import Darwin
                 check=True, timeout=90
             )
             subprocess.run([str(inv_bin)], check=True, timeout=30)
+
+            # 7. Run embedded tweak grouping + TikDog/BHTikTokPlus5 checks on Darwin swiftc.
+            subprocess.run(
+                ["python3", str(ROOT / "scripts/tests/embedded_tweak_plan_test.py")],
+                env={**os.environ, "SWIFTC": swiftc}, check=True, timeout=90
+            )
+
+            # 8. Compile & execute MirsaShareValidation & InjectionCapabilities methodState tests on Darwin.
+            im_src = (ROOT / "ios-app/Apps/InjectionMethod.swift").read_text()
+            im_core = im_src[im_src.index("enum InjectionMethod:"):im_src.index("struct OriginalPluginReplacement:")]
+            share_driver = tmp / "ShareAndStyle56.swift"
+            share_driver.write_text('''
+import Foundation
+
+func personalText(_ en: String, _ ar: String) -> String { en }
+func tr(_ en: String, _ ar: String, ckb: String, kmr: String) -> String { en }
+func tr5(_ en: String, _ ar: String, de: String, ckb: String, kmr: String) -> String { en }
+
+enum MirsaShareError: LocalizedError, Equatable {
+    case emptySelection
+    case notFileURL(String)
+    case missingOrNotRegular(String)
+    case unreadableFile(String)
+    case unavailablePresenter
+    var errorDescription: String? {
+        switch self {
+        case .emptySelection: return personalText("No shareable file is selected.", "")
+        case .notFileURL(let n): return n
+        case .missingOrNotRegular(let n): return n
+        case .unreadableFile(let n): return n
+        case .unavailablePresenter: return "unavailable"
+        }
+    }
+}
+''' + "\n" + folder_src[folder_src.index("enum MirsaShareValidation {"):folder_src.index("#if canImport(UIKit)")] + "\n" + im_core + '''
+@main struct ShareAndStyle56Tests {
+    static func main() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("mirsa56-share-style-\\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let dylib = root.appendingPathComponent("tikdog.dylib")
+        let bytes = Data([0xcf, 0xfa, 0xed, 0xfe, 1, 2, 3, 4])
+        try bytes.write(to: dylib)
+        let ok = try MirsaShareValidation.validateFileURLs([dylib])
+        precondition(ok == [dylib])
+        precondition(try Data(contentsOf: dylib) == bytes, "Share validation must never modify source file")
+        do { _ = try MirsaShareValidation.validateFileURLs([root]); fatalError("directory accepted") } catch MirsaShareError.missingOrNotRegular {}
+        do { _ = try MirsaShareValidation.validateFileURLs([dylib], isReadable: { _ in false }); fatalError("unreadable accepted") } catch MirsaShareError.unreadableFile {}
+        do { _ = try MirsaShareValidation.validateFileURLs([]); fatalError("empty accepted") } catch MirsaShareError.emptySelection {}
+
+        let caps = InjectionCapabilities.parse(Data("""
+        {"targets":[{"id":"App","kind":"main","label":"TikTok"},{"id":"PlugIns/S.appex/S","kind":"extension","label":"S"}],
+         "methods":[{"id":"direct","enabled":true},{"id":"load_control","enabled":true}],
+         "components":[{"id":"p1","methods":[{"id":"direct","enabled":true},{"id":"load_control","enabled":true},{"id":"shared_library","enabled":false,"reason":"shared_no_common_dependency"},{"id":"separate_extension","enabled":true}],
+         "eligibleTargets":{"direct":["App"],"load_control":["App"],"separate_extension":["PlugIns/S.appex/S"]},"sharedCandidates":[]}]}
+        """.utf8))!
+        let directState = caps.methodState(.direct, component: "p1")
+        precondition(directState.enabled && directState.disabledReason == nil)
+        let sharedState = caps.methodState(.shared_library, component: "p1")
+        precondition(!sharedState.enabled && sharedState.disabledReason == InjectionCapabilities.reasonText("shared_no_common_dependency"))
+        let missingState = InjectionCapabilities().methodState(.direct, component: "pending", loading: true)
+        precondition(!missingState.enabled && missingState.disabledReason != nil)
+        print("PASS MirsaShareValidation + pending InjectionMethod state checks on Darwin")
+    }
+}
+''')
+            s_bin = tmp / "share-style56"
+            subprocess.run([swiftc, *sdkflags, "-parse-as-library", str(share_driver), "-o", str(s_bin)], check=True, timeout=90)
+            subprocess.run([str(s_bin)], check=True, timeout=20)
 
     report = {
         "platform": platform.system(),

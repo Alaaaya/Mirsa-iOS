@@ -97,10 +97,22 @@ struct InjectionCapabilities: Sendable, Equatable {
             }
             comp.sharedCandidates = candidates(c["sharedCandidates"])
             // A method is only usable with something to select.
-            if comp.sharedCandidates.isEmpty { comp.enabled.remove(.shared_library) }
-            if comp.eligible(.separate_extension).isEmpty { comp.enabled.remove(.separate_extension) }
-            if comp.eligible(.direct).isEmpty { comp.enabled.remove(.direct) }
-            if comp.eligible(.load_control).isEmpty { comp.enabled.remove(.load_control) }
+            if comp.sharedCandidates.isEmpty {
+                comp.enabled.remove(.shared_library)
+                if comp.reasons[.shared_library] == nil { comp.reasons[.shared_library] = "shared_no_common_dependency" }
+            }
+            if comp.eligible(.separate_extension).isEmpty {
+                comp.enabled.remove(.separate_extension)
+                if comp.reasons[.separate_extension] == nil { comp.reasons[.separate_extension] = "no_extensions" }
+            }
+            if comp.eligible(.direct).isEmpty {
+                comp.enabled.remove(.direct)
+                if comp.reasons[.direct] == nil { comp.reasons[.direct] = "no_eligible_targets" }
+            }
+            if comp.eligible(.load_control).isEmpty {
+                comp.enabled.remove(.load_control)
+                if comp.reasons[.load_control] == nil { comp.reasons[.load_control] = "no_eligible_targets" }
+            }
             caps.components[id] = comp
         }
         return caps
@@ -108,8 +120,15 @@ struct InjectionCapabilities: Sendable, Equatable {
 
     /// Localized reason for a method being disabled for one component.
     func disabledReason(_ m: InjectionMethod, component id: String) -> String? {
+        disabledReason(m, component: id, loading: false)
+    }
+
+    /// Localized reason for a method being disabled, accounting for in-flight target inspection.
+    func disabledReason(_ m: InjectionMethod, component id: String, loading: Bool) -> String? {
         guard let comp = components[id] else {
-            return tr("Reload targets to check this tweak.", "أعد تحميل الأهداف لنتأكد من هالإضافة.", ckb: "ئامانجەکان دووبارە بار بکە بۆ پشکنینی ئەم زیادکراوە.", kmr: "Armancan ji nû ve bar bike da ku ev pêvek were kontrolkirin.")
+            return loading
+                ? tr("Checking app targets for this add-on…", "عم نفحص أهداف التطبيق لهالإضافة…", ckb: "ئامانجەکانی ئەپ بۆ ئەم زیادکراوە دەپشکێنرێن…", kmr: "Armancên sepanê ji bo vê pêvekê tên kontrolkirin…")
+                : tr("Reload targets to check this tweak.", "أعد تحميل الأهداف لنتأكد من هالإضافة.", ckb: "ئامانجەکان دووبارە بار بکە بۆ پشکنینی ئەم زیادکراوە.", kmr: "Armancan ji nû ve bar bike da ku ev pêvek were kontrolkirin.")
         }
         if comp.isEnabled(m) { return nil }
         guard let code = comp.reasons[m] else {
@@ -118,14 +137,25 @@ struct InjectionCapabilities: Sendable, Equatable {
         return Self.reasonText(code)
     }
 
+    func methodState(_ m: InjectionMethod, component id: String, loading: Bool = false) -> (enabled: Bool, disabledReason: String?) {
+        if isEnabled(m, component: id) { return (true, nil) }
+        return (false, disabledReason(m, component: id, loading: loading))
+    }
+
     static func reasonText(_ code: String) -> String {
         switch code {
         case "no_extensions": return tr("This app has no extensions to inject into.", "هالتطبيق ما فيه امتدادات للحقن.", ckb: "ئەم ئەپە پێوەکراوی نییە بۆ تێخستن.", kmr: "Di vê sepanê de pêvek tune ne ku tê de were derzîkirin.")
-        case "shared_requires_main_and_extension", "shared_requires_process_targets": return tr("Needs the main app and at least one extension.", "بدها التطبيق الرئيسي وامتداد واحد على الأقل.", ckb: "ئەپی سەرەکی و لانیکەم یەک پێوەکراوی پێویستە.", kmr: "Sepana sereke û herî kêm pêvekek divê.")
+        case "no_eligible_targets": return tr("No eligible target binaries were found for this add-on.", "ما لقينا أهداف صالحة لحقن هالإضافة.", ckb: "هیچ ئامانجێکی گونجاو بۆ ئەم زیادکراوە نەدۆزرایەوە.", kmr: "Ji bo vê pêvekê tu armanca guncaw nehat dîtin.")
+        case "shared_unavailable", "shared_requires_main_and_extension", "shared_requires_process_targets": return tr("Needs the main app and at least one extension.", "بدها التطبيق الرئيسي وامتداد واحد على الأقل.", ckb: "ئەپی سەرەکی و لانیکەم یەک پێوەکراوی پێویستە.", kmr: "Sepana sereke û herî kêm pêvekek divê.")
         case "shared_no_common_dependency": return tr("The processes share no common bundled library.", "العمليات ما بتشترك بأي مكتبة مضمّنة.", ckb: "پرۆسەکان هیچ کتێبخانەیەکی هاوبەشیان نییە.", kmr: "Di navbera pêvajoyan de pirtûkxaneyeke hevpar tune ye.")
         case "shared_unsupported_fat_or_abi": return tr("A required binary is not a thin arm64 file.", "في ملف مطلوب مو arm64 مفرد.", ckb: "فایلێکی پێویست arm64ی تاک نییە.", kmr: "Pelekî pêwîst ne arm64ya tenê ye.")
         case "shared_dependency_cycle", "shared_graph_limit", "shared_unresolved_or_ambiguous_dependency": return tr("The dependency graph could not be verified safely.", "ما قدرنا نتحقق من رسم الاعتماديات بأمان.", ckb: "نەتوانرا گرافی پشتبەستن بە سەلامەتی بسەلمێنرێت.", kmr: "Grafika girêdanan bi ewlehî nehat verastkirin.")
-        default: return tr("The backend reports this method is unavailable for this app.", "الباكند بيقول هالطريقة مو متاحة لهالتطبيق.", ckb: "باکێند دەڵێت ئەم ڕێگایە بۆ ئەم ئەپە بەردەست نییە.", kmr: "Paşxanê dibêje ev rêbaz ji bo vê sepanê ne berdest e.")
+        default:
+            let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, trimmed.contains(" ") {
+                return trimmed
+            }
+            return tr("The backend reports this method is unavailable for this app.", "الباكند بيقول هالطريقة مو متاحة لهالتطبيق.", ckb: "باکێند دەڵێت ئەم ڕێگایە بۆ ئەم ئەپە بەردەست نییە.", kmr: "Paşxanê dibêje ev rêbaz ji bo vê sepanê ne berdest e.")
         }
     }
 }
@@ -312,9 +342,17 @@ struct OriginalReplacementDiscovery: Sendable {
 @MainActor final class InjectionTargetDiscovery {
     enum Failure: Error { case timeout, draining }
     private static var lease: UUID?
+    private static var onLeaseFree: [@MainActor () -> Void] = []
     private var ticket: UUID?
     private var worker: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
+
+    var hasActiveLease: Bool { Self.lease != nil }
+
+    func whenLeaseAvailable(_ body: @escaping @MainActor () -> Void) {
+        if Self.lease == nil { body() }
+        else { Self.onLeaseFree.append(body) }
+    }
 
     func cancel() {
         ticket = nil
@@ -341,7 +379,12 @@ struct OriginalReplacementDiscovery: Sendable {
             let result = await withTaskCancellationHandler {
                 await native.result
             } onCancel: { native.cancel() }
-            if Self.lease == id { Self.lease = nil }
+            if Self.lease == id {
+                Self.lease = nil
+                let waiters = Self.onLeaseFree
+                Self.onLeaseFree.removeAll()
+                waiters.forEach { $0() }
+            }
             guard ticket == id, !Task.isCancelled else { return }
             ticket = nil
             deadline?.cancel(); deadline = nil; worker = nil

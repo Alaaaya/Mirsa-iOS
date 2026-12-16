@@ -117,4 +117,48 @@ final class InjectionMethodStoreTests: XCTestCase {
         XCTAssertEqual(try entry("t1", methods: ["t1": "load_control"], target: ext, caps: c).target, ext)
         XCTAssertThrowsError(try entry("t1", methods: ["t1": "load_control"], caps: c))
     }
+
+    func testPendingAdditionStyleSwitchingAndUnavailableReasons() throws {
+        let pending = "alaa-tiktok-uuid:Alaa_TikTok.dylib"
+        let empty = InjectionCapabilities()
+        let loadingState = empty.methodState(.direct, component: pending, loading: true)
+        XCTAssertFalse(loadingState.enabled)
+        XCTAssertEqual(loadingState.disabledReason, empty.disabledReason(.direct, component: pending, loading: true))
+
+        let idleMissing = empty.methodState(.load_control, component: pending, loading: false)
+        XCTAssertFalse(idleMissing.enabled)
+        XCTAssertEqual(idleMissing.disabledReason, empty.disabledReason(.load_control, component: pending, loading: false))
+
+        let pendingJSON = """
+        {"targets":[{"id":"A","kind":"main","label":"TikTok"},{"id":"PlugIns/W.appex/W","kind":"extension","label":"W"}],
+         "methods":[{"id":"direct","enabled":true,"reason":null},{"id":"load_control","enabled":true,"reason":null},{"id":"shared_library","enabled":false,"reason":"shared_no_common_dependency"},{"id":"separate_extension","enabled":true,"reason":null}],
+         "sharedCandidates":[],"sharedDisabledReason":"shared_no_common_dependency",
+         "components":[
+          {"id":"\(pending)",
+           "methods":[{"id":"direct","enabled":true,"reason":null},{"id":"load_control","enabled":true,"reason":null},{"id":"shared_library","enabled":false,"reason":"shared_no_common_dependency"},{"id":"separate_extension","enabled":true,"reason":null}],
+           "eligibleTargets":{"direct":["A"],"load_control":["A"],"separate_extension":["PlugIns/W.appex/W"]},
+           "sharedCandidates":[]}
+         ]}
+        """
+        let parsed = InjectionCapabilities.parse(Data(pendingJSON.utf8))!
+        XCTAssertEqual(parsed.methodState(.direct, component: pending), (true, nil))
+        XCTAssertEqual(parsed.methodState(.load_control, component: pending), (true, nil))
+        XCTAssertEqual(parsed.methodState(.separate_extension, component: pending), (true, nil))
+        let sharedState = parsed.methodState(.shared_library, component: pending)
+        XCTAssertFalse(sharedState.enabled)
+        XCTAssertEqual(sharedState.disabledReason, InjectionCapabilities.reasonText("shared_no_common_dependency"))
+
+        var methods: [String: String]? = [pending: InjectionMethod.direct.rawValue]
+        let directEntry = try InjectionMethodStore.entry(id: pending, library: "/tmp/Alaa_TikTok.dylib", tweakTarget: nil, methods: methods, legacyDirect: nil, processTargets: nil, sharedTargets: nil, caps: parsed)
+        XCTAssertEqual(directEntry.method, .direct)
+
+        methods?[pending] = InjectionMethod.load_control.rawValue
+        let lcEntry = try InjectionMethodStore.entry(id: pending, library: "/tmp/Alaa_TikTok.dylib", tweakTarget: nil, methods: methods, legacyDirect: nil, processTargets: nil, sharedTargets: nil, caps: parsed)
+        XCTAssertEqual(lcEntry.method, .load_control)
+
+        methods?[pending] = InjectionMethod.separate_extension.rawValue
+        let extEntry = try InjectionMethodStore.entry(id: pending, library: "/tmp/Alaa_TikTok.dylib", tweakTarget: nil, methods: methods, legacyDirect: nil, processTargets: [pending: [ext]], sharedTargets: nil, caps: parsed)
+        XCTAssertEqual(extEntry.method, .separate_extension)
+        XCTAssertEqual(extEntry.targets, [ext])
+    }
 }

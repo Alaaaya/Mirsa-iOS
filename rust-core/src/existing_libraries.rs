@@ -12,6 +12,8 @@ pub(super) struct Library {
     pub(super) tweak_identity: Option<String>,
     #[serde(skip_serializing_if="Option::is_none")]
     pub(super) injection_evidence: Option<String>,
+    #[serde(skip_serializing_if="Vec::is_empty", default)]
+    pub(super) associated_bundles: Vec<String>,
     id: String, pub(super) owner: String, pub(super) load_path: String, pub(super) kind: String,
     pub(super) bundled_path: Option<String>, provenance: String, slices: Vec<String>,
 }
@@ -75,7 +77,7 @@ fn safe_join(root:&Path,base:&Path,s:&str)->Result<Option<PathBuf>> {
  if p.is_file(){let c=fs::canonicalize(&p).map_err(err)?;if !c.starts_with(root){return Err("Dependency escapes app".into())}Ok(Some(c))}else{Ok(None)}
 }
 fn resolve(root:&Path,owner:&Path,name:&str,cmds:&[Cmd])->Result<Option<String>> {
- let executable_base=owner.ancestors().find(|p|p.extension().and_then(|s|s.to_str())==Some("appex")).unwrap_or(root);
+ let executable_base=owner.ancestors().find(|p|p.extension().and_then(|s|s.to_str()).map(|e|e.eq_ignore_ascii_case("appex")).unwrap_or(false)).unwrap_or(root);
  let expand=|s:&str|->Result<Option<PathBuf>>{
   if let Some(s)=s.strip_prefix("@loader_path/"){safe_join(root,owner.parent().unwrap(),s)}else if let Some(s)=s.strip_prefix("@executable_path/"){safe_join(root,executable_base,s)}else{Ok(None)}
  };
@@ -125,7 +127,7 @@ fn scan(app:&Path,list_only:bool)->Result<Vec<Library>> {
   for (a,b) in ranges(&d)? {let s=&d[a..b];if s[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}let cmds=commands(s)?;let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);
    for c in cmds.iter().filter(|c|load(c.kind)) {let name=c.name.as_ref().unwrap();if system(name){continue}let id=format!("{owner}|{name}");let resolved=resolve(&app,&p,name,&cmds)?;
     let index=out.iter().position(|l|l.id==id).unwrap_or(out.len());
-    if index==out.len(){if out.len()>=32768{return Err("Dependency graph exceeds safe limits".into())}out.push(Library{tweak_identity:None,injection_evidence:None,id,owner:owner.clone(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});}
+    if index==out.len(){if out.len()>=32768{return Err("Dependency graph exceeds safe limits".into())}out.push(Library{tweak_identity:None,injection_evidence:None,associated_bundles:Vec::new(),id,owner:owner.clone(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});}
     let entry=&mut out[index];
     if entry.bundled_path!=resolved {entry.bundled_path=None;entry.provenance="unresolvedDependency".into()}
     if !entry.slices.contains(&arch){entry.slices.push(arch.clone())}
@@ -141,17 +143,64 @@ fn binary_identity(d:&[u8],basename:&str)->String {
  use sha2::Digest;
  format!("embedded:{basename}:{:x}",sha2::Sha256::digest(d))
 }
+fn has_ext_ci(name:&str,ext:&str)->bool {
+ let lower=name.to_ascii_lowercase();
+ lower.ends_with(&ext.to_ascii_lowercase())
+}
+fn strip_ext_ci<'a>(name:&'a str,ext:&str)->Option<&'a str> {
+ if has_ext_ci(name,ext) { Some(&name[..name.len()-ext.len()]) } else { None }
+}
+fn stem_ci(name:&str)->String {
+ let base=name.rsplit('/').next().unwrap_or(name);
+ let trimmed=strip_ext_ci(base,".dylib")
+  .or_else(||strip_ext_ci(base,".bundle"))
+  .or_else(||strip_ext_ci(base,".framework"))
+  .unwrap_or(base);
+ trimmed.to_ascii_lowercase()
+}
 // Exact recognizable binary names only. A name is evidence, not authenticity.
 fn known_tweak(name:&str)->bool {
- matches!(name,"RyukGram"|"RyukGram.dylib"|"zxPluginsInject"|"zxPluginsInject.dylib"|
- "CydiaSubstrate"|"CydiaSubstrate.dylib"|"BHTikTokPlus"|"BHTikTokPlus.dylib"|
- "BH++Fix"|"BH++Fix.dylib"|"AutoCacheDelete"|"AutoCacheDelete.dylib"|
+ let base=name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+ matches!(base.as_str(),"ryukgram"|"ryukgram.dylib"|"zxpluginsinject"|"zxpluginsinject.dylib"|
+ "cydiasubstrate"|"cydiasubstrate.dylib"|"bhtiktokplus"|"bhtiktokplus.dylib"|
+ "bh++fix"|"bh++fix.dylib"|"autocachedelete"|"autocachedelete.dylib"|
  "asignpatch"|"asignpatch.dylib")
 }
 fn hook_runtime(name:&str)->bool {
- matches!(name.rsplit('/').next().unwrap_or(name),
- "CydiaSubstrate"|"libsubstrate.dylib"|"libellekit.dylib"|"ElleKit"|
- "libhooker.dylib"|"libsubstitute.dylib")
+ let base=name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+ matches!(base.as_str(),
+ "cydiasubstrate"|"cydiasubstrate.dylib"|"libsubstrate.dylib"|
+ "substratebootstrap.dylib"|"substrateinserter.dylib"|"substrateloader.dylib"|"substratesafemode.dylib"|
+ "libellekit.dylib"|"ellekit"|"ellekit.dylib"|
+ "libhooker.dylib"|"libhooker"|
+ "libsubstitute.dylib"|"substitute"|"substitute-inserter.dylib"|"substitute-loader.dylib"|
+ "libdobby.dylib"|"dobby"|"liborion.dylib"|"orion")
+}
+fn is_dependency_engine(name:&str)->bool {
+ let base=name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+ let stem=base.strip_suffix(".dylib").or_else(||base.strip_suffix(".framework")).unwrap_or(&base);
+ matches!(stem,
+ "cydiasubstrate"|"libsubstrate"|"substrate"|"substratebootstrap"|"substrateinserter"|"substrateloader"|"substratesafemode"|"mobilesubstrate"|
+ "ellekit"|"libellekit"|"libhooker"|"libsubstitute"|"substitute"|"substitute-inserter"|"substitute-loader"|
+ "mirsaloader"|"mirsaloadorder"|"mirsaloadorder.txt"|
+ "fishhook"|"libfishhook"|"dobby"|"libdobby"|
+ "cephei"|"libcephei"|"cepheiprefs"|"cepheiui"|"alderis"|"rocketbootstrap"|"librocketbootstrap"|"libsandy"|"libcolorpicker")
+}
+fn is_excluded_runtime_lib(path:&str)->bool {
+ if system(path) {return true}
+ let base=path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+ base.starts_with("libswift")||base.starts_with("libclang_rt.")||
+ matches!(base.as_str(),"libobjc.a.dylib"|"libc++.1.dylib"|"libc++abi.dylib"|"libsystem.b.dylib")
+}
+fn has_hook_symbol_evidence(slice:&[u8])->bool {
+ // Restrict to explicit hooking/Logos symbols rather than generic ObjC runtime calls
+ // (e.g. method_exchangeImplementations) which normal analytics SDKs in App Store apps use.
+ const MARKERS:&[&[u8]]=&[
+  b"MSHookMessageEx",b"MSHookFunction",b"MSFindSymbol",b"MSGetImageByName",
+  b"LHHookFunctions",b"LHOpenImage",b"EKHookFunction",
+  b"SubHookFunction",b"SubHookMessageEx",b"DobbyHook",b"_logos_orig$",b"_logos_method$"
+ ];
+ MARKERS.iter().any(|m|slice.windows(m.len()).any(|w|w==*m))
 }
 fn injection_evidence(d:&[u8],basename:&str)->Result<bool> {
  let mut found=false;
@@ -162,35 +211,239 @@ fn injection_evidence(d:&[u8],basename:&str)->Result<bool> {
   let hook=cmds.iter().filter(|c|load(c.kind))
    .any(|c|c.name.as_deref().map(hook_runtime).unwrap_or(false));
   // Every architecture must carry evidence, not just one slice.
-  if !known_tweak(basename)&&!hook{return Ok(false)}found=true;
+  if !known_tweak(basename)&&!hook&&!has_hook_symbol_evidence(slice){return Ok(false)}found=true;
  }
  Ok(found)
 }
+fn has_framework_ancestor(parts:&[&str])->bool {
+ parts[..parts.len().saturating_sub(1)].iter().any(|c|has_ext_ci(c,".framework"))
+}
+fn is_bundle_binary(parts:&[&str])->bool {
+ parts.len()>=2&&has_ext_ci(parts[parts.len()-2],".bundle")
+}
+fn is_excluded_system_container(relative:&str)->bool {
+ relative.split('/').any(|c|c.eq_ignore_ascii_case("System")||c.eq_ignore_ascii_case("usr")||c.eq_ignore_ascii_case("_CodeSignature")||c.eq_ignore_ascii_case("SC_Info"))
+}
 fn injected_binary_path(relative:&str)->bool {
- if relative.split('/').any(|c|c=="System"||c=="usr"){return false}
+ if is_excluded_system_container(relative){return false}
  let parts:Vec<_>=relative.split('/').collect();
  let base=parts.last().copied().unwrap_or("");
- if base.starts_with("libswift"){return false}
- // Only code embedded directly in an app/appex Frameworks directory.
- if parts.len()<2{return false}
- let direct=parts[parts.len()-2]=="Frameworks"&&base.ends_with(".dylib");
- let framework=parts.len()>=3&&parts[parts.len()-3]=="Frameworks"&&parts[parts.len()-2].strip_suffix(".framework")==Some(base);
- direct||framework
+ if is_excluded_runtime_lib(relative){return false}
+ // Bare .dylib anywhere inside the app (app root, Dylibs/, Frameworks/, .appex/Frameworks/, .framework/extra.dylib), case-insensitive extension.
+ if has_ext_ci(base,".dylib") {return true}
+ if parts.len()>=3&&parts[parts.len()-3].eq_ignore_ascii_case("Frameworks"){
+  if let Some(fw_stem)=strip_ext_ci(parts[parts.len()-2],".framework"){
+   if fw_stem.eq_ignore_ascii_case(base){return true}
+  }
+ }
+ is_bundle_binary(&parts)
 }
-fn inventory(app:&Path)->Result<Vec<Library>> {
+fn is_strict_removal_path(relative:&str)->bool {
+ injected_binary_path(relative)
+}
+fn is_safe_macho_file(p:&Path)->bool {
+ let Ok(d)=read_macho(p) else {return false};
+ ranges(&d).map(|r|!r.is_empty()).unwrap_or(false)
+}
+fn resolved_tweak_load_target(load_path:&str,bundled:Option<&str>)->bool {
+ if is_excluded_runtime_lib(load_path){return false}
+ let base=load_path.rsplit('/').next().unwrap_or(load_path);
+ if is_dependency_engine(base){return false}
+ if let Some(b)=bundled {
+  let bbase=b.rsplit('/').next().unwrap_or(b);
+  if is_excluded_runtime_lib(b)||is_dependency_engine(bbase){return false}
+  let parts:Vec<_>=b.split('/').collect();
+  if has_ext_ci(bbase,".dylib")&&!has_framework_ancestor(&parts){return true}
+ }
+ let parts:Vec<_>=load_path.split('/').collect();
+ has_ext_ci(base,".dylib")&&!has_framework_ancestor(&parts)
+}
+fn push_injected_row(entries:&mut Vec<Library>, seen_keys:&mut HashSet<String>, mut row:Library, dedupe_key:String) {
+ let base=row.bundled_path.as_deref().unwrap_or(&row.load_path).rsplit('/').next().unwrap_or("");
+ if is_dependency_engine(base)||is_excluded_runtime_lib(base){return}
+ if row.tweak_identity.is_none(){
+  row.tweak_identity=Some(format!("detected:{dedupe_key}"));
+ }
+ if row.injection_evidence.is_none(){
+  row.injection_evidence=Some("machoLoadOrFrameworksTweak".into());
+ }
+ let owner_key=format!("{}|{}", dedupe_key.to_ascii_lowercase(), row.owner);
+ if seen_keys.insert(owner_key) {
+  entries.push(row);
+ }
+}
+fn collect_resource_bundles(root:&Path)->Result<Vec<(String,String,String)>> {
+ let mut files=Vec::new();
+ walk(root,&mut files)?;
+ let mut bundles=Vec::new();
+ for p in files {
+  if !p.is_dir(){continue}
+  let Ok(rel_p)=p.strip_prefix(root) else {continue};
+  let Some(rel)=rel_p.to_str() else {continue};
+  if is_excluded_system_container(rel){continue}
+  let parts:Vec<_>=rel.split('/').collect();
+  if has_framework_ancestor(&parts){continue}
+  let name=parts.last().copied().unwrap_or("");
+  if !has_ext_ci(name,".bundle"){continue}
+  let parent=if parts.len()>1 {parts[..parts.len()-1].join("/")} else {String::new()};
+  bundles.push((rel.to_owned(), parent, stem_ci(name)));
+ }
+ bundles.sort();
+ Ok(bundles)
+}
+pub(super) fn injected_dylibs(app:&Path)->Result<Vec<Library>> {
  let root=fs::canonicalize(app).map_err(err)?;
- let graph=graph(&root)?;
- let mut entries=Vec::new();
+ let bundles=collect_resource_bundles(&root)?;
+ let mut raw_graph=Vec::new();
+ // Walk Mach-Os safely; ignore malformed non-Mach-O resource files (e.g. 0xcafebabe Java class).
+ for p in binaries(&root)? {
+  if !is_safe_macho_file(&p){continue}
+  let Ok(d)=read_macho(&p) else {continue};
+  let Ok(owner)=p.strip_prefix(&root).map_err(err).and_then(|r|r.to_str().ok_or("Non UTF8 owner".into())) else {continue};
+  let Ok(arch_ranges)=ranges(&d) else {continue};
+  for (a,b) in arch_ranges {
+   let s=&d[a..b];
+   if s.get(..4)!=Some(&[0xcf,0xfa,0xed,0xfe]){continue}
+   let Ok(cmds)=commands(s) else {continue};
+   let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);
+   for c in cmds.iter().filter(|c|load(c.kind)) {
+    let name=c.name.as_ref().unwrap();
+    if system(name){continue}
+    let id=format!("{owner}|{name}");
+    let resolved=resolve(&root,&p,name,&cmds).ok().flatten();
+    let index=raw_graph.iter().position(|l:&Library|l.id==id).unwrap_or(raw_graph.len());
+    if index==raw_graph.len(){
+     raw_graph.push(Library{tweak_identity:None,injection_evidence:None,associated_bundles:Vec::new(),id,owner:owner.to_owned(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});
+    }
+    let entry=&mut raw_graph[index];
+    if entry.bundled_path!=resolved{entry.bundled_path=None;entry.provenance="unresolvedDependency".into()}
+    if !entry.slices.contains(&arch){entry.slices.push(arch.clone())}
+   }
+  }
+ }
+ let mut entries:Vec<Library>=Vec::new();
+ let mut seen_keys:HashSet<String>=HashSet::new();
+
+ // 1. Mach-O load command edges targeting bare injected dylibs (root/Frameworks/Dylibs), non-engine bundles, or tweaks in frameworks.
+ for edge in &raw_graph {
+  let target_rel=edge.bundled_path.as_deref();
+  let mut qualify=resolved_tweak_load_target(&edge.load_path, target_rel);
+  let mut ident:Option<String>=None;
+  if let Some(rel)=target_rel {
+   let abs=root.join(rel);
+   if let Ok(d)=read_macho(&abs) {
+    let fname=abs.file_name().and_then(|n|n.to_str()).unwrap_or("");
+    if !is_dependency_engine(fname)&&!is_excluded_runtime_lib(rel) {
+     if is_bundle_binary(&rel.split('/').collect::<Vec<_>>()) {
+      qualify=true;
+      ident=Some(binary_identity(&d, fname));
+     } else if injection_evidence(&d, fname).unwrap_or(false) {
+      qualify=true;
+      ident=Some(binary_identity(&d, fname));
+     } else if qualify {
+      ident=Some(binary_identity(&d, fname));
+     }
+    } else {
+     qualify=false;
+    }
+   }
+  }
+  if qualify {
+   let mut row=edge.clone();
+   if let Some(id)=ident{row.tweak_identity=Some(id);}
+   let key=row.bundled_path.clone().unwrap_or_else(||row.load_path.rsplit('/').next().unwrap_or(&row.load_path).to_owned());
+   push_injected_row(&mut entries, &mut seen_keys, row, key);
+  }
+ }
+
+ // 2. Verified MirsaLoadOrder.txt runtime entries (LoadControl).
+ if let Ok(rt)=runtime_libraries::entries(&root, &raw_graph) {
+  for mut r in rt {
+   if let Some(rel)=&r.bundled_path {
+    let abs=root.join(rel);
+    let fname=abs.file_name().and_then(|n|n.to_str()).unwrap_or("");
+    if let Ok(d)=read_macho(&abs) { r.tweak_identity=Some(binary_identity(&d, fname)); }
+    push_injected_row(&mut entries, &mut seen_keys, r.clone(), rel.clone());
+   }
+  }
+ }
+
+ // 3. App root / Dylibs / Frameworks / .bundle enumeration for unlinked or weak/dlopen tweaks.
+ for p in binaries(&root)? {
+  if !is_safe_macho_file(&p){continue}
+  let Ok(relative)=p.strip_prefix(&root).map_err(err).and_then(|r|r.to_str().ok_or("Non UTF8 library path".into())) else {continue};
+  if !injected_binary_path(relative){continue}
+  let fname=p.file_name().and_then(|n|n.to_str()).unwrap_or("");
+  if is_dependency_engine(fname)||is_excluded_runtime_lib(relative){continue}
+  let parts:Vec<_>=relative.split('/').collect();
+  let Ok(d)=read_macho(&p) else {continue};
+  let is_bare_dylib=has_ext_ci(fname,".dylib");
+  let has_fw=has_framework_ancestor(&parts);
+  let evidence=injection_evidence(&d, fname).unwrap_or(false);
+  // Bare .dylib outside .framework (app root, Frameworks/, Dylibs/, PlugIns/*.appex/Frameworks/)
+  // or extra .dylib inside a .framework qualify directly; normal .framework/Name and .bundle/Name require evidence.
+  let include = is_bare_dylib || (has_fw && evidence) || (is_bundle_binary(&parts) && (evidence || raw_graph.iter().any(|l|l.bundled_path.as_deref()==Some(relative))));
+  if !include {continue}
+  let identity=binary_identity(&d, fname);
+  if entries.iter().any(|e|e.bundled_path.as_deref()==Some(relative)){continue}
+  if let Some(existing) = entries.iter_mut().find(|e|e.bundled_path.is_none()&&e.load_path.rsplit('/').next().map(|n|n.eq_ignore_ascii_case(fname)).unwrap_or(false)) {
+   existing.bundled_path=Some(relative.to_owned());
+   existing.tweak_identity=Some(identity);
+   existing.provenance="injectionEvidence".into();
+  } else {
+   let owner_group=if parts.len()==1{"App root"}else{"Frameworks"};
+   push_injected_row(&mut entries, &mut seen_keys, Library{injection_evidence:Some("machoLoadOrFrameworksTweak".into()),tweak_identity:Some(identity),associated_bundles:Vec::new(),id:format!("file|{relative}"),owner:owner_group.into(),load_path:relative.to_owned(),kind:"file".into(),bundled_path:Some(relative.to_owned()),provenance:"injectionEvidence".into(),slices:Vec::new()}, relative.to_owned());
+  }
+ }
+
+ // 4. Pair associated resource .bundle folders (e.g. tikdog.dylib <-> TikDog.bundle in app root)
+ // case-insensitively on stem while preserving actual filesystem paths, and dedupe any nested bundle Mach-O
+ // that is already paired with its parent bare dylib.
+ for row in &mut entries {
+  let path_for_match=row.bundled_path.as_deref().unwrap_or(&row.load_path);
+  let parts:Vec<_>=path_for_match.split('/').collect();
+  if parts.len()>=2&&has_ext_ci(parts[parts.len()-2],".bundle"){continue}
+  let row_parent=if parts.len()>1 {parts[..parts.len()-1].join("/")} else {String::new()};
+  let row_stem=stem_ci(path_for_match);
+  for (bundle_rel, bundle_parent, bundle_stem) in &bundles {
+   if *bundle_stem==row_stem && (*bundle_parent==row_parent || bundle_parent.is_empty()) {
+    if !row.associated_bundles.contains(bundle_rel) {
+     row.associated_bundles.push(bundle_rel.clone());
+    }
+   }
+  }
+  row.associated_bundles.sort();
+ }
+ let paired_bundles:HashSet<String>=entries.iter().flat_map(|e|e.associated_bundles.iter().cloned()).collect();
+ entries.retain(|row| {
+  let Some(rel)=row.bundled_path.as_deref() else {return true};
+  let parts:Vec<_>=rel.split('/').collect();
+  if is_bundle_binary(&parts) {
+   let bundle_dir=parts[..parts.len()-1].join("/");
+   return !paired_bundles.contains(&bundle_dir);
+  }
+  true
+ });
+ Ok(entries)
+}
+pub(super) fn inspect_injected_dylibs(app:&Path,out:&Path)->Result<()> {
+ fs::write(out,serde_json::to_vec(&injected_dylibs(app)?).map_err(err)?).map_err(err)
+}
+ fn inventory(app:&Path)->Result<Vec<Library>> {
+  let root=fs::canonicalize(app).map_err(err)?;
+  let graph=graph(&root)?;
+  let mut entries=Vec::new();
+  entries.extend(runtime_libraries::entries(&root,&graph)?);
  for p in binaries(&root)? {
   let relative=p.strip_prefix(&root).map_err(err)?.to_str().ok_or("Non UTF8 library path")?.to_owned();
-  if !injected_binary_path(&relative){continue}
+  if !is_strict_removal_path(&relative){continue}
   let d=read_macho(&p)?;
   if !injection_evidence(&d,p.file_name().and_then(|n|n.to_str()).unwrap_or(""))?{continue}
   let identity=binary_identity(&d,p.file_name().and_then(|n|n.to_str()).unwrap_or(""));
   if entries.len()>=32768{return Err("Library inventory exceeds safe limits".into())}
   let edges:Vec<_>=graph.iter().filter(|l|l.bundled_path.as_deref()==Some(relative.as_str())).collect();
   if edges.is_empty(){
-   entries.push(Library{injection_evidence:Some("recognizedNameOrDirectHookDependency".into()),tweak_identity:Some(identity),id:format!("file|{relative}"),owner:"Frameworks".into(),load_path:relative.clone(),kind:"file".into(),bundled_path:Some(relative),provenance:"injectionEvidence".into(),slices:Vec::new()});
+   entries.push(Library{injection_evidence:Some("recognizedNameOrDirectHookDependency".into()),tweak_identity:Some(identity),associated_bundles:Vec::new(),id:format!("file|{relative}"),owner:"Frameworks".into(),load_path:relative.clone(),kind:"file".into(),bundled_path:Some(relative),provenance:"injectionEvidence".into(),slices:Vec::new()});
   }else{
    // Preserve every raw owner/load edge. Consumers may group by tweakIdentity
    // while retaining all targets needed by strict removal.
@@ -566,7 +819,7 @@ mod classification55_tests {
 
  fn snapshot(p:&Path)->BTreeMap<PathBuf,Vec<u8>> {
   let mut files=Vec::new();walk(p,&mut files).unwrap();
-  files.into_iter().map(|f|(f.strip_prefix(p).unwrap().to_owned(),fs::read(f).unwrap())).collect()
+  files.into_iter().filter(|f|f.is_file()).map(|f|(f.strip_prefix(p).unwrap().to_owned(),fs::read(f).unwrap())).collect()
  }
  fn reject_unchanged(p:&Path, edits:&[Edit]) {
   let before=snapshot(p);assert!(remove_selected_binaries(p,edits).is_err());
@@ -689,6 +942,117 @@ mod classification55_tests {
   let rows=inventory(&p).unwrap();assert_eq!(rows.len(),2);
   remove_selected_binaries(&p,&[selection(rows.iter().find(|r|r.owner=="Main").unwrap())]).unwrap();
   assert!(!p.join("Frameworks/asignpatch.dylib").exists());assert!(graph(&p).unwrap().is_empty());
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn tikdog_pretweaked_detection_dedupes_and_excludes_normal_frameworks_and_engines() {
+  let p=root();
+  let mut hook_blob=fixture(&[],&[]);
+  let sym=b"MSHookMessageEx\0";
+  hook_blob[3000..3000+sym.len()].copy_from_slice(sym);
+  fs::create_dir_all(p.join("Dylibs")).unwrap();
+  fs::create_dir_all(p.join("TikDog.bundle")).unwrap();
+  fs::create_dir_all(p.join("StandaloneAddon.bundle")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/CydiaSubstrate.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/ElleKit.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/AwemeCore.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/TTNetworkManager.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/CustomTweak.framework")).unwrap();
+  fs::write(p.join("Main"),fixture(&[
+   (0x8000001c,"@executable_path/Dylibs"),
+   (0xc,"@executable_path/TikDog.dylib"),
+   (0x80000018,"@rpath/RenamedWeak.dylib"),
+   (0xc,"@executable_path/TikDog.bundle/TikDog"),
+   (0xc,"@executable_path/StandaloneAddon.bundle/StandaloneAddon"),
+   (0xc,"@executable_path/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"),
+   (0xc,"@executable_path/Frameworks/AwemeCore.framework/AwemeCore"),
+   (0xc,"/System/Library/Frameworks/UIKit.framework/UIKit"),
+   (0xc,"/usr/lib/libSystem.B.dylib"),
+  ],&[])).unwrap();
+  fs::write(p.join("PlugIns/A.appex/Widget"),fixture(&[(0x80000018,"@executable_path/TikDog.dylib"),(0xc,"@executable_path/Frameworks/TTNetworkManager.framework/TTNetworkManager")],&[])).unwrap();
+  fs::write(p.join("TikDog.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Dylibs/RenamedWeak.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("TikDog.bundle/TikDog"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("StandaloneAddon.bundle/StandaloneAddon"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/UnlinkedTweak.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/CustomTweak.framework/CustomTweak"),&hook_blob).unwrap();
+  fs::write(p.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/ElleKit.framework/ElleKit"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/MirsaLoader.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/libswiftCore.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/AwemeCore.framework/AwemeCore"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/TTNetworkManager.framework/TTNetworkManager"),fixture(&[],&[])).unwrap();
+  // Normal Java .class 0xcafebabe inside a framework must not fail inspection.
+  fs::write(p.join("Frameworks/AwemeCore.framework/Fake.class"),[0xca,0xfe,0xba,0xbe,0,0,0,55]).unwrap();
+  let detected=injected_dylibs(&p).unwrap();
+  let bundled:Vec<_>=detected.iter().filter_map(|l|l.bundled_path.as_deref()).collect();
+  assert!(bundled.contains(&"TikDog.dylib"));
+  assert!(detected.iter().filter(|l|l.bundled_path.as_deref()==Some("TikDog.dylib")).all(|l|l.associated_bundles==vec!["TikDog.bundle".to_owned()]));
+  assert!(!bundled.contains(&"TikDog.bundle/TikDog"), "paired bundle binary must be deduped against TikDog.dylib");
+  assert!(bundled.contains(&"StandaloneAddon.bundle/StandaloneAddon"));
+  assert!(bundled.contains(&"Dylibs/RenamedWeak.dylib"));
+  assert!(bundled.contains(&"Frameworks/UnlinkedTweak.dylib"));
+  assert!(bundled.contains(&"Frameworks/CustomTweak.framework/CustomTweak"));
+  assert!(!bundled.contains(&"Frameworks/AwemeCore.framework/AwemeCore"));
+  assert!(!bundled.contains(&"Frameworks/TTNetworkManager.framework/TTNetworkManager"));
+  assert!(!bundled.contains(&"Frameworks/CydiaSubstrate.framework/CydiaSubstrate"));
+  assert!(!bundled.contains(&"Frameworks/ElleKit.framework/ElleKit"));
+  assert!(!bundled.contains(&"Frameworks/MirsaLoader.dylib"));
+  assert!(!bundled.contains(&"Frameworks/libswiftCore.dylib"));
+  assert!(!detected.iter().any(|l|l.load_path.starts_with("/System/")||l.load_path.starts_with("/usr/lib/")));
+  fs::remove_dir_all(p).unwrap();
+ }
+  #[test] fn tikdog_root_dylib_and_bundle_paired_and_bhtiktokplus5_preserved() {
+   let p=root();
+   fs::create_dir_all(p.join("TikDog.bundle")).unwrap();
+   fs::create_dir_all(p.join("OtherTweak.BUNDLE")).unwrap();
+   fs::create_dir_all(p.join("Frameworks/AwemeCore.framework")).unwrap();
+   fs::create_dir_all(p.join("Frameworks/CydiaSubstrate.framework")).unwrap();
+   fs::write(p.join("Main"),fixture(&[
+    (0xc,"@executable_path/tikdog.dylib"),
+    (0x80000018,"@executable_path/OtherTweak.DYLIB"),
+    (0xc,"@executable_path/Frameworks/BHTikTokPlus.dylib"),
+    (0xc,"@executable_path/Frameworks/AwemeCore.framework/AwemeCore"),
+   ],&[])).unwrap();
+   fs::write(p.join("PlugIns/A.appex/Widget"),fixture(&[(0xc,"@executable_path/../../tikdog.dylib"),(0xc,"@loader_path/../../tikdog.dylib")],&[])).unwrap();
+   fs::write(p.join("tikdog.dylib"),fixture(&[],&[])).unwrap();
+   fs::write(p.join("OtherTweak.DYLIB"),fixture(&[],&[])).unwrap();
+   fs::write(p.join("TikDog.bundle/Info.plist"),b"<plist/>").unwrap();
+   fs::write(p.join("Frameworks/AwemeCore.framework/AwemeCore"),fixture(&[],&[])).unwrap();
+   fs::write(p.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate"),fixture(&[],&[])).unwrap();
+   for bh in ["BHTikTokPlus.dylib","BH++Fix.dylib","AutoCacheDelete.dylib","RyukGram.dylib","asignpatch.dylib"] {
+    fs::write(p.join("Frameworks").join(bh),fixture(&[],&[])).unwrap();
+   }
+   let detected=injected_dylibs(&p).unwrap();
+   // Root lowercase tikdog.dylib pairs with mixed-case TikDog.bundle in app root, preserving exact case!
+   let tikdog_rows:Vec<_>=detected.iter().filter(|l|l.bundled_path.as_deref()==Some("tikdog.dylib")).collect();
+   assert!(!tikdog_rows.is_empty());
+   for r in &tikdog_rows {
+    assert_eq!(r.associated_bundles,vec!["TikDog.bundle".to_owned()]);
+   }
+   let upper_rows:Vec<_>=detected.iter().filter(|l|l.bundled_path.as_deref()==Some("OtherTweak.DYLIB")).collect();
+   assert_eq!(upper_rows.len(),1);
+   assert_eq!(upper_rows[0].associated_bundles,vec!["OtherTweak.BUNDLE".to_owned()]);
+   // All 5 BHTikTokPlus tweaks preserved cleanly:
+   let inv=inventory(&p).unwrap();
+   for bh in ["Frameworks/BHTikTokPlus.dylib","Frameworks/BH++Fix.dylib","Frameworks/AutoCacheDelete.dylib","Frameworks/RyukGram.dylib","Frameworks/asignpatch.dylib"] {
+    assert!(detected.iter().any(|l|l.bundled_path.as_deref()==Some(bh)), "injected_dylibs missing {bh}");
+    assert!(inv.iter().any(|l|l.bundled_path.as_deref()==Some(bh)), "inventory missing {bh}");
+   }
+   assert!(!detected.iter().any(|l|l.bundled_path.as_deref()==Some("Frameworks/AwemeCore.framework/AwemeCore")));
+   fs::remove_dir_all(p).unwrap();
+  }
+  #[test] fn clean_normal_app_has_zero_injected_dylibs_and_no_false_positives() {
+  let p=root();
+  fs::create_dir_all(p.join("Frameworks/VendorSDK.framework")).unwrap();
+  fs::write(p.join("Main"),fixture(&[
+   (0xc,"@rpath/VendorSDK.framework/VendorSDK"),
+   (0xc,"/System/Library/Frameworks/Foundation.framework/Foundation"),
+   (0xc,"/usr/lib/libSystem.B.dylib"),
+   (0x8000001c,"@executable_path/Frameworks"),
+  ],&[])).unwrap();
+  fs::write(p.join("Frameworks/VendorSDK.framework/VendorSDK"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/libswiftFoundation.dylib"),fixture(&[],&[])).unwrap();
+  assert!(injected_dylibs(&p).unwrap().is_empty());
   fs::remove_dir_all(p).unwrap();
  }
 }

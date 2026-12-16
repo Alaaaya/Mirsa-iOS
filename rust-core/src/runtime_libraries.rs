@@ -135,7 +135,7 @@ pub(super) fn entries(app: &Path, graph: &[Library]) -> Result<Vec<Library>> {
             return Err("Runtime entry is not a managed binary".into());
         }
         out.push(Library {
-            tweak_identity: None, injection_evidence: None,
+            tweak_identity: None, injection_evidence: None, associated_bundles: Vec::new(),
             id: format!("runtime|{line}"),
             owner: OWNER.into(),
             load_path: line.into(),

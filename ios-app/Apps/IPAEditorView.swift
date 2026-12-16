@@ -136,7 +136,7 @@ struct IPAEditorView: View {
         let baseline = pending.workDir.appendingPathComponent("x/Payload").appendingPathComponent(pending.extractedApp.lastPathComponent)
         do {
             existingLibraries = try await Task.detached(priority: .userInitiated) {
-                try IPAEditorService.existingLibraries(in: baseline)
+                try IPAEditorService.detectedEmbeddedTweaks(in: baseline)
             }.value
         } catch {
             existingLibraries = []

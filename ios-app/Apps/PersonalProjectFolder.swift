@@ -1,6 +1,9 @@
 import Foundation
 import SwiftUI
 import Security
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct ProjectFolderLocation: Identifiable {
     let url: URL
@@ -160,7 +163,6 @@ private struct ProjectFolderContents: View {
     var sources: [ProjectBrowserSource]? = nil
     @State private var files: [URL] = []
     @State private var error: String?
-    @State private var shared: ProjectFolderLocation?
     /// Top-level redesign (patch #7): sizes/counts/icon loaded async.
     @State private var fileSizes: [String: Int64] = [:]
     @State private var folderCounts: [String: Int] = [:]
@@ -193,7 +195,31 @@ private struct ProjectFolderContents: View {
                 await loadTopLevel()
             }
         }
-        .sheet(item: $shared) { location in PersonalSignedShare(url: location.url) }
+        .alert(personalText("Share unavailable", "تعذّرت المشاركة"), isPresented: Binding(get: { shareError != nil }, set: { if !$0 { shareError = nil } })) {
+            Button(personalText("OK", "حسناً"), role: .cancel) { shareError = nil }
+        } message: {
+            Text(shareError ?? "")
+        }
+    }
+    @State private var shareError: String?
+
+    private func shareFile(_ file: URL, within base: URL? = nil) {
+        do {
+            let target = try base.map { try PersonalProjectFolder.validated(file, in: $0) } ?? file
+            let validated = try MirsaShareValidation.validateFileURLs([target])
+            MirsaSharePresenter.present(validated) { result in
+                if case .failure(let err) = result {
+                    self.error = err.localizedDescription
+                    self.shareError = err.localizedDescription
+                }
+            }
+        } catch {
+            let message = error.localizedDescription.isEmpty
+                ? personalText("Cannot open this file.", "ما قدرنا نفتح هالملف.")
+                : error.localizedDescription
+            self.error = message
+            self.shareError = message
+        }
     }
 
     /// Gradient header card: app icon + name, signing status + signed IPA
@@ -302,7 +328,7 @@ private struct ProjectFolderContents: View {
     }
 
     @ViewBuilder private func fileRow(_ source: ProjectBrowserSource) -> some View {
-        Button { shared = ProjectFolderLocation(url: source.url) } label: {
+        Button { shareFile(source.url) } label: {
             HStack(spacing: 10) {
                 Circle().fill(dotColor(for: source.kind)).frame(width: 10, height: 10)
                 Text(source.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -400,9 +426,7 @@ private struct ProjectFolderContents: View {
                 }
             } else {
                 Button {
-                    do {
-                        shared = ProjectFolderLocation(url: try PersonalProjectFolder.validated(file, in: root))
-                    } catch { self.error = personalText("Cannot open this file.", "ما قدرنا نفتح هالملف.") }
+                    shareFile(file, within: root)
                 } label: {
                     HStack {
                         Label(file.lastPathComponent, systemImage: "doc")
@@ -415,3 +439,156 @@ private struct ProjectFolderContents: View {
         }
     }
 }
+
+enum MirsaShareError: LocalizedError, Equatable {
+    case emptySelection
+    case notFileURL(String)
+    case missingOrNotRegular(String)
+    case unreadableFile(String)
+    case unavailablePresenter
+
+    var errorDescription: String? {
+        switch self {
+        case .emptySelection:
+            return personalText("No shareable file is selected.", "ما تم تحديد ملف صالح للمشاركة.")
+        case .notFileURL(let name):
+            return personalText("Invalid file location: \(name)", "مسار الملف غير صالح: \(name)")
+        case .missingOrNotRegular(let name):
+            return personalText("File cannot be shared because it is missing or a folder: \(name)", "تعذّرت مشاركة «\(name)» لأنه غير موجود أو مجلد.")
+        case .unreadableFile(let name):
+            return personalText("File is not readable for sharing: \(name)", "تعذّرت قراءة الملف للمشاركة: \(name)")
+        case .unavailablePresenter:
+            return personalText("Could not find an active window to open the share sheet.", "تعذّر العثور على نافذة نشطة لفتح شاشة المشاركة.")
+        }
+    }
+}
+
+enum MirsaShareValidation {
+    /// Verifies each selected URL is an existing readable regular file without mutating or deleting source bytes.
+    static func validateFileURLs(_ urls: [URL], isReadable: (String) -> Bool = { FileManager.default.isReadableFile(atPath: $0) }) throws -> [URL] {
+        guard !urls.isEmpty else { throw MirsaShareError.emptySelection }
+        let fm = FileManager.default
+        var verified: [URL] = []
+        for url in urls {
+            let name = url.lastPathComponent.isEmpty ? url.path : url.lastPathComponent
+            guard url.isFileURL else { throw MirsaShareError.notFileURL(name) }
+            let attrs: [FileAttributeKey: Any]
+            do {
+                attrs = try fm.attributesOfItem(atPath: url.path)
+            } catch {
+                throw MirsaShareError.missingOrNotRegular(name)
+            }
+            guard (attrs[.type] as? FileAttributeType) == .typeRegular else {
+                throw MirsaShareError.missingOrNotRegular(name)
+            }
+            guard isReadable(url.path) else {
+                throw MirsaShareError.unreadableFile(name)
+            }
+            verified.append(url)
+        }
+        return verified
+    }
+}
+
+#if canImport(UIKit)
+@MainActor
+final class MirsaShareSession {
+    let id: UUID
+    let urls: [URL]
+    let controller: UIActivityViewController
+    init(id: UUID, urls: [URL], controller: UIActivityViewController) {
+        self.id = id
+        self.urls = urls
+        self.controller = controller
+    }
+}
+
+enum MirsaSharePresenter {
+    @MainActor private static var activeSessions: [UUID: MirsaShareSession] = [:]
+
+    @MainActor static func activeSessionCountForTesting() -> Int { activeSessions.count }
+
+    @MainActor static func activeWindow() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let ordered = scenes.sorted {
+            let rank0 = $0.activationState == .foregroundActive ? 0 : ($0.activationState == .foregroundInactive ? 1 : 2)
+            let rank1 = $1.activationState == .foregroundActive ? 0 : ($1.activationState == .foregroundInactive ? 1 : 2)
+            return rank0 < rank1
+        }
+        for scene in ordered {
+            if let key = scene.windows.first(where: { $0.isKeyWindow && !$0.isHidden }) { return key }
+            if let visible = scene.windows.first(where: { !$0.isHidden }) { return visible }
+        }
+        return nil
+    }
+
+    @MainActor static func topPresentingViewController(from window: UIWindow? = activeWindow()) -> UIViewController? {
+        guard var top = window?.rootViewController else { return nil }
+        while let next = top.presentedViewController, !next.isBeingDismissed {
+            top = next
+        }
+        return top
+    }
+
+    static func popoverAnchorRect(for view: UIView) -> CGRect {
+        let b = view.bounds
+        let w = max(b.width, 1), h = max(b.height, 1)
+        return CGRect(x: b.midX - 0.5, y: b.midY - 0.5, width: min(1, w), height: min(1, h))
+    }
+
+    @MainActor static func configurePopover(
+        _ controller: UIActivityViewController,
+        presenter: UIViewController,
+        sourceView: UIView?
+    ) {
+        guard let popover = controller.popoverPresentationController else { return }
+        let anchor = sourceView ?? presenter.view
+        popover.sourceView = anchor
+        popover.sourceRect = anchor.map(popoverAnchorRect(for:)) ?? CGRect(x: 1, y: 1, width: 1, height: 1)
+        popover.permittedArrowDirections = [.any]
+    }
+
+    @MainActor
+    static func present(
+        _ urls: [URL],
+        sourceView: UIView? = nil,
+        afterMenuDismissal: Bool = false,
+        completion: @escaping @MainActor (Result<Void, Error>) -> Void = { _ in }
+    ) {
+        let validated: [URL]
+        do {
+            validated = try MirsaShareValidation.validateFileURLs(urls)
+        } catch {
+            completion(.failure(error))
+            return
+        }
+        Task { @MainActor in
+            if afterMenuDismissal {
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            guard let presenter = topPresentingViewController() else {
+                completion(.failure(MirsaShareError.unavailablePresenter))
+                return
+            }
+            let sessionID = UUID()
+            let activity = UIActivityViewController(activityItems: validated, applicationActivities: nil)
+            configurePopover(activity, presenter: presenter, sourceView: sourceView)
+            let session = MirsaShareSession(id: sessionID, urls: validated, controller: activity)
+            activeSessions[sessionID] = session
+            activity.completionWithItemsHandler = { _, _, _, activityError in
+                Task { @MainActor in
+                    activeSessions.removeValue(forKey: sessionID)
+                    if let activityError {
+                        completion(.failure(activityError))
+                    } else {
+                        completion(.success(()))
+                    }
+                }
+            }
+            presenter.present(activity, animated: true) {
+                // Retained in activeSessions until completionWithItemsHandler fires.
+            }
+        }
+    }
+}
+#endif

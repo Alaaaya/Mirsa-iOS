@@ -91,7 +91,7 @@ actor PersonalProjectInspection {
                 // The older dependency summary accepts fewer architectures than the all-slice
                 // graph. An arm64e-only executable must not hide the new library controls.
                 let dependencies = (try? IPAEditorService.dependencies(of: app.appendingPathComponent(executable))) ?? []
-                return Result(extensions: extensions, dependencies: dependencies, existingLibraries: try IPAEditorService.existingLibraries(in: app))
+                return Result(extensions: extensions, dependencies: dependencies, existingLibraries: try IPAEditorService.detectedEmbeddedTweaks(in: app))
             } catch { return nil }
         }
         pending[key] = task

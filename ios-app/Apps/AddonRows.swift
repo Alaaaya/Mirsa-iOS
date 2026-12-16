@@ -17,6 +17,7 @@ struct AddonMethodOption: Identifiable, Equatable {
     var icon: String
     var selected: Bool
     var enabled: Bool = true
+    var disabledReason: String? = nil
 }
 
 /// Section title with a small icon toolbar (add pill, export, import, delete all).
@@ -138,15 +139,22 @@ struct AddonMethodList: View {
     var onPick: (AddonMethodOption) -> Void
     var body: some View {
         ForEach(options) { o in
-            Button { onPick(o) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: o.icon).frame(width: 22).foregroundStyle(AddonTheme.gold)
-                    Text(o.title).font(.subheadline).foregroundStyle(AddonTheme.ink).multilineTextAlignment(.leading)
-                    Spacer(minLength: 8)
-                    if o.selected { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(AddonTheme.gold) }
+            VStack(alignment: .leading, spacing: 2) {
+                Button { onPick(o) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: o.icon).frame(width: 22).foregroundStyle(AddonTheme.gold)
+                        Text(o.title).font(.subheadline).foregroundStyle(AddonTheme.ink).multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        if o.selected { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(AddonTheme.gold) }
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(!o.enabled).opacity(o.enabled ? 1 : 0.4)
+                if !o.enabled, let reason = o.disabledReason, !reason.isEmpty {
+                    Text(reason).font(.caption2).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 32).padding(.bottom, 4)
                 }
-                .frame(minHeight: 44).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(!o.enabled).opacity(o.enabled ? 1 : 0.4)
+            }
         }
     }
 }
