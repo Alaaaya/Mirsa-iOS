@@ -1920,7 +1920,7 @@ final class AppsStore: ObservableObject {
     /// Always stages from `originalIPA` (when present) and atomically swaps via
     /// `RENAME_SWAP` + journal so any failure leaves the working copy untouched.
     private func performStagedContainerResign(_ app: ManagedApp,
-                                              guardGeneration: Int? = nil,
+                                              guardGeneration: UUID? = nil,
                                               launchToken: UInt64? = nil) async -> (outcome: ContainerResignOutcome, app: ManagedApp) {
         var updated = app
         guard containerOperationsAllowed() else { return (.failed(error ?? "Container recovery required."), updated) }
