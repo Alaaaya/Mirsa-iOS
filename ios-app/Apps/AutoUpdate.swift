@@ -93,7 +93,7 @@ final class AutoUpdateRecipeStore {
         let asset = AutoUpdateRecipe.Asset(role: role, name: name, sha256: hash, relativePath: rel)
         let url = try assetURL(bundleID: bundleID, asset)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: url, options: .atomic)
+        try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         return asset
     }
     /// Content-addressed trees reject links and special files. Hash boundaries include paths and lengths.
@@ -155,7 +155,7 @@ final class AutoUpdateRecipeStore {
         Self.lock.lock(); defer { Self.lock.unlock() }
         let d = dir(recipe.bundleID)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        try JSONEncoder().encode(recipe).write(to: d.appendingPathComponent("recipe.json"), options: .atomic)
+        try JSONEncoder().encode(recipe).write(to: d.appendingPathComponent("recipe.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     func load(bundleID: String) throws -> AutoUpdateRecipe? {
         guard let data = try? Data(contentsOf: dir(bundleID).appendingPathComponent("recipe.json")) else { return nil }
@@ -183,7 +183,7 @@ final class AutoUpdateRecipeStore {
         Self.lock.lock(); defer { Self.lock.unlock() }
         let d = dir(intent.recipe.bundleID)
         try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        try JSONEncoder().encode(intent).write(to: d.appendingPathComponent("pending.json"), options: .atomic)
+        try JSONEncoder().encode(intent).write(to: d.appendingPathComponent("pending.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
     func pendingIntents() -> [PendingIntent] {
         let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []

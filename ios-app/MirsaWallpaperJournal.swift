@@ -428,7 +428,7 @@ enum MirsaWallpaperEvidence {
         var events = try read(at: url)
         events = MirsaDiagnosticPrivacy.lines(events + [line])
         events = Array(events.suffix(maxEvents))
-        try JSONEncoder().encode(events).write(to: url, options: .atomic)
+        try JSONEncoder().encode(events).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
     @discardableResult static func record(_ line: String) -> Bool {
@@ -447,7 +447,7 @@ enum MirsaWallpaperEvidence {
     static func restore(at url: URL) throws -> [String] {
         let events = try read(at: url)
         if FileManager.default.fileExists(atPath: url.path) {
-            try JSONEncoder().encode(events).write(to: url, options: .atomic)
+            try JSONEncoder().encode(events).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
         return events.map { "HISTORY " + $0 }

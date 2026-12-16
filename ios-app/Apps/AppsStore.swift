@@ -644,7 +644,7 @@ final class AppsStore: ObservableObject {
     }
 
     private func save() {
-        if let d = try? JSONEncoder().encode(apps) { try? d.write(to: dbURL, options: .atomic) }
+        if let d = try? JSONEncoder().encode(apps) { try? d.write(to: dbURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
     }
 
     var containerApps: [ManagedApp] { apps.filter { $0.location == .container }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending } }

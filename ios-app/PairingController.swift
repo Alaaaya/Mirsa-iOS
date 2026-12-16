@@ -63,10 +63,10 @@ final class PairingController: ObservableObject {
 
         if let data = try? Data(contentsOf: URL(fileURLWithPath: sourcePath)), !data.isEmpty {
             if sourcePath != aircardURL.path {
-                try? data.write(to: aircardURL, options: .atomic)
+                try? data.write(to: aircardURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
             if sourcePath != airliftURL.path {
-                try? data.write(to: airliftURL, options: .atomic)
+                try? data.write(to: airliftURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
             customPairingFilePath = aircardURL.path
             return aircardURL.path

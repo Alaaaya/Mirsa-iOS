@@ -1,20 +1,24 @@
 import AppIntents
 import UserNotifications
 
-/// Existing renewal action, now explicitly foreground and honest about self-renewal.
+/// Existing renewal action, running in the background without opening Mirsa.
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew Mirsa Apps" }
-    static var description = IntentDescription("Foreground renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands.")
-    static var openAppWhenRun: Bool = true
+    static var description = IntentDescription("Background renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands.")
+    static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Only when expiring within (days, 0 = all)", default: 2) var withinDays: Int
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
-        await AutoUpdateRunner.runAll(vm: AppViewModel.shared, minimumInterval: 0)
+        let vm = AppViewModel.shared ?? AppViewModel()
+        if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
+            _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
+        }
+        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(),
+            store: AppsStore.shared, vm: vm,
             withinDays: withinDays > 0 ? withinDays : nil)
         return .result(value: result.succeeded, dialog: IntentDialog(stringLiteral: result.message))
     }
@@ -121,6 +125,9 @@ struct RefreshAppIntent: AppIntent {
         guard vm.vpnUp else {
             return .result(dialog: IntentDialog(stringLiteral: tr("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من صحة ملف الاقتران.")))
         }
+        if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
+            _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
+        }
         guard await store.ensureSession() else {
             return .result(dialog: IntentDialog(stringLiteral: L.t("err.notSignedIn")))
         }
@@ -138,21 +145,27 @@ struct RefreshAppIntent: AppIntent {
 
 struct RefreshAllAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew installed apps and then Mirsa itself in the foreground. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands.")
-    static var openAppWhenRun = true
+    static var description = IntentDescription("Renew installed apps and then Mirsa itself in the background. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands.")
+    static var openAppWhenRun = false
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> & ProvidesDialog {
-        await AutoUpdateRunner.runAll(vm: AppViewModel.shared, minimumInterval: 0)
+        let vm = AppViewModel.shared ?? AppViewModel()
+        if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
+            _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
+        }
+        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: AppViewModel.shared ?? AppViewModel(), containerPolicy: .all)
+            store: AppsStore.shared, vm: vm, containerPolicy: .all)
         let succeeded = result.succeeded
         let message = result.message
         let center = UNUserNotificationCenter.current()
-        _ = try? await center.requestAuthorization(options: [.alert, .sound])
-        let content = UNMutableNotificationContent()
-        content.title = "Mirsa"; content.body = message; content.sound = .default
-        try? await center.add(UNNotificationRequest(identifier: "mirsa.refresh-all", content: content, trigger: nil))
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+            let content = UNMutableNotificationContent()
+            content.title = "Mirsa"; content.body = message; content.sound = .default
+            try? await center.add(UNNotificationRequest(identifier: "mirsa.refresh-all", content: content, trigger: nil))
+        }
         return .result(value: succeeded, dialog: IntentDialog(stringLiteral: message))
     }
 }
