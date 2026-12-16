@@ -98,6 +98,7 @@ final class PersonalSigningOperation: ObservableObject {
         var signedArchive: URL?
         var result: PersonalCertificateSigner.Result?
         var error: String?
+        var collisionNames: [String] = []
         // OTA has no installation-completion callback. Once handed off, the
         // local operation is over, not an indefinitely running 99% progress bar.
         var showsInlineProgress: Bool { running }
@@ -281,6 +282,7 @@ final class PersonalSigningOperation: ObservableObject {
                 self.state?.stage = .failed
                 self.state?.fraction = nil
                 self.state?.error = reason
+                self.state?.collisionNames = (!stopped && error is SigningCollisionError) ? ((error as? SigningCollisionError)?.names ?? []) : []
                 self.state?.running = false
                 self.finishActivity(success: false)
                 MirsaCompletionFeedback.shared.finish(operationID: operation, outcome: MirsaCompletionFeedback.outcome(for: error))

@@ -1610,9 +1610,39 @@ fn dependencies_all(app: &Path) -> Result<BTreeMap<String, Vec<String>>> {
     Ok(out)
 }
 fn inject(app: &Path, executable: &str, libraries: &[String], first: bool) -> Result<()> {
-    inject_scoped(app,executable,libraries,first,false)
+    inject_scoped(app, executable, libraries, first, false, false)
 }
-fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool, explicit_targets: bool) -> Result<()> {
+pub(super) fn inject_with_options(app: &Path, executable: &str, libraries: &[String], first: bool, replace_collisions: bool) -> Result<()> {
+    inject_scoped(app, executable, libraries, first, false, replace_collisions)
+}
+fn alias_load_commands_for_root(_main: &Path, frameworks: &Path, root: &Path, canonical_load: &str, commands: &[Command]) -> Vec<String> {
+    let Ok(rel) = root.strip_prefix(frameworks) else { return Vec::new() };
+    let rel_str = rel.to_string_lossy();
+    let is_root_dylib = root.parent() == Some(frameworks);
+    let exec_alias = format!("@executable_path/Frameworks/{rel_str}");
+    let rpath_alias = format!("@rpath/{rel_str}");
+    let loader_alias = format!("@loader_path/Frameworks/{rel_str}");
+    let mut out = Vec::new();
+    for c in commands {
+        if !matches!(c.kind, 0xc | 0x80000018 | 0x1f | 0x8000001f) { continue; }
+        let Some(name) = c.name.as_deref() else { continue };
+        if name == canonical_load { continue; }
+        let matches = name.eq_ignore_ascii_case(canonical_load)
+            || name.eq_ignore_ascii_case(&exec_alias)
+            || name.eq_ignore_ascii_case(&rpath_alias)
+            || name.eq_ignore_ascii_case(&loader_alias)
+            || (is_root_dylib
+                && name.rsplit('/').next().is_some_and(|b| b.eq_ignore_ascii_case(&rel_str))
+                && name.to_ascii_lowercase().contains("frameworks/"));
+        if matches && !out.iter().any(|x| x == name) {
+            out.push(name.to_owned());
+        }
+    }
+    out
+}
+fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool, explicit_targets: bool, replace_collisions: bool) -> Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static BACKUP_SEQ: AtomicU64 = AtomicU64::new(0);
     let app = fs::canonicalize(app).map_err(|e| io_err(app, "canonicalize", e))?;
     let ex = relative(executable)?;
     if ex.components().count() != 1 {
@@ -1621,33 +1651,99 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     let main = app.join(ex);
     let frameworks = app.join("Frameworks");
     fs::create_dir_all(&frameworks).map_err(err)?;
-    let mut roots = Vec::new();
+    if fs::symlink_metadata(&frameworks).map_err(|e| io_err(&frameworks, "stat", e))?.file_type().is_symlink() {
+        return Err("Frameworks directory cannot be a symlink".into());
+    }
+    let mut existing_entries: BTreeMap<String, (PathBuf, fs::Metadata)> = BTreeMap::new();
+    for entry in fs::read_dir(&frameworks).map_err(|e| io_err(&frameworks, "read dir", e))? {
+        let entry = entry.map_err(|e| io_err(&frameworks, "read entry", e))?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| io_err(&path, "stat", e))?;
+        existing_entries.insert(entry.file_name().to_string_lossy().to_ascii_lowercase(), (path, meta));
+    }
+    struct PlannedInjection<'a> {
+        source: &'a Path,
+        name_str: String,
+        target: PathBuf,
+        is_framework: bool,
+        existing: Option<(PathBuf, fs::Metadata)>,
+    }
+    let mut planned = Vec::new();
+    let mut batch_names = HashSet::new();
+    let mut collided = Vec::new();
     for path in libraries {
         let source = Path::new(path);
         let name = source.file_name().ok_or("Invalid tweak filename")?;
-        if name.to_string_lossy().eq_ignore_ascii_case("CydiaSubstrate.framework") {
+        let name_str = name.to_string_lossy().into_owned();
+        let name_lower = name_str.to_ascii_lowercase();
+        if name_lower == "cydiasubstrate.framework" {
             return Err("CydiaSubstrate.framework is reserved for Mirsa hook engine".into());
         }
-        let target = frameworks.join(name);
-        if target.exists() {
-            return Err(format!(
-                "Frameworks filename collision: {}",
-                target.display()
-            ));
+        if !batch_names.insert(name_lower.clone()) {
+            return Err(format!("Duplicate tweak filename in batch: {name_str}"));
         }
-        match source.extension().and_then(|s| s.to_str()) {
-            Some("dylib") => {
-                copy_tree(source, &target)?;
-                roots.push(target);
-            }
-            Some("framework") => {
-                let exe = framework_executable(source)?;
-                copy_tree(source, &target)?;
-                roots.push(target.join(exe));
-            }
+        let ext = source.extension().and_then(|s| s.to_str());
+        let is_framework = match ext {
+            Some("dylib") => false,
+            Some("framework") => true,
             _ => return Err("Select a dylib or framework executable package".into()),
+        };
+        let target = frameworks.join(name);
+        if target.parent() != Some(frameworks.as_path()) {
+            return Err("Invalid tweak filename".into());
         }
+        let existing = existing_entries.get(&name_lower).cloned();
+        if let Some((existing_path, meta)) = &existing {
+            if meta.file_type().is_symlink() {
+                return Err("Links or special files not supported".into());
+            }
+            if is_framework && !meta.file_type().is_dir() {
+                return Err(format!("Cannot replace non-framework file with framework: {name_str}"));
+            }
+            if !is_framework && !meta.file_type().is_file() {
+                return Err(format!("Cannot replace directory with dylib: {name_str}"));
+            }
+            if existing_path.parent() != Some(frameworks.as_path()) {
+                return Err("Colliding entry escapes Frameworks".into());
+            }
+            if !collided.iter().any(|x: &String| x.eq_ignore_ascii_case(&name_str)) {
+                collided.push(name_str.clone());
+            }
+        }
+        planned.push(PlannedInjection { source, name_str, target, is_framework, existing });
     }
+    if !collided.is_empty() && !replace_collisions {
+        return Err(format!("MIRSA_COLLISION:{}", collided.join(",")));
+    }
+    let backup_parent = app.parent().ok_or("Invalid app path")?;
+    let backup_dir = if planned.iter().any(|p| p.existing.is_some()) {
+        let dir = backup_parent.join(format!(".mirsa-replace-backup-{}-{}", std::process::id(), BACKUP_SEQ.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&dir).map_err(|e| io_err(&dir, "create backup dir", e))?;
+        Some(dir)
+    } else {
+        None
+    };
+    let mut backups: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut created_targets: Vec<PathBuf> = Vec::new();
+    let original_main = if backup_dir.is_some() { Some(fs::read(&main).map_err(|e| io_err(&main, "read", e))?) } else { None };
+    let work = (|| -> Result<()> {
+        let mut roots = Vec::new();
+        for (idx, item) in planned.iter().enumerate() {
+            if let (Some(dir), Some((existing_path, _))) = (&backup_dir, &item.existing) {
+                let backup_path = dir.join(format!("{idx}-{}", item.name_str));
+                fs::rename(existing_path, &backup_path).map_err(|e| io_err(existing_path, "backup existing entry", e))?;
+                backups.push((existing_path.clone(), backup_path));
+            }
+            created_targets.push(item.target.clone());
+            if item.is_framework {
+                let exe = framework_executable(item.source)?;
+                copy_tree(item.source, &item.target)?;
+                roots.push(item.target.join(exe));
+            } else {
+                copy_tree(item.source, &item.target)?;
+                roots.push(item.target.clone());
+            }
+        }
     let mut files = Vec::new();
     walk(&frameworks, &mut files)?;
     let mut names = BTreeMap::new();
@@ -1745,7 +1841,21 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
         }
         patches.insert(p, data);
     }
-    let m = macho(read_macho(&main)?, false)?;
+    let mut main_raw = read_macho(&main)?;
+    if replace_collisions {
+        let m_check = macho(read_macho(&main)?, false)?;
+        let mut aliases = Vec::new();
+        for root in &roots {
+            let load = relative_loader(&main, root);
+            for alias in alias_load_commands_for_root(&main, &frameworks, root, &load, &m_check.commands) {
+                if !aliases.contains(&alias) { aliases.push(alias); }
+            }
+        }
+        if !aliases.is_empty() {
+            existing_libraries::drop_alias_loads(&mut main_raw, &aliases)?;
+        }
+    }
+    let m = macho(main_raw, false)?;
     let _ = m.subtype; // already checked, keep type data explicit
     let mut commands: Vec<_> = m.commands.iter().map(|c| c.data.clone()).collect();
     let mut added: Vec<Vec<u8>> = Vec::new();
@@ -1769,11 +1879,30 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     }
     // Optional: injected tweaks load before the app's own libraries (list order kept).
     if first { added.extend(commands); commands = added; } else { commands.extend(added); }
-    patches.insert(main, write_commands(m, commands)?);
+    patches.insert(main.clone(), write_commands(m, commands)?);
     for (path, data) in patches {
         fs::write(&path, data).map_err(|e| io_err(&path, "write", e))?;
     }
     Ok(())
+    })();
+    if work.is_err() {
+        for target in &created_targets {
+            if let Ok(meta) = fs::symlink_metadata(target) {
+                if meta.file_type().is_dir() { let _ = fs::remove_dir_all(target); }
+                else { let _ = fs::remove_file(target); }
+            }
+        }
+        for (existing_path, backup_path) in backups.into_iter().rev() {
+            let _ = fs::rename(backup_path, existing_path);
+        }
+        if let Some(orig) = original_main {
+            let _ = fs::write(&main, orig);
+        }
+    }
+    if let Some(dir) = backup_dir {
+        let _ = fs::remove_dir_all(dir);
+    }
+    work
 }
 
 #[derive(Deserialize)]
@@ -1809,6 +1938,8 @@ struct Request {
     libraries: Vec<String>,
     #[serde(default)]
     new_first: bool,
+    #[serde(default)]
+    replace_collisions: bool,
     #[serde(default)]
     private_key: String,
     #[serde(default)]
@@ -1863,13 +1994,13 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         "injection_capabilities" => injection_methods::capabilities_for(Path::new(&r.input),&r.injections,Path::new(&r.output)),
         "targets" => tweak_targets::list_targets(Path::new(&r.input),Path::new(&r.output)),
         "package_roots" => tweak_targets::package_roots(Path::new(&r.input),Path::new(&r.output)),
-        "inject_plan" => tweak_targets::inject_plan(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first),
+        "inject_plan" => tweak_targets::inject_plan_with_options(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first,r.replace_collisions),
         // Patch #76 (S-6): in-place injection for the signing flow's disposable
         // extracted stage — no plan copy, no backup. The stage is thrown away
         // on failure, and the IPA (the true original) is never touched.
-        "inject_plan_in_place" => tweak_targets::inject_plan_in_place(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first),
-        "inject_loader" => load_control::inject_loader(Path::new(&r.input), &r.executable, &r.libraries, r.new_first),
-        "inject" => inject(Path::new(&r.input), &r.executable, &r.libraries, r.new_first),
+        "inject_plan_in_place" => tweak_targets::inject_plan_in_place_with_options(Path::new(&r.input),&r.injections,&r.order,r.use_loader,r.new_first,r.replace_collisions),
+        "inject_loader" => load_control::inject_loader_with_options(Path::new(&r.input), &r.executable, &r.libraries, r.new_first, r.replace_collisions),
+        "inject" => inject_with_options(Path::new(&r.input), &r.executable, &r.libraries, r.new_first, r.replace_collisions),
         _ => Err("Unknown editor operation".into()),
     }.map(|_| crate::personal_sign::Verification::default())
 }
@@ -3172,6 +3303,61 @@ mod large_binary_tests {
         f.seek(SeekFrom::Start(20)).unwrap();
         f.write_all(&(32u32 * 1024 * 1024).to_le_bytes()).unwrap();
         assert!(macho(read_macho(&main).unwrap(), false).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn collision_prompt_required_and_staged_replacement_dedupes_aliases() {
+        let root = integration_tests::temporary();
+        let app = root.join("SmallCollision.app");
+        let frameworks = app.join("Frameworks");
+        fs::create_dir_all(frameworks.join("VendorSDK.framework")).unwrap();
+        let mut dylib_fixture = include_bytes!("../../loader/MirsaLoader.dylib").to_vec();
+        put32(&mut dylib_fixture, 12, 6);
+        let mut main_bytes = dylib_fixture.clone();
+        put32(&mut main_bytes, 12, 2);
+        let main = app.join("Main");
+        fs::write(&main, &main_bytes).unwrap();
+        let vendor = frameworks.join("VendorSDK.framework/VendorSDK");
+        fs::write(&vendor, &dylib_fixture).unwrap();
+        let vendor_orig = fs::read(&vendor).unwrap();
+        let existing = frameworks.join("MirsaLiveEdit.dylib");
+        let mut old_dylib = dylib_fixture.clone();
+        old_dylib.extend_from_slice(b"OLD_LIVEEDIT");
+        fs::write(&existing, &old_dylib).unwrap();
+
+        let mut m = macho(read_macho(&main).unwrap(), false).unwrap();
+        let mut cmds: Vec<_> = m.commands.iter().map(|c| c.data.clone()).collect();
+        cmds.push(dylib_command(0xc, "@executable_path/Frameworks/MirsaLiveEdit.dylib", None).unwrap());
+        m = macho(write_commands(m, cmds).unwrap(), false).unwrap();
+        fs::write(&main, &m.data).unwrap();
+        let orig_main = fs::read(&main).unwrap();
+
+        let new_src = root.join("MirsaLiveEdit.dylib");
+        let mut new_dylib = dylib_fixture.clone();
+        new_dylib.extend_from_slice(b"NEW_LIVEEDIT_V2");
+        fs::write(&new_src, &new_dylib).unwrap();
+
+        let err = inject(&app, "Main", &[new_src.to_string_lossy().into_owned()], false).unwrap_err();
+        assert_eq!(err, "MIRSA_COLLISION:MirsaLiveEdit.dylib");
+        assert_eq!(fs::read(&existing).unwrap(), old_dylib);
+        assert_eq!(fs::read(&main).unwrap(), orig_main);
+
+        // Replacement preserves unrelated VendorSDK and restores on invalid replacement failure.
+        let invalid_src_dir = root.join("bad_framework");
+        fs::create_dir_all(&invalid_src_dir).unwrap();
+        let invalid_src = invalid_src_dir.join("MirsaLiveEdit.dylib");
+        fs::write(&invalid_src, b"not-macho").unwrap();
+        assert!(inject_with_options(&app, "Main", &[invalid_src.to_string_lossy().into_owned()], false, true).is_err());
+        assert_eq!(fs::read(&existing).unwrap(), old_dylib);
+        assert_eq!(fs::read(&main).unwrap(), orig_main);
+
+        // Confirmed replacement succeeds with new bytes and deduped canonical load command.
+        inject_with_options(&app, "Main", &[new_src.to_string_lossy().into_owned()], false, true).unwrap();
+        assert_eq!(fs::read(&existing).unwrap(), new_dylib);
+        assert_eq!(fs::read(&vendor).unwrap(), vendor_orig);
+        let deps = dependencies(&main).unwrap();
+        let live_deps: Vec<_> = deps.iter().filter(|d| d.to_ascii_lowercase().contains("mirsaliveedit.dylib")).collect();
+        assert_eq!(live_deps, vec!["@loader_path/Frameworks/MirsaLiveEdit.dylib"]);
         fs::remove_dir_all(root).unwrap();
     }
 }

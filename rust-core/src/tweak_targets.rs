@@ -51,10 +51,11 @@ pub(super) fn package_roots(root:&Path,out:&Path)->Result<()> {
  }
  result.sort_by(|a,b|a["id"].as_str().cmp(&b["id"].as_str()));json(out,&result)
 }
-fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
+fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool,replace_collisions:bool)->Result<()> {
  if items.is_empty() || items.len()>64 || order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
  let available=targets(app)?;let mut replacements=Vec::new();let mut ids=HashSet::new();let mut groups:BTreeMap<(String,bool),Vec<String>>=BTreeMap::new();let mut destinations=HashSet::new();
  let mut group_sequence=Vec::new();
+ let mut collided_names:Vec<String>=Vec::new();
  let mut sorted=items.to_vec();
  sorted.sort_by(|a,b|order.iter().position(|x|x==&a.id).unwrap_or(usize::MAX).cmp(&order.iter().position(|x|x==&b.id).unwrap_or(usize::MAX)).then(a.id.cmp(&b.id)));
  for item in sorted {
@@ -79,7 +80,9 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
    let id=if let Some(requested)=&item.shared_target{if !candidates.contains(requested){return Err("shared_target_not_common_dependency".into())}requested.clone()}else{if candidates.len()!=1{return Err("shared_target_ambiguous_or_unavailable".into())}candidates[0].clone()};
    vec![id]
   }else{selected};
-  let source=Path::new(&item.library);let code=if source.extension().and_then(|s|s.to_str())==Some("framework"){source.join(framework_executable(source)?)}else{source.to_path_buf()};
+  let source=Path::new(&item.library);
+  let is_framework=source.extension().and_then(|s|s.to_str())==Some("framework");
+  let code=if is_framework{source.join(framework_executable(source)?)}else{source.to_path_buf()};
   macho(read_macho(&code)?,true)?;
   let name=source.file_name().and_then(|s|s.to_str()).ok_or("Invalid tweak name")?;
   for target_id in resolved {
@@ -90,7 +93,18 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
    let key=destination.to_string_lossy().to_lowercase();
    if !destinations.insert(key){return Err("Tweak destination filename collision for selected target; rename library first".into())}
    let dir=app.join(parent).join("Frameworks");
-   if dir.exists(){for e in fs::read_dir(&dir).map_err(err)?{if e.map_err(err)?.file_name().to_string_lossy().eq_ignore_ascii_case(name){return Err("Existing target Frameworks filename collision".into())}}}
+   if dir.exists(){
+    for e in fs::read_dir(&dir).map_err(err)?{
+     let e=e.map_err(err)?;
+     if e.file_name().to_string_lossy().eq_ignore_ascii_case(name){
+      let meta=fs::symlink_metadata(e.path()).map_err(err)?;
+      if meta.file_type().is_symlink(){return Err("Links or special files not supported".into())}
+      if is_framework && !meta.file_type().is_dir(){return Err(format!("Cannot replace non-framework file with framework: {name}"))}
+      if !is_framework && !meta.file_type().is_file(){return Err(format!("Cannot replace directory with dylib: {name}"))}
+      if !collided_names.iter().any(|x|x.eq_ignore_ascii_case(name)){collided_names.push(name.to_owned());}
+     }
+    }
+   }
    let key=(target_id,method=="load_control");
    if !groups.contains_key(&key){group_sequence.push(key.clone());}
    else if group_sequence.iter().rev().find(|k|k.0==key.0)!=Some(&key) {
@@ -98,6 +112,9 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
    }
    groups.entry(key).or_default().push(item.library.clone());
   }
+ }
+ if !collided_names.is_empty() && !replace_collisions {
+  return Err(format!("MIRSA_COLLISION:{}", collided_names.join(",")));
  }
 
  // Work on caller-owned disposable app copy. Existing signer signs nested libraries
@@ -112,13 +129,13 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
   let libraries=groups.remove(&(id.clone(),use_loader)).ok_or("Missing injection group")?;
   let is_library=available.iter().find(|t|t.id==id).is_none_or(|t|t.kind=="framework");
   let target=app.join(&id);let scope=target.parent().ok_or("Missing target parent")?;
-  if use_loader {load_control::inject_loader_scoped(app,scope,target.file_name().and_then(|s|s.to_str()).ok_or("Invalid target")?,&libraries,first)?}else{
+  if use_loader {load_control::inject_loader_scoped_with_options(app,scope,target.file_name().and_then(|s|s.to_str()).ok_or("Invalid target")?,&libraries,first,replace_collisions)?}else{
    // Scope is the selected bundle, not the outer app. Cross-bundle dependencies
    // therefore fail closed instead of silently using another extension's code.
    if is_library {
     for lib in &libraries {let src=Path::new(lib);let code=if src.extension().and_then(|s|s.to_str())==Some("framework"){src.join(framework_executable(src)?)}else{src.to_owned()};for dep in dependencies(&code)?{if dep.starts_with("@executable_path/"){return Err("Framework target cannot resolve executable-relative tweak dependencies".into())}}}
    }
-   inject_scoped(scope,target.file_name().and_then(|s|s.to_str()).ok_or("Invalid target")?,&libraries,first,true)?;
+   inject_scoped(scope,target.file_name().and_then(|s|s.to_str()).ok_or("Invalid target")?,&libraries,first,true,replace_collisions)?;
   }
  }
  Ok(())
@@ -127,6 +144,9 @@ fn inject_plan_inner(app:&Path,items:&[Injection],order:&[String],loader:bool,fi
 /// injection error. Rename rollback handles commit failure. Caller must serialize
 /// edits to its app workspace; this is not a cross-process filesystem lock.
 pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
+ inject_plan_with_options(app,items,order,loader,first,false)
+}
+pub(super) fn inject_plan_with_options(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool,replace_collisions:bool)->Result<()> {
  if items.is_empty()||items.len()>64||order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
  use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
  if fs::symlink_metadata(app).map_err(|e| io_err(app, "stat", e))?.file_type().is_symlink(){return Err("App root cannot be a symlink".into())}
@@ -138,7 +158,7 @@ pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bo
   checked_ipa_tree(&app)?;copy_tree(&app,&temp)?;
   // Snapshot selected libraries so validation and edits never revisit caller paths.
   let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(|e| io_err(&imports, "create dir", e))?;
-  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first)})();
+  let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&temp,&snapshots,order,loader,first,replace_collisions)})();
   let _=fs::remove_dir_all(&imports);work?;
   // Recheck original immediately before swap; reject new symlinks/case aliases.
   checked_ipa_tree(&app)?;fs::rename(&app,&backup).map_err(|e| format!("Cannot move {} to backup {}: {e}", app.display(), backup.display()))?;
@@ -155,6 +175,9 @@ pub(super) fn inject_plan(app:&Path,items:&[Injection],order:&[String],loader:bo
 /// snapshot is kept (small files, and it keeps validation/edits off the
 /// caller's original tweak paths). Use inject_plan for anything else.
 pub(super) fn inject_plan_in_place(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool)->Result<()> {
+ inject_plan_in_place_with_options(app,items,order,loader,first,false)
+}
+pub(super) fn inject_plan_in_place_with_options(app:&Path,items:&[Injection],order:&[String],loader:bool,first:bool,replace_collisions:bool)->Result<()> {
  if items.is_empty()||items.len()>64||order.len()>4096{return Err("Injection plan exceeds limits or is empty".into())}
  use std::sync::atomic::{AtomicU64,Ordering};static NEXT:AtomicU64=AtomicU64::new(0);
  if fs::symlink_metadata(app).map_err(|e| io_err(app, "stat", e))?.file_type().is_symlink(){return Err("App root cannot be a symlink".into())}
@@ -163,7 +186,7 @@ pub(super) fn inject_plan_in_place(app:&Path,items:&[Injection],order:&[String],
  checked_ipa_tree(&app)?;
  // Snapshot selected libraries so validation and edits never revisit caller paths.
  let imports=parent.join(format!(".mirsa-imports-{suffix}"));fs::create_dir(&imports).map_err(|e| io_err(&imports, "create dir", e))?;
- let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&app,&snapshots,order,loader,first)})();
+ let work=(||{let mut snapshots=Vec::new();for(i,item)in items.iter().enumerate(){let source=Path::new(&item.library);checked_tree(source)?;let slot=imports.join(i.to_string());fs::create_dir(&slot).map_err(|e| io_err(&slot, "create dir", e))?;let name=source.file_name().ok_or("Invalid library filename")?;let dest=slot.join(name);copy_tree(source,&dest).map_err(|e| format!("Cannot stage tweak {} as {}: {e}", source.display(), dest.display()))?;let mut copy=item.clone();copy.library=dest.to_string_lossy().into();snapshots.push(copy)}inject_plan_inner(&app,&snapshots,order,loader,first,replace_collisions)})();
  let _=fs::remove_dir_all(&imports);work
 }
 /// Bounded tree walk shared by package-code trees and app trees. `file_limit`
@@ -507,6 +530,29 @@ B.dylib
   super::super::injection_methods::capabilities_for(&a,&[item("bad",&l,"Main")],&out).unwrap();
   let bad:serde_json::Value=serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
   for method in bad["components"][0]["methods"].as_array().unwrap(){assert_eq!(method["enabled"],false);}
+  fs::remove_dir_all(p).unwrap();
+ }
+
+ #[test] fn inject_plan_collision_requires_confirmation_then_replaces_without_disabling_capabilities() {
+  let(p,a)=setup("plan-collision");
+  fs::create_dir_all(a.join("Frameworks")).unwrap();
+  let existing=a.join("Frameworks/MirsaLiveEdit.dylib");
+  let mut old_bytes=fixture(6); old_bytes.extend_from_slice(b"OLD");
+  fs::write(&existing,&old_bytes).unwrap();
+  let lib=p.join("MirsaLiveEdit.dylib");
+  let mut new_bytes=fixture(6); new_bytes.extend_from_slice(b"NEW");
+  fs::write(&lib,&new_bytes).unwrap();
+  let orig_main=fs::read(a.join("Main")).unwrap();
+  let err=inject_plan(&a,&[item("live",&lib,"Main")],&[],false,false).unwrap_err();
+  assert_eq!(err,"MIRSA_COLLISION:MirsaLiveEdit.dylib");
+  assert_eq!(fs::read(&existing).unwrap(),old_bytes);
+  assert_eq!(fs::read(a.join("Main")).unwrap(),orig_main);
+  let out=p.join("caps.json");
+  super::super::injection_methods::capabilities_for(&a,&[item("live",&lib,"Main")],&out).unwrap();
+  let caps:serde_json::Value=serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+  assert_eq!(caps["components"][0]["methods"][0]["enabled"],true);
+  inject_plan_with_options(&a,&[item("live",&lib,"Main")],&[],false,false,true).unwrap();
+  assert_eq!(fs::read(&existing).unwrap(),new_bytes);
   fs::remove_dir_all(p).unwrap();
  }
 

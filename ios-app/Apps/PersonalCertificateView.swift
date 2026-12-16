@@ -685,7 +685,7 @@ enum PersonalCertificateSigner {
         if options.fixDarkIcon { _ = try PersonalDarkIconFixer.repair(app: app, info: info) }
         if options.fixWhiteIcon { try PersonalIconFixer.flattenAlpha(app: app, info: info) }
         try SigningAddons.apply(app: app, info: &info, options: options)
-        try LiveEditSigning.apply(app: app, info: &info, enabled: options.liveEdit)
+        try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.apply(app: app, info: &info, enabled: options.liveEdit) }
         try BackgroundNotifications.apply(app: app, info: &info, options: options)
         try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
             .write(to: app.appendingPathComponent("Info.plist"), options: .atomic)
@@ -704,9 +704,9 @@ enum PersonalCertificateSigner {
             // plan copy, no backup. The stage is a disposable copy of the IPA
             // (thrown away on failure), so the transactional copy is pure waste
             // here (4-6GB per signing with tweaks).
-            try IPAEditorService.run("inject_plan_in_place", input: app, newFirst: options.newTweaksFirst, injections: options.injections, order: options.injectionOrder, useLoader: options.useLoader)
+            try IPAEditorService.run("inject_plan_in_place", input: app, newFirst: options.newTweaksFirst, injections: options.injections, order: options.injectionOrder, useLoader: options.useLoader, replaceCollisions: options.shouldReplaceCollisions)
         } else if !options.libraries.isEmpty {
-            try IPAEditorService.run(options.useLoader ? "inject_loader" : "inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: options.libraries, newFirst: options.newTweaksFirst)
+            try IPAEditorService.run(options.useLoader ? "inject_loader" : "inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: options.libraries, newFirst: options.newTweaksFirst, replaceCollisions: options.shouldReplaceCollisions)
         }
         if runtimeAllowed {
             do {
@@ -767,7 +767,7 @@ enum PersonalCertificateSigner {
                 MirsaManagedTmp.end(packedStage)
             }
             try SigningAddons.verifyPacked(output, options: options)
-            if options.liveEdit { try LiveEditSigning.verifyPacked(output) }
+            if options.liveEdit { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verifyPacked(output) } }
             try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: proof, sourceSHA256: originalSHA)
         }
         catch { MirsaManagedTmp.end(output.deletingLastPathComponent()); throw error }
@@ -985,7 +985,7 @@ enum PersonalCertificateSigner {
                                                      expectedConfiguration: runtimeConfiguration)
         }
         try SigningAddons.verify(app: app, options: options)
-        if options.liveEdit { try LiveEditSigning.verify(app: app) }
+        if options.liveEdit { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verify(app: app) } }
         if options.backgroundNotifications {
             try BackgroundNotifications.verifyInstalled(app: app, methods: options.backgroundMethods)
         }
@@ -1034,7 +1034,7 @@ enum PersonalCertificateSigner {
             }
         }
         try RuntimeOriginalIPA.diagnosticSpan("packed-addon-proof") { try SigningAddons.verifyPacked(output, options: options) }
-        if options.liveEdit { try RuntimeOriginalIPA.diagnosticSpan("packed-inspector-proof") { try LiveEditSigning.verifyPacked(output) } }
+        if options.liveEdit { try RuntimeOriginalIPA.diagnosticSpan("packed-inspector-proof") { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verifyPacked(output) } } }
         try RuntimeOriginalIPA.diagnosticSpan("output-hash-and-proof-record") { try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA) }
         let signedInfo = try RuntimeOriginalIPA.diagnosticSpan("post-sign-read-final-info") { try IPAEditorService.info(in: app) }
         var r = Result(url: output, bundleIdentifierChanged:

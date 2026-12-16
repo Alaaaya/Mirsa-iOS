@@ -164,7 +164,11 @@ fn known_tweak(name:&str)->bool {
  matches!(base.as_str(),"ryukgram"|"ryukgram.dylib"|"zxpluginsinject"|"zxpluginsinject.dylib"|
  "cydiasubstrate"|"cydiasubstrate.dylib"|"bhtiktokplus"|"bhtiktokplus.dylib"|
  "bh++fix"|"bh++fix.dylib"|"autocachedelete"|"autocachedelete.dylib"|
- "asignpatch"|"asignpatch.dylib")
+ "asignpatch"|"asignpatch.dylib"|
+ "mirsaliveedit"|"mirsaliveedit.dylib"|"mirsainspector"|"mirsainspector.dylib"|
+ "mirsaapplock"|"mirsaapplock.dylib"|"mirsalongshot"|"mirsalongshot.dylib"|
+ "mirsakeyboardbar"|"mirsakeyboardbar.dylib"|"mirsalistmotion"|"mirsalistmotion.dylib"|
+ "mirsaadblock"|"mirsaadblock.dylib")
 }
 fn hook_runtime(name:&str)->bool {
  let base=name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
@@ -552,6 +556,20 @@ fn rewrite_in_place(d:&mut[u8],edit:&Edit)->Result<()> {
  let mut iter=remaining.into_iter();let mut packed=Vec::new();let mut count=0;
  for c in &cmds {let chosen=if load(c.kind){iter.next()}else{Some(c)};if let Some(c)=chosen{packed.extend_from_slice(&d[c.at..c.at+c.size]);count+=1}}
  d[32..end].fill(0);d[32..32+packed.len()].copy_from_slice(&packed);put32(d,16,count);put32(d,20,packed.len() as u32);Ok(())
+}
+pub(super) fn drop_alias_loads(d:&mut[u8],remove_names:&[String])->Result<()> {
+ if remove_names.is_empty(){return Ok(())}
+ let mut unique=Vec::new();
+ for name in remove_names { if !unique.contains(name) { unique.push(name.clone()); } }
+ for(a,b) in ranges(d)? {
+  if d[a..a+4]!=[0xcf,0xfa,0xed,0xfe]{continue}
+  let present:HashSet<String>=commands(&d[a..b])?.into_iter().filter(|c|load(c.kind)).filter_map(|c|c.name).collect();
+  let slice_removed:Vec<String>=unique.iter().filter(|n|present.contains(n.as_str())).cloned().collect();
+  if slice_removed.is_empty(){continue}
+  let edit=Edit{owner:String::new(),removed:slice_removed,disabled:Vec::new(),order:Vec::new(),expected_targets:HashMap::new()};
+  rewrite_in_place(&mut d[a..b],&edit)?;
+ }
+ Ok(())
 }
 pub(super) fn apply(app:&Path,edits:&[Edit])->Result<()> {
  if edits.len()>4096{return Err("Too many library edits".into())}let original=graph(app)?;let app=fs::canonicalize(app).map_err(err)?;let mut owners=HashSet::new();let mut patches=BTreeMap::new();
@@ -1053,6 +1071,23 @@ mod classification55_tests {
   fs::write(p.join("Frameworks/VendorSDK.framework/VendorSDK"),fixture(&[],&[])).unwrap();
   fs::write(p.join("Frameworks/libswiftFoundation.dylib"),fixture(&[],&[])).unwrap();
   assert!(injected_dylibs(&p).unwrap().is_empty());
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn preembedded_mirsa_live_edit_visible_in_inventory_and_injected_dylibs() {
+  let p=root();
+  fs::create_dir_all(p.join("Frameworks/VendorSDK.framework")).unwrap();
+  fs::write(p.join("Main"),fixture(&[
+   (0xc,"@loader_path/Frameworks/MirsaLiveEdit.dylib"),
+   (0xc,"@rpath/VendorSDK.framework/VendorSDK"),
+   (0x8000001c,"@executable_path/Frameworks"),
+  ],&[])).unwrap();
+  fs::write(p.join("Frameworks/MirsaLiveEdit.dylib"),fixture(&[],&[])).unwrap();
+  fs::write(p.join("Frameworks/VendorSDK.framework/VendorSDK"),fixture(&[],&[])).unwrap();
+  let inv=inventory(&p).unwrap();
+  let det=injected_dylibs(&p).unwrap();
+  assert!(inv.iter().any(|l|l.bundled_path.as_deref()==Some("Frameworks/MirsaLiveEdit.dylib")));
+  assert!(det.iter().any(|l|l.bundled_path.as_deref()==Some("Frameworks/MirsaLiveEdit.dylib")));
+  assert!(!det.iter().any(|l|l.bundled_path.as_deref()==Some("Frameworks/VendorSDK.framework/VendorSDK")));
   fs::remove_dir_all(p).unwrap();
  }
 }

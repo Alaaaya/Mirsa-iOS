@@ -21,6 +21,7 @@ struct IPAEditorView: View {
     @State private var existingLibraries: [ExistingProjectLibrary] = []
     @State private var inspectingLibraries = true
     @State private var inspectionFailure: String?
+    @State private var collisionPromptNames: [String]?
 
     init(pending: PendingImport, store: AppsStore) {
         self.pending = pending
@@ -112,6 +113,19 @@ struct IPAEditorView: View {
         .interactiveDismissDisabled(saving)
         .onAppear { store.injectTweakIDs = nil }
         .task { await inspectEmbeddedTweaks() }
+        .alert(InjectionCollisionPlan.promptTitle(), isPresented: Binding(get: { collisionPromptNames != nil }, set: { if !$0 { collisionPromptNames = nil; options.replaceCollisions = false } })) {
+            Button(InjectionCollisionPlan.replaceButtonTitle()) {
+                collisionPromptNames = nil
+                options.replaceCollisions = true
+                Task { await apply() }
+            }
+            Button(InjectionCollisionPlan.cancelButtonTitle(), role: .cancel) {
+                collisionPromptNames = nil
+                options.replaceCollisions = false
+            }
+        } message: {
+            Text(InjectionCollisionPlan.promptMessage(names: collisionPromptNames ?? []))
+        }
     }
 
     private var embeddedTweaksPanel: some View {
@@ -290,13 +304,31 @@ struct IPAEditorView: View {
         defer { saving = false }
         do {
             let urls = try library.urls(for: options.tweakIDs)
+            if !options.replaceCollisions {
+                let collided = InjectionCollisionPlan.preflightCollisions(
+                    existingLibraries: existingLibraries,
+                    edits: options.existingLibraryEdits,
+                    explicitAddonURLs: urls,
+                    builtInNames: []
+                )
+                if !collided.isEmpty {
+                    collisionPromptNames = collided
+                    return
+                }
+            }
             // Reopen from durable choices if this editor session did not open the sound sheet.
             let sounds = try await soundEditor.selectionWorkspace(original: originalSoundIPA, recipe: options.soundReplacements)
             try await store.editPending(options, libraries: urls)
             // Shared handoff owns capture lifecycle; this call means chosen edits, NOT installed success.
             AutoUpdateSoundHandoff.publish(pendingID: pending.id, workspace: sounds)
             dismiss()
-        } catch { failure = error.localizedDescription }
+        } catch let collision as SigningCollisionError {
+            options.replaceCollisions = false
+            collisionPromptNames = collision.names.isEmpty ? [""] : collision.names
+        } catch {
+            options.replaceCollisions = false
+            failure = error.localizedDescription
+        }
     }
 }
 

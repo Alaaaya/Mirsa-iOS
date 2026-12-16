@@ -15,7 +15,7 @@ enum SigningAddons {
         if options.keyboardBar { result.append(Module(name: "MirsaKeyboardBar", folder: "AddonAssets", digest: nil)) }
         if options.listMotion { result.append(Module(name: "MirsaListMotion", folder: "AddonAssets", digest: nil)) }
         if options.adBlock { result.append(Module(name: "MirsaAdBlock", folder: "AdBlockAssets", digest: nil)) }
-        if options.inspector { result.append(Module(name: "MirsaInspector", folder: "InspectorAssets", digest: "051d8415fcdd2f3bff72430c5ab215c996e11b3232aa4aea892a0ed2fc3572ca")) }
+        if options.inspector { result.append(Module(name: "MirsaInspector", folder: "InspectorAssets", digest: "4a257e6cb32d841905c6b96a323bea4eef9ec85892b310bd863fd0397697b751")) }
         return result
     }
     private static var failure: Error { SideloadError.message(SigningAddonsText.failure) }
@@ -70,9 +70,19 @@ enum SigningAddons {
                     RuntimeOriginalIPA.diagnosticLine("addon=MirsaInspector integrity=verified-original-file sha256=\(actual)")
                 }
             }
-            let destination = frameworks.appendingPathComponent(module.name + ".dylib")
-            guard !FileManager.default.fileExists(atPath: destination.path),
-                  (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw rejected(module, "reason=destination-already-exists-or-symlink") }
+            let library = module.name + ".dylib"
+            if options.hasExplicitAddon(named: library) {
+                continue
+            }
+            let destination = frameworks.appendingPathComponent(library)
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
+                throw rejected(module, "reason=destination-already-exists-or-symlink")
+            }
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: destination.path, isDirectory: &isDir) {
+                guard !isDir.boolValue else { throw rejected(module, "reason=destination-already-exists-or-symlink") }
+                guard options.shouldReplaceCollisions else { throw SigningCollisionError(names: [library]) }
+            }
             assets.append(asset)
         }
         let language = AppLanguageStore.snapshot.rawValue
@@ -89,8 +99,11 @@ enum SigningAddons {
         if options.listMotion { configurations.append(("MirsaListMotion.plist", ["enabled": true, "style": "slide", "speed": 1.0, "down": false])) }
         for (filename, value) in configurations {
             let destination = app.appendingPathComponent(filename)
-            guard !FileManager.default.fileExists(atPath: destination.path),
-                  (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw failure }
+            guard (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw failure }
+            var cfgIsDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: destination.path, isDirectory: &cfgIsDir) {
+                guard !cfgIsDir.boolValue, options.shouldReplaceCollisions else { throw failure }
+            }
             let bytes = filename.hasSuffix(".json")
                 ? try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
                 : try PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0)
@@ -98,11 +111,13 @@ enum SigningAddons {
             guard bytes.count <= limit else { throw failure }
             try bytes.write(to: destination, options: .atomic)
         }
-        try IPAEditorService.run("inject", input: app, executable: name, libraries: assets, newFirst: false)
-        try verify(app: app, options: options)
+        if !assets.isEmpty {
+            try IPAEditorService.run("inject", input: app, executable: name, libraries: assets, newFirst: false, replaceCollisions: options.shouldReplaceCollisions)
+            try verify(app: app, options: options)
+        }
     }
     static func verify(app: URL, options: PersonalProjectOptions) throws {
-        let selected = modules(options)
+        let selected = modules(options).filter { !options.hasExplicitAddon(named: $0.name + ".dylib") }
         guard !selected.isEmpty else { return }
         let frameworks = app.appendingPathComponent("Frameworks")
         let name = try executable(IPAEditorService.info(in: app))
@@ -121,7 +136,7 @@ enum SigningAddons {
         }
     }
     static func verifyPacked(_ ipa: URL, options: PersonalProjectOptions) throws {
-        guard !modules(options).isEmpty else { return }
+        guard !modules(options).filter({ !options.hasExplicitAddon(named: $0.name + ".dylib") }).isEmpty else { return }
         let stage = try MirsaManagedTmp.begin("signing-addons-proof")
         defer { MirsaManagedTmp.end(stage) }
         let archive = stage.appendingPathComponent("archive")
@@ -183,39 +198,37 @@ enum SigningCollectorIntegrity {
         guard data[cursor..<data.count].allSatisfy({ $0 == 0 }) else { throw invalid("fat-nonzero-trailing-bytes") }
     }
     private static func slice(_ data: Data) throws {
-        guard data.count > 98336, try word(data, 0) == 0xfeedfacf,
+        guard data.count > 32, try word(data, 0) == 0xfeedfacf,
               try word(data, 4) == 0x0100000c else { throw invalid("unsupported-or-truncated-slice") }
-        let link: Int, signature: Int, expected: String
+        let sigOffset: Int, link: Int, signature: Int, expected: String
         switch try word(data, 8) {
         case 0:
-            link = 2568; signature = 3336
-            expected = "2b397b2f1ede65532fba8cd780f03c2f46ebf0e6f7608466f71cc18ac4e98721"
-        case 0x80000002:
-            link = 2648; signature = 3416
-            expected = "2111fa7212adef528bf588a2cb0590b171055f3b389ee2291c09b42bdf7126f9"
+            sigOffset = 98832; link = 2568; signature = 3808
+            expected = "5a2de650290b3d5d85d27869f2846b2177fc5b3407e259508321c704fd08f9e5"
         default: throw invalid("unsupported-cpu-subtype")
         }
+        guard data.count > sigOffset else { throw invalid("unsupported-or-truncated-slice") }
         // Pin the signature start, and validate the ONLY three normalized fields.
         // __LINKEDIT must still end at EOF; VM capacity is bounded to 16 KiB pages.
         let signatureBytes = UInt64(try word(data, signature + 12))
         let fileSize = try wide(data, link + 48), vmSize = try wide(data, link + 32)
-        guard signatureBytes >= 12, signatureBytes == UInt64(data.count - 98336),
+        guard signatureBytes >= 12, signatureBytes == UInt64(data.count - sigOffset),
               fileSize == UInt64(data.count - 81920) else { throw invalid("signature-or-linkedit-range") }
-        let maximumVM = ((max(fileSize, 35488) + 16383) / 16384) * 16384
+        let maximumVM = ((max(fileSize, 35984) + 16383) / 16384) * 16384
         guard vmSize >= fileSize,
               vmSize % 4096 == 0, vmSize <= maximumVM else { throw invalid("signature-or-linkedit-range") }
-        let envelopeSize = UInt64(try word(data, 98340, big: true))
-        guard try word(data, 98336, big: true) == 0xfade0cc0,
+        let envelopeSize = UInt64(try word(data, sigOffset + 4, big: true))
+        guard try word(data, sigOffset, big: true) == 0xfade0cc0,
               envelopeSize >= 12, envelopeSize <= signatureBytes else { throw invalid("signature-envelope") }
-        let slots = UInt64(try word(data, 98344, big: true))
+        let slots = UInt64(try word(data, sigOffset + 8, big: true))
         guard slots <= (envelopeSize - 12) / 8 else { throw invalid("signature-slot-count") }
         for slot in 0..<Int(slots) {
-            let offset = UInt64(try word(data, 98352 + slot * 8, big: true))
+            let offset = UInt64(try word(data, sigOffset + 16 + slot * 8, big: true))
             guard offset >= 12 + slots * 8, offset <= envelopeSize - 8 else { throw invalid("signature-slot-offset") }
-            let size = UInt64(try word(data, 98336 + Int(offset) + 4, big: true))
+            let size = UInt64(try word(data, sigOffset + Int(offset) + 4, big: true))
             guard size >= 8, size <= envelopeSize - offset else { throw invalid("signature-slot-size") }
         }
-        var code = Data(data.prefix(98336))
+        var code = Data(data.prefix(sigOffset))
         for (offset, size) in [(link + 32, 8), (link + 48, 8), (signature + 12, 4)] {
             code.replaceSubrange(offset..<offset + size, with: repeatElement(UInt8(0), count: size))
         }

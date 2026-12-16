@@ -53,6 +53,39 @@ struct PersonalProjectOptions: Codable, Sendable {
     /// "<bundleID>.mirsa" with a "+" display name next to the official app.
     var linkedDeviceNotifications = false
     var translateToArabic = false
+    /// Explicit user confirmation from Replace/Cancel collision prompt. Nil stays false and preserves Codable backward compatibility.
+    var replaceCollisions: Bool? = nil
+
+    var shouldReplaceCollisions: Bool { replaceCollisions ?? false }
+
+    var explicitAddonBasenames: Set<String> {
+        var names = Set<String>()
+        for entry in injections where entry.replacement == nil {
+            let base = URL(fileURLWithPath: entry.library).lastPathComponent.lowercased()
+            if !base.isEmpty { names.insert(base) }
+        }
+        for url in libraries {
+            let base = url.lastPathComponent.lowercased()
+            if !base.isEmpty { names.insert(base) }
+        }
+        return names
+    }
+
+    func hasExplicitAddon(named fileName: String) -> Bool {
+        explicitAddonBasenames.contains(fileName.lowercased())
+    }
+
+    func builtInCollisionCandidates() -> [String] {
+        var names: [String] = []
+        if appLock { names.append("MirsaAppLock.dylib") }
+        if longShot { names.append("MirsaLongShot.dylib") }
+        if keyboardBar { names.append("MirsaKeyboardBar.dylib") }
+        if listMotion { names.append("MirsaListMotion.dylib") }
+        if adBlock { names.append("MirsaAdBlock.dylib") }
+        if inspector { names.append("MirsaInspector.dylib") }
+        if liveEdit { names.append("MirsaLiveEdit.dylib") }
+        return names
+    }
 
     /// Copy the optional persisted choice into this attempt, never retain a live draft.
     mutating func applyTranslationChoice(from draft: PersonalProjectDraft, originalBundleID: String? = nil) {

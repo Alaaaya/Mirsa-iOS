@@ -12,7 +12,7 @@ enum IPAEditorService {
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
                     injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
-                    compressionLevel: Int64? = nil, reuseCompressedEntries: Bool = false) throws {
+                    compressionLevel: Int64? = nil, reuseCompressedEntries: Bool = false, replaceCollisions: Bool = false) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
         // Paired extract/pack opt-in. Rust owns the same-process snapshot and
@@ -34,6 +34,7 @@ enum IPAEditorService {
         if let injections { request["injections"] = injections.map(\.json) }
         if let order { request["order"] = order }
         if useLoader { request["use_loader"] = true }
+        if replaceCollisions { request["replace_collisions"] = true }
         if let options = signingOptions {
             request["existing_library_edits"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(options.existingLibraryEdits))
             request["remove_extensions"] = options.removeExtensions
@@ -58,12 +59,18 @@ enum IPAEditorService {
             let result = try? JSONSerialization.jsonObject(with: resultData) as? [String: Any]
             let detail = result?["error"] as? String ?? "IPA editor failed."
             if operation == "tweak_import" { throw SideloadError.message(IPATweakImportText.error(detail)) }
+            if let collided = InjectionCollisionPlan.collidingNames(from: detail) {
+                throw SigningCollisionError(names: collided)
+            }
             let archiveOperation = ["extract", "extract_inspection", "deb", "package_roots"].contains(operation)
             throw SideloadError.message(archiveOperation ? archiveError(detail) : editingError(detail))
         }
     }
 
     static func editingError(_ detail: String, language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        if let collided = InjectionCollisionPlan.collidingNames(from: detail) {
+            return InjectionCollisionPlan.promptMessage(names: collided, language: language)
+        }
         if let message = limitError(detail, language: language) { return message }
         let lower = detail.lowercased()
         if let message = hookEngineError(detail, language: language) { return message }
@@ -422,7 +429,7 @@ enum IPAEditorService {
                 try applyExistingLibraryEdits(options.existingLibraryEdits, to: app)
             }
             if !libraries.isEmpty {
-                try run("inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: libraries)
+                try run("inject", input: app, executable: info["CFBundleExecutable"] as? String, libraries: libraries, replaceCollisions: options.replaceCollisions)
             }
             // Repack *before* swapping PendingImport. Real installs, moves and
             // refreshes use this same edited originalIPA, not an old source.
@@ -509,6 +516,7 @@ struct IPAEditOptions: Sendable {
     var iconPNG: Data?
     var tweakIDs: Set<UUID> = []
     var existingLibraryEdits: [ExistingLibraryEdit] = []
+    var replaceCollisions: Bool = false
     /// Canonical choice, never temporary editor paths. Baked into both extracted copy and refresh IPA.
     var soundReplacements: [SigningSoundReplacement] = []
 }

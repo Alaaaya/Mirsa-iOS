@@ -522,8 +522,8 @@ enum MirsaSharePresenter {
         return nil
     }
 
-    @MainActor static func topPresentingViewController(from window: UIWindow? = activeWindow()) -> UIViewController? {
-        guard var top = window?.rootViewController else { return nil }
+    @MainActor static func topPresentingViewController(from window: UIWindow? = nil) -> UIViewController? {
+        guard var top = (window ?? activeWindow())?.rootViewController else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed {
             top = next
         }

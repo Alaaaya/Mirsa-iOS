@@ -3,6 +3,7 @@
 manual/renew shared staged pipeline, and all-target Beegram provenance/inventory.
 """
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -86,6 +87,26 @@ def main():
     assert "MirsaShareValidation.validateFileURLs" in folder_src
     assert "MirsaSharePresenter.present(" in folder_src and "MirsaSharePresenter.present(" in browser_src
     assert "ShareLink(" not in browser_src, "ShareLink silently fails in BundleFileBrowserView contextMenu/toolbar"
+
+    # 4c. Verify v2 addon binary pins and human-confirmed collision wiring across signing/editor flows.
+    insp_bin = ROOT / "ios-app/InspectorAssets/MirsaInspector.dylib"
+    live_bin = ROOT / "ios-app/LiveEditAssets/MirsaLiveEdit.dylib"
+    assert hashlib.sha256(insp_bin.read_bytes()).hexdigest() == "4a257e6cb32d841905c6b96a323bea4eef9ec85892b310bd863fd0397697b751"
+    assert hashlib.sha256(live_bin.read_bytes()).hexdigest() == "c03e77fb624f44ccc1c08dc78a5ff030926225922acd6ec0e9325fedb1f951ca"
+    proof_json = json.loads((ROOT / "live-edit/build-proof.json").read_text())
+    assert proof_json["files"]["ios-app/LiveEditAssets/MirsaLiveEdit.dylib"] == "c03e77fb624f44ccc1c08dc78a5ff030926225922acd6ec0e9325fedb1f951ca"
+    assert "InjectionCollisionPlan.preflightCollisions(" in detail_src
+    assert "InjectionCollisionPlan.replaceButtonTitle()" in detail_src
+    assert "InjectionCollisionPlan.preflightCollisions(" in editor_src
+    assert "InjectionCollisionPlan.replaceButtonTitle()" in editor_src
+    cert_src = (ROOT / "ios-app/Apps/PersonalCertificateView.swift").read_text()
+    live_src = (ROOT / "ios-app/Apps/LiveEditSigning.swift").read_text()
+    addons_src = (ROOT / "ios-app/Apps/SigningAddons.swift").read_text()
+    assert "replaceCollisions: options.shouldReplaceCollisions" in cert_src
+    assert "LiveEditSigning.$activeOptions.withValue(options)" in cert_src
+    assert "activeOptions?.hasExplicitAddon(named: library)" in live_src
+    assert "options.hasExplicitAddon(named: library)" in addons_src
+    assert "SigningCollisionError(names:" in live_src and "SigningCollisionError(names:" in addons_src
 
     # 5. Compile & execute native C self-renew ownership fixture (normal, HOME mutated, 0755 repair, 0777 reject, Library fallback).
     with tempfile.TemporaryDirectory(prefix="mi-own56-") as td:
@@ -310,6 +331,94 @@ enum MirsaShareError: LocalizedError, Equatable {
             s_bin = tmp / "share-style56"
             subprocess.run([swiftc, *sdkflags, "-parse-as-library", str(share_driver), "-o", str(s_bin)], check=True, timeout=90)
             subprocess.run([str(s_bin)], check=True, timeout=20)
+
+            # 9. Verify v2 collector integrity pins and human-confirmed collision + arbitration helpers on Darwin.
+            subprocess.run(
+                ["python3", str(ROOT / "scripts/test-collector-integrity42.py")],
+                env={**os.environ, "SWIFTC": swiftc}, check=True, timeout=90
+            )
+            plan_src = (ROOT / "ios-app/Apps/ExistingLibraryPlan.swift").read_text()
+            opts_src = (ROOT / "ios-app/Apps/PersonalProjectOptions.swift").read_text()
+            coll_slice = plan_src[plan_src.index("struct SigningCollisionError:"):]
+            opts_slice = opts_src[opts_src.index("struct PersonalProjectOptions:"):opts_src.index("func personalText(")]
+            col_driver = tmp / "CollisionPlan56.swift"
+            col_driver.write_text('''
+import Foundation
+
+enum AppLanguage: String, CaseIterable {
+    case english = "en", arabic = "ar", german = "de", kurmanji = "kmr", sorani = "ckb"
+}
+enum AppLanguageStore { static var snapshot: AppLanguage = .arabic }
+struct ExistingLibraryEdit: Codable, Equatable, Sendable {
+    var owner: String
+    var removed: [String] = []
+    var order: [String] = []
+    var disabled: [String]? = nil
+}
+struct ExistingProjectLibrary: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    let owner: String
+    let loadPath: String
+    let kind: String
+    let bundledPath: String?
+}
+struct InjectionPlanEntry: Codable, Sendable {
+    var id: String
+    var library: String
+    var replacement: String? = nil
+}
+enum ArabicTranslatePrefs { static func isOn(_ id: String) -> Bool { false } }
+struct PersonalProjectDraft { var translateArabic: Bool? = nil }
+enum BackgroundNotificationMethod: String, Codable, Sendable { case audio, significantLocation }
+struct SigningSoundReplacement: Codable, Sendable {}
+struct BundleOverlay: Codable, Sendable { var isEmpty: Bool { true } }
+''' + "\n" + opts_slice + "\n" + coll_slice + '''
+@main struct CollisionPlan56Tests {
+    static func main() throws {
+        let existing = [
+            ExistingProjectLibrary(id: "1", owner: "App", loadPath: "@loader_path/Frameworks/MirsaLiveEdit.dylib", kind: "tweak", bundledPath: "Frameworks/MirsaLiveEdit.dylib"),
+            ExistingProjectLibrary(id: "2", owner: "App", loadPath: "@rpath/Vendor.framework/Vendor", kind: "framework", bundledPath: "Frameworks/Vendor.framework/Vendor"),
+        ]
+        let hits = InjectionCollisionPlan.preflightCollisions(
+            existingLibraries: existing,
+            edits: [],
+            explicitAddonURLs: [URL(fileURLWithPath: "/tmp/MirsaLiveEdit.dylib"), URL(fileURLWithPath: "/tmp/Fresh.dylib")],
+            builtInNames: ["MirsaInspector.dylib", "MirsaLiveEdit.dylib"]
+        )
+        precondition(hits == ["MirsaLiveEdit.dylib"], "Unexpected preflight hits: \\(hits)")
+        let afterRemove = InjectionCollisionPlan.preflightCollisions(
+            existingLibraries: existing,
+            edits: [ExistingLibraryEdit(owner: "App", removed: ["@loader_path/Frameworks/MirsaLiveEdit.dylib"])],
+            explicitAddonURLs: [URL(fileURLWithPath: "/tmp/MirsaLiveEdit.dylib")],
+            builtInNames: []
+        )
+        precondition(afterRemove.isEmpty, "Removed entry should not trigger preflight prompt")
+        precondition(InjectionCollisionPlan.collidingNames(from: "MIRSA_COLLISION:MirsaLiveEdit.dylib") == ["MirsaLiveEdit.dylib"])
+        precondition(InjectionCollisionPlan.collidingNames(from: "Frameworks filename collision: /var/mobile/Containers/Frameworks/MirsaLiveEdit.dylib") == ["MirsaLiveEdit.dylib"])
+        precondition(InjectionCollisionPlan.collidingNames(from: "Existing target Frameworks filename collision") == [])
+        precondition(InjectionCollisionPlan.collidingNames(from: "Some unrelated error") == nil)
+        let arMsg = InjectionCollisionPlan.promptMessage(names: ["MirsaLiveEdit.dylib"], language: .arabic)
+        precondition(arMsg == "«MirsaLiveEdit.dylib» موجود أصلاً بالتطبيق. استبدله بالجديد؟", "Unexpected AR message: \\(arMsg)")
+        for lang in AppLanguage.allCases {
+            let msg = InjectionCollisionPlan.promptMessage(names: ["MirsaLiveEdit.dylib"], language: lang)
+            precondition(!msg.isEmpty && !msg.contains("/var/"))
+            precondition(!InjectionCollisionPlan.replaceButtonTitle(language: lang).isEmpty)
+            precondition(!InjectionCollisionPlan.cancelButtonTitle(language: lang).isEmpty)
+        }
+        let legacyJSON = Data("{}".utf8)
+        let decoded = try JSONDecoder().decode(PersonalProjectOptions.self, from: legacyJSON)
+        precondition(!decoded.shouldReplaceCollisions)
+        var arbitrated = decoded
+        arbitrated.liveEdit = true
+        arbitrated.libraries = [URL(fileURLWithPath: "/tmp/MirsaLiveEdit.dylib")]
+        precondition(arbitrated.hasExplicitAddon(named: "mirsaliveedit.dylib"))
+        print("PASS v2 collector integrity + human collision UX + options backward compat on Darwin")
+    }
+}
+''')
+            col_bin = tmp / "collision-plan56"
+            subprocess.run([swiftc, *sdkflags, "-parse-as-library", str(col_driver), "-o", str(col_bin)], check=True, timeout=90)
+            subprocess.run([str(col_bin)], check=True, timeout=20)
 
     report = {
         "platform": platform.system(),

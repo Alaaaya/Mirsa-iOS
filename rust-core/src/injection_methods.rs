@@ -241,7 +241,7 @@ impl CapabilityScratch {
         if item.replacement.is_some() {
             return Ok(legacy_probe_method(&self.original, item));
         }
-        let result = tweak_targets::inject_plan_in_place(&self.work, &[item.clone()], &[], false, false);
+        let result = tweak_targets::inject_plan_in_place_with_options(&self.work, &[item.clone()], &[], false, false, true);
         self.restore()?;
         Ok(result)
     }

@@ -25,6 +25,7 @@ struct PersonalProjectDetailView: View {
     private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running || soundEditor.busy }
     @State private var message: String?
     @State private var resultAlert: String?
+    @State private var collisionPromptNames: [String]?
     // #44: the result alert offers the direct-injection retry when signing
     // failed on the LoadControl eager graph while direct injection is off.
     @State private var eagerRetryOffered = false
@@ -161,6 +162,17 @@ struct PersonalProjectDetailView: View {
                 Button(personalText("Enable it and retry", "شغّلو وجرّب")) { enableDirectInjectionAndRetry() }
             }
         } message: { Text(resultAlert ?? "") }
+        .alert(InjectionCollisionPlan.promptTitle(), isPresented: Binding(get: { collisionPromptNames != nil }, set: { if !$0 { collisionPromptNames = nil } })) {
+            Button(InjectionCollisionPlan.replaceButtonTitle()) {
+                collisionPromptNames = nil
+                sign(skipPreflight: true, confirmedCollisionReplace: true)
+            }
+            Button(InjectionCollisionPlan.cancelButtonTitle(), role: .cancel) {
+                collisionPromptNames = nil
+            }
+        } message: {
+            Text(InjectionCollisionPlan.promptMessage(names: collisionPromptNames ?? []))
+        }
     }
 
     var body: some View {
@@ -695,7 +707,6 @@ struct PersonalProjectDetailView: View {
     @ViewBuilder private func methodControls(_ comp: TweakComponent) -> some View {
         let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
         let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
-        let cc = injectionCaps.component(comp.id)
         Menu {
             // Reload is always available: it is the only way to clear stale capabilities.
             reloadButton()
@@ -1329,7 +1340,7 @@ struct PersonalProjectDetailView: View {
         configBusy = false
     }
 
-    private func sign(preflightContinuation: UUID? = nil) {
+    private func sign(preflightContinuation: UUID? = nil, skipPreflight: Bool = false, confirmedCollisionReplace: Bool = false) {
         // A continuation must consume its own completed attempt exactly once.
         // Check before readiness/UI updates so stale alert actions are inert.
         if let attempt = preflightContinuation {
@@ -1348,7 +1359,7 @@ struct PersonalProjectDetailView: View {
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
-        if preflightContinuation == nil && (draft.executablePreflight ?? false) {
+        if !skipPreflight && preflightContinuation == nil && (draft.executablePreflight ?? false) {
             guard let attempt = preflightAttempt.begin() else { return }
             configBusy = true
             let input = library.url(app)
@@ -1466,6 +1477,21 @@ struct PersonalProjectDetailView: View {
                 options.injectionOrder = comps.map(\.id)
             }
         } catch { message = error.localizedDescription; return }
+        if confirmedCollisionReplace {
+            options.replaceCollisions = true
+        } else {
+            let explicitURLs = comps.filter { draft.originalPluginReplacements?[$0.id] == nil }.map(\.url)
+            let collided = InjectionCollisionPlan.preflightCollisions(
+                existingLibraries: existingLibraries,
+                edits: options.existingLibraryEdits,
+                explicitAddonURLs: explicitURLs,
+                builtInNames: options.builtInCollisionCandidates()
+            )
+            if !collided.isEmpty {
+                collisionPromptNames = collided
+                return
+            }
+        }
         UserDefaults.standard.set(options.draftRevision, forKey: "mirsa.project.revision." + app.id.uuidString)
         let selectedTweakIDs = draft.tweakIDs
         let input = library.url(app)
@@ -1492,7 +1518,15 @@ struct PersonalProjectDetailView: View {
             } catch {
                 // #44: same translated eager-dependency message as the
                 // signed path (no retry button here — the message is inline).
-                message = eagerDependencyMessage(for: error.localizedDescription) ?? error.localizedDescription
+                if let collision = error as? SigningCollisionError {
+                    collisionPromptNames = collision.names.isEmpty ? [""] : collision.names
+                    message = collision.localizedDescription
+                } else if let collided = InjectionCollisionPlan.collidingNames(from: error.localizedDescription) {
+                    collisionPromptNames = collided.isEmpty ? [""] : collided
+                    message = InjectionCollisionPlan.promptMessage(names: collided)
+                } else {
+                    message = eagerDependencyMessage(for: error.localizedDescription) ?? error.localizedDescription
+                }
             }
             configBusy = false
         }
@@ -1559,6 +1593,16 @@ struct PersonalProjectDetailView: View {
         }
         guard let result = state.result else {
             let text = state.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !state.collisionNames.isEmpty {
+                collisionPromptNames = state.collisionNames
+                message = InjectionCollisionPlan.promptMessage(names: state.collisionNames)
+                resultAlert = nil; return
+            }
+            if let collided = InjectionCollisionPlan.collidingNames(from: text ?? "") {
+                collisionPromptNames = collided.isEmpty ? [""] : collided
+                message = InjectionCollisionPlan.promptMessage(names: collided)
+                resultAlert = nil; return
+            }
             // #44: LoadControl eager failure — translated message, and the
             // retry button when direct injection is off.
             if let eager = eagerDependencyMessage(for: text) {

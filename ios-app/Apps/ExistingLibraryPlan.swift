@@ -304,3 +304,137 @@ struct ExistingLibrariesCard: View {
         .appsGlass(cornerRadius: 14)
     }
 }
+
+struct SigningCollisionError: LocalizedError, Sendable, Equatable {
+    let names: [String]
+    let language: AppLanguage
+
+    init(names: [String], language: AppLanguage = AppLanguageStore.snapshot) {
+        self.names = InjectionCollisionPlan.normalizedNames(names)
+        self.language = language
+    }
+
+    var errorDescription: String? {
+        InjectionCollisionPlan.promptMessage(names: names, language: language)
+    }
+}
+
+enum InjectionCollisionPlan {
+    static func normalizedNames(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for item in raw {
+            let trimmed = item.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let clean = URL(fileURLWithPath: trimmed).lastPathComponent
+            guard !clean.isEmpty, seen.insert(clean.lowercased()).inserted else { continue }
+            out.append(clean)
+        }
+        return out
+    }
+
+    static func collidingNames(from detail: String) -> [String]? {
+        let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("MIRSA_COLLISION:") {
+            let body = String(trimmed.dropFirst("MIRSA_COLLISION:".count))
+            return normalizedNames(body.split(separator: ",").map(String.init))
+        }
+        if trimmed.hasPrefix("Frameworks filename collision:") {
+            let body = String(trimmed.dropFirst("Frameworks filename collision:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            return normalizedNames([URL(fileURLWithPath: body).lastPathComponent])
+        }
+        if trimmed == "Existing target Frameworks filename collision" {
+            return []
+        }
+        return nil
+    }
+
+    static func existingFrameworksEntryName(for library: ExistingProjectLibrary) -> String? {
+        let raw = library.bundledPath ?? (library.owner == "Frameworks" ? library.loadPath : nil)
+        guard let raw, !raw.isEmpty else { return nil }
+        let parts = raw.split(separator: "/").map(String.init)
+        if let idx = parts.lastIndex(where: { $0.caseInsensitiveCompare("Frameworks") == .orderedSame }), idx + 1 < parts.count {
+            return parts[idx + 1]
+        }
+        if library.owner == "Frameworks" {
+            return parts.last
+        }
+        return nil
+    }
+
+    static func preflightCollisions(existingLibraries: [ExistingProjectLibrary],
+                                    edits: [ExistingLibraryEdit],
+                                    explicitAddonURLs: [URL],
+                                    builtInNames: [String]) -> [String] {
+        let removedByOwner: [String: Set<String>] = Dictionary(uniqueKeysWithValues: edits.map { ($0.owner, Set($0.removed)) })
+        var existingByLower: Set<String> = []
+        for lib in existingLibraries {
+            if removedByOwner[lib.owner]?.contains(lib.loadPath) == true { continue }
+            if let entry = existingFrameworksEntryName(for: lib) {
+                existingByLower.insert(entry.lowercased())
+            }
+        }
+        var seen = Set<String>()
+        var hits: [String] = []
+        let candidates = explicitAddonURLs.map(\.lastPathComponent) + builtInNames
+        for candidate in candidates {
+            let clean = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let key = clean.lowercased()
+            guard seen.insert(key).inserted else { continue }
+            if existingByLower.contains(key) { hits.append(clean) }
+        }
+        return hits
+    }
+
+    static func promptTitle(language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        switch language {
+        case .english: return "Addon already in app"
+        case .arabic: return "الإضافة موجودة أصلاً بالتطبيق"
+        case .german: return "Addon bereits in der App"
+        case .sorani: return "پێوەکراوەکە پێشتر لە ئەپەکەدایە"
+        case .kurmanji: return "Pêvek jixwe di sepanê de heye"
+        }
+    }
+
+    static func promptMessage(names: [String], language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        let clean = normalizedNames(names)
+        if clean.isEmpty {
+            switch language {
+            case .english: return "An addon with the same filename is already in the app. Replace it with the new one?"
+            case .arabic: return "في إضافة بنفس الاسم موجودة أصلاً بالتطبيق. تستبدلها بالجديدة؟"
+            case .german: return "Ein Addon mit demselben Dateinamen ist bereits in der App enthalten. Durch das neue ersetzen?"
+            case .sorani: return "پێوەکراوێک بە هەمان ناو پێشتر لە ئەپەکەدا هەیە. بە نوێیەکە بیگۆڕیت؟"
+            case .kurmanji: return "Pêvekek bi heman navî jixwe di sepanê de heye. Bi ya nû biguherînî?"
+            }
+        }
+        let joined = clean.joined(separator: ", ")
+        switch language {
+        case .english: return "“\(joined)” is already in the app. Replace it with the new one?"
+        case .arabic: return "«\(joined)» موجود أصلاً بالتطبيق. استبدله بالجديد؟"
+        case .german: return "„\(joined)“ ist bereits in der App enthalten. Durch die neue Datei ersetzen?"
+        case .sorani: return "«\(joined)» پێشتر لە ئەپەکەدا هەیە. بە نوێیەکە بیگۆڕیت؟"
+        case .kurmanji: return "«\(joined)» jixwe di sepanê de heye. Bi ya nû biguherînî?"
+        }
+    }
+
+    static func replaceButtonTitle(language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        switch language {
+        case .english: return "Replace"
+        case .arabic: return "استبدال"
+        case .german: return "Ersetzen"
+        case .sorani: return "گۆڕین"
+        case .kurmanji: return "Biguherîne"
+        }
+    }
+
+    static func cancelButtonTitle(language: AppLanguage = AppLanguageStore.snapshot) -> String {
+        switch language {
+        case .english: return "Cancel"
+        case .arabic: return "إلغاء"
+        case .german: return "Abbrechen"
+        case .sorani: return "هەڵوەشاندنەوە"
+        case .kurmanji: return "Betal bike"
+        }
+    }
+}

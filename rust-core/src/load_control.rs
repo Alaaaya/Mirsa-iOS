@@ -155,11 +155,25 @@ pub(super) fn inject_loader(
     libraries: &[String],
     first: bool,
 ) -> Result<()> {
-    inject_loader_scoped(app,app,executable,libraries,first)
+    inject_loader_with_options(app, executable, libraries, first, false)
+}
+pub(super) fn inject_loader_with_options(
+    app: &Path,
+    executable: &str,
+    libraries: &[String],
+    first: bool,
+    replace_collisions: bool,
+) -> Result<()> {
+    inject_loader_scoped_with_options(app, app, executable, libraries, first, replace_collisions)
 }
 /// Scope owns loader/resources; container bounds existing dependency traversal.
 pub(super) fn inject_loader_scoped(
     container: &Path, app: &Path, executable: &str, libraries: &[String], first: bool,
+) -> Result<()> {
+    inject_loader_scoped_with_options(container, app, executable, libraries, first, false)
+}
+pub(super) fn inject_loader_scoped_with_options(
+    container: &Path, app: &Path, executable: &str, libraries: &[String], first: bool, replace_collisions: bool,
 ) -> Result<()> {
     if libraries.is_empty() || libraries.len() > 64 {
         return Err("Loader requires 1–64 ordered tweaks".into());
@@ -188,7 +202,7 @@ pub(super) fn inject_loader_scoped(
     // Existing conservative injector validates thin arm64, encrypted code,
     // bounds, dependencies, resource copying and symlink rejection.
     let original_main = read_macho(&main)?;
-    inject(&app, executable, libraries, first)?;
+    inject_with_options(&app, executable, libraries, first, replace_collisions)?;
     let roots: Vec<PathBuf> = entries
         .iter()
         .map(|s| { let p = frameworks.join(s); fs::canonicalize(&p).map_err(|e| io_err(&p, "canonicalize", e)) })
