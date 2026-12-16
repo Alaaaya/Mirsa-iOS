@@ -982,6 +982,7 @@ enum PersonalCertificateSigner {
             throw SideloadError.message(PersonalSigningFileError.localized(result?["error"] as? String ?? "Personal signing failed.", language: AppLanguageStore.snapshot.rawValue))
         }
         logPhase("sign")
+        if options.liveEdit { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verify(app: app) } }
         // Export contains the signed app and, unless omitted, its public profile,
         // never P12, password or private key.
         try control.checkpoint()
@@ -1001,7 +1002,7 @@ enum PersonalCertificateSigner {
         // One post-sign verification stage for the actual exported archive.
         // Full consumers share one tree; selective-only proofs stay bounded.
         let needsFullPackedProof = options.translateToArabic || options.backgroundNotifications ||
-            options.liveEdit || SigningAddons.needsPackedProof(options)
+            SigningAddons.needsPackedProof(options)
         if needsFullPackedProof {
             let finalStage = try MirsaManagedTmp.begin("shared-final-packed-proof")
             defer {
@@ -1022,14 +1023,13 @@ enum PersonalCertificateSigner {
                 try BackgroundNotifications.verifyInstalled(app: finalApp, methods: options.backgroundMethods)
             }
             try SigningAddons.verify(app: finalApp, options: options)
-            if options.liveEdit {
-                try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verify(app: finalApp) }
-            }
         } else {
             _ = try RuntimeOriginalIPA.diagnosticSpan("packed-injection-proof-including-extraction") {
                 try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)
             }
         }
+        // Keep the authorized inspector's existing independent packed verification.
+        if options.liveEdit { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verifyPacked(output) } }
         try RuntimeOriginalIPA.diagnosticSpan("output-hash-and-proof-record") { try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA) }
         let signedInfo = try RuntimeOriginalIPA.diagnosticSpan("post-sign-read-final-info") { try IPAEditorService.info(in: app) }
         var r = Result(url: output, bundleIdentifierChanged:
