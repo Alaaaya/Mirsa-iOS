@@ -5,6 +5,16 @@ static id LEXColor(UIColor *c, UITraitCollection *traits) {
     c=[c resolvedColorWithTraitCollection:traits];
     CGFloat r=0,g=0,b=0,a=0;
     if(![c getRed:&r green:&g blue:&b alpha:&a])return NSNull.null;
+    CGColorSpaceRef space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorRef converted=CGColorCreateCopyByMatchingToColorSpace(space,kCGRenderingIntentDefault,c.CGColor,NULL);
+    CGColorSpaceRelease(space);
+    if(converted){
+        UIColor *srgb=[UIColor colorWithCGColor:converted];
+        [srgb getRed:&r green:&g blue:&b alpha:&a];
+        CGColorRelease(converted);
+    }
+    r=isfinite(r)?fmin(1,fmax(0,r)):0;g=isfinite(g)?fmin(1,fmax(0,g)):0;
+    b=isfinite(b)?fmin(1,fmax(0,b)):0;a=isfinite(a)?fmin(1,fmax(0,a)):0;
     return [NSString stringWithFormat:@"#%02X%02X%02X%02X",(unsigned)lround(r*255),(unsigned)lround(g*255),(unsigned)lround(b*255),(unsigned)lround(a*255)];
 }
 static NSArray *LEXChain(id obj) {
@@ -24,8 +34,19 @@ static NSDictionary *LEXLayer(CALayer *l,CALayer *root,UITraitCollection *traits
     d[@"borderWidth"]=@(l.borderWidth);
     NSMutableArray *children=[NSMutableArray array];
     for(CALayer *child in l.sublayers)if(![child.delegate isKindOfClass:UIView.class])[children addObject:LEXLayer(child,root,traits)];
-    d[@"sublayers"]=children;
+    if(children.count)d[@"sublayers"]=children;
     if(l.mask)d[@"mask"]=LEXLayer(l.mask,root,traits);
+    for(NSString *key in [d.allKeys copy])if(d[key]==NSNull.null)[d removeObjectForKey:key];
+    if(l.opacity==1)[d removeObjectForKey:@"alpha"];
+    if(!l.hidden)[d removeObjectForKey:@"hidden"];
+    if(!l.cornerRadius)[d removeObjectForKey:@"cornerRadius"];
+    if(!l.masksToBounds)[d removeObjectForKey:@"masksToBounds"];
+    if(!l.zPosition)[d removeObjectForKey:@"zPosition"];
+    if(!l.borderWidth){[d removeObjectForKey:@"borderWidth"];[d removeObjectForKey:@"borderColor"];}
+    if(CATransform3DIsIdentity(l.transform))[d removeObjectForKey:@"transform"];
+    if(CATransform3DIsIdentity(l.sublayerTransform))[d removeObjectForKey:@"sublayerTransform"];
+    if(!l.shadowPath)[d removeObjectForKey:@"hasShadowPath"];
+    if(!l.shadowOpacity)for(NSString *key in @[@"shadowOpacity",@"shadowRadius",@"shadowOffset",@"shadowColor"])[d removeObjectForKey:key];
     return d;
 }
 static NSDictionary *LEXView(UIView *v,UIWindow *w) {
@@ -43,7 +64,13 @@ static NSDictionary *LEXView(UIView *v,UIWindow *w) {
     d[@"layer"]=LEXLayer(v.layer,w.layer,v.traitCollection);
     NSMutableArray *children=[NSMutableArray array];
     for(UIView *child in v.subviews)[children addObject:LEXView(child,w)];
-    d[@"subviews"]=children;
+    if(children.count)d[@"subviews"]=children;
+    for(NSString *key in [d.allKeys copy])if(d[key]==NSNull.null)[d removeObjectForKey:key];
+    if(v.alpha==1)[d removeObjectForKey:@"alpha"];
+    if(!v.hidden)[d removeObjectForKey:@"hidden"];
+    if(!v.clipsToBounds)[d removeObjectForKey:@"clipsToBounds"];
+    if(!v.accessibilityIdentifier.length)[d removeObjectForKey:@"accessibilityIdentifier"];
+    if(CGAffineTransformIsIdentity(v.transform))[d removeObjectForKey:@"transform"];
     return d;
 }
 static NSDictionary *LEXScreen(void) {
@@ -57,5 +84,5 @@ static NSDictionary *LEXScreen(void) {
         @try{[result addObject:@{@"windowLevel":@(w.windowLevel),@"isKeyWindow":@(w.isKeyWindow),@"sceneIdentifier":w.windowScene.session.persistentIdentifier?:@"",@"tree":LEXView(w,w)}];}
         @catch(NSException *e){[result addObject:@{@"error":@"Window traversal failed",@"exceptionClass":NSStringFromClass(e.class)}];}
     }
-    return @{@"schema":@"mirsa.screen.v1",@"windows":result,@"ordering":@"Window enumeration order; subviews and sublayers are back-to-front sibling order, combined with layer zPosition.",@"privacy":@"Text contents, accessibility labels, image pixels and network data are not collected."};
+    return @{@"schema":@"mirsa.screen.v2",@"windows":result,@"omittedDefaults":@"Missing properties use UIKit/CALayer defaults. Shadow details omitted when shadowOpacity is zero.",@"ordering":@"Window enumeration order; subviews and sublayers are back-to-front sibling order, combined with layer zPosition.",@"privacy":@"Text contents, accessibility labels, image pixels and network data are not collected."};
 }

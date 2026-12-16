@@ -877,7 +877,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)exportScreen {
     NSError *error=nil;
-    NSData *data=[NSJSONSerialization dataWithJSONObject:LEXScreen() options:NSJSONWritingPrettyPrinted error:&error];
+    NSData *data=[NSJSONSerialization dataWithJSONObject:LEXScreen() options:0 error:&error];
     NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"MirsaScreen-%@.json",NSUUID.UUID.UUIDString]]];
     if(!data || ![data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&error]){[self message:@"Screen export failed"];return;}
     LEShare([self inspectorPresenter],url);

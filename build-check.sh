@@ -36,5 +36,6 @@ assert p.read_text()=='PASS'
 PY
 cp "$CONTAINER/Documents/result.txt" out/simulator-result.txt
 cp "$CONTAINER/Documents/screen-fixture.json" out/screen-fixture.json
+cp "$CONTAINER/Documents/collector-fixture.json" out/collector-fixture.json
 xcrun lipo out/MirsaLiveEdit.dylib -verify_arch arm64
 xcrun lipo out/MirsaInspector.dylib -verify_arch arm64

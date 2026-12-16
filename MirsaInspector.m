@@ -8,10 +8,6 @@ static BOOL MIBusy;
 static NSURL *MILatest;
 static NSMutableSet *MIHooked;
 static const NSUInteger MIMaxNodes = 12000;
-static BOOL MIPrefix(NSString *s) {
-    for (NSString *p in @[@"TikTok", @"AWE", @"BDS", @"IES"]) if ([s hasPrefix:p]) return YES;
-    return NO;
-}
 // Drop userinfo, fragment and the complete query, not merely known secret names.
 static NSString *MISafeURL(NSURL *url) {
     if (!url) return @"";
@@ -81,6 +77,42 @@ static NSDictionary *MIClass(Class cls) {
     free(pl); d[@"methods"]=methods;d[@"ivars"]=ivars;d[@"properties"]=props; return d;
 }
 static NSString *MIText(NSString *s) { return s.length>512 ? [[s substringToIndex:512] stringByAppendingString:@"…"] : (s ?: @""); }
+// Select by loaded image ownership, never by product-specific class prefixes.
+__attribute__((visibility("default"))) NSArray *MICollectedClasses(void) {
+    NSString *bundleRoot=[NSBundle.mainBundle.bundlePath stringByAppendingString:@"/"];
+    NSMutableSet<NSString *> *names=[NSMutableSet set];
+    unsigned int imageCount=0;
+    const char **images=objc_copyImageNames(&imageCount);
+    for(unsigned int i=0;i<imageCount;i++){
+        NSString *image=[NSString stringWithUTF8String:images[i]];
+        if(![image hasPrefix:bundleRoot])continue;
+        unsigned int n=0;const char **imageNames=objc_copyClassNamesForImage(images[i],&n);
+        for(unsigned int j=0;j<n;j++)if(imageNames[j])[names addObject:[NSString stringWithUTF8String:imageNames[j]]];
+        free(imageNames);
+    }
+    free(images);
+    unsigned int count=0;Class *list=objc_copyClassList(&count);
+    for(unsigned int i=0;i<count;i++){
+        const char *image=class_getImageName(list[i]);
+        if(image && [[NSString stringWithUTF8String:image] hasPrefix:bundleRoot]){
+            const char *name=class_getName(list[i]);
+            if(name)[names addObject:[NSString stringWithUTF8String:name]];
+        }
+    }
+    free(list);
+    NSMutableArray *result=[NSMutableArray array];
+    for(NSString *name in [[names allObjects] sortedArrayUsingSelector:@selector(compare:)]){
+        Class cls=objc_getClass(name.UTF8String);
+        if(!cls)cls=NSClassFromString(name);
+        if(cls){
+            NSMutableDictionary *entry=[MIClass(cls) mutableCopy];
+            entry[@"runtimeName"]=name;
+            entry[@"image"]=[NSString stringWithUTF8String:class_getImageName(cls) ?: ""];
+            [result addObject:entry];
+        }
+    }
+    return result;
+}
 static NSDictionary *MIView(UIView *v,NSUInteger depth,NSUInteger *nodes,BOOL privateAncestor) {
     if(depth>60 || ++*nodes>MIMaxNodes) return @{@"truncated":@YES};
     BOOL editable=privateAncestor || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UITextView.class];
@@ -156,11 +188,8 @@ static NSArray<UIWindow *> *MIWindows(void) {
     NSArray *requests; @synchronized(MILock){requests=[MIRequests copy];}
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         @autoreleasepool {
-            NSMutableArray *classes=[NSMutableArray array];
-            unsigned int count=0;Class *list=objc_copyClassList(&count);
-            for(unsigned int i=0;i<count;i++) if(MIPrefix(NSStringFromClass(list[i]))) [classes addObject:MIClass(list[i])];
-            free(list);
-            NSDictionary *report=@{@"schema":@"mirsa.tiktok.inspector.v1",@"time":@([[NSDate date] timeIntervalSince1970]),@"bundle":bundle,@"classes":classes,@"windows":windows,@"recentRequests":requests,@"privacy":@"Local only. Query, fragment, URL userinfo and opaque path components omitted. Editable fields omitted. Visible labels may contain personal data. Review before sharing.",@"networkCoverage":@"NSURLSession data/download task factory calls; no bodies, headers, cookies or credentials. Other networking stacks and upload tasks are not observed. Internal delegation may produce duplicates."};
+            NSArray *classes=MICollectedClasses();
+            NSDictionary *report=@{@"schema":@"mirsa.inspector.v2",@"time":@([[NSDate date] timeIntervalSince1970]),@"bundle":bundle,@"classes":classes,@"windows":windows,@"recentRequests":requests,@"privacy":@"Local only. Query, fragment, URL userinfo and opaque path components omitted. Editable fields omitted. Visible labels may contain personal data. Review before sharing.",@"networkCoverage":@"NSURLSession data/download task factory calls; no bodies, headers, cookies or credentials. Other networking stacks and upload tasks are not observed. Internal delegation may produce duplicates."};
             NSError *error=nil;NSData *data=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingPrettyPrinted error:&error];
             NSURL *dir=[[[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"MirsaInspector" isDirectory:YES];
             BOOL ok=data && [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:@{NSFileProtectionKey:NSFileProtectionCompleteUntilFirstUserAuthentication} error:&error];
