@@ -136,13 +136,11 @@ final class TestClock: @unchecked Sendable {
 }
 let probe = Probe()
 let fixtureRoot: URL = {
-    let rawTemp = FileManager.default.temporaryDirectory.path
-    let realTemp = rawTemp.withCString { cPath -> String in
-        guard let rp = realpath(cPath, nil) else { return rawTemp }
-        defer { free(rp) }
-        return String(cString: rp)
+    var template = Array((NSHomeDirectory() + "/.mirsa-storage-lifecycle-XXXXXX").utf8CString)
+    guard let created = mkdtemp(&template) else {
+        fatalError("mkdtemp failed: \\(errno)")
     }
-    return URL(fileURLWithPath: realTemp, isDirectory: true).appendingPathComponent("storage-cold-" + UUID().uuidString)
+    return URL(fileURLWithPath: String(cString: created), isDirectory: true)
 }()
 @MainActor final class MirsaStorageEngine {
 """
@@ -158,6 +156,7 @@ let fixtureRoot: URL = {
 }
 @main struct LifecycleRegression {
     @MainActor static func main() async throws {
+        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
         let engine = MirsaStorageEngine()
         for _ in 0..<200 { engine.scan() }
         while probe.started.wait(timeout: .now()) != .success { await Task.yield() }

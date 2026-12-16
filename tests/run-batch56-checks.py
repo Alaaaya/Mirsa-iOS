@@ -106,7 +106,11 @@ enum GuestArchiveProvenance {
 @main struct DiagAllTargets {
     static func main() throws {
         let fm = FileManager.default
-        let root = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("diag56-" + UUID().uuidString)
+        var template = Array((NSHomeDirectory() + "/.mirsa-diag56-XXXXXX").utf8CString)
+        guard let created = mkdtemp(&template) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        let root = URL(fileURLWithPath: String(cString: created), isDirectory: true)
         let docs = root.appendingPathComponent("docs")
         let air = root.appendingPathComponent("air")
         try fm.createDirectory(at: docs, withIntermediateDirectories: true)
@@ -118,7 +122,7 @@ enum GuestArchiveProvenance {
         try plist.write(to: air.appendingPathComponent("Container/Applications/com.beegram.app.app/Info.plist"))
         try Data("bin".utf8).write(to: air.appendingPathComponent("Container/Applications/com.beegram.app.app/Beegram"))
         defer { try? fm.removeItem(at: root) }
-        let url = try GuestProvenanceDiagnostic.export(root: air, documents: docs, targets: ["com.beegram.app"])
+        let url = try GuestProvenanceDiagnostic.export(root: air, documents: docs, trustedHome: root, targets: ["com.beegram.app"])
         let txt = try String(contentsOf: url, encoding: .utf8)
         precondition(txt.contains("com.beegram.app"))
         precondition(txt.contains("\\"hasBeegram\\" : true"))

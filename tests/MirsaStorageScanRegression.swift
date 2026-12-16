@@ -22,14 +22,11 @@ final class ScanProbe: @unchecked Sendable {
 struct StorageScanRegression {
     static func main() async throws {
         let fm = FileManager.default
-        let rawTemp = fm.temporaryDirectory.path
-        let realTemp = rawTemp.withCString { cPath -> String in
-            guard let rp = realpath(cPath, nil) else { return rawTemp }
-            defer { free(rp) }
-            return String(cString: rp)
+        var template = Array((NSHomeDirectory() + "/.mirsa-storage-reg-XXXXXX").utf8CString)
+        guard let created = mkdtemp(&template) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
         }
-        let root = URL(fileURLWithPath: realTemp, isDirectory: true).appendingPathComponent("mirsa-storage-regression-" + UUID().uuidString)
-        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let root = URL(fileURLWithPath: String(cString: created), isDirectory: true)
         defer { try? fm.removeItem(at: root) }
         let file = root.appendingPathComponent("large.ipa")
         precondition(fm.createFile(atPath: file.path, contents: nil))
