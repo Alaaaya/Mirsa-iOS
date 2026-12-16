@@ -16,14 +16,21 @@ assert "PersonalAppsLibrary.shared" not in source
 assert "IPATweakLibrary.shared" not in source
 temp_row = (root / "ios-app/Apps/MirsaTempCleanRow.swift").read_text()
 apps_view = (root / "ios-app/Apps/AppsView.swift").read_text()
-assert ".onAppear" not in temp_row
-assert temp_row.count("MirsaManagedTmp.sizeText") == 1  # Explicit cleanup only.
-assert temp_row.index("MirsaManagedTmp.cleanNow()") < temp_row.index("MirsaManagedTmp.sizeText")
+assert "measureBoundedSize" in temp_row
+assert ".disabled(cleaning)" in temp_row and ".disabled(measuring)" not in temp_row
+assert "MirsaManagedTmp.cleanNow()" in temp_row
+assert "Not measured" in temp_row and "غير محسوب" in temp_row
 assert "if !storage.scanAttempted { storage.scan() }" in apps_view
 assert "if !engine.scanAttempted { engine.scan() }" in source
 assert 'engine.categorySizeText(for: category)' in source
 assert '?? "?"' not in source
-print("PASS both Settings row chains: no automatic legacy temp scan, one-attempt storage gate, honest category sizing")
+assert "Protected (view only)" not in source and "محمي (عرض فقط)" not in source
+assert "bulk selection is disabled" not in source
+assert "var allowsDeletion: Bool { true }" in source
+assert "scanSigned(computeDigests: false" in source
+sorted_block = source[source.index("private var sortedCategories:"):source.index("var body: some View", source.index("private var sortedCategories:"))]
+assert "engine.sizes" not in sorted_block and "MirsaStorageCategory.allCases" in sorted_block
+print("PASS all Settings temp clean, all-category unlock, stat-only signed scan, and stable category order source checks")
 io_source = Path(helper).read_text()
 index_reader = io_source[io_source.index("    static func optionalIndex"):io_source.index("    /// Fixed-size POSIX buffer")]
 assert index_reader.index("guard info.st_size >= 0") < index_reader.index("var data = Data()")
@@ -86,6 +93,7 @@ enum MirsaStorageCategory: String, CaseIterable {
     static let scanOrder: [MirsaStorageCategory] = [.certificates, .originals, .tweaks, .signed, .cache, .translations, .projects]
     var name: String { rawValue }
     var preselected: Bool { self == .signed }
+    var allowsDeletion: Bool { true }
 }
 """ + category_state + """
 struct MirsaStorageItem: Identifiable, Hashable {
@@ -257,6 +265,36 @@ let fixtureRoot = fixtureBase.appendingPathComponent("cold")
         precondition(engine.selection.contains(URL(fileURLWithPath: "/tmp/cat-signed-item")))
         print("PASS fairness order, poisoned metadata isolation, small exact categories, partial Projects bytes retained")
 
+        let selectableSigned = [
+            MirsaStorageItem(url: URL(fileURLWithPath: "/tmp/BHTikTokPlus_1.ipa"), name: "BHTikTokPlus_47.5.0-Mirsa", detail: nil, size: 1_000_000_000, category: .signed, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: URL(fileURLWithPath: "/tmp/BHTikTokPlus_2.ipa"), name: "BHTikTokPlus_47.5.0-Mirsa", detail: nil, size: 1_000_000_000, category: .signed, libraryAppID: nil, tweakID: nil),
+        ]
+        let originalItem = MirsaStorageItem(url: URL(fileURLWithPath: "/tmp/Orig.ipa"), name: "Orig", detail: nil, size: 500_000_000, category: .originals, libraryAppID: nil, tweakID: nil)
+        let projectPartial = MirsaStorageItem(url: URL(fileURLWithPath: "/tmp/HugeProject"), name: "HugeProject", detail: nil, size: 4_680_000_000, category: .projects, libraryAppID: nil, tweakID: nil, isPartial: true)
+        engine.items[.signed] = selectableSigned
+        engine.categoryStates[.signed] = .partial(reason: "read-byte budget reached")
+        engine.items[.originals] = [originalItem]
+        engine.items[.projects] = [projectPartial]
+        engine.categoryStates[.projects] = .partial(reason: "time budget reached")
+        engine.sizes[.projects] = 4_680_000_000
+        engine.total = 7_180_000_000
+
+        // Rescan must preserve existing Projects row/size and total while first category blocks!
+        probe.blockOnFirstCategory = true
+        probe.customHandler = { category, acc in
+            let item = MirsaStorageItem(url: URL(fileURLWithPath: "/tmp/r-\\(category.rawValue)"), name: category.rawValue, detail: nil, size: 256, category: category, libraryAppID: nil, tweakID: nil)
+            try acc?.addCompletedItem(item)
+            return [item]
+        }
+        engine.scan()
+        while probe.started.wait(timeout: .now()) != .success { await Task.yield() }
+        precondition(engine.sizes[.projects] == 4_680_000_000)
+        precondition(engine.categorySizeText(for: .projects) != "…")
+        precondition(engine.total >= 4_680_000_000)
+        probe.release.signal()
+        await engine.wait()
+        print("PASS refresh preserves previous rows, sizes, and total mid-scan without dropping categories")
+
         // Global deadline test: tight wholeSeconds forces unstarted categories to partial >= 0, never '?'
         orderSeen.removeAll()
         probe.customHandler = { category, acc in
@@ -294,3 +332,251 @@ let fixtureRoot = fixtureBase.appendingPathComponent("cold")
     run(swiftc, "-swift-version", "5", "-parse-as-library", helper, str(lifecycle_file),
         "-o", str(work / "lifecycle-tests"))
     run(str(work / "lifecycle-tests"))
+
+    # Storage 57: all-category deletion validation, stat-only scanSigned under readBytes cap=1, and bounded MirsaManagedTmp measurement.
+    tmp_test_harness = """
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+private var testRoot0 = ""
+private var testRoot1 = ""
+private var testRootsEnabled = true
+@_cdecl("MirsaHostRoot") func MirsaHostRoot(_ kind: Int32) -> UnsafePointer<CChar>? {
+    guard testRootsEnabled else { return nil }
+    let s = kind == 0 ? testRoot0 : testRoot1
+    return (s as NSString).utf8String
+}
+@_cdecl("MirsaHostPathValid") func MirsaHostPathValid(_ path: UnsafePointer<CChar>) -> Int32 {
+    let p = String(cString: path)
+    if (!testRoot0.isEmpty && (p == testRoot0 || p.hasPrefix(testRoot0 + "/"))) ||
+       (!testRoot1.isEmpty && (p == testRoot1 || p.hasPrefix(testRoot1 + "/"))) {
+        return 1
+    }
+    return 0
+}
+
+@main struct Batch57StorageAndTmpTests {
+    static func main() throws {
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("mirsa57-tmp-test-\\(UUID().uuidString)", isDirectory: true)
+        let r0 = base.appendingPathComponent("tmp", isDirectory: true)
+        let r1 = base.appendingPathComponent("caches", isDirectory: true)
+        try fm.createDirectory(at: r0, withIntermediateDirectories: true)
+        try fm.createDirectory(at: r1, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        testRoot0 = r0.path
+        testRoot1 = r1.path
+        MirsaContainerCleanup.processStart = Date()
+
+        // Create unused managed workspace + old legacy cache + active workspace + protected system file.
+        let managedOld = r0.appendingPathComponent("mirsa-managed/work-old", isDirectory: true)
+        try fm.createDirectory(at: managedOld, withIntermediateDirectories: true)
+        try Data(repeating: 0x41, count: 4096).write(to: managedOld.appendingPathComponent("payload.bin"))
+        let activeLease = try MirsaManagedTmp.begin("active-lease")
+        try Data(repeating: 0x42, count: 2048).write(to: activeLease.appendingPathComponent("keep.bin"))
+        defer { MirsaManagedTmp.end(activeLease) }
+        let sysProtected = r1.appendingPathComponent("com.apple.nsurlsessiond", isDirectory: true)
+        try fm.createDirectory(at: sysProtected, withIntermediateDirectories: true)
+        try Data(repeating: 0x43, count: 8192).write(to: sysProtected.appendingPathComponent("cache.db"))
+
+        let full = MirsaManagedTmp.measureBoundedSize(maxEntries: 1000, maxSeconds: 2.0)
+        precondition(full.known && !full.isPartial && full.bytes == 6144)
+
+        // Bound test: strict entry cap returns partial >= bytes without failing or disabling cleanup.
+        for i in 0..<8 {
+            try Data([UInt8(i)]).write(to: r1.appendingPathComponent("f\\(i).tmp"))
+        }
+        let bounded = MirsaManagedTmp.measureBoundedSize(maxEntries: 3, maxSeconds: 2.0)
+        precondition(bounded.known && bounded.isPartial && bounded.formattedText.hasPrefix("≥ "))
+
+        // When host roots are unavailable, size is unknown (known == false) yet cleanup still handles safe paths without crashing.
+        testRootsEnabled = false
+        let unknown = MirsaManagedTmp.measureBoundedSize()
+        precondition(!unknown.known && MirsaManagedTmp.cleanNow() >= 0)
+        testRootsEnabled = true
+
+        // Cleanup frees old unused managed workspace while preserving active lease & system-protected file.
+        let removed = MirsaManagedTmp.cleanNow()
+        precondition(removed >= 1)
+        precondition(!fm.fileExists(atPath: managedOld.path))
+        precondition(fm.fileExists(atPath: activeLease.appendingPathComponent("keep.bin").path))
+        precondition(fm.fileExists(atPath: sysProtected.appendingPathComponent("cache.db").path))
+        print("PASS MirsaManagedTmp bounded size, unknown fallback, and safe cleanNow verified")
+    }
+}
+"""
+    tmp_file = work / "TmpCleanTests.swift"
+    tmp_file.write_text(tmp_test_harness)
+    run(swiftc, "-swift-version", "5", "-parse-as-library",
+        "ios-app/Apps/MirsaContainerCleanup.swift", "ios-app/Apps/MirsaManagedTmp.swift", str(tmp_file),
+        "-o", str(work / "tmp-clean-tests"))
+    run(str(work / "tmp-clean-tests"))
+
+    # Compile and execute stat-only scanSigned (1GB sparse duplicate IPAs under bytes:1 budget) & all-category deletion validation + pruning.
+    all_cat_body = source[source.index("    enum DeletableTarget"):source.index("    /// Clear only a pointer")]
+    root_end = source.index("    private nonisolated static func pruneDeletedJSONRecords")
+    storage_v57_harness = """
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+enum MirsaStorageCategory: String, CaseIterable {
+    case projects, signed, originals, tweaks, cache, translations, certificates
+    var allowsDeletion: Bool { true }
+}
+struct MirsaStorageItem: Identifiable, Hashable {
+    let url: URL; let name: String; let detail: String?; let size: Int64; let category: MirsaStorageCategory
+    let libraryAppID: UUID?; let tweakID: UUID?
+    var contentDigest: String? = nil; var scannedModification: Date? = nil; var isPartial: Bool = false
+    var id: URL { url }
+}
+func tr(_ en: String, _ ar: String, ckb: String = "", kmr: String = "") -> String { en }
+struct SHA256 { mutating func update(data: Data) {} ; func finalize() -> [UInt8] { [] } }
+""" + source[source.index("    private nonisolated static let translationFileNames"):source.index("    // MARK: Scan (background")] + """
+enum V57StorageHarness {
+    static let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true).appendingPathComponent("mirsa57-store-\\(UUID().uuidString)", isDirectory: true)
+    static let appSupport = root.appendingPathComponent("AppSupport", isDirectory: true)
+    static let documents = root.appendingPathComponent("Documents", isDirectory: true)
+    static let caches = root.appendingPathComponent("Caches", isDirectory: true)
+    static let signedExportsRoot = appSupport.appendingPathComponent("MirsaSignedExports", isDirectory: true)
+    static let airCardRoot = appSupport.appendingPathComponent("AirCardApps", isDirectory: true)
+    static let tweakLibraryRoot = appSupport.appendingPathComponent("MirsaTweakLibrary", isDirectory: true)
+    static let personalAppsRoot = appSupport.appendingPathComponent("MirsaPersonalApps", isDirectory: true)
+    static let projectsRoot = documents.appendingPathComponent("Projects", isDirectory: true)
+    static let managedTmpRoot = root.appendingPathComponent("managed-tmp", isDirectory: true)
+    enum MirsaManagedTmp { static var root: URL { V57StorageHarness.managedTmpRoot } }
+""" + source[source.index("    /// Localized suffixes"):source.index("    private nonisolated static func scanSigned")] + """
+""" + source[source.index("    private nonisolated static func scanSigned"):source.index("    private nonisolated static func validatedSignedIPA")] + """
+    private nonisolated static func validatedSignedIPA(_ url: URL, root: URL = signedExportsRoot) throws -> URL {
+        let root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let folder = url.deletingLastPathComponent()
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        guard url.isFileURL, url.pathExtension.lowercased() == "ipa",
+              UUID(uuidString: folder.lastPathComponent) != nil,
+              canonical.deletingLastPathComponent().deletingLastPathComponent().path == root.path else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return canonical
+    }
+    private nonisolated static func fileSize(_ url: URL) throws -> Int64 {
+        try MirsaStorageScanIO.checkpoint()
+        return Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+    }
+""" + source[source.index("    enum DeletableTarget"):source.index("    private nonisolated static func pruneDeletedJSONRecords")] + """
+""" + source[source.index("    private nonisolated static func pruneDeletedJSONRecords"):source.index("    /// Removes only explicitly confirmed items")] + """
+}
+@main struct V57StorageTests {
+    static func main() async throws {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: V57StorageHarness.root) }
+        for dir in [V57StorageHarness.signedExportsRoot, V57StorageHarness.projectsRoot,
+                    V57StorageHarness.personalAppsRoot, V57StorageHarness.airCardRoot.appendingPathComponent("Originals"),
+                    V57StorageHarness.airCardRoot.appendingPathComponent("Container/Applications/com.test.app.app"),
+                    V57StorageHarness.airCardRoot.appendingPathComponent("Container/Data/com.test.app"),
+                    V57StorageHarness.airCardRoot.appendingPathComponent("Icons"),
+                    V57StorageHarness.tweakLibraryRoot, V57StorageHarness.caches, V57StorageHarness.managedTmpRoot] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        // 1. Multiple ~1GB sparse duplicate signed IPAs complete with computeDigests:false even under 1-byte read budget!
+        for _ in 0..<4 {
+            let folder = V57StorageHarness.signedExportsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let ipa = folder.appendingPathComponent("BHTikTokPlus_47.5.0-Mirsa.ipa")
+            fm.createFile(atPath: ipa.path, contents: nil)
+            let h = try FileHandle(forWritingTo: ipa)
+            try h.truncate(atOffset: 1_000_000_000)
+            try h.close()
+        }
+        let signedItems = try await MirsaStorageScanIO.background(budget: .init(bytes: 1)) {
+            try V57StorageHarness.scanSigned(computeDigests: false)
+        }
+        precondition(signedItems.count == 4 && signedItems.allSatisfy { !$0.isPartial && $0.size == 1_000_000_000 })
+        for s in signedItems {
+            _ = try V57StorageHarness.validatedDeletableTarget(
+                item: s, signedExportsRoot: V57StorageHarness.signedExportsRoot,
+                projectsRoot: V57StorageHarness.projectsRoot, personalAppsRoot: V57StorageHarness.personalAppsRoot,
+                airCardRoot: V57StorageHarness.airCardRoot, tweakLibraryRoot: V57StorageHarness.tweakLibraryRoot,
+                managedTmpRoot: V57StorageHarness.managedTmpRoot, cachesRoot: V57StorageHarness.caches,
+                documentsRoot: V57StorageHarness.documents, appSupportRoot: V57StorageHarness.appSupport)
+        }
+        print("PASS stat-only scanSigned completes on 4GB duplicate IPAs under 1-byte read budget")
+
+        // 2. All-category validatedDeletableTarget accepts genuine items in all 7 categories and rejects protected library.json + escapes.
+        let projID = UUID()
+        let tweakID = UUID()
+        let projDir = V57StorageHarness.projectsRoot.appendingPathComponent(projID.uuidString, isDirectory: true)
+        let tweakDir = V57StorageHarness.tweakLibraryRoot.appendingPathComponent(tweakID.uuidString, isDirectory: true)
+        let origFile = V57StorageHarness.airCardRoot.appendingPathComponent("Originals/App.ipa")
+        let cacheDir = V57StorageHarness.caches.appendingPathComponent("MirsaCacheTmp", isDirectory: true)
+        let certFile = V57StorageHarness.documents.appendingPathComponent("dev.p12")
+        let transFile = V57StorageHarness.signedExportsRoot.appendingPathComponent(signedItems[0].detail! + "/MirsaTranslations.json")
+        try fm.createDirectory(at: projDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: tweakDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try Data("orig".utf8).write(to: origFile)
+        try Data("cert".utf8).write(to: certFile)
+        try Data("{}".utf8).write(to: transFile)
+
+        let allowedItems = [
+            MirsaStorageItem(url: projDir, name: "P", detail: nil, size: 1, category: .projects, libraryAppID: projID, tweakID: nil, isPartial: true),
+            MirsaStorageItem(url: V57StorageHarness.airCardRoot.appendingPathComponent("Container/Applications/com.test.app.app"), name: "A", detail: nil, size: 1, category: .projects, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: V57StorageHarness.airCardRoot.appendingPathComponent("Container/Data/com.test.app"), name: "D", detail: nil, size: 1, category: .projects, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: origFile, name: "O", detail: nil, size: 4, category: .originals, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: tweakDir, name: "T", detail: nil, size: 1, category: .tweaks, libraryAppID: nil, tweakID: tweakID),
+            MirsaStorageItem(url: cacheDir, name: "C", detail: nil, size: 1, category: .cache, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: transFile, name: "TR", detail: nil, size: 2, category: .translations, libraryAppID: nil, tweakID: nil),
+            MirsaStorageItem(url: certFile, name: "CERT", detail: nil, size: 4, category: .certificates, libraryAppID: nil, tweakID: nil),
+        ]
+        for item in allowedItems {
+            _ = try V57StorageHarness.validatedDeletableTarget(
+                item: item, signedExportsRoot: V57StorageHarness.signedExportsRoot,
+                projectsRoot: V57StorageHarness.projectsRoot, personalAppsRoot: V57StorageHarness.personalAppsRoot,
+                airCardRoot: V57StorageHarness.airCardRoot, tweakLibraryRoot: V57StorageHarness.tweakLibraryRoot,
+                managedTmpRoot: V57StorageHarness.managedTmpRoot, cachesRoot: V57StorageHarness.caches,
+                documentsRoot: V57StorageHarness.documents, appSupportRoot: V57StorageHarness.appSupport)
+        }
+        // Reject protected index file and outside escape
+        let libJson = V57StorageHarness.personalAppsRoot.appendingPathComponent("library.json")
+        try Data("[{\\"id\\":\\"\\(projID.uuidString)\\"}]".utf8).write(to: libJson)
+        let badLib = MirsaStorageItem(url: libJson, name: "library.json", detail: nil, size: 1, category: .projects, libraryAppID: nil, tweakID: nil)
+        do {
+            _ = try V57StorageHarness.validatedDeletableTarget(
+                item: badLib, signedExportsRoot: V57StorageHarness.signedExportsRoot,
+                projectsRoot: V57StorageHarness.projectsRoot, personalAppsRoot: V57StorageHarness.personalAppsRoot,
+                airCardRoot: V57StorageHarness.airCardRoot, tweakLibraryRoot: V57StorageHarness.tweakLibraryRoot,
+                managedTmpRoot: V57StorageHarness.managedTmpRoot, cachesRoot: V57StorageHarness.caches,
+                documentsRoot: V57StorageHarness.documents, appSupportRoot: V57StorageHarness.appSupport)
+            preconditionFailure("library.json must remain protected from deletion")
+        } catch {}
+
+        // Prune test: removing project/container/tweak updates library.json, apps.json, index.json cleanly.
+        try fm.removeItem(at: projDir)
+        let appsJson = V57StorageHarness.airCardRoot.appendingPathComponent("apps.json")
+        try Data("[{\\"id\\":\\"com.test.app\\",\\"location\\":\\"container\\"},{\\"id\\":\\"com.keep.real\\",\\"location\\":\\"real\\"}]".utf8).write(to: appsJson)
+        let tweakJson = V57StorageHarness.tweakLibraryRoot.appendingPathComponent("index.json")
+        try Data("[{\\"id\\":\\"\\(tweakID.uuidString)\\"}]".utf8).write(to: tweakJson)
+        V57StorageHarness.pruneDeletedProjectsAndContainers(
+            projectUUIDs: [projID], containerAppIDs: ["com.test.app"], tweakUUIDs: [tweakID],
+            projectsRoot: V57StorageHarness.projectsRoot, personalAppsRoot: V57StorageHarness.personalAppsRoot,
+            airCardRoot: V57StorageHarness.airCardRoot, tweakLibraryRoot: V57StorageHarness.tweakLibraryRoot)
+        precondition(String(data: try Data(contentsOf: libJson), encoding: .utf8) == "[]")
+        precondition(String(data: try Data(contentsOf: appsJson), encoding: .utf8)!.contains("com.keep.real"))
+        precondition(!String(data: try Data(contentsOf: appsJson), encoding: .utf8)!.contains("com.test.app"))
+        precondition(String(data: try Data(contentsOf: tweakJson), encoding: .utf8) == "[]")
+        print("PASS all 7 categories deletable validation, protected library/apps index guard, and JSON pruning verified")
+    }
+}
+"""
+    v57_file = work / "V57StorageTests.swift"
+    v57_file.write_text(storage_v57_harness)
+    run(swiftc, "-swift-version", "5", "-parse-as-library", helper, str(v57_file),
+        "-o", str(work / "v57-storage-tests"))
+    run(str(work / "v57-storage-tests"))

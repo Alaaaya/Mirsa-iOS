@@ -73,6 +73,9 @@ final class IPATweakLibrary: ObservableObject {
             .appendingPathComponent("MirsaTweakLibrary", isDirectory: true)
     }
     private init() {
+        NotificationCenter.default.addObserver(forName: Notification.Name("MirsaStorageDeletedTweaks"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in try? self?.reloadFromDisk() }
+        }
         do { try reloadFromDisk() }
         catch { loadError = error.localizedDescription; return }
         Task { await normalizeSavedItems() }

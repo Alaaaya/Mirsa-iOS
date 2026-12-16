@@ -174,34 +174,41 @@ fn authorized(id: &str, e: &Dictionary, allowed: &Dictionary, profile_team: &str
         nested::valid_id(prefix) && suffix == id)
         && i.team.as_deref() == Some(profile_team)
         && field(allowed, TEAM).as_deref() == Some(profile_team)
-        && e.iter().all(|(k,v)| allowed.get(k).is_some_and(|a| nested::authorized(v,a)))
+        && e.iter().all(|(k,v)| allowed.get(k).is_some_and(|a|
+            nested::authorized(v,a)
+                || (k == "get-task-allow" && *v == Value::Boolean(false) && *a == Value::Boolean(true))))
         && i.keychain.is_some() && i.groups.is_some()
+}
+fn read_profile_checked(path: &Path) -> Result<apple_codesign_quick::ProvisioningProfile, &'static str> {
+    let meta = std::fs::symlink_metadata(path).map_err(|_| "signedProfileUnknown")?;
+    if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 2 * 1024 * 1024 {
+        return Err("signedProfileUnknown");
+    }
+    let bytes = std::fs::read(path).map_err(|_| "signedProfileUnknown")?;
+    apple_codesign_quick::ProvisioningProfile::parse(&bytes).map_err(|_| "signedProfileUnknown")
+}
+fn signed_identity_for_node(root: &Path, node: &nested::Node) -> Result<(Signed, apple_codesign_quick::ProvisioningProfile, Dictionary), &'static str> {
+    let executable = node.executable().map_err(|_| "signedExecutableUnknown")?;
+    let e = nested::read_entitlements_from_path(&executable).map_err(|_| "signedEntitlementsUnknown")?;
+    let profile = read_profile_checked(&node.path.join("embedded.mobileprovision"))?;
+    if !authorized(&node.id, &e, profile.entitlements(), profile.team_id()) {
+        return Err("signedProfileDoesNotAuthorizeIdentity");
+    }
+    let identity = Identity::entitlements(&e);
+    if identity.app.is_none() || identity.team.is_none() {
+        return Err("signedMetadataMissing");
+    }
+    let relative_path = node.path.strip_prefix(root)
+        .map_err(|_| "signedInventoryUnknown")?.to_path_buf();
+    Ok((Signed { id: node.id.clone(), relative_path, identity }, profile, e))
 }
 fn signed_identities(root: &Path) -> Result<Vec<Signed>, &'static str> {
     let nodes = nested::inventory(root, &super::Options::default())
         .map_err(|_| "signedInventoryUnknown")?;
     let mut result = Vec::new();
     for node in nodes.into_iter().filter(|n| !n.framework) {
-        let executable = node.executable().map_err(|_| "signedExecutableUnknown")?;
-        let bytes = crate::ipa_editor::read_macho_ro(&executable).map_err(|_| "signedExecutableUnknown")?;
-        let e = nested::read_entitlements(&bytes).map_err(|_| "signedEntitlementsUnknown")?;
-        let profile_path = node.path.join("embedded.mobileprovision");
-        let meta = std::fs::symlink_metadata(&profile_path).map_err(|_| "signedProfileUnknown")?;
-        if !meta.is_file() || meta.file_type().is_symlink() || meta.len() > 256 * 1024 {
-            return Err("signedProfileUnknown");
-        }
-        let bytes = std::fs::read(profile_path).map_err(|_| "signedProfileUnknown")?;
-        let profile = apple_codesign_quick::ProvisioningProfile::parse(&bytes).map_err(|_| "signedProfileUnknown")?;
-        if !authorized(&node.id, &e, profile.entitlements(), profile.team_id()) {
-            return Err("signedProfileDoesNotAuthorizeIdentity");
-        }
-        let identity = Identity::entitlements(&e);
-        if identity.app.is_none() || identity.team.is_none() {
-            return Err("signedMetadataMissing");
-        }
-        let relative_path = node.path.strip_prefix(root)
-            .map_err(|_| "signedInventoryUnknown")?.to_path_buf();
-        result.push(Signed { id: node.id, relative_path, identity });
+        let (signed, _, _) = signed_identity_for_node(root, &node)?;
+        result.push(signed);
     }
     if result.is_empty() { return Err("signedInventoryUnknown"); }
     // Inventory is root-first today, but never make identity decisions from
@@ -240,77 +247,146 @@ fn recover_self_extensions(root: &Path, apps: &mut HashMap<String, Value>) -> Re
         .map_err(|_| fail("the executing installed bundle is unavailable"))?;
     let running = executable.parent().filter(|p| p.extension().and_then(|s| s.to_str()) == Some("app"))
         .ok_or_else(|| fail("the executing installed bundle is unavailable"))?;
-    let running_nodes = nested::inventory(running, &super::Options::default())
+    recover_self_extensions_for_running(root, running, Some(&executable), apps)
+}
+fn recover_self_extensions_for_running(
+    root: &Path,
+    running: &Path,
+    running_exe: Option<&Path>,
+    apps: &mut HashMap<String, Value>,
+) -> Result<(), String> {
+    let fail = |reason: &str| format!("Self renewal stopped to preserve existing data: {reason}. Nothing was uninstalled.");
+    let running_nodes = nested::inventory_bundles(running, &super::Options::default())
         .map_err(|_| fail("the installed bundle inventory is unreadable"))?;
     let running_main = running_nodes.iter().find(|n| n.path == running)
         .ok_or_else(|| fail("the installed main bundle is unknown"))?;
-    if running_main.executable().and_then(|p| std::fs::canonicalize(p).map_err(|e| e.to_string()))
-        .map_err(|_| fail("the installed executable is unknown"))? != executable {
-        return Err(fail("the installed executable differs"));
+    if let Some(exe) = running_exe {
+        if running_main.executable().and_then(|p| std::fs::canonicalize(p).map_err(|e| e.to_string()))
+            .map_err(|_| fail("the installed executable is unknown"))? != exe {
+            return Err(fail("the installed executable differs"));
+        }
     }
-    let candidates = nested::inventory(root, &super::Options::default())
+    let candidates = nested::inventory_bundles(root, &super::Options::default())
         .map_err(|_| fail("the renewal inventory is unreadable"))?;
     let candidate_paths = candidates.iter().filter(|n| !n.framework).map(|n| {
         let path = n.path.strip_prefix(root).map_err(|_| fail("the renewal bundle path differs"))?;
         Ok((path.to_path_buf(), n.id.clone()))
     }).collect::<Result<std::collections::BTreeMap<_, _>, String>>()?;
-    // Reads effective Mach-O signed entitlements for main and each child, and
-    // checks their own embedded profiles only as authorization constraints.
-    // Wildcard profile app/keychain grants are NEVER used as effective values.
-    let observed = signed_identities(running).map_err(|_| fail("the installed signed identity is unreadable or unauthorized"))?;
-    let running_paths = observed.iter().map(|s| (s.relative_path.clone(), s.id.clone()))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let running_paths = running_nodes.iter().filter(|n| !n.framework).map(|n| {
+        let path = n.path.strip_prefix(running).map_err(|_| fail("the installed bundle path differs"))?;
+        Ok((path.to_path_buf(), n.id.clone()))
+    }).collect::<Result<std::collections::BTreeMap<_, _>, String>>()?;
     if candidate_paths != running_paths || candidates.iter().find(|n| n.path == root)
         .map(|n| n.id.as_str()) != Some(running_main.id.as_str()) {
         return Err(fail("the renewal bundle IDs or nested locations differ from the executing app"));
     }
-    let main = &observed[0].id;
+    let (main_signed, main_profile, _) = signed_identity_for_node(running, running_main)
+        .map_err(|code| fail(&format!("the installed signed identity is unreadable or unauthorized (main {code})")))?;
+    let main = &main_signed.id;
+    let main_prefix = main_signed.identity.app.as_deref()
+        .and_then(|a| a.split_once('.')).map(|(p, _)| p)
+        .ok_or_else(|| fail("the installed main prefix is unknown"))?;
     let main_metadata = apps.get(main).ok_or_else(|| fail("the installed main app was not observed on the paired device"))?;
     let old_main = Identity::installed(main_metadata);
-    if compare(Some(&old_main), &observed[0].identity, true).0 != Decision::ObservedMatch {
+    if compare(Some(&old_main), &main_signed.identity, true).0 != Decision::ObservedMatch {
         return Err(fail("the paired device main identity or data access groups differ or are unknown"));
     }
     // Validate the entire observation before adding anything. Existing Lookup
     // entries win, including conflicts/unreadable entries. Only absent direct
     // PlugIns/*.appex metadata can be recovered, never unrelated apps or nodes.
     let mut missing = Vec::new();
-    for s in observed.iter().skip(1) {
+    for ext_node in running_nodes.iter().filter(|n| !n.framework && n.path != running) {
+        let ext_rel = ext_node.path.strip_prefix(running)
+            .map_err(|_| fail("the extension path is outside the installed app"))?.to_path_buf();
+        let ext_signed = match signed_identity_for_node(running, ext_node) {
+            Ok((signed, _, _)) => signed,
+            Err(code @ ("signedProfileUnknown" | "signedProfileDoesNotAuthorizeIdentity")) => {
+                // External/a-Shell ReuseMain installs may sign an own PlugIns/*.appex child with
+                // the main profile or without a separate profile. Verify its executable signature,
+                // team, and groups strictly against the authenticated main app before accepting.
+                let components = ext_rel.components().collect::<Vec<_>>();
+                let is_child_appex = components.len() == 2
+                    && components[0].as_os_str() == "PlugIns"
+                    && ext_rel.extension().and_then(|v| v.to_str()) == Some("appex")
+                    && ext_node.id.starts_with(&format!("{main}."));
+                if !is_child_appex {
+                    return Err(fail(&format!("the installed signed identity is unreadable or unauthorized ({code})")));
+                }
+                let exe = ext_node.executable().map_err(|_| fail("the extension executable is unknown"))?;
+                let ext_e = nested::read_entitlements_from_path(&exe)
+                    .map_err(|_| fail("the installed signed identity is unreadable or unauthorized (signedEntitlementsUnknown)"))?;
+                let ext_prof = match std::fs::symlink_metadata(ext_node.path.join("embedded.mobileprovision")) {
+                    Ok(_) => read_profile_checked(&ext_node.path.join("embedded.mobileprovision"))
+                        .map_err(|c| fail(&format!("the installed signed identity is unreadable or unauthorized ({c})")))?,
+                    Err(_) => main_profile.clone(),
+                };
+                let ext_identity = Identity::entitlements(&ext_e);
+                let reuse_app_matches = ext_identity.app.as_deref().and_then(|a| a.split_once('.'))
+                    .is_some_and(|(p, s)| p == main_prefix && (s == ext_node.id || s == main));
+                let rest_authorized = ext_e.iter().all(|(k, v)| {
+                    k == APP || ext_prof.entitlements().get(k).is_some_and(|a|
+                        nested::authorized(v, a)
+                            || (k == "get-task-allow" && *v == Value::Boolean(false) && *a == Value::Boolean(true)))
+                });
+                let groups_subset = match (&ext_identity.groups, &main_signed.identity.groups) {
+                    (Some(eg), Some(mg)) => eg.is_subset(mg),
+                    _ => false,
+                };
+                if ext_identity.team.as_deref() != old_main.team.as_deref()
+                    || Some(ext_prof.team_id()) != old_main.team.as_deref()
+                    || field(ext_prof.entitlements(), TEAM).as_deref() != old_main.team.as_deref()
+                    || ext_identity.keychain.is_none()
+                    || !reuse_app_matches || !rest_authorized || !groups_subset {
+                    return Err(fail(&format!("the installed signed identity is unreadable or unauthorized ({code})")));
+                }
+                let recovered = Identity {
+                    app: Some(format!("{main_prefix}.{}", ext_node.id)),
+                    team: old_main.team.clone(),
+                    keychain: ext_identity.keychain,
+                    groups: ext_identity.groups,
+                };
+                Signed { id: ext_node.id.clone(), relative_path: ext_rel.clone(), identity: recovered }
+            }
+            Err(code) => {
+                return Err(fail(&format!("the installed signed identity is unreadable or unauthorized ({code})")));
+            }
+        };
         let mut entries = Vec::new();
-        if let Some(value) = apps.get(&s.id) { entries.push(value); }
+        if let Some(value) = apps.get(&ext_signed.id) { entries.push(value); }
         if let Some(plugins) = apps.get(main).and_then(Value::as_dictionary).and_then(|d| d.get("PlugIns")) {
             match plugins {
-                Value::Dictionary(d) => { if let Some(value) = d.get(&s.id) { entries.push(value); } }
+                Value::Dictionary(d) => { if let Some(value) = d.get(&ext_signed.id) { entries.push(value); } }
                 Value::Array(a) => entries.extend(a.iter().filter(|v| v.as_dictionary()
-                    .and_then(|d| d.get("CFBundleIdentifier")).and_then(Value::as_string) == Some(s.id.as_str()))),
+                    .and_then(|d| d.get("CFBundleIdentifier")).and_then(Value::as_string) == Some(ext_signed.id.as_str()))),
                 _ => return Err(fail("observed extension inventory is unreadable")),
             }
         }
         for value in &entries {
             let old = Identity::installed(value);
             let reported_id = value.as_dictionary().and_then(|d| d.get("CFBundleIdentifier"));
-            if reported_id.is_some_and(|id| id.as_string() != Some(s.id.as_str()))
-                || compare(Some(&old), &s.identity, true).0 != Decision::ObservedMatch {
+            if reported_id.is_some_and(|id| id.as_string() != Some(ext_signed.id.as_str()))
+                || compare(Some(&old), &ext_signed.identity, true).0 != Decision::ObservedMatch {
                 return Err(fail("observed extension identity or data access groups differ or are unknown"));
             }
         }
         if entries.is_empty() {
-            let components = s.relative_path.components().collect::<Vec<_>>();
+            let components = ext_signed.relative_path.components().collect::<Vec<_>>();
             if components.len() != 2 || components[0].as_os_str() != "PlugIns"
-                || s.relative_path.extension().and_then(|v| v.to_str()) != Some("appex") {
+                || ext_signed.relative_path.extension().and_then(|v| v.to_str()) != Some("appex") {
                 return Err(fail("missing metadata is not an own PlugIns extension"));
             }
             let mut e = Dictionary::new();
-            e.insert(APP.into(), s.identity.app.clone().ok_or_else(|| fail("the extension app identity is unknown"))?.into());
-            e.insert(TEAM.into(), s.identity.team.clone().ok_or_else(|| fail("the extension team is unknown"))?.into());
-            for (key, groups) in [(KEYCHAIN, &s.identity.keychain), (GROUPS, &s.identity.groups)] {
+            e.insert(APP.into(), ext_signed.identity.app.clone().ok_or_else(|| fail("the extension app identity is unknown"))?.into());
+            e.insert(TEAM.into(), ext_signed.identity.team.clone().ok_or_else(|| fail("the extension team is unknown"))?.into());
+            for (key, groups) in [(KEYCHAIN, &ext_signed.identity.keychain), (GROUPS, &ext_signed.identity.groups)] {
                 let groups = groups.as_ref().ok_or_else(|| fail("the extension data access groups are unknown"))?;
                 // Explicit empty arrays retain the observed absence of groups.
                 e.insert(key.into(), Value::Array(groups.iter().cloned().map(Value::String).collect()));
             }
             let mut entry = Dictionary::new();
-            entry.insert("CFBundleIdentifier".into(), s.id.clone().into());
+            entry.insert("CFBundleIdentifier".into(), ext_signed.id.clone().into());
             entry.insert("Entitlements".into(), e.into());
-            missing.push((s.id.clone(), Value::Dictionary(entry)));
+            missing.push((ext_signed.id.clone(), Value::Dictionary(entry)));
         }
     }
     for (id, value) in missing { apps.insert(id, value); }
@@ -526,5 +602,203 @@ mod tests {
         }
         let flow = include_str!("sideload.rs");
         assert_eq!(flow.matches("install_identity::preflight(&signed, &mut tunnel, logger).await?").count(), 2);
+    }
+
+    fn der_tlv_test(tag: u8, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![tag];
+        if body.len() < 128 { out.push(body.len() as u8); }
+        else {
+            let len_bytes = (body.len() as u32).to_be_bytes();
+            let first = len_bytes.iter().position(|b| *b != 0).unwrap_or(3);
+            let sig = &len_bytes[first..];
+            out.push(0x80 | sig.len() as u8);
+            out.extend_from_slice(sig);
+        }
+        out.extend_from_slice(body);
+        out
+    }
+    fn der_val_test(v: &Value) -> Vec<u8> {
+        match v {
+            Value::Boolean(b) => der_tlv_test(0x01, &[if *b { 0xff } else { 0x00 }]),
+            Value::String(s) => der_tlv_test(0x0c, s.as_bytes()),
+            Value::Array(arr) => {
+                let body: Vec<u8> = arr.iter().flat_map(der_val_test).collect();
+                der_tlv_test(0x30, &body)
+            }
+            _ => panic!("unsupported test der value"),
+        }
+    }
+    fn der_ent_blob_test(d: &Dictionary) -> Vec<u8> {
+        let mut pairs: Vec<(&str, Vec<u8>)> = d.iter().map(|(k, v)| {
+            let mut pair = der_tlv_test(0x0c, k.as_bytes());
+            pair.extend_from_slice(&der_val_test(v));
+            (k.as_str(), der_tlv_test(0x30, &pair))
+        }).collect();
+        pairs.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let dict_body: Vec<u8> = pairs.into_iter().flat_map(|(_, p)| p).collect();
+        let mut env = der_tlv_test(0x02, &[1]);
+        env.extend_from_slice(&der_tlv_test(0xb0, &dict_body));
+        let wrapped = der_tlv_test(0x70, &env);
+        let mut blob = Vec::new();
+        blob.extend_from_slice(&0xfade7172u32.to_be_bytes());
+        blob.extend_from_slice(&((8 + wrapped.len()) as u32).to_be_bytes());
+        blob.extend_from_slice(&wrapped);
+        blob
+    }
+    fn build_signed_macho(xml: Option<&Dictionary>, der: Option<&Dictionary>) -> Vec<u8> {
+        let mut blobs: Vec<(u32, Vec<u8>)> = Vec::new();
+        if let Some(d) = xml {
+            let mut body = Vec::new();
+            Value::Dictionary(d.clone()).to_writer_xml(&mut body).unwrap();
+            let mut blob = Vec::new();
+            blob.extend_from_slice(&0xfade7171u32.to_be_bytes());
+            blob.extend_from_slice(&((8 + body.len()) as u32).to_be_bytes());
+            blob.extend_from_slice(&body);
+            blobs.push((5, blob));
+        }
+        if let Some(d) = der {
+            blobs.push((7, der_ent_blob_test(d)));
+        }
+        let table_len = 12 + blobs.len() * 8;
+        let payload_len: usize = blobs.iter().map(|(_, b)| b.len()).sum();
+        let super_len = table_len + payload_len;
+        let mut superblob = Vec::with_capacity(super_len);
+        superblob.extend_from_slice(&0xfade0cc0u32.to_be_bytes());
+        superblob.extend_from_slice(&(super_len as u32).to_be_bytes());
+        superblob.extend_from_slice(&(blobs.len() as u32).to_be_bytes());
+        let mut off = table_len;
+        for (kind, b) in &blobs {
+            superblob.extend_from_slice(&kind.to_be_bytes());
+            superblob.extend_from_slice(&(off as u32).to_be_bytes());
+            off += b.len();
+        }
+        for (_, b) in &blobs { superblob.extend_from_slice(b); }
+
+        let sig_off = 32usize + 16usize; // header + 16-byte LC_CODE_SIGNATURE
+        let mut macho = Vec::new();
+        macho.extend_from_slice(&0xfeedfacfu32.to_le_bytes());
+        macho.extend_from_slice(&0x0100000cu32.to_le_bytes()); // CPU_TYPE_ARM64
+        macho.extend_from_slice(&0u32.to_le_bytes());
+        macho.extend_from_slice(&2u32.to_le_bytes()); // MH_EXECUTE
+        macho.extend_from_slice(&1u32.to_le_bytes()); // ncmds
+        macho.extend_from_slice(&16u32.to_le_bytes()); // sizeofcmds
+        macho.extend_from_slice(&0u32.to_le_bytes());
+        macho.extend_from_slice(&0u32.to_le_bytes());
+        // LC_CODE_SIGNATURE
+        macho.extend_from_slice(&0x1du32.to_le_bytes());
+        macho.extend_from_slice(&16u32.to_le_bytes());
+        macho.extend_from_slice(&(sig_off as u32).to_le_bytes());
+        macho.extend_from_slice(&(superblob.len() as u32).to_le_bytes());
+        macho.extend_from_slice(&superblob);
+        macho
+    }
+
+    fn build_cms_profile(team: &str, allowed: &Dictionary) -> Vec<u8> {
+        use cms::{content_info::ContentInfo, signed_data::SignedData};
+        use x509_cert::der::{asn1::OctetString, Decode, Encode};
+        let mut ci = ContentInfo::from_der(include_bytes!("../tests/cms-fixtures/valid-test.der")).unwrap();
+        let mut sd = ci.content.decode_as::<SignedData>().unwrap();
+        let mut plist = Dictionary::new();
+        plist.insert("TeamIdentifier".into(), Value::Array(vec![Value::String(team.into())]));
+        plist.insert("Entitlements".into(), Value::Dictionary(allowed.clone()));
+        let mut xml = Vec::new();
+        Value::Dictionary(plist).to_writer_xml(&mut xml).unwrap();
+        sd.encap_content_info.econtent = Some(x509_cert::der::Any::from_der(
+            &OctetString::new(xml).unwrap().to_der().unwrap()).unwrap());
+        ci.content = x509_cert::der::Any::from_der(&sd.to_der().unwrap()).unwrap();
+        ci.to_der().unwrap()
+    }
+
+    fn write_bundle_node(dir: &Path, id: &str, exe_name: &str, xml_ent: Option<&Dictionary>, der_ent: Option<&Dictionary>, profile_bytes: Option<&[u8]>) {
+        std::fs::create_dir_all(dir).unwrap();
+        let mut info = Dictionary::new();
+        info.insert("CFBundleIdentifier".into(), id.into());
+        info.insert("CFBundleExecutable".into(), exe_name.into());
+        Value::Dictionary(info).to_file_xml(dir.join("Info.plist")).unwrap();
+        std::fs::write(dir.join(exe_name), build_signed_macho(xml_ent, der_ent)).unwrap();
+        if let Some(p) = profile_bytes {
+            std::fs::write(dir.join("embedded.mobileprovision"), p).unwrap();
+        }
+    }
+
+    #[test]
+    fn self_renew_recovers_reuse_main_and_der_only_entitlements_with_get_task_allow_false() {
+        let base = std::env::temp_dir().join(format!("mirsa-self-renew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let running = base.join("running/Mirsa.app");
+        let root = base.join("copy/Mirsa.app");
+        let team = "S72V3W2Y49";
+        let main_id = "com.alaa.mirsa";
+        let ext_id = "com.alaa.mirsa.liveactivity";
+
+        let mut profile_allowed = ent(&format!("{team}.{main_id}"), team);
+        profile_allowed.insert(KEYCHAIN.into(), Value::Array(vec![format!("{team}.*").into()]));
+        profile_allowed.insert(GROUPS.into(), Value::Array(vec!["group.com.alaa.mirsa".into()]));
+        profile_allowed.insert("get-task-allow".into(), Value::Boolean(true));
+        let profile_bytes = build_cms_profile(team, &profile_allowed);
+
+        // Installed main app signed with DER-only entitlements and get-task-allow=false.
+        let mut main_e = ent(&format!("{team}.{main_id}"), team);
+        main_e.insert(KEYCHAIN.into(), Value::Array(vec![format!("{team}.*").into()]));
+        main_e.insert(GROUPS.into(), Value::Array(vec!["group.com.alaa.mirsa".into()]));
+        main_e.insert("get-task-allow".into(), Value::Boolean(false));
+        write_bundle_node(&running, main_id, "Mirsa", None, Some(&main_e), Some(&profile_bytes));
+
+        // Child PlugIns/MirsaLiveActivity.appex installed with ReuseMain (main profile / main app id).
+        write_bundle_node(
+            &running.join("PlugIns/MirsaLiveActivity.appex"),
+            ext_id,
+            "MirsaLiveActivity",
+            None,
+            Some(&main_e),
+            Some(&profile_bytes),
+        );
+
+        // Renewal copy has matching structure.
+        write_bundle_node(&root, main_id, "Mirsa", Some(&main_e), Some(&main_e), Some(&profile_bytes));
+        write_bundle_node(
+            &root.join("PlugIns/MirsaLiveActivity.appex"),
+            ext_id,
+            "MirsaLiveActivity",
+            Some(&main_e),
+            Some(&main_e),
+            Some(&profile_bytes),
+        );
+
+        let mut lookup_main = Dictionary::new();
+        lookup_main.insert("CFBundleIdentifier".into(), main_id.into());
+        lookup_main.insert("Entitlements".into(), main_e.clone().into());
+        let mut apps = HashMap::from([(main_id.to_owned(), Value::Dictionary(lookup_main))]);
+
+        recover_self_extensions_for_running(&root, &running, None, &mut apps).unwrap();
+        let ext_entry = apps.get(ext_id).expect("extension entry must be recovered");
+        let recovered = Identity::installed(ext_entry);
+        assert_eq!(recovered.app.as_deref(), Some("S72V3W2Y49.com.alaa.mirsa.liveactivity"));
+        assert_eq!(recovered.team.as_deref(), Some("S72V3W2Y49"));
+        assert_eq!(recovered.groups.as_ref().unwrap().iter().collect::<Vec<_>>(), vec!["group.com.alaa.mirsa"]);
+
+        // Without its own profile on .appex too (e.g. stripped/reused without copy), still recovers safely.
+        std::fs::remove_file(running.join("PlugIns/MirsaLiveActivity.appex/embedded.mobileprovision")).unwrap();
+        apps.remove(ext_id);
+        recover_self_extensions_for_running(&root, &running, None, &mut apps).unwrap();
+        assert_eq!(Identity::installed(apps.get(ext_id).unwrap()).app.as_deref(), Some("S72V3W2Y49.com.alaa.mirsa.liveactivity"));
+
+        // Foreign team on main/child or rogue appex still fails closed with actionable reason.
+        let mut rogue = ent("OTHERTEAM.com.alaa.mirsa.liveactivity", "OTHERTEAM");
+        rogue.insert(KEYCHAIN.into(), Value::Array(vec!["OTHERTEAM.*".into()]));
+        rogue.insert(GROUPS.into(), Value::Array(vec![]));
+        write_bundle_node(
+            &running.join("PlugIns/MirsaLiveActivity.appex"),
+            ext_id,
+            "MirsaLiveActivity",
+            Some(&rogue),
+            None,
+            None,
+        );
+        apps.remove(ext_id);
+        let err = recover_self_extensions_for_running(&root, &running, None, &mut apps).unwrap_err();
+        assert!(err.contains("signedProfileUnknown") || err.contains("unauthorized"), "unexpected error: {err}");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

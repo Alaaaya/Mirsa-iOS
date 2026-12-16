@@ -176,9 +176,17 @@ enum MirsaManagedTmp {
         return removed
     }
 
-    private static func containerScan(delete: Bool, maxAge: TimeInterval, now: Date) -> MirsaContainerCleanup.Result {
+    private static func containerScan(
+        delete: Bool,
+        maxAge: TimeInterval,
+        now: Date,
+        maxEntries: Int? = nil,
+        deadline: Date? = nil
+    ) -> MirsaContainerCleanup.Result {
         guard let tmp = MirsaContainerCleanup.hostRoot(0),
-              let caches = MirsaContainerCleanup.hostRoot(1) else { return .init() }
+              let caches = MirsaContainerCleanup.hostRoot(1) else {
+            return .init(bytes: 0, removed: 0, isPartial: true)
+        }
         lock.lock()
         var blocked = active.union(ending).union(served.filter { $0.value > now }.map { $0.key })
         lock.unlock()
@@ -188,13 +196,76 @@ enum MirsaManagedTmp {
         let cutoff = min(MirsaContainerCleanup.processStart.addingTimeInterval(-2),
                          now.addingTimeInterval(-max(0, maxAge)))
         var total = MirsaContainerCleanup.scan(root: tmp, scope: .temporary,
-            delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now)
-        do {
-            let cache = MirsaContainerCleanup.scan(root: caches, scope: .caches,
-                delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now)
-            total.bytes += cache.bytes; total.removed += cache.removed
-        }
+            delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now,
+            maxEntries: maxEntries, deadline: deadline)
+        let cache = MirsaContainerCleanup.scan(root: caches, scope: .caches,
+            delete: delete, cutoff: cutoff, protectedPaths: blocked, now: now,
+            maxEntries: maxEntries, deadline: deadline)
+        total.bytes += cache.bytes; total.removed += cache.removed
+        total.isPartial = total.isPartial || cache.isPartial
         return total
+    }
+
+    struct BoundedSizeMeasurement: Equatable, Sendable {
+        let bytes: Int64
+        let isPartial: Bool
+        let known: Bool
+
+        var formattedText: String {
+            let formatted = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+            return isPartial ? "≥ " + formatted : formatted
+        }
+    }
+
+    static func measureBoundedSize(
+        maxEntries: Int = 20_000,
+        maxSeconds: Double = 1.0,
+        now: Date = Date(),
+        root r: URL? = nil,
+        includeLegacyCaches: Bool = true
+    ) -> BoundedSizeMeasurement {
+        let deadline = Date().addingTimeInterval(max(0.05, maxSeconds))
+        var visited = 0
+        var partial = false
+        var bytes: Int64 = 0
+        var managedKnown = false
+        if let base = safeRoot(r ?? root) {
+            managedKnown = true
+            let keys: Set<URLResourceKey> = [.isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey, .isRegularFileKey]
+            var pending = [base]
+            while let directory = pending.popLast() {
+                if visited >= maxEntries || Date() >= deadline {
+                    partial = true
+                    break
+                }
+                guard safeRoot(directory)?.path == directory.path,
+                      let children = try? FileManager.default.contentsOfDirectory(
+                        at: directory, includingPropertiesForKeys: Array(keys)) else { continue }
+                for child in children {
+                    visited += 1
+                    if visited >= maxEntries || Date() >= deadline {
+                        partial = true
+                        break
+                    }
+                    guard let values = try? child.resourceValues(forKeys: keys),
+                          values.isSymbolicLink == false else { continue }
+                    if values.isDirectory == true { pending.append(child) }
+                    else if values.isRegularFile == true { bytes += Int64(values.fileSize ?? 0) }
+                }
+            }
+        }
+        var legacyKnown = true
+        if r == nil && includeLegacyCaches {
+            if MirsaContainerCleanup.hostRoot(0) == nil || MirsaContainerCleanup.hostRoot(1) == nil {
+                legacyKnown = false
+            } else {
+                let remaining = max(1, maxEntries - visited)
+                let legacy = containerScan(delete: false, maxAge: 0, now: now, maxEntries: remaining, deadline: deadline)
+                bytes += legacy.bytes
+                if legacy.isPartial { partial = true }
+            }
+        }
+        return BoundedSizeMeasurement(bytes: bytes, isPartial: partial, known: managedKnown && legacyKnown)
     }
 
     static func size(root r: URL? = nil) -> Int64 {
@@ -221,7 +292,7 @@ enum MirsaManagedTmp {
         return bytes
     }
 
-    static var sizeText: String { ByteCountFormatter.string(fromByteCount: size(), countStyle: .file) }
+    static var sizeText: String { measureBoundedSize().formattedText }
     @discardableResult
     static func cleanNow() -> Int { sweep(maxAge: -1) }
 }

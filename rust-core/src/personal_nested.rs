@@ -240,12 +240,92 @@ pub(super) fn constrain_with_groups(request: &Dictionary, allowed: &Dictionary, 
     Ok((out,dropped))
 }
 
+fn der_tlv<'a>(d: &'a [u8]) -> Result<(u8, &'a [u8], &'a [u8])> {
+    let tag = *d.first().ok_or("صلاحيات DER مبتورة.")?;
+    let first_len = *d.get(1).ok_or("طول DER مبتور.")?;
+    let (len, hdr) = if first_len < 0x80 {
+        (first_len as usize, 2usize)
+    } else {
+        let count = (first_len & 0x7f) as usize;
+        if count == 0 || count > 4 { return Err("طول DER غير مدعوم.".into()); }
+        let bytes = d.get(2..2 + count).ok_or("طول DER غير مكتمل.")?;
+        let mut val = 0usize;
+        for b in bytes { val = (val << 8) | (*b as usize); }
+        (val, 2 + count)
+    };
+    let end = hdr.checked_add(len).ok_or("تجاوز طول DER.")?;
+    let body = d.get(hdr..end).ok_or("بيانات DER غير مكتملة.")?;
+    Ok((tag, body, &d[end..]))
+}
+fn parse_der_value(body: &[u8], tag: u8, depth: usize) -> Result<Value> {
+    if depth > 16 { return Err("عمق صلاحيات DER كبير جداً.".into()); }
+    match tag {
+        0x01 => {
+            if body.len() != 1 { return Err("قيمة منطقية DER غير صالحة.".into()); }
+            Ok(Value::Boolean(body[0] != 0))
+        }
+        0x02 => {
+            if body.is_empty() || body.len() > 8 || (body[0] & 0x80) != 0 {
+                return Err("قيمة رقمية DER غير مدعومة.".into());
+            }
+            let mut v = 0u64;
+            for b in body { v = (v << 8) | (*b as u64); }
+            Ok(Value::Integer(v.into()))
+        }
+        0x0c | 0x13 | 0x16 => {
+            let s = std::str::from_utf8(body).map_err(|_| "نص DER غير صالح.")?;
+            Ok(Value::String(s.to_owned()))
+        }
+        0x30 => {
+            let mut items = Vec::new();
+            let mut rest = body;
+            while !rest.is_empty() {
+                if items.len() >= 512 { return Err("مصفوفة DER كبيرة جداً.".into()); }
+                let (ctag, cbody, next) = der_tlv(rest)?;
+                items.push(parse_der_value(cbody, ctag, depth + 1)?);
+                rest = next;
+            }
+            Ok(Value::Array(items))
+        }
+        0x31 | 0xb0 => Ok(Value::Dictionary(parse_der_dict_body(body, depth + 1)?)),
+        _ => Err("نوع قيمة DER غير مدعوم.".into()),
+    }
+}
+fn parse_der_dict_body(mut rest: &[u8], depth: usize) -> Result<Dictionary> {
+    if depth > 16 { return Err("عمق قاموس DER كبير جداً.".into()); }
+    let mut dict = Dictionary::new();
+    while !rest.is_empty() {
+        if dict.len() >= 512 { return Err("قاموس DER كبير جداً.".into()); }
+        let (ptag, pair, next) = der_tlv(rest)?;
+        if ptag != 0x30 { return Err("زوج DER غير صالح.".into()); }
+        let (ktag, kbody, after_k) = der_tlv(pair)?;
+        if !matches!(ktag, 0x0c | 0x13 | 0x16) { return Err("مفتاح DER غير نصي.".into()); }
+        let key = std::str::from_utf8(kbody).map_err(|_| "مفتاح DER غير صالح.")?.to_owned();
+        let (vtag, vbody, trail) = der_tlv(after_k)?;
+        if !trail.is_empty() { return Err("بيانات إضافية في زوج DER.".into()); }
+        dict.insert(key, parse_der_value(vbody, vtag, depth + 1)?);
+        rest = next;
+    }
+    Ok(dict)
+}
+fn parse_der_entitlements_blob(d: &[u8]) -> Result<Dictionary> {
+    if d.len() < 8 || be(d, 0)? != 0xfade7172 { return Err("ترويسة DER غير صالحة.".into()); }
+    let size = be(d, 4)? as usize;
+    if size != d.len() { return Err("حجم DER غير متطابق.".into()); }
+    let (rtag, rbody, rtrail) = der_tlv(&d[8..])?;
+    if !rtrail.is_empty() || rtag != 0x70 { return Err("حاوية DER غير صالحة.".into()); }
+    let (vtag, vbody, after_v) = der_tlv(rbody)?;
+    if vtag != 0x02 || vbody != [1] { return Err("إصدار DER غير مدعوم.".into()); }
+    let (dtag, dbody, after_d) = der_tlv(after_v)?;
+    if !after_d.is_empty() || !matches!(dtag, 0xb0 | 0x31) { return Err("جدول DER غير صالح.".into()); }
+    parse_der_dict_body(dbody, 0)
+}
 fn be(d: &[u8], at: usize) -> Result<u32> { d.get(at..at+4).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes).ok_or("توقيع Mach-O غير صالح.".into()) }
 fn signature_entitlements(d: &[u8]) -> Result<Dictionary> {
     if be(d,0)? != 0xfade0cc0 { return Err("صيغة توقيع التطبيق غير مدعومة.".into()); }
     let len = be(d,4)? as usize; let count = be(d,8)? as usize;
     if len > d.len() || count > 1024 || 12+count*8 > len { return Err("جدول توقيع غير صالح.".into()); }
-    let d = &d[..len]; let mut result = None; let mut der_only = false;
+    let d = &d[..len]; let mut result = None; let mut der_slice: Option<&[u8]> = None;
     for i in 0..count {
         let kind = be(d,12+i*8)?;
         let offset = be(d,16+i*8)? as usize;
@@ -256,13 +336,77 @@ fn signature_entitlements(d: &[u8]) -> Result<Dictionary> {
             let value = Value::from_reader(std::io::Cursor::new(&d[offset+8..offset+size])).map_err(|_| "تعذّر قراءة صلاحيات التطبيق.")?;
             result = Some(value.into_dictionary().ok_or("صلاحيات التطبيق غير صالحة.")?);
         }
-        if kind == 7 { der_only = true; }
+        if kind == 7 && magic == 0xfade7172 && der_slice.is_none() {
+            der_slice = Some(&d[offset..offset + size]);
+        }
     }
-    if der_only && result.is_none() { return Err("صلاحيات DER فقط غير مدعومة بأمان حالياً.".into()); }
-    Ok(result.unwrap_or_default())
+    if let Some(xml) = result { return Ok(xml); }
+    if let Some(der) = der_slice { return parse_der_entitlements_blob(der); }
+    Ok(Dictionary::new())
 }
 #[path = "signature_ranges.rs"]
 mod signature_ranges;
+pub(super) fn read_entitlements_from_path(p: &Path) -> Result<Dictionary> {
+    let sigs = crate::ipa_editor::read_signature_slices_ro(p)?;
+    let mut result = None;
+    for signature in &sigs {
+        let ent = if signature.is_empty() { Dictionary::new() }
+            else { signature_entitlements(signature)? };
+        if result.as_ref().is_some_and(|r| r != &ent) {
+            return Err("صلاحيات شرائح التطبيق مختلفة.".into());
+        }
+        result = Some(ent);
+    }
+    Ok(result.unwrap_or_default())
+}
+pub(super) fn inventory_bundles(root: &Path, o: &Options) -> Result<Vec<Node>> {
+    fn visit(base: &Path, dir: &Path, o: &Options, depth: usize, out: &mut Vec<Node>, ids: &mut BTreeSet<String>) -> Result<()> {
+        if depth > 32 { return Err("عمق مجلدات الحزمة غير صالح.".into()); }
+        let meta = fs::symlink_metadata(dir).map_err(error)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err("مسار الحزمة غير صالح.".into());
+        }
+        let ext = dir.extension().and_then(|s| s.to_str());
+        if dir == base || matches!(ext, Some("app" | "appex" | "framework")) {
+            let info_path = dir.join("Info.plist");
+            let imeta = fs::symlink_metadata(&info_path).map_err(|_| "معلومات تطبيق مضمّن غير صالحة.".to_string())?;
+            if imeta.file_type().is_symlink() || !imeta.is_file() {
+                return Err("ملف معلومات الحزمة غير صالح.".into());
+            }
+            let info = Value::from_file(info_path).map_err(|_| "معلومات تطبيق مضمّن غير صالحة.")?;
+            let id = info.as_dictionary().and_then(|d| d.get("CFBundleIdentifier"))
+                .and_then(Value::as_string).ok_or("معرّف تطبيق مضمّن مو موجود.")?.to_owned();
+            if !valid_id(&id) || !ids.insert(id.clone()) { return Err("معرّف تطبيق غير صالح أو مكرر.".into()); }
+            let framework = ext == Some("framework");
+            let node = Node { path: dir.to_path_buf(), id, framework, info };
+            let exe = node.executable()?;
+            let emeta = fs::symlink_metadata(&exe).map_err(|_| "الملف التنفيذي غير موجود.".to_string())?;
+            if emeta.file_type().is_symlink() || !emeta.is_file() {
+                return Err("الملف التنفيذي غير صالح.".into());
+            }
+            out.push(node);
+            if out.len() > 256 { return Err("عدد التطبيقات المضمّنة كبير جداً.".into()); }
+        }
+        for entry in fs::read_dir(dir).map_err(error)? {
+            let child = entry.map_err(error)?.path();
+            let cm = fs::symlink_metadata(&child).map_err(error)?;
+            if cm.file_type().is_symlink() {
+                if matches!(child.extension().and_then(|s| s.to_str()), Some("app" | "appex" | "framework")) {
+                    return Err("رابط مضمّن غير مدعوم.".into());
+                }
+                continue;
+            }
+            if cm.is_dir() && !removed(base, &child, o) {
+                visit(base, &child, o, depth + 1, out, ids)?;
+            }
+        }
+        Ok(())
+    }
+    let mut nodes = Vec::new();
+    let mut ids = BTreeSet::new();
+    visit(root, root, o, 0, &mut nodes, &mut ids)?;
+    Ok(nodes)
+}
 pub(super) fn read_entitlements(d: &[u8]) -> Result<Dictionary> {
     // The read-only inspector validates every slice, including encryption ranges.
     // Do not use the injection parser here: signing never decrypts/rebases code.

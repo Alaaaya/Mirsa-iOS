@@ -19,6 +19,9 @@ final class PersonalAppsLibrary: ObservableObject {
         index = root.appendingPathComponent("library.json")
         do { try reloadFromDisk() }
         catch { loadError = error.localizedDescription }
+        NotificationCenter.default.addObserver(forName: Notification.Name("MirsaStorageDeletedProjects"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in try? self?.reloadFromDisk() }
+        }
     }
     /// Reads only after startup transaction recovery, also usable under the
     /// parent's exclusive lease after validated restore publication.

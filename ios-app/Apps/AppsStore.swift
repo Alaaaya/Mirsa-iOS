@@ -593,6 +593,15 @@ final class AppsStore: ObservableObject {
             for var a in apps where a.location == .container { a.signedSerial = nil; upsert(a) }
             UserDefaults.standard.set(2, forKey: "container.signRev")
         }
+        NotificationCenter.default.addObserver(forName: Notification.Name("MirsaStorageDeletedContainers"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.reloadAppsFromDisk() }
+        }
+    }
+
+    private func reloadAppsFromDisk() {
+        guard let d = try? Data(contentsOf: dbURL),
+              let a = try? JSONDecoder().decode([ManagedApp].self, from: d) else { return }
+        apps = a
     }
 
     private func load() {

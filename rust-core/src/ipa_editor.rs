@@ -1048,6 +1048,112 @@ pub(crate) fn read_macho_ro(p: &Path) -> Result<MachBytes> {
         .map_err(|_| "Mach-O read-only mapping unavailable")?;
     Ok(MachBytes { storage:MachStorage::MappedRo(map),start:0,end:size as usize })
 }
+/// Bounded seek+read of Mach-O headers and `LC_CODE_SIGNATURE` slices only, avoiding mapping huge executables.
+pub(crate) fn read_signature_slices_ro(p: &Path) -> Result<Vec<Vec<u8>>> {
+    const MAX_SIG_BLOB: usize = 16 * 1024 * 1024;
+    let mut file = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
+    let file_len = file.metadata().map_err(err)?.len();
+    if file_len < 28 || file_len > IPA_EXECUTABLE_LIMIT {
+        return Err("Mach-O executable size invalid".into());
+    }
+    let read_exact_at = |f: &mut File, offset: u64, len: usize| -> Result<Vec<u8>> {
+        let mut buf = vec![0u8; len];
+        f.seek(SeekFrom::Start(offset)).map_err(err)?;
+        f.read_exact(&mut buf).map_err(err)?;
+        Ok(buf)
+    };
+    let word = |d: &[u8], at: usize, big: bool| -> Result<u32> {
+        let b: [u8; 4] = d.get(at..at + 4).ok_or("Truncated Mach-O")?.try_into().map_err(err)?;
+        Ok(if big { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+    };
+    let word64 = |d: &[u8], at: usize, big: bool| -> Result<u64> {
+        let b: [u8; 8] = d.get(at..at + 8).ok_or("Truncated FAT")?.try_into().map_err(err)?;
+        Ok(if big { u64::from_be_bytes(b) } else { u64::from_le_bytes(b) })
+    };
+    let slice_sigs = |file: &mut File, off: u64, len: u64| -> Result<Vec<u8>> {
+        if len < 28 || off.checked_add(len).is_none_or(|e| e > file_len) {
+            return Err("Invalid Mach-O slice bounds".into());
+        }
+        let hdr = read_exact_at(file, off, 32.min(len as usize))?;
+        let magic = word(&hdr, 0, true)?;
+        let (big, wide) = match magic {
+            0xfeedface => (true, false), 0xcefaedfe => (false, false),
+            0xfeedfacf => (true, true), 0xcffaedfe => (false, true),
+            _ => return Err("Unsupported Mach-O format".into()),
+        };
+        let h_size = if wide { 32u64 } else { 28u64 };
+        if len < h_size { return Err("Truncated Mach-O header".into()); }
+        let ncmds = word(&hdr, 16, big)? as usize;
+        let sizeofcmds = word(&hdr, 20, big)? as u64;
+        if ncmds > 65536 || h_size + sizeofcmds > len || sizeofcmds > 16 * 1024 * 1024 {
+            return Err("Invalid load table".into());
+        }
+        let cmds = read_exact_at(file, off + h_size, sizeofcmds as usize)?;
+        let mut at = 0usize;
+        let mut sig_range: Option<(u64, usize)> = None;
+        for _ in 0..ncmds {
+            if at + 8 > cmds.len() { return Err("Truncated load command".into()); }
+            let kind = word(&cmds, at, big)?;
+            let size = word(&cmds, at + 4, big)? as usize;
+            if size < 8 || size % (if wide { 8 } else { 4 }) != 0 || size > cmds.len() - at {
+                return Err("Malformed load command".into());
+            }
+            if kind == 0x21 || kind == 0x2c {
+                if size < (if kind == 0x2c { 24 } else { 20 }) { return Err("Short encryption command".into()); }
+                let eoff = word(&cmds, at + 8, big)? as u64;
+                let elen = word(&cmds, at + 12, big)? as u64;
+                if eoff.checked_add(elen).is_none_or(|e| e > len) { return Err("Invalid encryption range".into()); }
+            } else if kind == 0x1d {
+                if size < 16 || sig_range.is_some() { return Err("Invalid LC_CODE_SIGNATURE".into()); }
+                let soff = word(&cmds, at + 8, big)? as u64;
+                let slen = word(&cmds, at + 12, big)? as usize;
+                if soff < h_size + sizeofcmds || slen < 12 || slen > MAX_SIG_BLOB
+                    || soff.checked_add(slen as u64).is_none_or(|e| e > len) {
+                    return Err("Invalid LC_CODE_SIGNATURE range".into());
+                }
+                sig_range = Some((off + soff, slen));
+            }
+            at += size;
+        }
+        if at != cmds.len() { return Err("Invalid command count".into()); }
+        match sig_range {
+            Some((soff, slen)) => read_exact_at(file, soff, slen),
+            None => Ok(Vec::new()),
+        }
+    };
+    let head4 = read_exact_at(&mut file, 0, 8)?;
+    let top_magic = word(&head4, 0, true)?;
+    if matches!(top_magic, 0xcafebabe | 0xcafebabf | 0xbebafeca | 0xbfbafeca) {
+        let big = matches!(top_magic, 0xcafebabe | 0xcafebabf);
+        let wide = matches!(top_magic, 0xcafebabf | 0xbfbafeca);
+        let count = word(&head4, 4, big)? as usize;
+        let stride = if wide { 32usize } else { 20usize };
+        let table_end = 8u64 + (count as u64).saturating_mul(stride as u64);
+        if count == 0 || count > 128 || table_end > file_len {
+            return Err("Invalid FAT table".into());
+        }
+        let table = read_exact_at(&mut file, 8, count * stride)?;
+        let mut out = Vec::with_capacity(count);
+        let mut ranges: Vec<(u64, u64)> = Vec::new();
+        for i in 0..count {
+            let at = i * stride + 8;
+            let (soff, slen) = if wide {
+                (word64(&table, at, big)?, word64(&table, at + 8, big)?)
+            } else {
+                (word(&table, at, big)? as u64, word(&table, at + 4, big)? as u64)
+            };
+            let send = soff.checked_add(slen).ok_or("FAT overflow")?;
+            if soff < table_end || send > file_len || ranges.iter().any(|&(a, b)| soff < b && send > a) {
+                return Err("Invalid FAT slice bounds".into());
+            }
+            ranges.push((soff, send));
+            out.push(slice_sigs(&mut file, soff, slen)?);
+        }
+        Ok(out)
+    } else {
+        Ok(vec![slice_sigs(&mut file, 0, file_len)?])
+    }
+}
 fn macho(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
     let mut d=d.into();
     // Select the arm64 FAT slice as a view, not another executable-sized copy.

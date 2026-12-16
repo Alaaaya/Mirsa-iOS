@@ -39,7 +39,7 @@ enum MirsaContainerCleanup {
     static func captureProcessStart() { processStart = Date() }
 
     enum Scope { case temporary, caches }
-    struct Result { var bytes: Int64 = 0; var removed = 0 }
+    struct Result { var bytes: Int64 = 0; var removed = 0; var isPartial = false }
     private struct Identity: Equatable {
         let device: dev_t
         let inode: ino_t
@@ -138,11 +138,13 @@ enum MirsaContainerCleanup {
     /// beforeDelete is a deterministic race fixture hook; production always leaves it nil.
     static func scan(root: URL, scope: Scope, delete: Bool, cutoff: Date,
                      protectedPaths: Set<String>, now: Date = Date(),
+                     maxEntries: Int? = nil, deadline: Date? = nil,
                      beforeDelete: ((URL) -> Void)? = nil) -> Result {
         guard let (fd, descriptors, initialChain, canonical) = openRoot(root) else { return Result() }
         defer { descriptors.forEach { close($0) } }
         let blocked = protectedPaths.map { canonicalDarwinPath(URL(fileURLWithPath: $0)) }
         var result = Result()
+        var visited = 0
         var rootStat = stat()
         guard fstat(fd, &rootStat) == 0 else { return result }
         let rootDevice = rootStat.st_dev
@@ -152,19 +154,32 @@ enum MirsaContainerCleanup {
         func leased(_ path: String) -> Bool {
             blocked.contains { path == $0 || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
         }
+        func budgetExhausted() -> Bool {
+            if let maxEntries, visited >= maxEntries {
+                result.isPartial = true
+                return true
+            }
+            if let deadline, Date() >= deadline {
+                result.isPartial = true
+                return true
+            }
+            return false
+        }
         func walk(_ directory: Int32, path: String, chain: [Link], depth: Int) {
-            guard depth < 48, hostPathValid(root), intact(chain) else { return }
+            guard depth < 48, hostPathValid(root), intact(chain), !budgetExhausted() else { return }
             // dup shares directory offsets, but each descriptor is enumerated exactly once.
             let copy = dup(directory)
             guard copy >= 0 else { return }
             guard let stream = fdopendir(copy) else { close(copy); return }
             defer { closedir(stream) }
             while let entry = readdir(stream) {
+                if budgetExhausted() { break }
                 let name = withUnsafePointer(to: &entry.pointee.d_name) {
                     $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: entry.pointee.d_name)) { String(cString: $0) }
                 }
-                guard name != ".", name != "..", !name.contains("/"), !protected(name),
-                      let s = info(directory, name), s.st_dev == rootDevice else { continue }
+                guard name != ".", name != "..", !name.contains("/") else { continue }
+                visited += 1
+                guard !protected(name), let s = info(directory, name), s.st_dev == rootDevice else { continue }
                 let current = path + "/" + name
                 let identity = Identity(s)
                 let type = s.st_mode & S_IFMT
