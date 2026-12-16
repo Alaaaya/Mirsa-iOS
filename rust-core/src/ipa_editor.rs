@@ -1718,7 +1718,7 @@ fn dependencies_all(app: &Path) -> Result<BTreeMap<String, Vec<String>>> {
 fn inject(app: &Path, executable: &str, libraries: &[String], first: bool) -> Result<()> {
     inject_scoped(app, executable, libraries, first, false, false)
 }
-pub(super) fn inject_with_options(app: &Path, executable: &str, libraries: &[String], first: bool, replace_collisions: bool) -> Result<()> {
+pub(crate) fn inject_with_options(app: &Path, executable: &str, libraries: &[String], first: bool, replace_collisions: bool) -> Result<()> {
     inject_scoped(app, executable, libraries, first, false, replace_collisions)
 }
 fn alias_load_commands_for_root(_main: &Path, frameworks: &Path, root: &Path, canonical_load: &str, commands: &[Command]) -> Vec<String> {
