@@ -167,7 +167,8 @@ jobs:
   build:
     if: ${{ always() && inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
     needs: [simulator, backend, native-hook-smoke]
-    runs-on: macos-26
+    # Standard Intel image retains Xcode 26 while avoiding arm64 capacity outages.
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
         with:
