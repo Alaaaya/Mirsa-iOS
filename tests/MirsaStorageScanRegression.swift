@@ -261,19 +261,19 @@ struct StorageScanRegression {
         let whole = MirsaStorageScanIO.WholeBudget(entries: 25, bytes: 5_000, seconds: 7.0, retainedRows: 8, retainedBytes: 1_280, aggregateRetainedBytes: 4096, clock: { clock.read() })
         let cat0 = try whole.makeCategoryBudget(remainingAfter: 1, reserve: reserve, cap: cap)
         clock.advance(seconds: 4.5)
-        try cat0.accountEntry(); try cat0.accountRead(3_500); try cat0.retain(path: "/p0/a")
+        try cat0.check(entries: 1, bytes: 3_500); try cat0.retain(path: "/p0/a")
         clock.advance(seconds: 0.6)
         do {
-            try MirsaStorageScanIO.withBudget(cat0) { try MirsaStorageScanIO.checkpoint() }
+            try await MirsaStorageScanIO.background(budget: cat0) { try MirsaStorageScanIO.checkpoint() }
             preconditionFailure("Expected cat0 time cap at 5.0s")
         } catch let error as NSError {
             precondition(error.localizedDescription.contains("time budget"))
         }
         // cat1 still receives at least its reserved 5 entries / 1000 bytes / 2.0s / 2 retained rows!
         let cat1 = try whole.makeCategoryBudget(remainingAfter: 0, reserve: reserve, cap: cap)
-        try MirsaStorageScanIO.withBudget(cat1) {
-            for i in 0..<5 { try cat1.accountEntry(); if i < 2 { try cat1.retain(path: "/c1/\(i)") } }
-            try cat1.accountRead(1_000)
+        try await MirsaStorageScanIO.background(budget: cat1) {
+            for i in 0..<5 { try cat1.check(entries: 1); if i < 2 { try cat1.retain(path: "/c1/\(i)") } }
+            try cat1.check(bytes: 1_000)
             clock.advance(seconds: 1.5)
             try MirsaStorageScanIO.checkpoint()
         }
@@ -286,10 +286,10 @@ struct StorageScanRegression {
             precondition(error.localizedDescription.contains("time budget"))
         }
         // Missing root vs non-ENOENT error (regular file in path -> ENOTDIR)
-        let missingRoot = temp.appendingPathComponent("does-not-exist")
+        let missingRoot = root.appendingPathComponent("does-not-exist")
         let missingChildren = try MirsaStorageScanIO.children(missingRoot, directories: true)
         precondition(missingChildren.isEmpty)
-        let fileAsRoot = temp.appendingPathComponent("not-a-dir")
+        let fileAsRoot = root.appendingPathComponent("not-a-dir")
         try Data("x".utf8).write(to: fileAsRoot)
         do {
             _ = try MirsaStorageScanIO.children(fileAsRoot, directories: true)
