@@ -151,7 +151,8 @@ enum GuestArchiveProvenance {
             )
             anchor_o = tmp / "inv56_anchor.o"
             subprocess.run(
-                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-isysroot", sdk, "-c", str(anchor_c), "-o", str(anchor_o)],
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-target", "x86_64-apple-macosx13.0",
+                 "-isysroot", sdk, "-c", str(anchor_c), "-o", str(anchor_o)],
                 check=True, timeout=60
             )
             inv_driver = tmp / "InventoryAllTargets.swift"
@@ -180,11 +181,19 @@ import Darwin
         home.path.withCString { TestCaptureHost($0) }
         let beeURL = try MirsaGuestFileInventory55.export(bundleID: "com.beegram.app", guestRoot: beeData)
         let beeText = try String(contentsOf: beeURL, encoding: .utf8)
-        precondition(beeText.contains("Container/Applications/com.beegram.app.app/Beegram"))
-        precondition(beeText.contains("CustomTweak.dylib"))
+        let beePaths = beeText.split(separator: "\\n").compactMap { line -> String? in
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return nil }
+            return obj["path"] as? String
+        }
+        precondition(beePaths.contains("Library/Application Support/AirCardApps/Container/Applications/com.beegram.app.app/Beegram"))
+        precondition(beePaths.contains("Library/Application Support/AirCardApps/Container/Applications/com.beegram.app.app/Frameworks/CustomTweak.dylib"))
         let noAppURL = try MirsaGuestFileInventory55.export(bundleID: "com.noapp.guest", guestRoot: noAppData)
         let noAppText = try String(contentsOf: noAppURL, encoding: .utf8)
-        precondition(!noAppText.contains("\\"record\\":\\"error\\""))
+        let noAppRecords = noAppText.split(separator: "\\n").compactMap { line -> String? in
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { return nil }
+            return obj["record"] as? String
+        }
+        precondition(!noAppRecords.contains("error"))
         print("PASS MirsaGuestFileInventory55 Darwin real host-anchor Beegram app+data inventory + missing .app skip")
     }
 }
