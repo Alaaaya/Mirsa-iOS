@@ -42,6 +42,10 @@ print("Hook error and notice localization passed: 8 error cases, 5 languages, no
 prelude = """import Foundation
 enum AppLanguage: CaseIterable { case english, arabic, german, kurmanji, sorani }
 enum AppLanguageStore { static var snapshot: AppLanguage { .arabic } }
+enum InjectionCollisionPlan {
+    static func collidingNames(from detail: String) -> [String]? { nil }
+    static func promptMessage(names: [String], language: AppLanguage) -> String { names.joined(separator: ", ") }
+}
 enum IPAEditorService {
 """
 with tempfile.TemporaryDirectory(prefix="mirsa-hook-localization-") as tmp:
