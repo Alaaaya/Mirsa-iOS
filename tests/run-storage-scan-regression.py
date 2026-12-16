@@ -135,13 +135,14 @@ final class TestClock: @unchecked Sendable {
     }
 }
 let probe = Probe()
-let fixtureRoot: URL = {
+let fixtureBase: URL = {
     var template = Array((NSHomeDirectory() + "/.mirsa-storage-lifecycle-XXXXXX").utf8CString)
     guard let created = mkdtemp(&template) else {
         fatalError("mkdtemp failed: \\(errno)")
     }
     return URL(fileURLWithPath: String(cString: created), isDirectory: true)
 }()
+let fixtureRoot = fixtureBase.appendingPathComponent("cold")
 @MainActor final class MirsaStorageEngine {
 """
     harness += props + scan_policy + lifecycle + labels + """
@@ -156,7 +157,7 @@ let fixtureRoot: URL = {
 }
 @main struct LifecycleRegression {
     @MainActor static func main() async throws {
-        defer { try? FileManager.default.removeItem(at: fixtureRoot) }
+        defer { try? FileManager.default.removeItem(at: fixtureBase) }
         let engine = MirsaStorageEngine()
         for _ in 0..<200 { engine.scan() }
         while probe.started.wait(timeout: .now()) != .success { await Task.yield() }
