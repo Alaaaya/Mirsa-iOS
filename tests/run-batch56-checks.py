@@ -335,7 +335,8 @@ enum MirsaShareError: LocalizedError, Equatable {
             # 9. Verify v2 collector integrity pins and human-confirmed collision + arbitration helpers on Darwin.
             subprocess.run(
                 ["python3", str(ROOT / "scripts/test-collector-integrity42.py")],
-                env={**os.environ, "SWIFTC": swiftc}, check=True, timeout=90
+                env={**os.environ, "SWIFTC": swiftc, **({"SDKROOT": sdk, "SWIFTC_SDK": sdk} if sdk else {})},
+                check=True, timeout=90
             )
             plan_src = (ROOT / "ios-app/Apps/ExistingLibraryPlan.swift").read_text()
             opts_src = (ROOT / "ios-app/Apps/PersonalProjectOptions.swift").read_text()

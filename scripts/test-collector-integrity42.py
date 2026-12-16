@@ -52,5 +52,9 @@ with tempfile.TemporaryDirectory() as t:
  shutil.copy2(asset,t/"thin.dylib")
  shutil.copy2(t/"thin.dylib",t/"resigned-thin.dylib")
  subprocess.run(["codesign","--force","--sign","-","--identifier","com.alaa.mirsa.collector-integrity-fixture",str(t/"resigned-thin.dylib")],check=True)
- subprocess.run([os.environ.get("SWIFTC","swiftc"),"-swift-version","5",str(t/"main.swift"),"-o",str(t/"test")],check=True)
+ sdk=os.environ.get("SWIFTC_SDK") or os.environ.get("SDKROOT") or ""
+ if not sdk:
+  sdk=subprocess.check_output(["xcrun","--show-sdk-path"],text=True).strip()
+ swift_cmd=[os.environ.get("SWIFTC","swiftc")]+(["-sdk",sdk] if sdk else [])+["-swift-version","5",str(t/"main.swift"),"-o",str(t/"test")]
+ subprocess.run(swift_cmd,check=True)
  subprocess.run([str(t/"test"),str(t)],check=True)
