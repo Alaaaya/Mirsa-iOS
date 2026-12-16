@@ -515,21 +515,46 @@ char *MirsaKernelCheck(const char *path) {
     return strdup(MirsaKernelSignatureCheck(path).UTF8String);
 }
 
-// Ask LaunchServices to reopen Mirsa ONLY when already suspended/entitled.
-// While Mirsa is active in the foreground without launch entitlements, calling
-// openApplicationWithBundleIdentifier: on self immediately invokes done(YES) as
-// a no-op and raise(SIGKILL) would dump the user to Home Screen with no relaunch.
+// Relaunch Mirsa straight into the cold-start guest loader by opening Mirsa's
+// own registered URL scheme via LaunchServices and exiting so FrontBoard
+// starts a fresh process into main.m -> MirsaGuestLaunchIfRequested.
 int MirsaRelaunchSelf(uint64_t token) {
     if (!MirsaGuestLaunchCurrent(token)) return 0;
+    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
+    id ws = [wsClass performSelector:NSSelectorFromString(@"defaultWorkspace")];
+    if (!ws) return 0;
+
+    NSURL *relaunchURL = [NSURL URLWithString:@"mirsa-container://relaunch"];
+    SEL openURLWithOptions = NSSelectorFromString(@"openURL:withOptions:");
+    if (relaunchURL && [ws respondsToSelector:openURLWithOptions]) {
+        BOOL ok = ((BOOL (*)(id, SEL, NSURL *, id))objc_msgSend)(ws, openURLWithOptions, relaunchURL, @{});
+        if (ok && MirsaGuestLaunchCurrent(token)) {
+            exit(0);
+        }
+    }
+
+    SEL openURLWithConfig = NSSelectorFromString(@"openURL:configuration:completionHandler:");
+    Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
+    if (relaunchURL && cfgClass && [ws respondsToSelector:openURLWithConfig]) {
+        id cfg = [[cfgClass alloc] init];
+        void (^doneURL)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
+            (void)err;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (ok && MirsaGuestLaunchCurrent(token)) {
+                    exit(0);
+                }
+            });
+        };
+        ((void (*)(id, SEL, NSURL *, id, id))objc_msgSend)(ws, openURLWithConfig, relaunchURL, cfg, doneURL);
+        return 1;
+    }
+
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
         return 0;
     }
-    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
-    id ws = [wsClass performSelector:NSSelectorFromString(@"defaultWorkspace")];
     NSString *bid = NSBundle.mainBundle.bundleIdentifier;
     SEL withConfig = NSSelectorFromString(@"openApplicationWithBundleIdentifier:configuration:completionHandler:");
-    Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
-    if (!ws || !bid) return 0;
+    if (!bid) return 0;
     void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
         (void)err;
         dispatch_async(dispatch_get_main_queue(), ^{

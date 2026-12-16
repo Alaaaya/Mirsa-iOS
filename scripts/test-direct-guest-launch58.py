@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify one-tap in-process guest launch with no suspend/notification/exit(0) hop."""
+"""Verify one-tap cold-start guest relaunch via Mirsa's own URL scheme, with notification only as fallback."""
 import pathlib
 import subprocess
 import tempfile
@@ -13,31 +13,40 @@ def read(rel: str) -> str:
 
 
 class DirectGuestLaunch58Tests(unittest.TestCase):
-    def test_confirm_launch_uses_direct_in_process_loader(self):
+    def test_confirm_launch_defaults_to_cold_start_url_relaunch(self):
         store = read("ios-app/Apps/AppsStore.swift")
         launch = store[store.index("    // MARK: Launch") : store.index("    /// Last loader error")]
+        confirm = launch[launch.index("private func confirmLaunch") : launch.index("private func relaunchViaNotification")]
 
-        self.assertIn("MirsaGuestLaunchNow(", launch)
-        for forbidden in (
-            "relaunchViaNotification",
-            "MirsaRelaunchSelf(",
-            'NSSelectorFromString("suspend")',
-            "exit(0)",
-            "notif.tap",
-            "aircard.guest.relaunch.",
+        # In-process launch is gated behind a hidden debug flag, not the default path.
+        self.assertIn('d.bool(forKey: "mirsa.debug.inProcessGuestLaunch")', confirm)
+        self.assertLess(confirm.index("mirsa.debug.inProcessGuestLaunch"), confirm.index("MirsaGuestLaunchNow("))
+
+        # Default path writes pending launch state, calls MirsaRelaunchSelf(token), and keeps notification as fallback.
+        for key in (
+            "aircard.guest.launchOwner",
+            "aircard.guest.bundlePath",
+            "aircard.guest.dataPath",
+            "aircard.guest.launchRequestedAt",
         ):
-            self.assertNotIn(forbidden, launch, f"confirmLaunch must not use {forbidden}")
+            self.assertIn(key, confirm)
+        self.assertIn("if MirsaRelaunchSelf(token) != 0", confirm)
+        self.assertLess(confirm.index("MirsaRelaunchSelf(token)"), confirm.index("relaunchViaNotification("))
 
-    def test_guest_loader_implements_in_process_launch_without_exit(self):
+    def test_guest_loader_relaunches_via_registered_url_scheme_before_active_guard(self):
         loader = read("ios-app/Apps/GuestLoader.m")
-        self.assertIn("int MirsaGuestLaunchNow(const char *bundlePathC, const char *dataPathC)", loader)
-        self.assertIn("MirsaLoadAndRunGuest(bundlePath, dataPath, YES)", loader)
-        self.assertIn("MirsaRebindUIApplicationMainForBundle(bundlePath)", loader)
-        self.assertIn("MirsaGuestUIApplicationMain", loader)
+        relaunch = loader[loader.index("int MirsaRelaunchSelf") : loader.index("// Targeted, read-only local query")]
+        self.assertIn("mirsa-container://relaunch", relaunch)
+        self.assertIn("openURL:withOptions:", relaunch)
+        self.assertIn("openURL:configuration:completionHandler:", relaunch)
+        # URL-scheme relaunch must be attempted even while Mirsa is UIApplicationStateActive.
+        self.assertLess(relaunch.index("mirsa-container://relaunch"), relaunch.index("UIApplicationStateActive"))
 
-        run_fn = loader[loader.index("static int MirsaLoadAndRunGuest") : loader.index("int MirsaGuestLaunchNow")]
-        self.assertIn("if (!inProcess) {\n        exit(rc);\n    }", run_fn)
-        self.assertIn("return 0;", run_fn)
+        info = read("ios-app/Info.plist")
+        self.assertIn("<string>mirsa-container</string>", info)
+
+        main_m = read("ios-app/Apps/main.m")
+        self.assertLess(main_m.index("MirsaGuestLaunchIfRequested(argc, argv)"), main_m.index("mirsa_swift_main()"))
 
     def test_launch_generation_c_invariants(self):
         with tempfile.TemporaryDirectory(prefix="mirsa-launch58-") as d:

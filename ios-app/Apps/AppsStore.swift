@@ -2621,17 +2621,77 @@ final class AppsStore: ObservableObject {
         busy = L.t("busy.launching")
         let d = UserDefaults.standard
         d.removeObject(forKey: "aircard.guest.lastError")
+        if d.bool(forKey: "mirsa.debug.inProcessGuestLaunch") {
+            d.synchronize()
+            let rc = Self.appDir(app.id).path.withCString { bundleC in
+                Self.dataDir(app.id).path.withCString { dataC in
+                    MirsaGuestLaunchNow(bundleC, dataC)
+                }
+            }
+            busy = nil
+            if rc != 0 {
+                self.error = self.lastLaunchError ?? tr("Failed to launch \(app.name).", "تعذّر فتح \(app.name).")
+                cancelGuestLaunch()
+            }
+            return
+        }
+
+        d.set(String(token), forKey: "aircard.guest.launchOwner")
+        d.set(Self.appDir(app.id).path, forKey: "aircard.guest.bundlePath")
+        d.set(Self.dataDir(app.id).path, forKey: "aircard.guest.dataPath")
+        d.set(Date().timeIntervalSince1970, forKey: "aircard.guest.launchRequestedAt")
         d.synchronize()
 
-        let rc = Self.appDir(app.id).path.withCString { bundleC in
-            Self.dataDir(app.id).path.withCString { dataC in
-                MirsaGuestLaunchNow(bundleC, dataC)
+        if MirsaRelaunchSelf(token) != 0 {
+            Task { @MainActor in
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                self.relaunchViaNotification(app, token: token)
             }
+            return
         }
-        busy = nil
-        if rc != 0 {
-            self.error = self.lastLaunchError ?? tr("Failed to launch \(app.name).", "تعذّر فتح \(app.name).")
-            cancelGuestLaunch()
+        relaunchViaNotification(app, token: token)
+    }
+
+    private func relaunchViaNotification(_ app: ManagedApp, token: UInt64) {
+        guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+        // Last-resort fallback: a notification the user taps to come back.
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            Task { @MainActor in
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                guard granted else {
+                    self.error = tr("Allow notifications in Settings so Mirsa can switch into \(app.name), or tap the Mirsa icon after closing.",
+                                    "فعّل الإشعارات من الإعدادات ليقدر مرسى يبدّل إلى \(app.name)، أو افتح مرسى مباشرة.")
+                    self.cancelGuestLaunch()
+                    return
+                }
+                let c = UNMutableNotificationContent()
+                c.title = "Mirsa"
+                c.body = L.f("notif.tap", app.name)
+                let identifier = "aircard.guest.relaunch." + String(token)
+                let req = UNNotificationRequest(identifier: identifier, content: c,
+                    trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false))
+                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                center.add(req) { error in
+                    Task { @MainActor in
+                        guard MirsaGuestLaunchCurrent(token) != 0 else {
+                            center.removePendingNotificationRequests(withIdentifiers: [identifier])
+                            return
+                        }
+                        guard error == nil else { self.cancelGuestLaunch(); return }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                            guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                            UIControl().sendAction(NSSelectorFromString("suspend"), to: UIApplication.shared, for: nil)
+                            guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                                guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+                                exit(0)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
