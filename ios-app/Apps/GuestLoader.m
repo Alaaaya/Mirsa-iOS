@@ -125,7 +125,10 @@ static int MirsaGuestUIApplicationMain(int argc, char * _Nullable argv[_Nonnull]
     Class sceneDelCls = nil;
     UISceneConnectionOptions *connOpts = nil;
     if (NSClassFromString(@"UISceneConnectionOptions")) {
-        connOpts = [[UISceneConnectionOptions alloc] init];
+        // UIKit marks direct construction unavailable in recent SDK headers.
+        // This synthetic guest lifecycle needs an empty runtime options object.
+        id options = [UISceneConnectionOptions alloc];
+        connOpts = ((id (*)(id, SEL))objc_msgSend)(options, sel_registerName("init"));
     }
     if (activeScene && [gGuestAppDelegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
         UISceneConfiguration *cfg = [gGuestAppDelegate application:app
