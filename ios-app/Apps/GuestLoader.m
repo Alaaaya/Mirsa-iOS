@@ -29,6 +29,7 @@
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import <crt_externs.h>
+#include <mach/mach.h>
 #include <fcntl.h>
 #include <sys/fcntl.h>
 #include <unistd.h>
@@ -75,9 +76,173 @@ int MirsaGuestLaunchCommit(uint64_t token) {
 }
 
 static NSBundle *gGuestBundle = nil;
+static id<UIApplicationDelegate> gGuestAppDelegate = nil;
+static id<UIWindowSceneDelegate> gGuestSceneDelegate = nil;
 
 static NSBundle *MirsaGuestMainBundle(id self, SEL _cmd) {
     return gGuestBundle;
+}
+
+static int MirsaGuestUIApplicationMain(int argc, char * _Nullable argv[_Nonnull],
+                                       NSString *principalClassName,
+                                       NSString *delegateClassName) {
+    (void)argc;
+    (void)argv;
+    (void)principalClassName;
+    UIApplication *app = UIApplication.sharedApplication;
+    UIWindowScene *activeScene = nil;
+    for (UIScene *scene in app.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIWindowScene *ws = (UIWindowScene *)scene;
+        if (ws.activationState == UISceneActivationStateForegroundActive) {
+            activeScene = ws;
+            break;
+        }
+        if (!activeScene) activeScene = ws;
+    }
+
+    if (delegateClassName.length > 0) {
+        Class delCls = NSClassFromString(delegateClassName);
+        if (delCls) {
+            gGuestAppDelegate = [[delCls alloc] init];
+            app.delegate = gGuestAppDelegate;
+        }
+    }
+
+    if (activeScene) {
+        for (UIWindow *w in activeScene.windows) {
+            w.hidden = YES;
+        }
+    }
+
+    if ([gGuestAppDelegate respondsToSelector:@selector(application:willFinishLaunchingWithOptions:)]) {
+        [gGuestAppDelegate application:app willFinishLaunchingWithOptions:nil];
+    }
+    if ([gGuestAppDelegate respondsToSelector:@selector(application:didFinishLaunchingWithOptions:)]) {
+        [gGuestAppDelegate application:app didFinishLaunchingWithOptions:nil];
+    }
+
+    Class sceneDelCls = nil;
+    UISceneConnectionOptions *connOpts = nil;
+    if (NSClassFromString(@"UISceneConnectionOptions")) {
+        connOpts = [[UISceneConnectionOptions alloc] init];
+    }
+    if (activeScene && [gGuestAppDelegate respondsToSelector:@selector(application:configurationForConnectingSceneSession:options:)]) {
+        UISceneConfiguration *cfg = [gGuestAppDelegate application:app
+                               configurationForConnectingSceneSession:activeScene.session
+                                                              options:connOpts];
+        sceneDelCls = cfg.delegateClass;
+    }
+    if (!sceneDelCls) {
+        NSDictionary *manifest = gGuestBundle.infoDictionary[@"UIApplicationSceneManifest"];
+        NSDictionary *configs = manifest[@"UISceneConfigurations"];
+        NSArray *appScenes = configs[@"UIWindowSceneSessionRoleApplication"];
+        if ([appScenes isKindOfClass:NSArray.class] && appScenes.count > 0) {
+            NSString *name = appScenes.firstObject[@"UISceneDelegateClassName"];
+            if ([name isKindOfClass:NSString.class] && name.length > 0) {
+                sceneDelCls = NSClassFromString(name);
+            }
+        }
+    }
+
+    if (activeScene && sceneDelCls) {
+        gGuestSceneDelegate = [[sceneDelCls alloc] init];
+        activeScene.delegate = gGuestSceneDelegate;
+        if ([gGuestSceneDelegate respondsToSelector:@selector(scene:willConnectToSession:options:)]) {
+            [gGuestSceneDelegate scene:activeScene willConnectToSession:activeScene.session options:connOpts];
+        }
+        if ([gGuestSceneDelegate respondsToSelector:@selector(sceneWillEnterForeground:)]) {
+            [gGuestSceneDelegate sceneWillEnterForeground:activeScene];
+        }
+        if ([gGuestSceneDelegate respondsToSelector:@selector(sceneDidBecomeActive:)]) {
+            [gGuestSceneDelegate sceneDidBecomeActive:activeScene];
+        }
+    } else if (activeScene) {
+        UIWindow *gw = nil;
+        if ([gGuestAppDelegate respondsToSelector:@selector(window)]) {
+            gw = [(id)gGuestAppDelegate window];
+        }
+        if (!gw) {
+            NSString *sbName = gGuestBundle.infoDictionary[@"UIMainStoryboardFile"];
+            if ([sbName isKindOfClass:NSString.class] && sbName.length > 0) {
+                UIStoryboard *sb = [UIStoryboard storyboardWithName:sbName bundle:gGuestBundle];
+                UIViewController *vc = [sb instantiateInitialViewController];
+                if (vc) {
+                    gw = [[UIWindow alloc] initWithWindowScene:activeScene];
+                    gw.rootViewController = vc;
+                    if ([gGuestAppDelegate respondsToSelector:@selector(setWindow:)]) {
+                        [(id)gGuestAppDelegate setWindow:gw];
+                    }
+                }
+            }
+        }
+        if (gw) {
+            gw.windowScene = activeScene;
+            [gw makeKeyAndVisible];
+        }
+    }
+
+    if ([gGuestAppDelegate respondsToSelector:@selector(applicationDidBecomeActive:)]) {
+        [gGuestAppDelegate applicationDidBecomeActive:app];
+    }
+    return 0;
+}
+
+static void MirsaRebindUIApplicationMainInImage(const struct mach_header_64 *mh, intptr_t slide, void *target, void *replacement) {
+    if (!mh || mh->magic != MH_MAGIC_64 || !target || !replacement) return;
+    const uint8_t *cmdPtr = (const uint8_t *)(mh + 1);
+    for (uint32_t i = 0; i < mh->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)cmdPtr;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
+            BOOL isDataConst = (strcmp(seg->segname, "__DATA_CONST") == 0);
+            BOOL isData = isDataConst || (strcmp(seg->segname, "__DATA") == 0) || (strcmp(seg->segname, "__DATA_DIRTY") == 0);
+            if (isData) {
+                const struct section_64 *sects = (const struct section_64 *)(seg + 1);
+                for (uint32_t s = 0; s < seg->nsects; s++) {
+                    uint32_t kind = sects[s].flags & SECTION_TYPE;
+                    if (kind != S_LAZY_SYMBOL_POINTERS && kind != S_NON_LAZY_SYMBOL_POINTERS) continue;
+                    void **ptrs = (void **)(sects[s].addr + slide);
+                    size_t count = (size_t)(sects[s].size / sizeof(void *));
+                    if (count == 0) continue;
+                    vm_address_t pageStart = trunc_page((vm_address_t)ptrs);
+                    vm_size_t pageLen = round_page((vm_address_t)(ptrs + count)) - pageStart;
+                    if (isDataConst) {
+                        vm_protect(mach_task_self(), pageStart, pageLen, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+                    }
+                    for (size_t j = 0; j < count; j++) {
+                        if (ptrs[j] == target) ptrs[j] = replacement;
+                    }
+                    if (isDataConst) {
+                        vm_protect(mach_task_self(), pageStart, pageLen, FALSE, VM_PROT_READ);
+                    }
+                }
+            }
+        }
+        cmdPtr += lc->cmdsize;
+    }
+}
+
+static void MirsaRebindUIApplicationMainForBundle(NSString *bundlePath) {
+    void *target = dlsym(RTLD_DEFAULT, "UIApplicationMain");
+    if (!target) return;
+    char wantPrefix[PATH_MAX];
+    if (!realpath(bundlePath.fileSystemRepresentation, wantPrefix)) {
+        strlcpy(wantPrefix, bundlePath.fileSystemRepresentation, sizeof(wantPrefix));
+    }
+    size_t prefixLen = strlen(wantPrefix);
+    uint32_t n = _dyld_image_count();
+    for (uint32_t i = 0; i < n; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name) continue;
+        char resolved[PATH_MAX];
+        if (!realpath(name, resolved)) strlcpy(resolved, name, sizeof(resolved));
+        if (strncmp(resolved, wantPrefix, prefixLen) == 0) {
+            const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(i);
+            intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+            MirsaRebindUIApplicationMainInImage(mh, slide, target, (void *)MirsaGuestUIApplicationMain);
+        }
+    }
 }
 
 static void MirsaGuestFail(NSString *msg) {
@@ -202,6 +367,105 @@ static int MirsaNotesHostReport(NSUserDefaults *defaults) {
     return fd;
 }
 
+typedef int (*guest_main_t)(int, char **, char **, char **);
+
+static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL inProcess) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
+    NSString *exe = guest.executablePath;
+    if (!guest || exe.length == 0) {
+        MirsaGuestFail([NSString stringWithFormat:@"Guest bundle missing: %@", bundlePath]);
+        return -1;
+    }
+
+    BOOL notesProbe = NO;
+    int notesReportFD = -1;
+    (void)notesReportFD;
+
+    // Remember Mirsa's own environment so a failed launch can put it back;
+    // otherwise Mirsa keeps running with the guest's HOME and nests its files.
+    const char *oh = getenv("HOME"), *oc = getenv("CFFIXED_USER_HOME"), *ot = getenv("TMPDIR");
+    gOrigHome = oh ? strdup(oh) : NULL;
+    gOrigFixed = oc ? strdup(oc) : NULL;
+    gOrigTmp = ot ? strdup(ot) : NULL;
+    if (dataPath.length) MirsaPrepareDataDir(dataPath);
+
+    // +[NSBundle mainBundle] -> guest bundle (Info.plist, resources, bundle id).
+    gGuestBundle = guest;
+    Method m = class_getClassMethod(NSBundle.class, @selector(mainBundle));
+    IMP original = method_setImplementation(m, (IMP)MirsaGuestMainBundle);
+
+    bool notesProbeStarted = MirsaNotesReadProbeBegin(notesProbe, notesReportFD, getenv("HOME"), dataPath.fileSystemRepresentation);
+    if (notesReportFD >= 0) close(notesReportFD); // Helper duplicates, never reopens.
+    int dlFlags = (inProcess ? RTLD_NOW : RTLD_LAZY) | RTLD_GLOBAL;
+    void *handle = dlopen(exe.fileSystemRepresentation, dlFlags);
+    // Capture dlerror first; runtime discovery must not clobber launch diagnostics.
+    const char *loadError = handle ? NULL : dlerror();
+    NSString *loadErrorText = handle ? nil : [NSString stringWithUTF8String:loadError ?: "unknown"];
+    if (notesProbeStarted) MirsaNotesReadProbeDiscoverLoadedClass(); // Once, including dlopen failure.
+    if (!handle) {
+        NSString *kc = MirsaKernelSignatureCheck(exe.fileSystemRepresentation);
+        MirsaGuestFail([NSString stringWithFormat:@"[kernel] %@\n\ndlopen failed: %@", kc, loadErrorText]);
+        // Restore so AirCard itself keeps working.
+        gGuestBundle = nil;
+        method_setImplementation(m, original);
+        MirsaRestoreEnv();
+        return -1;
+    }
+
+    const struct mach_header_64 *h = MirsaFindImage(exe.fileSystemRepresentation);
+    uint64_t off = h ? MirsaEntryOffset(h) : 0;
+    if (!h || off == 0) {
+        MirsaGuestFail(@"Guest has no LC_MAIN entry point");
+        gGuestBundle = nil;
+        method_setImplementation(m, original);
+        MirsaRestoreEnv();
+        return -1;
+    }
+
+    if (inProcess) {
+        MirsaRebindUIApplicationMainForBundle(bundlePath);
+    }
+
+    guest_main_t entry = (guest_main_t)((const uint8_t *)h + off);
+
+    char *gargv[2] = { (char *)exe.fileSystemRepresentation, NULL };
+    char *apple[1] = { NULL };
+    NSLog(@"[Mirsa Container] launching %@", guest.bundleIdentifier);
+    // Crash marker: cleared after 20 s alive or on clean background/terminate; a leftover marker is read by Mirsa next start.
+    NSString *markedID = guest.bundleIdentifier ?: @"";
+    [d setObject:@{@"bundleID": markedID, @"at": @(NSDate.date.timeIntervalSince1970)} forKey:@"mirsa.guest.crashMarker"];
+    [d synchronize];
+    void (^clearMarker)(NSNotification *) = ^(NSNotification *n) {
+        [d removeObjectForKey:@"mirsa.guest.crashMarker"];
+        [d synchronize];
+    };
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:clearMarker];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:clearMarker];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ clearMarker(nil); });
+    int rc = entry(1, gargv, *_NSGetEnviron(), apple);
+    if (!inProcess) {
+        exit(rc);
+    }
+    return 0;
+}
+
+/// Direct one-tap in-process launch from the active Mirsa UI without suspend, notification, or exit(0).
+int MirsaGuestLaunchNow(const char *bundlePathC, const char *dataPathC) {
+    if (!bundlePathC) return -1;
+    @autoreleasepool {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        [d removeObjectForKey:kBundleKey];
+        [d removeObjectForKey:kDataKey];
+        [d removeObjectForKey:kLaunchOwnerKey];
+        [d removeObjectForKey:kLaunchRequestedAtKey];
+        [d synchronize];
+        NSString *bundlePath = [NSString stringWithUTF8String:bundlePathC];
+        NSString *dataPath = dataPathC ? [NSString stringWithUTF8String:dataPathC] : @"";
+        return MirsaLoadAndRunGuest(bundlePath, dataPath, YES);
+    }
+}
+
 /// Returns only when no guest launch is pending or the launch failed.
 /// On success the guest's main() runs and the process exits with its status.
 int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
@@ -228,76 +492,7 @@ int MirsaGuestLaunchIfRequested(int argc, char *argv[]) {
             return -1; // Expired pending launch must never hijack ordinary Mirsa icon taps.
         }
 
-        NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
-        NSString *exe = guest.executablePath;
-        if (!guest || exe.length == 0) {
-            MirsaGuestFail([NSString stringWithFormat:@"Guest bundle missing: %@", bundlePath]);
-            return -1;
-        }
-
-        BOOL notesProbe = NO;
-        int notesReportFD = -1;
-        (void)notesReportFD;
-
-        // Remember Mirsa's own environment so a failed launch can put it back;
-        // otherwise Mirsa keeps running with the guest's HOME and nests its files.
-        const char *oh = getenv("HOME"), *oc = getenv("CFFIXED_USER_HOME"), *ot = getenv("TMPDIR");
-        gOrigHome = oh ? strdup(oh) : NULL;
-        gOrigFixed = oc ? strdup(oc) : NULL;
-        gOrigTmp = ot ? strdup(ot) : NULL;
-        if (dataPath.length) MirsaPrepareDataDir(dataPath);
-
-        // +[NSBundle mainBundle] -> guest bundle (Info.plist, resources, bundle id).
-        gGuestBundle = guest;
-        Method m = class_getClassMethod(NSBundle.class, @selector(mainBundle));
-        IMP original = method_setImplementation(m, (IMP)MirsaGuestMainBundle);
-
-        bool notesProbeStarted = MirsaNotesReadProbeBegin(notesProbe, notesReportFD, getenv("HOME"), dataPath.fileSystemRepresentation);
-        if (notesReportFD >= 0) close(notesReportFD); // Helper duplicates, never reopens.
-        void *handle = dlopen(exe.fileSystemRepresentation, RTLD_LAZY | RTLD_GLOBAL);
-        // Capture dlerror first; runtime discovery must not clobber launch diagnostics.
-        const char *loadError = handle ? NULL : dlerror();
-        NSString *loadErrorText = handle ? nil : [NSString stringWithUTF8String:loadError ?: "unknown"];
-        if (notesProbeStarted) MirsaNotesReadProbeDiscoverLoadedClass(); // Once, including dlopen failure.
-        if (!handle) {
-            NSString *kc = MirsaKernelSignatureCheck(exe.fileSystemRepresentation);
-            MirsaGuestFail([NSString stringWithFormat:@"[kernel] %@\n\ndlopen failed: %@", kc, loadErrorText]);
-            // Restore so AirCard itself keeps working.
-            gGuestBundle = nil;
-            method_setImplementation(m, original);
-            MirsaRestoreEnv();
-            return -1;
-        }
-
-        const struct mach_header_64 *h = MirsaFindImage(exe.fileSystemRepresentation);
-        uint64_t off = h ? MirsaEntryOffset(h) : 0;
-        if (!h || off == 0) {
-            MirsaGuestFail(@"Guest has no LC_MAIN entry point");
-            gGuestBundle = nil;
-            method_setImplementation(m, original);
-            MirsaRestoreEnv();
-            return -1;
-        }
-
-        typedef int (*guest_main_t)(int, char **, char **, char **);
-        guest_main_t entry = (guest_main_t)((const uint8_t *)h + off);
-
-        char *gargv[2] = { (char *)exe.fileSystemRepresentation, NULL };
-        char *apple[1] = { NULL };
-        NSLog(@"[Mirsa Container] launching %@", guest.bundleIdentifier);
-        // Crash marker: cleared after 20 s alive or on clean background/terminate; a leftover marker is read by Mirsa next start.
-        NSString *markedID = guest.bundleIdentifier ?: @"";
-        [d setObject:@{@"bundleID": markedID, @"at": @(NSDate.date.timeIntervalSince1970)} forKey:@"mirsa.guest.crashMarker"];
-        [d synchronize];
-        void (^clearMarker)(NSNotification *) = ^(NSNotification *n) {
-            [d removeObjectForKey:@"mirsa.guest.crashMarker"];
-            [d synchronize];
-        };
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:clearMarker];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:clearMarker];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ clearMarker(nil); });
-        int rc = entry(1, gargv, *_NSGetEnviron(), apple);
-        exit(rc);
+        return MirsaLoadAndRunGuest(bundlePath, dataPath, NO);
     }
 }
 
