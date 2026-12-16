@@ -19,6 +19,7 @@
 // UserDefaults editor. No selectors from imports, no private writes, no
 // execution of foreign code. All view operations and edit persistence stay on
 // the main queue.
+#include "ScreenExport.inc"
 static NSString *LT(NSString *key);
 static NSString * const LEName = @"MirsaLiveEdit";
 static _Atomic(bool) LEWantsCapture=false;
@@ -809,8 +810,8 @@ static void LEShare(UIViewController *from, NSURL *url) {
     UILabel *info=[UILabel new];info.text=LT(@"tap");info.textColor=UIColor.whiteColor;info.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];info.numberOfLines=2;info.frame=CGRectMake(12,14,width-24,28);[bar addSubview:info];self.info=info;
     UIScrollView *scroll=[[UIScrollView alloc] initWithFrame:CGRectMake(8,46,width-16,50)];scroll.showsHorizontalScrollIndicator=NO;[bar addSubview:scroll];
     UIStackView *stack=[[UIStackView alloc] init];stack.axis=UILayoutConstraintAxisHorizontal;stack.spacing=6;stack.distribution=UIStackViewDistributionFillProportionally;
-    for(NSString *key in @[@"selectView",@"underFinger",@"hierarchy",@"network",@"files",@"defaults",@"menu",@"hide",@"done"]) {
-        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
+    for(NSString *key in @[@"selectView",@"underFinger",@"hierarchy",@"network",@"files",@"defaults",@"exportScreen",@"menu",@"hide",@"done"]) {
+        UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:[key isEqual:@"exportScreen"]?@"Export screen":LT(key) forState:UIControlStateNormal];[b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];b.accessibilityIdentifier=key;
         b.backgroundColor=[UIColor colorWithRed:.49 green:.38 blue:1 alpha:.22];b.layer.cornerRadius=10;b.contentEdgeInsets=UIEdgeInsetsMake(6,10,6,10);
         [b addTarget:self action:@selector(toolbar:) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:b];
     }
@@ -867,11 +868,19 @@ static void LEShare(UIViewController *from, NSURL *url) {
     else if([k isEqual:@"selectView"]){self.selecting=!self.selecting;b.alpha=self.selecting?1:.45;}
     else if([k isEqual:@"underFinger"])[self pointChooser];
     else if([k isEqual:@"hierarchy"])[self hierarchy:self.window];
+    else if([k isEqual:@"exportScreen"])[self exportScreen];
     else if([k isEqual:@"network"])[self networkMenu];
     else if([k isEqual:@"files"]){NSURL *root=[self activeRoot];if(root)[self files:root];else [self message:LT(@"protected")];}
     else if([k isEqual:@"defaults"])[self defaults];
     else if([k isEqual:@"hide"])[self collapseToolbar];
     else [self inspectorMenu];
+}
+- (void)exportScreen {
+    NSError *error=nil;
+    NSData *data=[NSJSONSerialization dataWithJSONObject:LEXScreen() options:NSJSONWritingPrettyPrinted error:&error];
+    NSURL *url=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"MirsaScreen-%@.json",NSUUID.UUID.UUIDString]]];
+    if(!data || ![data writeToURL:url options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&error]){[self message:@"Screen export failed"];return;}
+    LEShare([self inspectorPresenter],url);
 }
 - (void)inspectorMenu {
     [self list:LT(@"menu") items:@[LT(@"explorer"),LT(@"hierarchy"),LT(@"edits"),LT(@"advanced"),LT(@"objects"),@"Diagnostics (os_log)"] choose:^(NSUInteger n){
