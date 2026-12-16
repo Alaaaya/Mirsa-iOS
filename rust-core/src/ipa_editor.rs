@@ -572,6 +572,7 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
         let archive_reuse::SourceTotals { counts, compressed, expanded } = &original.source_totals;
         diagnostic_line(format!("[mirsa-time] reuse-source methods=stored,deflated,other entries={:?} compressed-bytes={:?} expanded-bytes={:?}", counts, compressed, expanded));
     }
+    let mut signed_crcs = Vec::new();
     let mut rewritten = 0u64;
     let mut stored_entries = 0u64;
     let mut source_bytes = 0u64;
@@ -621,7 +622,13 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
             if m.is_dir() {
                 zip.add_directory(format!("{name}/"), opt).map_err(err)?;
             } else {
-                let outcome = if let Some(original) = original.as_mut() {
+                let signed_crc = apple_codesign_quick::macho::take_signed_write_crc(&p);
+                // A signer-written entry must be rewritten. Do not spend a
+                // full SHA pass discovering that its signature changed.
+                // Hints never authorize raw-copy of unsigned or stale data.
+                let outcome = if signed_crc.is_some() {
+                    Some(archive_reuse::CopyOutcome::ContentChanged)
+                } else if let Some(original) = original.as_mut() {
                     Some(original.copy_unchanged(root, &p, &name, mode, &mut zip, cancellation)?)
                 } else { None };
                 let bin = outcome.map(|o| o.index()).unwrap_or(5);
@@ -657,6 +664,9 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
                         fast_deflated += 1;
                     }
                 }
+                if let Some(expected) = signed_crc {
+                    signed_crcs.push((name.clone(), expected));
+                }
                 zip.start_file(name, opt).map_err(err)?;
                 rewritten += 1;
                 stored_entries += u64::from(stored);
@@ -670,6 +680,18 @@ fn pack_options(root: &Path, output: &Path, level: i64, reuse: bool, cancellatio
             }
         }
         diagnostic_phase(14, || zip.finish()).map_err(err)?;
+        // ZIP computes CRC while streaming actual rewritten bytes. Compare
+        // that result with the CRC captured during signing, without reading
+        // the executable again. Source extraction still checks its ZIP CRC.
+        if !signed_crcs.is_empty() {
+            let mut packed = ZipArchive::new(staged.reopen().map_err(err)?).map_err(err)?;
+            for (name, (size, crc)) in &signed_crcs {
+                let entry = packed.by_name(name).map_err(err)?;
+                if entry.size() != *size || entry.crc32() != *crc {
+                    return Err("Signed archive entry changed after signing".into());
+                }
+            }
+        }
         archive_reuse::check_cancel(cancellation)?;
         staged.persist_noclobber(output).map_err(err)?;
         Ok(())

@@ -18,6 +18,9 @@ enum SigningAddons {
         if options.inspector { result.append(Module(name: "MirsaInspector", folder: "InspectorAssets", digest: "4a257e6cb32d841905c6b96a323bea4eef9ec85892b310bd863fd0397697b751")) }
         return result
     }
+    static func needsPackedProof(_ options: PersonalProjectOptions) -> Bool {
+        !modules(options).filter { !options.hasExplicitAddon(named: $0.name + ".dylib") }.isEmpty
+    }
     private static var failure: Error { SideloadError.message(SigningAddonsText.failure) }
     private static func rejected(_ module: Module, _ reason: String) -> Error {
         guard module.name == "MirsaInspector" else { return failure }

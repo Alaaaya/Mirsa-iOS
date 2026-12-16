@@ -137,7 +137,41 @@ pub fn sign_macho_file(path: &Path, config: &MachOSigningConfig<'_>) -> Result<(
     // is the only anonymous memory this call holds.
     let mapped = read_file_bytes(path)?;
     let signed = sign_macho_owned(path, mapped.as_slice().to_vec(), config)?;
-    fs::write(path, signed).map_err(|source| CodeSignError::io(path, source))?;
+    write_signed_file(path, &signed)?;
+    Ok(())
+}
+
+/// Bounded process-private hints, never permission to raw-copy an entry.
+/// CRC is accumulated over the exact chunks written, not a second disk read.
+fn signed_writes() -> &'static Mutex<std::collections::BTreeMap<PathBuf, (u64, u32)>> {
+    static WRITES: OnceLock<Mutex<std::collections::BTreeMap<PathBuf, (u64, u32)>>> = OnceLock::new();
+    WRITES.get_or_init(|| Mutex::new(std::collections::BTreeMap::new()))
+}
+
+/// Consumed by the archive writer. A stale hint can only force a rewrite
+/// (or fail its CRC check), never bypass source provenance verification.
+pub fn take_signed_write_crc(path: &Path) -> Option<(u64, u32)> {
+    let path = fs::canonicalize(path).ok()?;
+    signed_writes().lock().ok()?.remove(&path)
+}
+
+fn write_signed_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let canonical = fs::canonicalize(path).map_err(|e| CodeSignError::io(path, e))?;
+    // Invalidate any previous hint before truncation or a fallible write.
+    if let Ok(mut writes) = signed_writes().lock() { writes.remove(&canonical); }
+    let mut file = fs::File::create(path).map_err(|e| CodeSignError::io(path, e))?;
+    let mut crc = crc32fast::Hasher::new();
+    for chunk in bytes.chunks(1 << 20) {
+        file.write_all(chunk).map_err(|e| CodeSignError::io(path, e))?;
+        crc.update(chunk);
+    }
+    file.flush().map_err(|e| CodeSignError::io(path, e))?;
+    if let Ok(mut writes) = signed_writes().lock() {
+        // Eviction loses only the optimization; no filesystem sidecars.
+        if writes.len() >= 4096 { writes.clear(); }
+        writes.insert(canonical, (bytes.len() as u64, crc.finalize()));
+    }
     Ok(())
 }
 
@@ -1354,5 +1388,21 @@ mod tests {
             "large file read failed as I/O: {err}"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod signed_write_crc_tests {
+    use super::*;
+    #[test]
+    fn crc_covers_actual_written_chunks_and_hint_is_consumed_once() {
+        let path = std::env::temp_dir().join(format!("mirsa-signed-crc-{}", std::process::id()));
+        fs::write(&path, b"old bytes").unwrap();
+        let bytes = vec![0x3c; (2 << 20) + 17];
+        write_signed_file(&path, &bytes).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        assert_eq!(take_signed_write_crc(&path), Some((bytes.len() as u64, crc32fast::hash(&bytes))));
+        assert_eq!(take_signed_write_crc(&path), None);
     }
 }

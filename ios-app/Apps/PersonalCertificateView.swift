@@ -513,6 +513,12 @@ enum PersonalInjectionProof {
         let root = stage.appendingPathComponent("archive")
         try IPAEditorService.run("extract_proof", input: archive, output: root, order: paths)
         let packed = try IPAEditorService.app(in: root)
+        try verifyPackedApp(packed, app: app, snapshot: snapshot)
+        return nil
+    }
+    /// Also used by the shared full final-proof extraction.
+    static func verifyPackedApp(_ packed: URL, app: URL, snapshot: Snapshot) throws {
+        guard !(try SelectiveInjectionProof.paths(dependencies: snapshot.dependencies, resources: snapshot.resources)).isEmpty else { return }
         let allLoads = try IPAEditorService.dependenciesAll(in: packed)
         try SelectiveInjectionProof.verify(dependencies: snapshot.dependencies, resources: snapshot.resources,
             signedApp: app, packedApp: packed, hash: RuntimeOriginalIPA.hash,
@@ -520,7 +526,6 @@ enum PersonalInjectionProof {
                 guard let loads = allLoads[try relative(file, packed)] else { throw failure }
                 return loads
             })
-        return nil
     }
 }
 
@@ -980,19 +985,8 @@ enum PersonalCertificateSigner {
         // Export contains the signed app and, unless omitted, its public profile,
         // never P12, password or private key.
         try control.checkpoint()
-        if let runtimeConfiguration {
-            try RuntimeArabicPipeline.verifyInstalled(app: app, revision: originalSHA, bundleID: runtimeBundleID,
-                                                     expectedConfiguration: runtimeConfiguration)
-        }
-        try SigningAddons.verify(app: app, options: options)
-        if options.liveEdit { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verify(app: app) } }
-        if options.backgroundNotifications {
-            try BackgroundNotifications.verifyInstalled(app: app, methods: options.backgroundMethods)
-        }
-        // Patch #74 (S-5): no re-hash of the original IPA here — originalSHA
-        // was computed once (pin() in prepare(), or pin() above on the cached
-        // path) and is passed through to record() below.
-        try PersonalInjectionProof.verify(injectionProof, app: app)
+        // Final post-sign checks below run against the actual packed bytes.
+        // Do not repeat them on the workspace immediately before packaging.
         progress(PersonalSigningEvent(stage: .packaging))
         SigningCrashRecordStore.update(crashRecord, step: "packaging")
         logPhase("post-sign-proof")
@@ -1004,25 +998,20 @@ enum PersonalCertificateSigner {
         logPhase("pack")
         var handedOff = false
         defer { if !handedOff { if let cleanupBatch { cleanupBatch.append(output.deletingLastPathComponent()) } else { MirsaManagedTmp.endDeferred(output.deletingLastPathComponent()) } } }
-        // Patch #74 (S-5): one extract for the packed proof AND the final
-        // runtime proof — verifyPacked returns its stage instead of deleting
-        // it, and the final proof reuses the same unpacked app.
-        let packedStage = try RuntimeOriginalIPA.diagnosticSpan("packed-injection-proof-including-extraction") { try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof) }
-        defer { if let packedStage { if let cleanupBatch { cleanupBatch.append(packedStage) } else { MirsaManagedTmp.endDeferred(packedStage) } } }
-        if options.translateToArabic || options.backgroundNotifications {
-            var fallbackStage: URL?
-            defer { if let fallbackStage { if let cleanupBatch { cleanupBatch.append(fallbackStage) } else { MirsaManagedTmp.endDeferred(fallbackStage) } } }
-            let finalApp: URL
-            if let packedStage {
-                finalApp = try IPAEditorService.app(in: packedStage.appendingPathComponent("archive"))
-            } else {
-                // No tweaks, so verifyPacked skipped its extract — extract
-                // once here for the final proof only.
-                fallbackStage = try RuntimeOriginalIPA.diagnosticSpan("temp-create-runtime-final-packed-proof-including-registry-lock") { try MirsaManagedTmp.begin("runtime-final-packed-proof") }
-                let unpacked = fallbackStage!.appendingPathComponent("archive")
-                try IPAEditorService.run("extract", input: output, output: unpacked)
-                finalApp = try IPAEditorService.app(in: unpacked)
+        // One post-sign verification stage for the actual exported archive.
+        // Full consumers share one tree; selective-only proofs stay bounded.
+        let needsFullPackedProof = options.translateToArabic || options.backgroundNotifications ||
+            options.liveEdit || SigningAddons.needsPackedProof(options)
+        if needsFullPackedProof {
+            let finalStage = try MirsaManagedTmp.begin("shared-final-packed-proof")
+            defer {
+                if let cleanupBatch { cleanupBatch.append(finalStage) }
+                else { MirsaManagedTmp.endDeferred(finalStage) }
             }
+            let unpacked = finalStage.appendingPathComponent("archive")
+            try IPAEditorService.run("extract", input: output, output: unpacked)
+            let finalApp = try IPAEditorService.app(in: unpacked)
+            try PersonalInjectionProof.verifyPackedApp(finalApp, app: app, snapshot: injectionProof)
             if runtimeConfiguration != nil {
                 let actual = try IPAEditorService.info(in: finalApp)["CFBundleIdentifier"] as? String
                 guard actual == runtimeBundleID else { throw RuntimeTranslationError.invalid }
@@ -1032,9 +1021,15 @@ enum PersonalCertificateSigner {
             if options.backgroundNotifications {
                 try BackgroundNotifications.verifyInstalled(app: finalApp, methods: options.backgroundMethods)
             }
+            try SigningAddons.verify(app: finalApp, options: options)
+            if options.liveEdit {
+                try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verify(app: finalApp) }
+            }
+        } else {
+            _ = try RuntimeOriginalIPA.diagnosticSpan("packed-injection-proof-including-extraction") {
+                try PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)
+            }
         }
-        try RuntimeOriginalIPA.diagnosticSpan("packed-addon-proof") { try SigningAddons.verifyPacked(output, options: options) }
-        if options.liveEdit { try RuntimeOriginalIPA.diagnosticSpan("packed-inspector-proof") { try LiveEditSigning.$activeOptions.withValue(options) { try LiveEditSigning.verifyPacked(output) } } }
         try RuntimeOriginalIPA.diagnosticSpan("output-hash-and-proof-record") { try PersonalInjectionProof.record(output, source: ipa, options: options, hashes: hashes, snapshot: injectionProof, sourceSHA256: originalSHA) }
         let signedInfo = try RuntimeOriginalIPA.diagnosticSpan("post-sign-read-final-info") { try IPAEditorService.info(in: app) }
         var r = Result(url: output, bundleIdentifierChanged:

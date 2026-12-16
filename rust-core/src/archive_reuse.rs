@@ -283,6 +283,49 @@ mod tests {
         assert_eq!(compressed(&out, "Payload/A.app/data.txt").0, before.0);
     }
     #[test]
+    fn signer_crc_guards_actual_packed_bytes_without_a_second_binary_read() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for mutate in [false, true] {
+            let t = tempfile::tempdir().unwrap();
+            let root = t.path().join("root");
+            fs::create_dir_all(root.join("Payload/A.app")).unwrap();
+            let binary = root.join("Payload/A.app/Main");
+            let mut d = vec![0u8; 512];
+            fn u32w(d: &mut [u8], a: usize, v: u32) { d[a..a+4].copy_from_slice(&v.to_le_bytes()); }
+            fn u64w(d: &mut [u8], a: usize, v: u64) { d[a..a+8].copy_from_slice(&v.to_le_bytes()); }
+            for (a,v) in [(0,0xfeedfacf),(4,0x100000c),(12,2),(16,3),(20,160)] { u32w(&mut d,a,v); }
+            for (a,name,off,size) in [(32,"__TEXT",0,512),(104,"__LINKEDIT",512,0)] {
+                u32w(&mut d,a,0x19); u32w(&mut d,a+4,72);
+                d[a+8..a+8+name.len()].copy_from_slice(name.as_bytes());
+                u64w(&mut d,a+32,4096); u64w(&mut d,a+40,off); u64w(&mut d,a+48,size);
+            }
+            for (a,v) in [(176,0x1d),(180,16),(184,512)] { u32w(&mut d,a,v); }
+            fs::write(&binary, d).unwrap();
+            let entitlements = plist::Dictionary::new();
+            let config = apple_codesign_quick::MachOSigningConfig::new("test.crc", "TEAM", &entitlements, None);
+            apple_codesign_quick::sign_macho_file(&binary, &config).unwrap();
+            let signed = fs::read(&binary).unwrap();
+            if mutate {
+                let mut changed = signed.clone(); changed[256] ^= 0x55;
+                fs::write(&binary, changed).unwrap();
+            }
+            let output = t.path().join("out.ipa");
+            let result = super::super::pack_options(&root, &output, 0, false, Path::new(""));
+            if mutate {
+                assert!(result.unwrap_err().contains("changed after signing"));
+                assert!(!output.exists());
+            } else {
+                result.unwrap();
+                let mut zip = ZipArchive::new(File::open(output).unwrap()).unwrap();
+                let mut actual = Vec::new();
+                zip.by_name("Payload/A.app/Main").unwrap().read_to_end(&mut actual).unwrap();
+                assert_eq!(actual, signed);
+            }
+            assert!(apple_codesign_quick::macho::take_signed_write_crc(&binary).is_none());
+        }
+    }
+
+    #[test]
     fn initial_crc_corruption_rejected_no_provenance_or_tree() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let t = tempfile::tempdir().unwrap(); let input = t.path().join("in.ipa"); fixture(&input);

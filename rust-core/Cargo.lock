@@ -190,6 +190,7 @@ dependencies = [
  "byteorder",
  "cms 0.2.3",
  "const-oid 0.9.6",
+ "crc32fast",
  "der 0.7.10",
  "memmap2",
  "pem-rfc7468 0.7.0",

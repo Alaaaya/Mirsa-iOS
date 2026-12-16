@@ -91,3 +91,6 @@ version = "2"
 
 [dependencies.x509-cert]
 version = "0.2.5"
+
+[dependencies.crc32fast]
+version = "1.4"
