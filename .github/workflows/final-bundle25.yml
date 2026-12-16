@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.55"
+  MIRSA_RELEASE_BUILD: "8.544.56"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -167,16 +167,38 @@ jobs:
   build:
     if: ${{ always() && inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && (inputs.test_build_only == true || (needs.simulator.result == 'success' && needs.backend.result == 'success' && needs.native-hook-smoke.result == 'success')) }}
     needs: [simulator, backend, native-hook-smoke]
-    runs-on: macos-26
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 71f04796d8d2af8cceb3d56cf26dfb74d30590ed
           fetch-depth: 0
+      - name: Record exact integrated application and workflow source
+        run: |
+          test "$MIRSA_SKIP_TESTS" = "1"
+          test "$(git rev-parse HEAD)" = "71f04796d8d2af8cceb3d56cf26dfb74d30590ed"
+          mkdir -p build
+          python3 - <<'PYPROVENANCE'
+          import json,os,pathlib,platform,subprocess
+          p={"applicationSourceSHA":subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip(),"workflowSHA":os.environ["GITHUB_SHA"],"workflowRef":os.environ["GITHUB_WORKFLOW_REF"],"runID":os.environ["GITHUB_RUN_ID"],"runAttempt":os.environ["GITHUB_RUN_ATTEMPT"],"runnerLabel":"macos-26-intel","runnerName":os.environ.get("RUNNER_NAME"),"hostArchitecture":platform.machine(),"testsSkipped":True,"focusedNativeTestsExecuted":True,"reason":"Final .56 native Intel build: root tikdog.dylib+TikDog.bundle detection, BHTikTokPlus5 preservation, pending injection-style menu reload/reasons, extracted app UIActivityViewController share, plus storage fairness, batch56 UI Notes cleanup, self-renew ownership, staged resign consistency, launch handoff, and all-target Beegram inventory."}
+          pathlib.Path("build/workflow-source-provenance.json").write_text(json.dumps(p,indent=2)+"\n")
+          print(json.dumps(p,indent=2))
+          PYPROVENANCE
       - name: Select Xcode
         run: |
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
+      - name: Verify storage fairness, batch56 ownership/UI/all-targets, and launch generation on native Darwin
+        run: |
+          set -euo pipefail
+          python3 tests/run-storage-scan-regression.py
+          python3 tests/run-batch56-checks.py --report build/batch56-checks-report.json
+          python3 tests/run-launch-generation-regression.py
+          python3 tests/run-storage-native-memory55.py --production-ref 71f04796d8d2af8cceb3d56cf26dfb74d30590ed --report build/storage-native-memory56.json
+          python3 tests/run-apps-notes-presentation55.py --production-ref 71f04796d8d2af8cceb3d56cf26dfb74d30590ed --report build/apps-notes-presentation56.json
+          python3 scripts/test-portablebackup43-ownership.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
@@ -308,6 +330,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-core/target
+          key: mirsa56-native-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-core/Cargo.lock', 'rust-core/Cargo.toml') }}-71f04796d8d2af8cceb3d56cf26dfb74d30590ed
+          restore-keys: mirsa55-native-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-core/Cargo.lock', 'rust-core/Cargo.toml') }}-
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core
@@ -322,6 +352,12 @@ jobs:
       - name: Test Rust validation
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: cargo test --manifest-path rust-core/Cargo.toml --lib
+      - name: Run focused Rust TikDog & injection method checks on native Darwin
+        run: |
+          cargo test --manifest-path rust-core/Cargo.toml --lib existing_libraries
+          cargo test --manifest-path rust-core/Cargo.toml --lib injection_methods
+          cargo test --manifest-path rust-core/Cargo.toml --lib tweak_targets
+          cargo test --manifest-path rust-core/Cargo.toml --lib collision_prompt_required_and_staged_replacement_dedupes_aliases
       - name: Test strict Setup route and verified-build packaging
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
@@ -337,10 +373,27 @@ jobs:
           cd ..
           rm -rf AirliftFFI.xcframework
           xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
+      - uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust-core/target
+          key: mirsa56-native-rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-core/Cargo.lock', 'rust-core/Cargo.toml') }}-71f04796d8d2af8cceb3d56cf26dfb74d30590ed
+      - name: Install verified official XcodeGen 2.49.0 binary (same production version)
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          printf '%s  %s\n' ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53 "$RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen-native-gate"
+          XCODEGEN=$(find "$RUNNER_TEMP/xcodegen-native-gate" -type f -name xcodegen | head -1)
+          test -n "$XCODEGEN"
+          chmod +x "$XCODEGEN"
+          "$XCODEGEN" --version
+          dirname "$XCODEGEN" >> "$GITHUB_PATH"
       - name: Build application
         run: |
           bash scripts/prepare-privatekits-sdk.sh iphoneos
-          brew install xcodegen
           # Device packaging does not build tests. Keep their generated IPA inputs
           # strict in project.yml and all simulator gates, omit only in this spec.
           python3 scripts/prepare-device-build-spec26.py
@@ -393,7 +446,11 @@ jobs:
             build/SigningMP3Codec-source.zip
             build/device.sha256
             build/source-revision.txt
+            build/workflow-source-provenance.json
             build/keyboard-library-signatures.json
+            build/batch56-checks-report.json
+            build/storage-native-memory56.json
+            build/apps-notes-presentation56.json
           if-no-files-found: error
 
   simulator:
