@@ -246,6 +246,9 @@ import Darwin
             # 8. Compile & execute MirsaShareValidation & InjectionCapabilities methodState tests on Darwin.
             im_src = (ROOT / "ios-app/Apps/InjectionMethod.swift").read_text()
             im_core = im_src[im_src.index("enum InjectionMethod:"):im_src.index("struct OriginalPluginReplacement:")]
+            val_start = folder_src.index("enum MirsaShareValidation {")
+            val_end = folder_src.index("#if canImport(UIKit)", val_start)
+            val_core = folder_src[val_start:val_end]
             share_driver = tmp / "ShareAndStyle56.swift"
             share_driver.write_text('''
 import Foundation
@@ -270,7 +273,7 @@ enum MirsaShareError: LocalizedError, Equatable {
         }
     }
 }
-''' + "\n" + folder_src[folder_src.index("enum MirsaShareValidation {"):folder_src.index("#if canImport(UIKit)")] + "\n" + im_core + '''
+''' + "\n" + val_core + "\n" + im_core + '''
 @main struct ShareAndStyle56Tests {
     static func main() throws {
         let fm = FileManager.default
@@ -282,7 +285,8 @@ enum MirsaShareError: LocalizedError, Equatable {
         try bytes.write(to: dylib)
         let ok = try MirsaShareValidation.validateFileURLs([dylib])
         precondition(ok == [dylib])
-        precondition(try Data(contentsOf: dylib) == bytes, "Share validation must never modify source file")
+        let afterBytes = try Data(contentsOf: dylib)
+        precondition(afterBytes == bytes, "Share validation must never modify source file")
         do { _ = try MirsaShareValidation.validateFileURLs([root]); fatalError("directory accepted") } catch MirsaShareError.missingOrNotRegular {}
         do { _ = try MirsaShareValidation.validateFileURLs([dylib], isReadable: { _ in false }); fatalError("unreadable accepted") } catch MirsaShareError.unreadableFile {}
         do { _ = try MirsaShareValidation.validateFileURLs([]); fatalError("empty accepted") } catch MirsaShareError.emptySelection {}
