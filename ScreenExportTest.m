@@ -24,8 +24,6 @@
     NSDictionary *plain=LEXView([UIView new],self.window);
     NSCAssert(!plain[@"transform"] && !plain[@"hidden"] && !plain[@"alpha"],@"Default view values not omitted");
     NSCAssert(!plain[@"layer"][@"shadowOpacity"] && !plain[@"layer"][@"sublayerTransform"],@"Default layer values not omitted");
-    Class swiftFixture=objc_allocateClassPair(NSObject.class,"_TtC17ScreenExportTests12SwiftFixture",0);
-    if(swiftFixture)objc_registerClassPair(swiftFixture);
     NSDictionary *report=LEXScreen();NSData *data=[NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
     NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     NSCAssert(data && [report[@"windows"] count]>=2,@"Missing windows");
@@ -35,10 +33,16 @@
     void *collector=dlopen([[NSBundle.mainBundle pathForResource:@"MirsaInspector" ofType:@"dylib"] fileSystemRepresentation],RTLD_NOW);
     NSArray *(*collect)(void)=(NSArray *(*)(void))dlsym(collector,"MICollectedClasses");
     NSCAssert(collect,@"Collector symbol missing");
+    NSCAssert(dlopen([[NSBundle.mainBundle pathForResource:@"MIExportFixture" ofType:@"dylib"] fileSystemRepresentation],RTLD_NOW),@"Swift fixture failed to load");
     NSArray *classes=collect();
     NSCAssert(classes.count>0,@"Collector classes empty");
-    BOOL found=NO;
+    BOOL found=NO,swiftFound=NO,nativeSwiftFound=NO;
     for(NSDictionary *entry in classes)if([entry[@"class"] isEqual:@"ScreenExportTest"])found=YES;
+    for(NSDictionary *entry in classes){
+        if([entry[@"class"] isEqual:@"MISwiftFixture"])swiftFound=YES;
+        if([entry[@"class"] containsString:@"NativeSwiftFixture"])nativeSwiftFound=YES;
+    }
+    NSCAssert(swiftFound && nativeSwiftFound,@"Swift framework classes missing");
     NSCAssert(found,@"Main executable class absent");
     NSURL *dir=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     [[NSJSONSerialization dataWithJSONObject:@{@"classes":classes} options:0 error:nil] writeToURL:[dir URLByAppendingPathComponent:@"collector-fixture.json"] atomically:YES];

@@ -14,6 +14,12 @@ for SRC in live-edit/LiveEdit.m MirsaInspector.m; do
  NAME=$(basename "$SRC" .m); [ "$NAME" != LiveEdit ] || NAME=MirsaLiveEdit
  xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -isysroot "$SDK" -fobjc-arc -fblocks -O2 -Wno-deprecated-declarations -dynamiclib "$SRC" -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -framework Security -framework LocalAuthentication -framework UniformTypeIdentifiers -o "$APP/$NAME.dylib"
 done
+cat > out/Fixture.swift <<'SWIFT'
+import Foundation
+@objc(MISwiftFixture) public class MISwiftFixture: NSObject {}
+public class NativeSwiftFixture: NSObject {}
+SWIFT
+xcrun --sdk iphonesimulator swiftc -sdk "$SDK" -target arm64-apple-ios18.0-simulator -emit-library -module-name MIExportFixture out/Fixture.swift -o "$APP/MIExportFixture.dylib"
 xcrun --sdk iphonesimulator clang -target arm64-apple-ios18.0-simulator -isysroot "$SDK" -fobjc-arc -fblocks -Wno-deprecated-declarations ScreenExportTest.m -framework UIKit -framework Foundation -framework QuartzCore -o "$APP/ScreenExportTest"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.mirsa.screenexporttest</string><key>CFBundleExecutable</key><string>ScreenExportTest</string><key>CFBundleName</key><string>ScreenExportTest</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1</string><key>LSRequiresIPhoneOS</key><true/></dict></plist>
