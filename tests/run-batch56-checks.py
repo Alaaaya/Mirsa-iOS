@@ -78,7 +78,9 @@ def main():
         if platform.system() != "Darwin":
             flags += ["-D_GNU_SOURCE"]
         else:
+            darwin_sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
             cc = subprocess.check_output(["xcrun", "--sdk", "macosx", "--find", "clang"], text=True).strip()
+            flags += ["-isysroot", darwin_sdk]
         subprocess.run(
             [cc, *flags, str(ROOT / "tests/MirsaInstallOwnership56Tests.c"), "-o", str(exe)],
             check=True, timeout=60
@@ -136,12 +138,62 @@ enum GuestArchiveProvenance {
             subprocess.run([swiftc, *sdkflags, "-parse-as-library", str(d_swift), "-o", str(d_bin)], check=True, timeout=90)
             subprocess.run([str(d_bin)], check=True, timeout=20)
 
+            subprocess.run(
+                [swiftc, *sdkflags, "-typecheck", "-D", "MIRSA_INVENTORY55_TESTING",
+                 str(ROOT / "ios-app/Apps/MirsaGuestFileInventory55.swift"),
+                 str(ROOT / "tests/MirsaGuestFileInventory55Tests.swift")],
+                check=True, timeout=90
+            )
+            anchor_c = tmp / "inv56_anchor.c"
+            anchor_c.write_text(
+                f'#include "{ROOT / "ios-app/Apps/MirsaHostRoots.h"}"\n'
+                'void TestCaptureHost(const char *path) { MirsaHostRootsCapture(path, path); }\n'
+            )
+            anchor_o = tmp / "inv56_anchor.o"
+            subprocess.run(
+                [cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-isysroot", sdk, "-c", str(anchor_c), "-o", str(anchor_o)],
+                check=True, timeout=60
+            )
+            inv_driver = tmp / "InventoryAllTargets.swift"
+            inv_driver.write_text("""
+import Foundation
+import Darwin
+@_silgen_name("TestCaptureHost") private func TestCaptureHost(_ path: UnsafePointer<CChar>)
+@main struct InventoryAllTargets {
+    static func main() throws {
+        let fm = FileManager.default
+        var template = Array((NSHomeDirectory() + "/.mirsa-inv56-XXXXXX").utf8CString)
+        guard let created = mkdtemp(&template) else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let home = URL(fileURLWithPath: String(cString: created), isDirectory: true)
+        defer { try? fm.removeItem(at: home) }
+        try fm.createDirectory(at: home.appendingPathComponent("Documents"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appendingPathComponent("Library/Caches"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: home.appendingPathComponent("tmp"), withIntermediateDirectories: true)
+        let appDir = home.appendingPathComponent("Library/Application Support/AirCardApps/Container/Applications/com.beegram.app.app")
+        let beeData = home.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data/com.beegram.app")
+        let noAppData = home.appendingPathComponent("Library/Application Support/AirCardApps/Container/Data/com.noapp.guest")
+        try fm.createDirectory(at: appDir.appendingPathComponent("Frameworks"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: beeData, withIntermediateDirectories: true)
+        try fm.createDirectory(at: noAppData, withIntermediateDirectories: true)
+        try Data("bin".utf8).write(to: appDir.appendingPathComponent("Beegram"))
+        try Data("tweak".utf8).write(to: appDir.appendingPathComponent("Frameworks/CustomTweak.dylib"))
+        home.path.withCString { TestCaptureHost($0) }
+        let beeURL = try MirsaGuestFileInventory55.export(bundleID: "com.beegram.app", guestRoot: beeData)
+        let beeText = try String(contentsOf: beeURL, encoding: .utf8)
+        precondition(beeText.contains("Container/Applications/com.beegram.app.app/Beegram"))
+        precondition(beeText.contains("CustomTweak.dylib"))
+        let noAppURL = try MirsaGuestFileInventory55.export(bundleID: "com.noapp.guest", guestRoot: noAppData)
+        let noAppText = try String(contentsOf: noAppURL, encoding: .utf8)
+        precondition(!noAppText.contains("\\"record\\":\\"error\\""))
+        print("PASS MirsaGuestFileInventory55 Darwin real host-anchor Beegram app+data inventory + missing .app skip")
+    }
+}
+""")
             inv_bin = tmp / "inventory56"
             subprocess.run(
-                [swiftc, *sdkflags, "-swift-version", "5", "-D", "MIRSA_INVENTORY55_TESTING",
+                [swiftc, *sdkflags, "-parse-as-library",
                  str(ROOT / "ios-app/Apps/MirsaGuestFileInventory55.swift"),
-                 str(ROOT / "tests/MirsaGuestFileInventory55Tests.swift"),
-                 "-o", str(inv_bin)],
+                 str(inv_driver), str(anchor_o), "-o", str(inv_bin)],
                 check=True, timeout=90
             )
             subprocess.run([str(inv_bin)], check=True, timeout=30)
