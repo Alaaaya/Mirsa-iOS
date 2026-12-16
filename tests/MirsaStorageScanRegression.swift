@@ -259,9 +259,9 @@ struct StorageScanRegression {
             }
         }
         let clock = FakeClock()
-        let reserve = MirsaStorageScanIO.CategoryReserve(entries: 5, bytes: 1_000, seconds: 2.0, retainedRows: 2, retainedBytes: 256)
-        let cap = MirsaStorageScanIO.CategoryReserve(entries: 20, bytes: 4_000, seconds: 5.0, retainedRows: 6, retainedBytes: 1_024)
-        let whole = MirsaStorageScanIO.WholeBudget(entries: 25, bytes: 5_000, seconds: 7.0, retainedRows: 8, retainedBytes: 1_280, aggregateRetainedBytes: 4096, clock: { clock.read() })
+        let reserve = MirsaStorageScanIO.CategoryReserve(entries: 5, bytes: 1_000, seconds: 2.0, retainedRows: 2, retainedBytes: 5_000)
+        let cap = MirsaStorageScanIO.CategoryReserve(entries: 20, bytes: 4_000, seconds: 5.0, retainedRows: 6, retainedBytes: 15_000)
+        let whole = MirsaStorageScanIO.WholeBudget(entries: 25, bytes: 5_000, seconds: 7.0, retainedRows: 8, retainedBytes: 20_000, aggregateRetainedBytes: 32_768, clock: { clock.read() })
         let cat0 = try whole.makeCategoryBudget(remainingAfter: 1, reserve: reserve, cap: cap)
         clock.advance(seconds: 4.5)
         try cat0.check(entries: 1, bytes: 3_500); try cat0.retain(path: "/p0/a")
