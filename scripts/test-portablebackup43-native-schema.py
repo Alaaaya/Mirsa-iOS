@@ -16,6 +16,7 @@ source += "\n" + (apps / "PersonalLibraryApp.swift").read_text()
 for file, prefix in [
     ("IPATweakLibrary.swift", "struct IPATweak:"),
     ("PersonalProjectOptions.swift", "struct PersonalProjectDraft:"),
+    ("PersonalProjectOptions.swift", "struct ExistingLibraryExpectedTarget:"),
     ("PersonalProjectOptions.swift", "struct ExistingLibraryEdit:"),
     ("SigningSoundStore.swift", "struct SigningSoundReplacement:"),
     ("InjectionMethod.swift", "struct OriginalPluginReplacement:"),
