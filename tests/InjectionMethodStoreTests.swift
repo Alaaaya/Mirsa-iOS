@@ -141,9 +141,15 @@ final class InjectionMethodStoreTests: XCTestCase {
          ]}
         """
         let parsed = InjectionCapabilities.parse(Data(pendingJSON.utf8))!
-        XCTAssertEqual(parsed.methodState(.direct, component: pending), (true, nil))
-        XCTAssertEqual(parsed.methodState(.load_control, component: pending), (true, nil))
-        XCTAssertEqual(parsed.methodState(.separate_extension, component: pending), (true, nil))
+        let directState = parsed.methodState(.direct, component: pending)
+        XCTAssertTrue(directState.enabled)
+        XCTAssertNil(directState.disabledReason)
+        let loadControlState = parsed.methodState(.load_control, component: pending)
+        XCTAssertTrue(loadControlState.enabled)
+        XCTAssertNil(loadControlState.disabledReason)
+        let separateExtensionState = parsed.methodState(.separate_extension, component: pending)
+        XCTAssertTrue(separateExtensionState.enabled)
+        XCTAssertNil(separateExtensionState.disabledReason)
         let sharedState = parsed.methodState(.shared_library, component: pending)
         XCTAssertFalse(sharedState.enabled)
         XCTAssertEqual(sharedState.disabledReason, InjectionCapabilities.reasonText("shared_no_common_dependency"))
