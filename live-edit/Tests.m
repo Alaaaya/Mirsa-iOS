@@ -112,8 +112,21 @@ static void LERunFakeRequest(NSURLRequest *request) {
     [LE resetScreen:label];CHECK([label.text isEqual:@"Fixture original"]);CHECK([styled.text isEqual:@"Styled"]);
     CHECK([twin.text isEqual:@"Other screen"]);CHECK(LE.edits.count==1);
     [LE resetView:twin];CHECK([twin.text isEqual:@"Fixture original"]);CHECK(LE.edits.count==0);
+    __weak UILabel *gone=nil;NSMutableDictionary *rerenderEdit=nil;
+    @autoreleasepool {
+        UILabel *firstRender=[[UILabel alloc] initWithFrame:CGRectMake(2,2,101,21)];firstRender.text=@"Render";[root addSubview:firstRender];
+        [LE change:@"text" value:@"Rendered edit" view:firstRender];rerenderEdit=LE.edits.lastObject;
+        gone=firstRender;[firstRender removeFromSuperview];
+    }
+    CHECK(gone==nil);
+    UILabel *nextRender=[[UILabel alloc] initWithFrame:CGRectMake(2,2,101,21)];nextRender.text=@"Render";[root addSubview:nextRender];
+    CHECK([LE edit:rerenderEdit matchesView:nextRender]);
+    [LE apply:rerenderEdit[@"props"] to:nextRender];CHECK([nextRender.text isEqual:@"Rendered edit"]);
+    [LE resetView:nextRender];CHECK([nextRender.text isEqual:@"Render"]);[nextRender removeFromSuperview];
     // Old path-only imported edits cannot silently resume broad targeting.
     CHECK(![LE edit:Edit(label,@{@"text":@"Legacy"}) matchesView:label]);
+    NSString *testLanguage=[NSDictionary dictionaryWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"MirsaLiveEdit" ofType:@"plist"]][@"language"] ?: @"en";
+    CHECK([LT(@"resetAll") isEqual:[testLanguage isEqual:@"ar"]?@"استعادة الكل في هذه الشاشة":@"Reset all on this screen"]);
     CHECK(!label.userInteractionEnabled);
     NSUInteger budget=5000;BOOL blocked=NO;
     CGPoint point=[label convertPoint:CGPointMake(5,5) toView:self.window];
@@ -189,6 +202,7 @@ static void LERunFakeRequest(NSURLRequest *request) {
     MirsaLiveEditList *searchList=[[MirsaLiveEditList alloc] initWithStyle:UITableViewStyleInsetGrouped];searchList.items=@[@"  UILabel alpha",@"  UIButton beta",@"UIView"];
     [searchList loadViewIfNeeded];searchList.navigationItem.searchController.searchBar.text=@"button";[searchList updateSearchResultsForSearchController:searchList.navigationItem.searchController];
     CHECK(searchList.filtered.count==1);CHECK([searchList.filtered[0] unsignedIntegerValue]==1);
+    [LE change:@"text" value:@"Management fixture" view:label];
     NSMutableDictionary *first=LE.edits.firstObject;NSArray *stale=[LE.edits copy];
     CHECK([LE managedEdit:stale row:2]==first);CHECK([LE managedEdit:stale row:NSUIntegerMax]==nil);
     [LE.edits removeObjectIdenticalTo:first];CHECK([LE managedEdit:stale row:2]==nil);
@@ -252,7 +266,7 @@ static void LERunFakeRequest(NSURLRequest *request) {
     });
 }
 - (void)finish:(NSURL *)home root:(UIView *)root {
-    NSDictionary *result=@{@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"scope":@"UIKit fixture, not arbitrary guest or device clearance"};
+    NSDictionary *result=@{@"language":[NSDictionary dictionaryWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"MirsaLiveEdit" ofType:@"plist"]][@"language"] ?: @"en",@"checks":@(checks),@"failures":failures,@"passed":@(failures.count==0),@"scope":@"UIKit fixture, not arbitrary guest or device clearance"};
     NSURL *output=[home URLByAppendingPathComponent:@"Documents/LiveEditTests.json"];[[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil] writeToURL:output atomically:YES];
     UILabel *done=[[UILabel alloc] initWithFrame:root.bounds];done.text=failures.count?@"FAIL":@"PASS";[root addSubview:done];
 }

@@ -453,6 +453,7 @@ static UIViewController *LEAppTopController(void);
 @interface MirsaLiveEditProperties : UIViewController <UITextViewDelegate, UITextFieldDelegate>
 @property(nonatomic,weak) MirsaLiveEditController *editor;
 @property(nonatomic,weak) UIView *target;
+@property(nonatomic) BOOL resetting;
 - (instancetype)initWithEditor:(MirsaLiveEditController *)editor view:(UIView *)view;
 @end
 
@@ -1550,18 +1551,21 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)resetTapped {
     UIView *target=self.target;if(!target)return;
+    self.resetting=YES;[self.view endEditing:YES];
     [self.editor resetView:target];
     [self.navigationController popViewControllerAnimated:YES];
 }
 - (void)resetScreenTapped {
     UIView *target=self.target;if(!target)return;
-    [self.editor confirm:LT(@"resetAll") completion:^{[self.editor resetScreen:target];[self.navigationController popViewControllerAnimated:YES];}];
+    [self.editor confirm:LT(@"resetAll") completion:^{self.resetting=YES;[self.view endEditing:YES];[self.editor resetScreen:target];[self.navigationController popViewControllerAnimated:YES];}];
 }
 - (void)textViewDidChange:(UITextView *)textView {
+    if(self.resetting)return;
     UIView *target=self.target;if(!target)return;
     if(textView.text.length<=2000)[self.editor previewChange:@"text" value:textView.text view:target];
 }
 - (void)textViewDidEndEditing:(UITextView *)textView {
+    if(self.resetting)return;
     UIView *target=self.target;if(!target)return;
     if(textView.text.length<=2000)[self.editor change:@"text" value:textView.text view:target];
 }
