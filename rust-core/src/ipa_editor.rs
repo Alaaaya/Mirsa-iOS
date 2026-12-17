@@ -1055,7 +1055,7 @@ pub(crate) fn read_macho_ro(p: &Path) -> Result<MachBytes> {
     let mut input = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
     let size=input.metadata().map_err(err)?.len();
     if size > IPA_EXECUTABLE_LIMIT { return Err(format!("Limit exceeded: Mach-O file is {} (limit {})", human_bytes(size), human_bytes(IPA_EXECUTABLE_LIMIT))); }
-    if size <= 16 * 1024 * 1024 {
+    if size <= 64 * 1024 {
         let mut data=Vec::new();
         input.take(size+1).read_to_end(&mut data).map_err(err)?;
         if data.len() as u64 != size {return Err("Mach-O changed while reading".into())}
@@ -1691,6 +1691,23 @@ fn dependencies(path: &Path) -> Result<Vec<String>> {
     let count = u32at(d, 16)? as usize;
     let end = 32usize.checked_add(u32at(d, 20)? as usize).ok_or("Mach-O table overflow")?;
     if count > 65536 || end > d.len() || end > 16 * 1024 * 1024 { return Err("Invalid load table".into()); }
+    // A dependency proof depends only on this exact validated load table,
+    // not file mtime, path, or the executable's unrelated payload pages.
+    // Bind slice length too, and validate FAT selection/bounds before lookup.
+    use sha2::{Digest, Sha256};
+    type Cache = std::collections::VecDeque<([u8;32], Vec<String>)>;
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Cache>> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(Cache::new()));
+    let mut hasher = Sha256::new();
+    hasher.update(b"mirsa-dependencies62-v1");
+    hasher.update((d.len() as u64).to_le_bytes());
+    hasher.update(&d[..end]);
+    let pin: [u8;32] = hasher.finalize().into();
+    if let Ok(entries) = cache.lock() {
+        if let Some((_, value)) = entries.iter().find(|(key,_)| *key == pin) {
+            return Ok(value.clone());
+        }
+    }
     let (mut at, mut out) = (32usize, Vec::new());
     for _ in 0..count {
         if at + 8 > end { return Err("Truncated load command".into()); }
@@ -1710,6 +1727,10 @@ fn dependencies(path: &Path) -> Result<Vec<String>> {
     }
     if at != end { return Err("Invalid command count".into()); }
     if out.len() > 4096 { out.truncate(4096); }
+    if let Ok(mut entries) = cache.lock() {
+        while entries.len() >= 256 { entries.pop_front(); }
+        entries.push_back((pin, out.clone()));
+    }
     Ok(out)
 }
 /// Batch dependency listing (Patch #73, audit S-4): one walk + one read-only
@@ -2303,6 +2324,16 @@ mod tests {
         let p = dir.join("main");
         fs::write(&p, &d).unwrap();
         assert_eq!(dependencies(&p).unwrap(), vec!["@rpath/Foo.framework/Foo", "/usr/lib/libz.1.dylib"]);
+        // Same table is a cache hit. Editing payload bytes keeps the proof;
+        // changing one load-command byte must invalidate even at same length.
+        assert_eq!(dependencies(&p).unwrap(), vec!["@rpath/Foo.framework/Foo", "/usr/lib/libz.1.dylib"]);
+        d[4000] = 42;
+        fs::write(&p, &d).unwrap();
+        assert_eq!(dependencies(&p).unwrap()[0], "@rpath/Foo.framework/Foo");
+        let name_at = 32 + 24 + "@rpath/".len();
+        d[name_at] = b'B';
+        fs::write(&p, &d).unwrap();
+        assert_eq!(dependencies(&p).unwrap()[0], "@rpath/Boo.framework/Foo");
         // truncated table and garbage fail closed
         d[20..24].copy_from_slice(&0xffffffu32.to_le_bytes());
         fs::write(&p, &d).unwrap();
