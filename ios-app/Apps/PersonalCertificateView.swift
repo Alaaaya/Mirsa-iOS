@@ -306,7 +306,9 @@ struct PersonalEncryptionWarning: Error, Decodable {
     // As before, an in-progress synchronous signing operation is not cancellable.
     private static func signOnWorker(_ operation: @escaping () throws -> PersonalCertificateSigner.Result) async throws -> PersonalCertificateSigner.Result {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
+            // User-triggered work keeps foreground QoS; event coalescing, not
+            // demoting signing to efficiency-only work, protects UI delivery.
+            DispatchQueue.global(qos: .userInitiated).async {
                 do { continuation.resume(returning: try operation()) }
                 catch { continuation.resume(throwing: error) }
             }
@@ -628,7 +630,10 @@ enum PersonalCertificateSigner {
         let extractStarted = ProcessInfo.processInfo.systemUptime
         RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-pin \(String(format: "%.3f", extractStarted - prepareStarted))s")
         let root = stage.appendingPathComponent("archive", isDirectory: true)
-        try IPAEditorService.run("extract", input: ipa, output: root, reuseCompressedEntries: reuseCompressedEntries)
+        try IPAEditorService.run("extract", input: ipa, output: root, reuseCompressedEntries: reuseCompressedEntries,
+                                 sourcePin: originalSHA,
+                                 snapshotRoot: reuseCompressedEntries ? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+                                    .appendingPathComponent("MirsaSigningSnapshots62", isDirectory: true) : nil)
         RuntimeOriginalIPA.diagnosticLine("[mirsa-time] prepare-extract \(String(format: "%.3f", ProcessInfo.processInfo.systemUptime - extractStarted))s")
         let app = try RuntimeOriginalIPA.diagnosticSpan("prepare-enumerate-app") { try IPAEditorService.app(in: root) }
         ArabicLocalizationPipeline.lastNotice = nil

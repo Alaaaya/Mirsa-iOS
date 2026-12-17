@@ -821,8 +821,15 @@ struct PersonalProjectDetailView: View {
     private func loadTargets() {
         guard !targetsLoading else { return }
         if targetDiscovery.hasActiveLease {
-            targetsError = nil
-            targetDiscovery.whenLeaseAvailable { maybeLoadTargets() }
+            targetsLoading = true
+            targetsError = personalText("Waiting for the previous target scan…", "عم انتظر فحص الأهداف السابق…")
+            let context = targetDiscoveryContext
+            targetContext = context
+            targetDiscovery.whenLeaseAvailable {
+                guard targetContext == context else { return }
+                targetsLoading = false
+                loadTargets()
+            }
             return
         }
         targetsLoading = true
@@ -838,7 +845,8 @@ struct PersonalProjectDetailView: View {
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 try Task.checkCancellation()
-                try IPAEditorService.run("extract", input: input, output: stage)
+                defer { try? IPAEditorService.run("release_archive_reuse", input: stage) }
+                try IPAEditorService.extractWorkspace(input: input, output: stage)
                 try Task.checkCancellation()
                 let app = try IPAEditorService.app(in: stage)
                 let list = try IPAEditorService.targets(app: app, scratch: stage)
@@ -1297,7 +1305,6 @@ struct PersonalProjectDetailView: View {
         if MirsaUITestHarness.active { return }
         #endif
         let comps = visibleComponents()
-        guard !comps.isEmpty else { return }
         let missingComponent = comps.contains { injectionCaps.component($0.id) == nil }
         if injectionCaps.mainTarget == nil || targetContext != targetDiscoveryContext || missingComponent {
             loadTargets()

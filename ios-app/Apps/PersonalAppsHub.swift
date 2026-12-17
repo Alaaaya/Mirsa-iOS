@@ -354,7 +354,8 @@ final class PersonalAppsLibrary: ObservableObject {
             let snapshot = stage.appendingPathComponent("Input.ipa")
             try fm.copyItem(at: input, to: snapshot)
             let extracted = stage.appendingPathComponent("archive")
-            try IPAEditorService.run("extract", input: snapshot, output: extracted)
+            defer { try? IPAEditorService.run("release_archive_reuse", input: extracted) }
+            try IPAEditorService.extractWorkspace(input: snapshot, output: extracted)
             let bundle = try IPAEditorService.app(in: extracted)
             let info = try IPAEditorService.info(in: bundle)
             guard let bundleID = info["CFBundleIdentifier"] as? String, IPAEditorService.validBundleID(bundleID) else {

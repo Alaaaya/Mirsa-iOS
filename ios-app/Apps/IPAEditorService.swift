@@ -12,9 +12,12 @@ enum IPAEditorService {
     static func run(_ operation: String, input: URL, output: URL? = nil,
                     executable: String? = nil, libraries: [URL] = [], newFirst: Bool = false,
                     injections: [InjectionPlanEntry]? = nil, order: [String]? = nil, useLoader: Bool = false, signingOptions: PersonalProjectOptions? = nil, cancellation: URL? = nil,
-                    compressionLevel: Int64? = nil, reuseCompressedEntries: Bool = false, replaceCollisions: Bool = false) throws {
+                    compressionLevel: Int64? = nil, reuseCompressedEntries: Bool = false, replaceCollisions: Bool = false,
+                    sourcePin: String? = nil, snapshotRoot: URL? = nil) throws {
         var request: [String: Any] = ["operation": operation, "input": input.path]
         if let output { request["output"] = output.path }
+        if let sourcePin { request["source_pin"] = sourcePin }
+        if let snapshotRoot { request["snapshot_root"] = snapshotRoot.path }
         // Paired extract/pack opt-in. Rust owns the same-process snapshot and
         // byte-identity checks; absent stays legacy for every other caller.
         if reuseCompressedEntries && (operation == "extract" || operation == "pack") {
@@ -204,6 +207,17 @@ enum IPAEditorService {
     }
 
     /// Lists injection targets of an extracted .app (main, frameworks, extensions); thin arm64 only.
+    /// A pristine, source-pin keyed import snapshot, never the editable clone.
+    /// Pin and extraction are synchronous worker work, not a SwiftUI body operation.
+    @discardableResult static func extractWorkspace(input: URL, output: URL) throws -> String {
+        let pin = try RuntimeOriginalIPA.pin(input)
+        let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MirsaSigningSnapshots62", isDirectory: true)
+        try run("extract", input: input, output: output, reuseCompressedEntries: true,
+                sourcePin: pin, snapshotRoot: cache)
+        return pin
+    }
+
     static func targets(app: URL, scratch: URL) throws -> [(id: String, kind: String, label: String)] {
         let out = scratch.appendingPathComponent("targets-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }

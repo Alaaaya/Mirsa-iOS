@@ -16,6 +16,7 @@ impl<R: Read> Read for HashingReader<R> {
         Ok(n)
     }
 }
+#[derive(Clone)]
 pub(super) struct Entry { pub index: usize, pub digest: [u8; 32], pub size: u64, pub method: zip::CompressionMethod, pub compressed_size: u64 }
 pub(super) struct Provenance {
     root: PathBuf,
@@ -103,7 +104,7 @@ fn open_regular(path: &Path) -> Result<File> {
     if !file.metadata().map_err(err)?.is_file() { return Err("Expected regular archive resource".into()); }
     Ok(file)
 }
-#[derive(Default)]
+# [derive(Clone, Default)]
 pub(super) struct SourceTotals {
     pub counts: [u64; 3], pub compressed: [u64; 3], pub expanded: [u64; 3],
 }
@@ -556,4 +557,194 @@ pub(super) fn validate_headers<R: Read + Seek>(zip: &mut ZipArchive<R>, source: 
     ranges.sort_unstable();
     if ranges.windows(2).any(|p| p[0].1 > p[1].0) { return Err("Overlapping archive entries".into()); }
     Ok(())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SnapshotEntry62 {
+    name: PathBuf, index: usize, digest: [u8;32], size: u64, method: u16, compressed_size: u64,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Snapshot62 { version: u32, pin: String, entries: Vec<SnapshotEntry62> }
+
+/// Per-file CoW avoids recursively locking a whole directory in clonefile(2).
+/// Unsupported filesystems get a correct ordinary copy, never a hard link.
+fn clone_tree62(source: &Path, dest: &Path) -> Result<()> {
+    let root_metadata = fs::symlink_metadata(source).map_err(err)?;
+    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+        return Err("Snapshot tree must be a real directory".into());
+    }
+    fresh_dir(dest)?;
+    let mut paths = Vec::new();
+    walk(source, &mut paths)?;
+    paths.sort();
+    for path in paths {
+        let rel = path.strip_prefix(source).map_err(err)?;
+        relative(rel.to_str().ok_or("Invalid snapshot name")?)?;
+        let out = dest.join(rel);
+        let metadata = fs::symlink_metadata(&path).map_err(err)?;
+        if metadata.is_dir() { fs::create_dir_all(&out).map_err(err)?; continue; }
+        #[allow(unused_mut)]
+        let mut cloned = false;
+        #[cfg(target_vendor = "apple")] {
+            use std::os::unix::ffi::OsStrExt;
+            let src = CString::new(path.as_os_str().as_bytes()).map_err(err)?;
+            let dst = CString::new(out.as_os_str().as_bytes()).map_err(err)?;
+            // SAFETY: both C strings remain live. Files were checked by walk;
+            // the private snapshot is not concurrently mutated by app code.
+            cloned = unsafe { libc::clonefile(src.as_ptr(), dst.as_ptr(), 1) } == 0;
+        }
+        if !cloned { fs::copy(&path, &out).map_err(err)?; }
+        fs::set_permissions(&out, metadata.permissions()).map_err(err)?;
+    }
+    Ok(())
+}
+
+fn restore_snapshot62(input: &Path, dest: &Path, cache: &Path, pin: &str) -> Result<()> {
+    let metadata = cache.join("manifest.json");
+    let file = open_regular(&metadata)?;
+    if file.metadata().map_err(err)?.len() > 32 << 20 { return Err("Snapshot manifest too large".into()); }
+    let saved: Snapshot62 = serde_json::from_reader(file).map_err(err)?;
+    if saved.version != 1 || saved.pin != pin || saved.entries.len() > ENTRY_LIMIT {
+        return Err("Snapshot identity mismatch".into());
+    }
+    clone_tree62(&cache.join("tree"), dest)?;
+    let mut paths = Vec::new();
+    walk(dest, &mut paths)?;
+    let actual_files = paths.iter().filter(|p| p.is_file()).count();
+    if actual_files != saved.entries.len() { return Err("Snapshot entry count mismatch".into()); }
+    let source = snapshot(open_regular(input)?)?;
+    let mut headers = source.try_clone().map_err(err)?;
+    let mut zip = ZipArchive::new(source.try_clone().map_err(err)?).map_err(err)?;
+    validate_zip(&mut zip)?;
+    validate_headers(&mut zip, &mut headers)?;
+    let mut entries = BTreeMap::new();
+    let mut totals = SourceTotals::default();
+    let mut buffer = vec![0u8; 1 << 20];
+    for saved in saved.entries {
+        let name = relative(saved.name.to_str().ok_or("Invalid snapshot entry")?)?;
+        let path = dest.join(&name);
+        let mut file = open_regular(&path)?;
+        if file.metadata().map_err(err)?.len() != saved.size { return Err("Snapshot size mismatch".into()); }
+        let mut hash = Sha256::new();
+        loop {
+            let n = file.read(&mut buffer).map_err(err)?;
+            if n == 0 { break; }
+            hash.update(&buffer[..n]);
+        }
+        if <[u8;32]>::from(hash.finalize()) != saved.digest { return Err("Snapshot digest mismatch".into()); }
+        let original = zip.by_index(saved.index).map_err(err)?;
+        if relative(original.name())? != name || original.size() != saved.size ||
+            original.compression().to_u16() != saved.method || original.compressed_size() != saved.compressed_size {
+            return Err("Snapshot source entry mismatch".into());
+        }
+        let method = original.compression();
+        totals.add(method, saved.compressed_size, saved.size);
+        let entry = Entry { index: saved.index, digest: saved.digest, size: saved.size, method, compressed_size: saved.compressed_size };
+        if entries.insert(name, entry).is_some() { return Err("Duplicate snapshot entry".into()); }
+    }
+    remember(dest, source, entries, totals)
+}
+
+/// Cache is an app-private reconstructible artifact. Never an editing workspace.
+/// Every restored file is hash-verified once before any injection or signing.
+pub(super) fn extract_cached(input: &Path, dest: &Path, cache_root: &Path, pin: &str) -> Result<()> {
+    if pin.len() != 64 || !pin.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) {
+        return Err("Invalid snapshot source pin".into());
+    }
+    if dest.exists() { return Err("Extraction destination must not exist".into()); }
+    fs::create_dir_all(cache_root).map_err(err)?;
+    if fs::symlink_metadata(cache_root).map_err(err)?.file_type().is_symlink() {
+        return Err("Snapshot cache must not be a link".into());
+    }
+    let cache = cache_root.join(pin);
+    let started = std::time::Instant::now();
+    if cache.exists() {
+        if restore_snapshot62(input, dest, &cache, pin).is_ok() {
+            diagnostic_line(format!("[mirsa-time] snapshot62 hit seconds={:.6} integrity=sha256", started.elapsed().as_secs_f64()));
+            return Ok(());
+        }
+        // Only our new job workspace is removed. Do not silently delete saved
+        // snapshots; the storage screen exposes cache size and explicit deletion.
+        if dest.exists() { fs::remove_dir_all(dest).map_err(err)?; }
+        release(dest)?;
+        diagnostic_line("[mirsa-time] snapshot62 invalid fallback=full-extract".into());
+    }
+    extract_zip_options(input, dest, false, true)?;
+    if !cache.exists() {
+        let staged = tempfile::tempdir_in(cache_root).map_err(err)?;
+        let tree = staged.path().join("tree");
+        clone_tree62(dest, &tree)?;
+        let provenance = take(dest)?.ok_or("Missing snapshot provenance")?;
+        let entries = provenance.entries.iter().map(|(name, e)| SnapshotEntry62 {
+            name: name.clone(), index: e.index, digest: e.digest, size: e.size,
+            method: e.method.to_u16(), compressed_size: e.compressed_size,
+        }).collect();
+        let manifest = Snapshot62 { version: 1, pin: pin.into(), entries };
+        fs::write(staged.path().join("manifest.json"), serde_json::to_vec(&manifest).map_err(err)?).map_err(err)?;
+        fs::rename(staged.path(), &cache).map_err(err)?;
+        diagnostic_line(format!("[mirsa-time] snapshot62 created seconds={:.6}", started.elapsed().as_secs_f64()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod snapshot62_tests {
+    use super::*;
+    use std::io::Write;
+    fn fixture(path: &Path) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        let opt = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in [
+            ("Payload/A.app/Info.plist", b"plist".to_vec()),
+            ("Payload/A.app/Binary", (0..8 << 20).map(|i| ((i * 17 + i / 251) % 256) as u8).collect()),
+            ("Payload/A.app/Resource.dat", (0..2 << 20).map(|i| ((i * 31 + i / 127) % 256) as u8).collect()),
+        ] {
+            zip.start_file(name, opt).unwrap(); zip.write_all(&data).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+    #[test]
+    fn persistent_snapshot62_clone_isolation_corruption_and_raw_reuse() {
+        let tmp = tempfile::tempdir().unwrap();
+        let input = tmp.path().join("input.ipa");
+        let cache = tmp.path().join("cache");
+        let cold = tmp.path().join("cold");
+        let warm = tmp.path().join("warm");
+        let third = tmp.path().join("third");
+        fixture(&input);
+        let pin = format!("{:x}", Sha256::digest(fs::read(&input).unwrap()));
+        let start = std::time::Instant::now();
+        extract_cached(&input,&cold,&cache,&pin).unwrap();
+        let first = start.elapsed();
+        release(&cold).unwrap(); // Simulates a process restart, not just in-memory reuse.
+        let start = std::time::Instant::now();
+        extract_cached(&input,&warm,&cache,&pin).unwrap();
+        let second = start.elapsed();
+        fs::write(warm.join("Payload/A.app/Info.plist"),b"modified").unwrap();
+        assert_eq!(fs::read(cache.join(&pin).join("tree/Payload/A.app/Info.plist")).unwrap(),b"plist");
+        let output = tmp.path().join("out.ipa");
+        pack_options(&warm,&output,0,true,Path::new("")).unwrap();
+        let mut out = ZipArchive::new(File::open(&output).unwrap()).unwrap();
+        let mut source = ZipArchive::new(File::open(&input).unwrap()).unwrap();
+        let a = out.by_name("Payload/A.app/Binary").unwrap();
+        let b = source.by_name("Payload/A.app/Binary").unwrap();
+        assert_eq!(a.compression(), b.compression());
+        assert_eq!(a.crc32(), b.crc32());
+        assert_eq!(a.compressed_size(), b.compressed_size());
+        // A corrupt cached tree is never signed. Fallback restores source bytes.
+        fs::write(cache.join(&pin).join("tree/Payload/A.app/Info.plist"),b"bad!!").unwrap();
+        extract_cached(&input,&third,&cache,&pin).unwrap();
+        assert_eq!(fs::read(third.join("Payload/A.app/Info.plist")).unwrap(),b"plist");
+        assert!(extract_cached(&input,&tmp.path().join("invalid"),&cache,"../escape").is_err());
+        println!("snapshot62 host cold={:.4}s warm={:.4}s bytes={} (ordinary-copy Linux, not APFS)",first.as_secs_f64(),second.as_secs_f64(),fs::metadata(output).unwrap().len());
+        release(&warm).unwrap();release(&third).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn snapshot62_rejects_symlink_tree() {
+        let tmp=tempfile::tempdir().unwrap();
+        let src=tmp.path().join("src");fs::create_dir(&src).unwrap();
+        let link=tmp.path().join("link");std::os::unix::fs::symlink(&src,&link).unwrap();
+        assert!(clone_tree62(&link,&tmp.path().join("out")).is_err());
+    }
 }

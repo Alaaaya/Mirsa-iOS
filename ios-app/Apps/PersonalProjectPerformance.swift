@@ -82,7 +82,8 @@ actor PersonalProjectInspection {
             let dir = fm.temporaryDirectory.appendingPathComponent("inspect-\(UUID().uuidString)")
             defer { try? fm.removeItem(at: dir) }
             do {
-                try IPAEditorService.run("extract", input: url, output: dir)
+                defer { try? IPAEditorService.run("release_archive_reuse", input: dir) }
+                try IPAEditorService.extractWorkspace(input: url, output: dir)
                 let app = try IPAEditorService.app(in: dir)
                 let info = try IPAEditorService.info(in: app)
                 guard let executable = info["CFBundleExecutable"] as? String else { return nil }

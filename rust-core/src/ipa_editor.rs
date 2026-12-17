@@ -2040,6 +2040,10 @@ struct Request {
     #[serde(default)]
     existing_library_edits: Vec<existing_libraries::Edit>,
     operation: String,
+    #[serde(default)]
+    source_pin: String,
+    #[serde(default)]
+    snapshot_root: String,
     /// Opt in on BOTH full extract and pack; absent keeps legacy behavior.
     #[serde(default)]
     reuse_compressed_entries: bool,
@@ -2089,6 +2093,8 @@ fn run(r: Request) -> Result<crate::personal_sign::Verification> {
         },
         // Patch #72 (S-3): validate only inspects — read-only mapping, no copy.
         "validate" => unencrypted(&read_macho_ro(Path::new(&r.input))?),
+        "extract" if r.reuse_compressed_entries && !r.snapshot_root.is_empty() =>
+            archive_reuse::extract_cached(Path::new(&r.input), Path::new(&r.output), Path::new(&r.snapshot_root), &r.source_pin),
         "extract" => extract_zip_options(Path::new(&r.input), Path::new(&r.output), false, r.reuse_compressed_entries),
         "release_archive_reuse" => archive_reuse::release(Path::new(&r.input)),
         "extract_proof" => extract_proof(Path::new(&r.input), Path::new(&r.output), &r.order),
