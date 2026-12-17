@@ -162,7 +162,7 @@ final class AppViewModel: ObservableObject {
         refreshPairingFile()
         loadSavedCards()
         refreshNetworkStatus()
-        scanDocumentsDirectory()
+        // refreshPairingFile already scheduled the Documents scan.
         posterBoardContainer = UserDefaults.standard.string(forKey: "aircard.posterboard_container") ?? ""
         loadSavedTendies()
 
@@ -650,6 +650,8 @@ final class AppViewModel: ObservableObject {
         return cardsDir.appendingPathComponent("card_\(safeId).png")
     }
 
+    private var cardThumbnailGeneration = UUID()
+
     func loadSavedCards() {
         var foundHashes: [String] = []
         for key in storageKeys {
@@ -668,23 +670,44 @@ final class AppViewModel: ObservableObject {
         let networks = UserDefaults.standard.dictionary(forKey: "aircard.cardPaymentNetworks") as? [String: String] ?? [:]
 
         cards = unique.filter { !Self.dummyCardHashes.contains($0) }.map { id in
-            let path = Self.cardImagePath(for: id)
-            let data = try? Data(contentsOf: path)
-            // Downsampled thumbnail keeps RAM minimal, preventing Jetsam OOM kills
-            let img = data.flatMap { ImageEngine.safeImageFromData($0, maxDimension: 512) }
             return CardItem(
                 id: id,
                 displayName: displayNames[id],
                 paymentNetwork: networks[id],
                 isSelected: true,
-                isVerified: true,
-                customImageData: data,
-                customImage: img
+                isVerified: true
             )
+        }
+        // Publish metadata immediately. Cold disk reads and ImageIO decode must
+        // not hold first frame/tab presentation on the main actor.
+        let ids = cards.map(\.id)
+        let generation = UUID()
+        cardThumbnailGeneration = generation
+        Task { @MainActor [weak self] in
+            let images = await Task.detached(priority: .utility) {
+                ids.map { id -> (String, Data?, UIImage?) in
+                    let data = try? Data(contentsOf: Self.cardImagePath(for: id))
+                    let image = data.flatMap { ImageEngine.safeImageFromData($0, maxDimension: 512) }
+                    return (id, data, image)
+                }
+            }.value
+            guard let self, self.cardThumbnailGeneration == generation else { return }
+            var updated = self.cards
+            for (id, data, image) in images {
+                // Never resurrect a deleted card or replace an image edited
+                // while startup restoration was in flight.
+                guard let index = updated.firstIndex(where: { $0.id == id }),
+                      updated[index].customImageData == nil,
+                      updated[index].customImage == nil else { continue }
+                updated[index].customImageData = data
+                updated[index].customImage = image
+            }
+            self.cards = updated
         }
     }
 
     func clearAllCards() {
+        cardThumbnailGeneration = UUID()
         for card in cards {
             let path = Self.cardImagePath(for: card.id)
             try? FileManager.default.removeItem(at: path)
