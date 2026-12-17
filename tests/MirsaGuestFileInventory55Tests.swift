@@ -11,6 +11,7 @@ import Glibc
         if !condition() { fatalError(text) }
     }
     static func main() throws {
+        require(geteuid() != 0, "permission fixtures must run as an unprivileged user")
         let base = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("inventory55-" + UUID().uuidString)
         try fm.createDirectory(at: base, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: base) }
@@ -150,8 +151,16 @@ import Glibc
         try Data("tweak".utf8).write(to: appDir.appendingPathComponent("Frameworks/CustomTweak.dylib"))
         let beeURL = try MirsaGuestFileInventory55.export(bundleID: "com.beegram.app", guestRoot: beeData, trustedHome: home)
         let beeText = try String(contentsOf: beeURL, encoding: .utf8)
-        require(beeText.contains("Container/Applications/com.beegram.app.app/Beegram"), "app bundle executable listed")
-        require(beeText.contains("CustomTweak.dylib"), "app bundle framework listed")
+        // JSON may escape path slashes on either platform. Assert decoded exact
+        // file records, not an encoder-specific representation of the same path.
+        let beeRows = try beeText.split(separator: "\n").map {
+            try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [String: Any]
+        }
+        let appPrefix = "Library/Application Support/AirCardApps/Container/Applications/com.beegram.app.app/"
+        require(beeRows.contains { $0["path"] as? String == appPrefix + "Beegram" &&
+            $0["type"] as? String == "file" }, "app bundle executable listed")
+        require(beeRows.contains { $0["path"] as? String == appPrefix + "Frameworks/CustomTweak.dylib" &&
+            $0["type"] as? String == "file" }, "app bundle framework listed")
         print("PASS real Swift metadata fixtures: internal/broken/external/sensitive links, FIFO, privacy, UUID, entry/link limits, vanished errno, traversal race, ancestor/output/host symlink rejection, output/time/depth/path caps, real permission failure, all-target app+data file list")
     }
 }
