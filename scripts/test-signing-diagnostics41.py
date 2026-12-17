@@ -22,7 +22,7 @@ for token in ["sync_all(", "sync_data(", "set_len("]:
     assert token not in rust[:rust.index("/// Debian ar envelope only.")], token
 for token in ["RuntimeOriginalIPA.pin(ipa)", "PersonalInjectionProof.verifyPacked",
               "PersonalInjectionProof.record", "SigningAddons.verifyPacked",
-              "LiveEditSigning.verifyPacked", "PersonalInjectionProof.verify(injectionProof"]:
+              "LiveEditSigning.verifyPacked", "PersonalInjectionProof.verifyPackedApp(finalApp, app: app, snapshot: injectionProof"]:
     assert token in swift, token
 for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protection=",
               "explicit-coordination=none", "source-copy=none-direct-read",

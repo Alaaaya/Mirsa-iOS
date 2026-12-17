@@ -39,8 +39,21 @@ signer=(ROOT/'ios-app/Apps/PersonalCertificateView.swift').read_text()
 assert 'let sourceComponents = try sourceComponentHashes ?? PersonalInjectionProof.componentHashes(options)' in signer
 assert 'guard try PersonalInjectionProof.componentHashes(options) == sourceComponents' in signer
 assert 'translationProgress: translationSink, sourceComponentHashes: hashes' in signer
-for gate in ['PersonalInjectionProof.capture','PersonalInjectionProof.verify(injectionProof','PersonalInjectionProof.verifyPacked',
+for gate in ['PersonalInjectionProof.capture','PersonalInjectionProof.verifyPackedApp(finalApp, app: app, snapshot: injectionProof','PersonalInjectionProof.verifyPacked',
              'PersonalInjectionProof.record','SigningAddons.verifyPacked','LiveEditSigning.verifyPacked',
              'RuntimeOriginalIPA.pin(ipa)','"strict_profile": options.strictProfile','"operation": "personal_sign"']:
  assert gate in signer,gate
 print('PASS STORE bridge, bounded CRC extraction and required signing proof contracts')
+
+# The .59 signing optimization moved the workspace proof to both final archive
+# branches. Assert the actual call chain, not the obsolete pre-pack invocation.
+full = signer[signer.index('if needsFullPackedProof {'):signer.index('// Keep the authorized inspector')]
+assert 'PersonalInjectionProof.verifyPackedApp(finalApp, app: app, snapshot: injectionProof)' in full
+assert 'PersonalInjectionProof.verifyPacked(output, app: app, snapshot: injectionProof)' in full
+packed = signer[signer.index('static func verifyPacked('):signer.index('/// One prepared app kept')]
+assert 'try verifyPackedApp(packed, app: app, snapshot: snapshot)' in packed
+assert 'try SelectiveInjectionProof.verify(' in packed
+proof = (ROOT/'ios-app/Apps/SelectiveInjectionProof.swift').read_text()
+for gate in ['guard signedHash == packedHash', 'packedHash != expected', 'try loads(packed) != expected']:
+ assert gate in proof, gate
+print('PASS final-archive injection proof still verifies original resources and dependency loads')
