@@ -27,7 +27,7 @@ REVIEWED43 = {
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
             '    MARKETING_VERSION: "2.9.12"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.60"\n',
+            '    CURRENT_PROJECT_VERSION: "8.544.61"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
