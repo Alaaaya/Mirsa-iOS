@@ -42,9 +42,25 @@ static void LERunFakeRequest(NSURLRequest *request) {
     (void)app;(void)options;
     failures=[NSMutableArray array];
     self.window=[[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];self.window.rootViewController=[UIViewController new];[self.window makeKeyAndVisible];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[self run];});return YES;
+    [self runWhenActive:0];return YES;
+}
+// Simulator launch may still be inactive after a fixed delay, especially on
+// the second install. Exercise real foreground policy, never bypass it.
+- (void)runWhenActive:(NSUInteger)attempt {
+    BOOL ready=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    BOOL foreground=NO;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+        if(scene.activationState==UISceneActivationStateForegroundActive)foreground=YES;
+    if(ready && foreground){[self run];return;}
+    if(attempt>=120){
+        CHECK(ready && foreground);
+        NSURL *home=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject.URLByDeletingLastPathComponent;
+        [self finish:home root:self.window.rootViewController.view];return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/4),dispatch_get_main_queue(),^{[self runWhenActive:attempt+1];});
 }
 - (void)run {
+    CHECK(UIApplication.sharedApplication.applicationState==UIApplicationStateActive);
     LE=[MirsaLiveEditController new];[LE.timer invalidate];LE.timer=nil;[LE.edits removeAllObjects];LE.window=self.window;
     UIView *root=self.window.rootViewController.view;
     UILabel *label=[[UILabel alloc] initWithFrame:CGRectMake(20,100,200,40)];label.text=@"Fixture original";label.accessibilityIdentifier=@"fixture.title";[root addSubview:label];
