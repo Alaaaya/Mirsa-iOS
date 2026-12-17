@@ -118,6 +118,12 @@ assert login.index('persistOwnDeveloperSession(tokenJSON)') < login.index('try K
 assert login.index('persistOwnDeveloperSession(tokenJSON)') < login.index('await refreshAccount()')
 assert 'Keychain.write("appleid.email"' not in login and 'Keychain.write("appleid.password"' not in login
 refresh = (root/'ios-app/Apps/MirsaNativeRefresh.swift').read_text()
-assert 'static let isReady = false' in refresh
+# Self-renewal was enabled after approved in-place session retention tests.
+# Its durable receipt must remain pending until UUID AND expiry prove replacement.
+assert 'static let isReady = true' in refresh
+assert 'UserDefaults.standard.synchronize()' in refresh
+assert 'old.caseInsensitiveCompare(uuid) != .orderedSame' in refresh
+assert 'exp.timeIntervalSince1970 > oldExp' in refresh
+assert '(!returnWhenAccepted || store.selfRenewAccepted)' in refresh
 assert refresh.index('guard Self.isReady else') < refresh.index('MirsaSelfRenewReceipt.recordPending')
 print('PASS checked developer credential retention, snapshot-only restore without password replay and isolated self-renew rollback')
