@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.60"
+  MIRSA_RELEASE_BUILD: "8.544.61"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -184,6 +184,7 @@ jobs:
           python3 scripts/test-background-renew-intents58.py
           python3 scripts/test-mirsa59-runtime.py
           python3 scripts/test-ota60-diagnostics.py
+          python3 scripts/test-shortcut61.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |

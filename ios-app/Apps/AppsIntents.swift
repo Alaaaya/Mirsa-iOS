@@ -19,8 +19,8 @@ struct RefreshAppsIntent: AppIntent {
         await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
             store: AppsStore.shared, vm: vm,
-            withinDays: withinDays > 0 ? withinDays : nil, includeSelf: true, returnWhenSelfAccepted: true)
-        return .result(value: result.succeeded, dialog: IntentDialog(stringLiteral: result.message))
+            withinDays: withinDays > 0 ? withinDays : nil, includeSelf: true, returnWhenSelfAccepted: true, deferSelfUntilReply: true)
+        return .result(value: result.succeeded || (result.pendingSelf && result.failed == 0 && result.skipped == 0), dialog: IntentDialog(stringLiteral: result.message))
     }
 }
 
@@ -160,9 +160,9 @@ struct RefreshAllAppsIntent: AppIntent {
         }
         await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: vm, containerPolicy: .all, includeSelf: true, returnWhenSelfAccepted: true)
+            store: AppsStore.shared, vm: vm, containerPolicy: .all, includeSelf: true, returnWhenSelfAccepted: true, deferSelfUntilReply: true)
         if result.pendingSelf {
-            return .result(value: false, dialog: IntentDialog(stringLiteral: result.message))
+            return .result(value: result.failed == 0 && result.skipped == 0, dialog: IntentDialog(stringLiteral: result.message))
         }
         let succeeded = result.succeeded
         let message = result.message
@@ -200,8 +200,9 @@ struct RenewMirsaIntent: AppIntent {
         guard await store.ensureSession() else {
             throw MirsaNativeRefreshError.failed(store.error ?? L.t("err.notSignedIn"))
         }
-        try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm, returnWhenAccepted: true)
-        return .result(dialog: IntentDialog(stringLiteral: "Mirsa renewal accepted by the device. Completion will be checked next launch."))
+        try Task.checkCancellation()
+        try MirsaShortcutSelfRenew61.shared.enqueue(store: store, vm: vm)
+        return .result(dialog: IntentDialog(stringLiteral: "Mirsa renewal queued. Keep LocalDevVPN connected while renewal runs. Completion is checked next launch."))
     }
 }
 
