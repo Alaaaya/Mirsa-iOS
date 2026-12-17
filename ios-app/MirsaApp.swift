@@ -31,9 +31,7 @@ struct MirsaApp: App {
         al_log_init({ _, msg in
             guard let msg = msg else { return }
             let line = String(cString: msg)
-            DispatchQueue.main.async {
-                AppViewModel.sharedLogSink?(line)
-            }
+            MirsaNativeLogRelay62.shared.submit(line)
         }, nil)
 
         // Point the sink at the vm once it's created (set in AppViewModel.init).
