@@ -23,20 +23,21 @@ final class MirsaNativeRefresh {
             kmr: "Mirsa herî dawî xwe nû dike. Dema kopiya nûkirî tê sazkirin iOS Mirsa digire; ji bo dîtina encamê Mirsa dîsa veke.")
     }
     /// Re-sign + reinstall the running bundle. Throws on any recorded failure.
-    func refresh(store: AppsStore, vm: AppViewModel) async throws {
+    func refresh(store: AppsStore, vm: AppViewModel, returnWhenAccepted: Bool = false) async throws {
         guard Self.isReady else {
             throw MirsaNativeRefreshError.failed("Self-renewal is paused while update session preservation is verified. Other app renewals are unchanged.")
         }
         MirsaSelfRenewReceipt.recordPending(expiry: store.ownExpiry,
                                             profileUUID: MirsaSelfRenewReceipt.currentProfileUUID())
+        UserDefaults.standard.synchronize()
         store.error = nil
         store.installedSelfBundleID = nil
-        await store.installSelf(vm: vm, from: nil, feedback: false)
+        await store.installSelf(vm: vm, from: nil, feedback: false, returnWhenAccepted: returnWhenAccepted)
         if let message = store.error {
             MirsaSelfRenewReceipt.clearPending()
             throw MirsaNativeRefreshError.failed(message)
         }
-        guard store.installedSelfBundleID != nil else {
+        guard store.installedSelfBundleID != nil, (!returnWhenAccepted || store.selfRenewAccepted) else {
             MirsaSelfRenewReceipt.clearPending()
             throw MirsaNativeRefreshError.failed(tr5("No installation result was reported.", "ما وصلت نتيجة تثبيت.",
                 de: "Kein Installationsergebnis gemeldet.", ckb: "هیچ ئەنجامێکی دامەزراندن نەگەیشت.", kmr: "Tu encama sazkirinê nehat ragihandin."))
@@ -118,7 +119,8 @@ enum MirsaRenewalCoordinator {
     enum ContainerPolicy { case changedCertificateOnly, all }
     private static var running = false
     static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil,
-                    containerPolicy: ContainerPolicy = .changedCertificateOnly, includeSelf: Bool = true) async -> MirsaRenewalResult {
+                    containerPolicy: ContainerPolicy = .changedCertificateOnly, includeSelf: Bool = true,
+                    returnWhenSelfAccepted: Bool = false) async -> MirsaRenewalResult {
         guard !Task.isCancelled else { return failure("Renewal cancelled.") }
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
@@ -199,10 +201,10 @@ enum MirsaRenewalCoordinator {
         }
         if selfDue, includeSelf, !Task.isCancelled {
             do {
-                try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm)
+                try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm, returnWhenAccepted: returnWhenSelfAccepted)
                 // A returned call is not a receipt; the next launch confirms it.
                 pendingSelf = true
-                lines.append(MirsaNativeRefresh.statusMessage)
+                lines.append(returnWhenSelfAccepted ? "Mirsa renewal accepted by the device. Completion will be checked next launch." : MirsaNativeRefresh.statusMessage)
             } catch {
                 selfOK = false
                 lines.append(error.localizedDescription)

@@ -5,7 +5,7 @@ import UserNotifications
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew Mirsa Apps" }
-    static var description = IntentDescription("Background renewal of managed apps. Open Mirsa to renew Mirsa itself.")
+    static var description = IntentDescription("Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Only when expiring within (days, 0 = all)", default: 2) var withinDays: Int
@@ -19,7 +19,7 @@ struct RefreshAppsIntent: AppIntent {
         await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
             store: AppsStore.shared, vm: vm,
-            withinDays: withinDays > 0 ? withinDays : nil, includeSelf: false)
+            withinDays: withinDays > 0 ? withinDays : nil, includeSelf: true, returnWhenSelfAccepted: true)
         return .result(value: result.succeeded, dialog: IntentDialog(stringLiteral: result.message))
     }
 }
@@ -46,6 +46,10 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                     ],
                     shortTitle: "Renew All Apps",
                     systemImageName: "arrow.clockwise")
+        AppShortcut(intent: RenewMirsaIntent(),
+                    phrases: ["Renew Mirsa itself with \(.applicationName)"],
+                    shortTitle: "Renew Mirsa",
+                    systemImageName: "arrow.clockwise.circle.fill")
         AppShortcut(intent: RefreshAppIntent(),
                     phrases: [
                         "Renew an app with \(.applicationName)",
@@ -145,7 +149,7 @@ struct RefreshAppIntent: AppIntent {
 
 struct RefreshAllAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew installed apps in the background. Connect LocalDevVPN first. Open Mirsa to renew Mirsa itself.")
+    static var description = IntentDescription("Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch.")
     static var openAppWhenRun = false
 
     @MainActor
@@ -156,7 +160,10 @@ struct RefreshAllAppsIntent: AppIntent {
         }
         await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: vm, containerPolicy: .all, includeSelf: false)
+            store: AppsStore.shared, vm: vm, containerPolicy: .all, includeSelf: true, returnWhenSelfAccepted: true)
+        if result.pendingSelf {
+            return .result(value: false, dialog: IntentDialog(stringLiteral: result.message))
+        }
         let succeeded = result.succeeded
         let message = result.message
         let center = UNUserNotificationCenter.current()
@@ -167,6 +174,34 @@ struct RefreshAllAppsIntent: AppIntent {
             try? await center.add(UNNotificationRequest(identifier: "mirsa.refresh-all", content: content, trigger: nil))
         }
         return .result(value: succeeded, dialog: IntentDialog(stringLiteral: message))
+    }
+}
+
+/// Put this action LAST. Accepted is pending, never a completed-renewal claim.
+struct RenewMirsaIntent: AppIntent {
+    static var title: LocalizedStringResource { "Renew Mirsa" }
+    static var description = IntentDescription("Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch.")
+    static var openAppWhenRun = false
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let vm = AppViewModel.shared ?? AppViewModel()
+        let store = AppsStore.shared
+        vm.refreshNetworkStatus()
+        guard vm.vpnUp else {
+            throw MirsaNativeRefreshError.failed("Enable LocalDevVPN and check your pairing file.")
+        }
+        guard store.busy == nil else {
+            throw MirsaNativeRefreshError.failed("Mirsa is busy. Try again later.")
+        }
+        if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
+            _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
+        }
+        guard await store.ensureSession() else {
+            throw MirsaNativeRefreshError.failed(store.error ?? L.t("err.notSignedIn"))
+        }
+        try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm, returnWhenAccepted: true)
+        return .result(dialog: IntentDialog(stringLiteral: "Mirsa renewal accepted by the device. Completion will be checked next launch."))
     }
 }
 

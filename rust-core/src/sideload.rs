@@ -514,6 +514,9 @@ async fn install(
     logger: &Logger,
     progress: impl Fn(f64, &str) + Send + Sync + Clone + 'static,
 ) -> Result<serde_json::Value, String> {
+    let return_when_accepted = install_intent == "selfRenew60";
+    // Same strict paired identity/signing checks as the foreground renewal.
+    let install_intent = if return_when_accepted { "selfRenew54".to_string() } else { install_intent };
     let _install_guard = install_lock().lock().await;
     let workspace = crate::install_workspace::InstallWorkspace::new()?;
     let prepared = if Path::new(&app_path).extension().and_then(|e| e.to_str()) == Some("app") {
@@ -626,10 +629,10 @@ async fn install(
     let cb = move |pct: u64| p4(0.5 + (pct as f64 / 100.0) * 0.5, "Installing");
     let res = match tunnel {
         AppDeviceTunnel::Rsd { mut adapter, mut handshake } => {
-            isideload::sideload::install::install_app_rsd(&mut adapter, &mut handshake, &signed, cb).await
+            isideload::sideload::install::install_app_rsd_mode(&mut adapter, &mut handshake, &signed, cb, return_when_accepted).await
         }
         AppDeviceTunnel::Lockdown { provider, .. } => {
-            isideload::sideload::install::install_app(&provider, &signed, cb).await
+            isideload::sideload::install::install_app_mode(&provider, &signed, cb, return_when_accepted).await
         }
     };
     // The pinned native pipeline awaits recursive AFC upload and closes each
@@ -644,9 +647,10 @@ async fn install(
         if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }
         format!("Install failed: {reason}")
     })?;
-    progress(1.0, "Done");
+    if !return_when_accepted { progress(1.0, "Done"); }
 
     Ok(serde_json::json!({
+        "install_accepted": return_when_accepted,
         "bundle_id": bundle_id,
         "name": info.get("CFBundleDisplayName").or_else(|| info.get("CFBundleName")).and_then(|v| v.as_string()).unwrap_or_default(),
         "version": info.get("CFBundleShortVersionString").and_then(|v| v.as_string()).unwrap_or_default(),
@@ -1019,7 +1023,7 @@ pub unsafe extern "C" fn al_sl_install_intent43(
     let c = SendPtr(ctx as usize);
     let pcb = progress_cb.map(|f| SendPtr(f as usize));
     let res = guarded("al_sl_install_intent43", move || {
-        if !matches!(intent.as_str(), "freshInstall" | "updateInstall" | "setupInstall45" | "selfRenew54") {
+        if !matches!(intent.as_str(), "freshInstall" | "updateInstall" | "setupInstall45" | "selfRenew54" | "selfRenew60") {
             return Err("Explicit install intent must be freshInstall, updateInstall, setupInstall45 or selfRenew54.".into());
         }
         let logger = Logger { cb: log_cb, ctx: c.0 as *mut c_void };

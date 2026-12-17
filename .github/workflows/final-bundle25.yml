@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.59"
+  MIRSA_RELEASE_BUILD: "8.544.60"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -334,6 +334,8 @@ jobs:
           python3 scripts/test-update-profile-routing46.py
           python3 scripts/test-setup-runtime45.py
           python3 scripts/test-prepare-setup45.py
+      - name: Test .60 daemon acceptance without waiting for self replacement
+        run: cargo test --manifest-path rust-core/vendor/idevice/Cargo.toml --features installation_proxy --lib self_renew60_acceptance_tests
       - name: Build Rust device library
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"

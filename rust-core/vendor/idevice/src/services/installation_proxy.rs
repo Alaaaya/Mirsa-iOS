@@ -279,6 +279,24 @@ impl InstallationProxyClient {
         self.watch_completion(callback, state).await
     }
 
+    /// Submit a fully staged self replacement, then await the first daemon
+    /// progress response, NOT install completion. Sending bytes alone is not
+    /// acceptance. The caller must retain a pending next-launch receipt.
+    pub async fn install_until_accepted(
+        &mut self,
+        package_path: impl Into<String>,
+        options: Option<plist::Value>,
+    ) -> Result<(), IdeviceError> {
+        let command = crate::plist!({
+            "Command": "Install",
+            "ClientOptions": options.unwrap_or(plist::Value::Dictionary(Dictionary::new())),
+            "PackagePath": package_path.into(),
+        });
+        self.idevice.send_plist(command).await?;
+        let response = self.idevice.read_plist().await?;
+        validate_install_acceptance(&response)
+    }
+
     /// Upgrades an existing application on the device
     ///
     /// # Arguments
@@ -539,6 +557,39 @@ impl InstallationProxyClient {
             }
         }
         Ok(())
+    }
+}
+
+/// Fail closed on daemon errors, missing status or malformed acknowledgments.
+fn validate_install_acceptance(response: &Dictionary) -> Result<(), IdeviceError> {
+    if let Some(error) = operation_error(response) {
+        return Err(InstallationProxyError::OperationFailed(error).into());
+    }
+    match response.get("Status").and_then(plist::Value::as_string) {
+        Some(status) if !status.is_empty() && status != "Error" => Ok(()),
+        _ => Err(IdeviceError::UnexpectedResponse("install acceptance missing daemon status".into())),
+    }
+}
+
+#[cfg(test)]
+mod self_renew60_acceptance_tests {
+    use super::*;
+    #[test]
+    fn daemon_progress_is_acceptance_not_completion() {
+        let d = crate::plist!({"Status": "CreatingStagingDirectory", "PercentComplete": 5u64});
+        assert!(validate_install_acceptance(d.as_dictionary().unwrap()).is_ok());
+    }
+    #[test]
+    fn error_is_not_acceptance_even_with_status() {
+        let d = crate::plist!({"Status": "Complete", "Error": "ApplicationVerificationFailed"});
+        assert!(validate_install_acceptance(d.as_dictionary().unwrap()).is_err());
+    }
+    #[test]
+    fn empty_or_percentage_only_is_not_acceptance() {
+        for d in [crate::plist!({}), crate::plist!({"PercentComplete": 2u64}),
+                  crate::plist!({"Status": ""}), crate::plist!({"Status": "Error"})] {
+            assert!(validate_install_acceptance(d.as_dictionary().unwrap()).is_err());
+        }
     }
 }
 

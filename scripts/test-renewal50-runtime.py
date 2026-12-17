@@ -37,6 +37,7 @@ struct ManagedApp { let name: String; let location: Location }
     var error: String?
     var busy: String?
     var installedSelfBundleID: String?
+    var selfRenewAccepted = false
     var apps: [ManagedApp] = []
     var report = RefreshReport()
     var changedContainers: [ContainerResignResult] = []
@@ -53,10 +54,10 @@ struct ManagedApp { let name: String; let location: Location }
         if renewContainers { changedCalls += 1; result.containers = changedContainers }
         return result
     }
-    func resign(_ app: ManagedApp) async -> ContainerResignOutcome {
+    func resign(_ app: ManagedApp, editBeforeSigning: Bool = false) async -> ContainerResignOutcome {
         resignCalls += 1; return outcomes.removeFirst()
     }
-    func installSelf(vm: AppViewModel?, from: URL?, feedback: Bool) async { installCalls += 1 }
+    func installSelf(vm: AppViewModel?, from: URL?, feedback: Bool, returnWhenAccepted: Bool = false) async { installCalls += 1; if returnWhenAccepted { selfRenewAccepted = true; installedSelfBundleID = "fixture.mirsa" } }
 }
 '''
 checks = r'''

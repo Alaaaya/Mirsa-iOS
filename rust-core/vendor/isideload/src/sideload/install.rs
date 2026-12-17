@@ -26,6 +26,15 @@ pub async fn install_app(
     app_path: &Path,
     progress_callback: impl Fn(u64) + Send + Sync,
 ) -> Result<(), Report> {
+    install_app_mode(provider, app_path, progress_callback, false).await
+}
+
+pub async fn install_app_mode(
+    provider: &impl IdeviceProvider,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    return_when_accepted: bool,
+) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect(provider)
         .await
         .map_err(Error::IdeviceError)?;
@@ -57,6 +66,15 @@ pub async fn install_app(
         "PackageType": "Developer"
     });
 
+    if return_when_accepted {
+        // AFC recursion above has closed every remote file. installd now owns
+        // the staged bytes; local workspace and app process can go away.
+        instproxy_client.install_until_accepted(
+            dir, Some(plist::Value::Dictionary(options))
+        ).await.map_err(Error::IdeviceError)?;
+        return Ok(());
+    }
+
     instproxy_client
         .install_with_callback(
             dir,
@@ -79,6 +97,16 @@ pub async fn install_app_rsd(
     handshake: &mut RsdHandshake,
     app_path: &Path,
     progress_callback: impl Fn(u64) + Send + Sync,
+) -> Result<(), Report> {
+    install_app_rsd_mode(provider, handshake, app_path, progress_callback, false).await
+}
+
+pub async fn install_app_rsd_mode(
+    provider: &mut impl RsdProvider,
+    handshake: &mut RsdHandshake,
+    app_path: &Path,
+    progress_callback: impl Fn(u64) + Send + Sync,
+    return_when_accepted: bool,
 ) -> Result<(), Report> {
     let mut afc_client = AfcClient::connect_rsd(provider, handshake)
         .await
@@ -110,6 +138,15 @@ pub async fn install_app_rsd(
     let options = plist!(dict {
         "PackageType": "Developer"
     });
+
+    if return_when_accepted {
+        // AFC recursion above has closed every remote file. installd now owns
+        // the staged bytes; local workspace and app process can go away.
+        instproxy_client.install_until_accepted(
+            dir, Some(plist::Value::Dictionary(options))
+        ).await.map_err(Error::IdeviceError)?;
+        return Ok(());
+    }
 
     instproxy_client
         .install_with_callback(

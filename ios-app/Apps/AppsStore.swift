@@ -2386,7 +2386,14 @@ final class AppsStore: ObservableObject {
 
     /// Container apps must be signed by the same team as the AirCard that loads
     /// them. This installs a copy of AirCard signed with the user's Apple ID.
-    func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true) async {
+    private(set) var selfRenewAccepted = false
+    func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true,
+                     returnWhenAccepted: Bool = false) async {
+        selfRenewAccepted = false
+        if returnWhenAccepted && (source != nil || Self.isSetupMode || MirsaInstallMode.ownCertificate) {
+            error = "Background self-renew requires the installed Mirsa and its paired Apple ID session."
+            return
+        }
         guard containerOperationsAllowed(), !pendingInstallInProgress,
               containerReplacementInFlight == nil, pending?.replacingContainerID == nil,
               deletingApps.isEmpty else {
@@ -2437,7 +2444,7 @@ final class AppsStore: ObservableObject {
                     // Retain an independent copy until the callback retry finishes.
                     let retained = try source.map { try VPNRetrySource(source: $0) }
                     vpnRetry = { [weak self, weak vm, retained] in
-                        await self?.installSelf(vm: vm, from: retained?.app, feedback: feedback)
+                        await self?.installSelf(vm: vm, from: retained?.app, feedback: feedback, returnWhenAccepted: returnWhenAccepted)
                     }
                 } catch { self.error = error.localizedDescription }
             }
@@ -2506,7 +2513,7 @@ final class AppsStore: ObservableObject {
                 defaults.removeObject(forKey: "mirsa.install.selfPreviousBuild")
             }
             let path = copy.path
-            let selfIntent = Self.isSetupMode ? "setupInstall45" : (source == nil ? "selfRenew54" : "updateInstall")
+            let selfIntent = Self.isSetupMode ? "setupInstall45" : (source == nil ? (returnWhenAccepted ? "selfRenew60" : "selfRenew54") : "updateInstall")
             let o = try await Task.detached {
                 try SideloadService.install(appPath: path, explicitIntent: selfIntent) { f, stage in
                     Task { @MainActor in
@@ -2522,6 +2529,14 @@ final class AppsStore: ObservableObject {
                     }
                 }
             }.value
+            if returnWhenAccepted {
+                guard o["install_accepted"] as? Bool == true else {
+                    throw SideloadError.message("The device did not acknowledge self-renewal.")
+                }
+                selfRenewAccepted = true
+                installedSelfBundleID = o["bundle_id"] as? String
+                return
+            }
             installedSelfBundleID = o["bundle_id"] as? String
             needsRepair = false
             toast = L.f("toast.installed", "Mirsa")

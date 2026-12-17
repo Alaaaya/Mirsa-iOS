@@ -21,12 +21,13 @@ class Contracts(unittest.TestCase):
         self.assertNotIn("unsafeURLRelaunch", confirm)
         self.assertIn("if MirsaRelaunchSelf(token) != 0", confirm)
         self.assertIn("d.synchronize()", confirm)
-    def test_shortcuts_exclude_self_at_both_entry_points(self):
+    def test_shortcuts_submit_self_last_at_both_entry_points(self):
         intents = read("ios-app/Apps/AppsIntents.swift")
         for start, end in [("struct RefreshAppsIntent:", "struct MirsaAppShortcuts:"),
                            ("struct RefreshAllAppsIntent:", "struct OpenAppInMirsaIntent:")]:
             body = intents[intents.index(start):intents.index(end)]
-            self.assertEqual(body.count("includeSelf: false"), 2)
+            self.assertEqual(body.count("includeSelf: false"), 1)
+            self.assertIn("includeSelf: true, returnWhenSelfAccepted: true", body)
             self.assertIn("openAppWhenRun", body)
             self.assertNotIn("openAppWhenRun = true", body)
         updater = read("ios-app/Apps/AutoUpdateNative.swift")
