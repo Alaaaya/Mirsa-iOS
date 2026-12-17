@@ -596,6 +596,7 @@ jobs:
           bash scripts/prepare-privatekits-sdk.sh iphonesimulator
           brew install xcodegen
           xcodegen generate
+          python3 scripts/test-hosted-test-sources62.py --project Mirsa.xcodeproj/project.pbxproj
           python3 scripts/configure-ui-language-tests.py
           mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
           cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved

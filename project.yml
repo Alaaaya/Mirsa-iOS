@@ -152,6 +152,18 @@ targets:
           # Standalone @main harness, executed by test-portablebackup43-ownership.py.
           # Its draft-writer stub must not shadow Mirsa in hosted XCTest.
           - PortableBackup43OwnershipTests.swift
+          # Standalone executable fixtures retain their dedicated runners. They
+          # define @main/main or fixture-only host anchor ABI, never XCTest cases.
+          - MirsaGuestFileInventory55Tests.swift
+          - MirsaIGQuarantineCoordinator55Tests.swift
+          - MirsaIGQuarantineDurableTests.swift
+          - MirsaIGQuarantineTests.swift
+          - MirsaStorageNativeMemory55.swift
+          - MirsaTrustedHelpersAnchor55.swift
+          - MirsaInstallOwnership56Tests.c
+          - MirsaLaunchGenerationRegression.c
+          - MirsaNotesReadProbeCoreTests.c
+          - MirsaTrustedHelpersAnchor55.c
           - "[Ff]ixtures/foreground/**"
           - "[Ff]ixtures/tendies/**"
           - "[Ff]ixtures/generic-injection25/**"

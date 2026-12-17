@@ -1,5 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
 import Glibc
+#endif
 import ZIPFoundation
 @_silgen_name("FixtureCapture") private func capture(_ path: UnsafePointer<CChar>, _ invalid: Int32)
 @_silgen_name("FixtureAncestorAttempts") private func attempts() -> Int32
