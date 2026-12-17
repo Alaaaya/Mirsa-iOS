@@ -201,6 +201,7 @@ dependencies = [
  "sha2 0.10.9",
  "sha2 0.11.1",
  "spki 0.7.3",
+ "tempfile",
  "thiserror",
  "x509-cert 0.2.5",
 ]

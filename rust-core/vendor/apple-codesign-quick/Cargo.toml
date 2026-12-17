@@ -94,3 +94,6 @@ version = "0.2.5"
 
 [dependencies.crc32fast]
 version = "1.4"
+
+[dependencies.tempfile]
+version = "3"

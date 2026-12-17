@@ -437,7 +437,7 @@ fn hash_code_pages(code: &[u8]) -> Vec<CodePageHashes> {
     let pages = code.len().div_ceil(CODEDIRECTORY_PAGE_SIZE);
     let mut hashes = vec![CodePageHashes::default(); pages];
 
-    if pages < 8 {
+    if pages <= CODEDIRECTORY_PARALLEL_HASH_PAGES {
         for (hash, page) in hashes.iter_mut().zip(code.chunks(CODEDIRECTORY_PAGE_SIZE)) {
             *hash = hash_code_page(page);
         }
@@ -642,6 +642,31 @@ fn push_be_u64(out: &mut Vec<u8>, value: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "explicit release-mode host timing, not an iOS/device benchmark"]
+    fn profile62_code_directory_hashing() {
+        use std::time::Instant;
+        for size in [4096usize, 65536, 262144, 1048576, 67108864] {
+            let data = vec![0xa7; size];
+            // Warm the pool so its one-off setup isn't misreported as hashing.
+            std::hint::black_box(hash_code_pages(&data));
+            let start = Instant::now();
+            let parallel = hash_code_pages(&data);
+            let parallel_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            let serial: (Vec<[u8;20]>, Vec<[u8;32]>) = data.chunks(CODEDIRECTORY_PAGE_SIZE).map(|page| -> ([u8;20], [u8;32]) {
+                (sha1::Sha1::digest(page).into(), sha2::Sha256::digest(page).into())
+            }).unzip();
+            let serial_ms = start.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(parallel.len(), serial.0.len());
+            for (index, pair) in parallel.iter().enumerate() {
+                assert_eq!(pair.sha1, serial.0[index]);
+                assert_eq!(pair.sha256, serial.1[index]);
+            }
+            println!("hash62 bytes={} threads={} parallel_ms={:.3} serial_ms={:.3} exact_digest_parity=true", size, rayon::current_num_threads(), parallel_ms, serial_ms);
+        }
+    }
 
     #[test]
     fn der_entitlements_use_apple_versioned_application_envelope() {

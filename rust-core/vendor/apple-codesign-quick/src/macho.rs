@@ -125,9 +125,9 @@ impl<'a> MachOSigningConfig<'a> {
 }
 
 pub fn sign_macho_file(path: &Path, config: &MachOSigningConfig<'_>) -> Result<()> {
-    // Large files hold a full owned copy while the signature is built, so
-    // only two may sign at once (audit s-2). The permit covers the whole
-    // call, including the fat-arch fan-out below.
+    // Bound large-file concurrency even on the COW path: signature growth
+    // and fat rebuilding can still require an owned buffer. The permit covers
+    // the whole call, including the fat-arch fan-out below.
     let size = fs::metadata(path)
         .map_err(|source| CodeSignError::io(path, source))?
         .len();
@@ -136,6 +136,20 @@ pub fn sign_macho_file(path: &Path, config: &MachOSigningConfig<'_>) -> Result<(
     // file-backed and reclaimable under pressure, while the Vec copy below
     // is the only anonymous memory this call holds.
     let mapped = read_file_bytes(path)?;
+    // Thin executables keep untouched pages file-backed. Mutations are private
+    // COW pages; unsupported mappings and signature growth retain the safe owned
+    // fallback. Fat rebuilding still needs an owned output buffer.
+    if parse_fat_arches(path, mapped.as_slice())?.is_none() {
+        let file = fs::File::open(path).map_err(|e| CodeSignError::io(path, e))?;
+        // SAFETY: same immutable-source contract as read_file_bytes. MAP_PRIVATE
+        // never changes the source. Output is atomically replaced below, never
+        // truncated while either input mapping remains live.
+        if let Ok(map) = unsafe { memmap2::MmapOptions::new().map_copy(&file) } {
+            let signed = sign_thin_storage(path, SigningBytes::Mapped { len: map.len(), map }, config)?;
+            write_signed_file(path, &signed.data)?;
+            return Ok(());
+        }
+    }
     let signed = sign_macho_owned(path, mapped.as_slice().to_vec(), config)?;
     write_signed_file(path, &signed)?;
     Ok(())
@@ -160,13 +174,17 @@ fn write_signed_file(path: &Path, bytes: &[u8]) -> Result<()> {
     let canonical = fs::canonicalize(path).map_err(|e| CodeSignError::io(path, e))?;
     // Invalidate any previous hint before truncation or a fallible write.
     if let Ok(mut writes) = signed_writes().lock() { writes.remove(&canonical); }
-    let mut file = fs::File::create(path).map_err(|e| CodeSignError::io(path, e))?;
+    let permissions = fs::metadata(&canonical).map_err(|e| CodeSignError::io(path, e))?.permissions();
+    let parent = canonical.parent().ok_or_else(|| CodeSignError::macho(path, "missing signed file parent"))?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| CodeSignError::io(path, e))?;
+    file.as_file().set_permissions(permissions).map_err(|e| CodeSignError::io(path, e))?;
     let mut crc = crc32fast::Hasher::new();
     for chunk in bytes.chunks(1 << 20) {
         file.write_all(chunk).map_err(|e| CodeSignError::io(path, e))?;
         crc.update(chunk);
     }
     file.flush().map_err(|e| CodeSignError::io(path, e))?;
+    file.persist(&canonical).map_err(|e| CodeSignError::io(path, e.error))?;
     if let Ok(mut writes) = signed_writes().lock() {
         // Eviction loses only the optimization; no filesystem sidecars.
         if writes.len() >= 4096 { writes.clear(); }
@@ -183,7 +201,7 @@ pub fn sign_macho_data(
     if let Some(fat_arches) = parse_fat_arches(path, data)? {
         sign_fat_macho(path, data, fat_arches, config)
     } else {
-        Ok(sign_thin_macho(path, data.to_vec(), config)?.data)
+        Ok(sign_thin_macho(path, data.to_vec(), config)?.data.into_vec())
     }
 }
 
@@ -195,7 +213,7 @@ fn sign_macho_owned(
     if let Some(fat_arches) = parse_fat_arches(path, &data)? {
         sign_fat_macho(path, &data, fat_arches, config)
     } else {
-        Ok(sign_thin_macho(path, data, config)?.data)
+        Ok(sign_thin_macho(path, data, config)?.data.into_vec())
     }
 }
 
@@ -215,7 +233,7 @@ fn sign_fat_macho(
                 cputype: signed.cputype,
                 cpusubtype: signed.cpusubtype,
                 align: arch.align,
-                data: signed.data,
+                data: signed.data.into_vec(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -226,6 +244,14 @@ fn sign_fat_macho(
 fn sign_thin_macho(
     path: &Path,
     data: Vec<u8>,
+    config: &MachOSigningConfig<'_>,
+) -> Result<SignedThin> {
+    sign_thin_storage(path, SigningBytes::Owned(data), config)
+}
+
+fn sign_thin_storage(
+    path: &Path,
+    data: SigningBytes,
     config: &MachOSigningConfig<'_>,
 ) -> Result<SignedThin> {
     let mut macho = ThinMachO::parse(path, data)?;
@@ -313,10 +339,51 @@ fn next_reservation(current: usize, actual: usize) -> usize {
     align_to(doubled.max(actual), 4096)
 }
 
+/// A thin file only dirties load-command and signature pages. Keep the rest
+/// reclaimable instead of materializing a second full executable in anonymous RAM.
+#[derive(Debug)]
+enum SigningBytes {
+    Owned(Vec<u8>),
+    Mapped { map: memmap2::MmapMut, len: usize },
+}
+impl std::ops::Deref for SigningBytes {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self { Self::Owned(v) => v, Self::Mapped { map, len } => &map[..*len] }
+    }
+}
+impl std::ops::DerefMut for SigningBytes {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        match self { Self::Owned(v) => v, Self::Mapped { map, len } => &mut map[..*len] }
+    }
+}
+impl SigningBytes {
+    fn truncate(&mut self, end: usize) {
+        match self { Self::Owned(v) => v.truncate(end), Self::Mapped { len, .. } => *len = (*len).min(end) }
+    }
+    fn resize(&mut self, end: usize, value: u8) {
+        if let Self::Mapped { map, len } = self {
+            if end <= map.len() {
+                if end > *len { map[*len..end].fill(value); }
+                *len = end;
+                return;
+            }
+            // No unsafe over-file mapping. Allocation is required only when a
+            // new signature cannot fit the existing mapped file allocation.
+            let mut owned = map[..*len].to_vec();
+            owned.resize(end, value);
+            *self = Self::Owned(owned);
+        } else if let Self::Owned(v) = self { v.resize(end, value); }
+    }
+    fn into_vec(self) -> Vec<u8> {
+        match self { Self::Owned(v) => v, Self::Mapped { map, len } => map[..len].to_vec() }
+    }
+}
+
 #[derive(Debug)]
 struct ThinMachO {
     path: PathBuf,
-    data: Vec<u8>,
+    data: SigningBytes,
     cputype: i32,
     cpusubtype: i32,
     filetype: u32,
@@ -336,7 +403,7 @@ struct SegmentBounds {
 }
 
 impl ThinMachO {
-    fn parse(path: &Path, data: Vec<u8>) -> Result<Self> {
+    fn parse(path: &Path, data: SigningBytes) -> Result<Self> {
         ensure_len(path, &data, 28, "Mach-O header")?;
 
         let magic = LittleEndian::read_u32(&data[0..4]);
@@ -739,7 +806,7 @@ impl ThinMachO {
 struct SignedThin {
     cputype: i32,
     cpusubtype: i32,
-    data: Vec<u8>,
+    data: SigningBytes,
 }
 
 #[derive(Clone, Debug)]
@@ -1094,6 +1161,99 @@ mod tests {
             assert_eq!(&out[off+256..off+384],&thin[256..384]);
             assert_eq!(LittleEndian::read_u32(&out[off+208..off+212]),1);
         }}
+    }
+
+    #[test]
+    #[ignore = "explicit 128 MiB release-mode Linux host timing, not iOS"]
+    fn profile62_mapped_vs_owned_file_signing() {
+        use std::time::Instant;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Executable");
+        let limit = 128usize << 20;
+        let mut seed = minimal_macho_with_empty_signature();
+        seed.resize(limit, 0);
+        write_segment_64(&mut seed, 32, "__TEXT", 0, limit as u64);
+        write_segment_64(&mut seed, 104, "__LINKEDIT", limit as u64, 0);
+        LittleEndian::write_u32(&mut seed[184..188], limit as u32);
+        let ent = Dictionary::new();
+        let config = MachOSigningConfig::new("com.test.timing62", "TEAM", &ent, None);
+        let seed = sign_macho_data(&path, &seed, &config).unwrap();
+        for round in 0..3 {
+            fs::write(&path, &seed).unwrap();
+            let mapped = read_file_bytes(&path).unwrap();
+            let start = Instant::now();
+            let old = sign_macho_owned(&path, mapped.as_slice().to_vec(), &config).unwrap();
+            write_signed_file(&path, &old).unwrap();
+            let old_ms = start.elapsed().as_secs_f64() * 1000.0;
+            drop(mapped);
+            fs::write(&path, &seed).unwrap();
+            let start = Instant::now();
+            sign_macho_file(&path, &config).unwrap();
+            let new_ms = start.elapsed().as_secs_f64() * 1000.0;
+            assert_eq!(fs::read(&path).unwrap(), old);
+            println!("sign62 host_linux=true round={} bytes={} owned_ms={:.3} mapped_ms={:.3} exact_output_parity=true", round, seed.len(), old_ms, new_ms);
+        }
+    }
+
+    #[test]
+    fn mapped62_resign_matches_owned_without_materializing_executable() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Executable");
+        let ent = Dictionary::new();
+        let config = MachOSigningConfig::new("com.test.cow", "TEAM", &ent, None);
+        let original = sign_macho_data(&path, &minimal_macho_with_empty_signature(), &config).unwrap();
+        fs::write(&path, &original).unwrap();
+        let file = fs::File::open(&path).unwrap();
+        let map = unsafe { memmap2::MmapOptions::new().map_copy(&file).unwrap() };
+        let signed = sign_thin_storage(&path, SigningBytes::Mapped { map, len: original.len() }, &config).unwrap();
+        assert!(matches!(&signed.data, SigningBytes::Mapped { .. }), "existing signature must remain mapped");
+        let expected = sign_macho_data(&path, &original, &config).unwrap();
+        assert_eq!(&*signed.data, expected.as_slice());
+        assert_eq!(fs::read(&path).unwrap(), original, "private changes must not touch source");
+        // The mapping stays live across replacement: never truncate its inode.
+        write_signed_file(&path, &signed.data).unwrap();
+        assert_eq!(&*signed.data, fs::read(&path).unwrap());
+        assert_eq!(take_signed_write_crc(&path), Some((expected.len() as u64, crc32fast::hash(&expected))));
+    }
+
+    #[test]
+    fn mapped62_signature_growth_falls_back_safely_and_file_path_matches() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Executable");
+        let original = minimal_macho_with_empty_signature();
+        fs::write(&path, &original).unwrap();
+        let ent = Dictionary::new();
+        let config = MachOSigningConfig::new("com.test.growth", "TEAM", &ent, None);
+        let file = fs::File::open(&path).unwrap();
+        let map = unsafe { memmap2::MmapOptions::new().map_copy(&file).unwrap() };
+        let signed = sign_thin_storage(&path, SigningBytes::Mapped { map, len: original.len() }, &config).unwrap();
+        assert!(matches!(&signed.data, SigningBytes::Owned(_)));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        let expected = sign_macho_data(&path, &original, &config).unwrap();
+        assert_eq!(&*signed.data, expected.as_slice());
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        }
+        sign_macho_file(&path, &config).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o750);
+        }
+    }
+
+    #[test]
+    fn mapped62_failed_sign_keeps_original_bytes_and_no_hint() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Executable");
+        let original = minimal_macho_without_signature(0);
+        fs::write(&path, &original).unwrap();
+        let ent = Dictionary::new();
+        let config = MachOSigningConfig::new("com.test.failure", "TEAM", &ent, None);
+        assert!(sign_macho_file(&path, &config).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(take_signed_write_crc(&path), None);
     }
 
     #[test]
