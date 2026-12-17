@@ -92,4 +92,7 @@ tar="0.4"
 flate2="1"
 lzma-rust2={version="0.22",default-features=false,features=["std","xz"]}
 ''')
+    # Compile against the same signer used by the extracted production packer.
+    with (work/'Cargo.toml').open('a') as manifest:
+        manifest.write('apple-codesign-quick = { path = "' + str(ROOT/'rust-core/vendor/apple-codesign-quick') + '" }\n')
     subprocess.run(['cargo','run','--quiet','--manifest-path',str(work/'Cargo.toml'),'--',str(work/'fixtures'),str(ROOT/'ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib'),*sys.argv[1:]],check=True,env={**os.environ,'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_TARGET_DIR':os.environ.get('MIRSA_ORDINAL_TEST_TARGET',str(work/'target'))})
