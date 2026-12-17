@@ -114,6 +114,8 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
     }
     @discardableResult
     static func install(source: URL, sourceIsArchive: Bool = false, control: PersonalSigningControl = PersonalSigningControl(), material explicitMaterial: PersonalIdentityVault.Material? = nil, options explicitOptions: PersonalProjectOptions? = nil, projectID: UUID? = nil, progress: ((Double) -> Void)? = nil, signingProgress: ((PersonalSigningEvent) -> Void)? = nil, retainedArchive: ((URL) -> Void)? = nil, certificateSlotID: String? = nil, autoUpdateSourceBundleID: String? = nil, autoUpdatePendingImport: PendingImport? = nil) async throws -> PersonalProfileVerification {
+        let eventRelay = MirsaSigningEventRelay62 { event in signingProgress?(event) }
+        defer { eventRelay.finish() }
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -141,9 +143,9 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         cleanupBatch.append(stage)
         signingProgress?(PersonalSigningEvent(stage: .preparing, diagnosticLine: "[mirsa-time] temp-create-ota-including-registry-lock \(String(format: "%.6f", ProcessInfo.processInfo.systemUptime - tempStarted))s"))
         try fm.createDirectory(at: stage.appendingPathComponent("Payload"), withIntermediateDirectories: true)
-        let input = try await Task.detached {
+        let input = try await Task.detached(priority: .utility) {
             let previous = RuntimeOriginalIPA.installDiagnosticSink { line in
-                Task { @MainActor in signingProgress?(PersonalSigningEvent(stage: .preparing, diagnosticLine: line)) }
+                eventRelay.submit(PersonalSigningEvent(stage: .preparing, diagnosticLine: line))
             }
             defer { RuntimeOriginalIPA.restoreDiagnosticSink(previous) }
             RuntimeOriginalIPA.diagnosticEnvironment(source, stage: stage, label: "input")
@@ -162,9 +164,10 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         let signingOptions = options
         let signed = try await PersonalEncryptionWarning.signWithConsent { consent in
             try PersonalCertificateSigner.sign(ipa: input, material: material, pairingPath: "", options: signingOptions, cachedUDID: device, control: control, allowEncryptedSigning: consent, cleanupBatch: cleanupBatch) { event in
-                Task { @MainActor in signingProgress?(event) }
+                eventRelay.submit(event)
             }
         }
+        eventRelay.flush()
         signingProgress?(PersonalSigningEvent(stage: .packaging, fraction: 1))
         let postSignStarted = ProcessInfo.processInfo.systemUptime
         func postSignTiming(_ name: String, _ start: TimeInterval) {
@@ -172,14 +175,15 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
                 "[mirsa-time] post-sign " + name + " " + String(format: "%.6f", ProcessInfo.processInfo.systemUptime - start) + "s"))
         }
         let kept: URL
-        do { kept = try await Task.detached {
+        do { kept = try await Task.detached(priority: .utility) {
                 let previous = RuntimeOriginalIPA.installDiagnosticSink { line in
                     let event = PersonalSigningEvent(stage: .packaging, diagnosticLine: line)
-                    Task { @MainActor in signingProgress?(event) }
+                    eventRelay.submit(event)
                 }
                 defer { RuntimeOriginalIPA.restoreDiagnosticSink(previous) }
                 return try CertificateInstall.retain(signed.url, signedInfoPlist: signed.signedInfoPlist)
             }.value
+            eventRelay.flush()
             postSignTiming("retain-move-and-proof-rehashes", postSignStarted)
         }
         catch { throw CertificateInstall.Failure.retained(CertificateInstall.retainedMessage(error, signed.url), signedURL: signed.url) }

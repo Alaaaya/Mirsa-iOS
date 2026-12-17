@@ -306,7 +306,7 @@ struct PersonalEncryptionWarning: Error, Decodable {
     // As before, an in-progress synchronous signing operation is not cancellable.
     private static func signOnWorker(_ operation: @escaping () throws -> PersonalCertificateSigner.Result) async throws -> PersonalCertificateSigner.Result {
         try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .utility).async {
                 do { continuation.resume(returning: try operation()) }
                 catch { continuation.resume(throwing: error) }
             }
