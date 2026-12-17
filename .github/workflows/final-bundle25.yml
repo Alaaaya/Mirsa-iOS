@@ -183,6 +183,7 @@ jobs:
           python3 scripts/test-mirsa59-source.py
           python3 scripts/test-background-renew-intents58.py
           python3 scripts/test-mirsa59-runtime.py
+          python3 scripts/test-ota60-diagnostics.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |

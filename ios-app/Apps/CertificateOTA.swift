@@ -7,6 +7,74 @@ enum MirsaInstallMode {
     static let key = "mirsa.install.mode"
     static var ownCertificate: Bool { UserDefaults.standard.string(forKey: key) == "certificate" }
 }
+/// Bounds each fallback phase independently, without waiting for a stuck child task.
+/// Logs contain phase/counters only, never tokens, signed URLs or response bodies.
+@MainActor final class OTAUploadWatchdog<T> {
+    private var continuation: CheckedContinuation<T, Error>?
+    private var worker: Task<Void, Never>?
+    private var timer: Task<Void, Never>?
+    private var finished = false
+    private var lastActivity = ProcessInfo.processInfo.systemUptime
+    private let started = ProcessInfo.processInfo.systemUptime
+
+    private func finish(_ result: Result<T, Error>) {
+        guard !finished else { return }
+        finished = true
+        let c = continuation; continuation = nil
+        worker?.cancel(); timer?.cancel()
+        worker = nil; timer = nil
+        c?.resume(with: result)
+    }
+    static func run(phase: String, idleTimeout: TimeInterval = 45, tick: TimeInterval = 5,
+                    diagnostic: @escaping (String) -> Void,
+                    operation: @escaping (@escaping () -> Void) async throws -> T) async throws -> T {
+        let box = OTAUploadWatchdog<T>()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { c in
+                box.continuation = c
+                diagnostic("[mirsa-time] ota upload-" + phase + " begin idle-limit=" + String(Int(idleTimeout)) + "s")
+                box.worker = Task { @MainActor in
+                    do {
+                        let value = try await operation {
+                            Task { @MainActor in box.lastActivity = ProcessInfo.processInfo.systemUptime }
+                        }
+                        guard !box.finished else { return }
+                        diagnostic("[mirsa-time] ota upload-" + phase + " complete")
+                        box.finish(.success(value))
+                    } catch {
+                        guard !box.finished else { return }
+                        let e = error as NSError
+                        var detail = " domain=" + e.domain + " code=" + String(e.code)
+                        if case OTAChunkError.server(let status) = error { detail += " http-status=" + String(status) }
+                        diagnostic("[mirsa-time] ota upload-" + phase + " failed" + detail)
+                        box.finish(.failure(error))
+                    }
+                }
+                box.timer = Task { @MainActor in
+                    while !Task.isCancelled {
+                        do { try await Task.sleep(nanoseconds: UInt64(tick * 1e9)) } catch { return }
+                        guard !box.finished else { return }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let idle = now - box.lastActivity
+                        diagnostic("[mirsa-time] ota upload-" + phase + " waiting elapsed=" + String(Int(now - box.started)) + "s idle=" + String(Int(idle)) + "s")
+                        if idle >= idleTimeout {
+                            diagnostic("[mirsa-time] ota upload-" + phase + " timeout domain=NSURLErrorDomain code=-1001")
+                            let message = personalText("Upload stalled during " + phase + ". No progress for 45 seconds. Try again.",
+                                "توقف الرفع بمرحلة " + phase + ". ما صار تقدم خلال 45 ثانية. جرب مرة تانية.")
+                            box.finish(.failure(NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue,
+                                userInfo: [NSLocalizedDescriptionKey: message])))
+                            return
+                        }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in box.finish(.failure(CancellationError())) }
+        }
+    }
+}
+
 final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
@@ -204,7 +272,12 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         let plan = try OTAChunkPlan(total: size)
         let auth = DiscoveryAuthClient(projectURL: URL(string: WebBackendConfig.defaultProject)!,
             publishableKey: WebBackendConfig.defaultPublishableKey, store: KeychainSessionStore(), http: SafeMetadataHTTP())
-        let token = try await auth.token(forceRefresh: false)
+        func uploadDiagnostic(_ line: String) {
+            signingProgress?(PersonalSigningEvent(stage: .uploading, diagnosticLine: line))
+        }
+        let token = try await OTAUploadWatchdog<String>.run(phase: "auth", diagnostic: uploadDiagnostic) { _ in
+            try await auth.token(forceRefresh: false)
+        }
         try control.checkpoint()
         try Task.checkCancellation()
         signingProgress?(PersonalSigningEvent(stage: .uploading))
@@ -214,7 +287,11 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
         }
         let manifestURL: URL
         do {
-            manifestURL = try await oracleUpload(file: kept, plan: plan, token: token, bundleID: bundleID, version: version, title: title, progress: uploadProgress)
+            manifestURL = try await OTAUploadWatchdog<URL>.run(phase: "oracle", diagnostic: uploadDiagnostic) { touch in
+                try await oracleUpload(file: kept, plan: plan, token: token, bundleID: bundleID, version: version, title: title) { fraction in
+                    touch(); uploadProgress(fraction)
+                }
+            }
         } catch {
             try control.checkpoint()
             try Task.checkCancellation()
@@ -226,7 +303,11 @@ final class OTANoRedirect: NSObject, URLSessionTaskDelegate {
                 }
                 throw error
             }
-            manifestURL = try await legacyUpload(file: kept, size: size, token: token, bundleID: bundleID, version: version, title: title)
+            manifestURL = try await OTAUploadWatchdog<URL>.run(phase: "legacy", diagnostic: uploadDiagnostic) { touch in
+                try await legacyUpload(file: kept, size: size, token: token, bundleID: bundleID, version: version, title: title) { fraction in
+                    touch(); uploadProgress(fraction)
+                }
+            }
         }
         try control.checkpoint()
         try Task.checkCancellation()
@@ -298,7 +379,9 @@ extension CertificateOTA {
               let target = try? OTAInstallLink.make(manifestURL: manifest) else { trace("manifest-build", manifestStarted, result: " failed"); server.stop(); return .manifestUnreachable }
         trace("manifest-build", manifestStarted)
         let preflightStarted = begin("https-manifest-preflight")
-        let reachable = await LocalOTAManifest.preflight(manifest, port: port)
+        let reachable = await LocalOTAManifest.preflight(manifest, port: port) { detail in
+            trace("https-manifest-preflight-detail", preflightStarted, result: " " + detail)
+        }
         trace("https-manifest-preflight", preflightStarted, result: reachable ? " reachable" : " unreachable")
         guard reachable else { server.stop(); return .manifestUnreachable }
         OTARouteLog.active?.stop(); OTARouteLog.active = server
@@ -361,15 +444,22 @@ extension CertificateOTA {
         let plan = try OTAChunkPlan(total: size)
         let auth = DiscoveryAuthClient(projectURL: URL(string: WebBackendConfig.defaultProject)!,
             publishableKey: WebBackendConfig.defaultPublishableKey, store: KeychainSessionStore(), http: SafeMetadataHTTP())
-        let token = try await auth.token(forceRefresh: false)
+        func uploadDiagnostic(_ line: String) { RuntimeOriginalIPA.diagnosticLine(line) }
+        let token = try await OTAUploadWatchdog<String>.run(phase: "auth", diagnostic: uploadDiagnostic) { _ in
+            try await auth.token(forceRefresh: false)
+        }
         let manifestURL: URL
         do {
-            manifestURL = try await oracleUpload(file: url, plan: plan, token: token, bundleID: identity.bundleID,
-                                                 version: identity.version, title: identity.title, progress: nil)
+            manifestURL = try await OTAUploadWatchdog<URL>.run(phase: "oracle", diagnostic: uploadDiagnostic) { touch in
+                try await oracleUpload(file: url, plan: plan, token: token, bundleID: identity.bundleID,
+                                       version: identity.version, title: identity.title) { _ in touch() }
+            }
         } catch {
             guard OTAFallbackPolicy.allows(error, size: size) else { throw error }
-            manifestURL = try await legacyUpload(file: url, size: size, token: token, bundleID: identity.bundleID,
-                                                 version: identity.version, title: identity.title)
+            manifestURL = try await OTAUploadWatchdog<URL>.run(phase: "legacy", diagnostic: uploadDiagnostic) { touch in
+                try await legacyUpload(file: url, size: size, token: token, bundleID: identity.bundleID,
+                                       version: identity.version, title: identity.title) { _ in touch() }
+            }
         }
         let target = try OTAInstallLink.make(manifestURL: manifestURL)
         guard await UIApplication.shared.open(target) else {
@@ -395,7 +485,7 @@ extension CertificateOTA {
             DispatchQueue.main.async { progress?(f) }
         }
     }
-    static func legacyUpload(file: URL, size: Int64, token: String, bundleID: String, version: String, title: String) async throws -> URL {
+    static func legacyUpload(file: URL, size: Int64, token: String, bundleID: String, version: String, title: String, progress: ((Double) -> Void)? = nil) async throws -> URL {
         let metadata: [String: Any] = ["bundleID": bundleID, "version": version, "title": title, "bytes": Int(size)]
         let data = try JSONSerialization.data(withJSONObject: metadata)
         var request = URLRequest(url: endpoint, timeoutInterval: 120)
@@ -407,7 +497,11 @@ extension CertificateOTA {
         request.setValue(String(decoding: data, as: UTF8.self).addingPercentEncoding(withAllowedCharacters: allowed), forHTTPHeaderField: "x-mirsa-metadata")
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
-        let session = URLSession(configuration: config, delegate: OTANoRedirect(), delegateQueue: nil)
+        let delegate = OTAProgressDelegate()
+        delegate.set { sent in
+            DispatchQueue.main.async { progress?(min(Double(sent) / Double(max(1, size)), 1)) }
+        }
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (response, http) = try await session.upload(for: request, fromFile: file)
         guard (http as? HTTPURLResponse)?.statusCode == 200,

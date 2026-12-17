@@ -99,7 +99,9 @@ precondition(requests.count == 4 && releaseWasOffMain && rootExistedAtRelease)
 failRelease=false
 let (workerDir,workerRoot)=try stage("release-after-worker")
 let previous=requests.count
+let workerReturned=DispatchSemaphore(value: 0)
 DispatchQueue.global(qos: .utility).async {
+    defer { workerReturned.signal() }
     let attempt=MirsaManagedTmp.CleanupBatch()
     defer { attempt.finish() }
     attempt.append(workerDir, archiveReuseRoot: workerRoot)
@@ -109,6 +111,7 @@ precondition(packEntered.wait(timeout:.now()+5) == .success)
 precondition(requests.count == previous+1 && !packWorkerCompleted)
 precondition(fm.fileExists(atPath:workerRoot.path) && MirsaManagedTmp.isActive(workerDir.path))
 finishPack.signal()
+precondition(workerReturned.wait(timeout:.now()+5) == .success)
 waitSweep()
 precondition(requests.count == previous+2 && releaseOnlyAfterWorkerCompleted)
 precondition(!fm.fileExists(atPath:workerDir.path))

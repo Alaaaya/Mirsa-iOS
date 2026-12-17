@@ -46,15 +46,30 @@ enum LocalOTAManifest {
         return c.url
     }
     /// Real HTTPS GET so an undeployed/broken broker is caught before iOS silently shows nothing.
-    static func preflight(_ url: URL, port: UInt16, timeout: TimeInterval = 8) async -> Bool {
+    static func preflight(_ url: URL, port: UInt16, timeout: TimeInterval = 8,
+                          diagnostic: ((String) -> Void)? = nil) async -> Bool {
         var req = URLRequest(url: url, timeoutInterval: timeout)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let cfg = URLSessionConfiguration.ephemeral; cfg.httpCookieStorage = nil
+        cfg.timeoutIntervalForResource = timeout
         let s = URLSession(configuration: cfg, delegate: OTANoRedirect(), delegateQueue: nil)
         defer { s.invalidateAndCancel() }
-        guard let (d, r) = try? await s.data(for: req), (r as? HTTPURLResponse)?.statusCode == 200,
-              d.count < 64 * 1024, let body = String(data: d, encoding: .utf8) else { return false }
-        return validate(Data(body.utf8), manifestURL: url, port: port)
+        do {
+            let (d, r) = try await s.data(for: req)
+            let status = (r as? HTTPURLResponse)?.statusCode ?? 0
+            diagnostic?("http-status=\(status) bytes=\(d.count)")
+            guard status == 200 else { diagnostic?("manifest-validation=not-run http-status-rejected"); return false }
+            guard d.count < 64 * 1024 else { diagnostic?("manifest-validation=failed response-too-large"); return false }
+            guard let body = String(data: d, encoding: .utf8) else { diagnostic?("manifest-validation=failed invalid-utf8"); return false }
+            let valid = validate(Data(body.utf8), manifestURL: url, port: port)
+            diagnostic?(valid ? "manifest-validation=passed" : "manifest-validation=failed plist-or-exact-package-metadata-mismatch")
+            return valid
+        } catch {
+            let e = error as NSError
+            // Do not log descriptions/userInfo: they may contain the signed URL/token.
+            diagnostic?("network-error domain=\(e.domain) code=\(e.code) manifest-validation=not-run")
+            return false
+        }
     }
     /// Validate the broker's exact response, not substrings in an error page or an unrelated plist.
     /// This proves OUR preflight only. The broker cannot tell this app whether iOS fetched the manifest.
