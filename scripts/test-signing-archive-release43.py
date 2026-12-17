@@ -161,7 +161,10 @@ def execute(code):
         f.write_text(code)
         subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(f),'-o',str(out)],check=True)
         subprocess.run([str(out)],check=True)
-execute(stubs+run+'\n}\n'+scanner+managed+checks)
+collision=(root/'ios-app/Apps/ExistingLibraryPlan.swift').read_text()
+collision_parser=collision[collision.index('    static func normalizedNames('):collision.index('    static func existingFrameworksEntryName(')]
+collision_support='import Foundation\nenum InjectionCollisionPlan {\n'+collision_parser+'\n}\nstruct SigningCollisionError: Error { let names: [String] }\n'
+execute(collision_support+stubs+run+'\n}\n'+scanner+managed+checks)
 execute(cacheStubs+cache+cacheChecks)
 # Keep native work deferred and outside the cache lock.
 assert 'MirsaManagedTmp.end(' not in cache
