@@ -518,63 +518,41 @@ char *MirsaKernelCheck(const char *path) {
     return strdup(MirsaKernelSignatureCheck(path).UTF8String);
 }
 
-// Relaunch Mirsa straight into the cold-start guest loader by opening Mirsa's
-// own registered URL scheme via LaunchServices and exiting so FrontBoard
-// starts a fresh process into main.m -> MirsaGuestLaunchIfRequested.
+// Queue bundle activation with the system, not a URL delivered to our live process.
+// Both requests are submitted before a completion may terminate the old process.
+// The cold entry point consumes the already-synchronized guest launch record.
 int MirsaRelaunchSelf(uint64_t token) {
     if (!MirsaGuestLaunchCurrent(token)) return 0;
-    Class wsClass = NSClassFromString(@"LSApplicationWorkspace");
-    id ws = [wsClass performSelector:NSSelectorFromString(@"defaultWorkspace")];
-    if (!ws) return 0;
+    @try {
+        Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
+        SEL sharedSelector = NSSelectorFromString(@"defaultWorkspace");
+        Class configurationClass = NSClassFromString(@"_LSOpenConfiguration");
+        SEL activation = NSSelectorFromString(@"openApplicationWithBundleIdentifier:configuration:completionHandler:");
+        if (!workspaceClass || !configurationClass ||
+            ![workspaceClass respondsToSelector:sharedSelector]) return 0;
+        id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, sharedSelector);
+        NSString *identifier = NSBundle.mainBundle.bundleIdentifier;
+        if (!identifier.length || ![workspace respondsToSelector:activation]) return 0;
+        id configuration = [[configurationClass alloc] init];
+        if (!configuration) return 0;
 
-    NSURL *relaunchURL = [NSURL URLWithString:@"mirsa-container://relaunch"];
-    SEL openURLWithOptions = NSSelectorFromString(@"openURL:withOptions:");
-    if (relaunchURL && [ws respondsToSelector:openURLWithOptions]) {
-        BOOL ok = ((BOOL (*)(id, SEL, NSURL *, id))objc_msgSend)(ws, openURLWithOptions, relaunchURL, @{});
-        if (ok && MirsaGuestLaunchCurrent(token)) {
-            exit(0);
-        }
-    }
-
-    SEL openURLWithConfig = NSSelectorFromString(@"openURL:configuration:completionHandler:");
-    Class cfgClass = NSClassFromString(@"_LSOpenConfiguration");
-    if (relaunchURL && cfgClass && [ws respondsToSelector:openURLWithConfig]) {
-        id cfg = [[cfgClass alloc] init];
-        void (^doneURL)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
-            (void)err;
+        void (^completed)(BOOL, NSError *) = ^(BOOL accepted, NSError *error) {
+            if (!accepted || error) return; // Keep the live process and its fallback on rejection.
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (ok && MirsaGuestLaunchCurrent(token)) {
-                    exit(0);
-                }
+                if (!MirsaGuestLaunchCurrent(token)) return;
+                // Do not flush UIKit or run destructors while the activation is pending.
+                kill(getpid(), SIGKILL);
             });
         };
-        ((void (*)(id, SEL, NSURL *, id, id))objc_msgSend)(ws, openURLWithConfig, relaunchURL, cfg, doneURL);
+        for (NSUInteger request = 0; request < 2; request++) {
+            ((void (*)(id, SEL, NSString *, id, id))objc_msgSend)(
+                workspace, activation, identifier, configuration, completed);
+        }
         return 1;
-    }
-
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+    } @catch (NSException *exception) {
         return 0;
     }
-    NSString *bid = NSBundle.mainBundle.bundleIdentifier;
-    SEL withConfig = NSSelectorFromString(@"openApplicationWithBundleIdentifier:configuration:completionHandler:");
-    if (!bid) return 0;
-    void (^done)(BOOL, NSError *) = ^(BOOL ok, NSError *err) {
-        (void)err;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (ok && MirsaGuestLaunchCurrent(token) &&
-                UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-                raise(SIGKILL);
-            }
-        });
-    };
-    if (cfgClass && [ws respondsToSelector:withConfig]) {
-        id cfg = [[cfgClass alloc] init];
-        ((void (*)(id, SEL, NSString *, id, id))objc_msgSend)(ws, withConfig, bid, cfg, done);
-        return 1;
-    }
-    return 0;
 }
-
 
 // Targeted, read-only local query. Missing/filtered/unsupported results are UNKNOWN,
 // never proof of absence. Do not enumerate apps or infer presence from URL schemes.
