@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Compile the real presentation boundary and verify fail-closed login ordering."""
-import os, pathlib, subprocess, tempfile
+import os, pathlib, re, subprocess, tempfile
 root = pathlib.Path(__file__).resolve().parents[1]
 store = (root/'ios-app/Apps/AppsStore.swift').read_text()
 login = store.split('func signIn(email: String, password: String) async {', 1)[1].split('    /// Re-establish', 1)[0]
 assert login.count('SideloadService.login(') == 1
 assert login.count('exportDeveloperSession(') == 1
 assert login.index('exportDeveloperSession(') < login.index('persistOwnDeveloperSession(') < login.index('writeLogin(')
-assert 'delete' not in login.lower() and 'retry' not in login.lower()
+# A recovery error message mentions delete, but must not execute deletion/retry.
+login_code = re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*', '', login)
+assert not re.search(r'\b\w*(?:delete|retry)\w*\s*\(', login_code, re.I)
 assert 'guard generation == accountGeneration' in login
 assert 'MSX20' in login and 'MSX21' in login
 rust = (root/'rust-core/src/sideload.rs').read_text()
@@ -15,7 +17,7 @@ assert 'captured.lock().ok()' not in rust
 assert 'Err(reason) => (None, Some(reason))' in rust
 project = (root/'project.yml').read_text()
 assert 'MARKETING_VERSION: "2.9.12"' in project
-assert 'CURRENT_PROJECT_VERSION: "8.544.50"' in project
+assert 'CURRENT_PROJECT_VERSION: "8.544.60"' in project
 assert 'com.alaa.mirsa' in project
 source = (root/'ios-app/Apps/InstallErrorText.swift').read_text()
 shim = '''\nenum MirsaDiagnosticPrivacy { static func line(_ s: String) -> String { s } }\n'''
