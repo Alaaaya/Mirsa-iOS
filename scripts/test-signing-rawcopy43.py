@@ -30,6 +30,10 @@ enum IPAEditorService {
     static func archiveError(_ message: String) -> String { message }
     static func editingError(_ message: String) -> String { message }
 """
+# Use the production collision parser now referenced by the bridge, without UI models.
+collision=(root/'ios-app/Apps/ExistingLibraryPlan.swift').read_text()
+collision_parser=collision[collision.index('    static func normalizedNames('):collision.index('    static func existingFrameworksEntryName(')]
+collision_support='import Foundation\nenum InjectionCollisionPlan {\n'+collision_parser+'\n}\nstruct SigningCollisionError: Error { let names: [String] }\n'
 checks=r"""
 let source=URL(fileURLWithPath: "/tmp/untouched-input.ipa")
 let workspace=URL(fileURLWithPath: "/tmp/sign-unique/archive")
@@ -55,7 +59,7 @@ print("PASS actual production Swift JSON paired extract/pack opt-in, identical w
 """
 with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp); s=p/'main.swift'; binary=p/'test'
-    s.write_text(stubs+run+'\n}\n'+checks)
+    s.write_text(collision_support+stubs+run+'\n}\n'+checks)
     subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(s),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
 prepare=signer[signer.index('    static func prepare(ipa:'):signer.index('    private static func pack(')]
