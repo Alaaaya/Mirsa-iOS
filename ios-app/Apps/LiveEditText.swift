@@ -30,7 +30,7 @@ enum LiveEditText {
 "size": ["Font size (6 to 120)", "حجم الخط (6 إلى 120)", "Schriftgröße (6 bis 120)", "Mezinahiya nivîsê (6 heta 120)", "قەبارەی نووسین (6 تا 120)"],
 "alpha": ["Opacity (0 to 1)", "الشفافية (0 إلى 1)", "Deckkraft (0 bis 1)", "Nedîtbarî (0 heta 1)", "ناڕوونی (0 تا 1)"],
 "radius": ["Corner radius (0 to 100)", "استدارة الزوايا (0 إلى 100)", "Eckenradius (0 bis 100)", "Giroveriya quncikan (0 heta 100)", "بازنەی گۆشەکان (0 تا 100)"],
-"reset": ["Reset", "استرجاع الأصل", "Zurücksetzen", "Vegeriîne", "گەڕاندنەوە"],
+"reset": ["Reset to original", "استعادة الأصل للعنصر", "Original wiederherstellen", "Vegere eslê", "گەڕاندنەوەی ڕەسەن"],
 "limit": ["Limit reached.", "وصلنا للحد المسموح.", "Grenze erreicht.", "Sînor gihîşt.", "گەیشتە سنوور."],
 "unsupported": ["Not supported here. Text editing supports non-input UIKit labels only.", "مو مدعوم هون. تعديل النص بس لعناوين UIKit، مو لحقول الإدخال.", "Hier nicht unterstützt. Textänderungen nur für UIKit-Labels, nicht Eingabefelder.", "Li vir nayê piştgirîkirin. Nivîs tenê di etîketên UIKit de tê guherandin.", "لێرە پشتگیری ناکرێت. دەستکاری دەق تەنها بۆ ناونیشانەکانی UIKitـە نە خانەکانی نووسین."],
 "invalid": ["Invalid input or edit set.", "القيمة أو ملف التعديلات مو صالح.", "Ungültige Eingabe oder Änderungsdatei.", "Têketin an guherandin ne derbasdar e.", "بەها یان فایلی دەستکاری نادروستە."],
@@ -82,6 +82,7 @@ enum LiveEditText {
 "fontRounded": ["Rounded", "مستدير", "Abgerundet", "Girover", "خڕ"],
 "fontSerif": ["Serif", "مذيل", "Serif", "Serif", "سێریف"],
 "fontSystem": ["System", "النظام", "System", "Sîstem", "سیستەم"],
-"textColor": ["Text color", "لون النص", "Textfarbe", "Rengê nivîsê", "ڕەنگی دەق"]
+"textColor": ["Text color", "لون النص", "Textfarbe", "Rengê nivîsê", "ڕەنگی دەق"],
+"resetAll": ["Reset all on this screen", "استعادة الكل في هذه الشاشة", "Alles auf diesem Bildschirm zurücksetzen", "Hemû li vê ekranê vegerîne", "گەڕاندنەوەی هەمووی لەم شاشەیە"]
  ]
 }

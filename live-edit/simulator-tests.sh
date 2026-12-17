@@ -14,6 +14,11 @@ import pathlib,plistlib,sys
 p=pathlib.Path(sys.argv[1])/'Info.plist'
 p.write_bytes(plistlib.dumps(dict(CFBundleExecutable='LiveEditTests',CFBundleIdentifier='com.alaa.mirsa.liveedit.fixture',CFBundleName='LiveEditTests',CFBundlePackageType='APPL',CFBundleShortVersionString='1.0',CFBundleVersion='1',MinimumOSVersion='15.0',UIDeviceFamily=[1,2],UILaunchScreen={})))
 PY
+python3 - "$APP" "${SIMULATOR_TEST_LANGUAGE:-en}" <<'LANG'
+import pathlib,plistlib,sys
+p=pathlib.Path(sys.argv[1])/'MirsaLiveEdit.plist'
+p.write_bytes(plistlib.dumps({'language':sys.argv[2]}))
+LANG
 codesign --force --sign - "$APP"
 xcrun simctl bootstatus booted -b
 xcrun simctl install booted "$APP"

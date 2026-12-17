@@ -119,11 +119,11 @@
     "بازنەی گۆشەکان (0 تا 100)"
   ],
   "reset": [
-    "Reset",
-    "استرجاع الأصل",
-    "Zurücksetzen",
-    "Vegeriîne",
-    "گەڕاندنەوە"
+    "Reset to original",
+    "استعادة الأصل للعنصر",
+    "Original wiederherstellen",
+    "Vegere eslê",
+    "گەڕاندنەوەی ڕەسەن"
   ],
   "limit": [
     "Limit reached.",
@@ -488,5 +488,12 @@
     "Textfarbe",
     "Rengê nivîsê",
     "ڕەنگی دەق"
+  ],
+  "resetAll": [
+    "Reset all on this screen",
+    "استعادة الكل في هذه الشاشة",
+    "Alles auf diesem Bildschirm zurücksetzen",
+    "Hemû li vê ekranê vegerîne",
+    "گەڕاندنەوەی هەمووی لەم شاشەیە"
   ]
 }

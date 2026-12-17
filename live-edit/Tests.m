@@ -80,6 +80,40 @@ static void LERunFakeRequest(NSURLRequest *request) {
     [LE resetApplied];LE.edits[0][@"enabled"]=@NO;[LE refresh];CHECK([label.text isEqual:@"Fixture original"]);
     LE.edits[0][@"enabled"]=@YES;LE.edits[0][@"version"]=@"different-version";[LE refresh];CHECK([label.text isEqual:@"Fixture original"]);CHECK(![LE matches:LE.edits[0]]);
     LE.edits[0][@"version"]=LEVersion();[LE refresh];CHECK([label.text isEqual:@"Persisted replacement"]);CHECK([LE matches:LE.edits[0]]);
+    // Regression: identical labels on different screens are never broadcast targets.
+    [LE resetApplied];[LE.edits removeAllObjects];
+    UIViewController *other=[UIViewController new];
+    UIWindow *otherWindow=[[UIWindow alloc] initWithFrame:self.window.frame];otherWindow.rootViewController=other;
+    UILabel *twin=[[UILabel alloc] initWithFrame:label.frame];twin.accessibilityIdentifier=label.accessibilityIdentifier;twin.text=@"Fixture original";[other.view addSubview:twin];
+    [LE change:@"text" value:@"Only selected" view:label];
+    NSMutableDictionary *one=LE.edits.lastObject;
+    CHECK(![LE edit:one matchesView:twin]);CHECK([twin.text isEqual:@"Fixture original"]);
+    [LE resetView:label];CHECK([label.text isEqual:@"Fixture original"]);CHECK(LE.edits.count==0);
+    [LE refresh];CHECK([label.text isEqual:@"Fixture original"]);
+    // Re-render is accepted only after the previous live instance is gone and
+    // controller/path/frame all agree. A moved frame fails closed.
+    [LE change:@"text" value:@"Only selected" view:label];one=LE.edits.lastObject;
+    CGRect oldFrame=label.frame;label.frame=CGRectOffset(oldFrame,0,1);
+    CHECK(![LE edit:one matchesView:label]);label.frame=oldFrame;
+    [LE resetView:label];label.text=@"Fixture original";
+    // Native cell prepareForReuse restores before the app configures a new row.
+    LEInstallReuseGuards();
+    UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"same"];
+    UILabel *cellLabel=[[UILabel alloc] initWithFrame:CGRectMake(1,1,100,20)];cellLabel.text=@"Row A";[cell.contentView addSubview:cellLabel];[root addSubview:cell];
+    [LE change:@"text" value:@"Edited A" view:cellLabel];one=LE.edits.lastObject;
+    [cell prepareForReuse];CHECK([cellLabel.text isEqual:@"Row A"]);
+    cellLabel.text=@"Row B";CHECK(![LE edit:one matchesView:cellLabel]);
+    [LE resetView:cellLabel];CHECK([cellLabel.text isEqual:@"Row B"]);
+    // Reconfiguration without prepareForReuse is also rejected, not overwritten.
+    [LE change:@"text" value:@"Edited B" view:cellLabel];one=LE.edits.lastObject;cellLabel.text=@"Row C";
+    CHECK(![LE edit:one matchesView:cellLabel]);[LE resetView:cellLabel];CHECK([cellLabel.text isEqual:@"Row C"]);
+    [LE change:@"text" value:@"One" view:label];[LE change:@"text" value:@"Two" view:styled];
+    [LE change:@"text" value:@"Other screen" view:twin];
+    [LE resetScreen:label];CHECK([label.text isEqual:@"Fixture original"]);CHECK([styled.text isEqual:@"Styled"]);
+    CHECK([twin.text isEqual:@"Other screen"]);CHECK(LE.edits.count==1);
+    [LE resetView:twin];CHECK([twin.text isEqual:@"Fixture original"]);CHECK(LE.edits.count==0);
+    // Old path-only imported edits cannot silently resume broad targeting.
+    CHECK(![LE edit:Edit(label,@{@"text":@"Legacy"}) matchesView:label]);
     CHECK(!label.userInteractionEnabled);
     NSUInteger budget=5000;BOOL blocked=NO;
     CGPoint point=[label convertPoint:CGPointMake(5,5) toView:self.window];

@@ -1,0 +1,33 @@
+name: LiveEdit instance reset verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build standalone and existing bundled asset
+        run: |
+          bash live-edit/build.sh
+          codesign --force --sign - ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+          codesign --verify --strict ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+          shasum -a 256 ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+      - name: Simulator English and Arabic
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for g in json.load(sys.stdin)["devices"].values() for d in g if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          mkdir -p proof
+          for LANG in en ar; do
+            SIMULATOR_TEST_LANGUAGE=$LANG bash live-edit/simulator-tests.sh | tee proof/$LANG.log
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: liveedit-instance-reset
+          path: |
+            ios-app/LiveEditAssets/MirsaLiveEdit.dylib
+            proof/

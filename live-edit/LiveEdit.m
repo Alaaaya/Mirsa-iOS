@@ -287,14 +287,36 @@ static NSString *LEVersion(void) {
 static NSArray *LEPath(UIView *v) {
     NSMutableArray *a=[NSMutableArray array];
     while (v && ![v isKindOfClass:UIWindow.class] && a.count<40) {
-        NSUInteger index=0;
-        for (UIView *s in v.superview.subviews) { if(s==v) break; if(s.class==v.class) index++; }
+        NSUInteger index=[v.superview.subviews indexOfObjectIdenticalTo:v];
+        if(index==NSNotFound)index=0;
         NSString *identifier=v.accessibilityIdentifier ?: @"";
         // No label contents, text inputs, credentials or accessibility values are persisted.
         [a insertObject:@{@"class":NSStringFromClass(v.class),@"index":@(index),@"id":identifier} atIndex:0];
         v=v.superview;
     }
     return a;
+}
+// A path alone collides between screens/windows and follows recycled cells.
+// Scope is structural only: no original text or accessibility values are saved.
+static NSDictionary *LEScope(UIView *v) {
+    NSMutableArray *controllers=[NSMutableArray array];
+    for(UIResponder *r=v;r;r=r.nextResponder)if([r isKindOfClass:UIViewController.class]){
+        UIViewController *c=(id)r;
+        NSUInteger index=c.parentViewController?[c.parentViewController.childViewControllers indexOfObjectIdenticalTo:c]:0;
+        [controllers addObject:@{ @"class":NSStringFromClass(c.class), @"index":@(index==NSNotFound?0:index) }];
+    }
+    NSMutableArray *cells=[NSMutableArray array];
+    for(UIView *a=v;a;a=a.superview){
+        NSIndexPath *ip=nil;
+        if([a isKindOfClass:UITableViewCell.class])for(UIView *t=a.superview;t;t=t.superview)if([t isKindOfClass:UITableView.class]){ip=[(UITableView *)t indexPathForCell:(id)a];break;}
+        if([a isKindOfClass:UICollectionViewCell.class])for(UIView *t=a.superview;t;t=t.superview)if([t isKindOfClass:UICollectionView.class]){ip=[(UICollectionView *)t indexPathForCell:(id)a];break;}
+        if([a isKindOfClass:UITableViewCell.class] || [a isKindOfClass:UICollectionViewCell.class])
+            [cells addObject:ip?@[@(ip.section),@(ip.item)]:@[@(-1),@(-1)]];
+    }
+    CGRect f=v.frame;
+    return @{ @"controllers":controllers, @"cells":cells,
+        @"scene":v.window.windowScene.session.persistentIdentifier ?: @"",
+        @"frame":@[@(f.origin.x),@(f.origin.y),@(f.size.width),@(f.size.height)] };
 }
 static BOOL LEValidEdit(id obj) {
     if (![obj isKindOfClass:NSDictionary.class]) return NO;
@@ -437,6 +459,8 @@ static UIViewController *LEAppTopController(void);
 @interface MirsaLiveEditController : NSObject <UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property(nonatomic,strong) NSMutableArray<NSMutableDictionary *> *edits;
 @property(nonatomic,strong) NSDictionary<NSString *,NSArray *> *editIndex;
+@property(nonatomic,strong) NSMapTable<NSString *,UIView *> *bindings;
+@property(nonatomic,strong) NSMutableSet<NSString *> *retired;
 @property(nonatomic,strong) NSMapTable<UIView *,NSDictionary *> *originals;
 @property(nonatomic,strong) NSHashTable<UIWindow *> *windows;
 @property(nonatomic,weak) UIWindow *window;
@@ -473,6 +497,10 @@ static UIViewController *LEAppTopController(void);
 - (void)change:(NSString *)key value:(id)value view:(UIView *)view;
 - (void)previewChange:(NSString *)key value:(id)value view:(UIView *)view;
 - (void)restore:(UIView *)v;
+- (void)resetView:(UIView *)view;
+- (void)retireCell:(UIView *)cell;
+- (void)resetScreen:(UIView *)view;
+- (BOOL)edit:(NSDictionary *)edit matchesView:(UIView *)view;
 - (void)chooseView:(UIView *)v;
 - (void)hierarchy:(UIView *)v;
 - (void)metadata:(UIView *)view;
@@ -510,7 +538,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if ((self=[super init])) {
         _observed=[NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
         _secretLabels=[NSHashTable weakObjectsHashTable];_secretAlerts=[NSHashTable weakObjectsHashTable];
-        _edits=[NSMutableArray array]; _originals=[NSMapTable weakToStrongObjectsMapTable]; _windows=[NSHashTable weakObjectsHashTable]; _network=[NSMutableArray array];_networkEntries=[NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
+        _bindings=[NSMapTable strongToWeakObjectsMapTable];_retired=[NSMutableSet set];_edits=[NSMutableArray array]; _originals=[NSMapTable weakToStrongObjectsMapTable]; _windows=[NSHashTable weakObjectsHashTable]; _network=[NSMutableArray array];_networkEntries=[NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
         NSURL *base=[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
         base=[base URLByAppendingPathComponent:LEName isDirectory:YES];
         [NSFileManager.defaultManager createDirectoryAtURL:base withIntermediateDirectories:YES attributes:@{NSFileProtectionKey:NSFileProtectionComplete} error:nil];
@@ -685,7 +713,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
     if ([v.accessibilityIdentifier hasPrefix:LEName]) return;
     if(LESafeView(v) && self.observed.count<5000)[self.observed addObject:v];
     NSArray *candidates=self.editIndex[NSStringFromClass(v.class)];
-    if(candidates.count && LESafeView(v)){NSArray *path=LEPath(v);for(NSDictionary *e in candidates)if([e[@"path"] isEqual:path])[self apply:e[@"props"] to:v];}
+    if(candidates.count && LESafeView(v)){NSArray *path=LEPath(v);for(NSDictionary *e in candidates)if([e[@"path"] isEqual:path] && [self edit:e matchesView:v])[self apply:e[@"props"] to:v];}
     for(UIView *s in v.subviews) [self walk:s budget:budget];
 }
 - (void)remember:(UIView *)v {
@@ -747,12 +775,67 @@ static void LEShare(UIViewController *from, NSURL *url) {
     [self.originals removeObjectForKey:v];
 }
 - (void)resetApplied { for(UIView *v in self.originals.keyEnumerator.allObjects) [self restore:v]; }
+// Bind a saved edit to one live instance. A detached live instance cannot
+// silently transfer its edit to another same-looking view on another screen.
+- (BOOL)edit:(NSDictionary *)e matchesView:(UIView *)v {
+    NSString *token=e[@"targetID"];
+    if(![token isKindOfClass:NSString.class] || [self.retired containsObject:token] ||
+       ![e[@"scope"] isKindOfClass:NSDictionary.class] || ![e[@"version"] isEqual:LEVersion()] ||
+       ![e[@"path"] isEqual:LEPath(v)])return NO;
+    UIView *bound=[self.bindings objectForKey:token];
+    if(bound && bound!=v)return NO;
+    NSDictionary *scope=LEScope(v);NSMutableDictionary *expected=[e[@"scope"] mutableCopy];
+    // A deliberate frame edit must not invalidate itself on the next refresh.
+    if(bound==v && e[@"props"][@"frame"])expected[@"frame"]=scope[@"frame"];
+    if(![expected isEqual:scope]){
+        if(bound==v){[self.originals removeObjectForKey:v];[self.retired addObject:token];}
+        return NO;
+    }
+    NSDictionary *original=[self.originals objectForKey:v];
+    NSString *text=LEText(v),*replacement=e[@"props"][@"text"];
+    if(bound==v && replacement && original && ![text isEqual:replacement] && ![text isEqual:original[@"text"]]){
+        // App reconfigured this cell. Never overwrite its new model or restore
+        // the previous row's captured text during a later reset.
+        [self.originals removeObjectForKey:v];[self.retired addObject:token];return NO;
+    }
+    [self.bindings setObject:v forKey:token];return YES;
+}
 - (NSMutableDictionary *)editForView:(UIView *)v create:(BOOL)create {
-    NSArray *path=LEPath(v);
-    for(NSMutableDictionary *e in self.edits)if([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()])return e;
+    for(NSMutableDictionary *e in self.edits)if([self edit:e matchesView:v])return e;
     if(!create || self.edits.count>=300)return nil;
-    NSMutableDictionary *found=[@{@"path":path,@"version":LEVersion(),@"enabled":@YES,@"props":@{}} mutableCopy];
-    [self.edits addObject:found];return found;
+    NSMutableDictionary *found=[@{@"path":LEPath(v),@"scope":LEScope(v),@"targetID":NSUUID.UUID.UUIDString,@"version":LEVersion(),@"enabled":@YES,@"props":@{}} mutableCopy];
+    [self.bindings setObject:v forKey:found[@"targetID"]];[self.edits addObject:found];return found;
+}
+- (void)retireCell:(UIView *)cell {
+    for(NSDictionary *e in self.edits){
+        UIView *v=[self.bindings objectForKey:e[@"targetID"] ?: @""];
+        if(v && (v==cell || [v isDescendantOfView:cell])){
+            [self restore:v];[self.retired addObject:e[@"targetID"]];
+        }
+    }
+}
+- (void)resetView:(UIView *)view {
+    for(NSMutableDictionary *e in self.edits.copy)if([self.bindings objectForKey:e[@"targetID"] ?: @""]==view || [self edit:e matchesView:view]){
+        [self.bindings removeObjectForKey:e[@"targetID"]];[self.edits removeObjectIdenticalTo:e];
+    }
+    [self restore:view];[self save];
+}
+- (void)resetScreen:(UIView *)view {
+    UIViewController *owner=nil;
+    for(UIResponder *r=view;r;r=r.nextResponder)if([r isKindOfClass:UIViewController.class]){owner=(id)r;break;}
+    UIView *root=owner.view ?: view.window;
+    if(!root)return;
+    // Remove matching saved edits even when their views are temporarily absent.
+    NSArray *controllers=LEScope(view)[@"controllers"];
+    NSString *scene=LEScope(view)[@"scene"];
+    for(NSMutableDictionary *e in self.edits.copy)if([e[@"scope"][@"controllers"] isEqual:controllers] && [e[@"scope"][@"scene"] isEqual:scene]){
+        UIView *bound=[self.bindings objectForKey:e[@"targetID"] ?: @""];
+        if(bound && ![bound isDescendantOfView:root] && bound!=root)continue;
+        if(bound)[self restore:bound];
+        [self.bindings removeObjectForKey:e[@"targetID"] ?: @""];[self.edits removeObjectIdenticalTo:e];
+    }
+    for(UIView *v in self.originals.keyEnumerator.allObjects)if(v==root || [v isDescendantOfView:root])[self restore:v];
+    [self save];
 }
 - (void)change:(NSString *)key value:(id)value { [self change:key value:value view:self.selected]; }
 - (void)change:(NSString *)key value:(id)value view:(UIView *)view {
@@ -936,7 +1019,7 @@ static void LEShare(UIViewController *from, NSURL *url) {
 - (BOOL)matches:(NSDictionary *)e {
     if(![e[@"version"] isEqual:LEVersion()])return NO;
     NSMutableArray *queue=[NSMutableArray arrayWithObject:self.window];NSUInteger count=0;
-    while(queue.count && count++<5000){UIView *v=queue.lastObject;[queue removeLastObject];if([LEPath(v) isEqual:e[@"path"]])return YES;[queue addObjectsFromArray:v.subviews];}return NO;
+    while(queue.count && count++<5000){UIView *v=queue.lastObject;[queue removeLastObject];if([self edit:e matchesView:v])return YES;[queue addObjectsFromArray:v.subviews];}return NO;
 }
 // Snapshot rows address edit objects by identity, never a mutable model index. Even
 // callbacks retained by a removed table cannot act on a replacement/imported edit.
@@ -1306,6 +1389,12 @@ static void LEShare(UIViewController *from, NSURL *url) {
     [reset.heightAnchor constraintEqualToConstant:44].active=YES;
     [reset addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
     [_stack addArrangedSubview:reset];
+    UIButton *resetAll=[UIButton buttonWithType:UIButtonTypeSystem];
+    [resetAll setTitle:LT(@"resetAll") forState:UIControlStateNormal];
+    [resetAll setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+    [resetAll.heightAnchor constraintEqualToConstant:44].active=YES;
+    [resetAll addTarget:self action:@selector(resetScreenTapped) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:resetAll];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -1461,11 +1550,12 @@ static void LEShare(UIViewController *from, NSURL *url) {
 }
 - (void)resetTapped {
     UIView *target=self.target;if(!target)return;
-    NSArray *path=LEPath(target);
-    [self.editor.edits filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *e,NSDictionary *bindings){(void)bindings;return !([e[@"path"] isEqual:path] && [e[@"version"] isEqual:LEVersion()]);}]];
-    [self.editor restore:target];
-    [self.editor save];
+    [self.editor resetView:target];
     [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)resetScreenTapped {
+    UIView *target=self.target;if(!target)return;
+    [self.editor confirm:LT(@"resetAll") completion:^{[self.editor resetScreen:target];[self.navigationController popViewControllerAnimated:YES];}];
 }
 - (void)textViewDidChange:(UITextView *)textView {
     UIView *target=self.target;if(!target)return;
@@ -1557,6 +1647,14 @@ static NSURLSessionDataTask *LETask(id self,SEL cmd,NSURLRequest *request,void (
         completion(data,response,error);
     });
 }
+static void (*LETableReuse)(id,SEL);
+static void (*LECollectionReuse)(id,SEL);
+static void LETablePrepare(id cell,SEL cmd){[LE retireCell:cell];if(LETableReuse)LETableReuse(cell,cmd);}
+static void LECollectionPrepare(id cell,SEL cmd){[LE retireCell:cell];if(LECollectionReuse)LECollectionReuse(cell,cmd);}
+static void LEInstallReuseGuards(void){
+    LEInstallFileMethod(UITableViewCell.class,@selector(prepareForReuse),(IMP)LETablePrepare,(IMP *)&LETableReuse);
+    LEInstallFileMethod(UICollectionViewCell.class,@selector(prepareForReuse),(IMP)LECollectionPrepare,(IMP *)&LECollectionReuse);
+}
 #ifndef LE_TESTING
 __attribute__((constructor)) static void LEStart(void) {
     Dl_info info;const char *image=dladdr((const void *)&LEStart,&info) && info.dli_fname?info.dli_fname:"?";
@@ -1566,6 +1664,7 @@ __attribute__((constructor)) static void LEStart(void) {
         LELOG(@"main queue running: starting controller (app state=%ld)",(long)UIApplication.sharedApplication.applicationState);
         LE=[MirsaLiveEditController new];
         LEInstallFileLog();
+        LEInstallReuseGuards();
         Class cls=object_getClass(NSURLSession.sharedSession);SEL sel=@selector(dataTaskWithRequest:completionHandler:);
         Method method=class_getInstanceMethod(cls,sel);
         if(method){IMP old=method_getImplementation(method);LEDataTask=(void *)old;if(old!=(IMP)LETask){class_addMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));if(class_getMethodImplementation(cls,sel)!=(IMP)LETask)class_replaceMethod(cls,sel,(IMP)LETask,method_getTypeEncoding(method));}}
