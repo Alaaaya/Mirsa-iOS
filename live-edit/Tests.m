@@ -3,7 +3,7 @@
 
 static NSMutableArray *failures;
 static NSUInteger checks;
-#define CHECK(expr) do { checks++;if(!(expr))[failures addObject:@#expr]; }while(0)
+#define CHECK(expr) do { checks++;if(!(expr))[failures addObject:[NSString stringWithFormat:@"line %d: %s",__LINE__,#expr]]; }while(0)
 static NSMutableDictionary *Edit(UIView *v, NSDictionary *props) {
     return [@{@"path":LEPath(v),@"version":LEVersion(),@"enabled":@YES,@"props":props} mutableCopy];
 }

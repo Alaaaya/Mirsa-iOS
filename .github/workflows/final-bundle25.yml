@@ -11,19 +11,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build standalone and existing bundled asset
         run: |
+          set -euo pipefail
           bash live-edit/build.sh
           codesign --force --sign - ios-app/LiveEditAssets/MirsaLiveEdit.dylib
           codesign --verify --strict ios-app/LiveEditAssets/MirsaLiveEdit.dylib
           shasum -a 256 ios-app/LiveEditAssets/MirsaLiveEdit.dylib
       - name: Simulator English and Arabic
         run: |
+          set -euo pipefail
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for g in json.load(sys.stdin)["devices"].values() for d in g if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$DEVICE" || true
           xcrun simctl bootstatus "$DEVICE" -b
           mkdir -p proof
+          failed=0
           for LANG in en ar; do
-            SIMULATOR_TEST_LANGUAGE=$LANG bash live-edit/simulator-tests.sh | tee proof/$LANG.log
+            SIMULATOR_TEST_LANGUAGE=$LANG bash live-edit/simulator-tests.sh | tee proof/$LANG.log || failed=1
           done
+          exit "$failed"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
