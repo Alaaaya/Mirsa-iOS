@@ -13,6 +13,12 @@ if '--source-only' not in sys.argv:
     assert set(proof['files'])==required, 'proof must cover all five original build inputs and output'
     for name,digest in proof['files'].items():
         assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,name
+    for language in ('en','ar'):
+        entry=proof['simulator'][language]
+        log=(ROOT/entry['log']).read_bytes()
+        assert hashlib.sha256(log).hexdigest()==entry['sha256'],language
+        result=json.loads(log[log.index(b'{'):])
+        assert result['language']==language and result['passed']==1 and result['checks']==250 and result['failures']==[],language
     subprocess.run([sys.executable,str(ROOT/'live-edit/test_source.py')],cwd=ROOT,check=True)
     out=ROOT/'build/authorized-inspector'
     out.mkdir(parents=True,exist_ok=True)
