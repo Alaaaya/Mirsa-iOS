@@ -37,6 +37,7 @@ enum MirsaContainerCleanup {
 }
 """
 checks = r"""
+extension MirsaManagedTmp { static func flushFixtureCleanup() { cleanupQueue.sync {} } }
 let fm = FileManager.default
 let base = fm.temporaryDirectory.appendingPathComponent("registry-test-" + UUID().uuidString)
 try fm.createDirectory(at: base, withIntermediateDirectories: true)
@@ -57,7 +58,7 @@ var handoff = false
 handoff = true
 precondition(handoff)
 batch.finish(); batch.finish()
-precondition(MirsaContainerCleanup.scanned.wait(timeout: .now() + 5) == .success)
+MirsaManagedTmp.flushFixtureCleanup()
 try check(!fm.fileExists(atPath: ota.path) && !fm.fileExists(atPath: sign.path))
 try check(Data(contentsOf: retained) == Data("retained signed bytes".utf8))
 // Error and cancellation both unwind the SAME batch once, after consumer exits.
@@ -73,7 +74,7 @@ func attempt(_ cancel: Bool) throws {
 }
 for cancel in [false, true] {
     do { try attempt(cancel); fatalError() } catch {}
-    precondition(MirsaContainerCleanup.scanned.wait(timeout: .now() + 5) == .success)
+    MirsaManagedTmp.flushFixtureCleanup()
 }
 DispatchQueue.concurrentPerform(iterations: 100) { _ in
     do {

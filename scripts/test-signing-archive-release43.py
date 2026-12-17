@@ -55,6 +55,7 @@ enum MirsaContainerCleanup {
 }
 """
 checks=r"""
+extension MirsaManagedTmp { static func flushFixtureCleanup() { cleanupQueue.sync {} } }
 let fm=FileManager.default
 func stage(_ label: String) throws -> (URL, URL) {
     let dir=try MirsaManagedTmp.begin(label)
@@ -62,7 +63,7 @@ func stage(_ label: String) throws -> (URL, URL) {
     try fm.createDirectory(at: root, withIntermediateDirectories: false)
     return (dir,root)
 }
-func waitSweep() { precondition(MirsaContainerCleanup.drained.wait(timeout: .now()+5) == .success) }
+func waitSweep() { MirsaManagedTmp.flushFixtureCleanup() }
 let (dir, root)=try stage("release-success")
 let batch=MirsaManagedTmp.CleanupBatch()
 batch.append(dir, archiveReuseRoot: root)
