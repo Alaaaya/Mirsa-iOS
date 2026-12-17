@@ -120,21 +120,21 @@ checks = r'''
         }
         do {
             let s = AppsStore()
-            // Self-renewal must fail before any pending receipt or install side effect.
+            // A missing foreground installation result must clear the pending receipt.
             let sentinel = ["fixture": "unchanged"]
             UserDefaults.standard.set(sentinel, forKey: MirsaSelfRenewReceipt.key)
             defer { MirsaSelfRenewReceipt.clearPending() }
-            precondition(!MirsaNativeRefresh.isReady)
+            precondition(MirsaNativeRefresh.isReady)
             do {
                 try await MirsaNativeRefresh.shared.refresh(store: s, vm: vm)
-                preconditionFailure("unverified replacement enabled")
+                preconditionFailure("missing result accepted")
             } catch {
-                precondition(error.localizedDescription.contains("session preservation"))
+                precondition(error.localizedDescription.contains("No installation result"))
             }
-            precondition(s.installCalls == 0)
-            precondition(UserDefaults.standard.dictionary(forKey: MirsaSelfRenewReceipt.key) as? [String: String] == sentinel)
+            precondition(s.installCalls == 1)
+            precondition(UserDefaults.standard.dictionary(forKey: MirsaSelfRenewReceipt.key) == nil)
             let result = await MirsaRenewalCoordinator.run(store: s, vm: vm)
-            precondition(!result.succeeded && s.installCalls == 0)
+            precondition(!result.succeeded && s.installCalls == 2)
             precondition(result.requested == 1 && result.completed == 0 && result.failed == 1 && !result.pendingSelf)
         }
         do {
