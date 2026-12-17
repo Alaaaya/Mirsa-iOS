@@ -9,6 +9,47 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <errno.h>
+#include <ctype.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#ifndef TARGET_OS_SIMULATOR
+#define TARGET_OS_SIMULATOR 0
+#endif
+// Entry-point path shape is platform-specific. The inode/environment capture below
+// remains mandatory; this predicate never authorizes traversal or guest roots.
+static inline int mh_uuid_component(const char *value, size_t length) {
+    if (length != 36) return 0;
+    for (size_t i = 0; i < length; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (value[i] != '-') return 0;
+        } else if (!isxdigit((unsigned char)value[i])) return 0;
+    }
+    return 1;
+}
+int MirsaHostContainerPathAllowed(const char *home) {
+    if (!home || home[0] != '/' || strstr(home, "//")) return 0;
+    for (const char *p = home; *p; p++) {
+        if (*p == '/' && p[1] == '.' &&
+            (!p[2] || p[2] == '/' || (p[2] == '.' && (!p[3] || p[3] == '/')))) return 0;
+    }
+#if TARGET_OS_SIMULATOR
+    const char *marker = "/CoreSimulator/Devices/";
+    const char *device = strstr(home, marker);
+    if (!device || device == home) return 0;
+    device += strlen(marker);
+    const char *tail = strchr(device, '/');
+    if (!tail || !mh_uuid_component(device, (size_t)(tail - device))) return 0;
+    const char *suffix = "/data/Containers/Data/Application/";
+    if (strncmp(tail, suffix, strlen(suffix))) return 0;
+    const char *app = tail + strlen(suffix);
+#else
+    const char *prefix = "/private/var/mobile/Containers/Data/Application/";
+    if (strncmp(home, prefix, strlen(prefix))) return 0;
+    const char *app = home + strlen(prefix);
+#endif
+    return mh_uuid_component(app, strlen(app));
+}
 static int mh_attempted, mh_homefd = -1;
 static char mh_home[PATH_MAX], mh_tmp[PATH_MAX], mh_cache[PATH_MAX];
 static char mh_last_error[128] = "host_capture_not_run";

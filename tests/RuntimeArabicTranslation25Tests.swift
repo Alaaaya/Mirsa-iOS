@@ -435,6 +435,24 @@ final class RuntimeArabicTranslation25Tests: XCTestCase {
         }
     }
 
+    func testEntryCapturedHostRootSupportsManagedWorkspacesBeforeRealSigning() throws {
+        let tmp = try XCTUnwrap(MirsaContainerCleanup.hostRoot(0),
+                               "Entry must capture the OS host container on device and simulator")
+        XCTAssertTrue(MirsaContainerCleanup.hostPathValid(tmp))
+        let workspace = try MirsaManagedTmp.begin("entry62")
+        defer { MirsaManagedTmp.end(workspace) }
+        XCTAssertTrue(MirsaManagedTmp.isOwned(workspace))
+        XCTAssertTrue(MirsaManagedTmp.isActive(workspace.path))
+        XCTAssertEqual(MirsaContainerCleanup.canonicalDarwinPath(workspace.deletingLastPathComponent()),
+                       MirsaContainerCleanup.canonicalDarwinPath(MirsaManagedTmp.root))
+        let marker = workspace.appendingPathComponent("entry-proof")
+        try Data("host-owned".utf8).write(to: marker)
+        let link = workspace.appendingPathComponent("linked-root")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: tmp)
+        XCTAssertThrowsError(try MirsaManagedTmp.begin("denied", root: link))
+        XCTAssertEqual(try Data(contentsOf: marker), Data("host-owned".utf8))
+    }
+
     @MainActor
     func testRealImporterBarrierBlocksImmediateSignAndMissingSelectedIDFails() async throws {
         let library = IPATweakLibrary.shared, intake = PersonalProjectIntake()

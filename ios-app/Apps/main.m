@@ -20,13 +20,12 @@ static NSString *MirsaNormalizeRootPath(NSString *p) {
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         NSString *home = MirsaNormalizeRootPath(NSHomeDirectory());
-        // Only the canonical OS application-data container is an acceptable anchor.
-        NSString *prefix = @"/private/var/mobile/Containers/Data/Application/";
-        NSString *leaf = [home substringFromIndex:MIN(home.length, prefix.length)];
+        // Device and simulator have distinct canonical OS container layouts.
+        // Both still require entry-time HOME equality and descriptor/inode pinning.
         const char *fixed = getenv("CFFIXED_USER_HOME");
         NSString *fixedNorm = fixed ? MirsaNormalizeRootPath([NSString stringWithUTF8String:fixed]) : nil;
         BOOL fixedMatches = !fixed || [fixedNorm isEqualToString:home];
-        if ([home hasPrefix:prefix] && [[NSUUID alloc] initWithUUIDString:leaf] && fixedMatches)
+        if (MirsaHostContainerPathAllowed(home.fileSystemRepresentation) && fixedMatches)
             MirsaHostRootsCapture(home.fileSystemRepresentation, getenv("HOME"));
         else
             MirsaHostRootsCapture(NULL, NULL); // permanently disabled, no runtime fallback
