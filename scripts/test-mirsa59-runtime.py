@@ -13,6 +13,7 @@ compiler = os.environ.get("SWIFTC", "swiftc")
 old = ast.parse((ROOT / "scripts/test-renewal50-runtime.py").read_text())
 shim = next(ast.literal_eval(n.value) for n in old.body
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "shim" for t in n.targets))
+shim = shim.replace("func resign(_ app: ManagedApp) async", "func resign(_ app: ManagedApp, editBeforeSigning: Bool) async")
 renew = (ROOT / "ios-app/Apps/MirsaNativeRefresh.swift").read_text()
 checks = r'''
 @main struct Runner {
