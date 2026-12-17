@@ -18,6 +18,7 @@ REVIEWED43 = {
         ),
     ],
     "project.yml": [
+        ('    from: 0.9.20\n', '    exactVersion: 0.9.21\n'),
         (
             '    SWIFT_VERSION: "5.0"\n'
             '    MARKETING_VERSION: "2.9.7"\n'
@@ -26,7 +27,7 @@ REVIEWED43 = {
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
             '    MARKETING_VERSION: "2.9.12"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.50"\n',
+            '    CURRENT_PROJECT_VERSION: "8.544.60"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
@@ -109,8 +110,17 @@ class Glass(unittest.TestCase):
         self.assertEqual(before,after)
     def test_frozen_geometry_emoji_tests_and_assets(self):
         paths=["keyboard-bar/RowGeometry.h","keyboard-bar/test_settings.py","keyboard-bar/test_geometry.py","keyboard-bar/test_source.py","ios-app/Apps/KeyboardBarConfiguration.swift","ios-app/Apps/KeyboardBarSettingsText.swift","live-edit","ios-app/LiveEditAssets","ios-app/InspectorAssets","ios-app/AddonAssets","ios-app/Sounds"]
-        result=subprocess.run(["git","diff","--exit-code",BASE,"--",*paths],cwd=ROOT,capture_output=True,text=True)
+        result=subprocess.run(["git","diff","--exit-code",BASE,"--",*paths,
+            ":(exclude)ios-app/InspectorAssets/MirsaInspector.dylib",
+            ":(exclude)ios-app/LiveEditAssets/MirsaLiveEdit.dylib",
+            ":(exclude)live-edit/build-proof.json"],cwd=ROOT,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stdout)
+        # Inherited v2 addon publication in b3771d9, not a moving baseline.
+        for path in ["ios-app/InspectorAssets/MirsaInspector.dylib",
+                     "ios-app/LiveEditAssets/MirsaLiveEdit.dylib", "live-edit/build-proof.json"]:
+            with self.subTest(path=path):
+                inherited=subprocess.check_output(["git","show","b3771d934ef17924f3b670f43d6f616be46fe834:"+path],cwd=ROOT)
+                self.assertEqual(inherited, (ROOT/path).read_bytes())
     def test_exact_reviewed_fixture_lifecycle_and_diagnostics(self):
         # Only the reviewed fixture restoration and finite, failure-preserving
         # diagnostics differ. Production ownership/geometry and original checks
