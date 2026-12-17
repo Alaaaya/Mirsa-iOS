@@ -32,12 +32,23 @@ stubs=stubs.replace('    return strdup(', '''    if requests.last!["operation"] 
     return strdup(''',1)
 scanner=r"""
 enum MirsaContainerCleanup {
-    struct Result { var bytes: Int64 = 0; var removed = 0 }
+    struct Result { var bytes: Int64 = 0; var removed = 0; var isPartial = false }
     enum Scope { case temporary, caches }
+    // Peripheral scanner fixture only; production registry remains verbatim.
+    static func hostRoot(_ kind: Int32) -> URL? {
+        let tmp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+        return kind == 0 ? tmp : tmp.appendingPathComponent("fixture-caches", isDirectory: true)
+    }
+    static func canonicalHostContainerURL(_ u: URL) -> URL { u.standardizedFileURL.resolvingSymlinksInPath() }
+    static func hostPathValid(_ u: URL) -> Bool {
+        let root = hostRoot(0)!.path
+        let path = canonicalHostContainerURL(u).path
+        return path == root || path.hasPrefix(root + "/")
+    }
     static var processStart = Date()
     static let drained = DispatchSemaphore(value: 0)
     static func canonicalDarwinPath(_ u: URL) -> String { u.standardizedFileURL.path }
-    static func scan(root: URL, scope: Scope, delete: Bool, cutoff: Date, protectedPaths: Set<String>, now: Date) -> Result {
+    static func scan(root: URL, scope: Scope, delete: Bool, cutoff: Date, protectedPaths: Set<String>, now: Date, maxEntries: Int? = nil, deadline: Date? = nil) -> Result {
         if case .temporary = scope { drained.signal() }
         return Result()
     }
