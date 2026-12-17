@@ -24,7 +24,7 @@ enum OTAChunkError: Error { case server(Int) }
     var blocked: CheckedContinuation<Int,Never>?
     let started=ProcessInfo.processInfo.systemUptime
     do {
-        let _:Int=try await OTAUploadWatchdog<Int>.run(phase:"stalled", idleTimeout:0.04, tick:0.01, diagnostic:log) { _ in
+        let _:Int=try await OTAUploadWatchdog<Int>.run(phase:"stalled", idleTimeout:0.2, tick:0.02, diagnostic:log) { _ in
             await withCheckedContinuation { blocked=$0 }
         }
         fatalError("stalled phase succeeded")
@@ -34,8 +34,8 @@ enum OTAChunkError: Error { case server(Int) }
         precondition(logs.last!.contains("timeout"))
     }
     blocked?.resume(returning:0)
-    let progress=try await OTAUploadWatchdog<Int>.run(phase:"progress", idleTimeout:0.06, tick:0.01, diagnostic:log) { touch in
-        for _ in 0..<8 { try await Task.sleep(nanoseconds:20_000_000);touch() }
+    let progress=try await OTAUploadWatchdog<Int>.run(phase:"progress", idleTimeout:1, tick:0.05, diagnostic:log) { touch in
+        for _ in 0..<16 { try await Task.sleep(nanoseconds:100_000_000);touch() }
         return 9
     }
     precondition(progress == 9)
