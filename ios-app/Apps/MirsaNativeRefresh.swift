@@ -118,7 +118,7 @@ enum MirsaRenewalCoordinator {
     enum ContainerPolicy { case changedCertificateOnly, all }
     private static var running = false
     static func run(store: AppsStore, vm: AppViewModel, withinDays: Int? = nil,
-                    containerPolicy: ContainerPolicy = .changedCertificateOnly) async -> MirsaRenewalResult {
+                    containerPolicy: ContainerPolicy = .changedCertificateOnly, includeSelf: Bool = true) async -> MirsaRenewalResult {
         guard !Task.isCancelled else { return failure("Renewal cancelled.") }
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
@@ -190,7 +190,14 @@ enum MirsaRenewalCoordinator {
         }()
         var selfOK = true
         var pendingSelf = false
-        if selfDue, !Task.isCancelled {
+        if selfDue, !includeSelf {
+            lines.append(tr5("Mirsa needs opening Mirsa to renew itself. Other apps were renewed without replacing Mirsa.",
+                "تجديد مرسى بحاجة لفتح مرسى. تجدّدت التطبيقات الأخرى بدون إعادة تثبيت مرسى.",
+                de: "Mirsa muss zum Erneuern geöffnet werden. Andere Apps wurden ohne Neuinstallation von Mirsa erneuert.",
+                ckb: "بۆ نوێکردنەوەی میرسا پێویستە میرسا بکەیتەوە.",
+                kmr: "Ji bo nûkirina Mirsa, Mirsa veke."))
+        }
+        if selfDue, includeSelf, !Task.isCancelled {
             do {
                 try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm)
                 // A returned call is not a receipt; the next launch confirms it.
@@ -204,8 +211,8 @@ enum MirsaRenewalCoordinator {
         // Never hide partial failure: any failed app or Mirsa step is not success.
         let ok = !Task.isCancelled && !pendingSelf && selfOK && report.failed.isEmpty && containersOK
         var result = MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
-        result.requested = report.attempted + containers.count + (selfDue ? 1 : 0)
-        result.attempted = attempted + (selfDue && !Task.isCancelled ? 1 : 0)
+        result.requested = report.attempted + containers.count + (selfDue && includeSelf ? 1 : 0)
+        result.attempted = attempted + (selfDue && includeSelf && !Task.isCancelled ? 1 : 0)
         result.completed = renewed
         result.failed = report.failed.count + containers.filter { if case .failed = $0.outcome { return true }; return false }.count + (selfOK ? 0 : 1)
         result.skipped = containers.filter { if case .skipped = $0.outcome { return true }; return false }.count

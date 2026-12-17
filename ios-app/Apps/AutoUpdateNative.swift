@@ -347,7 +347,7 @@ enum AutoUpdateRunner {
     private static var coordinator: AutoUpdateCoordinator?
     /// Run for every installed Store app that has a saved recipe. Mirsa itself is processed last by the coordinator.
     @discardableResult
-    static func runAll(vm: AppViewModel?, minimumInterval: TimeInterval = 6 * 3600) async -> [String: AutoUpdateResult] {
+    static func runAll(vm: AppViewModel?, minimumInterval: TimeInterval = 6 * 3600, includeSelf: Bool = true) async -> [String: AutoUpdateResult] {
         await reconcilePending()
         let settings = AutoUpdateSettings.load()
         guard settings.globalEnabled || settings.perApp.values.contains(true) else { return [:] }
@@ -356,7 +356,10 @@ enum AutoUpdateRunner {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: coordinatorKey)
         let c = coordinator ?? AutoUpdateCoordinator(backend: AutoUpdateNativeBackend(vm: vm), store: AutoUpdateRecipeCapture.store, mirsaBundleID: Bundle.main.bundleIdentifier ?? "")
         coordinator = c
-        let ids = AutoUpdateRecipeCapture.store.allRecipes().map(\.bundleID)
+        let hostID = Bundle.main.bundleIdentifier ?? ""
+        let ids = AutoUpdateRecipeCapture.store.allRecipes().filter {
+            includeSelf || ($0.bundleID != hostID && $0.installedBundleID != hostID)
+        }.map(\.bundleID)
         return await c.checkAll(bundleIDs: ids, settings: settings)
     }
     static func cancel() { Task { await coordinator?.cancelAll() } }

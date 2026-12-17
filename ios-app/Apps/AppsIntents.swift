@@ -5,7 +5,7 @@ import UserNotifications
 /// Needs the loopback VPN and a valid pairing record, the same as refreshing from the Apps tab.
 struct RefreshAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew Mirsa Apps" }
-    static var description = IntentDescription("Background renewal of managed apps, then Mirsa itself last. iOS closes Mirsa when its renewal lands.")
+    static var description = IntentDescription("Background renewal of managed apps. Open Mirsa to renew Mirsa itself.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Only when expiring within (days, 0 = all)", default: 2) var withinDays: Int
@@ -16,10 +16,10 @@ struct RefreshAppsIntent: AppIntent {
         if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
             _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
         }
-        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0)
+        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
             store: AppsStore.shared, vm: vm,
-            withinDays: withinDays > 0 ? withinDays : nil)
+            withinDays: withinDays > 0 ? withinDays : nil, includeSelf: false)
         return .result(value: result.succeeded, dialog: IntentDialog(stringLiteral: result.message))
     }
 }
@@ -145,7 +145,7 @@ struct RefreshAppIntent: AppIntent {
 
 struct RefreshAllAppsIntent: AppIntent {
     static var title: LocalizedStringResource { "Renew All Apps" }
-    static var description = IntentDescription("Renew installed apps and then Mirsa itself in the background. Connect LocalDevVPN first. iOS closes Mirsa when its renewal lands.")
+    static var description = IntentDescription("Renew installed apps in the background. Connect LocalDevVPN first. Open Mirsa to renew Mirsa itself.")
     static var openAppWhenRun = false
 
     @MainActor
@@ -154,9 +154,9 @@ struct RefreshAllAppsIntent: AppIntent {
         if !SideloadService.isLoggedIn && MirsaTokenHandoff.shared.hasPersistedTokenState {
             _ = await MirsaTokenHandoff.shared.restoreForBackgroundRenewal()
         }
-        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0)
+        await AutoUpdateRunner.runAll(vm: vm, minimumInterval: 0, includeSelf: false)
         let result = await MirsaRenewalCoordinator.run(
-            store: AppsStore.shared, vm: vm, containerPolicy: .all)
+            store: AppsStore.shared, vm: vm, containerPolicy: .all, includeSelf: false)
         let succeeded = result.succeeded
         let message = result.message
         let center = UNUserNotificationCenter.current()
