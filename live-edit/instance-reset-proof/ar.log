@@ -1,0 +1,11 @@
+Monitoring boot status for iPhone 17 Pro (8FF25959-D75C-47F8-864C-2ACF7B27C783).
+Device already booted, nothing to do.
+
+com.alaa.mirsa.liveedit.fixture: 10218
+{
+  "language": "ar",
+  "passed": 1,
+  "scope": "UIKit fixture, not arbitrary guest or device clearance",
+  "failures": [],
+  "checks": 250
+}

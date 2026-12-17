@@ -2,8 +2,8 @@
 """Require the authorized immutable inspector sources and matching native proof."""
 import hashlib,json,pathlib,subprocess,sys
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-SOURCE='11fc2d1fcea66c554c84e4fd76aa0560c154e8c6'
-EXPECTED={'live-edit/LiveEdit.m': '0fbcf2ff49ccad0c8597951061a8bc23ad3252ad77187f59f89d31a98468c102', 'live-edit/Strings.inc': 'ed0d64423d29e26c0bd5ac777d365f72d2dbde8dc768b9cd3968f76d509ac40a', 'live-edit/strings.json': 'b472cc4390f00095a5c99733709c67e3372e40589dbb66fd7572452b265c79c3', 'live-edit/build.sh': '4e478b9e498ea3b26e842507ae8f45452bc6dc046e28705398e687359d666b9a', 'live-edit/Tests.m': 'fac87946b661f371d49e1907955f1f87e5aa3e4bc30cc641615ad0314513dba3', 'live-edit/test_source.py': 'f89ab94799f2702781ea76955f51a4ae9d30ded0f43fc3ea8e7c856dfed26ef5'}
+SOURCE='c980def4c6edde2858225ea2852250bcd9de93ee'
+EXPECTED={'live-edit/LiveEdit.m': '1ea1c251ab68dc0794b03dbb50ff7f7290b83cbcdea24ab67ab48f8158d455ca', 'live-edit/Strings.inc': 'e32749b5fb1cc2853d5d27d5001f29ddf143c68dcf3c117a309ae137e5b99d64', 'live-edit/strings.json': '180d0ff07332cff6ff1b89ca276781b42b5c98c77626d0c748d192a1cf2c4dea', 'live-edit/build.sh': '4e478b9e498ea3b26e842507ae8f45452bc6dc046e28705398e687359d666b9a', 'live-edit/Tests.m': '5eebcef0bbc754213f16ef0eb6d3afe935d38e0c8a0ea813759dc30d12deabd5', 'live-edit/test_source.py': 'f89ab94799f2702781ea76955f51a4ae9d30ded0f43fc3ea8e7c856dfed26ef5', 'live-edit/simulator-tests.sh': '2b72c405ccd80261f0b7c6d9cd53bc511413bd45d0f9b7d91c05efdc14085df8'}
 for name,digest in EXPECTED.items():
     assert hashlib.sha256((ROOT/name).read_bytes()).hexdigest()==digest,('authorized source mismatch',name)
 if '--source-only' not in sys.argv:

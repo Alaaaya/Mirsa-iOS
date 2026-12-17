@@ -1,13 +1,27 @@
 {
-  "scope": "native arm64 Apple SDK compile/link only, no simulator or device runtime clearance",
-  "sourceCommit": "11fc2d1fcea66c554c84e4fd76aa0560c154e8c6",
-  "buildCheckout": "2765c7c9aaa07ecbe0fed1ffd65d83d989399e6a",
-  "buildRun": "47735906828",
+  "scope": "Native arm64 Apple SDK compile/link and strict adhoc codesign verified; real UIKit simulator English 250/250 and Arabic 250/250. No physical device or arbitrary guest runtime clearance.",
+  "sourceCommit": "c980def4c6edde2858225ea2852250bcd9de93ee",
+  "buildCheckout": "c980def4c6edde2858225ea2852250bcd9de93ee",
+  "buildRun": "50039675956",
   "files": {
-    "live-edit/LiveEdit.m": "0fbcf2ff49ccad0c8597951061a8bc23ad3252ad77187f59f89d31a98468c102",
-    "live-edit/Strings.inc": "ed0d64423d29e26c0bd5ac777d365f72d2dbde8dc768b9cd3968f76d509ac40a",
-    "live-edit/strings.json": "b472cc4390f00095a5c99733709c67e3372e40589dbb66fd7572452b265c79c3",
+    "live-edit/LiveEdit.m": "1ea1c251ab68dc0794b03dbb50ff7f7290b83cbcdea24ab67ab48f8158d455ca",
+    "live-edit/Strings.inc": "e32749b5fb1cc2853d5d27d5001f29ddf143c68dcf3c117a309ae137e5b99d64",
+    "live-edit/strings.json": "180d0ff07332cff6ff1b89ca276781b42b5c98c77626d0c748d192a1cf2c4dea",
     "live-edit/build.sh": "4e478b9e498ea3b26e842507ae8f45452bc6dc046e28705398e687359d666b9a",
-    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "c03e77fb624f44ccc1c08dc78a5ff030926225922acd6ec0e9325fedb1f951ca"
+    "ios-app/LiveEditAssets/MirsaLiveEdit.dylib": "7d59a6ad7b8c5c89f9a5791d8174869223087e00767511b9d52fe324733045c9"
+  },
+  "simulator": {
+    "en": {
+      "checks": 250,
+      "passed": true,
+      "log": "live-edit/instance-reset-proof/en.log",
+      "sha256": "cf661ee23737e1707726bf8324b3638bb1a9a608a6cdccf6a8845c15016e6caa"
+    },
+    "ar": {
+      "checks": 250,
+      "passed": true,
+      "log": "live-edit/instance-reset-proof/ar.log",
+      "sha256": "dce04894fffe2d15add7fc3655a27962d98a44522d06bc696aed70241860d2c3"
+    }
   }
 }
