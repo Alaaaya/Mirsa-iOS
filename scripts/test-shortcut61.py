@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[1]
-s=(root/'ios-app/Apps/MirsaNativeRefresh.swift').read_text()
+s=(root/'ios-app/Apps/MirsaShortcutSelfRenew61.swift').read_text()
 helper=s[s.index('@MainActor\nfinal class MirsaShortcutSelfRenew61'):].replace('5_000_000_000','50_000_000')
 stubs=r"""
 import Foundation

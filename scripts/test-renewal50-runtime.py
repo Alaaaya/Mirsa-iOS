@@ -13,6 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 production = (ROOT / "ios-app/Apps/MirsaNativeRefresh.swift").read_text()
 shim = r'''
 import Foundation
+@MainActor final class MirsaShortcutSelfRenew61 {
+ static let shared = MirsaShortcutSelfRenew61()
+ static let queuedMessage = "queued"
+ func enqueue(store: AppsStore, vm: AppViewModel) throws {
+  fatalError("deferred path must use the dedicated production test-shortcut61 harness")
+ }
+}
 func tr5(_ en: String, _ ar: String, de: String, ckb: String, kmr: String) -> String { en }
 enum L {
     static func t(_ key: String) -> String { key }
