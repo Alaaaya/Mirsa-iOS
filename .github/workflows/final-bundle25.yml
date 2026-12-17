@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.58"
+  MIRSA_RELEASE_BUILD: "8.544.59"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -178,6 +178,11 @@ jobs:
           XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
           xcodebuild -version
+      - name: Verify .59 guest handoff, background renewal and replacement rollback
+        run: |
+          python3 scripts/test-mirsa59-source.py
+          python3 scripts/test-background-renew-intents58.py
+          python3 scripts/test-mirsa59-runtime.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |

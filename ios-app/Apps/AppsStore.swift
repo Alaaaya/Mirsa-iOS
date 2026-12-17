@@ -1299,8 +1299,7 @@ final class AppsStore: ObservableObject {
                 containerInstallConflict = ContainerInstallConflict(id: p.id, existingID: p.bundleID,
                     incomingName: p.name,
                     canReplaceKeepingData: existing != nil && baseline != nil &&
-                        fm.fileExists(atPath: Self.appDir(p.bundleID).path) &&
-                        fm.fileExists(atPath: Self.originalIPA(p.bundleID).path),
+                        fm.fileExists(atPath: Self.appDir(p.bundleID).path),
                     dataIdentity: baseline)
                 pendingInstallMessage = "Choose whether to keep the existing guest data or create a separate copy."
                 lastPendingInstallSucceeded = nil
@@ -1569,8 +1568,27 @@ final class AppsStore: ObservableObject {
             }
         }
         // Each restoration is idempotent. A second interruption resumes safely.
-        if let oldIPA = journal.oldIPA, let newIPA = journal.newIPA {
-            try restore(ipa, stagedIPA, oldIPA, newIPA)
+        if let newIPA = journal.newIPA {
+            if let oldIPA = journal.oldIPA {
+                try restore(ipa, stagedIPA, oldIPA, newIPA)
+            } else {
+                // The pre-transaction archive was absent. Undo only our own
+                // publication, never delete or replace an unrelated new archive.
+                var liveStat = stat()
+                if lstat(ipa.path, &liveStat) == 0 {
+                    guard try publicationIdentity(ipa) == newIPA else {
+                        throw SideloadError.message("Recovery archive identity changed; retained transaction files.")
+                    }
+                    guard renamex_np(ipa.path, stagedIPA.path, UInt32(RENAME_EXCL)) == 0 else {
+                        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                    }
+                    try syncPublicationPath(ipa.deletingLastPathComponent())
+                } else {
+                    guard errno == ENOENT, try publicationIdentity(stagedIPA) == newIPA else {
+                        throw SideloadError.message("Recovery archive is unavailable; retained transaction files.")
+                    }
+                }
+            }
         }
         try restore(app, stagedApp, journal.oldApp, journal.newApp)
         return journal.previous
@@ -1656,7 +1674,7 @@ final class AppsStore: ObservableObject {
             }
             guard !Self.containerIsLoadedOrLaunching(id),
                   apps.contains(where: { $0.id == id && $0.location == .container }),
-                  fm.fileExists(atPath: liveApp.path), fm.fileExists(atPath: liveIPA.path),
+                  fm.fileExists(atPath: liveApp.path),
                   try IPAEditorService.info(in: p.extractedApp)["CFBundleIdentifier"] as? String == id else {
                 throw SideloadError.message("The existing container or source identity changed.")
             }
@@ -1686,7 +1704,8 @@ final class AppsStore: ObservableObject {
             try Self.syncPublicationPath(stagedIPA.deletingLastPathComponent())
             let journal = ContainerPublicationJournal(token: token, previous: app,
                 oldApp: try Self.publicationIdentity(liveApp), newApp: try Self.publicationIdentity(stagedApp),
-                oldIPA: try Self.publicationIdentity(liveIPA), newIPA: try Self.publicationIdentity(stagedIPA))
+                oldIPA: fm.fileExists(atPath: liveIPA.path) ? try Self.publicationIdentity(liveIPA) : nil,
+                newIPA: try Self.publicationIdentity(stagedIPA))
             journalMayExist = true
             try Self.writePublicationJournal(journal, to: journalURL)
             guard try Self.containerDataIdentity(id) == dataIdentity else {
@@ -1695,7 +1714,10 @@ final class AppsStore: ObservableObject {
             guard renamex_np(stagedApp.path, liveApp.path, UInt32(RENAME_SWAP)) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
-            guard renamex_np(stagedIPA.path, liveIPA.path, UInt32(RENAME_SWAP)) == 0 else {
+            // Never overwrite a concurrently created archive. Journaled absence is
+            // restored by moving our exact new inode back to staging on rollback.
+            let archiveFlags = journal.oldIPA == nil ? RENAME_EXCL : RENAME_SWAP
+            guard renamex_np(stagedIPA.path, liveIPA.path, UInt32(archiveFlags)) == 0 else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
             try Self.syncPublicationPath(liveApp.deletingLastPathComponent())

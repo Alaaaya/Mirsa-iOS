@@ -1257,17 +1257,15 @@ struct InstallChoiceSheet: View {
 
     private var conflictPresentation: some View {
         editorPresentation
-            .confirmationDialog(
+            .alert(
             conflictTitle,
             isPresented: conflictPresented,
-            titleVisibility: .visible,
             presenting: store.containerInstallConflict
         ) { conflict in
-            if conflict.canReplaceKeepingData {
-                Button(tr("Replace existing app, keep its data", "استبدال التطبيق الحالي مع إبقاء بياناته")) {
-                    resolveContainerConflict(.replaceKeepingData)
-                }
+            Button(tr("Replace existing app, keep its data", "استبدال التطبيق الحالي مع إبقاء بياناته")) {
+                resolveContainerConflict(.replaceKeepingData)
             }
+            .disabled(!conflict.canReplaceKeepingData)
             Button(tr("Install a separate copy with new data", "تثبيت نسخة منفصلة ببيانات جديدة")) {
                 resolveContainerConflict(.newIsolated)
             }
