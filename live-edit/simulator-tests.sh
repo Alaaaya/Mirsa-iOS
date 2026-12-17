@@ -22,14 +22,16 @@ LANG
 codesign --force --sign - "$APP"
 xcrun simctl bootstatus booted -b
 xcrun simctl install booted "$APP"
-xcrun simctl launch booted com.alaa.mirsa.liveedit.fixture
+xcrun simctl terminate booted com.alaa.mirsa.liveedit.fixture 2>/dev/null || true
 CONTAINER=$(xcrun simctl get_app_container booted com.alaa.mirsa.liveedit.fixture data)
-python3 - "$CONTAINER/Documents/LiveEditTests.json" <<'PY'
+rm -f "$CONTAINER/Documents/LiveEditTests.json"
+xcrun simctl launch booted com.alaa.mirsa.liveedit.fixture
+python3 - "$CONTAINER/Documents/LiveEditTests.json" "${SIMULATOR_TEST_LANGUAGE:-en}" <<'PY'
 import json,pathlib,sys,time
 p=pathlib.Path(sys.argv[1])
 for _ in range(90):
  if p.exists(): break
  time.sleep(1)
 else: raise SystemExit('UIKit fixture did not produce its result')
-result=json.loads(p.read_text());print(json.dumps(result,indent=2));assert result['passed'],result
+result=json.loads(p.read_text());print(json.dumps(result,indent=2));assert result['passed'],result;assert result['language']==sys.argv[2],result
 PY
