@@ -29,6 +29,24 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: channels, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false], commonFormat: .pcmFormatFloat32, interleaved: false)
         try file.write(from: buffer)
     }
+    /// Write exact PCM headers independently of the platform encoder's rate selection.
+    /// This fixture tests the input rate policy, not the platform encoder's chosen rate.
+    private func exactRateWAV(_ url: URL, rate: UInt32, frames: UInt32 = 800) throws {
+        var bytes = Data()
+        func text(_ value: String) { bytes.append(contentsOf: value.utf8) }
+        func little<T: FixedWidthInteger>(_ value: T) {
+            var encoded = value.littleEndian
+            withUnsafeBytes(of: &encoded) { bytes.append(contentsOf: $0) }
+        }
+        let length = frames * 2
+        text("RIFF"); little(UInt32(36) + length); text("WAVEfmt ")
+        little(UInt32(16)); little(UInt16(1)); little(UInt16(1))
+        little(rate); little(rate * 2); little(UInt16(2)); little(UInt16(16))
+        text("data"); little(length)
+        bytes.append(Data(repeating: 0, count: Int(length)))
+        try bytes.write(to: url)
+    }
+
     private func fixture() throws -> (URL, URL) {
         let root = try directory()
         let stage = root.appendingPathComponent("archive")
@@ -182,9 +200,22 @@ final class SigningSoundWorkspaceTests: XCTestCase {
             ("surround.wav", 8000.0, AVAudioChannelCount(6))
         ] {
             let url = root.appendingPathComponent(name)
-            try audio(url, frames: 800, rate: rate, channels: channels)
+            if channels == 1 {
+                try exactRateWAV(url, rate: UInt32(rate))
+                let observed = try SigningSoundWorkspace.listingMetadata(url).meta
+                XCTAssertEqual(observed.asbd.mSampleRate, rate, "Fixture must carry the requested out-of-range rate")
+            } else {
+                try audio(url, frames: 800, rate: rate, channels: channels)
+            }
             XCTAssertThrowsError(try SigningSoundWorkspace.metadata(url), name)
             XCTAssertFalse(try SigningSoundWorkspace.makeEntry(name, inside: root).editable, name)
+        }
+        for rate: UInt32 in [8000, 96000] {
+            let url = root.appendingPathComponent("boundary-\(rate).wav")
+            try exactRateWAV(url, rate: rate)
+            let observed = try SigningSoundWorkspace.metadata(url)
+            XCTAssertEqual(observed.asbd.mSampleRate, Double(rate))
+            XCTAssertTrue(try SigningSoundWorkspace.makeEntry(url.lastPathComponent, inside: root).editable)
         }
         let oversized = root.appendingPathComponent("oversized.wav")
         try audio(oversized, frames: 800)
