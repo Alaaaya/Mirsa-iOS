@@ -14,12 +14,13 @@ protocol ObservableObject {}
     var wrappedValue: T
     init(wrappedValue: T) { self.wrappedValue = wrappedValue }
 }
-struct IPATweak: Sendable {}
+struct IPATweak: Sendable { var targetBundleIDs: [String]? = nil }
+
 @MainActor enum PersonalProjectDraftWriter { static func flushAll() throws {} }
 @MainActor enum ProjectAttachmentStore {
     static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp,
                        ticket: PersonalProjectMutationFence.Ticket,
-                       priority: TaskPriority) async throws {}
+                       priority: TaskPriority, requiredBundleID: String?) async throws {}
 }
 @MainActor final class Gate {
     var held = false
@@ -56,7 +57,7 @@ struct IPATweak: Sendable {}
         let gate = Gate()
         var visits: [(UUID, Bool)] = []
         var activeWorkers = 0
-        let batch = ProjectAttachmentBatch { _, app, ticket, background in
+        let batch = ProjectAttachmentBatch { _, app, ticket, background, _ in
             guard try fence.ticket(for: app.id) == ticket else { throw PersonalProjectMutationFence.AccessError.stale }
             let lease = try fence.begin(ticket)
             defer { fence.end(lease) }
@@ -115,7 +116,7 @@ struct IPATweak: Sendable {}
 
         // Foreground failure does not starve the remaining projects.
         var calls = [UUID]()
-        let failureBatch = ProjectAttachmentBatch { _, app, _, background in
+        let failureBatch = ProjectAttachmentBatch { _, app, _, background, _ in
             calls.append(app.id)
             if !background { throw CocoaError(.fileWriteNoPermission) }
         }
@@ -128,12 +129,39 @@ struct IPATweak: Sendable {}
         do { _ = try await failureBatch.start([], targets: [fresh[0], fresh[0]]); preconditionFailure("duplicate target") } catch {}
         do { _ = try await failureBatch.start([], targets: []); preconditionFailure("empty target") } catch {}
 
+        // Actual metadata resolver, not name-based matching or selected projects.
+        let declared = [IPATweak(targetBundleIDs: ["org.test"])]
+        let bundles = Dictionary(uniqueKeysWithValues: fresh.map { ($0.app.id, "org.test") })
+        let matching = ProjectAttachmentBatch.matchingTargets(declared, captured: fresh, bundleIDs: bundles)
+        precondition(matching.count == 3 && matching.allSatisfy { $0.requiredBundleID == "org.test" })
+        precondition(matching.map(\.ticket) == fresh.map(\.ticket))
+        precondition(ProjectAttachmentBatch.matchingTargets([IPATweak()], captured: fresh, bundleIDs: bundles).isEmpty)
+        precondition(ProjectAttachmentBatch.matchingTargets(declared, captured: fresh, bundleIDs: [:]).isEmpty)
+        var edited = bundles; edited[newest.id] = "org.Test"
+        let exact = ProjectAttachmentBatch.matchingTargets(declared, captured: fresh, bundleIDs: edited)
+        precondition(exact.count == 2 && !exact.contains { $0.app.id == newest.id })
+        var blocked = fresh
+        var lockedApp = blocked[0].app; lockedApp.projectLocked = true
+        blocked[0] = .init(app: lockedApp, ticket: blocked[0].ticket)
+        precondition(ProjectAttachmentBatch.matchingTargets(declared, captured: blocked, bundleIDs: bundles).count == 2)
+        var matchingVisits: [(UUID, Bool, String?)] = []
+        let matchingBatch = ProjectAttachmentBatch { _, app, _, background, requiredBundleID in
+            matchingVisits.append((app.id, background, requiredBundleID))
+        }
+        _ = try await matchingBatch.start(declared, targets: matching)
+        try await until { !matchingBatch.running }
+        precondition(matchingVisits.map { $0.0 } == [newest.id, middle.id, oldest.id])
+        precondition(!matchingVisits[0].1 && matchingVisits.dropFirst().allSatisfy { $0.1 })
+        precondition(matchingVisits.allSatisfy { $0.2 == "org.test" })
+
+        print("PASS actual automatic resolver and batch: declared effective bundle exact match, missing metadata/manual-only, protected policy exclusion, original ticket retention, newest foreground and utility tail")
+
         // Equal timestamps use UUID order regardless of selection order.
         let a = app(1), b = app(1)
         try fence.replaceSnapshot([a.id: .init(), b.id: .init()])
         let ties = try [a, b].map { ProjectAttachmentBatch.Target(app: $0, ticket: try fence.ticket(for: $0.id)) }
         calls = []
-        let tieBatch = ProjectAttachmentBatch { _, app, _, _ in calls.append(app.id) }
+        let tieBatch = ProjectAttachmentBatch { _, app, _, _, _ in calls.append(app.id) }
         _ = try await tieBatch.start([], targets: ties.reversed())
         try await until { !tieBatch.running }
         precondition(calls == [a.id, b.id].sorted { $0.uuidString < $1.uuidString })
@@ -143,13 +171,16 @@ struct IPATweak: Sendable {}
 '''
 with tempfile.TemporaryDirectory(prefix="mirsa62-attachment-batch-") as temp:
     main, binary = Path(temp) / "main.swift", Path(temp) / "check"
-    main.write_text(shim.replace("@main struct Check", batch + "\n@main struct Check"))
+    metadataSource = (root / "ios-app/Apps/IPATweakImport.swift").read_text()
+    metadata = metadataSource[metadataSource.index("struct IPATweakImportCandidate:"):metadataSource.index("\nstruct IPATweakImportChoice:")]
+    metadata += "\n" + metadataSource[metadataSource.index("enum TweakBundleMetadata {"):]
+    main.write_text("import Foundation\n" + metadata + "\n" + shim.replace("@main struct Check", batch + "\n@main struct Check"))
     runner = shlex.split(os.environ.get("SWIFT_RUNNER", ""))
     files = ["PersonalLibraryApp.swift", "PersonalProjectMutationFence.swift", "PortableBackup43Ownership.swift", "LocalFileServer43Core.swift"]
     subprocess.run(runner + ["swiftc", "-parse-as-library", "-swift-version", "5"] +
                    [str(root / "ios-app/Apps" / f) for f in files] + [str(main), "-o", str(binary)], check=True, timeout=90)
     subprocess.run(runner + [str(binary)], check=True, timeout=30)
-start = source[source.index("    private func start()"):]
+start = source[source.index("    private func start(automatic:"):]
 assert start.index("tickets = try Dictionary") < start.index("try await tweaks.addFile")
 assert "Target(app: app, ticket: ticket)" in start and "attachmentBatch.start([item], targets: queued)" in start
 assert "if !handedOff, completed.isEmpty" in source and "handedOff = true" in start

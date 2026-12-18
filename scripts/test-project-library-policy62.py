@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="mirsa62-library-policy-") as temp:
                    [str(root / "ios-app/Apps" / f) for f in files] + [str(main), "-o", str(binary)], check=True, timeout=90)
     subprocess.run(runner + [str(binary)], check=True, timeout=30)
 attachment = (root / "ios-app/Apps/OpenInProjectAttachment.swift").read_text()
-start = attachment[attachment.index("    private func start()"):]
+start = attachment[attachment.index("    private func start(automatic:"):]
 assert start.index("tickets = try Dictionary") < start.index("operation = Task {") < start.index("try await tweaks.addFile")
 assert "guard let ticket = tickets[app.id]" in start
 assert "Target(app: app, ticket: ticket)" in start

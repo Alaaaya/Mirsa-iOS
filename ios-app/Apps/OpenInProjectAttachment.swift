@@ -9,6 +9,8 @@ enum OpenInAttachmentText {
     static var importTitle: String { tr("Import", "استيراد", ckb: "هاوردەکردن", kmr: "Bîne") }
     static var help: String { tr("Choose projects. Additions are saved only; review them before signing or installing.", "اختار المشاريع. الإضافات بتنحفظ بس، راجعها قبل التوقيع أو التثبيت.", ckb: "پڕۆژەکان هەڵبژێرە. زیادکراوەکان تەنیا پاشەکەوت دەکرێن؛ پێش واژۆکردن یان دامەزراندن بیانپشکنە.", kmr: "Projeyan hilbijêre. Pêvek tenê tên parastin; berî îmzekirin an sazkirinê wan kontrol bike.") }
     static var empty: String { tr("No projects yet. Import an IPA into your certificate library first.", "لسا ما عندك مشاريع. ضيف IPA لمكتبة الشهادة بالأول.", ckb: "هێشتا پڕۆژە نییە. سەرەتا IPA بۆ کتێبخانەی بڕوانامە زیاد بکە.", kmr: "Hê projeyek tune. Pêşî IPA li pirtûkxaneya sertîfîkayê zêde bike.") }
+    static var match: String { tr("Match projects automatically", "طابق المشاريع تلقائياً", ckb: "پڕۆژەکان بە خۆکار بگونجێنە", kmr: "Projeyan bixweber li hev bîne") }
+    static var noMatch: String { tr("No editable projects match this addition's declared bundle filters. Choose projects manually instead.", "ما في مشاريع قابلة للتعديل بتطابق معرّفات التطبيقات المعلنة بهالإضافة. اختار المشاريع يدوياً بدل هيك.", ckb: "هیچ پڕۆژەیەکی دەستکاریکراو ناگونجێت لەگەڵ فلتەری ئەم زیادکراوەیە. پڕۆژەکان بە دەست هەڵبژێرە.", kmr: "Tu projeya ku tê guherandin bi fîlterên vê pêvekê re li hev nayê. Projeyan bi destan hilbijêre.") }
     static var failed: String { tr("Could not attach. Existing project additions were preserved. Review the file and try again.", "ما قدرت أرفق الإضافة. إضافات المشروع القديمة ضلّت متل ما هي. راجع الملف وجرّب من جديد.", ckb: "نەتوانرا بلکێندرێت. زیادکراوە کۆنەکان پارێزراون. فایلەکە بپشکنە و دووبارە بکەرەوە.", kmr: "Nehat girêdan. Pêvekên berê hatin parastin. Dosyayê kontrol bike û dîsa biceribîne.") }
     static var collision: String { tr("A different addition with the same name is already selected. Review it in project details first.", "في إضافة مختلفة بنفس الاسم بالمشروع. راجعها بتفاصيل المشروع بالأول.", ckb: "زیادکراوێکی جیاواز بە هەمان ناو لە پڕۆژە هەیە. سەرەتا لە وردەکاری پڕۆژە بیپشکنە.", kmr: "Pêvekeke cuda bi heman navî heye. Pêşî di hûrguliyên projeyê de kontrol bike.") }
     static func count(_ count: Int) -> String { "\(count) " + tr("additions", "إضافات", ckb: "زیادکراو", kmr: "pêvek") }
@@ -149,7 +151,8 @@ enum ProjectAttachmentStore {
     }
     static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp,
                        ticket scheduledTicket: PersonalProjectMutationFence.Ticket? = nil,
-                       priority: TaskPriority = .userInitiated) async throws {
+                       priority: TaskPriority = .userInitiated,
+                       requiredBundleID: String? = nil) async throws {
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -167,6 +170,13 @@ enum ProjectAttachmentStore {
         }
         try PersonalProjectDraftWriter.flush(project: app.id)
         let before = try draft(app)
+        if let requiredBundleID {
+            guard before.bundleID == requiredBundleID,
+                  TweakBundleMetadata.commonTargets(additions.map(\.targetBundleIDs))?.contains(requiredBundleID) == true,
+                  HiddenAppsStore.shared.visible([app], ns: .personal, id: { $0.id.uuidString }).count == 1 else {
+                throw PersonalProjectMutationFence.AccessError.stale
+            }
+        }
         let items = IPATweakLibrary.shared.items
         let merged = try await Task.detached(priority: priority) { try merge(before, additions: additions, items: items) }.value
         try Task.checkCancellation()
@@ -176,12 +186,17 @@ enum ProjectAttachmentStore {
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {
             throw CocoaError(.fileWriteNoPermission)
         }
+        if requiredBundleID != nil {
+            guard HiddenAppsStore.shared.visible([app], ns: .personal, id: { $0.id.uuidString }).count == 1 else {
+                throw PersonalProjectMutationFence.AccessError.stale
+            }
+        }
         try JSONEncoder().encode(merged).write(to: library.draftURL(app), options: [.atomic, .completeFileProtection])
         NotificationCenter.default.post(name: .mirsaProjectAttached, object: app.id)
     }
 }
 
-/// Scene-independent ownership of the remaining, explicitly selected workspaces.
+/// Scene-independent ownership of selected or declared-bundle-matched workspaces.
 /// Captured generation tickets are never reacquired by a delayed/background job.
 /// Background means UI-independent utility work, not an OS background entitlement.
 @MainActor
@@ -190,6 +205,7 @@ final class ProjectAttachmentBatch: ObservableObject {
     struct Target {
         let app: PersonalLibraryApp
         let ticket: PersonalProjectMutationFence.Ticket
+        var requiredBundleID: String? = nil
     }
     enum Status: Equatable { case queued, running, succeeded, failed, cancelled }
     struct Entry: Identifiable, Equatable {
@@ -198,7 +214,7 @@ final class ProjectAttachmentBatch: ObservableObject {
         var error: String?
         var finished: Bool { status != .queued && status != .running }
     }
-    typealias Apply = ([IPATweak], PersonalLibraryApp, PersonalProjectMutationFence.Ticket, Bool) async throws -> Void
+    typealias Apply = ([IPATweak], PersonalLibraryApp, PersonalProjectMutationFence.Ticket, Bool, String?) async throws -> Void
     @Published private(set) var entries: [Entry] = []
     private var jobs: [Entry] = []
     private(set) var running = false
@@ -206,9 +222,9 @@ final class ProjectAttachmentBatch: ObservableObject {
     private var publication: Task<Void, Never>?
     private let apply: Apply
 
-    init(apply: @escaping Apply = { additions, app, ticket, background in
+    init(apply: @escaping Apply = { additions, app, ticket, background, requiredBundleID in
         try await ProjectAttachmentStore.attach(additions, to: app, ticket: ticket,
-                                                priority: background ? .utility : .userInitiated)
+                                                priority: background ? .utility : .userInitiated, requiredBundleID: requiredBundleID)
     }) { self.apply = apply }
 
     /// The first result is returned without awaiting the tail. The singleton
@@ -243,6 +259,21 @@ final class ProjectAttachmentBatch: ObservableObject {
         return foregroundSucceeded
     }
 
+    /// Resolve from the pre-import snapshot only. No new ticket is minted after
+    /// the provider/import await, and workers recheck the effective draft bundle.
+    static func matchingTargets(_ additions: [IPATweak], captured: [Target],
+                                bundleIDs: [UUID: String]) -> [Target] {
+        guard let declared = TweakBundleMetadata.commonTargets(additions.map(\.targetBundleIDs)) else { return [] }
+        let allowed = Set(declared)
+        return captured.compactMap { target in
+            guard target.app.projectPolicy.allowsMutation,
+                  let bundleID = bundleIDs[target.app.id], allowed.contains(bundleID) else { return nil }
+            var target = target
+            target.requiredBundleID = bundleID
+            return target
+        }
+    }
+
     func cancelRemaining() { backgroundTask?.cancel() }
     func clearFinished() { if !running { jobs = []; publishSoon() } }
 
@@ -250,7 +281,7 @@ final class ProjectAttachmentBatch: ObservableObject {
         jobs[index].status = .running; publishSoon()
         do {
             try Task.checkCancellation()
-            try await apply(additions, target.app, target.ticket, background)
+            try await apply(additions, target.app, target.ticket, background, target.requiredBundleID)
             jobs[index].status = .succeeded
         } catch is CancellationError { jobs[index].status = .cancelled }
         catch { jobs[index].status = .failed; jobs[index].error = error.localizedDescription }
@@ -411,6 +442,10 @@ struct OpenInProjectAttachmentSheet: View {
     @State private var ownsImporter = false
     @State private var handedOff = false
     @ObservedObject private var attachmentBatch = ProjectAttachmentBatch.shared
+    @ObservedObject private var hiddenStore = HiddenAppsStore.shared
+    private var visibleApps: [PersonalLibraryApp] {
+        hiddenStore.visible(library.apps.filter { !$0.projectPolicy.isArchived }, ns: .personal, id: { $0.id.uuidString })
+    }
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -422,8 +457,8 @@ struct OpenInProjectAttachmentSheet: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).appsGlass(cornerRadius: 18)
                     if let message = message ?? input.error { Text(message).foregroundStyle(.orange).accessibilityIdentifier("mirsa.attach.error") }
                     if let error = library.loadError { Text(error).foregroundStyle(.orange) }
-                    if library.apps.isEmpty { Text(OpenInAttachmentText.empty) }
-                    ForEach(library.apps.filter { !$0.projectPolicy.isArchived }) { app in
+                    if visibleApps.isEmpty { Text(OpenInAttachmentText.empty) }
+                    ForEach(visibleApps) { app in
                         let draft = drafts[app.id]
                         Button {
                             if selected.contains(app.id) { selected.remove(app.id) } else { selected.insert(app.id) }
@@ -447,8 +482,12 @@ struct OpenInProjectAttachmentSheet: View {
                         .accessibilityIdentifier("mirsa.attach.project." + app.id.uuidString)
                         .accessibilityAddTraits(selected.contains(app.id) ? .isSelected : [])
                     }
+                    Button(OpenInAttachmentText.match) { start(automatic: true) }
+                        .disabled(busy || attachmentBatch.running || tweaks.importing || library.loadError != nil ||
+                                  input.file == nil || drafts.count != library.apps.count)
+                        .accessibilityIdentifier("mirsa.attach.match")
                     if busy { ProgressView().accessibilityIdentifier("mirsa.attach.progress") }
-                    ProjectAttachmentBatchProgress(visibleProjectIDs: Set(library.apps.map(\.id)))
+                    ProjectAttachmentBatchProgress(visibleProjectIDs: Set(visibleApps.map(\.id)))
                 }.padding(16)
             }
             .background(MirsaPalette.sheet)
@@ -487,11 +526,15 @@ struct OpenInProjectAttachmentSheet: View {
             drafts = try Dictionary(uniqueKeysWithValues: library.apps.map { ($0.id, try ProjectAttachmentStore.draft($0)) })
         } catch { message = OpenInAttachmentText.failed }
     }
-    private func start() {
+    private func start(automatic: Bool = false) {
         guard let file = input.file, !busy, !tweaks.importing, !attachmentBatch.running else { return }
         busy = true; message = nil
-        let targets = library.apps.filter { selected.contains($0.id) && !completed.contains($0.id) }
+        let visible = HiddenAppsStore.shared.visible(library.apps, ns: .personal, id: { $0.id.uuidString })
+        let targets = visible.filter {
+            (automatic ? $0.projectPolicy.allowsMutation : selected.contains($0.id)) && !completed.contains($0.id)
+        }
             .sorted { ($0.lastSignedAt ?? $0.date) > ($1.lastSignedAt ?? $1.date) }
+        let capturedBundleIDs = drafts.mapValues(\.bundleID)
         // Capture every selected project's generation BEFORE waiting for import.
         // An intervening lock/unlock or restore must not revive queued writes.
         let tickets: [UUID: PersonalProjectMutationFence.Ticket]
@@ -511,15 +554,23 @@ struct OpenInProjectAttachmentSheet: View {
                     ownsImporter = false
                     imported = item
                 }
-                let queued = try targets.map { app -> ProjectAttachmentBatch.Target in
+                var queued = try targets.map { app -> ProjectAttachmentBatch.Target in
                     guard let ticket = tickets[app.id] else { throw PersonalProjectMutationFence.AccessError.stale }
                     return ProjectAttachmentBatch.Target(app: app, ticket: ticket)
+                }
+                if automatic {
+                    queued = ProjectAttachmentBatch.matchingTargets([item], captured: queued, bundleIDs: capturedBundleIDs)
+                    guard !queued.isEmpty else { throw SideloadError.message(OpenInAttachmentText.noMatch) }
                 }
                 // Once handed off, dismissal must not remove an addition still
                 // retained by a background worker, even if the first target fails.
                 handedOff = true
                 let succeeded = try await attachmentBatch.start([item], targets: queued)
-                if succeeded, let newest = targets.first { completed.insert(newest.id) }
+                if succeeded, let newest = queued.sorted(by: {
+                    let left = $0.app.lastSignedAt ?? $0.app.date
+                    let right = $1.app.lastSignedAt ?? $1.app.date
+                    return left == right ? $0.app.id.uuidString < $1.app.id.uuidString : left > right
+                }).first { completed.insert(newest.app.id) }
                 refresh()
                 finish()
             } catch is CancellationError {
