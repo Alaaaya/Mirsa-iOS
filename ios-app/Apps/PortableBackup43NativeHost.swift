@@ -68,6 +68,27 @@ final class PortableBackup43NativeHost: ObservableObject {
     @Published private(set) var files: [URL] = []
     private var exportDirectory: URL?
     private var filesDirectory: URL?
+    private var restoreProjectLeases: [PersonalProjectMutationFence.Lease] = []
+    /// Root exclusivity remains held until store reload; release these only at
+    /// the validated snapshot boundary or when abandoning the restore.
+    private func endProjectRestore() {
+        for lease in restoreProjectLeases { PersonalProjectMutationFence.shared.end(lease) }
+        restoreProjectLeases = []
+    }
+    private func beginProjectRestore(_ sections: Set<PortableBackup43.Section>) throws {
+        guard restoreProjectLeases.isEmpty else { throw PortableBackup43.Failure.invalid }
+        guard sections.contains(.lists) || sections.contains(.workspaces) else { return }
+        let library = PersonalAppsLibrary.shared
+        guard library.loadError == nil else { throw PersonalProjectMutationFence.AccessError.unavailable }
+        let existing = Set(library.apps.map(\.id))
+        do {
+            // Native schema merges unselected projects unchanged. Existing
+            // incoming projects, however, are edits, never a lock bypass.
+            for id in restoreProjects.intersection(existing).sorted(by: { $0.uuidString < $1.uuidString }) {
+                restoreProjectLeases.append(try library.beginMutation(for: id, exclusive: true))
+            }
+        } catch { endProjectRestore(); throw error }
+    }
     private var restoreProjects = Set<UUID>()
     private var restoreAdditions = Set<UUID>()
     private var restoreSections = Set<PortableBackup43.Section>()
@@ -79,12 +100,14 @@ final class PortableBackup43NativeHost: ObservableObject {
             endExclusiveAccess: {
                 if let directory = self.exportDirectory { try? FileManager.default.removeItem(at: directory) }
                 self.exportDirectory = nil
+                self.endProjectRestore()
                 PortableBackup43Ownership.shared.endExclusiveAccess()
             },
             exportRoots: { sections in try await self.exportRoots(sections) },
             restoreRoots: { sections in
                 try PortableBackup43Ownership.shared.requireExclusiveAccess()
                 guard sections == self.restoreSections else { throw PortableBackup43.Failure.invalid }
+                try self.beginProjectRestore(sections)
                 return try PortableBackup43NativeStorage.trustedRoots().filter { sections.contains($0.key) }
             },
             makeValidator: { self.validation() },
@@ -204,6 +227,9 @@ final class PortableBackup43NativeHost: ObservableObject {
             try PortableBackup43NativeStorage.applyPendingSettings()
             let raw = UserDefaults.standard.string(forKey: AppLanguageStore.key) ?? "ar"
             if let language = AppLanguage(rawValue: raw) { AppLanguageStore.shared.set(language) }
+            // No await between releasing old-generation project leases and
+            // replacing the fence snapshot. The root remains exclusive.
+            endProjectRestore()
             try PersonalAppsLibrary.shared.reloadFromDisk()
             try IPATweakLibrary.shared.reloadFromDisk()
             NotificationCenter.default.post(name: .mirsaPortableRestored43, object: nil)

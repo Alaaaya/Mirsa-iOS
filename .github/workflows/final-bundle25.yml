@@ -196,6 +196,7 @@ jobs:
           python3 scripts/test-project-mutation-fence62.py
           python3 scripts/test-project-signing-fence62.py
           python3 scripts/test-project-sound-fence62.py
+          python3 scripts/test-project-restore-fence62.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
