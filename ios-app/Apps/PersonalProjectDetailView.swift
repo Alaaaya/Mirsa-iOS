@@ -10,6 +10,7 @@ struct PersonalProjectDetailView: View {
     @StateObject private var library = PersonalAppsLibrary.shared
     @StateObject private var tweaks = IPATweakLibrary.shared
     @State private var draft = PersonalProjectDraft()
+    @AppStorage(InjectionDefaults.methodKey) private var globalInjectionMethod = InjectionMethod.direct.rawValue
     @State private var loaded = false
     @StateObject private var keyboard = MirsaKeyboardVisibility()
     @State private var identities: [PersonalIdentityVault.SavedIdentity] = []
@@ -1040,7 +1041,12 @@ struct PersonalProjectDetailView: View {
             toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), $draft.removeWatchApp, symbol: "applewatch", color: .purple)
             toggle(personalText("Fix white/blank icon", "إصلاح الأيقونة البيضاء"), personalText("Flattens transparent icon PNGs onto black.", "بيحوّل أيقونات PNG الشفافة لخلفية سودا."), Binding(get: { draft.fixWhiteIcon ?? false }, set: { draft.fixWhiteIcon = $0 }), symbol: "square", color: .gray)
             toggle(personalText("Fix dark icon (iOS 18)", "إصلاح الأيقونة الداكنة (iOS 18)"), personalText("Removes primary dark icon renditions only when a matching default exists. Other assets stay intact.", "بيشيل نسخة الأيقونة الداكنة إذا إلها نسخة افتراضية مطابقة. باقي صور التطبيق بتضل."), Binding(get: { draft.fixDarkIcon ?? false }, set: { draft.fixDarkIcon = $0 }), symbol: "moon", color: .yellow)
-            toggle(personalText("Direct injection (main executable)", "حقن مباشر بالملف الرئيسي"), personalText("Default for all add-ons. Off uses LoadControl (arm64 only). Explicit per-add-on overrides stay unchanged.", "الإعداد الافتراضي لكل الإضافات. إذا طفيته بيستخدم LoadControl (arm64 بس). تخصيص كل إضافة بيضل متل ما اخترته."), Binding(get: { !loaderOn }, set: { draft.directInjection = $0 }), symbol: "syringe", color: .orange)
+            Picker(personalText("Default injection style (all projects)", "طريقة الحقن الافتراضية (كل المشاريع)"), selection: $globalInjectionMethod) {
+                ForEach(InjectionMethod.allCases, id: \.self) { method in
+                    Text(method.title).tag(method.rawValue)
+                }
+            }
+            .accessibilityIdentifier("project-global-injection-style")
             toggle(personalText("New tweaks first", "الإضافات الجديدة أولاً"), personalText("Injected libraries load before the app's own.", "المكتبات المحقونة بتتحمّل قبل مكتبات التطبيق."), Binding(get: { draft.newTweaksFirst ?? false }, set: { draft.newTweaksFirst = $0 }), symbol: "square.3.layers.3d.top.filled", color: .teal)
             HStack(spacing: 10) {
                 settingSymbol("gamecontroller", color: .red)
@@ -1556,11 +1562,11 @@ struct PersonalProjectDetailView: View {
     // with it already on it shows the translated error with the library name.
     private func eagerDependencyMessage(for text: String?) -> String? {
         guard let library = eagerDependencyLibrary(in: text) else { return nil }
-        if draft.directInjection == false {
-            return tr("This tweak didn't work with LoadControl. Turn on “Direct injection (main executable)” and try again.",
-                      "هالإضافة ما اشتغلت مع LoadControl. شغّل «حقن مباشر بالملف الرئيسي» وجرّب مرة تانية.",
-                      ckb: "ئەم تویکە لەگەڵ LoadControl کار ناکات. «دەرزی لێدانی ڕاستەوخۆ لە فایلی سەرەکی» چالاک بکە و دووبارە هەوڵ بدەرەوە.",
-                      kmr: "Ev tweak bi LoadControl re nexebitî. «Derzîkirina rasterast di pelê sereke de» çalak bike û dîsa biceribîne.")
+        if loaderOn {
+            return tr("This tweak didn't work with LoadControl. Choose Direct for this add-on and try again.",
+                      "هالإضافة ما اشتغلت مع LoadControl. اختار «مباشر» لهالإضافة وجرّب مرة تانية.",
+                      ckb: "ئەم تویکە لەگەڵ LoadControl کار ناکات. بۆ ئەم تویکە «ڕاستەوخۆ» هەڵبژێرە و دووبارە هەوڵ بدەرەوە.",
+                      kmr: "Ev tweak bi LoadControl re nexebitî. Ji bo vê tweakê «Rasterast» hilbijêre û dîsa biceribîne.")
         }
         if library.isEmpty {
             return tr("Signing failed: an unresolved dependency.",
@@ -1579,6 +1585,13 @@ struct PersonalProjectDetailView: View {
     private func enableDirectInjectionAndRetry() {
         resultAlert = nil
         eagerRetryOffered = false
+        // Retry changes only this project's inherited LoadControl components,
+        // never Settings or another project's choices.
+        var methods = draft.injectionMethods ?? [:]
+        for component in visibleComponents() where methods[component.id] == nil {
+            methods[component.id] = InjectionMethod.direct.rawValue
+        }
+        draft.injectionMethods = methods
         draft.directInjection = true
         sign()
     }
@@ -1615,7 +1628,7 @@ struct PersonalProjectDetailView: View {
             // retry button when direct injection is off.
             if let eager = eagerDependencyMessage(for: text) {
                 message = eager
-                eagerRetryOffered = draft.directInjection == false
+                eagerRetryOffered = loaderOn
             } else {
                 message = (text?.isEmpty == false) ? text : personalText("Signing stopped before it finished. Try again.", "توقف التوقيع قبل ما يكتمل. جرّب من جديد.")
             }

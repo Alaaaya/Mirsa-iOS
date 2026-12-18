@@ -142,10 +142,10 @@ struct PersonalProjectDraft: Codable, Equatable {
     var customEntitlementsName: String? = nil
     var signingEntitlementPresets: SigningTools43EntitlementPresets? = nil
     var executablePreflight: Bool? = nil
-    /// Default is direct: new projects inject directly into the main executable, bypassing LoadControl.
-    /// Stored values are never rewritten — a stored false still means LoadControl for that project.
+    /// Legacy fallback only, used until the user chooses a global style in Settings.
+    /// Stored flags remain untouched; explicit per-component choices always win.
     var directInjection: Bool? = true
-    /// component id (uuid:path) -> InjectionMethod raw value. Absent = dynamically inherit global directInjection; explicit values are preserved.
+    /// component id (uuid:path) -> InjectionMethod raw value. Absent = dynamically inherit the Settings default; explicit values are preserved.
     var injectionMethods: [String: String]? = nil
     /// component id -> selected process target ids for separate_extension (decoded optional, backward compatible).
     var injectionProcessTargets: [String: [String]]? = nil

@@ -10,6 +10,8 @@ struct MirsaSigningSettingsView: View {
     @AppStorage(MirsaSigningSettings.deleteAfterInstallKey) private var deleteAfterInstall = false
     @AppStorage(MirsaSigningSettings.filenameTemplateKey) private var template = MirsaSigningSettings.defaultFilenameTemplate
 
+    @AppStorage(InjectionDefaults.methodKey) private var injectionMethod = InjectionMethod.direct.rawValue
+
     private var level: MirsaCompressionLevel {
         MirsaCompressionLevel(rawValue: compressionRaw) ?? .fast
     }
@@ -32,6 +34,20 @@ struct MirsaSigningSettingsView: View {
                 } footer: {
                     Text(tr("Fast is the default: it packs the IPA quickest. Maximum squeezes the smallest file but is the slowest.",
                             "السريع هو الافتراضي: بيعبّي الـ IPA بأسرع وقت. الحد الأقصى بيعطي أصغر ملف بس هو الأبطأ."))
+                }
+
+                Section {
+                    Picker(tr("Default injection style", "طريقة الحقن الافتراضية"), selection: $injectionMethod) {
+                        ForEach(InjectionMethod.allCases, id: \.self) { method in
+                            Text(method.title).tag(method.rawValue)
+                        }
+                    }
+                    .accessibilityIdentifier("signing-default-injection-style")
+                } header: {
+                    Text(tr("Injection", "الحقن"))
+                } footer: {
+                    Text(tr("Applies to add-ons that follow the global setting. Explicit add-on choices stay unchanged. Shared libraries and extensions still require valid targets in each project.",
+                            "بينطبق على الإضافات يلي بتتبع الإعداد العام. الخيارات الخاصة بكل إضافة بتضل متل ما هي. المكتبات المشتركة والامتدادات بتحتاج أهداف صالحة بكل مشروع."))
                 }
 
                 Section {

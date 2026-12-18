@@ -193,16 +193,30 @@ struct InjectionPlanEntry: Codable, Sendable, Equatable {
     }
 }
 
+/// App-wide preference. No stored key preserves legacy project behavior until
+/// the user chooses a global style; explicit per-component choices always win.
+enum InjectionDefaults {
+    static let methodKey = "mirsa.signing.defaultInjectionMethod"
+    static func method(defaults: UserDefaults = .standard) -> InjectionMethod? {
+        guard let raw = defaults.string(forKey: methodKey) else { return nil }
+        return InjectionMethod(rawValue: raw)
+    }
+}
+
 enum InjectionMethodStore {
     /// Persisted method for a component. Explicit unknown values return nil (invalid, fail closed, no fallback).
-    /// An absent entry dynamically inherits the global flag (false = LoadControl), never a stored explicit pick.
+    /// An absent entry dynamically inherits Settings; legacy flags apply only before a global choice.
     static func method(for id: String, methods: [String: String]?, legacyDirect: Bool?) -> InjectionMethod? {
         if let raw = methods?[id] { return InjectionMethod(rawValue: raw) }
         return defaultMethod(direct: legacyDirect)
     }
 
-    static func defaultMethod(direct: Bool?) -> InjectionMethod {
-        direct == false ? .load_control : .direct
+    static func defaultMethod(direct: Bool?, defaults: UserDefaults = .standard) -> InjectionMethod? {
+        // An unknown saved choice is invalid, never silently downgraded.
+        if defaults.object(forKey: InjectionDefaults.methodKey) != nil {
+            return InjectionDefaults.method(defaults: defaults)
+        }
+        return direct == false ? .load_control : .direct
     }
 
     /// Whether a method was explicitly configured by the user for this component (vs default/legacy).
@@ -230,9 +244,9 @@ enum InjectionMethodStore {
     /// Unconfigured legacy defaults (direct/LoadControl on the main executable) are preserved; the backend stays authoritative at inject time.
     static func entry(id: String, library: String, tweakTarget: String?, methods: [String: String]?, legacyDirect: Bool?,
                       processTargets: [String: [String]]?, sharedTargets: [String: String]?, caps: InjectionCapabilities) throws -> InjectionPlanEntry {
-        guard let m = method(for: id, methods: methods, legacyDirect: legacyDirect) else { throw PlanError.unknownMethod(methods?[id] ?? "") }
+        guard let m = method(for: id, methods: methods, legacyDirect: legacyDirect) else { throw PlanError.unknownMethod(methods?[id] ?? UserDefaults.standard.string(forKey: InjectionDefaults.methodKey) ?? "") }
         guard let main = caps.mainTarget?.id else { throw PlanError.unsupported(m) }
-        if !isConfigured(id, methods: methods) && (m == .direct || m == .load_control) {
+        if UserDefaults.standard.object(forKey: InjectionDefaults.methodKey) == nil && !isConfigured(id, methods: methods) && (m == .direct || m == .load_control) {
             return InjectionPlanEntry(id: id, library: library, target: tweakTarget ?? main, method: m)
         }
         guard let comp = caps.component(id), comp.isEnabled(m) else { throw PlanError.unsupported(m) }
