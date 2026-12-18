@@ -120,6 +120,28 @@ test = r'''
         rejects { try tweaks.delete(item) }; fence.end(active)
         let proof = try fence.begin(fence.ticket(for: ids[0]), exclusive: true); fence.end(proof)
         print("PASS actual shared-source delete protects lock/archive/both and active workers with multiowner rollback")
+        // A deselected, previously signed addition remains a persisted source
+        // reference (also validated by the portable-backup native schema).
+        try reset()
+        for (i, app) in library.apps.enumerated() {
+            var draft = PersonalProjectDraft()
+            if i == 1 { draft.appliedTweakIDs = [item.id] }
+            try encode(draft, library.draftURL(app))
+        }
+        for policy in [PersonalProjectPolicy(isLocked: true), .init(isArchived: true)] {
+            library.apps[1].projectPolicy = policy; try encode(library.apps, library.index)
+            try fence.setPolicy(policy, for: ids[1]) { _ in }
+            rejects { try tweaks.delete(item) }
+        }
+        library.apps[1].projectPolicy = .init(); try encode(library.apps, library.index)
+        try fence.setPolicy(.init(), for: ids[1]) { _ in }
+        let appliedWorker = try fence.begin(fence.ticket(for: ids[1]))
+        rejects { try tweaks.delete(item) }; fence.end(appliedWorker)
+        let appliedTicket = try fence.ticket(for: ids[1])
+        try tweaks.delete(item)
+        do { _ = try fence.begin(appliedTicket); preconditionFailure("applied reference ticket revived") } catch {}
+        print("PASS applied-only reference protects lock/archive/active worker and invalidates queued generations")
+        try reset()
         // An accepted pending draft adds a reference before graph resolution.
         var pending = PersonalProjectDraft(); pending.tweakIDs = [item.id]
         let writer = PersonalProjectDraftWriter(delay: 60_000_000_000)

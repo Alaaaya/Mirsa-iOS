@@ -1131,7 +1131,10 @@ extension PersonalAppsLibrary {
             }
             guard let data = try read(draftURL(app)) else { continue }
             let draft = try JSONDecoder().decode(PersonalProjectDraft.self, from: data)
-            if !tweakIDs.isDisjoint(with: draft.tweakIDs) { owners.insert(app.id) }
+            // Previously applied additions remain durable draft references even
+            // after deselection, until another signing request clears them.
+            let references = Set(draft.tweakIDs).union(draft.appliedTweakIDs ?? [])
+            if !tweakIDs.isDisjoint(with: references) { owners.insert(app.id) }
         }
         var leases: [UUID: PersonalProjectMutationFence.Lease] = [:]
         do {
