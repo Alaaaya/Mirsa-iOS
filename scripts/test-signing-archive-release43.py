@@ -136,11 +136,12 @@ cacheChecks=r"""
 private let c=PreparedSigningCache.shared
 let ipa=URL(fileURLWithPath:"/tmp/input.ipa")
 func s(_ name:String)->URL { URL(fileURLWithPath:"/tmp/"+name) }
-func store(_ name:String) { c.store(ipa:ipa, revision:"r1", stage:s(name), root:s(name+"/archive"), app:s(name+"/archive/A.app"), info:[:]) }
+func store(_ name:String) { c.store(ipa:ipa, identity:"r1", sourceSHA256:"original-bytes", stage:s(name), root:s(name+"/archive"), app:s(name+"/archive/A.app"), info:[:]) }
 store("retry")
-precondition(c.take(ipa:ipa,revision:"other") == nil)
+precondition(c.take(ipa:ipa,identity:"other") == nil)
 precondition(MirsaManagedTmp.released.isEmpty)
-let retry=c.take(ipa:ipa,revision:"r1")!
+let retry=c.take(ipa:ipa,identity:"r1")!
+precondition(retry.sourceSHA256 == "original-bytes")
 precondition(retry.root == s("retry/archive") && MirsaManagedTmp.released.isEmpty)
 c.discardAll()
 precondition(MirsaManagedTmp.released.isEmpty)
@@ -151,7 +152,7 @@ precondition(MirsaManagedTmp.released.count==1) // same live workspace is not de
 c.discardAll(); c.discardAll()
 precondition(MirsaManagedTmp.released.count==2 && MirsaManagedTmp.released.last!.1==s("new/archive"))
 store("expired"); Date.clock=601
-precondition(c.take(ipa:ipa,revision:"r1")==nil)
+precondition(c.take(ipa:ipa,identity:"r1")==nil)
 precondition(MirsaManagedTmp.released.count==3 && MirsaManagedTmp.released.last!.1==s("expired/archive"))
 print("PASS production cache preserves consent retry/mismatched lookup, releases only replacement/discard/expiry and never schedules under its lock")
 """

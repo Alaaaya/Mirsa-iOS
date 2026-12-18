@@ -360,6 +360,18 @@ enum PersonalInjectionProof {
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
     static func sidecar(_ archive: URL) -> URL { archive.appendingPathExtension("mirsa-attempt.json") }
+    /// Bind consent-retry preparation to every effective option and exact
+    /// selected-component bytes, including callers without a draft revision.
+    /// attemptID intentionally prevents reuse by another signing operation.
+    static func preparationIdentity(_ options: PersonalProjectOptions, hashes: [String: String]) throws -> String {
+        struct Identity: Encodable {
+            let options: PersonalProjectOptions
+            let components: [String: String]
+        }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        let bytes = try encoder.encode(Identity(options: options, components: hashes))
+        return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+    }
     static func componentHashes(_ options: PersonalProjectOptions) throws -> [String: String] {
         let sources = options.injections.isEmpty ? options.libraries : options.injections.map { URL(fileURLWithPath: $0.library) }
         var result: [String: String] = [:]
@@ -542,17 +554,18 @@ private final class PreparedSigningCache: @unchecked Sendable {
     private var entry: Entry?
     private struct Entry {
         let key: String
+        let sourceSHA256: String
         let storedAt: Date
         let stage: URL
         let root: URL
         let app: URL
         let info: [String: Any]
     }
-    private func key(ipa: URL, revision: String?) -> String { ipa.path + "|" + (revision ?? "") }
-    func store(ipa: URL, revision: String?, stage: URL, root: URL, app: URL, info: [String: Any]) {
+    private func key(ipa: URL, identity: String) -> String { ipa.path + "|" + identity }
+    func store(ipa: URL, identity: String, sourceSHA256: String, stage: URL, root: URL, app: URL, info: [String: Any]) {
         lock.lock()
         let old = entry
-        entry = Entry(key: key(ipa: ipa, revision: revision), storedAt: Date(), stage: stage, root: root, app: app, info: info)
+        entry = Entry(key: key(ipa: ipa, identity: identity), sourceSHA256: sourceSHA256, storedAt: Date(), stage: stage, root: root, app: app, info: info)
         lock.unlock()
         // Replaced entries are definitively dead. Never do native or disk I/O
         // under the cache lock or on the UI caller.
@@ -560,9 +573,9 @@ private final class PreparedSigningCache: @unchecked Sendable {
             MirsaManagedTmp.endDeferred(old.stage, archiveReuseRoot: old.root)
         }
     }
-    func take(ipa: URL, revision: String?) -> (stage: URL, root: URL, app: URL, info: [String: Any])? {
+    func take(ipa: URL, identity: String) -> (stage: URL, root: URL, app: URL, info: [String: Any], sourceSHA256: String)? {
         lock.lock()
-        guard let e = entry, e.key == key(ipa: ipa, revision: revision) else { lock.unlock(); return nil }
+        guard let e = entry, e.key == key(ipa: ipa, identity: identity) else { lock.unlock(); return nil }
         entry = nil
         lock.unlock()
         if Date().timeIntervalSince(e.storedAt) >= 600 {
@@ -570,7 +583,7 @@ private final class PreparedSigningCache: @unchecked Sendable {
             return nil
         }
         // Consent retry transfers BOTH the live tree and native provenance.
-        return (e.stage, e.root, e.app, e.info)
+        return (e.stage, e.root, e.app, e.info, e.sourceSHA256)
     }
     func discardAll() {
         lock.lock()
@@ -854,7 +867,8 @@ enum PersonalCertificateSigner {
         let hashes = try RuntimeOriginalIPA.diagnosticSpan("initial-component-hashes") { try PersonalInjectionProof.componentHashes(options) }
         // #54: reuse the stage prepared for the encryption-consent retry
         // instead of extracting + translating + injecting a second time.
-        let cached = PreparedSigningCache.shared.take(ipa: ipa, revision: options.draftRevision)
+        let preparationIdentity = try PersonalInjectionProof.preparationIdentity(options, hashes: hashes)
+        let cached = PreparedSigningCache.shared.take(ipa: ipa, identity: preparationIdentity)
         let stage: URL
         var keepStage = false
         if let cached {
@@ -883,6 +897,7 @@ enum PersonalCertificateSigner {
         if let cached {
             (root, app, info) = (cached.root, cached.app, cached.info)
             originalSHA = try RuntimeOriginalIPA.pin(ipa)
+            guard originalSHA == cached.sourceSHA256 else { throw PersonalInjectionProof.failure }
         } else {
             // Live Arabic translation progress during preparation: the sink
             // reports scan/refresh/Gemini counts, mapped to preparing-stage
@@ -910,7 +925,7 @@ enum PersonalCertificateSigner {
             try JSONDecoder().decode(PersonalEncryptionWarning.self, from: Data(contentsOf: reportURL))
         }
         if encryption.requiresConsent && !allowEncryptedSigning {
-            PreparedSigningCache.shared.store(ipa: ipa, revision: options.draftRevision, stage: stage, root: root, app: app, info: info)
+            PreparedSigningCache.shared.store(ipa: ipa, identity: preparationIdentity, sourceSHA256: originalSHA, stage: stage, root: root, app: app, info: info)
             keepStage = true
             throw encryption
         }
