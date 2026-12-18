@@ -41,7 +41,7 @@ extension BundleFileManager {
     private func snapshotAndRun(_ work: () throws -> Void, cleanup: [URL] = []) throws {
         let saved = overlay
         do { try work() } catch {
-            overlay = saved
+            try? replaceOverlay(saved)
             for u in cleanup { try? FileManager.default.removeItem(at: u) }
             throw error
         }
@@ -87,31 +87,39 @@ extension BundleFileManager {
             }
         }
     }
-    private func stageBlob(_ blob: String, dir: String, name: String) {
-        overlay.ops.append(.importFile(directory: dir, name: name, blob: blob))
+    private func stageBlob(_ blob: String, dir: String, name: String) throws {
+        var updated = overlay
+        updated.ops.append(.importFile(directory: dir, name: name, blob: blob))
+        try replaceOverlay(updated)
     }
 
     // MARK: create
     func stageMakeDirectory(in dir: String, name: String) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         _ = try checkDestination(dir, name)
         let (b, u) = newBlobURL()
         try snapshotAndRun({
             try FileManager.default.createDirectory(at: u, withIntermediateDirectories: false)
-            stageBlob(b, dir: dir, name: name)
+            try stageBlob(b, dir: dir, name: name)
         }, cleanup: [u])
     }
     func stageNewFile(in dir: String, name: String, text: String = "") throws {
+        let finish = try beginMutation()
+        defer { finish() }
         _ = try checkDestination(dir, name)
         let (b, u) = newBlobURL()
         try snapshotAndRun({
             try Data(text.utf8).write(to: u, options: .atomic)
-            stageBlob(b, dir: dir, name: name)
+            try stageBlob(b, dir: dir, name: name)
         }, cleanup: [u])
     }
 
     // MARK: copy / move
     @discardableResult
     func stageCopy(_ path: String, toDirectory dir: String, name: String? = nil) throws -> String {
+        let finish = try beginMutation()
+        defer { finish() }
         _ = try BundlePath.components(path)
         guard exists(path), !path.isEmpty else { throw BundleFileError.notFound(path) }
         let n = name ?? BundlePath.lastComponent(path)
@@ -121,11 +129,13 @@ extension BundleFileManager {
         try snapshotAndRun({
             try materialize(path, to: u, budget: TreeBudget())
             try verifyTreeDestinations(u, base: dest)
-            stageBlob(b, dir: dir, name: n)
+            try stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])
         return dest
     }
     func stageMove(_ path: String, toDirectory dir: String, name: String? = nil) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         if let r = protectedReason(path) { throw BundleFileError.protectedPath(path, r) }
         let n = name ?? BundlePath.lastComponent(path)
         if BundlePath.parent(path) == dir && n == BundlePath.lastComponent(path) { return }
@@ -133,7 +143,7 @@ extension BundleFileManager {
         try stageCopy(path, toDirectory: dir, name: n)
         do { try stageDelete(path) } catch {
             if case let .importFile(_, _, blob)? = overlay.ops.last { try? FileManager.default.removeItem(at: stagingDirectory.appendingPathComponent(blob)) }
-            overlay = saved
+            try? replaceOverlay(saved)
             throw error
         }
     }
@@ -153,6 +163,8 @@ extension BundleFileManager {
     }
     /// Stages replacement bytes of an existing regular file. Info.plist has its own validated editor.
     func stageWriteRaw(_ path: String, data: Data) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         guard exists(path) else { throw BundleFileError.notFound(path) }
         let e = try entry(path)
         guard e.kind != .directory else { throw BundleFileError.notFound(path) }
@@ -160,12 +172,16 @@ extension BundleFileManager {
         guard data.count <= FileToolsLimits.maxHexBytes else { throw BundleFileError.tooLarge(data.count) }
         let (b, u) = newBlobURL()
         try data.write(to: u, options: .atomic)
-        overlay.ops.append(.writeFile(path: path, blob: b))
+        var updated = overlay
+        updated.ops.append(.writeFile(path: path, blob: b))
+        try replaceOverlay(updated)
     }
 
     // MARK: zip / unzip
     @discardableResult
     func stageZip(_ path: String, intoDirectory dir: String, name: String? = nil, password: String? = nil) throws -> String {
+        let finish = try beginMutation()
+        defer { finish() }
         guard exists(path) else { throw BundleFileError.notFound(path) }
         let n = name ?? (BundlePath.lastComponent(path) + ".zip")
         _ = try checkDestination(dir, n)
@@ -175,7 +191,7 @@ extension BundleFileManager {
         try snapshotAndRun({
             try materialize(path, to: tmp, budget: TreeBudget())
             try BundleZipWriter.write(tree: tmp, rootName: BundlePath.lastComponent(path), to: u, password: password)
-            stageBlob(b, dir: dir, name: n)
+            try stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])
         return BundlePath.join(dir, n)
     }
@@ -184,6 +200,8 @@ extension BundleFileManager {
     /// duplicates/case collisions, bombs) and every extracted path passes the bundle destination guards.
     @discardableResult
     func stageUnzip(_ path: String, intoDirectory dir: String, folderName: String? = nil, password: String? = nil) throws -> String {
+        let finish = try beginMutation()
+        defer { finish() }
         guard exists(path), try entry(path).kind != .directory else { throw BundleFileError.notFound(path) }
         var stem = BundlePath.lastComponent(path)
         if stem.lowercased().hasSuffix(".zip") || stem.lowercased().hasSuffix(".ipa") { stem = String(stem.dropLast(4)) }
@@ -194,7 +212,7 @@ extension BundleFileManager {
             let archive = try fileURL(of: path)
             try BundleZipExtractor.extract(archive: archive, to: u, password: password)
             try verifyTreeDestinations(u, base: dest)
-            stageBlob(b, dir: dir, name: n)
+            try stageBlob(b, dir: dir, name: n)
         }, cleanup: [u])
         return dest
     }
@@ -267,6 +285,7 @@ struct FileTools43ArchiveRequest: Sendable {
     let directory: String
     let extracting: Bool
     let password: String?
+    var mutationGuard: BundleMutationGuard = { {} }
 }
 struct FileTools43ArchiveResult: Sendable {
     let overlay: Data
@@ -276,8 +295,10 @@ struct FileTools43ArchiveResult: Sendable {
 actor FileTools43ArchiveWorker {
     func run(_ request: FileTools43ArchiveRequest) throws -> FileTools43ArchiveResult {
         try Task.checkCancellation()
+        let finish = try request.mutationGuard()
+        defer { finish() }
         let original = try JSONDecoder().decode(BundleOverlay.self, from: request.overlay)
-        let local = try BundleFileManager(root: request.root, stagingDirectory: request.staging, overlay: original)
+        let local = try BundleFileManager(root: request.root, stagingDirectory: request.staging, overlay: original, mutationGuard: request.mutationGuard)
         var outputs: [URL] = []
         do {
             if request.extracting {

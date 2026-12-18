@@ -78,9 +78,15 @@ struct FileTools43ZipSheet: View {
             let saved = manager.overlay
             let request = FileTools43ArchiveRequest(root: manager.root,
                 staging: manager.stagingDirectory, overlay: try JSONEncoder().encode(saved),
-                path: target.path, directory: directory, extracting: target.extracting, password: secret)
+                path: target.path, directory: directory, extracting: target.extracting, password: secret,
+                mutationGuard: manager.mutationGuard)
+            let ownership = PortableBackup43Ownership.shared
+            let rootLease = try ownership.beginMutation()
+            let finish: @Sendable () -> Void
+            do { finish = try manager.beginMutation() }
+            catch { ownership.endMutation(rootLease); throw error }
             operation = Task { @MainActor in
-                defer { busy = false; operation = nil }
+                defer { finish(); ownership.endMutation(rootLease); busy = false; operation = nil }
                 do {
                     let result = try await FileTools43ArchiveWorker().run(request)
                     var committed = false
@@ -89,7 +95,7 @@ struct FileTools43ZipSheet: View {
                     guard manager.overlay == saved else {
                         throw BundleFileError.conflict("The staged files changed. Please retry.")
                     }
-                    manager.overlay = try JSONDecoder().decode(BundleOverlay.self, from: result.overlay)
+                    try manager.replaceOverlay(JSONDecoder().decode(BundleOverlay.self, from: result.overlay))
                     committed = true
                     onChanged()
                     dismiss()

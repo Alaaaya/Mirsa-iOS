@@ -136,7 +136,7 @@ final class BundleFileManagerTests: XCTestCase {
         try m.stageWrite("Assets/b.txt", text: "z")
         let data = try JSONEncoder().encode(m.overlay)
         XCTAssertEqual(try JSONDecoder().decode(BundleOverlay.self, from: data), m.overlay)
-        m.unstage(at: 0) // rename removed => dependent edit dropped
+        try m.unstage(at: 0) // rename removed => dependent edit dropped
         XCTAssertTrue(m.overlay.isEmpty)
     }
 

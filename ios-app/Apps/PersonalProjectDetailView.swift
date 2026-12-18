@@ -587,9 +587,33 @@ struct PersonalProjectDetailView: View {
     /// Extracts the project's IPA once (original stays untouched) and opens the staged file manager.
     private func openBundleFiles() {
         guard !bundleLoading else { return }
+        let projectLease: PersonalProjectMutationFence.Lease
+        let rootLease: PortableBackup43Ownership.MutationLease
+        let ticket: PersonalProjectMutationFence.Ticket
+        do {
+            projectLease = try library.beginMutation(for: app.id)
+            do {
+                ticket = try library.mutationTicket(for: app.id)
+                rootLease = try PortableBackup43Ownership.shared.beginMutation()
+            } catch { library.mutationFence.end(projectLease); throw error }
+        } catch { message = error.localizedDescription; return }
+        let fence = library.mutationFence
+        let guardMutation: BundleMutationGuard = {
+            let lease = try fence.begin(ticket)
+            do { try LocalFileServer43NativeFence.shared.beginMutation() }
+            catch { fence.end(lease); throw error }
+            return {
+                LocalFileServer43NativeFence.shared.endMutation()
+                fence.end(lease)
+            }
+        }
         bundleLoading = true
         let input = library.url(app); let dirs = bundleDirs; let overlay = draft.bundleOverlay ?? BundleOverlay()
         Task {
+            defer {
+                fence.end(projectLease)
+                PortableBackup43Ownership.shared.endMutation(rootLease)
+            }
             let result: BundleFileManager? = await Task.detached(priority: .userInitiated) {
                 let fm = FileManager.default
                 do {
@@ -601,7 +625,8 @@ struct PersonalProjectDetailView: View {
                         try? fm.removeItem(at: tmp)
                     }
                     try fm.createDirectory(at: dirs.staging, withIntermediateDirectories: true)
-                    return try BundleFileManager(root: dirs.original, stagingDirectory: dirs.staging, overlay: overlay)
+                    return try BundleFileManager(root: dirs.original, stagingDirectory: dirs.staging, overlay: overlay,
+                        mutationGuard: guardMutation)
                 } catch { return nil }
             }.value
             bundleLoading = false

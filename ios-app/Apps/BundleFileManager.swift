@@ -1,5 +1,7 @@
 import Foundation
 
+typealias BundleMutationGuard = @Sendable () throws -> (@Sendable () -> Void)
+
 enum BundleFileContent {
     case plist(PlistDocument), text(String), binary(size: Int), directory
 }
@@ -10,14 +12,29 @@ enum BundleFileContent {
 final class BundleFileManager {
     let root: URL
     let stagingDirectory: URL
-    var overlay: BundleOverlay
+    private var stagedOverlay: BundleOverlay
+    var overlay: BundleOverlay { stagedOverlay }
+    let mutationGuard: BundleMutationGuard
     let guardrails: BundleGuard
 
-    init(root: URL, stagingDirectory: URL, overlay: BundleOverlay = BundleOverlay()) throws {
+    init(root: URL, stagingDirectory: URL, overlay: BundleOverlay = BundleOverlay(),
+         mutationGuard: @escaping BundleMutationGuard = { {} }) throws {
+        let finish = try mutationGuard()
+        defer { finish() }
         guard !BundlePath.isSymlink(root) else { throw BundleFileError.symlinkNotAllowed("") }
-        self.root = root; self.stagingDirectory = stagingDirectory; self.overlay = overlay
+        self.root = root; self.stagingDirectory = stagingDirectory; self.stagedOverlay = overlay; self.mutationGuard = mutationGuard
         self.guardrails = BundleGuard(root: root)
         try FileManager.default.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+    }
+
+    /// Project callers inject a generation-bound guard, inherited by archive
+    /// workers. Non-project standalone browsers keep their independent scope.
+    func beginMutation() throws -> (@Sendable () -> Void) { try mutationGuard() }
+
+    func replaceOverlay(_ value: BundleOverlay) throws {
+        let finish = try beginMutation()
+        defer { finish() }
+        stagedOverlay = value
     }
 
     // MARK: browsing (original bundle + virtual overlay)
@@ -148,6 +165,8 @@ final class BundleFileManager {
         }
     }
     func stageRename(_ path: String, to newName: String) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         try BundlePath.validName(newName)
         _ = try BundlePath.components(path)
         guard exists(path) else { throw BundleFileError.notFound(path) }
@@ -156,9 +175,11 @@ final class BundleFileManager {
         if target == path { return }
         guard !exists(target) else { throw BundleFileError.alreadyExists(target) }
         if let r = guardrails.destinationReason(target) { throw BundleFileError.protectedPath(target, r) }
-        overlay.ops.append(.rename(path: path, newName: newName))
+        stagedOverlay.ops.append(.rename(path: path, newName: newName))
     }
     func stageDelete(_ path: String) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         _ = try BundlePath.components(path)
         guard exists(path) else { throw BundleFileError.notFound(path) }
         if let r = protectedReason(path) { throw BundleFileError.protectedPath(path, r) }
@@ -166,7 +187,7 @@ final class BundleFileManager {
         if let e = try? entry(path), e.kind == .directory, let r = try protectedDescendant(path) {
             throw BundleFileError.protectedPath(path, r)
         }
-        overlay.ops.append(.delete(path: path))
+        stagedOverlay.ops.append(.delete(path: path))
     }
     private func protectedDescendant(_ dir: String) throws -> String? {
         for c in try list(dir) {
@@ -176,6 +197,8 @@ final class BundleFileManager {
         return nil
     }
     func stageImport(from source: URL, intoDirectory dir: String, name: String? = nil) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         let n = name ?? source.lastPathComponent
         try BundlePath.validName(n)
         guard exists(dir), try entry(dir).kind == .directory || dir.isEmpty else { throw BundleFileError.notFound(dir) }
@@ -183,10 +206,12 @@ final class BundleFileManager {
         guard !exists(dest) else { throw BundleFileError.alreadyExists(dest) }
         if let r = guardrails.destinationReason(dest) { throw BundleFileError.protectedPath(dest, r) }
         let blob = try copyBlob(from: source)
-        overlay.ops.append(.importFile(directory: dir, name: n, blob: blob))
+        stagedOverlay.ops.append(.importFile(directory: dir, name: n, blob: blob))
     }
     @discardableResult
     func stageWrite(_ path: String, data: Data) throws -> [String] {
+        let finish = try beginMutation()
+        defer { finish() }
         var warnings: [String] = []
         guard exists(path) else { throw BundleFileError.notFound(path) }
         let e = try entry(path)
@@ -202,7 +227,7 @@ final class BundleFileManager {
         } else { guard String(data: data, encoding: .utf8) != nil else { throw BundleFileError.notText } }
         let blob = "blob-\(UUID().uuidString)"
         try data.write(to: stagingDirectory.appendingPathComponent(blob), options: .atomic)
-        overlay.ops.append(.writeFile(path: path, blob: blob))
+        stagedOverlay.ops.append(.writeFile(path: path, blob: blob))
         return warnings
     }
     /// Convenience: stage an edited plist document in its original format. Returns Info.plist warnings.
@@ -211,16 +236,23 @@ final class BundleFileManager {
     @discardableResult
     func stageWrite(_ path: String, text: String) throws -> [String] { try stageWrite(path, data: Data(text.utf8)) }
 
-    func unstage(at index: Int) {
+    func unstage(at index: Int) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         guard overlay.ops.indices.contains(index) else { return }
-        overlay.ops.remove(at: index)
+        stagedOverlay.ops.remove(at: index)
         // later ops may depend on this one; drop any that no longer validate
         var kept: [StagedBundleOp] = []
-        let all = overlay.ops; overlay.ops = []
-        for op in all { overlay.ops = kept; if (try? validate(op)) != nil { kept.append(op) } }
-        overlay.ops = kept
+        let all = overlay.ops; stagedOverlay.ops = []
+        for op in all { stagedOverlay.ops = kept; if (try? validate(op)) != nil { kept.append(op) } }
+        stagedOverlay.ops = kept
     }
-    func discardAll() { overlay = BundleOverlay(); try? clearBlobs(keeping: []) }
+    func discardAll() throws {
+        let finish = try beginMutation()
+        defer { finish() }
+        stagedOverlay = BundleOverlay()
+        try clearBlobs(keeping: [])
+    }
     private func validate(_ op: StagedBundleOp) throws {
         switch op {
         case let .rename(p, n): guard exists(p) else { throw BundleFileError.notFound(p) }; try BundlePath.validName(n)
@@ -235,6 +267,8 @@ final class BundleFileManager {
         }
     }
     func copyBlob(from source: URL) throws -> String {
+        let finish = try beginMutation()
+        defer { finish() }
         let fm = FileManager.default
         if BundlePath.isSymlink(source) { throw BundleFileError.symlinkNotAllowed(source.lastPathComponent) }
         let a = try fm.attributesOfItem(atPath: source.path)
@@ -262,6 +296,8 @@ final class BundleFileManager {
     /// Applies the overlay to the signing workspace copy (NEVER the original). All-or-nothing:
     /// replaced/removed items are moved to a backup directory first and restored on any failure.
     func apply(to workspace: URL) throws {
+        let finish = try beginMutation()
+        defer { finish() }
         try BundleStagingApplier.apply(overlay, blobs: stagingDirectory, original: root, to: workspace)
     }
 }

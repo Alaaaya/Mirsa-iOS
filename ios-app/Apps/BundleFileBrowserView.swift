@@ -46,7 +46,7 @@ struct BundleFileBrowserView: View {
                 Section(MirsaTr.lit("Staged (applied at signing)")) {
                     ForEach(Array(manager.overlay.ops.enumerated()), id: \.offset) { i, op in
                         Text(op.summary).font(.footnote)
-                            .swipeActions { Button(MirsaTr.lit("Undo")) { manager.unstage(at: i); reload() }.tint(.orange) }
+                            .swipeActions { Button(MirsaTr.lit("Undo")) { do { try manager.unstage(at: i); reload() } catch { self.error = error.localizedDescription } }.tint(.orange) }
                     }
                 }
             }
