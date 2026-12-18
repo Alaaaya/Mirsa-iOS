@@ -120,7 +120,9 @@ assert "defer { endMutation(mutation); busy = false" in editor
 assert "try Task.checkCancellation()\n        onSave(recipe)" in editor
 assert "model.load(ipa, recipe: recipe, projectTicket: projectTicket, onSave: onSave)" in editor
 photo = view[view.index(".onChange(of: iconPhoto)"):view.index(".sheet(isPresented: $pickingEntitlements)")]
-assert photo.index("projectLease = try library.beginMutation") < photo.index("Task {")
+assert photo.index("guard let iconInputTicket") < photo.index("projectLease = try library.mutationFence.begin(iconInputTicket)") < photo.index("Task {")
+assert "case .iconPhoto: iconInputTicket = ticket; pickingIconPhoto = true" in view
+assert "Button { openProjectInput(.iconPhoto) }" in view
 assert "catch { library.mutationFence.end(projectLease); throw error }" in photo
 assert "selection.loadTransferable" in photo and "library.mutationFence.end(projectLease)" in photo
 print("PASS sound sheet and photo source wiring (not native UI evidence)")

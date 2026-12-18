@@ -61,6 +61,9 @@ struct Imported { let id = UUID() }
     let app: App
 ''' + actual.replace("    private var draft:", "    var draft:").replace("    private func draftBinding", "    func draftBinding") + r'''
 ''' + input_guard + r'''
+    func validateInput(_ ticket: PersonalProjectMutationFence.Ticket?, _ work: () throws -> Void) throws {
+        try withProjectInput(ticket, work)
+    }
     func maybeLoadTargets() { scans += 1 }
     func importURL(_ url: URL) {
 ''' + callback + r'''
@@ -143,6 +146,29 @@ struct Imported { let id = UUID() }
         precondition(editor.draft.tweakIDs == [imported.id] && editor.scans == 1)
         root.blocked = false
         precondition(root.active.isEmpty)
+        // The exact shared icon/file-entitlements guard also retains both real
+        // project and root ownership through its callback, including failure.
+        var invoked = false
+        do { try editor.validateInput(nil) { invoked = true }; preconditionFailure("missing input ticket") } catch {}
+        let picker = try fence.ticket(for: id)
+        try editor.validateInput(picker) {
+            invoked = true
+            precondition(root.active.count == 1)
+            do { try fence.setPolicy(.init(isLocked: true), for: id) { _ in }; preconditionFailure("input lease lost") }
+            catch PersonalProjectMutationFence.AccessError.busy {}
+        }
+        precondition(invoked && root.active.isEmpty)
+        do { try editor.validateInput(picker) { throw CocoaError(.fileReadCorruptFile) }; preconditionFailure("input failure swallowed") } catch {}
+        precondition(root.active.isEmpty)
+        root.blocked = true
+        invoked = false
+        do { try editor.validateInput(picker) { invoked = true }; preconditionFailure("root input exclusion") } catch {}
+        root.blocked = false
+        precondition(!invoked && root.active.isEmpty)
+        try fence.setPolicy(.init(isArchived: true), for: id) { _ in }
+        try fence.setPolicy(.init(), for: id) { _ in }
+        do { try editor.validateInput(picker) { invoked = true }; preconditionFailure("stale input revived") } catch {}
+        precondition(!invoked)
         try fence.setPolicy(.init(isLocked: true), for: id) { _ in }
         print("PASS actual editor writeback/bindings and captured intake callback: no denied in-memory edits, stale/locked/archive/exclusive/root rejection, rollback, read-only baselines, duplicate-safe attachment")
     }
