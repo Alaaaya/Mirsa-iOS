@@ -150,6 +150,31 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
         }
     }
 
+    /// Storage pruning must prove it still owns this exact project exclusively.
+    /// An arbitrary UUID or a lease from another fence cannot authorize I/O.
+    func validateExclusive(_ lease: Lease, for project: UUID) throws {
+        try synchronized {
+            guard accepting, lease.fence == identity, lease.project == project,
+                  let entry = entries[project], entry.exclusive == lease.token,
+                  entry.leases == [lease.token], !entry.transitioning else {
+                throw AccessError.stale
+            }
+        }
+    }
+
+    /// Even deleting only an icon/draft or one legacy representation invalidates
+    /// queued edits, so an earlier editor cannot recreate a removed companion.
+    func invalidateQueued(_ lease: Lease) throws {
+        try synchronized {
+            guard accepting, lease.fence == identity, var entry = entries[lease.project],
+                  entry.exclusive == lease.token, entry.leases == [lease.token] else {
+                throw AccessError.stale
+            }
+            entry.generation = UUID()
+            entries[lease.project] = entry
+        }
+    }
+
     /// Remove only after exclusive deletion and its index update both succeed.
     /// Failure leaves the entry fenced until the caller ends its lease.
     func didDelete(_ lease: Lease) throws {

@@ -1223,26 +1223,96 @@ final class MirsaStorageEngine: ObservableObject {
         }
     }
 
-    private nonisolated static func pruneDeletedJSONRecords(at file: URL, matches: ([String: Any]) -> Bool) {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: file.path),
-              let data = try? Data(contentsOf: file),
-              let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+    /// Resolve ownership from the validated filesystem target, never a row's
+    /// optional libraryAppID (legacy icons and drafts intentionally have none).
+    nonisolated static func projectDeletionOwners(
+        _ target: DeletableTarget, defaults: UserDefaults = .standard
+    ) throws -> Set<UUID> {
+        switch target {
+        case .projectFolder(_, let id): return [id]
+        case .legacyProjectFile(let file, _):
+            let name = file.lastPathComponent
+            let raw: String
+            if name.hasPrefix("icon-"), name.hasSuffix(".png") {
+                raw = String(name.dropFirst(5).dropLast(4))
+            } else if name.hasPrefix("project-"), name.hasSuffix(".json") {
+                raw = String(name.dropFirst(8).dropLast(5))
+            } else if name.hasSuffix(".ipa.mirsa-original.sha256") {
+                raw = String(name.dropLast(".ipa.mirsa-original.sha256".count))
+            } else if name.hasSuffix(".ipa") {
+                raw = String(name.dropLast(4))
+            } else {
+                // Unknown flat files cannot be proven unrelated to a project.
+                throw PersonalProjectMutationFence.AccessError.unavailable
+            }
+            guard let id = UUID(uuidString: raw) else {
+                throw PersonalProjectMutationFence.AccessError.unavailable
+            }
+            return [id]
+        case .signedIPA(let file):
+            let relative = file.deletingLastPathComponent().lastPathComponent + "/" + file.lastPathComponent
+            let prefix = "mirsa.project.signed."
+            var owners = Set<UUID>()
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+                guard defaults.string(forKey: key) == relative else { continue }
+                guard let id = UUID(uuidString: String(key.dropFirst(prefix.count))) else {
+                    throw PersonalProjectMutationFence.AccessError.unavailable
+                }
+                owners.insert(id)
+            }
+            return owners
+        case .installedApp, .appData, .appIcons, .originalFile, .tweakFolder,
+             .cacheEntry, .translationFile, .certificateFile:
+            // Separate installed-app stores and regenerable caches, not the
+            // native project workspace or its per-project UserDefaults pointers.
+            return []
+        }
+    }
+
+    nonisolated static func beginProjectDeletion(
+        _ target: DeletableTarget, defaults: UserDefaults = .standard,
+        fence: PersonalProjectMutationFence = .shared
+    ) throws -> [UUID: PersonalProjectMutationFence.Lease] {
+        var leases: [UUID: PersonalProjectMutationFence.Lease] = [:]
+        do {
+            for id in try projectDeletionOwners(target, defaults: defaults).sorted(by: { $0.uuidString < $1.uuidString }) {
+                leases[id] = try fence.begin(fence.ticket(for: id), exclusive: true)
+            }
+            return leases
+        } catch {
+            for lease in leases.values { fence.end(lease) }
+            throw error
+        }
+    }
+
+    private nonisolated static func pruneDeletedJSONRecords(at file: URL, matches: ([String: Any]) -> Bool) throws {
+        let info = try MirsaStorageScanIO.inspectSymlinkFreePath(file)
+        guard info.exists else { return }
+        guard info.isRegularFile,
+              let rows = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
         let kept = rows.filter { !matches($0) }
-        guard kept.count != rows.count,
-              let updated = try? JSONSerialization.data(withJSONObject: kept) else { return }
-        try? updated.write(to: file, options: [.atomic])
+        guard kept.count != rows.count else { return }
+        try JSONSerialization.data(withJSONObject: kept).write(to: file, options: [.atomic])
     }
 
     private nonisolated static func pruneDeletedProjectsAndContainers(
         projectUUIDs: Set<UUID>,
         containerAppIDs: Set<String>,
         tweakUUIDs: Set<UUID>,
+        projectLeases: [UUID: PersonalProjectMutationFence.Lease] = [:],
+        fence: PersonalProjectMutationFence = .shared,
         projectsRoot: URL = projectsRoot,
         personalAppsRoot: URL = personalAppsRoot,
         airCardRoot: URL = airCardRoot,
         tweakLibraryRoot: URL = tweakLibraryRoot
-    ) {
+    ) throws -> Set<UUID> {
+        // Validate every requested project before any companion/index mutation.
+        for id in projectUUIDs {
+            guard let lease = projectLeases[id] else { throw PersonalProjectMutationFence.AccessError.unavailable }
+            try fence.validateExclusive(lease, for: id)
+        }
         let fm = FileManager.default
         let goneProjectIDs = Set(projectUUIDs.filter { id in
             let folder = projectsRoot.appendingPathComponent(id.uuidString, isDirectory: true)
@@ -1257,16 +1327,21 @@ final class MirsaStorageEngine: ObservableObject {
                     "icon-\(id.uuidString).png",
                     "project-\(id.uuidString).json"
                 ] {
-                    try? fm.removeItem(at: personalAppsRoot.appendingPathComponent(companion))
+                    let file = personalAppsRoot.appendingPathComponent(companion)
+                    let info = try MirsaStorageScanIO.inspectSymlinkFreePath(file)
+                    if info.exists {
+                        guard info.isRegularFile else { throw CocoaError(.fileWriteNoPermission) }
+                        try fm.removeItem(at: file)
+                    }
                 }
             }
-            pruneDeletedJSONRecords(at: personalAppsRoot.appendingPathComponent("library.json")) { row in
+            try pruneDeletedJSONRecords(at: personalAppsRoot.appendingPathComponent("library.json")) { row in
                 guard let raw = row["id"] as? String else { return false }
                 return goneStrings.contains(raw.uppercased()) || goneStrings.contains(raw)
             }
         }
         if !containerAppIDs.isEmpty {
-            pruneDeletedJSONRecords(at: airCardRoot.appendingPathComponent("apps.json")) { row in
+            try pruneDeletedJSONRecords(at: airCardRoot.appendingPathComponent("apps.json")) { row in
                 guard let id = row["id"] as? String,
                       (row["location"] as? String) == "container" else { return false }
                 return containerAppIDs.contains(id)
@@ -1274,11 +1349,12 @@ final class MirsaStorageEngine: ObservableObject {
         }
         if !tweakUUIDs.isEmpty {
             let goneTweaks = Set(tweakUUIDs.map(\.uuidString))
-            pruneDeletedJSONRecords(at: tweakLibraryRoot.appendingPathComponent("index.json")) { row in
+            try pruneDeletedJSONRecords(at: tweakLibraryRoot.appendingPathComponent("index.json")) { row in
                 guard let raw = row["id"] as? String else { return false }
                 return goneTweaks.contains(raw.uppercased()) || goneTweaks.contains(raw)
             }
         }
+        return goneProjectIDs
     }
 
     /// Removes only explicitly confirmed items after validating roots and in-use guards.
@@ -1304,6 +1380,9 @@ final class MirsaStorageEngine: ObservableObject {
                 let lease = try ownership.beginMutation()
                 defer { ownership.endMutation(lease) }
                 let target = try Self.validatedDeletableTarget(item: item)
+                let fence = PersonalProjectMutationFence.shared
+                let projectLeases = try Self.beginProjectDeletion(target)
+                defer { for lease in projectLeases.values { fence.end(lease) } }
                 let bytesRemoved: Int64
                 if target.isRegularFile {
                     // Re-read immediately before unlink, don't claim stale scan sizes.
@@ -1329,9 +1408,7 @@ final class MirsaStorageEngine: ObservableObject {
                 case .projectFolder(_, let uuid):
                     UserDefaults.standard.removeObject(forKey: "mirsa.project.signed." + uuid.uuidString)
                     deletedProjectIDs.insert(uuid)
-                case .legacyProjectFile(let file, let uuid):
-                    let sha = file.appendingPathExtension("mirsa-original.sha256")
-                    try? FileManager.default.removeItem(at: sha)
+                case .legacyProjectFile(_, let uuid):
                     if let uuid {
                         UserDefaults.standard.removeObject(forKey: "mirsa.project.signed." + uuid.uuidString)
                         deletedProjectIDs.insert(uuid)
@@ -1342,6 +1419,30 @@ final class MirsaStorageEngine: ObservableObject {
                     if let uuid { deletedTweakIDs.insert(uuid) }
                 case .appData, .appIcons, .originalFile, .cacheEntry, .translationFile, .certificateFile:
                     break
+                }
+                if !projectLeases.isEmpty {
+                    do {
+                        // Keep the exclusive leases through companion and index
+                        // pruning, not merely through removal of the visible row.
+                        let projectIDs: Set<UUID>
+                        switch target {
+                        case .projectFolder(_, let id): projectIDs = [id]
+                        case .legacyProjectFile(_, let id): projectIDs = Set(id.map { [$0] } ?? [])
+                        default: projectIDs = []
+                        }
+                        let gone = try Self.pruneDeletedProjectsAndContainers(
+                            projectUUIDs: projectIDs, containerAppIDs: [], tweakUUIDs: [],
+                            projectLeases: projectLeases)
+                        for (id, projectLease) in projectLeases {
+                            if gone.contains(id) { try fence.didDelete(projectLease) }
+                            else { try fence.invalidateQueued(projectLease) }
+                        }
+                    } catch {
+                        // A successful unlink followed by failed pruning must
+                        // not reopen a stale index to queued/background writers.
+                        fence.invalidateSnapshot()
+                        throw error
+                    }
                 }
                 freed = freed.addingReportingOverflow(bytesRemoved).partialValue
                 deleted += 1
@@ -1360,11 +1461,13 @@ final class MirsaStorageEngine: ObservableObject {
         if !deletedProjectIDs.isEmpty || !deletedContainerAppIDs.isEmpty || !deletedTweakIDs.isEmpty {
             if let lease = try? PortableBackup43Ownership.shared.beginMutation() {
                 defer { PortableBackup43Ownership.shared.endMutation(lease) }
-                Self.pruneDeletedProjectsAndContainers(
-                    projectUUIDs: deletedProjectIDs,
-                    containerAppIDs: deletedContainerAppIDs,
-                    tweakUUIDs: deletedTweakIDs
-                )
+                do {
+                    _ = try Self.pruneDeletedProjectsAndContainers(
+                        projectUUIDs: [], containerAppIDs: deletedContainerAppIDs,
+                        tweakUUIDs: deletedTweakIDs)
+                } catch {
+                    errors.append(error.localizedDescription)
+                }
             }
             if !deletedProjectIDs.isEmpty {
                 NotificationCenter.default.post(name: Notification.Name("MirsaStorageDeletedProjects"), object: nil)

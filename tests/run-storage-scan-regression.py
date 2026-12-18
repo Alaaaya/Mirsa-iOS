@@ -563,8 +563,13 @@ enum V57StorageHarness {
         try Data("[{\\"id\\":\\"com.test.app\\",\\"location\\":\\"container\\"},{\\"id\\":\\"com.keep.real\\",\\"location\\":\\"real\\"}]".utf8).write(to: appsJson)
         let tweakJson = V57StorageHarness.tweakLibraryRoot.appendingPathComponent("index.json")
         try Data("[{\\"id\\":\\"\\(tweakID.uuidString)\\"}]".utf8).write(to: tweakJson)
-        V57StorageHarness.pruneDeletedProjectsAndContainers(
+        let fence = PersonalProjectMutationFence.shared
+        try fence.replaceSnapshot([projID: PersonalProjectPolicy()])
+        let deletionLease = try fence.begin(fence.ticket(for: projID), exclusive: true)
+        defer { fence.end(deletionLease) }
+        _ = try V57StorageHarness.pruneDeletedProjectsAndContainers(
             projectUUIDs: [projID], containerAppIDs: ["com.test.app"], tweakUUIDs: [tweakID],
+            projectLeases: [projID: deletionLease],
             projectsRoot: V57StorageHarness.projectsRoot, personalAppsRoot: V57StorageHarness.personalAppsRoot,
             airCardRoot: V57StorageHarness.airCardRoot, tweakLibraryRoot: V57StorageHarness.tweakLibraryRoot)
         precondition(String(data: try Data(contentsOf: libJson), encoding: .utf8) == "[]")
@@ -577,6 +582,8 @@ enum V57StorageHarness {
 """
     v57_file = work / "V57StorageTests.swift"
     v57_file.write_text(storage_v57_harness)
-    run(swiftc, "-swift-version", "5", "-parse-as-library", helper, str(v57_file),
+    run(swiftc, "-swift-version", "5", "-parse-as-library", helper,
+        str(root / "ios-app/Apps/PersonalLibraryApp.swift"),
+        str(root / "ios-app/Apps/PersonalProjectMutationFence.swift"), str(v57_file),
         "-o", str(work / "v57-storage-tests"))
     run(str(work / "v57-storage-tests"))
