@@ -2,6 +2,7 @@
 """Diagnostic-only scope and behavior guards, no fixture speed claim."""
 from pathlib import Path
 import subprocess, hashlib, sys, tempfile
+from signing_diagnostics_review62 import bridge_baseline, lock_baseline
 root = Path(__file__).resolve().parents[1]
 rust = (root/"rust-core/src/ipa_editor.rs").read_text()
 swift = (root/"ios-app/Apps/PersonalCertificateView.swift").read_text()
@@ -32,8 +33,13 @@ for token in ["ipa-bytes=", "free-bytes=", "source-protection=", "stage-protecti
 b = pin[pin.index('    @discardableResult static func pin'):pin.index('    static func verify(_ ipa')]
 b = "\n".join(line for line in b.split("\n") if "sidecarStarted" not in line)
 assert hashlib.sha256(b.encode()).hexdigest() == 'e5aff881065d81441fe493dd7b35804536c0fb5b0c99826021197ca6f7419efa', "original source pin policy changed"
+# Exact inverse deltas preserve the old whole-file pins, not new generated hashes.
+reviewed = {
+    "ios-app/Apps/IPAEditorService.swift": bridge_baseline((root/"ios-app/Apps/IPAEditorService.swift").read_text()),
+    "rust-core/Cargo.lock": lock_baseline((root/"rust-core/Cargo.lock").read_text()),
+}
 for name, digest in {'ios-app/Apps/IPAEditorService.swift': 'edfb4fb1094add4acbc8a5a5e3586956ddaeebd65fac17172dac6924bbaa1bd0', 'rust-core/Cargo.toml': '3727cc8b5733e04de55780e65ff5274578060400674a50f91cc921010f5e0cfe', 'rust-core/Cargo.lock': '5e413172e01ad6d053252e53bfbe09eb6090d1ad2dc2e7dc772f43a1387bb244'}.items():
-    assert hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, name
+    assert hashlib.sha256(reviewed[name].encode() if name in reviewed else (root/name).read_bytes()).hexdigest() == digest, name
 # The reviewed local isideload patch changes resolution, not the dependency policy.
 # Pin only its dependency manifests here, not an assumed audit of all vendor code.
 for name, digest in {
@@ -49,7 +55,7 @@ assert hashlib.sha256(legacy_manifest.encode()).hexdigest() == "9746df12f3c7db99
 # Reviewed baseline includes crc32fast for signed-entry comparison (.59).
 # Retain exact lockfile guards around installation-proxy privacy filtering.
 # Removing these exact additions must reproduce the original whole-file lock pin.
-lock = (root/"rust-core/Cargo.lock").read_text()
+lock = reviewed["rust-core/Cargo.lock"]
 # Restore only the registry provenance removed by the local path patch.
 local_isideload = '[[package]]\nname = "isideload"\nversion = "0.5.2"\ndependencies = [\n'
 registry_isideload = '''[[package]]
@@ -83,7 +89,7 @@ assert hashlib.sha256(legacy_lock.encode()).hexdigest() == "d94b47c0b14851438ffa
 # Reviewed baseline also includes explicit collision consent and bounded injected-dylib discovery.
 # The archive bridge still permits only explicit paired extract/pack opt-in.
 # Normalize that precise delta and retain the original build41 whole-file guard.
-bridge = (root/"ios-app/Apps/IPAEditorService.swift").read_text()
+bridge = reviewed["ios-app/Apps/IPAEditorService.swift"]
 assert bridge.count("reuseCompressedEntries: Bool = false") == 1
 opt_in = '''        // Paired extract/pack opt-in. Rust owns the same-process snapshot and
         // byte-identity checks; absent stays legacy for every other caller.

@@ -198,6 +198,7 @@ jobs:
           python3 scripts/test-install-sheet-background.py
           python3 scripts/test-certificate-import-runtime.py
           python3 scripts/test-signing-store-runtime.py
+          python3 scripts/test-signing-diagnostics-review62.py
           python3 scripts/test-signing-diagnostics41.py
           python3 scripts/test-signing-diagnostics42.py
           python3 scripts/test-developer-keychain42.py
