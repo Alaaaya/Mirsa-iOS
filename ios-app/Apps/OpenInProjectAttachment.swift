@@ -439,6 +439,7 @@ struct OpenInProjectAttachmentSheet: View {
     @State private var operation: Task<Void, Never>?
     @State private var completed = Set<UUID>()
     @State private var imported: IPATweak?
+    @State private var importedWasCreated = false
     @State private var ownsImporter = false
     @State private var handedOff = false
     @ObservedObject private var attachmentBatch = ProjectAttachmentBatch.shared
@@ -518,7 +519,13 @@ struct OpenInProjectAttachmentSheet: View {
         .onDisappear { if !busy { discardUnattached() } }
     }
     private func discardUnattached() {
-        if !handedOff, completed.isEmpty, let item = imported { try? tweaks.delete(item); imported = nil }
+        // addFile can return a previously saved hash-equivalent item. A cancelled
+        // picker owns only items it created, never an existing user's source.
+        if !handedOff, completed.isEmpty, importedWasCreated, let item = imported {
+            try? tweaks.delete(item)
+            imported = nil
+            importedWasCreated = false
+        }
     }
     private func refresh() {
         do {
@@ -550,7 +557,9 @@ struct OpenInProjectAttachmentSheet: View {
                 if let previous = imported { item = previous }
                 else {
                     ownsImporter = true
+                    let existingIDs = Set(tweaks.items.map(\.id))
                     item = try await tweaks.addFile(file, allowSelection: true)
+                    importedWasCreated = !existingIDs.contains(item.id)
                     ownsImporter = false
                     imported = item
                 }

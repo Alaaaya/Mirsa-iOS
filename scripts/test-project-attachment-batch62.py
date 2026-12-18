@@ -183,7 +183,7 @@ with tempfile.TemporaryDirectory(prefix="mirsa62-attachment-batch-") as temp:
 start = source[source.index("    private func start(automatic:"):]
 assert start.index("tickets = try Dictionary") < start.index("try await tweaks.addFile")
 assert "Target(app: app, ticket: ticket)" in start and "attachmentBatch.start([item], targets: queued)" in start
-assert "if !handedOff, completed.isEmpty" in source and "handedOff = true" in start
+assert "if !handedOff, completed.isEmpty, importedWasCreated" in source and "handedOff = true" in start
 assert "Task.detached(priority: priority)" in source
 assert source.count("PersonalProjectDraftWriter.flush(project: app.id)") == 2
 assert "Task(priority: .utility)" in batch and "100_000_000" in batch
