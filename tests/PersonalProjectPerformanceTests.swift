@@ -4,12 +4,15 @@ import XCTest
 @MainActor
 final class PersonalProjectPerformanceTests: XCTestCase {
     func testHundredImmediateEditsBecomeOneLatestDraftWrite() async throws {
+        let project = UUID()
+        let fence = PersonalProjectMutationFence()
+        try fence.replaceSnapshot([project: .init()])
         var outputs: [Data] = []
-        let writer = PersonalProjectDraftWriter(delay: 20_000_000) { data, _ in outputs.append(data) }
+        let writer = PersonalProjectDraftWriter(delay: 20_000_000, fence: fence) { data, _ in outputs.append(data) }
         var draft = PersonalProjectDraft()
         for index in 0..<100 {
             draft.name = "Edit \(index)"
-            writer.schedule(draft, to: URL(fileURLWithPath: "/unused-test-path"))
+            XCTAssertTrue(writer.schedule(draft, to: URL(fileURLWithPath: "/unused-test-path"), project: project))
         }
         XCTAssertTrue(outputs.isEmpty, "Typing must not synchronously encode/write every keystroke")
         try await Task.sleep(nanoseconds: 80_000_000)
@@ -17,11 +20,14 @@ final class PersonalProjectPerformanceTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PersonalProjectDraft.self, from: XCTUnwrap(outputs.last)).name, "Edit 99")
     }
     func testLeavingOrSigningFlushesLatestEditImmediatelyOnce() async throws {
+        let project = UUID()
+        let fence = PersonalProjectMutationFence()
+        try fence.replaceSnapshot([project: .init()])
         var outputs: [Data] = []
-        let writer = PersonalProjectDraftWriter(delay: 20_000_000) { data, _ in outputs.append(data) }
+        let writer = PersonalProjectDraftWriter(delay: 20_000_000, fence: fence) { data, _ in outputs.append(data) }
         var draft = PersonalProjectDraft()
         draft.bundleID = "com.fixture.latest"
-        writer.schedule(draft, to: URL(fileURLWithPath: "/unused-test-path"))
+        XCTAssertTrue(writer.schedule(draft, to: URL(fileURLWithPath: "/unused-test-path"), project: project))
         writer.flush()
         writer.flush()
         XCTAssertEqual(outputs.count, 1)
