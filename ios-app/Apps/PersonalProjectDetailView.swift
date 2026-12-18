@@ -9,7 +9,31 @@ struct PersonalProjectDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var library = PersonalAppsLibrary.shared
     @StateObject private var tweaks = IPATweakLibrary.shared
-    @State private var draft = PersonalProjectDraft()
+    @State private var storedDraft = PersonalProjectDraft()
+    @State private var draftTicket: PersonalProjectMutationFence.Ticket?
+    /// Every writeback, including nested field bindings and menu actions, must
+    /// still belong to the generation that supplied this editor's baseline.
+    private var draft: PersonalProjectDraft {
+        get { storedDraft }
+        nonmutating set {
+            do {
+                guard let draftTicket else { throw PersonalProjectMutationFence.AccessError.unavailable }
+                let projectLease = try library.mutationFence.begin(draftTicket)
+                defer { library.mutationFence.end(projectLease) }
+                let ownership = PortableBackup43Ownership.shared
+                let rootLease = try ownership.beginMutation()
+                defer { ownership.endMutation(rootLease) }
+                storedDraft = newValue
+            } catch { message = error.localizedDescription }
+        }
+    }
+    private func draftBinding<Value>(_ keyPath: WritableKeyPath<PersonalProjectDraft, Value>) -> Binding<Value> {
+        Binding(get: { draft[keyPath: keyPath] }, set: { value in
+            var updated = draft
+            updated[keyPath: keyPath] = value
+            draft = updated
+        })
+    }
     @AppStorage(InjectionDefaults.methodKey) private var globalInjectionMethod = InjectionMethod.direct.rawValue
     @State private var loaded = false
     @StateObject private var keyboard = MirsaKeyboardVisibility()
@@ -82,7 +106,17 @@ struct PersonalProjectDetailView: View {
         }
         .sheet(isPresented: $pickingTweak) {
             DocumentPickerView(allowedContentTypes: ["zip", "dylib", "deb", "framework"].compactMap { UTType(filenameExtension: $0) } + [.data]) { url in
+                // Capture BEFORE intake. A lock/unlock or restore while the
+                // import awaits must never authorize an old callback anew.
+                let ticket: PersonalProjectMutationFence.Ticket
+                do { ticket = try library.mutationTicket(for: app.id) }
+                catch { message = error.localizedDescription; return }
                 intake.beginImport(url, library: tweaks) { result in
+                    guard let lease = try? library.mutationFence.begin(ticket) else { return }
+                    defer { library.mutationFence.end(lease) }
+                    let ownership = PortableBackup43Ownership.shared
+                    guard let rootLease = try? ownership.beginMutation() else { return }
+                    defer { ownership.endMutation(rootLease) }
                     switch result {
                     case .success(let imported):
                         if !draft.tweakIDs.contains(imported.id) { draft.tweakIDs.append(imported.id); maybeLoadTargets() }
@@ -132,6 +166,8 @@ struct PersonalProjectDetailView: View {
         }
         .sheet(isPresented: $pickingEntitlements) {
             DocumentPickerView(allowedContentTypes: [.propertyList, .xml, .data]) { url in
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 64 * 1024,
                       let data = try? Data(contentsOf: url),
                       (try? PropertyListSerialization.propertyList(from: data, format: nil)) is [String: Any] else {
@@ -150,7 +186,11 @@ struct PersonalProjectDetailView: View {
         .sheet(isPresented: Binding(get: { bundleManager != nil }, set: { if !$0 { bundleManager = nil } })) {
             if let manager = bundleManager {
                 NavigationStack {
-                    BundleFileBrowserView(manager: manager, onChange: { draft.bundleOverlay = manager.overlay.isEmpty ? nil : manager.overlay })
+                    BundleFileBrowserView(manager: manager, onChange: { [ticket = bundleProjectTicket] in
+                        guard let ticket, let lease = try? library.mutationFence.begin(ticket) else { return }
+                        defer { library.mutationFence.end(lease) }
+                        draft.bundleOverlay = manager.overlay.isEmpty ? nil : manager.overlay
+                    })
                 }
             }
         }
@@ -203,7 +243,12 @@ struct PersonalProjectDetailView: View {
         .task { await load(); await inspect(); consumeSigningResult() }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { note in
             guard note.object as? UUID == app.id else { return }
-            do { draft = try ProjectAttachmentStore.draft(app) }
+            do {
+                let attached = try ProjectAttachmentStore.draft(app)
+                restoredDraftBaseline = attached
+                draftTicket = try? library.mutationTicket(for: app.id)
+                storedDraft = attached
+            }
             catch { message = OpenInAttachmentText.failed }
         }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaPortableRestored43)) { _ in
@@ -219,8 +264,12 @@ struct PersonalProjectDetailView: View {
             restoredDraftBaseline = nil
             if loaded, let destination = draftDestination {
                 // Revision metadata and delayed persistence share one generation.
-                guard let projectLease = try? library.beginMutation(for: app.id) else { return }
+                guard let draftTicket,
+                      let projectLease = try? library.mutationFence.begin(draftTicket) else { return }
                 defer { library.mutationFence.end(projectLease) }
+                let ownership = PortableBackup43Ownership.shared
+                guard let rootLease = try? ownership.beginMutation() else { return }
+                defer { ownership.endMutation(rootLease) }
                 guard draftWriter.schedule(draft, to: destination, project: app.id) else { return }
                 let key = "mirsa.project.revision." + app.id.uuidString
                 let revision = try? PersonalInjectionProof.revision(draft)
@@ -358,9 +407,9 @@ struct PersonalProjectDetailView: View {
     private var appFields: AnyView {
         AnyView(
         VStack(alignment: .leading, spacing: 8) {
-            field(personalText("Name", "الاسم"), $draft.name)
-            field(personalText("Bundle ID", "معرّف التطبيق"), $draft.bundleID, mono: true)
-            field(personalText("Version", "الإصدار"), $draft.version)
+            field(personalText("Name", "الاسم"), draftBinding(\.name))
+            field(personalText("Bundle ID", "معرّف التطبيق"), draftBinding(\.bundleID), mono: true)
+            field(personalText("Version", "الإصدار"), draftBinding(\.version))
             field(personalText("Workspace note", "ملاحظة المشروع"), Binding(get: { draft.workspaceNote ?? "" }, set: { draft.workspaceNote = String($0.prefix(300)) }))
             HStack(spacing: 8) {
                 chip("puzzlepiece.extension", extensionCountText)
@@ -413,7 +462,7 @@ struct PersonalProjectDetailView: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(personalText("Output file name", "اسم ملف الإخراج"), systemImage: "doc.fill").font(.subheadline.weight(.semibold))
             HStack {
-                TextField("Mirsa-Signed", text: $draft.outputFilename).autocorrectionDisabled().textInputAutocapitalization(.never)
+                TextField("Mirsa-Signed", text: draftBinding(\.outputFilename)).autocorrectionDisabled().textInputAutocapitalization(.never)
             }.padding(12).background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             Picker("", selection: Binding(get: { draft.exportExtension ?? "ipa" }, set: { draft.exportExtension = $0 })) {
                 Text("IPA").tag("ipa"); Text("TIPA").tag("tipa")
@@ -600,6 +649,7 @@ struct PersonalProjectDetailView: View {
         }
     }
     @State private var bundleManager: BundleFileManager?
+    @State private var bundleProjectTicket: PersonalProjectMutationFence.Ticket?
     @State private var bundleLoading = false
     private var bundleDirs: (original: URL, staging: URL) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -652,7 +702,7 @@ struct PersonalProjectDetailView: View {
                 } catch { return nil }
             }.value
             bundleLoading = false
-            if let result { bundleManager = result } else { message = personalText("Could not read the app files.", "ما قدرت أقرأ ملفات التطبيق.") }
+            if let result { bundleProjectTicket = ticket; bundleManager = result } else { message = personalText("Could not read the app files.", "ما قدرت أقرأ ملفات التطبيق.") }
         }
     }
     private func reloadButton() -> some View {
@@ -1092,9 +1142,9 @@ struct PersonalProjectDetailView: View {
         AnyView(
         VStack(alignment: .leading, spacing: 12) {
             Label(personalText("Project settings", "إعدادات المشروع"), systemImage: "gearshape.fill").font(.subheadline.weight(.semibold))
-            toggle(personalText("Enable Files access", "تمكين الوصول إلى الملفات"), personalText("Shows app documents in Files.", "بيظهر ملفات التطبيق بتطبيق الملفات."), $draft.fileSharing, symbol: "folder", color: .blue)
-            toggle(personalText("Remove URL schemes", "إزالة مخططات URL"), personalText("Deletes the app's custom URL schemes.", "بيحذف مخططات URL تبع التطبيق."), $draft.removeURLSchemes, symbol: "link", color: .red)
-            toggle(PersonalProfileOmissionText.title(AppLanguageStore.snapshot), PersonalProfileOmissionText.subtitle(AppLanguageStore.snapshot), $draft.removeEmbeddedProfile, symbol: "doc.text", color: .purple)
+            toggle(personalText("Enable Files access", "تمكين الوصول إلى الملفات"), personalText("Shows app documents in Files.", "بيظهر ملفات التطبيق بتطبيق الملفات."), draftBinding(\.fileSharing), symbol: "folder", color: .blue)
+            toggle(personalText("Remove URL schemes", "إزالة مخططات URL"), personalText("Deletes the app's custom URL schemes.", "بيحذف مخططات URL تبع التطبيق."), draftBinding(\.removeURLSchemes), symbol: "link", color: .red)
+            toggle(PersonalProfileOmissionText.title(AppLanguageStore.snapshot), PersonalProfileOmissionText.subtitle(AppLanguageStore.snapshot), draftBinding(\.removeEmbeddedProfile), symbol: "doc.text", color: .purple)
             toggle(personalText("Remove extensions", "إزالة الإضافات المضمّنة"), personalText("Removes PlugIns before signing.", "بيحذف مجلد PlugIns قبل التوقيع."), Binding(get: { draft.removeExtensions ?? false }, set: { draft.removeExtensions = $0 }), symbol: "puzzlepiece", color: .orange)
             toggle(personalText("Remove App Clips", "إزالة App Clips"), personalText("Removes AppClips before signing.", "بيحذف مجلد AppClips قبل التوقيع."), Binding(get: { draft.removeAppClips ?? false }, set: { draft.removeAppClips = $0 }), symbol: "appclip", color: .blue)
             VStack(alignment: .leading, spacing: 4) {
@@ -1125,7 +1175,7 @@ struct PersonalProjectDetailView: View {
                 .accessibilityIdentifier("project-sign-sounds")
             backgroundNotificationsSettings
             toggle(personalText("Strict profile match", "مطابقة صارمة للبروفايل"), personalText("Off: the app keeps its own ID and is signed with your selected profile (compatibility, install not guaranteed). On: reject apps the profile does not cover.", "طافي: التطبيق بيحافظ على معرّفه وبينوقّع ببروفايلك المختار (توافق، التثبيت مو مضمون). شغّال: بيرفض التطبيقات يلي البروفايل ما بيغطيها."), Binding(get: { draft.strictProfile ?? false }, set: { draft.strictProfile = $0 }), symbol: "checkmark.shield", color: .blue)
-            toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), $draft.removeWatchApp, symbol: "applewatch", color: .purple)
+            toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), draftBinding(\.removeWatchApp), symbol: "applewatch", color: .purple)
             toggle(personalText("Fix white/blank icon", "إصلاح الأيقونة البيضاء"), personalText("Flattens transparent icon PNGs onto black.", "بيحوّل أيقونات PNG الشفافة لخلفية سودا."), Binding(get: { draft.fixWhiteIcon ?? false }, set: { draft.fixWhiteIcon = $0 }), symbol: "square", color: .gray)
             toggle(personalText("Fix dark icon (iOS 18)", "إصلاح الأيقونة الداكنة (iOS 18)"), personalText("Removes primary dark icon renditions only when a matching default exists. Other assets stay intact.", "بيشيل نسخة الأيقونة الداكنة إذا إلها نسخة افتراضية مطابقة. باقي صور التطبيق بتضل."), Binding(get: { draft.fixDarkIcon ?? false }, set: { draft.fixDarkIcon = $0 }), symbol: "moon", color: .yellow)
             Picker(personalText("Default injection style (all projects)", "طريقة الحقن الافتراضية (كل المشاريع)"), selection: $globalInjectionMethod) {
@@ -1149,7 +1199,7 @@ struct PersonalProjectDetailView: View {
                 settingSymbol("iphone", color: .gray)
                 Text(personalText("Minimum iOS", "أدنى إصدار iOS")).font(.subheadline)
                 Spacer()
-                Picker("", selection: $draft.minimumOS) {
+                Picker("", selection: draftBinding(\.minimumOS)) {
                     Text(personalText("Keep", "إبقاء")).tag("")
                     ForEach(["12.0", "13.0", "14.0", "15.0", "16.0", "17.0", "18.0"], id: \.self) { Text($0).tag($0) }
                 }.pickerStyle(.menu)
@@ -1343,7 +1393,8 @@ struct PersonalProjectDetailView: View {
             let restored = try ProjectAttachmentStore.draft(app)
             restoredDraftBaseline = restored
             draftDestination = library.draftURL(app)
-            draft = restored
+            draftTicket = try? library.mutationTicket(for: app.id)
+            storedDraft = restored
             icon = library.icon(for: app)
             bundleManager = nil
             showSounds = false
@@ -1381,7 +1432,9 @@ struct PersonalProjectDetailView: View {
         }
         #endif
         draftDestination = library.draftURL(app)
-        draft = d; loaded = true
+        restoredDraftBaseline = d
+        draftTicket = try? library.mutationTicket(for: app.id)
+        storedDraft = d; loaded = true
         maybeLoadTargets()
         #if DEBUG
         if MirsaUITestHarness.active && ProcessInfo.processInfo.arguments.contains("-MirsaRuntimeEncryptedFixture") {
