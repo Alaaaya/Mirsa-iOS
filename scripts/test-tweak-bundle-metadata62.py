@@ -81,7 +81,26 @@ var declared = item
 declared.targetBundleIDs = ["org.test"]
 let restored = try JSONDecoder().decode(IPATweak.self, from: JSONEncoder().encode(declared))
 expect(restored.targetBundleIDs == ["org.test"])
-print("PASS \(checks) production bundle metadata checks")
+// Identical code can be repackaged with different external filters. Dedup
+// must preserve those routing semantics, including legacy/manual-only items.
+var a = item, b = item
+a.contentID = "same-code"; b.contentID = "same-code"
+expect(a.hasSameImportIdentity(as: b))
+a.targetBundleIDs = ["org.a"]
+expect(!a.hasSameImportIdentity(as: b))
+b.targetBundleIDs = ["org.b"]
+expect(!a.hasSameImportIdentity(as: b))
+b.targetBundleIDs = ["ORG.a"]
+expect(!a.hasSameImportIdentity(as: b))
+b.targetBundleIDs = ["org.a"]
+expect(a.hasSameImportIdentity(as: b))
+a.targetBundleIDs = ["org.a", "org.b"]; b.targetBundleIDs = ["org.b", "org.a"]
+expect(a.hasSameImportIdentity(as: b))
+b.contentID = "different-code"
+expect(!a.hasSameImportIdentity(as: b))
+a.contentID = nil; b.contentID = nil
+expect(!a.hasSameImportIdentity(as: b))
+print("PASS \(checks) production bundle metadata and import identity checks")
 '''
 runner = shlex.split(os.environ.get("SWIFT_RUNNER", ""))
 compiler = shlex.split(os.environ.get("SWIFTC", "swiftc"))
@@ -92,3 +111,7 @@ with tempfile.TemporaryDirectory(prefix="tweak-bundle-metadata62-") as tmp:
     binary = path / "checks"
     subprocess.run(compiler + [str(file), "-o", str(binary)], check=True)
     subprocess.run(([str(binary)] if os.environ.get("SWIFTC") else runner + [str(binary)]), check=True)
+
+identity_source = (apps / "IPATweakLibrary.swift").read_text()
+assert "items.first(where: { $0.hasSameImportIdentity(as: item) })" in identity_source
+print("PASS actual import dedup uses metadata-aware production identity")

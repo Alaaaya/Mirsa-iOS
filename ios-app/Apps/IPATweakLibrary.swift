@@ -10,6 +10,14 @@ struct IPATweak: Identifiable, Codable, Equatable {
     let packageOnlyCode: Bool
     /// Declared bundle filters only. Nil/empty never authorizes automatic matching.
     var targetBundleIDs: [String]? = nil
+
+    /// A package's filter is not part of its executable fingerprint. Reusing a
+    /// binary with different filters would silently route the new import using
+    /// the older package's targets. Keep those inert sources independently.
+    func hasSameImportIdentity(as other: IPATweak) -> Bool {
+        guard let contentID, contentID == other.contentID else { return false }
+        return targetBundleIDs.map { Set($0) } == other.targetBundleIDs.map { Set($0) }
+    }
 }
 
 /// Owns the synchronous picker-to-async-import boundary used by the production editor.
@@ -236,7 +244,7 @@ final class IPATweakLibrary: ObservableObject {
         // Normalization and content hashing run off the UI thread, including
         // legacy entries with no stored hash. The import lock serializes adds.
         await normalizeSavedItems()
-        if let existing = items.first(where: { $0.contentID != nil && $0.contentID == item.contentID }) {
+        if let existing = items.first(where: { $0.hasSameImportIdentity(as: item) }) {
             try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(item.id.uuidString))
             if IPATweakIdentity.cleanName(existing.name) == nil || existing.name.hasPrefix("Tweak ") {
                 if let index = items.firstIndex(where: { $0.id == existing.id }) {
