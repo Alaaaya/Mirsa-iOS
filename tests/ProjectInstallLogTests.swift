@@ -57,7 +57,11 @@ final class ProjectInstallLogTests: XCTestCase {
         AppLanguageStore.shared.set(.arabic)
         defer { AppLanguageStore.shared.set(previousLanguage) }
         let operation = PersonalSigningOperation()
-        let projectID = UUID()
+        var added: PersonalLibraryApp?
+        try await PersonalAppsLibrary.shared.add(input, signed: false) { added = $0 }
+        let project = try XCTUnwrap(added)
+        defer { try? PersonalAppsLibrary.shared.delete(project) }
+        let projectID = project.id
         let ended = expectation(description: "Real OTA operation settled after retained-output stop")
         var settled = false
         let observation = operation.$state.sink { state in
@@ -67,7 +71,7 @@ final class ProjectInstallLogTests: XCTestCase {
         operation.didRetainArchiveForTesting = { [weak operation] in operation?.stop() }
         var options = PersonalProjectOptions()
         options.bundleID = "com.test.app"
-        operation.start(projectID: projectID, title: "Synthetic signing test", input: input,
+        operation.start(projectID: projectID, title: "Synthetic signing test", input: PersonalAppsLibrary.shared.url(project),
                         material: material, pairingPath: "", options: options)
         await fulfillment(of: [ended], timeout: 120)
         let state = try XCTUnwrap(operation.state)

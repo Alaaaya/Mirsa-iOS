@@ -37,6 +37,8 @@ final class PersonalSigningOperation: ObservableObject {
             self.requestedTranslateToArabic = requestedTranslateToArabic
             self.linkedPlan = linkedPlan
         }
+        /// Captured before signing, never refreshed when a result is consumed later.
+        var projectMutationTicket: PersonalProjectMutationFence.Ticket?
         var selectedTweakIDs: [UUID] = []
         var stage: Stage = .preparing
         var fraction: Double?
@@ -188,8 +190,20 @@ final class PersonalSigningOperation: ObservableObject {
         guard !running else { return }
         let ownership = PortableBackup43Ownership.shared
         let mutation: PortableBackup43Ownership.MutationLease
-        do { mutation = try ownership.beginMutation() }
-        catch {
+        let fence = PersonalProjectMutationFence.shared
+        var projectLease: PersonalProjectMutationFence.Lease?
+        var projectTicket: PersonalProjectMutationFence.Ticket?
+        do {
+            // App-store pending imports have their own root ownership protocol.
+            // A personal project must be registered, open and not archived.
+            if pendingImport == nil {
+                let ticket = try PersonalAppsLibrary.shared.mutationTicket(for: projectID)
+                projectTicket = ticket
+                projectLease = try fence.begin(ticket)
+            }
+            mutation = try ownership.beginMutation()
+        } catch {
+            if let projectLease { fence.end(projectLease) }
             var failed = State(id: options.attemptID, projectID: projectID, selectedTweakIDs: selectedTweakIDs,
                                requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
             failed.running = false
@@ -208,6 +222,7 @@ final class PersonalSigningOperation: ObservableObject {
         self.control = control
         lastActivityStage = nil
         state = State(id: id, projectID: projectID, selectedTweakIDs: selectedTweakIDs, requestedTranslateToArabic: options.translateToArabic, linkedPlan: linkedPlan)
+        state?.projectMutationTicket = projectTicket
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         state?.addLog("System", "Mirsa " + version + " (" + build + ")")
@@ -223,7 +238,10 @@ final class PersonalSigningOperation: ObservableObject {
         }
         // Deliberately NOT attached to SwiftUI .task; leaving the screen cannot cancel it.
         Task {
-            defer { ownership.endMutation(mutation) }
+            defer {
+                ownership.endMutation(mutation)
+                if let projectLease { fence.end(projectLease) }
+            }
             defer { importStore?.busy = nil }
             do {
                 do {

@@ -109,7 +109,7 @@ print("PASS production registry 100 concurrent producers, active OTA protection,
 with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp); source=p/'main.swift'; binary=p/'test'
     source.write_text(stub + managed + checks)
-    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(source),'-o',str(binary)],check=True)
+    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(root/'ios-app/Apps/PersonalLibraryApp.swift'),str(root/'ios-app/Apps/PersonalProjectMutationFence.swift'),str(source),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True,timeout=30)
 assert 'defer { cleanupBatch.finish() }' in ota
 assert 'cleanupBatch.append(stage)' in ota
@@ -174,5 +174,5 @@ print("PASS production UI producer timestamps, delayed delivery and first-work e
 with tempfile.TemporaryDirectory() as tmp:
     p=Path(tmp); source=p/'main.swift'; binary=p/'test-ui'
     source.write_text(ui_stubs + stage_state + '\n}\n' + event + ui_checks)
-    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(source),'-o',str(binary)],check=True)
+    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(root/'ios-app/Apps/PersonalLibraryApp.swift'),str(root/'ios-app/Apps/PersonalProjectMutationFence.swift'),str(source),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True,timeout=15)

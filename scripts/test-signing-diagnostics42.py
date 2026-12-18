@@ -152,6 +152,6 @@ with tempfile.TemporaryDirectory() as directory:
     source_path = Path(directory)/"main.swift"
     source_path.write_text(source)
     binary = Path(directory)/"diagnostics"
-    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-swift-version", "5", str(source_path), "-o", str(binary)], check=True)
+    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-swift-version", "5", str(root/"ios-app/Apps/PersonalLibraryApp.swift"), str(root/"ios-app/Apps/PersonalProjectMutationFence.swift"), str(source_path), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("PASS diagnostics42 actual certificate route and processing copy-log source wiring")

@@ -678,7 +678,17 @@ struct PersonalProjectDetailView: View {
         cancelReplacementDiscovery()
         let ticket = replacementDiscovery.begin(context)
         replacementLoading = true
+        let projectLease: PersonalProjectMutationFence.Lease
+        do { projectLease = try library.beginMutation(for: app.id) }
+        catch { cancelReplacementDiscovery(); message = error.localizedDescription; return }
+        let fence = library.mutationFence
         replacementTask = Task {
+            defer { fence.end(projectLease) }
+            let ownership = PortableBackup43Ownership.shared
+            let rootLease: PortableBackup43Ownership.MutationLease
+            do { rootLease = try ownership.beginMutation() }
+            catch { cancelReplacementDiscovery(); message = error.localizedDescription; return }
+            defer { ownership.endMutation(rootLease) }
             let worker = Task.detached(priority: .userInitiated) {
                 try OriginalReplacementDiscovery.discover(ticket, hash: RuntimeOriginalIPA.hash) {
                     let stage = FileManager.default.temporaryDirectory.appendingPathComponent("replacement-\(UUID().uuidString)", isDirectory: true)
@@ -713,7 +723,17 @@ struct PersonalProjectDetailView: View {
         let id = snapshot.ticket.context.componentID
         guard !replacementLoading, replacementDiscovery.selectable(record, snapshot: snapshot, current: replacementContext(id)) else { return }
         replacementLoading = true
+        let projectLease: PersonalProjectMutationFence.Lease
+        do { projectLease = try library.beginMutation(for: app.id) }
+        catch { cancelReplacementDiscovery(); message = error.localizedDescription; return }
+        let fence = library.mutationFence
         replacementTask = Task {
+            defer { fence.end(projectLease) }
+            let ownership = PortableBackup43Ownership.shared
+            let rootLease: PortableBackup43Ownership.MutationLease
+            do { rootLease = try ownership.beginMutation() }
+            catch { cancelReplacementDiscovery(); message = error.localizedDescription; return }
+            defer { ownership.endMutation(rootLease) }
             let worker = Task.detached(priority: .userInitiated) {
                 try OriginalReplacementDiscovery.checkSelection(snapshot, hash: RuntimeOriginalIPA.hash)
             }
@@ -870,7 +890,16 @@ struct PersonalProjectDetailView: View {
         let comps = visibleComponents()
         let context = targetDiscoveryContext
         targetContext = context
+        let projectTicket: PersonalProjectMutationFence.Ticket
+        do { projectTicket = try library.mutationTicket(for: app.id) }
+        catch { targetsLoading = false; targetsError = error.localizedDescription; return }
+        let fence = library.mutationFence
         targetDiscovery.start(scan: {
+                let projectLease = try fence.begin(projectTicket)
+                defer { fence.end(projectLease) }
+                let ownership = PortableBackup43Ownership.shared
+                let rootLease = try ownership.beginMutation()
+                defer { ownership.endMutation(rootLease) }
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 try Task.checkCancellation()
@@ -887,6 +916,11 @@ struct PersonalProjectDetailView: View {
                 let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
                 return (list, caps)
         }, complete: { result in
+            guard let callbackLease = try? fence.begin(projectTicket) else {
+                targetsLoading = false
+                return
+            }
+            defer { fence.end(callbackLease) }
             guard targetContext == context, targetDiscoveryContext == context else {
                 cancelTargetDiscovery()
                 maybeLoadTargets()
@@ -1203,6 +1237,17 @@ struct PersonalProjectDetailView: View {
         workspace = ProjectFolderLocation(url: library.url(app).deletingLastPathComponent())
     }
     private func inspect() async {
+        let projectLease: PersonalProjectMutationFence.Lease
+        let rootLease: PortableBackup43Ownership.MutationLease
+        do {
+            projectLease = try library.beginMutation(for: app.id)
+            do { rootLease = try PortableBackup43Ownership.shared.beginMutation() }
+            catch { library.mutationFence.end(projectLease); throw error }
+        } catch { return }
+        defer {
+            PortableBackup43Ownership.shared.endMutation(rootLease)
+            library.mutationFence.end(projectLease)
+        }
         let input = library.url(app)
         let result = await PersonalProjectInspection.shared.inspect(input)
         guard !Task.isCancelled else { return }
@@ -1393,10 +1438,20 @@ struct PersonalProjectDetailView: View {
         }
         let ownership = PortableBackup43Ownership.shared
         let mutation: PortableBackup43Ownership.MutationLease
-        do { mutation = try ownership.beginMutation() }
-        catch { message = error.localizedDescription; return }
+        let projectLease: PersonalProjectMutationFence.Lease
+        do {
+            projectLease = try library.beginMutation(for: app.id)
+            do { mutation = try ownership.beginMutation() }
+            catch { library.mutationFence.end(projectLease); throw error }
+        } catch { message = error.localizedDescription; return }
+        let fence = library.mutationFence
         var mutationTransferred = false
-        defer { if !mutationTransferred { ownership.endMutation(mutation) } }
+        defer {
+            if !mutationTransferred {
+                ownership.endMutation(mutation)
+                fence.end(projectLease)
+            }
+        }
         do { try intake.requireReady(loaded: loaded, library: tweaks) }
         catch { message = error.localizedDescription; return }
         guard !configBusy, !signing.running else { return }
@@ -1406,7 +1461,7 @@ struct PersonalProjectDetailView: View {
             let input = library.url(app)
             mutationTransferred = true
             preflightTask = Task { @MainActor in
-                defer { ownership.endMutation(mutation) }
+                defer { ownership.endMutation(mutation); fence.end(projectLease) }
                 let scan = Task.detached(priority: .userInitiated) {
                     do {
                         let report = try SigningTools43Preflight.scan(ipa: input)
@@ -1548,7 +1603,7 @@ struct PersonalProjectDetailView: View {
         configBusy = true
         mutationTransferred = true
         Task {
-            defer { ownership.endMutation(mutation) }
+            defer { ownership.endMutation(mutation); fence.end(projectLease) }
             do {
                 output = try await Task.detached(priority: .userInitiated) {
                     try PersonalCertificateSigner.exportConfigurationOnly(ipa: input, options: signingOptions)
@@ -1662,6 +1717,9 @@ struct PersonalProjectDetailView: View {
             }
             resultAlert = message; return
         }
+        guard let ticket = state.projectMutationTicket,
+              let projectLease = try? library.mutationFence.begin(ticket) else { return }
+        defer { library.mutationFence.end(projectLease) }
         output = result.url
         library.markSigned(app)
         draft.appliedTweakIDs = state.selectedTweakIDs
