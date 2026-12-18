@@ -237,7 +237,7 @@ final class OpenInProjectAttachmentTests: XCTestCase {
         let writer = PersonalProjectDraftWriter(delay: 5_000_000_000)
         var draft = try ProjectAttachmentStore.draft(app)
         draft.bundleID = "com.example.latest"
-        writer.schedule(draft, to: PersonalAppsLibrary.shared.draftURL(app))
+        XCTAssertTrue(writer.schedule(draft, to: PersonalAppsLibrary.shared.draftURL(app), project: app.id))
         try await ProjectAttachmentStore.attach([item], to: app)
         XCTAssertEqual(try ProjectAttachmentStore.draft(app).bundleID, draft.bundleID)
         writer.flush()
