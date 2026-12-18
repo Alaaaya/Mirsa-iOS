@@ -8,6 +8,8 @@ struct IPATweak: Identifiable, Codable, Equatable {
     let addedAt: Date
     var contentID: String? = nil
     let packageOnlyCode: Bool
+    /// Declared bundle filters only. Nil/empty never authorizes automatic matching.
+    var targetBundleIDs: [String]? = nil
 }
 
 /// Owns the synchronous picker-to-async-import boundary used by the production editor.
@@ -272,7 +274,13 @@ final class IPATweakLibrary: ObservableObject {
         guard !candidates.isEmpty, candidates.count <= 256, candidates.allSatisfy({ safeRelative($0.path) && $0.id == $0.path }) else {
             throw SideloadError.message(IPATweakImportText.error("corrupt"))
         }
-        return candidates
+        // Read metadata only from the native importer's private, validated tree.
+        // Never inspect a file-provider sibling or infer app targets from names.
+        return candidates.map { candidate in
+            var candidate = candidate
+            candidate.targetBundleIDs = TweakBundleMetadata.read(candidate, session: session)
+            return candidate
+        }
     }
 
     nonisolated private static func commit(_ candidates: [IPATweakImportCandidate], session: URL, cancellation: URL, name: String) throws -> IPATweak {
@@ -292,7 +300,8 @@ final class IPATweakLibrary: ObservableObject {
             let urls = roots.map { folder.appendingPathComponent($0) }
             let hash = try IPATweakIdentity.fingerprint(urls)
             let title = IPATweakIdentity.name(preferred: name, roots: urls, fingerprint: hash)
-            return IPATweak(id: id, name: title, roots: roots, addedAt: Date(), contentID: hash, packageOnlyCode: candidates.contains { $0.origin.hasPrefix("deb") })
+            return IPATweak(id: id, name: title, roots: roots, addedAt: Date(), contentID: hash, packageOnlyCode: candidates.contains { $0.origin.hasPrefix("deb") },
+                            targetBundleIDs: TweakBundleMetadata.commonTargets(candidates.map(\.targetBundleIDs)))
         } catch { try? fm.removeItem(at: folder); throw error }
     }
 

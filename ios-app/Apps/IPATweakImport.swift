@@ -26,6 +26,7 @@ struct IPATweakImportCandidate: Decodable, Identifiable, Sendable {
     let sha256: String
     let identity: String
     let ambiguous: Bool
+    var targetBundleIDs: [String]? = nil
 }
 
 struct IPATweakImportChoice: Identifiable {
@@ -93,5 +94,74 @@ struct IPATweakImportSelectionView: View {
         }
         .environment(\.layoutDirection, .leftToRight)
         .onAppear { selected = Set(choice.candidates.filter { !$0.ambiguous }.map(\.id)) }
+    }
+}
+
+
+// An archive's filter is a routing hint, never permission to execute its code.
+// Unsupported or incomplete filters remain manual-only; never broaden a filter.
+enum TweakBundleMetadata {
+    static func validBundleID(_ value: String) -> Bool {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        return value.utf8.count <= 255 && parts.count >= 2 && parts.allSatisfy { part in
+            !part.isEmpty && part.utf8.allSatisfy {
+                (65...90).contains($0) || (97...122).contains($0) ||
+                (48...57).contains($0) || $0 == 45
+            }
+        }
+    }
+
+    static func targets(_ data: Data) -> [String]? {
+        guard !data.isEmpty, data.count <= 65_536,
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let dictionary = plist as? [String: Any],
+              let filter = dictionary["Filter"] as? [String: Any],
+              // Classes, executables and version constraints cannot be faithfully
+              // resolved against a saved bundle ID alone. Do not ignore them.
+              Set(filter.keys) == Set(["Bundles"]),
+              let bundles = filter["Bundles"] as? [String],
+              !bundles.isEmpty, bundles.count <= 256,
+              bundles.allSatisfy({ validBundleID($0) }) else { return nil }
+        return Array(Set(bundles)).sorted()
+    }
+
+    static func read(_ candidate: IPATweakImportCandidate, session: URL) -> [String]? {
+        // Framework Info.plist describes the framework, not its target app.
+        guard candidate.kind == "dylib" else { return nil }
+        let parts = candidate.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, !candidate.path.contains("\\"), !candidate.path.contains("\0"),
+              !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { return nil }
+        let file = session.appendingPathComponent(candidate.path).deletingPathExtension().appendingPathExtension("plist")
+        do {
+            var current = session
+            for part in file.pathComponents.dropFirst(session.pathComponents.count) {
+                current.appendPathComponent(part)
+                guard try current.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else { return nil }
+            }
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values.isRegularFile == true, let size = values.fileSize,
+                  size > 0, size <= 65_536 else { return nil }
+            // A hard read bound holds even if the entry changes after stat.
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: 65_537) ?? Data()
+            guard data.count == size else { return nil }
+            return targets(data)
+        } catch { return nil }
+    }
+
+    /// All selected roots are attached together. A union would route unrelated
+    /// code to apps targeted by only one component. Missing metadata is manual.
+    static func commonTargets(_ groups: [[String]?]) -> [String]? {
+        guard !groups.isEmpty else { return nil }
+        var result: Set<String>?
+        for group in groups {
+            guard let group, !group.isEmpty, group.count <= 256,
+                  group.allSatisfy({ validBundleID($0) }) else { return nil }
+            let values = Set(group)
+            result = result.map { $0.intersection(values) } ?? values
+        }
+        guard let result, !result.isEmpty else { return nil }
+        return result.sorted()
     }
 }
