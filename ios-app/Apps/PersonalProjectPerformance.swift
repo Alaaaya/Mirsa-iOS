@@ -13,29 +13,49 @@ struct PersonalProjectBackdrop: View, Equatable {
 @MainActor
 final class PersonalProjectDraftWriter: ObservableObject {
     private static let writers = NSHashTable<PersonalProjectDraftWriter>.weakObjects()
-    private var pending: (PersonalProjectDraft, URL)?
+    private var pending: (PersonalProjectDraft, URL, PersonalProjectMutationFence.Ticket)?
+    private let fence: PersonalProjectMutationFence
     private var task: Task<Void, Never>?
     private let delay: UInt64
     private let write: (Data, URL) throws -> Void
-    init(delay: UInt64 = 350_000_000, write: @escaping (Data, URL) throws -> Void = {
+    init(delay: UInt64 = 350_000_000, fence: PersonalProjectMutationFence = .shared, write: @escaping (Data, URL) throws -> Void = {
         try $0.write(to: $1, options: [.atomic, .completeFileProtection])
-    }) { self.delay = delay; self.write = write; Self.writers.add(self) }
-    func schedule(_ draft: PersonalProjectDraft, to url: URL) {
+    }) { self.delay = delay; self.fence = fence; self.write = write; Self.writers.add(self) }
+    @discardableResult
+    func schedule(_ draft: PersonalProjectDraft, to url: URL, project: UUID) -> Bool {
+        // Capture now, never mint a fresh ticket after the debounce delay.
+        guard let ticket = try? fence.ticket(for: project) else {
+            pending = nil; task?.cancel(); task = nil
+            return false
+        }
         let ownership = PortableBackup43Ownership.shared
-        guard let mutation = try? ownership.beginMutation() else { return }
+        guard let mutation = try? ownership.beginMutation() else { return false }
         defer { ownership.endMutation(mutation) }
 
-        pending = (draft, url)
+        pending = (draft, url, ticket)
         task?.cancel()
         task = Task { [weak self, delay] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
             self?.flush()
         }
+        return true
     }
     func flush() { try? flushStrict() }
     func flushStrict() throws {
         task?.cancel(); task = nil
-        guard let (draft, url) = pending else { return }
+        guard let (draft, url, ticket) = pending else { return }
+        let projectLease: PersonalProjectMutationFence.Lease
+        do { projectLease = try fence.begin(ticket) }
+        catch let error as PersonalProjectMutationFence.AccessError {
+            // Invalid queued edits must not poison every later backup flush.
+            switch error {
+            case .unavailable, .locked, .archived, .stale:
+                pending = nil
+                return
+            case .busy: throw error
+            }
+        }
+        defer { fence.end(projectLease) }
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginDraftFlush()
         defer { ownership.endMutation(mutation) }

@@ -4,6 +4,7 @@ import Foundation
 /// workers. Storage/HTTP writers must use the same instance as native writers.
 /// This does not replace the portable-backup root ownership lease.
 final class PersonalProjectMutationFence: @unchecked Sendable {
+    static let shared = PersonalProjectMutationFence()
     enum AccessError: Error, Equatable {
         case unavailable, locked, archived, busy, stale
     }
@@ -27,6 +28,7 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
     private let mutex = NSLock()
     private let identity = UUID()
     private var entries: [UUID: Entry] = [:]
+    private var accepting = true
 
     private func synchronized<T>(_ work: () throws -> T) rethrows -> T {
         mutex.lock()
@@ -42,12 +44,43 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
                 throw AccessError.busy
             }
             entries = policies.mapValues { Entry(policy: $0) }
+            accepting = true
+        }
+    }
+
+    /// An unreadable native index must not leave old queued writes authorized.
+    /// Already-running leases can finish and release, but new work stays closed
+    /// until a completely validated snapshot has been published successfully.
+    func invalidateSnapshot() {
+        synchronized {
+            accepting = false
+            for project in Array(entries.keys) { entries[project]!.generation = UUID() }
+        }
+    }
+
+    /// Register an import without invalidating queued work on existing projects.
+    /// Reserve before persistence so a failed index write publishes no entry.
+    func register(_ project: UUID, policy: PersonalProjectPolicy,
+                  persist: () throws -> Void) throws {
+        try synchronized {
+            guard accepting else { throw AccessError.unavailable }
+            guard entries[project] == nil else { throw AccessError.busy }
+            var entry = Entry(policy: policy)
+            entry.transitioning = true
+            entries[project] = entry
+        }
+        do {
+            try persist()
+            synchronized { entries[project]!.transitioning = false }
+        } catch {
+            synchronized { _ = entries.removeValue(forKey: project) }
+            throw error
         }
     }
 
     func policy(for project: UUID) throws -> PersonalProjectPolicy {
         try synchronized {
-            guard let entry = entries[project] else { throw AccessError.unavailable }
+            guard accepting, let entry = entries[project] else { throw AccessError.unavailable }
             guard !entry.transitioning else { throw AccessError.busy }
             return entry.policy
         }
@@ -57,7 +90,7 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
     /// A lock/archive/unlock cycle invalidates work from the earlier generation.
     func ticket(for project: UUID) throws -> Ticket {
         try synchronized {
-            guard let entry = entries[project] else { throw AccessError.unavailable }
+            guard accepting, let entry = entries[project] else { throw AccessError.unavailable }
             try requireWritable(entry)
             return Ticket(fence: identity, project: project, generation: entry.generation)
         }
@@ -68,7 +101,7 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
     /// Destructive operations require exclusive=true before any filesystem I/O.
     func begin(_ ticket: Ticket, exclusive: Bool = false) throws -> Lease {
         try synchronized {
-            guard ticket.fence == identity, var entry = entries[ticket.project] else {
+            guard accepting, ticket.fence == identity, var entry = entries[ticket.project] else {
                 throw AccessError.unavailable
             }
             guard entry.generation == ticket.generation else { throw AccessError.stale }
@@ -98,7 +131,7 @@ final class PersonalProjectMutationFence: @unchecked Sendable {
     func setPolicy(_ policy: PersonalProjectPolicy, for project: UUID,
                    persist: (PersonalProjectPolicy) throws -> Void) throws {
         try synchronized {
-            guard var entry = entries[project] else { throw AccessError.unavailable }
+            guard accepting, var entry = entries[project] else { throw AccessError.unavailable }
             guard entry.leases.isEmpty, !entry.transitioning else { throw AccessError.busy }
             entry.transitioning = true
             entries[project] = entry

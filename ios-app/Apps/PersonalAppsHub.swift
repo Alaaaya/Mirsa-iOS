@@ -10,6 +10,7 @@ final class PersonalAppsLibrary: ObservableObject {
     @Published private(set) var apps: [PersonalLibraryApp] = []
     @Published private(set) var loadError: String?
     let root: URL
+    let mutationFence = PersonalProjectMutationFence.shared
     private let index: URL
     private var triedIcons = Set<UUID>()
     private let iconCache = NSCache<NSString, UIImage>()
@@ -38,14 +39,27 @@ final class PersonalAppsLibrary: ObservableObject {
                 restored = try JSONDecoder().decode([PersonalLibraryApp].self, from: Data(contentsOf: index))
             } else { restored = [] }
             guard Set(restored.map(\.id)).count == restored.count else { throw CocoaError(.fileReadCorruptFile) }
+            try mutationFence.replaceSnapshot(Dictionary(uniqueKeysWithValues:
+                restored.map { ($0.id, $0.projectPolicy) }))
             apps = restored
             iconCache.removeAllObjects(); iconStamps.removeAll(); triedIcons.removeAll()
             loadError = nil
         } catch {
+            mutationFence.invalidateSnapshot()
             loadError = error.localizedDescription
             throw error
         }
     }
+    func mutationTicket(for project: UUID) throws -> PersonalProjectMutationFence.Ticket {
+        guard loadError == nil, apps.contains(where: { $0.id == project }) else {
+            throw PersonalProjectMutationFence.AccessError.unavailable
+        }
+        return try mutationFence.ticket(for: project)
+    }
+    func beginMutation(for project: UUID, exclusive: Bool = false) throws -> PersonalProjectMutationFence.Lease {
+        try mutationFence.begin(mutationTicket(for: project), exclusive: exclusive)
+    }
+
     func url(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: app.filename) }
     func iconURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "icon-\(app.id.uuidString).png") }
     func draftURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "project-\(app.id.uuidString).json") }
@@ -65,6 +79,8 @@ final class PersonalAppsLibrary: ObservableObject {
         return root.appendingPathComponent(name)
     }
     func browseDirectory(_ app: PersonalLibraryApp) throws -> URL {
+        let projectLease = try beginMutation(for: app.id, exclusive: true)
+        defer { mutationFence.end(projectLease) }
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -92,12 +108,16 @@ final class PersonalAppsLibrary: ObservableObject {
     /// (newest/oldest) follows the last signing, not the import date.
     /// Called from the project detail when a signing produces a signed IPA.
     func markSigned(_ app: PersonalLibraryApp) {
+        guard let projectLease = try? beginMutation(for: app.id) else { return }
+        defer { mutationFence.end(projectLease) }
         var list = apps
         guard let i = list.firstIndex(where: { $0.id == app.id }) else { return }
         list[i].lastSignedAt = Date()
         try? persist(list)
     }
     func delete(_ app: PersonalLibraryApp) throws {
+        let projectLease = try beginMutation(for: app.id, exclusive: true)
+        defer { mutationFence.end(projectLease) }
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -106,6 +126,7 @@ final class PersonalAppsLibrary: ObservableObject {
         let fm = FileManager.default
         for u in [url(app), RuntimeOriginalIPA.manifest(for: url(app)), iconURL(app), draftURL(app)] { try? fm.removeItem(at: u) }
         iconCache.removeObject(forKey: app.id.uuidString as NSString)
+        try mutationFence.didDelete(projectLease)
     }
 
     /// Cached icon. Never decodes anything bigger than the 180px PNG we wrote ourselves.
@@ -128,6 +149,8 @@ final class PersonalAppsLibrary: ObservableObject {
     }
     /// Legacy apps imported before icons were stored. Tried once per launch, bounded to 512 MB.
     func ensureIcon(for app: PersonalLibraryApp) async -> UIImage? {
+        guard let projectLease = try? beginMutation(for: app.id) else { return icon(for: app) }
+        defer { mutationFence.end(projectLease) }
         let ownership = PortableBackup43Ownership.shared
         guard let mutation = try? ownership.beginMutation() else { return nil }
         defer { ownership.endMutation(mutation) }
@@ -379,7 +402,11 @@ final class PersonalAppsLibrary: ObservableObject {
             }
             return item
         }.value
-        do { try persist([app] + apps) }
+        do {
+            try mutationFence.register(app.id, policy: app.projectPolicy) {
+                try persist([app] + apps)
+            }
+        }
         catch {
             try? FileManager.default.removeItem(at: url(app))
             try? FileManager.default.removeItem(at: RuntimeOriginalIPA.manifest(for: url(app)))
@@ -738,6 +765,8 @@ struct PersonalAppsHub: View {
     }
     private func removeTweak(_ id: UUID, from app: PersonalLibraryApp) {
         do {
+            let projectLease = try library.beginMutation(for: app.id)
+            defer { library.mutationFence.end(projectLease) }
             let ownership = PortableBackup43Ownership.shared
             let mutation = try ownership.beginMutation()
             defer { ownership.endMutation(mutation) }

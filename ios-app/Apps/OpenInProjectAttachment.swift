@@ -153,6 +153,8 @@ enum ProjectAttachmentStore {
         defer { ownership.endMutation(mutation) }
 
         let library = PersonalAppsLibrary.shared
+        let projectLease = try library.beginMutation(for: app.id)
+        defer { library.mutationFence.end(projectLease) }
         guard library.loadError == nil, library.apps.contains(where: { $0.id == app.id }),
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {
             throw CocoaError(.fileWriteNoPermission)

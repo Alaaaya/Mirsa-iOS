@@ -196,7 +196,10 @@ struct PersonalProjectDetailView: View {
             }
             restoredDraftBaseline = nil
             if loaded, let destination = draftDestination {
-                draftWriter.schedule(draft, to: destination)
+                // Revision metadata and delayed persistence share one generation.
+                guard let projectLease = try? library.beginMutation(for: app.id) else { return }
+                defer { library.mutationFence.end(projectLease) }
+                guard draftWriter.schedule(draft, to: destination, project: app.id) else { return }
                 let key = "mirsa.project.revision." + app.id.uuidString
                 let revision = try? PersonalInjectionProof.revision(draft)
                 if UserDefaults.standard.string(forKey: key) != revision {

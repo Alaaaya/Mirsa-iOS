@@ -26,6 +26,22 @@ func rejects(_ expected: PersonalProjectMutationFence.AccessError, _ operation: 
         let archived = PersonalProjectPolicy(isArchived: true)
         rejects(.unavailable) { _ = try fence.ticket(for: missing) }
         try fence.replaceSnapshot([one: open, two: open])
+        let importing = UUID(), failedImport = UUID()
+        let scheduledBeforeImport = try fence.ticket(for: one)
+        try fence.register(importing, policy: open) {
+            rejects(.busy) { _ = try fence.ticket(for: importing) }
+            rejects(.busy) { try fence.replaceSnapshot([:]) }
+            rejects(.busy) { try fence.register(importing, policy: open) {} }
+        }
+        let unaffected = try fence.begin(scheduledBeforeImport); fence.end(unaffected)
+        let imported = try fence.begin(fence.ticket(for: importing)); fence.end(imported)
+        do {
+            try fence.register(failedImport, policy: locked) { throw TestFailure.disk }
+            preconditionFailure("registration must propagate disk failure")
+        } catch TestFailure.disk {}
+        rejects(.unavailable) { _ = try fence.ticket(for: failedImport) }
+        try fence.register(failedImport, policy: archived) {}
+        rejects(.archived) { _ = try fence.ticket(for: failedImport) }
         let old = try fence.ticket(for: one)
         let lease = try fence.begin(old)
         rejects(.busy) { try fence.setPolicy(locked, for: one) { _ in preconditionFailure() } }
@@ -120,6 +136,19 @@ func rejects(_ expected: PersonalProjectMutationFence.AccessError, _ operation: 
         let regular = try fence.begin(fence.ticket(for: one))
         rejects(.stale) { try fence.didDelete(regular) }
         fence.end(regular)
+
+        let beforeInvalidation = try fence.ticket(for: one)
+        let inFlight = try fence.begin(beforeInvalidation)
+        fence.invalidateSnapshot()
+        rejects(.unavailable) { _ = try fence.begin(beforeInvalidation) }
+        rejects(.unavailable) { _ = try fence.ticket(for: one) }
+        rejects(.unavailable) { try fence.register(UUID(), policy: open) {} }
+        rejects(.unavailable) { try fence.setPolicy(open, for: one) { _ in } }
+        rejects(.busy) { try fence.replaceSnapshot([:]) }
+        fence.end(inFlight)
+        try fence.replaceSnapshot([one: open])
+        rejects(.stale) { _ = try fence.begin(beforeInvalidation) }
+        let repaired = try fence.begin(fence.ticket(for: one)); fence.end(repaired)
 
         // Decode real pre-.62 metadata, then persist lock/archive independently.
         let original = PersonalLibraryApp(id: one, name: "Project", bundleID: "org.test.app",

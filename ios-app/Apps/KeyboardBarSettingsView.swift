@@ -142,6 +142,8 @@ struct KeyboardBarSettingsView: View {
     }
     private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {
         do {
+            let projectLease = try library.beginMutation(for: app.id)
+            defer { library.mutationFence.end(projectLease) }
             let ownership = PortableBackup43Ownership.shared
             let mutation = try ownership.beginMutation()
             defer { ownership.endMutation(mutation) }
