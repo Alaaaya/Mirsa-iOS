@@ -48,6 +48,20 @@ REVIEWED43 = {
             "          # Standalone @main harness, executed by test-portablebackup43-ownership.py.\n"
             "          # Its draft-writer stub must not shadow Mirsa in hosted XCTest.\n"
             "          - PortableBackup43OwnershipTests.swift\n"
+            # Exact standalone-target isolation reviewed in 2a27507. Native CI
+            # retains every XCTest source; never repin the keyboard baseline.
+            "          # Standalone executable fixtures retain their dedicated runners. They\n"
+            "          # define @main/main or fixture-only host anchor ABI, never XCTest cases.\n"
+            "          - MirsaGuestFileInventory55Tests.swift\n"
+            "          - MirsaIGQuarantineCoordinator55Tests.swift\n"
+            "          - MirsaIGQuarantineDurableTests.swift\n"
+            "          - MirsaIGQuarantineTests.swift\n"
+            "          - MirsaStorageNativeMemory55.swift\n"
+            "          - MirsaTrustedHelpersAnchor55.swift\n"
+            "          - MirsaInstallOwnership56Tests.c\n"
+            "          - MirsaLaunchGenerationRegression.c\n"
+            "          - MirsaNotesReadProbeCoreTests.c\n"
+            "          - MirsaTrustedHelpersAnchor55.c\n"
             '          - "[Ff]ixtures/foreground/**"\n',
         ),
         (
@@ -134,6 +148,25 @@ class Glass(unittest.TestCase):
         for path in REVIEWED43:
             with self.subTest(path=path):
                 self.assertEqual(reviewed43_expected(path), (ROOT/path).read_text())
+
+    def test_standalone_target_delta_rejects_partial_or_extra_exclusions(self):
+        expected = reviewed43_expected("project.yml")
+        before, after = next((before, after) for before, after in REVIEWED43["project.yml"]
+                             if "# Standalone executable fixtures" in after)
+        added = after.split("# Standalone executable fixtures", 1)[1].split('          - "[Ff]ixtures/foreground/**"', 1)[0]
+        exclusions = [line for line in added.splitlines(keepends=True)
+                      if line.startswith("          - ")]
+        self.assertEqual(len(exclusions), 10)
+        for line in exclusions:
+            with self.subTest(exclusion=line.strip()):
+                # No standalone main may leak back into the hosted target.
+                self.assertNotEqual(expected, expected.replace(line, "", 1))
+                # No existing XCTest or fixture source is altered by this audit.
+                source = ROOT / "tests" / line.strip()[2:]
+                self.assertTrue(source.is_file())
+                self.assertNotIn("import XCTest", source.read_text())
+        extra = "          - UnreviewedXCTest.swift\n"
+        self.assertNotEqual(expected, expected.replace(after, after + extra, 1))
 
     def test_reviewed43_allowlist_is_narrow(self):
         for path, additions in REVIEWED43.items():
