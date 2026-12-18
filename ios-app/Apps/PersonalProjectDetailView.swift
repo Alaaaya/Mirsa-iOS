@@ -86,6 +86,36 @@ struct PersonalProjectDetailView: View {
     @State private var linkedStepsPlan: LinkedDeviceNotifications.Plan?
     @StateObject private var versionArchive = MirsaVersionArchive.shared
 
+    private enum ProjectInputKind { case tweak, iconFile, iconPhoto, entitlements }
+    @State private var tweakInputTicket: PersonalProjectMutationFence.Ticket?
+    @State private var iconInputTicket: PersonalProjectMutationFence.Ticket?
+    @State private var entitlementsInputTicket: PersonalProjectMutationFence.Ticket?
+
+    /// A provider/Photos picker can outlive a lock/unlock or restore. Capture
+    /// its generation when opening it, not when the delayed selection arrives.
+    private func openProjectInput(_ kind: ProjectInputKind) {
+        do {
+            let ticket = try library.mutationTicket(for: app.id)
+            switch kind {
+            case .tweak: tweakInputTicket = ticket; pickingTweak = true
+            case .iconFile: iconInputTicket = ticket; pickingIcon = true
+            case .iconPhoto: iconInputTicket = ticket; pickingIconPhoto = true
+            case .entitlements: entitlementsInputTicket = ticket; pickingEntitlements = true
+            }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func withProjectInput(_ ticket: PersonalProjectMutationFence.Ticket?,
+                                  _ work: () throws -> Void) throws {
+        guard let ticket else { throw PersonalProjectMutationFence.AccessError.stale }
+        let lease = try library.mutationFence.begin(ticket)
+        defer { library.mutationFence.end(lease) }
+        let root = PortableBackup43Ownership.shared
+        let rootLease = try root.beginMutation()
+        defer { root.endMutation(rootLease) }
+        try work()
+    }
+
     private var configOnly: Bool { selected == nil }
     private var selected: PersonalIdentityVault.SavedIdentity? {
         identities.first { $0.id == selectedID } ?? identities.first
@@ -114,7 +144,11 @@ struct PersonalProjectDetailView: View {
                 // Capture BEFORE intake. A lock/unlock or restore while the
                 // import awaits must never authorize an old callback anew.
                 let ticket: PersonalProjectMutationFence.Ticket
-                do { ticket = try library.mutationTicket(for: app.id) }
+                do {
+                    guard let original = tweakInputTicket else { throw PersonalProjectMutationFence.AccessError.stale }
+                    try withProjectInput(original) {}
+                    ticket = original
+                }
                 catch { message = error.localizedDescription; return }
                 intake.beginImport(url, library: tweaks) { result in
                     guard let lease = try? library.mutationFence.begin(ticket) else { return }
@@ -141,7 +175,7 @@ struct PersonalProjectDetailView: View {
                 guard ((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? Int.max) <= 16 * 1024 * 1024 else {
                     throw SideloadError.message("Choose an image smaller than 16 MB.")
                 }
-                try setProjectIcon(Data(contentsOf: url))
+                try withProjectInput(iconInputTicket) { try setProjectIcon(Data(contentsOf: url)) }
             } catch { message = error.localizedDescription }
         }
         // Keep the presenter on the editor, not inside the transient Menu.
@@ -151,7 +185,8 @@ struct PersonalProjectDetailView: View {
             let projectLease: PersonalProjectMutationFence.Lease
             let rootLease: PortableBackup43Ownership.MutationLease
             do {
-                projectLease = try library.beginMutation(for: app.id)
+                guard let iconInputTicket else { throw PersonalProjectMutationFence.AccessError.stale }
+                projectLease = try library.mutationFence.begin(iconInputTicket)
                 do { rootLease = try PortableBackup43Ownership.shared.beginMutation() }
                 catch { library.mutationFence.end(projectLease); throw error }
             } catch { message = error.localizedDescription; iconPhoto = nil; return }
@@ -178,7 +213,12 @@ struct PersonalProjectDetailView: View {
                       (try? PropertyListSerialization.propertyList(from: data, format: nil)) is [String: Any] else {
                     message = personalText("Invalid or too large entitlements file (max 64 KB plist).", "ملف Entitlements غير صالح أو كبير (الحد 64KB)."); return
                 }
-                draft.customEntitlements = data; draft.customEntitlementsName = url.lastPathComponent
+                do {
+                    try withProjectInput(entitlementsInputTicket) {
+                        draft.customEntitlements = data
+                        draft.customEntitlementsName = url.lastPathComponent
+                    }
+                } catch { message = error.localizedDescription }
             }
         }
     }
@@ -404,10 +444,10 @@ struct PersonalProjectDetailView: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 Menu {
-                    Button { pickingIconPhoto = true } label: {
+                    Button { openProjectInput(.iconPhoto) } label: {
                         Label(personalText("Photos", "الصور"), systemImage: "photo")
                     }
-                    Button { pickingIcon = true } label: { Label(personalText("Files", "الملفات"), systemImage: "folder") }
+                    Button { openProjectInput(.iconFile) } label: { Label(personalText("Files", "الملفات"), systemImage: "folder") }
                     if draft.iconPNG != nil {
                         Button(personalText("Use original icon", "رجّع الأيقونة الأصلية")) { draft.iconPNG = nil }
                     }
@@ -494,7 +534,7 @@ struct PersonalProjectDetailView: View {
                 canDeleteAll: !comps.isEmpty,
                 importLabel: personalText("Import file", "استيراد ملف"),
                 deleteAllLabel: personalText("Remove all", "حذف الكل"),
-                onImport: { pickingTweak = true },
+                onImport: { openProjectInput(.tweak) },
                 onDeleteAll: { confirmRemoveAll = true },
                 addControl: { addTweakMenu { Label(personalText("Add", "إضافة"), systemImage: "plus") } },
                 exportControl: comps.isEmpty ? nil : AnyView(ShareLink(items: comps.map(\.url)) { Image(systemName: "square.and.arrow.up") }),
@@ -585,7 +625,7 @@ struct PersonalProjectDetailView: View {
     /// "Add" menu: import a file or pick one already in the tweak library.
     private func addTweakMenu<MenuLabel: View>(@ViewBuilder label: () -> MenuLabel) -> some View {
         Menu {
-            Button { pickingTweak = true } label: { Label(personalText("Import file", "استيراد ملف"), systemImage: "folder") }
+            Button { openProjectInput(.tweak) } label: { Label(personalText("Import file", "استيراد ملف"), systemImage: "folder") }
             let rest = tweaks.items.filter { !draft.tweakIDs.contains($0.id) }
             ForEach(rest) { item in
                 Button(item.name) { draft.tweakIDs.append(item.id); maybeLoadTargets() }
@@ -1229,7 +1269,7 @@ struct PersonalProjectDetailView: View {
                 if draft.customEntitlements != nil {
                     Button { draft.customEntitlements = nil; draft.customEntitlementsName = nil } label: { Image(systemName: "trash") }
                 }
-                Button { pickingEntitlements = true } label: { Image(systemName: "square.and.arrow.down") }
+                Button { openProjectInput(.entitlements) } label: { Image(systemName: "square.and.arrow.down") }
             }.buttonStyle(.mirsaPress)
             entitlementPresetControls
             Toggle(personalText("Original package executable advisory before signing", "فحص ملفات الحزمة الأصلية التنفيذية قبل التوقيع"), isOn: Binding(get: { draft.executablePreflight ?? false }, set: { draft.executablePreflight = $0 }))

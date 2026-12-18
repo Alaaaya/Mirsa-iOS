@@ -7,6 +7,7 @@ import os, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 view = (root / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
 actual = view[view.index("    private var draft:"):view.index("    @AppStorage")]
+input_guard = view[view.index("    private func withProjectInput("):view.index("    private var configOnly:")]
 callback = view[view.index("                // Capture BEFORE intake."):view.index("\n            }\n        }\n        .sheet(item: $tweaks.pendingImport")]
 source = r'''
 import Foundation
@@ -51,6 +52,7 @@ struct Imported { let id = UUID() }
 @MainActor struct Editor {
     @Box var storedDraft = PersonalProjectDraft()
     @Box var draftTicket: PersonalProjectMutationFence.Ticket?
+    @Box var tweakInputTicket: PersonalProjectMutationFence.Ticket?
     @Box var message: String?
     @Box var scans = 0
     let library = Library()
@@ -58,6 +60,7 @@ struct Imported { let id = UUID() }
     let intake = Intake()
     let app: App
 ''' + actual.replace("    private var draft:", "    var draft:").replace("    private func draftBinding", "    func draftBinding") + r'''
+''' + input_guard + r'''
     func maybeLoadTargets() { scans += 1 }
     func importURL(_ url: URL) {
 ''' + callback + r'''
@@ -114,6 +117,7 @@ struct Imported { let id = UUID() }
         fence.end(exclusive)
         // Compile and execute the exact asynchronous intake callback body.
         let url = URL(fileURLWithPath: "/unused.zip")
+        editor.tweakInputTicket = editor.draftTicket
         editor.importURL(url)
         let old = editor.intake.callback!
         try fence.setPolicy(.init(isLocked: true), for: id) { _ in }
@@ -122,6 +126,11 @@ struct Imported { let id = UUID() }
         editor.draftTicket = try fence.ticket(for: id)
         old(.success(Imported()))
         precondition(editor.draft.tweakIDs.isEmpty && editor.scans == 0)
+        // A delayed picker cannot use a refreshed editor baseline after lock/unlock.
+        editor.intake.callback = nil
+        editor.importURL(url)
+        precondition(editor.intake.callback == nil)
+        editor.tweakInputTicket = editor.draftTicket
         editor.importURL(url)
         let imported = Imported()
         editor.intake.callback!(.success(imported))
@@ -157,3 +166,11 @@ assert "guard let draftTicket,\n                      let projectLease = try? li
 assert "[ticket = bundleProjectTicket]" in view
 assert "if let result { bundleProjectTicket = ticket; bundleManager = result }" in view
 print("PASS editor baseline/overlay/all-field source wiring (not native UI evidence)")
+
+for action in ["iconPhoto", "iconFile", "tweak", "entitlements"]:
+    assert "openProjectInput(." + action + ")" in view
+assert "try withProjectInput(iconInputTicket)" in view
+assert "try withProjectInput(entitlementsInputTicket)" in view
+assert "projectLease = try library.mutationFence.begin(iconInputTicket)" in view
+assert "ticket = original" in callback and "try library.mutationTicket" not in callback
+print("PASS original-generation picker callback guards, including stale provider selection before intake")
