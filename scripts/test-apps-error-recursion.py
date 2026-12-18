@@ -2,7 +2,7 @@
 """Run real error-boundary setters with Combine, without AppsStore startup I/O."""
 from pathlib import Path
 import shutil
-import subprocess
+from swift_test_process62 import run_swift_tests
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
@@ -86,5 +86,4 @@ let package = Package(name: "MirsaErrorRegression", platforms: [.macOS(.v13)],
     testdir.mkdir()
     (testdir / "ErrorTests.swift").write_text(source)
     # SwiftPM discovers XCTest cases and configures Apple's Swift XCTest overlay.
-    subprocess.run(["swift", "test", "--package-path", str(package)],
-                   check=True, timeout=180)
+    run_swift_tests(package)
