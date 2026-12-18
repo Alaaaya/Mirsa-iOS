@@ -14,6 +14,7 @@ struct PersonalProjectBackdrop: View, Equatable {
 final class PersonalProjectDraftWriter: ObservableObject {
     private static let writers = NSHashTable<PersonalProjectDraftWriter>.weakObjects()
     private var pending: (PersonalProjectDraft, URL, PersonalProjectMutationFence.Ticket)?
+    private var pendingProject: UUID?
     private let fence: PersonalProjectMutationFence
     private var task: Task<Void, Never>?
     private let delay: UInt64
@@ -25,7 +26,7 @@ final class PersonalProjectDraftWriter: ObservableObject {
     func schedule(_ draft: PersonalProjectDraft, to url: URL, project: UUID) -> Bool {
         // Capture now, never mint a fresh ticket after the debounce delay.
         guard let ticket = try? fence.ticket(for: project) else {
-            pending = nil; task?.cancel(); task = nil
+            pending = nil; pendingProject = nil; task?.cancel(); task = nil
             return false
         }
         let ownership = PortableBackup43Ownership.shared
@@ -33,6 +34,7 @@ final class PersonalProjectDraftWriter: ObservableObject {
         defer { ownership.endMutation(mutation) }
 
         pending = (draft, url, ticket)
+        pendingProject = project
         task?.cancel()
         task = Task { [weak self, delay] in
             do { try await Task.sleep(nanoseconds: delay) } catch { return }
@@ -50,7 +52,7 @@ final class PersonalProjectDraftWriter: ObservableObject {
             // Invalid queued edits must not poison every later backup flush.
             switch error {
             case .unavailable, .locked, .archived, .stale:
-                pending = nil
+                pending = nil; pendingProject = nil
                 return
             case .busy: throw error
             }
@@ -60,7 +62,14 @@ final class PersonalProjectDraftWriter: ObservableObject {
         let mutation = try ownership.beginDraftFlush()
         defer { ownership.endMutation(mutation) }
         try write(JSONEncoder().encode(draft), url)
-        pending = nil
+        pending = nil; pendingProject = nil
+    }
+    /// A policy change preserves this project's accepted edits without flushing
+    /// unrelated projects or reviving their stale pending generations.
+    static func flush(project: UUID) throws {
+        for writer in writers.allObjects where writer.pendingProject == project {
+            try writer.flushStrict()
+        }
     }
     static func flushAll() throws {
         for writer in writers.allObjects { try writer.flushStrict() }

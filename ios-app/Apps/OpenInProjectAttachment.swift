@@ -147,13 +147,18 @@ enum ProjectAttachmentStore {
             } ?? []
         }
     }
-    static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp) async throws {
+    static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp,
+                       ticket scheduledTicket: PersonalProjectMutationFence.Ticket? = nil) async throws {
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
 
         let library = PersonalAppsLibrary.shared
-        let projectLease = try library.beginMutation(for: app.id)
+        let currentTicket = try library.mutationTicket(for: app.id)
+        let ticket = scheduledTicket ?? currentTicket
+        // Also reject a valid ticket for a different project.
+        guard ticket == currentTicket else { throw PersonalProjectMutationFence.AccessError.stale }
+        let projectLease = try library.mutationFence.begin(ticket)
         defer { library.mutationFence.end(projectLease) }
         guard library.loadError == nil, library.apps.contains(where: { $0.id == app.id }),
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {
@@ -355,6 +360,15 @@ struct OpenInProjectAttachmentSheet: View {
         guard let file = input.file, !busy, !tweaks.importing else { return }
         busy = true; message = nil
         let targets = library.apps.filter { selected.contains($0.id) && !completed.contains($0.id) }
+            .sorted { ($0.lastSignedAt ?? $0.date) > ($1.lastSignedAt ?? $1.date) }
+        // Capture every selected project's generation BEFORE waiting for import.
+        // An intervening lock/unlock or restore must not revive queued writes.
+        let tickets: [UUID: PersonalProjectMutationFence.Ticket]
+        do {
+            tickets = try Dictionary(uniqueKeysWithValues: targets.map {
+                ($0.id, try library.mutationTicket(for: $0.id))
+            })
+        } catch { busy = false; message = error.localizedDescription; return }
         operation = Task {
             defer { busy = false; operation = nil; ownsImporter = false }
             do {
@@ -369,7 +383,7 @@ struct OpenInProjectAttachmentSheet: View {
                 var failures: [String] = []
                 for app in targets {
                     try Task.checkCancellation()
-                    do { try await ProjectAttachmentStore.attach([item], to: app); completed.insert(app.id) }
+                    do { try await ProjectAttachmentStore.attach([item], to: app, ticket: tickets[app.id]); completed.insert(app.id) }
                     catch is CancellationError { throw CancellationError() }
                     catch { failures.append(app.name + "\n" + error.localizedDescription) }
                 }

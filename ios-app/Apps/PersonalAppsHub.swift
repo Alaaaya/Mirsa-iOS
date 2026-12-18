@@ -60,6 +60,27 @@ final class PersonalAppsLibrary: ObservableObject {
         try mutationFence.begin(mutationTicket(for: project), exclusive: exclusive)
     }
 
+    /// Policy is durable project metadata, independent from private/PIN hiding
+    /// and signed-version history. Retain root ownership through publication.
+    func setPolicy(_ policy: PersonalProjectPolicy, for project: UUID) throws {
+        guard loadError == nil, let current = apps.first(where: { $0.id == project }) else {
+            throw PersonalProjectMutationFence.AccessError.unavailable
+        }
+        guard current.projectPolicy != policy else { return }
+        let ownership = PortableBackup43Ownership.shared
+        let rootLease = try ownership.beginMutation()
+        defer { ownership.endMutation(rootLease) }
+        try PersonalProjectDraftWriter.flush(project: project)
+        try mutationFence.setPolicy(policy, for: project) { accepted in
+            var list = apps
+            guard let position = list.firstIndex(where: { $0.id == project }) else {
+                throw PersonalProjectMutationFence.AccessError.unavailable
+            }
+            list[position].projectPolicy = accepted
+            try persist(list)
+        }
+    }
+
     func url(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: app.filename) }
     func iconURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "icon-\(app.id.uuidString).png") }
     func draftURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "project-\(app.id.uuidString).json") }
