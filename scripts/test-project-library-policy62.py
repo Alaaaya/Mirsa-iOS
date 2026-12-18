@@ -6,7 +6,9 @@ from pathlib import Path
 import os, shlex, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 hub = (root / "ios-app/Apps/PersonalAppsHub.swift").read_text()
+access = hub[hub.index("    func mutationTicket("):hub.index("    /// Policy is durable")]
 policy = hub[hub.index("    func setPolicy("):hub.index("    func url(")]
+delete = hub[hub.index("    func delete("):hub.index("    /// Cached icon.")]
 persist = hub[hub.index("    private func persist("):hub.index("    /// Stamps")]
 performance = (root / "ios-app/Apps/PersonalProjectPerformance.swift").read_text()
 writer = performance[performance.index("@MainActor\nfinal class PersonalProjectDraftWriter"):performance.index("/// UI metadata only.")]
@@ -23,13 +25,23 @@ final class NSHashTable<T: AnyObject> {
 struct PersonalProjectDraft: Codable { var name = "" }
 enum SideloadError: Error { case message(String) }
 func personalText(_ a: String, _ b: String) -> String { a }
+enum RuntimeOriginalIPA {
+    static func manifest(for url: URL) -> URL { url.appendingPathExtension("manifest.json") }
+}
+final class IconCache {
+    func removeObject(forKey: NSString) {}
+}
 @MainActor final class Library {
     var apps: [PersonalLibraryApp]
     var loadError: String?
     var index: URL
+    let iconCache = IconCache()
+    func url(_ app: PersonalLibraryApp) -> URL { index.deletingLastPathComponent().appendingPathComponent(app.filename) }
+    func iconURL(_ app: PersonalLibraryApp) -> URL { url(app).appendingPathExtension("png") }
+    func draftURL(_ app: PersonalLibraryApp) -> URL { url(app).appendingPathExtension("draft.json") }
     let mutationFence = PersonalProjectMutationFence.shared
     init(apps: [PersonalLibraryApp], index: URL) { self.apps = apps; self.index = index }
-''' + policy + persist + "\n}\n" + writer
+''' + access + policy + persist + delete + "\n}\n" + writer
 test = r'''
 @main struct Check {
     @MainActor static func main() async throws {
@@ -110,8 +122,52 @@ test = r'''
         root.endExclusiveAccess()
         try await root.beginExclusiveAccess()
         root.endExclusiveAccess()
+        // Execute the production delete body against real temporary files.
+        // Paths/icon cache are fixture doubles; ownership, policy and writer are real.
+        let candidate = library.apps.first { $0.id == one }!
+        let files = [library.url(candidate), RuntimeOriginalIPA.manifest(for: library.url(candidate)),
+                     library.iconURL(candidate), library.draftURL(candidate)]
+        for file in files { try Data("keep".utf8).write(to: file) }
+        let unrelatedFile = library.url(apps[1])
+        try Data("unrelated".utf8).write(to: unrelatedFile)
+        func preserved() -> Bool {
+            files.allSatisfy { FileManager.default.fileExists(atPath: $0.path) } &&
+            library.apps.contains { $0.id == one } &&
+            FileManager.default.fileExists(atPath: unrelatedFile.path)
+        }
+        for policy in [PersonalProjectPolicy(isLocked: true), .init(isArchived: true),
+                       .init(isLocked: true, isArchived: true)] {
+            try library.setPolicy(policy, for: one)
+            let before = tryData(index)
+            do { try library.delete(candidate); preconditionFailure("protected project deleted") }
+            catch {}
+            precondition(preserved() && tryData(index) == before)
+            try library.setPolicy(.init(), for: one)
+        }
+        let active = try fence.begin(fence.ticket(for: one))
+        do { try library.delete(candidate); preconditionFailure("active worker deleted") }
+        catch PersonalProjectMutationFence.AccessError.busy {}
+        precondition(preserved())
+        fence.end(active)
+        try await root.beginExclusiveAccess()
+        do { try library.delete(candidate); preconditionFailure("exclusive root deleted") }
+        catch PortableBackup43Ownership.OwnershipError.busy {}
+        precondition(preserved())
+        root.endExclusiveAccess()
+        let queued = try fence.ticket(for: one)
+        try library.delete(candidate)
+        precondition(!library.apps.contains { $0.id == one })
+        precondition(files.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+        precondition(tryData(unrelatedFile) == Data("unrelated".utf8))
+        let afterDelete = try JSONDecoder().decode([PersonalLibraryApp].self, from: tryData(index))
+        precondition(afterDelete == library.apps && afterDelete.map(\.id) == [two])
+        do { _ = try fence.begin(queued); preconditionFailure("deleted project ticket revived") }
+        catch {}
+        try await root.beginExclusiveAccess()
+        root.endExclusiveAccess()
+        print("PASS production delete body: lock/archive/both, active-worker/root exclusion, real-file preservation/removal, index isolation, queued-generation invalidation, no root lease leaks")
         library.loadError = "unavailable"
-        do { try library.setPolicy(.init(isLocked: true), for: one); preconditionFailure("load error ignored") }
+        do { try library.setPolicy(.init(isLocked: true), for: two); preconditionFailure("load error ignored") }
         catch PersonalProjectMutationFence.AccessError.unavailable {}
         print("PASS actual library policy/persist + writer + root: targeted pending flush, durable metadata, independent lock/archive, active-worker/exclusive-root denial, I/O/flush rollback, preserved generations on failure, no lease leaks")
     }
