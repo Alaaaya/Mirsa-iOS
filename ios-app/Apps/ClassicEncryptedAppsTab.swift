@@ -81,8 +81,9 @@ struct ClassicEncryptedAppsTab: View {
         .onDisappear { unfoldDock() }
         .onChange(of: libraryQuery) { refreshShownEntries() }
         .onChange(of: packagesQuery) { refreshShownPackages() }
-        .onReceive(store.$entries) { _ in refreshShownEntries(); refreshShownPackages() }
-        .onReceive(store.$decryptedIDs) { _ in refreshShownPackages() }
+        // Published emits in willSet; refresh cached rows only after the store changes.
+        .onChange(of: store.entries) { refreshShownEntries(); refreshShownPackages() }
+        .onChange(of: store.decryptedIDs) { refreshShownPackages() }
         .onChange(of: vm.selectedTab) { _, tab in
             if tab == .encrypted { foldDock() } else { unfoldDock() }
         }

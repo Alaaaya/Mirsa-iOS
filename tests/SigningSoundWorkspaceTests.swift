@@ -52,6 +52,26 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         return (all, calls)
     }
 
+    /// Benign locally generated CAF only. No archive, signing or replacement pipeline.
+    func testShareOriginalCAFURLPreservesFilenameAndBytes() throws {
+        let app = try directory()
+        let sounds = app.appendingPathComponent("Sounds", isDirectory: true)
+        try FileManager.default.createDirectory(at: sounds, withIntermediateDirectories: true)
+        let source = sounds.appendingPathComponent("Local tone أصلي.caf")
+        try audio(source, frames: 800)
+        let before = try Data(contentsOf: source)
+        let entry = try SigningSoundWorkspace.makeEntry("Sounds/Local tone أصلي.caf", inside: app)
+        // The row passes exactly this URL to the native ShareLink.
+        XCTAssertEqual(entry.original, source)
+        XCTAssertEqual(entry.original.lastPathComponent, "Local tone أصلي.caf")
+        XCTAssertEqual(try Data(contentsOf: entry.original), before)
+        let filesDestination = try directory().appendingPathComponent(entry.original.lastPathComponent)
+        try FileManager.default.copyItem(at: entry.original, to: filesDestination)
+        XCTAssertEqual(filesDestination.lastPathComponent, source.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: filesDestination), before)
+        XCTAssertEqual(try Data(contentsOf: source), before)
+    }
+
     func testListingUsesCanonicalComponentsNotAliasPrefixLength() throws {
         let root = try directory()
         let app = root.appendingPathComponent("Alias.app", isDirectory: true)
@@ -98,7 +118,7 @@ final class SigningSoundWorkspaceTests: XCTestCase {
         let app = root.appendingPathComponent("Mixed.app")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         try audio(app.appendingPathComponent("a.wav"), frames: 800)
-        try audio(app.appendingPathComponent("long.wav"), frames: 8000 * 61)
+        try audio(app.appendingPathComponent("long.wav"), frames: 8000 * 301)
         try audio(app.appendingPathComponent("z.wav"), frames: 800)
         try Data(repeating: 0, count: 1000).write(to: app.appendingPathComponent("broken.wav"))
         let scanner = try SigningSoundWorkspace.Scanner(app: app, executable: nil)
@@ -120,6 +140,69 @@ final class SigningSoundWorkspaceTests: XCTestCase {
             return try SigningSoundWorkspace.Scanner(app: app, executable: nil).next(limit: 10, visitBudget: 100).count
         }
         do { _ = try await task.value; XCTFail("expected cancellation") } catch is CancellationError {}
+    }
+
+    func testFiveMinuteDurationBoundaryForMetadataAndListing() throws {
+        let root = try directory()
+        // Benign PCM fixtures, including the former limit and one frame around five minutes.
+        let cases: [(frames: AVAudioFrameCount, accepted: Bool)] = [
+            (8000 * 60, true), (8000 * 61, true),
+            (8000 * 300 - 1, true), (8000 * 300, true),
+            (8000 * 300 + 1, false)
+        ]
+        for item in cases {
+            let name = "duration-\(item.frames).wav"
+            let url = root.appendingPathComponent(name)
+            try audio(url, frames: item.frames)
+            let entry = try SigningSoundWorkspace.makeEntry(name, inside: root)
+            XCTAssertEqual(entry.editable, item.accepted, name)
+            if item.accepted {
+                let meta = try SigningSoundWorkspace.metadata(url)
+                XCTAssertEqual(meta.frames, AVAudioFramePosition(item.frames), name)
+                XCTAssertEqual(meta.seconds, Double(item.frames) / 8000, accuracy: 0.000001)
+            } else {
+                var decodeCalls = 0
+                XCTAssertThrowsError(try SigningSoundWorkspace.metadata(url, beforeDecode: { _, _ in
+                    decodeCalls += 1
+                }))
+                XCTAssertEqual(decodeCalls, 0, "Over-duration input must fail before full decode")
+            }
+        }
+    }
+
+    func testFiveMinuteLimitKeepsOtherResourceCaps() throws {
+        XCTAssertEqual(SigningSoundWorkspace.maximumSeconds, 300)
+        XCTAssertEqual(SigningSoundWorkspace.maximumBytes, 32 * 1024 * 1024)
+        XCTAssertEqual(SigningSoundWorkspace.maximumReplacementCount, 250)
+        XCTAssertEqual(SigningSoundWorkspace.maximumReplacementBytes, 128 * 1024 * 1024)
+        let root = try directory()
+        for (name, rate, channels) in [
+            ("low.wav", 7999.0, AVAudioChannelCount(1)),
+            ("high.wav", 96001.0, AVAudioChannelCount(1)),
+            ("surround.wav", 8000.0, AVAudioChannelCount(6))
+        ] {
+            let url = root.appendingPathComponent(name)
+            try audio(url, frames: 800, rate: rate, channels: channels)
+            XCTAssertThrowsError(try SigningSoundWorkspace.metadata(url), name)
+            XCTAssertFalse(try SigningSoundWorkspace.makeEntry(name, inside: root).editable, name)
+        }
+        let oversized = root.appendingPathComponent("oversized.wav")
+        try audio(oversized, frames: 800)
+        let handle = try FileHandle(forWritingTo: oversized)
+        defer { try? handle.close() }
+        try handle.truncate(atOffset: UInt64(SigningSoundWorkspace.maximumBytes) + 1)
+        XCTAssertThrowsError(try SigningSoundWorkspace.metadata(oversized))
+    }
+
+    func testFiveMinuteLimitCopyInEveryLanguage() {
+        for language in [AppLanguage.english, .arabic, .german, .kurmanji, .sorani] {
+            let copy = SigningSoundText.text(.limits, language: language)
+            XCTAssertTrue(copy.contains("300"), copy)
+            XCTAssertFalse(copy.contains("60 "), copy)
+            for unchanged in ["32 MB", "96", "250", "128 MB"] {
+                XCTAssertTrue(copy.contains(unchanged), copy)
+            }
+        }
     }
 
     func testReplacementCountLimitRejects251stSound() throws {

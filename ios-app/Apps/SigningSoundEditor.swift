@@ -402,6 +402,18 @@ struct SigningSoundEditor: View {
                     Button { model.play(replacement) } label: { Label(SigningSoundText.text(.new), systemImage: "play.circle.fill") }
                 }
             }.font(.subheadline)
+            // Share the already-readable original, not a replacement or a converted preview.
+            // The model retains its workspace for the lifetime of this sheet.
+            ShareLink(item: entry.original) {
+                Label(SigningSoundText.text(.shareAudio), systemImage: "square.and.arrow.up")
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(MirsaPalette.accentSoft)
+            .accessibilityLabel(SigningSoundText.text(.shareAudio) + " " + entry.original.lastPathComponent)
+            .accessibilityIdentifier("app-sound-share-" + entry.id)
             if entry.editable {
                 HStack(spacing: 14) {
                     Button(SigningSoundText.text(.choose)) { picked = entry; importing = true }

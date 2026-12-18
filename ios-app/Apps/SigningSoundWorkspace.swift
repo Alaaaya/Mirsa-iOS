@@ -52,7 +52,7 @@ final class SigningSoundWorkspace: @unchecked Sendable {
     }
     static let extensions: Set<String> = ["wav", "wave", "caf", "aif", "aiff", "aifc", "m4a", "m4r", "mp3", "aac", "mp4", "ogg", "flac"]
     static let maximumBytes = 32 * 1024 * 1024
-    static let maximumSeconds = 60.0
+    static let maximumSeconds = 300.0
     static let maximumReplacementCount = 250
     static let maximumReplacementBytes = 128 * 1024 * 1024
     let root: URL

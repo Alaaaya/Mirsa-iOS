@@ -110,8 +110,9 @@ struct EncryptedAppsTab: View {
         .onChange(of: appliedLibraryQuery) { refreshShownDownloads() }
         .onChange(of: appliedPackagesQuery) { refreshShownPackages() }
         .onChange(of: packageSort) { refreshShownPackages() }
-        .onReceive(store.$entries) { _ in refreshShownDownloads(); refreshShownPackages() }
-        .onReceive(store.$decryptedIDs) { _ in refreshShownPackages() }
+        // Published emits in willSet; refresh cached rows only after the store changes.
+        .onChange(of: store.entries) { refreshShownDownloads(); refreshShownPackages() }
+        .onChange(of: store.decryptedIDs) { refreshShownPackages() }
         .onReceive(NotificationCenter.default.publisher(for: MirsaStoreIdentityLoader.readyNotification)) { _ in
             Task { storeLoginAvailable = true; await storeAccount.refresh() }
         }

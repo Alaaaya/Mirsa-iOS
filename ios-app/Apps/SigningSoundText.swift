@@ -2,7 +2,7 @@ import Foundation
 
 enum SigningSoundText {
     enum Key: CaseIterable {
-        case skipped, loadMore, systemVoice, title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress, onlineFailed, cancelVoice
+        case shareAudio, skipped, loadMore, systemVoice, title, open, policy, original, new, choose, voice, reset, done, empty, unsupported, unsafe, invalid, limits, voiceInfo, text, generate, voiceUnavailable, textLimit, savedPolicy, missingReplacement, editSubtitle, enhanced, premium, previewVoice, downloadVoices, mirsaVoice, onlineOnly, onlineUnavailable, onlineProgress, onlineFailed, cancelVoice
     }
     static func text(_ key: Key, language: AppLanguage = AppLanguageStore.snapshot) -> String {
         let column: Int
@@ -16,6 +16,7 @@ enum SigningSoundText {
         return values[key]![column]
     }
     static let values: [Key: [String]] = [
+        .shareAudio: ["Share audio", "مشاركة الصوت", "Audio teilen", "Deng parve bike", "هاوبەشکردنی دەنگ"],
         .systemVoice: ["iOS voice", "صوت iOS", "iOS-Stimme", "Dengê iOS", "دەنگی iOS"],
         .enhanced: ["Enhanced", "محسّن", "Verbessert", "Pêşketî", "باشکراو"],
         .premium: ["Premium", "ممتاز", "Premium", "Bilind", "نایاب"],
@@ -45,7 +46,7 @@ enum SigningSoundText {
         .invalid: ["This audio cannot be fully decoded or converted safely.", "ما قدرنا نفك أو نحوّل هالصوت بالكامل وبأمان.", "Dieses Audio kann nicht vollständig sicher dekodiert oder konvertiert werden.", "Ev deng bi tevahî û bi ewlehî nayê vekirin an veguhertin.", "ئەم دەنگە بە تەواوی و بە سەلامەتی ناکرێتەوە یان ناگۆڕدرێت."],
         .skipped: ["%@ files were skipped because they could not be read.", "تم تخطي %@ ملف لأنه ما انقرأ.", "%@ Dateien wurden übersprungen, weil sie nicht lesbar waren.", "%@ pelgeh hat derbaskirin ji ber ku nehat xwendin.", "%@ فایل بەزێنرا چونکە نەخوێنرایەوە."],
         .loadMore: ["Load more sounds", "حمّل أصوات أكتر", "Weitere Sounds laden", "Dengên din bar bike", "دەنگی زیاتر باربکە"],
-        .limits: ["Audio limit exceeded: 32 MB, 60 seconds, 1 to 2 channels, 8 to 96 kHz; at most 250 replaced sounds and 128 MB of replacements.", "تجاوز حدود الصوت: 32 MB و 60 ثانية وقناة أو قناتين و 8 لحد 96 kHz؛ أقصى شي 250 صوت مبدّل و 128 MB للبدائل.", "Audiolimit überschritten: 32 MB, 60 Sekunden, 1 bis 2 Kanäle, 8 bis 96 kHz; höchstens 250 ersetzte Sounds und 128 MB Ersatzdaten.", "Sînor derbas bû: 32 MB, 60 çirke, 1 heta 2 kanal, 8 heta 96 kHz; herî zêde 250 dengên guhertî û 128 MB dengên nû.", "سنووری دەنگ تێپەڕێندرا، 32 MB و 60 چرکە و 1 تا 2 کەناڵ و 8 تا 96 kHz؛ زۆرترین 250 دەنگی گۆڕدراو و 128 MB بۆ دەنگە نوێکان."],
+        .limits: ["Audio limit exceeded: 32 MB, 300 seconds, 1 to 2 channels, 8 to 96 kHz; at most 250 replaced sounds and 128 MB of replacements.", "تجاوز حدود الصوت: 32 MB و 300 ثانية وقناة أو قناتين و 8 لحد 96 kHz؛ أقصى شي 250 صوت مبدّل و 128 MB للبدائل.", "Audiolimit überschritten: 32 MB, 300 Sekunden, 1 bis 2 Kanäle, 8 bis 96 kHz; höchstens 250 ersetzte Sounds und 128 MB Ersatzdaten.", "Sînor derbas bû: 32 MB, 300 çirke, 1 heta 2 kanal, 8 heta 96 kHz; herî zêde 250 dengên guhertî û 128 MB dengên nû.", "سنووری دەنگ تێپەڕێندرا، 32 MB و 300 چرکە و 1 تا 2 کەناڵ و 8 تا 96 kHz؛ زۆرترین 250 دەنگی گۆڕدراو و 128 MB بۆ دەنگە نوێکان."],
         .voiceInfo: ["Choose an installed voice for the text language. The best available quality is selected by default. No voice cloning. Up to 500 characters.", "اختار صوت مثبت بلغة النص. أفضل جودة متوفرة بتنختار تلقائياً، بدون استنساخ صوت. لحد 500 حرف.", "Wähle eine installierte Stimme für die Textsprache. Die beste verfügbare Qualität ist vorausgewählt. Kein Stimmenklonen. Bis zu 500 Zeichen.", "Ji bo zimanê nivîsê dengeke sazkirî hilbijêre. Kalîteya herî baş a berdest bixwe tê hilbijartin. Klonkirina dengê tune. Heta 500 tîp.", "دەنگێکی دامەزراو بۆ زمانی دەقەکە هەڵبژێرە. باشترین کوالێتی بەردەست خۆکارانە هەڵدەبژێردرێت. لاساییکردنەوەی دەنگ نییە. تا 500 پیت."],
         .text: ["Text to read", "النص المطلوب", "Vorzulesender Text", "Nivîsa xwendinê", "دەقی خوێندنەوە"],
         .generate: ["Generate preview", "توليد المعاينة", "Vorschau erzeugen", "Pêşdîtinê çêke", "دروستکردنی پێشبینین"],
