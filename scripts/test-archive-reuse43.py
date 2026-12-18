@@ -47,6 +47,11 @@ base64="0.22"
     # Existing unrelated editor tests are excluded; dependency module tests
     # and archive_reuse's production pack/FFI tests remain included.
     editor = (rust / "ipa_editor.rs").read_text().split("#[cfg(test)]\nmod tests {",1)[0]
+    # Retain the real production encryption regression module too, without
+    # pulling unrelated signer/integration fixtures into this portable harness.
+    full_editor = (rust / "ipa_editor.rs").read_text()
+    encryption_tests = full_editor.split("#[cfg(test)]\nmod signing_encryption_tests {", 1)[1].split("\n#[cfg(test)]\nmod large_binary_tests {", 1)[0]
+    editor += "\n#[cfg(test)]\nmod signing_encryption_tests {" + encryption_tests
     for name in ("archive_reuse", "plugin_replacement", "tweak_import", "fat_macho", "existing_libraries", "load_control", "hook_engine", "injection_methods", "tweak_targets", "signing_progress", "runtime_libraries"):
         (target / "src" / (name + ".rs")).write_text((rust / (name + ".rs")).read_text())
     # Existing tweak_import module's external tests are part of compilation.

@@ -1361,6 +1361,37 @@ fn macho(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
         subtype,
     })
 }
+/// Process-private encryption proofs are bound to the complete thin header and
+/// load table plus slice length, never to a path, timestamp, or consent decision.
+/// FAT structure is always validated separately, including every slice.
+#[derive(Default)]
+struct EncryptionHeaderCache62(std::collections::VecDeque<([u8;32], bool)>);
+impl EncryptionHeaderCache62 {
+    fn get(&self, pin: &[u8;32]) -> Option<bool> {
+        self.0.iter().find(|(key,_)| key == pin).map(|(_,value)| *value)
+    }
+    fn insert(&mut self, pin: [u8;32], value: bool) {
+        if self.get(&pin).is_some() { return; }
+        while self.0.len() >= 256 { self.0.pop_front(); }
+        self.0.push_back((pin,value));
+    }
+}
+fn encryption_header_pin62(d: &[u8], end: usize) -> Option<[u8;32]> {
+    // A large valid table remains supported, but is not worth hashing on every
+    // inspection. Cache memory and fingerprint work are independently bounded.
+    if end > 1024 * 1024 { return None; }
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(b"mirsa-encryption62-v1");
+    hash.update((d.len() as u64).to_le_bytes());
+    hash.update(d.get(..end)?);
+    Some(hash.finalize().into())
+}
+fn encryption_header_cache62() -> &'static std::sync::Mutex<EncryptionHeaderCache62> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<EncryptionHeaderCache62>> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(EncryptionHeaderCache62::default()))
+}
+
 /// Read-only encryption inspection. Encryption is a warning for re-signing,
 /// not structural corruption. Editing/injection retains its separate refusal.
 pub(crate) fn encryption_status(d: &[u8]) -> Result<bool> {
@@ -1410,6 +1441,12 @@ pub(crate) fn encryption_status(d: &[u8]) -> Result<bool> {
         let count = word(d,16,big)? as usize;
         let end = header.checked_add(word(d,20,big)? as usize).ok_or("Mach-O table overflow")?;
         if d.len() < header || count > 65536 || end > d.len() {return Err("Invalid load table".into())}
+        let pin = encryption_header_pin62(d, end);
+        if let Some(pin) = pin {
+            if let Ok(cache) = encryption_header_cache62().lock() {
+                if let Some(value) = cache.get(&pin) { return Ok(value); }
+            }
+        }
         let mut at = header;
         let mut encrypted = false;
         for _ in 0..count {
@@ -1427,6 +1464,11 @@ pub(crate) fn encryption_status(d: &[u8]) -> Result<bool> {
             at += size;
         }
         if at != end {return Err("Invalid command count".into())}
+        // Errors never enter the cache. Exact table bytes bind cryptid, command
+        // kinds/sizes/counts and crypt ranges; slice length binds range bounds.
+        if let Some(pin) = pin {
+            if let Ok(mut cache) = encryption_header_cache62().lock() { cache.insert(pin, encrypted); }
+        }
         Ok(encrypted)
     }
     inspect(d,false)
@@ -3375,6 +3417,73 @@ mod signing_encryption_tests {
         assert_eq!(encryption_status(&d),Ok(true));
         for off in (0..56).step_by(4) {d[off..off+4].reverse()}
         assert_eq!(encryption_status(&d),Ok(true));
+    }
+    #[test] fn encryption_cache62_exact_table_length_and_payload_identity() {
+        let mut d = thin(0);
+        let pin = encryption_header_pin62(&d,56).unwrap();
+        assert_eq!(encryption_status(&d),Ok(false));
+        assert_eq!(encryption_header_cache62().lock().unwrap().get(&pin),Some(false));
+        d[63] = 99; // Payload is not an encryption-command input.
+        assert_eq!(encryption_header_pin62(&d,56),Some(pin));
+        assert_eq!(encryption_status(&d),Ok(false));
+        d[48..52].copy_from_slice(&1u32.to_le_bytes());
+        assert_ne!(encryption_header_pin62(&d,56),Some(pin));
+        assert_eq!(encryption_status(&d),Ok(true));
+        d[40..44].copy_from_slice(&60u32.to_le_bytes());
+        d[44..48].copy_from_slice(&4u32.to_le_bytes());
+        assert_eq!(encryption_status(&d),Ok(true));
+        let pin64 = encryption_header_pin62(&d,56).unwrap();
+        d.pop(); // Identical header with now-invalid crypt range.
+        assert_ne!(encryption_header_pin62(&d,56),Some(pin64));
+        assert!(encryption_status(&d).is_err());
+    }
+    #[test] fn encryption_cache62_never_remembers_errors_or_skips_fat_validation() {
+        let mut d = thin(37);
+        d[36..40].copy_from_slice(&16u32.to_le_bytes());
+        let pin = encryption_header_pin62(&d,56).unwrap();
+        assert!(encryption_status(&d).is_err());
+        assert_eq!(encryption_header_cache62().lock().unwrap().get(&pin),None);
+        d[36..40].copy_from_slice(&24u32.to_le_bytes());
+        assert_eq!(encryption_status(&d),Ok(true));
+        d[16..20].copy_from_slice(&0u32.to_le_bytes());
+        assert!(encryption_status(&d).is_err());
+        for wide in [false,true] {
+            let good = fat(thin(0),thin(1),wide);
+            assert_eq!(encryption_status(&good),Ok(true));
+            let mut bad=good.clone();
+            let second_offset = 8 + (if wide {32} else {20}) + 8;
+            if wide {bad[second_offset..second_offset+8].copy_from_slice(&0u64.to_be_bytes())}
+            else {bad[second_offset..second_offset+4].copy_from_slice(&0u32.to_be_bytes())}
+            assert!(encryption_status(&bad).is_err());
+            let mut bad=good;bad.pop();
+            assert!(encryption_status(&bad).is_err());
+        }
+    }
+    #[test] fn encryption_cache62_supports_both_thin32_endians_and_is_bounded() {
+        for cryptid in [0u32,1] {
+            let mut d = vec![0u8;48];
+            for (at,value) in [(0,0xfeedfaceu32),(16,1),(20,20),(28,0x21),(32,20),(44,cryptid)] {
+                d[at..at+4].copy_from_slice(&value.to_le_bytes());
+            }
+            assert_eq!(encryption_status(&d),Ok(cryptid!=0));
+            for off in (0..48).step_by(4) {d[off..off+4].reverse()}
+            assert_eq!(encryption_status(&d),Ok(cryptid!=0));
+        }
+        let mut cache=EncryptionHeaderCache62::default();
+        for i in 0..300u32 {
+            let mut pin=[0u8;32];pin[..4].copy_from_slice(&i.to_le_bytes());cache.insert(pin,i%2==0);
+        }
+        assert_eq!(cache.0.len(),256);
+        assert_eq!(cache.get(&[0u8;32]),None);
+        let (pin,value)=*cache.0.back().unwrap();cache.insert(pin,!value);
+        assert_eq!(cache.0.len(),256);assert_eq!(cache.get(&pin),Some(value));
+        let mut large=vec![0u8;32+1024*1024+8];
+        let size=(large.len()-32) as u32;
+        for (at,value) in [(0,0xfeedfacfu32),(16,1),(20,size),(36,size)] {
+            large[at..at+4].copy_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(encryption_header_pin62(&large,large.len()),None);
+        assert_eq!(encryption_status(&large),Ok(false));
     }
     #[test] fn embedded_encryption_never_marks_main_and_removals_are_explicit() {
         let root = std::env::temp_dir().join(format!("mirsa-encryption-{}",std::process::id()));
