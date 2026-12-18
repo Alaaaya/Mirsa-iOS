@@ -17,6 +17,7 @@ struct PersonalProjectDetailView: View {
     @State private var selectedID: String?
     @State private var showCertificates = false
     @StateObject private var soundEditor = SigningSoundEditorModel()
+    @State private var soundProjectTicket: PersonalProjectMutationFence.Ticket?
     @State private var showSounds = false
     @State private var pickingTweak = false
     @State private var configBusy = false
@@ -70,7 +71,13 @@ struct PersonalProjectDetailView: View {
         .sheet(isPresented: $showSounds) {
             SigningSoundEditor(ipa: library.url(app), model: soundEditor,
                                recipe: draft.soundReplacements ?? [],
-                               onSave: { draft.soundReplacements = $0 })
+                               projectTicket: soundProjectTicket,
+                               onSave: { recipe in
+                                   guard let soundProjectTicket,
+                                         let lease = try? library.mutationFence.begin(soundProjectTicket) else { return }
+                                   defer { library.mutationFence.end(lease) }
+                                   draft.soundReplacements = recipe
+                               })
                 .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         }
         .sheet(isPresented: $pickingTweak) {
@@ -101,11 +108,26 @@ struct PersonalProjectDetailView: View {
         // Keep the presenter on the editor, not inside the transient Menu.
         .photosPicker(isPresented: $pickingIconPhoto, selection: $iconPhoto, matching: .images)
         .onChange(of: iconPhoto) { _, selection in
+            guard let selection else { return }
+            let projectLease: PersonalProjectMutationFence.Lease
+            let rootLease: PortableBackup43Ownership.MutationLease
+            do {
+                projectLease = try library.beginMutation(for: app.id)
+                do { rootLease = try PortableBackup43Ownership.shared.beginMutation() }
+                catch { library.mutationFence.end(projectLease); throw error }
+            } catch { message = error.localizedDescription; iconPhoto = nil; return }
             Task {
+                defer {
+                    PortableBackup43Ownership.shared.endMutation(rootLease)
+                    library.mutationFence.end(projectLease)
+                    iconPhoto = nil
+                }
                 do {
-                    if let data = try await selection?.loadTransferable(type: Data.self) { try setProjectIcon(data) }
+                    if let data = try await selection.loadTransferable(type: Data.self) {
+                        try Task.checkCancellation()
+                        try setProjectIcon(data)
+                    }
                 } catch { message = error.localizedDescription }
-                iconPhoto = nil
             }
         }
         .sheet(isPresented: $pickingEntitlements) {
@@ -1089,7 +1111,10 @@ struct PersonalProjectDetailView: View {
                 }.padding(.leading, 32).frame(maxWidth: .infinity, alignment: .leading)
             }
             addonsSettings
-            Button { showSounds = true } label: {
+            Button {
+                do { soundProjectTicket = try library.mutationTicket(for: app.id); showSounds = true }
+                catch { message = error.localizedDescription }
+            } label: {
                 HStack(spacing: 10) {
                     settingSymbol("waveform", color: MirsaPalette.accent)
                     Text(SigningSoundText.text(.title)).font(.subheadline)

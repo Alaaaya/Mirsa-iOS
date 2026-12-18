@@ -22,18 +22,45 @@ import UniformTypeIdentifiers
     private var previewURL: URL?
     private let speech = SigningSoundSpeech()
     private var onSave: (([SigningSoundReplacement]) -> Void)?
+    private var projectTicket: PersonalProjectMutationFence.Ticket?
+    private struct Mutation {
+        let project: PersonalProjectMutationFence.Lease?
+        let root: PortableBackup43Ownership.MutationLease
+    }
+    /// Retained by the actual operation, not by the presenting sheet.
+    private func beginMutation() throws -> Mutation {
+        let project = try projectTicket.map { try PersonalProjectMutationFence.shared.begin($0) }
+        do {
+            return Mutation(project: project, root: try PortableBackup43Ownership.shared.beginMutation())
+        } catch {
+            if let project { PersonalProjectMutationFence.shared.end(project) }
+            throw error
+        }
+    }
+    private func endMutation(_ mutation: Mutation) {
+        PortableBackup43Ownership.shared.endMutation(mutation.root)
+        if let project = mutation.project { PersonalProjectMutationFence.shared.end(project) }
+    }
     func perform(_ operation: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
+        let mutation: Mutation
+        do { mutation = try beginMutation() }
+        catch { message = error.localizedDescription; return }
         stopVoicePreview()
         busy = true; message = nil
         task = Task {
-            defer { busy = false; preparingOnlineVoice = false }
+            defer { endMutation(mutation); busy = false; preparingOnlineVoice = false }
             do { try await operation(); try Task.checkCancellation(); revision += 1 }
             catch is CancellationError { }
             catch { message = error.localizedDescription }
         }
     }
-    func load(_ ipa: URL, recipe: [SigningSoundReplacement] = [], onSave: (([SigningSoundReplacement]) -> Void)? = nil) {
+    func load(_ ipa: URL, recipe: [SigningSoundReplacement] = [],
+              projectTicket: PersonalProjectMutationFence.Ticket? = nil,
+              onSave: (([SigningSoundReplacement]) -> Void)? = nil) {
+        guard !busy else { return }
+        if self.projectTicket != projectTicket { workspace = nil }
+        self.projectTicket = projectTicket
         self.onSave = onSave
         guard workspace == nil else { return }
         perform { [self] in
@@ -196,6 +223,7 @@ import UniformTypeIdentifiers
     private func publishSelection(_ workspace: SigningSoundWorkspace) async throws {
         guard let onSave else { return }
         let recipe = try await Task.detached { try workspace.recipe() }.value
+        try Task.checkCancellation()
         onSave(recipe)
     }
     func reset(_ entry: SigningSoundWorkspace.Entry) {
@@ -208,6 +236,8 @@ import UniformTypeIdentifiers
     /// Retained by the shared pending-import handoff, never interpreted as install success here.
     func selectionWorkspace(original: URL, recipe: [SigningSoundReplacement]) async throws -> SigningSoundWorkspace? {
         guard !recipe.isEmpty else { return nil }
+        let mutation = try beginMutation()
+        defer { endMutation(mutation) }
         if let workspace { return workspace }
         return try await Task.detached {
             let opened = try SigningSoundWorkspace.open(original)
@@ -217,6 +247,8 @@ import UniformTypeIdentifiers
     }
     func input(original: URL) async throws -> URL {
         guard let workspace, !workspace.selectedReplacements().isEmpty else { return original }
+        let mutation = try beginMutation()
+        defer { endMutation(mutation) }
         player?.stop()
         let worker = Task.detached { try workspace.signingInput() }
         return try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
@@ -227,6 +259,7 @@ struct SigningSoundEditor: View {
     let ipa: URL
     @ObservedObject var model: SigningSoundEditorModel
     var recipe: [SigningSoundReplacement] = []
+    var projectTicket: PersonalProjectMutationFence.Ticket? = nil
     var onSave: (([SigningSoundReplacement]) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -279,7 +312,7 @@ struct SigningSoundEditor: View {
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(model.busy)
-        .task { model.load(ipa, recipe: recipe, onSave: onSave) }
+        .task { model.load(ipa, recipe: recipe, projectTicket: projectTicket, onSave: onSave) }
         .onDisappear { model.stop() }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
             switch result {
