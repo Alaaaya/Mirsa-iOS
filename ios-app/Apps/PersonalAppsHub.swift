@@ -550,6 +550,7 @@ struct PersonalAppsHub: View {
     @ViewBuilder
     private var topSection: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+            ProjectAttachmentBatchProgress(visibleProjectIDs: Set(hiddenStore.visible(library.apps, ns: .personal, id: { $0.id.uuidString }).map(\.id)))
             MirsaPageHeader(title: personalText("Projects", "المشاريع")) {
                 Menu {
                     // Patch #64: the add menu is the shared MirsaAddMenu —

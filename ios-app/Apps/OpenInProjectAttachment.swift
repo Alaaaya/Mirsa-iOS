@@ -148,7 +148,8 @@ enum ProjectAttachmentStore {
         }
     }
     static func attach(_ additions: [IPATweak], to app: PersonalLibraryApp,
-                       ticket scheduledTicket: PersonalProjectMutationFence.Ticket? = nil) async throws {
+                       ticket scheduledTicket: PersonalProjectMutationFence.Ticket? = nil,
+                       priority: TaskPriority = .userInitiated) async throws {
         let ownership = PortableBackup43Ownership.shared
         let mutation = try ownership.beginMutation()
         defer { ownership.endMutation(mutation) }
@@ -164,19 +165,145 @@ enum ProjectAttachmentStore {
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        try PersonalProjectDraftWriter.flushAll()
+        try PersonalProjectDraftWriter.flush(project: app.id)
         let before = try draft(app)
         let items = IPATweakLibrary.shared.items
-        let merged = try await Task.detached(priority: .userInitiated) { try merge(before, additions: additions, items: items) }.value
+        let merged = try await Task.detached(priority: priority) { try merge(before, additions: additions, items: items) }.value
         try Task.checkCancellation()
         // Revalidate after asynchronous hashing. Never overwrite concurrent editor changes.
-        try PersonalProjectDraftWriter.flushAll()
+        try PersonalProjectDraftWriter.flush(project: app.id)
         guard try draft(app) == before, library.apps.contains(where: { $0.id == app.id }),
               !(PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id) else {
             throw CocoaError(.fileWriteNoPermission)
         }
         try JSONEncoder().encode(merged).write(to: library.draftURL(app), options: [.atomic, .completeFileProtection])
         NotificationCenter.default.post(name: .mirsaProjectAttached, object: app.id)
+    }
+}
+
+/// Scene-independent ownership of the remaining, explicitly selected workspaces.
+/// Captured generation tickets are never reacquired by a delayed/background job.
+/// Background means UI-independent utility work, not an OS background entitlement.
+@MainActor
+final class ProjectAttachmentBatch: ObservableObject {
+    static let shared = ProjectAttachmentBatch()
+    struct Target {
+        let app: PersonalLibraryApp
+        let ticket: PersonalProjectMutationFence.Ticket
+    }
+    enum Status: Equatable { case queued, running, succeeded, failed, cancelled }
+    struct Entry: Identifiable, Equatable {
+        let id: UUID
+        var status: Status = .queued
+        var error: String?
+        var finished: Bool { status != .queued && status != .running }
+    }
+    typealias Apply = ([IPATweak], PersonalLibraryApp, PersonalProjectMutationFence.Ticket, Bool) async throws -> Void
+    @Published private(set) var entries: [Entry] = []
+    private var jobs: [Entry] = []
+    private(set) var running = false
+    private var backgroundTask: Task<Void, Never>?
+    private var publication: Task<Void, Never>?
+    private let apply: Apply
+
+    init(apply: @escaping Apply = { additions, app, ticket, background in
+        try await ProjectAttachmentStore.attach(additions, to: app, ticket: ticket,
+                                                priority: background ? .utility : .userInitiated)
+    }) { self.apply = apply }
+
+    /// The first result is returned without awaiting the tail. The singleton
+    /// retains every imported addition and task until actual worker completion.
+    func start(_ additions: [IPATweak], targets: [Target]) async throws -> Bool {
+        guard !running, !targets.isEmpty,
+              Set(targets.map { $0.app.id }).count == targets.count else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let ordered = targets.sorted {
+            let left = $0.app.lastSignedAt ?? $0.app.date
+            let right = $1.app.lastSignedAt ?? $1.app.date
+            return left == right ? $0.app.id.uuidString < $1.app.id.uuidString : left > right
+        }
+        running = true
+        jobs = ordered.map { Entry(id: $0.app.id) }
+        publishSoon()
+        await applyOne(additions, target: ordered[0], index: 0, background: false)
+        let foregroundSucceeded = jobs[0].status == .succeeded
+        if Task.isCancelled {
+            cancelQueued(); running = false; publishSoon()
+            throw CancellationError()
+        }
+        guard ordered.count > 1 else { running = false; publishSoon(); return foregroundSucceeded }
+        backgroundTask = Task(priority: .utility) { [self] in
+            defer { cancelQueued(); running = false; backgroundTask = nil; publishSoon() }
+            for index in ordered.indices.dropFirst() {
+                if Task.isCancelled { break }
+                await applyOne(additions, target: ordered[index], index: index, background: true)
+            }
+        }
+        return foregroundSucceeded
+    }
+
+    func cancelRemaining() { backgroundTask?.cancel() }
+    func clearFinished() { if !running { jobs = []; publishSoon() } }
+
+    private func applyOne(_ additions: [IPATweak], target: Target, index: Int, background: Bool) async {
+        jobs[index].status = .running; publishSoon()
+        do {
+            try Task.checkCancellation()
+            try await apply(additions, target.app, target.ticket, background)
+            jobs[index].status = .succeeded
+        } catch is CancellationError { jobs[index].status = .cancelled }
+        catch { jobs[index].status = .failed; jobs[index].error = error.localizedDescription }
+        publishSoon()
+    }
+    private func cancelQueued() {
+        for index in jobs.indices where jobs[index].status == .queued { jobs[index].status = .cancelled }
+    }
+    /// Coalesce all progress, including instant duplicates, to at most 10 Hz.
+    /// No timer exists when there is no pending publication.
+    private func publishSoon() {
+        guard publication == nil else { return }
+        publication = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard let self else { return }
+            self.entries = self.jobs
+            self.publication = nil
+        }
+    }
+}
+
+struct ProjectAttachmentBatchProgress: View {
+    @ObservedObject private var batch = ProjectAttachmentBatch.shared
+    var visibleProjectIDs: Set<UUID>
+    var body: some View {
+        if !batch.entries.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(OpenInAttachmentText.title, systemImage: "square.stack.3d.up")
+                    .font(.subheadline.weight(.semibold))
+                ProgressView(value: Double(batch.entries.filter(\.finished).count),
+                             total: Double(batch.entries.count))
+                Text("\(batch.entries.filter(\.finished).count)/\(batch.entries.count)")
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                // Private project names and filesystem error descriptions never
+                // appear in this cross-workspace summary.
+                ForEach(batch.entries.filter { visibleProjectIDs.contains($0.id) && $0.status == .failed }) { entry in
+                    VStack(alignment: .leading, spacing: 3) {
+                        if let app = PersonalAppsLibrary.shared.apps.first(where: { $0.id == entry.id }) {
+                            Text(app.name).font(.caption.weight(.semibold))
+                        }
+                        Text(OpenInAttachmentText.failed).font(.caption)
+                    }.foregroundStyle(.orange)
+                        .accessibilityIdentifier("mirsa.attach.batch.failed." + entry.id.uuidString)
+                }
+                if batch.running {
+                    Button(personalText("Stop", "إيقاف")) { batch.cancelRemaining() }
+                } else {
+                    Button(personalText("Done", "تم")) { batch.clearFinished() }
+                }
+            }
+            .padding(16).appsGlass(cornerRadius: 18)
+            .accessibilityIdentifier("mirsa.attach.batch.progress")
+        }
     }
 }
 
@@ -282,6 +409,8 @@ struct OpenInProjectAttachmentSheet: View {
     @State private var completed = Set<UUID>()
     @State private var imported: IPATweak?
     @State private var ownsImporter = false
+    @State private var handedOff = false
+    @ObservedObject private var attachmentBatch = ProjectAttachmentBatch.shared
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -319,6 +448,7 @@ struct OpenInProjectAttachmentSheet: View {
                         .accessibilityAddTraits(selected.contains(app.id) ? .isSelected : [])
                     }
                     if busy { ProgressView().accessibilityIdentifier("mirsa.attach.progress") }
+                    ProjectAttachmentBatchProgress(visibleProjectIDs: Set(library.apps.map(\.id)))
                 }.padding(16)
             }
             .background(MirsaPalette.sheet)
@@ -334,7 +464,7 @@ struct OpenInProjectAttachmentSheet: View {
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(OpenInAttachmentText.importTitle) { start() }
-                        .disabled(busy || tweaks.importing || library.loadError != nil || selected.subtracting(completed).isEmpty || input.file == nil || drafts.count != library.apps.count)
+                        .disabled(busy || attachmentBatch.running || tweaks.importing || library.loadError != nil || selected.subtracting(completed).isEmpty || input.file == nil || drafts.count != library.apps.count)
                         .accessibilityIdentifier("mirsa.attach.import")
                 }
             }
@@ -349,7 +479,7 @@ struct OpenInProjectAttachmentSheet: View {
         .onDisappear { if !busy { discardUnattached() } }
     }
     private func discardUnattached() {
-        if completed.isEmpty, let item = imported { try? tweaks.delete(item); imported = nil }
+        if !handedOff, completed.isEmpty, let item = imported { try? tweaks.delete(item); imported = nil }
     }
     private func refresh() {
         do {
@@ -358,7 +488,7 @@ struct OpenInProjectAttachmentSheet: View {
         } catch { message = OpenInAttachmentText.failed }
     }
     private func start() {
-        guard let file = input.file, !busy, !tweaks.importing else { return }
+        guard let file = input.file, !busy, !tweaks.importing, !attachmentBatch.running else { return }
         busy = true; message = nil
         let targets = library.apps.filter { selected.contains($0.id) && !completed.contains($0.id) }
             .sorted { ($0.lastSignedAt ?? $0.date) > ($1.lastSignedAt ?? $1.date) }
@@ -381,19 +511,17 @@ struct OpenInProjectAttachmentSheet: View {
                     ownsImporter = false
                     imported = item
                 }
-                var failures: [String] = []
-                for app in targets {
-                    try Task.checkCancellation()
-                    do {
-                        guard let ticket = tickets[app.id] else { throw PersonalProjectMutationFence.AccessError.stale }
-                        try await ProjectAttachmentStore.attach([item], to: app, ticket: ticket)
-                        completed.insert(app.id)
-                    }
-                    catch is CancellationError { throw CancellationError() }
-                    catch { failures.append(app.name + "\n" + error.localizedDescription) }
+                let queued = try targets.map { app -> ProjectAttachmentBatch.Target in
+                    guard let ticket = tickets[app.id] else { throw PersonalProjectMutationFence.AccessError.stale }
+                    return ProjectAttachmentBatch.Target(app: app, ticket: ticket)
                 }
+                // Once handed off, dismissal must not remove an addition still
+                // retained by a background worker, even if the first target fails.
+                handedOff = true
+                let succeeded = try await attachmentBatch.start([item], targets: queued)
+                if succeeded, let newest = targets.first { completed.insert(newest.id) }
                 refresh()
-                if failures.isEmpty { finish() } else { message = failures.joined(separator: "\n\n") }
+                finish()
             } catch is CancellationError {
                 discardUnattached()
                 finish()

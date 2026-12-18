@@ -59,6 +59,36 @@ final class OpenInProjectAttachmentTests: XCTestCase {
         XCTAssertEqual(stored.first { $0.id == app.id }, restored)
         XCTAssertThrowsError(try library.mutationTicket(for: app.id))
     }
+    func testBatchUsesActualDraftTransactionsForForegroundAndUtilityTail() async throws {
+        let library = PersonalAppsLibrary.shared
+        let first = try await project(), second = try await project(), third = try await project()
+        let item = try await imported(input("batch-native.dylib", code()))
+        let batch = ProjectAttachmentBatch()
+        // Last signing takes priority over an older import date. The snapshots
+        // affect scheduling only; tickets remain the actual library generations.
+        var newest = first, middle = second, oldest = third
+        newest.lastSignedAt = Date(timeIntervalSince1970: 30)
+        middle.lastSignedAt = Date(timeIntervalSince1970: 20)
+        oldest.lastSignedAt = Date(timeIntervalSince1970: 10)
+        let targets = try [oldest, newest, middle].map {
+            ProjectAttachmentBatch.Target(app: $0, ticket: try library.mutationTicket(for: $0.id))
+        }
+        let foreground = try await batch.start([item], targets: targets)
+        XCTAssertTrue(foreground)
+        XCTAssertTrue(try ProjectAttachmentStore.draft(newest).tweakIDs.contains(item.id))
+        for _ in 0..<500 {
+            if !batch.running { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(batch.running, "Utility tail must finish actual draft transactions")
+        if batch.running { batch.cancelRemaining(); return }
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(batch.entries.map(\.id), [newest.id, middle.id, oldest.id])
+        XCTAssertEqual(batch.entries.map(\.status), [.succeeded, .succeeded, .succeeded])
+        for app in [first, second, third] {
+            XCTAssertTrue(try ProjectAttachmentStore.draft(app).tweakIDs.contains(item.id))
+        }
+    }
     private func ownerZIP() throws -> URL {
         try XCTUnwrap(Bundle(for: Self.self).url(forResource: "OwnerTikTokV4", withExtension: "zip"))
     }

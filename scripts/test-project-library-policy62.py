@@ -130,7 +130,7 @@ attachment = (root / "ios-app/Apps/OpenInProjectAttachment.swift").read_text()
 start = attachment[attachment.index("    private func start()"):]
 assert start.index("tickets = try Dictionary") < start.index("operation = Task {") < start.index("try await tweaks.addFile")
 assert "guard let ticket = tickets[app.id]" in start
-assert "ticket: ticket)" in start
+assert "Target(app: app, ticket: ticket)" in start
 assert "guard ticket == currentTicket else" in attachment
 assert "let projectLease = try library.mutationFence.begin(ticket)" in attachment
 print("PASS attachment pre-intake capture and exact-project generation wiring (not native UI proof)")
