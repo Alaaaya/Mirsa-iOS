@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-struct IPATweak: Identifiable, Codable {
+struct IPATweak: Identifiable, Codable, Equatable {
     let id: UUID
     var name: String
     let roots: [String] // paths relative to this item's private directory
@@ -99,8 +99,7 @@ final class IPATweakLibrary: ObservableObject {
             throw error
         }
     }
-    /// Upgrade old UUID labels and collapse exact duplicates without deleting
-    /// old folders that may still be referenced by an already-open editor.
+    /// Upgrade labels/hashes without erasing durable project references.
     private func normalizeSavedItems() async {
         let ownership = PortableBackup43Ownership.shared
         guard loadError == nil, let mutation = try? ownership.beginMutation() else { return }
@@ -117,7 +116,10 @@ final class IPATweakLibrary: ObservableObject {
             return item
         } }.value
         let byID = Dictionary(updated.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        items = IPATweakIdentity.deduplicated(items.map { byID[$0.id] ?? $0 }, identity: { $0.contentID })
+        // UUIDs are durable project references. Hash-equivalent legacy entries
+        // may belong to different drafts, so normalization must not erase them.
+        // New, unpublished imports still deduplicate in addFile below.
+        items = items.map { byID[$0.id] ?? $0 }
         try? save()
     }
     nonisolated private static func safeRelative(_ p: String) -> Bool {
@@ -138,6 +140,19 @@ final class IPATweakLibrary: ObservableObject {
         defer { ownership.endMutation(mutation) }
         guard loadError == nil else { throw CocoaError(.fileWriteNoPermission) }
 
+        // Revalidate the authoritative tweak index before touching either copy.
+        let index = Self.root.appendingPathComponent("index.json")
+        let info = try MirsaStorageScanIO.inspectSymlinkFreePath(index)
+        guard info.exists, info.isRegularFile else { throw CocoaError(.fileReadCorruptFile) }
+        let saved = try JSONDecoder().decode([IPATweak].self, from: Data(contentsOf: index))
+        guard Set(saved.map(\.id)).count == saved.count,
+              saved == items,
+              saved.contains(where: { $0.id == item.id }) else { throw CocoaError(.fileReadCorruptFile) }
+        let projects = PersonalAppsLibrary.shared
+        let leases = try projects.beginReferencedTweakDeletion([item.id])
+        defer { for lease in leases.values { projects.mutationFence.end(lease) } }
+        // Invalidate before publication, also conservative if persistence fails.
+        for lease in leases.values { try projects.mutationFence.invalidateQueued(lease) }
         let previous = items
         items.removeAll { $0.id == item.id }
         do { try save() } catch { items = previous; throw error }

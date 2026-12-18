@@ -1098,3 +1098,51 @@ enum PersonalProjectPolicyText {
     static var emptyArchive: String { tr5("No archived projects", "ما في مشاريع مؤرشفة", de: "Keine archivierten Projekte", ckb: "پڕۆژەی ئەرشیفکراو نییە", kmr: "Projeyên arşîvkirî tune ne") }
     static var readOnly: String { tr5("Editing and deletion are paused. Unlock or restore this project to make changes.", "التعديل والحذف متوقفين. افتح القفل أو استرجع المشروع لتعدّل عليه.", de: "Bearbeiten und Löschen sind gesperrt. Zum Ändern das Projekt entsperren oder wiederherstellen.", ckb: "دەستکاری و سڕینەوە ڕاگیراون. بۆ گۆڕانکاری قفڵی پڕۆژەکە بکەرەوە یان بیگەڕێنەوە.", kmr: "Guherandin û jêbirin rawestiyane. Ji bo guherandinê kilîta projeyê veke an wê vegerîne.") }
 }
+
+@MainActor
+extension PersonalAppsLibrary {
+    /// Caller retains root ownership. Flush accepted edits before resolving the
+    /// shared source graph; never authorize deletion from an old UI snapshot.
+    /// Returned exclusive leases must survive both unlink and index publication.
+    func beginReferencedTweakDeletion(_ tweakIDs: Set<UUID>) throws -> [UUID: PersonalProjectMutationFence.Lease] {
+        guard loadError == nil else { throw PersonalProjectMutationFence.AccessError.unavailable }
+        try PersonalProjectDraftWriter.flushAll()
+        func read(_ file: URL) throws -> Data? {
+            let info = try MirsaStorageScanIO.inspectSymlinkFreePath(file)
+            guard info.exists else {
+                // The scanner intentionally reports leaf symlinks as absent.
+                // Do not mistake one (including a dangling link) for no draft.
+                if (try? FileManager.default.attributesOfItem(atPath: file.path)) != nil {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return nil
+            }
+            guard info.isRegularFile else { throw CocoaError(.fileReadCorruptFile) }
+            return try Data(contentsOf: file)
+        }
+        let saved = try read(index).map { try JSONDecoder().decode([PersonalLibraryApp].self, from: $0) } ?? []
+        guard Set(saved.map(\.id)).count == saved.count, saved == apps else {
+            throw PersonalProjectMutationFence.AccessError.unavailable
+        }
+        var owners = Set<UUID>()
+        for app in saved {
+            guard try mutationFence.policy(for: app.id) == app.projectPolicy else {
+                throw PersonalProjectMutationFence.AccessError.unavailable
+            }
+            guard let data = try read(draftURL(app)) else { continue }
+            let draft = try JSONDecoder().decode(PersonalProjectDraft.self, from: data)
+            if !tweakIDs.isDisjoint(with: draft.tweakIDs) { owners.insert(app.id) }
+        }
+        var leases: [UUID: PersonalProjectMutationFence.Lease] = [:]
+        do {
+            for id in owners.sorted(by: { $0.uuidString < $1.uuidString }) {
+                leases[id] = try mutationFence.begin(mutationTicket(for: id), exclusive: true)
+            }
+            return leases
+        } catch {
+            for lease in leases.values { mutationFence.end(lease) }
+            throw error
+        }
+    }
+
+}

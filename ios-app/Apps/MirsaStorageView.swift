@@ -1381,7 +1381,20 @@ final class MirsaStorageEngine: ObservableObject {
                 defer { ownership.endMutation(lease) }
                 let target = try Self.validatedDeletableTarget(item: item)
                 let fence = PersonalProjectMutationFence.shared
-                let projectLeases = try Self.beginProjectDeletion(target)
+                let projectLeases: [UUID: PersonalProjectMutationFence.Lease]
+                if case .tweakFolder(_, let id) = target {
+                    guard let id else { throw PersonalProjectMutationFence.AccessError.unavailable }
+                    // Shared sources use the same authoritative draft graph as
+                    // library deletion, not scan metadata or signing-only checks.
+                    let index = Self.tweakLibraryRoot.appendingPathComponent("index.json")
+                    let info = try MirsaStorageScanIO.inspectSymlinkFreePath(index)
+                    guard info.exists, info.isRegularFile else { throw CocoaError(.fileReadCorruptFile) }
+                    let records = try JSONDecoder().decode([IPATweak].self, from: Data(contentsOf: index))
+                    guard Set(records.map(\.id)).count == records.count else { throw CocoaError(.fileReadCorruptFile) }
+                    projectLeases = try PersonalAppsLibrary.shared.beginReferencedTweakDeletion([id])
+                } else {
+                    projectLeases = try Self.beginProjectDeletion(target)
+                }
                 defer { for lease in projectLeases.values { fence.end(lease) } }
                 let bytesRemoved: Int64
                 if target.isRegularFile {
@@ -1397,6 +1410,9 @@ final class MirsaStorageEngine: ObservableObject {
                 } else {
                     bytesRemoved = item.size
                     if item.isPartial { hadPartialSize = true }
+                }
+                if case .tweakFolder = target {
+                    for projectLease in projectLeases.values { try fence.invalidateQueued(projectLease) }
                 }
                 try FileManager.default.removeItem(at: target.url)
                 guard !FileManager.default.fileExists(atPath: target.url.path) else {
@@ -1416,7 +1432,14 @@ final class MirsaStorageEngine: ObservableObject {
                 case .installedApp(_, let id):
                     deletedContainerAppIDs.insert(id)
                 case .tweakFolder(_, let uuid):
-                    if let uuid { deletedTweakIDs.insert(uuid) }
+                    do {
+                        _ = try Self.pruneDeletedProjectsAndContainers(
+                            projectUUIDs: [], containerAppIDs: [], tweakUUIDs: Set(uuid.map { [$0] } ?? []))
+                        if let uuid { deletedTweakIDs.insert(uuid) }
+                    } catch {
+                        fence.invalidateSnapshot()
+                        throw error
+                    }
                 case .appData, .appIcons, .originalFile, .cacheEntry, .translationFile, .certificateFile:
                     break
                 }

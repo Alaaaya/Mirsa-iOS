@@ -11,7 +11,10 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "ios-app/Apps/MirsaStorageView.swift").read_text()
 delete_body = source[source.index("    enum DeletableTarget"):source.index("\n}\n\n// MARK: - Views")]
 signed_validator = source[source.index("    private nonisolated static func validatedSignedIPA"):source.index("    private nonisolated static func scanOriginals")]
-harness = r'''
+tweaks_source = (root / "ios-app/Apps/IPATweakLibrary.swift").read_text()
+start = tweaks_source.index("struct IPATweak:")
+tweak_model = tweaks_source[start:tweaks_source.index("\n}", start) + 2]
+harness = tweak_model + r'''
 import Foundation
 enum MirsaStorageCategory: Hashable { case projects, signed, originals, tweaks, cache, translations, certificates }
 struct MirsaStorageItem {
@@ -31,6 +34,14 @@ func tr(_ en: String, _ ar: String) -> String { en }
         let id = UUID(); active.insert(id); return id
     }
     func endMutation(_ id: UUID) { precondition(active.remove(id) != nil) }
+}
+// Shared-tweak paths execute with the real resolver/root in
+// test-project-tweak-deletion62.py. This project-only harness fails closed.
+@MainActor final class PersonalAppsLibrary {
+    static let shared = PersonalAppsLibrary()
+    func beginReferencedTweakDeletion(_ ids: Set<UUID>) throws -> [UUID: PersonalProjectMutationFence.Lease] {
+        throw PersonalProjectMutationFence.AccessError.unavailable
+    }
 }
 @MainActor final class Storage {
     nonisolated static let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("storage62-\(UUID())")
