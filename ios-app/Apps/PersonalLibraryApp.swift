@@ -4,6 +4,7 @@ import Foundation
 struct PersonalProjectPolicy: Equatable, Sendable {
     var isLocked: Bool = false
     var isArchived: Bool = false
+    var allowsMutation: Bool { !isLocked && !isArchived }
 }
 
 struct PersonalLibraryApp: Codable, Identifiable, Equatable {

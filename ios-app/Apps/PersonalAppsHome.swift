@@ -47,7 +47,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
     private func reconcile() {
         store.reconcile(visible: apps.map { $0.id.uuidString }, all: allAppIDs.map(\.uuidString))
         // Deleted (or newly hidden) apps drop out of the selection.
-        selectedIDs = selectedIDs.intersection(visibleIDs)
+        selectedIDs = selectedIDs.intersection(Set(apps.filter { $0.projectPolicy.allowsMutation }.map { $0.id.uuidString }))
     }
     private func startEditing() {
         guard !editing else { return }
@@ -56,9 +56,11 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         jiggle = false
         DispatchQueue.main.async { jiggle = true }
     }
-    private var allVisibleSelected: Bool { !apps.isEmpty && selectedIDs.count == apps.count }
+    private var allVisibleSelected: Bool { !selectableApps.isEmpty && selectedIDs.count == selectableApps.count }
+    private var selectableApps: [PersonalLibraryApp] { apps.filter { $0.projectPolicy.allowsMutation } }
     private var selectedApps: [PersonalLibraryApp] { apps.filter { selectedIDs.contains($0.id.uuidString) } }
     private func toggleSelect(_ a: PersonalLibraryApp) {
+        guard a.projectPolicy.allowsMutation else { return }
         let id = a.id.uuidString
         withAnimation { if selectedIDs.contains(id) { selectedIDs.remove(id) } else { selectedIDs.insert(id) } }
     }
@@ -71,7 +73,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         withAnimation { selecting = false; selectedIDs.removeAll() }
     }
     private func selectAllVisible() {
-        withAnimation { selectedIDs = allVisibleSelected ? [] : Set(apps.map { $0.id.uuidString }) }
+        withAnimation { selectedIDs = allVisibleSelected ? [] : Set(selectableApps.map { $0.id.uuidString }) }
     }
 
     /// Display items in the parent's sorted order (#46): the layout store's
@@ -136,6 +138,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                     .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
+                .disabled(selectedApps.contains { !$0.projectPolicy.allowsMutation })
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
             }
@@ -180,6 +183,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
         }
         .onAppear(perform: reconcile)
         .onChange(of: appIDs) { _, _ in reconcile() }
+        .onChange(of: apps.map { $0.projectPolicy }) { _, _ in reconcile() }
         .onChange(of: allAppIDs) { _, _ in reconcile() }
         .environment(\.layoutDirection, .leftToRight)
     }
@@ -193,6 +197,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay { MirsaHomeOperationBadge(appID: a.id.uuidString) }
                     .overlay { iconOverlay(a) }
+                    .overlay(alignment: .topLeading) { if a.projectPolicy.isLocked { PersonalProjectLockBadge() } }
                     .overlay(alignment: .topTrailing) { if selecting { selectionBadge(for: a) } }
                     .overlay {
                         if selecting && selectedIDs.contains(a.id.uuidString) {

@@ -48,6 +48,11 @@ struct PersonalProjectDetailView: View {
     @StateObject private var intake = PersonalProjectIntake()
     @ObservedObject var signing = PersonalSigningOperation.shared
     @State private var consumedResult: UUID?
+    private var projectPolicy: PersonalProjectPolicy? {
+        guard library.loadError == nil else { return nil }
+        return library.apps.first(where: { $0.id == app.id })?.projectPolicy
+    }
+    private var projectEditable: Bool { projectPolicy?.allowsMutation == true }
     private var busy: Bool { !loaded || intake.queued || tweaks.importing || configBusy || signing.running || soundEditor.busy }
     @State private var message: String?
     @State private var resultAlert: String?
@@ -254,6 +259,7 @@ struct PersonalProjectDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mirsaPortableRestored43)) { _ in
             reloadRestoredDraft()
         }
+        .onChange(of: projectPolicy) { _ in reloadRestoredDraft() }
         .onChange(of: signing.state?.running) { _ in consumeSigningResult() }
         .onChange(of: draft) { _ in
             cancelReplacementDiscovery()
@@ -295,12 +301,13 @@ struct PersonalProjectDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     pageHeader
-                    appCard
-                    outputCard
-                    tweaksCard
-                    settingsCard
-                    depsCard
-                    certificateCard
+                    if !projectEditable { projectReadOnlyNotice }
+                    appCard.disabled(!projectEditable)
+                    outputCard.disabled(!projectEditable)
+                    tweaksCard.disabled(!projectEditable)
+                    settingsCard.disabled(!projectEditable)
+                    depsCard.disabled(!projectEditable)
+                    certificateCard.disabled(!projectEditable)
                     MirsaVersionArchiveSection(bundleID: app.bundleID)
                     if let message { Text(message).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).accessibilityIdentifier("project-sign-result-notice") }
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 96)
@@ -331,7 +338,7 @@ struct PersonalProjectDetailView: View {
         let more = Menu {
             Button { openBundleFiles() } label: {
                 Label(bundleLoading ? personalText("Reading app…", "عم أقرأ التطبيق…") : personalText("Bundle files", "ملفات التطبيق"), systemImage: "doc.on.doc")
-            }.disabled(bundleLoading)
+            }.disabled(bundleLoading || !projectEditable)
             Button { showProjectLogs = true } label: {
                 Label(personalText("Launches & crash logs", "التشغيل وسجلات الأعطال"), systemImage: "waveform.path.ecg")
             }
@@ -347,6 +354,14 @@ struct PersonalProjectDetailView: View {
             Text(personalText("Project details", "تفاصيل المشروع")).font(.headline)
             if rtlHeader { Spacer(); back } else { Spacer(); more }
         }
+    }
+
+    private var projectReadOnlyNotice: some View {
+        Label(PersonalProjectPolicyText.readOnly,
+              systemImage: projectPolicy?.isArchived == true ? "archivebox" : "lock")
+            .font(.footnote).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(14).lcCard()
+            .accessibilityIdentifier("mirsa.project.read-only")
     }
 
     private var signButton: some View {
@@ -366,7 +381,7 @@ struct PersonalProjectDetailView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("mirsa.project.sign")
-        .disabled(configBusy)
+        .disabled(configBusy || (!projectEditable && !(signing.running && signing.state?.projectID == app.id)))
         .padding(.horizontal, 20).padding(.bottom, 8)
     }
 

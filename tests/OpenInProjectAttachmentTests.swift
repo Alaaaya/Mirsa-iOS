@@ -19,6 +19,46 @@ final class OpenInProjectAttachmentTests: XCTestCase {
         for app in projects { try? PersonalAppsLibrary.shared.delete(app) }
         try? FileManager.default.removeItem(at: temporary)
     }
+    func testQueuedAttachmentCannotSurviveLockUnlockAndCrossProjectTicket() async throws {
+        let library = PersonalAppsLibrary.shared
+        let app = try await project(), other = try await project()
+        let item = try await imported(input("queued-policy.dylib", code()))
+        let original = try library.mutationTicket(for: app.id)
+        let different = try library.mutationTicket(for: other.id)
+        let baseline = try ProjectAttachmentStore.draft(app)
+        try library.setLocked(true, for: app.id)
+        try library.setLocked(false, for: app.id)
+        for rejected in [original, different] {
+            do {
+                try await ProjectAttachmentStore.attach([item], to: app, ticket: rejected)
+                XCTFail("Queued or foreign project generation must not attach")
+            } catch PersonalProjectMutationFence.AccessError.stale {}
+        }
+        XCTAssertEqual(try ProjectAttachmentStore.draft(app), baseline)
+        try await ProjectAttachmentStore.attach([item], to: app)
+        XCTAssertTrue(try ProjectAttachmentStore.draft(app).tweakIDs.contains(item.id))
+    }
+    func testArchiveRestorePreservesLockAndBlocksDeleteWithoutChangingHistory() async throws {
+        let library = PersonalAppsLibrary.shared
+        let app = try await project()
+        defer {
+            try? library.setArchived(false, for: app.id)
+            try? library.setLocked(false, for: app.id)
+        }
+        try library.setLocked(true, for: app.id)
+        try library.setArchived(true, for: app.id)
+        XCTAssertThrowsError(try library.delete(app))
+        try library.setArchived(false, for: app.id)
+        let restored = try XCTUnwrap(library.apps.first { $0.id == app.id })
+        XCTAssertTrue(restored.projectPolicy.isLocked)
+        XCTAssertFalse(restored.projectPolicy.isArchived)
+        XCTAssertEqual(restored.lastSignedAt, app.lastSignedAt)
+        XCTAssertEqual(restored.date, app.date)
+        let stored = try JSONDecoder().decode([PersonalLibraryApp].self,
+            from: Data(contentsOf: library.root.appendingPathComponent("library.json")))
+        XCTAssertEqual(stored.first { $0.id == app.id }, restored)
+        XCTAssertThrowsError(try library.mutationTicket(for: app.id))
+    }
     private func ownerZIP() throws -> URL {
         try XCTUnwrap(Bundle(for: Self.self).url(forResource: "OwnerTikTokV4", withExtension: "zip"))
     }

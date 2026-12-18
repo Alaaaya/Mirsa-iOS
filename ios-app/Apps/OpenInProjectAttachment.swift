@@ -294,7 +294,7 @@ struct OpenInProjectAttachmentSheet: View {
                     if let message = message ?? input.error { Text(message).foregroundStyle(.orange).accessibilityIdentifier("mirsa.attach.error") }
                     if let error = library.loadError { Text(error).foregroundStyle(.orange) }
                     if library.apps.isEmpty { Text(OpenInAttachmentText.empty) }
-                    ForEach(library.apps) { app in
+                    ForEach(library.apps.filter { !$0.projectPolicy.isArchived }) { app in
                         let draft = drafts[app.id]
                         Button {
                             if selected.contains(app.id) { selected.remove(app.id) } else { selected.insert(app.id) }
@@ -306,6 +306,7 @@ struct OpenInProjectAttachmentSheet: View {
                                 }.frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 12))
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(draft?.name ?? app.name).font(.headline)
+                                    if app.projectPolicy.isLocked { Text(PersonalProjectPolicyText.locked).font(.caption) }
                                     Text(draft?.bundleID ?? app.bundleID).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                                     Text("v" + (draft?.version ?? app.version)).font(.caption)
                                     Text(OpenInAttachmentText.count(draft.map { ProjectAttachmentStore.components($0, items: tweaks.items).count } ?? 0)).font(.caption)
@@ -313,7 +314,7 @@ struct OpenInProjectAttachmentSheet: View {
                                 Image(systemName: completed.contains(app.id) ? "checkmark.seal.fill" : selected.contains(app.id) ? "checkmark.circle.fill" : "circle").font(.title3)
                             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).appsGlass(cornerRadius: 18)
                         }.buttonStyle(.plain)
-                        .disabled(busy || completed.contains(app.id) || (PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id))
+                        .disabled(busy || !app.projectPolicy.allowsMutation || completed.contains(app.id) || (PersonalSigningOperation.shared.running && PersonalSigningOperation.shared.state?.projectID == app.id))
                         .accessibilityIdentifier("mirsa.attach.project." + app.id.uuidString)
                         .accessibilityAddTraits(selected.contains(app.id) ? .isSelected : [])
                     }
@@ -383,7 +384,11 @@ struct OpenInProjectAttachmentSheet: View {
                 var failures: [String] = []
                 for app in targets {
                     try Task.checkCancellation()
-                    do { try await ProjectAttachmentStore.attach([item], to: app, ticket: tickets[app.id]); completed.insert(app.id) }
+                    do {
+                        guard let ticket = tickets[app.id] else { throw PersonalProjectMutationFence.AccessError.stale }
+                        try await ProjectAttachmentStore.attach([item], to: app, ticket: ticket)
+                        completed.insert(app.id)
+                    }
                     catch is CancellationError { throw CancellationError() }
                     catch { failures.append(app.name + "\n" + error.localizedDescription) }
                 }

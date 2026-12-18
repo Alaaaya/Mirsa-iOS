@@ -28,14 +28,14 @@ struct KeyboardBarSettingsView: View {
             emoji
             snippets
             Section {
-                ForEach(library.apps) { app in
+                ForEach(library.apps.filter { !$0.projectPolicy.isArchived }) { app in
                     Toggle(isOn: Binding(get: { enabled[app.id] ?? false }, set: { setEnabled($0, app: app) })) {
                         VStack(alignment: .leading) {
                             Text(app.name)
                             Text(app.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
-                    .disabled(signing.running)
+                    .disabled(signing.running || !app.projectPolicy.allowsMutation)
                 }
             } header: {
                 Text(tr5("Enable for projects", "التفعيل حسب المشروع", de: "Für Projekte aktivieren", ckb: "چالاککردن بۆ پڕۆژەکان", kmr: "Ji bo projeyan çalak bike"))

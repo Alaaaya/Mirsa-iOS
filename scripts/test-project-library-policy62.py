@@ -59,7 +59,7 @@ test = r'''
         precondition(writer.schedule(.init(name: "before lock"), to: target, project: one))
         precondition(unrelated.schedule(.init(name: "unrelated"), to: target, project: two))
         let old = try fence.ticket(for: one)
-        try library.setPolicy(.init(isLocked: true), for: one)
+        try library.setLocked(true, for: one)
         precondition(writes == ["before lock"])
         precondition(library.apps[0].projectPolicy.isLocked && library.apps[1] == apps[1])
         let disk = try JSONDecoder().decode([PersonalLibraryApp].self, from: Data(contentsOf: index))
@@ -95,8 +95,12 @@ test = r'''
         let both = library.apps[0].projectPolicy
         precondition(both.isLocked && both.isArchived)
         // Restoring from archive preserves the independent lock bit.
-        try library.setPolicy(.init(isLocked: true), for: one)
+        try library.setArchived(false, for: one)
         precondition(library.apps[0].projectPolicy.isLocked && !library.apps[0].projectPolicy.isArchived)
+        try library.setArchived(true, for: one)
+        try library.setLocked(false, for: one)
+        precondition(!library.apps[0].projectPolicy.isLocked && library.apps[0].projectPolicy.isArchived)
+        try library.setArchived(false, for: one)
         try library.setPolicy(.init(), for: one)
         failOther = false
         try PersonalProjectDraftWriter.flushAll()
@@ -125,7 +129,28 @@ with tempfile.TemporaryDirectory(prefix="mirsa62-library-policy-") as temp:
 attachment = (root / "ios-app/Apps/OpenInProjectAttachment.swift").read_text()
 start = attachment[attachment.index("    private func start()"):]
 assert start.index("tickets = try Dictionary") < start.index("operation = Task {") < start.index("try await tweaks.addFile")
-assert "ticket: tickets[app.id]" in start
+assert "guard let ticket = tickets[app.id]" in start
+assert "ticket: ticket)" in start
 assert "guard ticket == currentTicket else" in attachment
 assert "let projectLease = try library.mutationFence.begin(ticket)" in attachment
 print("PASS attachment pre-intake capture and exact-project generation wiring (not native UI proof)")
+
+# These checks only bind tested policies to native affordances. Rendering,
+# accessibility interaction and SDK typechecking still require Apple CI/device.
+home = (root / "ios-app/Apps/PersonalAppsHome.swift").read_text()
+detail = (root / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
+assert "library.apps.filter { !$0.projectPolicy.isArchived }" in hub
+assert 'PersonalArchivedProjectsView(hiddenStore: hiddenStore)' in hub
+archive = hub[hub.index("private struct PersonalArchivedProjectsView"):]
+assert "hiddenStore.visible(library.apps.filter { $0.projectPolicy.isArchived }" in archive
+assert "try library.setArchived(false, for: app.id)" in archive
+assert "hidden.unhide" not in archive and "MirsaVersionArchive" not in archive
+assert hub.count(".disabled(!app.projectPolicy.allowsMutation)") >= 3
+assert "apps.filter { $0.projectPolicy.allowsMutation }" in home
+assert "private var projectEditable: Bool { projectPolicy?.allowsMutation == true }" in detail
+for card in ["appCard", "outputCard", "tweaksCard", "settingsCard", "depsCard", "certificateCard"]:
+    assert card + ".disabled(!projectEditable)" in detail
+assert "MirsaVersionArchiveSection(bundleID: app.bundleID)" in detail
+assert ".onChange(of: projectPolicy) { _ in reloadRestoredDraft() }" in detail
+assert ".disabled(configBusy || (!projectEditable && !(signing.running" in detail
+print("PASS native lock/archive affordance wiring, PIN/history independence and read-only binding checks (not rendered UI proof)")

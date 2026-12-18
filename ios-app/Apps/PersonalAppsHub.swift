@@ -81,6 +81,21 @@ final class PersonalAppsLibrary: ObservableObject {
         }
     }
 
+    func setLocked(_ value: Bool, for project: UUID) throws {
+        guard var policy = apps.first(where: { $0.id == project })?.projectPolicy else {
+            throw PersonalProjectMutationFence.AccessError.unavailable
+        }
+        policy.isLocked = value
+        try setPolicy(policy, for: project)
+    }
+    func setArchived(_ value: Bool, for project: UUID) throws {
+        guard var policy = apps.first(where: { $0.id == project })?.projectPolicy else {
+            throw PersonalProjectMutationFence.AccessError.unavailable
+        }
+        policy.isArchived = value
+        try setPolicy(policy, for: project)
+    }
+
     func url(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: app.filename) }
     func iconURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "icon-\(app.id.uuidString).png") }
     func draftURL(_ app: PersonalLibraryApp) -> URL { projectFile(app, name: "project-\(app.id.uuidString).json") }
@@ -503,13 +518,14 @@ struct PersonalAppsHub: View {
     @State private var signedPreview: [SignedAppsCatalog.Item] = []
     @StateObject private var tweaks = IPATweakLibrary.shared
     @ObservedObject private var hiddenStore: HiddenAppsStore
+    @State private var showArchived = false
     @State private var showHidden = false
     @State private var pendingHide: UUID?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("mirsa.personal.projects.grid") private var gridMode = false
 
     private var sortedApps: [PersonalLibraryApp] {
-        let base = hiddenStore.visible(library.apps, ns: .personal, id: { $0.id.uuidString })
+        let base = hiddenStore.visible(library.apps.filter { !$0.projectPolicy.isArchived }, ns: .personal, id: { $0.id.uuidString })
         switch sort {
         case "name": return base.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case "oldest": return base.sorted { ($0.lastSignedAt ?? $0.date) < ($1.lastSignedAt ?? $1.date) }
@@ -559,6 +575,10 @@ struct PersonalAppsHub: View {
                         Text(personalText("Oldest first", "الأقدم أولاً")).tag("oldest")
                         Text(personalText("Name", "الاسم")).tag("name")
                     }
+                    Divider()
+                    Button { showArchived = true } label: {
+                        Label(PersonalProjectPolicyText.archiveTitle, systemImage: "archivebox")
+                    }.accessibilityIdentifier("mirsa.projects.archive")
                 } label: {
                     MirsaRoundIcon(systemName: "line.3.horizontal.decrease")
                 }
@@ -634,7 +654,7 @@ struct PersonalAppsHub: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) { deleting = app } label: {
                                 Label(personalText("Delete", "حذف"), systemImage: "trash")
-                            }
+                            }.disabled(!app.projectPolicy.allowsMutation)
                         }
                 }
             }
@@ -666,6 +686,7 @@ struct PersonalAppsHub: View {
     }
 
     private func toggleSelect(_ app: PersonalLibraryApp) {
+        guard app.projectPolicy.allowsMutation else { return }
         if selected.contains(app.id) { selected.remove(app.id) } else { selected.insert(app.id) }
     }
 
@@ -673,7 +694,7 @@ struct PersonalAppsHub: View {
     private var selectionBar: some View {
         HStack(spacing: 10) {
             Button(personalText("Select all", "تحديد الكل")) {
-                selected = Set(sortedApps.map(\.id))
+                selected = Set(sortedApps.filter { $0.projectPolicy.allowsMutation }.map(\.id))
             }
             .buttonStyle(.mirsaSecondary)
             Button {
@@ -682,7 +703,7 @@ struct PersonalAppsHub: View {
                 Text(personalText("Delete selected", "حذف المحدد") + " (\(selected.count))")
             }
             .buttonStyle(.mirsaSecondary)
-            .disabled(selected.isEmpty)
+            .disabled(selected.isEmpty || sortedApps.contains { selected.contains($0.id) && !$0.projectPolicy.allowsMutation })
             Spacer()
             Button(personalText("Cancel", "إلغاء")) {
                 selecting = false; selected.removeAll()
@@ -707,7 +728,21 @@ struct PersonalAppsHub: View {
         Button { detail = app } label: { Label(personalText("Project details", "تفاصيل المشروع"), systemImage: "slider.horizontal.3") }
         Button { sharing = app } label: { Label(personalText("Export IPA", "تصدير IPA"), systemImage: "square.and.arrow.up") }
         Button { hide(app) } label: { Label(personalText("Hide", "إخفاء"), systemImage: "eye.slash") }
+        Button {
+            do { try library.setLocked(!app.projectPolicy.isLocked, for: app.id) }
+            catch { message = error.localizedDescription }
+        } label: {
+            Label(app.projectPolicy.isLocked ? PersonalProjectPolicyText.unlock : PersonalProjectPolicyText.lock,
+                  systemImage: app.projectPolicy.isLocked ? "lock.open" : "lock")
+        }.accessibilityIdentifier("mirsa.project.lock." + app.id.uuidString)
+        Button {
+            do { try library.setArchived(true, for: app.id) }
+            catch { message = error.localizedDescription }
+        } label: {
+            Label(PersonalProjectPolicyText.archive, systemImage: "archivebox")
+        }.accessibilityIdentifier("mirsa.project.archive." + app.id.uuidString)
         Button(role: .destructive) { deleting = app } label: { Label(personalText("Delete", "حذف"), systemImage: "trash") }
+            .disabled(!app.projectPolicy.allowsMutation)
     }
     private func compactTile(_ app: PersonalLibraryApp) -> some View {
         Button { detail = app } label: {
@@ -811,6 +846,7 @@ struct PersonalAppsHub: View {
             Button { detail = app } label: {
                 HStack(spacing: 13) {
                     PersonalAppIcon(app: app, library: library)
+                        .overlay(alignment: .topLeading) { if app.projectPolicy.isLocked { PersonalProjectLockBadge() } }
                     VStack(alignment: .leading, spacing: 5) {
                         Text(draft?.name.isEmpty == false ? draft!.name : app.name).font(.headline).lineLimit(1)
                         Text(draft?.bundleID.isEmpty == false ? draft!.bundleID : app.bundleID)
@@ -833,6 +869,7 @@ struct PersonalAppsHub: View {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                                     .frame(width: 28, height: 28).contentShape(Rectangle())
                             }.buttonStyle(.mirsaPress).accessibilityLabel(personalText("Remove ", "إزالة ") + item.name)
+                            .disabled(!app.projectPolicy.allowsMutation)
                         }.font(.caption2).padding(.horizontal, 9).padding(.vertical, 5)
                             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
@@ -887,9 +924,13 @@ struct PersonalAppsHub: View {
         .onChange(of: showSignedApps) { open in if !open { loadSignedPreview() } }
         .onChange(of: library.apps) { _ in
             reloadDrafts()
+            selected.formIntersection(Set(sortedApps.filter { $0.projectPolicy.allowsMutation }.map(\.id)))
             if library.loadError == nil { hiddenStore.prune(.personal, existing: Set(library.apps.map { $0.id.uuidString })) }
         }
         .onChange(of: scenePhase) { p in if p != .active { hiddenStore.lock() } }
+        .sheet(isPresented: $showArchived) {
+            PersonalArchivedProjectsView(hiddenStore: hiddenStore)
+        }
         .sheet(isPresented: $showHidden) {
             HiddenAppsView(store: hiddenStore) {
                 PersonalHiddenGrid(apps: library.apps, pendingHide: $pendingHide)
@@ -983,4 +1024,76 @@ struct PersonalHiddenGrid: View {
         .scrollContentBackground(.hidden)
         .onAppear { if let id = pendingHide { pendingHide = nil; _ = hidden.hide(HiddenAppID(.personal, id.uuidString)) } }
     }
+}
+
+/// Archive is project metadata, not a privacy gate or the signed-version archive.
+/// Existing private/PIN choices still filter names; restoring never unhides.
+private struct PersonalArchivedProjectsView: View {
+    @ObservedObject var hiddenStore: HiddenAppsStore
+    @ObservedObject private var library = PersonalAppsLibrary.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var failure: String?
+    private var apps: [PersonalLibraryApp] {
+        hiddenStore.visible(library.apps.filter { $0.projectPolicy.isArchived },
+                            ns: .personal, id: { $0.id.uuidString })
+            .sorted { ($0.lastSignedAt ?? $0.date) > ($1.lastSignedAt ?? $1.date) }
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                if apps.isEmpty { Text(PersonalProjectPolicyText.emptyArchive).foregroundStyle(.secondary) }
+                ForEach(apps) { app in
+                    HStack(spacing: 12) {
+                        PersonalAppIcon(app: app, library: library)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(app.name).font(.headline)
+                            Text(app.bundleID).font(.caption).foregroundStyle(.secondary)
+                            if app.projectPolicy.isLocked {
+                                Label(PersonalProjectPolicyText.locked, systemImage: "lock").font(.caption)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        Button(PersonalProjectPolicyText.restore) {
+                            do { try library.setArchived(false, for: app.id) }
+                            catch { failure = error.localizedDescription }
+                        }.accessibilityIdentifier("mirsa.project.restore." + app.id.uuidString)
+                    }
+                    .listRowBackground(Color.white.opacity(0.05))
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(MirsaPalette.sheet)
+            .navigationTitle(PersonalProjectPolicyText.archiveTitle)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(personalText("Done", "تم")) { dismiss() }
+                }
+            }
+            .alert(PersonalProjectPolicyText.archiveTitle,
+                   isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+                Button(personalText("OK", "تمام"), role: .cancel) { failure = nil }
+            } message: { Text(failure ?? "") }
+        }
+        .preferredColorScheme(.dark)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityIdentifier("mirsa.projects.archived")
+    }
+}
+
+struct PersonalProjectLockBadge: View {
+    var body: some View {
+        Image(systemName: "lock.fill").font(.caption2.weight(.bold))
+            .foregroundStyle(.white).padding(5).background(.black.opacity(0.8), in: Circle())
+            .accessibilityLabel(PersonalProjectPolicyText.locked)
+    }
+}
+
+enum PersonalProjectPolicyText {
+    static var lock: String { tr5("Lock project", "اقفل المشروع", de: "Projekt sperren", ckb: "پڕۆژەکە قفڵ بکە", kmr: "Projeyê kilît bike") }
+    static var unlock: String { tr5("Unlock project", "افتح قفل المشروع", de: "Projekt entsperren", ckb: "قفڵی پڕۆژەکە بکەرەوە", kmr: "Kilîta projeyê veke") }
+    static var locked: String { tr5("Project locked", "المشروع مقفول", de: "Projekt gesperrt", ckb: "پڕۆژەکە قفڵکراوە", kmr: "Proje kilîtkirî ye") }
+    static var archive: String { tr5("Archive project", "أرشف المشروع", de: "Projekt archivieren", ckb: "پڕۆژەکە ئەرشیف بکە", kmr: "Projeyê arşîv bike") }
+    static var archiveTitle: String { tr5("Archived projects", "المشاريع المؤرشفة", de: "Archivierte Projekte", ckb: "پڕۆژە ئەرشیفکراوەکان", kmr: "Projeyên arşîvkirî") }
+    static var restore: String { tr5("Restore", "استرجاع", de: "Wiederherstellen", ckb: "گەڕاندنەوە", kmr: "Vegere") }
+    static var emptyArchive: String { tr5("No archived projects", "ما في مشاريع مؤرشفة", de: "Keine archivierten Projekte", ckb: "پڕۆژەی ئەرشیفکراو نییە", kmr: "Projeyên arşîvkirî tune ne") }
+    static var readOnly: String { tr5("Editing and deletion are paused. Unlock or restore this project to make changes.", "التعديل والحذف متوقفين. افتح القفل أو استرجع المشروع لتعدّل عليه.", de: "Bearbeiten und Löschen sind gesperrt. Zum Ändern das Projekt entsperren oder wiederherstellen.", ckb: "دەستکاری و سڕینەوە ڕاگیراون. بۆ گۆڕانکاری قفڵی پڕۆژەکە بکەرەوە یان بیگەڕێنەوە.", kmr: "Guherandin û jêbirin rawestiyane. Ji bo guherandinê kilîta projeyê veke an wê vegerîne.") }
 }
