@@ -191,6 +191,7 @@ jobs:
           python3 scripts/test-native-log-relay62.py
           python3 scripts/test-card-startup62.py
           python3 scripts/test-installer-profile62.py
+          python3 scripts/test-installer-payload62.py
       - name: Test launch error normalization without account or device access
         if: ${{ !(inputs.test_build_only == true && inputs.skip_tests == true) }}
         run: |
