@@ -2,8 +2,6 @@
 # Runs the real UIKit fixture on an already booted simulator. No network or device use.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-ARCH=$(uname -m)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mirsa-keyboard-tests.XXXXXX")
 # Whole-lifecycle watchdog: every external command has its own timeout and the entire script is killed after 600s (central bounds the whole script at 610s).
 to(){ local secs=$1; shift; python3 - "$secs" "$@" <<'PYTO'
@@ -25,15 +23,12 @@ cleanup(){
   fi
  to 3 xcrun simctl terminate booted com.alaa.mirsa.keyboard.fixture >/dev/null 2>&1 || true; rm -rf "$WORK"; }
 trap cleanup EXIT
-APP="$WORK/KeyboardBarTests.app"
-mkdir -p "$APP"
-to 120 xcrun --sdk iphonesimulator clang -target "$ARCH-apple-ios15.0-simulator" -isysroot "$SDK" -fobjc-arc -fblocks -O1 -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function keyboard-bar/Tests.m -framework UIKit -framework CoreGraphics -framework QuartzCore -framework Foundation -o "$APP/KeyboardBarTests"
-python3 - "$APP" <<'PY'
-import pathlib,plistlib,sys
-p=pathlib.Path(sys.argv[1])/'Info.plist'
-p.write_bytes(plistlib.dumps(dict(CFBundleExecutable='KeyboardBarTests',CFBundleIdentifier='com.alaa.mirsa.keyboard.fixture',CFBundleName='KeyboardBarTests',CFBundlePackageType='APPL',CFBundleShortVersionString='1.0',CFBundleVersion='1',MinimumOSVersion='15.0',UIDeviceFamily=[1,2],UILaunchScreen={})))
-PY
-to 8 codesign --force --sign - "$APP"
+APP="${MIRSA_KEYBOARD_PREBUILT_APP:-$WORK/KeyboardBarTests.app}"
+if [ -n "${MIRSA_KEYBOARD_PREBUILT_APP:-}" ]; then
+  python3 scripts/prepare-keyboard-fixture.py --app "$APP" --verify-only
+else
+  python3 scripts/prepare-keyboard-fixture.py --app "$APP"
+fi
 # The real software keyboard must be visible: disconnect the simulator hardware keyboard before launch.
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false || true
 to 30 xcrun simctl bootstatus booted -b

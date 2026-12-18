@@ -260,6 +260,8 @@ jobs:
           python3 keyboard-bar/test_glass.py
           python3 scripts/test-fixture-diagnostics.py
           python3 scripts/test-keyboard-fixture-lifecycle.py
+          python3 scripts/test-keyboard-prepare62.py
+          python3 scripts/test-sound-rate-fixture62.py
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function -c keyboard-bar/Tests.m -o /tmp/mirsa-keyboard-uikit-tests.o
@@ -286,10 +288,13 @@ jobs:
           DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(x["udid"] for group in d["devices"].values() for x in group if x["name"].startswith("iPhone")))')
           mkdir -p build/keyboard-fixture
           trap 'python3 scripts/run-fixture-bounded.py --seconds 8 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true' EXIT
+          # Compile UIKit before cold simulator migration consumes the runner's CPU/memory.
+          # Keep the same 120s compiler bound and all runtime assertions.
+          python3 scripts/prepare-keyboard-fixture.py --app "$PWD/build/keyboard-fixture/KeyboardBarTests.app"
           python3 scripts/run-fixture-bounded.py --seconds 45 --log build/keyboard-fixture/boot.log -- xcrun simctl boot "$DEVICE" || true
           # Attempt 2 spent the complete 240s in initial simulator data migration, before fixtures ran.
           python3 scripts/run-fixture-bounded.py --seconds 480 --log build/keyboard-fixture/bootstatus.log -- xcrun simctl bootstatus "$DEVICE" -b
-          python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- env MIRSA_KEYBOARD_PREBUILT_APP="$PWD/build/keyboard-fixture/KeyboardBarTests.app" bash keyboard-bar/simulator-tests.sh
           # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
           python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
