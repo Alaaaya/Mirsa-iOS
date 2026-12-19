@@ -92,7 +92,17 @@ final class RuntimeTranslate25UITests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 20))
         let toggle = app.switches["project-sign-translate-ar"]
         let hint = app.staticTexts["project-sign-translate-ar-hint"]
-        for _ in 0..<20 { if toggle.exists && toggle.isHittable && hint.exists { break }; editor.swipeUp() }
+        let sign = app.buttons["mirsa.project.sign"]
+        // A switch can be hittable while its trailing tap point is under the fixed export bar.
+        // Match the five-language signing test's visible-thumb guard before sending the tap.
+        func thumbIsClear() -> Bool {
+            guard toggle.exists, toggle.isHittable, toggle.isEnabled, sign.exists else { return false }
+            let point = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).screenPoint
+            return point.y > editor.frame.minY + 20 &&
+                point.y < min(editor.frame.maxY, sign.frame.minY) - 20
+        }
+        for _ in 0..<20 { if thumbIsClear() && hint.exists { break }; editor.swipeUp() }
+        XCTAssertTrue(thumbIsClear(), "Translation switch tap point must be above the export bar")
         XCTAssertTrue(toggle.exists && hint.exists)
         XCTAssertTrue(hint.label.contains("بعض النصوص بتحتاج إنترنت لتترجم"))
         let hint2 = app.staticTexts["project-sign-translate-ar-hint2"]
