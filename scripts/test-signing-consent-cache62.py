@@ -48,14 +48,20 @@ assert 'identity: preparationIdentity' in signer
 assert 'sourceSHA256: originalSHA' in signer
 assert 'guard originalSHA == cached.sourceSHA256 else' in signer
 with tempfile.TemporaryDirectory(prefix='mirsa-consent62-') as tmp:
-    p=Path(tmp); (p/'main.swift').write_text(source)
-    compiler_flags = []
+    p=Path(tmp)
     if platform.system() == 'Darwin':
-        # XCTest ships in the selected Xcode platform, not the macOS SDK.
-        developer = Path(subprocess.check_output(['xcode-select', '-p'], text=True).strip())
-        frameworks = developer / 'Platforms/MacOSX.platform/Developer/Library/Frameworks'
-        assert (frameworks / 'XCTest.framework').is_dir(), frameworks
-        compiler_flags = ['-F', str(frameworks), '-Xlinker', '-rpath', '-Xlinker', str(frameworks)]
-    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',*compiler_flags,str(p/'main.swift'),'-o',str(p/'test')],check=True)
-    subprocess.run([str(p/'test')],check=True)
-print('PASS actual consent preparation identity/options runtime, not Apple SDK proof')
+        # SwiftPM supplies XCTest's Swift overlay and automatic discovery.
+        # A bare -F finds only the Objective-C framework on current Xcode.
+        test_dir = p/'Tests/ConsentTests'
+        test_dir.mkdir(parents=True)
+        (test_dir/'ConsentTests.swift').write_text(source[:source.rindex('\nXCTMain(')])
+        (p/'Package.swift').write_text('''// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "Consent", targets: [.testTarget(name: "ConsentTests")])
+''')
+        subprocess.run(['swift','test','--package-path',str(p)],check=True)
+    else:
+        (p/'main.swift').write_text(source)
+        subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(p/'main.swift'),'-o',str(p/'test')],check=True)
+        subprocess.run([str(p/'test')],check=True)
+print('PASS actual consent preparation identity/options runtime, not device performance proof')
