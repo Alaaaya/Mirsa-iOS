@@ -7,11 +7,16 @@ BASE="fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0"
 # Keep the original keyboard baseline, never a moving revision repin.
 REVIEWED43 = {
     "ios-app/Apps/KeyboardBarSettingsView.swift": [
+        # Exact inherited .62 project-policy integration, no geometry changes.
+        ("ForEach(library.apps) { app in", "ForEach(library.apps.filter { !$0.projectPolicy.isArchived }) { app in"),
+        (".disabled(signing.running)", ".disabled(signing.running || !app.projectPolicy.allowsMutation)"),
+        ("    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n        do {\n",
+         "    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n        do {\n"
+         "            let projectLease = try library.beginMutation(for: app.id)\n"
+         "            defer { library.mutationFence.end(projectLease) }\n"),
         (
-            "    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n"
-            "        do {\n",
-            "    private func setEnabled(_ value: Bool, app: PersonalLibraryApp) {\n"
-            "        do {\n"
+            "            defer { library.mutationFence.end(projectLease) }\n",
+            "            defer { library.mutationFence.end(projectLease) }\n"
             "            let ownership = PortableBackup43Ownership.shared\n"
             "            let mutation = try ownership.beginMutation()\n"
             "            defer { ownership.endMutation(mutation) }\n",
@@ -27,7 +32,7 @@ REVIEWED43 = {
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
             '    MARKETING_VERSION: "2.9.12"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.61"\n',
+            '    CURRENT_PROJECT_VERSION: "8.544.63"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
