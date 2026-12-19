@@ -336,8 +336,10 @@ struct PersonalProjectDetailView: View {
     // MARK: Classic (default, original design)
 
     private var classicPage: some View {
-        ZStack {
-            LCPalette.bg.ignoresSafeArea()
+        // The action bar owns layout space rather than covering scroll content.
+        // Keep the scroll view's actual bounds above the button, including when
+        // the keyboard changes the available height.
+        VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     pageHeader
@@ -357,10 +359,9 @@ struct PersonalProjectDetailView: View {
                 .accessibilityIdentifier("mirsa.project.editor-scroll")
                 .scrollDismissesKeyboard(.interactively)
                 .onScrollPhaseChange { _, phase in scrolling = phase != .idle }
-        }
-        .safeAreaInset(edge: .bottom) {
             if !keyboard.isVisible { signButton }
         }
+        .background { LCPalette.bg.ignoresSafeArea() }
         .fullScreenCover(isPresented: $showInstallLog) {
             ProjectInstallLogView(signing: signing, projectID: app.id, appName: draft.name) { showInstallLog = false }
         }
