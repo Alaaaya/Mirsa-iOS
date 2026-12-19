@@ -4,7 +4,7 @@ Only SHA256 transport uses openssl instead of unavailable CryptoKit. This is
 not Apple SDK, hosted XCTest, native hashing, or device performance evidence.
 """
 from pathlib import Path
-import os, subprocess, tempfile
+import os, platform, subprocess, tempfile
 root=Path(__file__).resolve().parents[1]; apps=root/'ios-app/Apps'
 def decl(file, prefix):
     text=(apps/file).read_text(); at=text.index(prefix)
@@ -49,6 +49,13 @@ assert 'sourceSHA256: originalSHA' in signer
 assert 'guard originalSHA == cached.sourceSHA256 else' in signer
 with tempfile.TemporaryDirectory(prefix='mirsa-consent62-') as tmp:
     p=Path(tmp); (p/'main.swift').write_text(source)
-    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',str(p/'main.swift'),'-o',str(p/'test')],check=True)
+    compiler_flags = []
+    if platform.system() == 'Darwin':
+        # XCTest ships in the selected Xcode platform, not the macOS SDK.
+        developer = Path(subprocess.check_output(['xcode-select', '-p'], text=True).strip())
+        frameworks = developer / 'Platforms/MacOSX.platform/Developer/Library/Frameworks'
+        assert (frameworks / 'XCTest.framework').is_dir(), frameworks
+        compiler_flags = ['-F', str(frameworks), '-Xlinker', '-rpath', '-Xlinker', str(frameworks)]
+    subprocess.run([os.environ.get('SWIFTC','swiftc'),'-swift-version','5',*compiler_flags,str(p/'main.swift'),'-o',str(p/'test')],check=True)
     subprocess.run([str(p/'test')],check=True)
 print('PASS actual consent preparation identity/options runtime, not Apple SDK proof')
