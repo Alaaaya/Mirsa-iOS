@@ -101,7 +101,23 @@ final class RuntimeTranslate25UITests: XCTestCase {
             return point.y > editor.frame.minY + 20 &&
                 point.y < min(editor.frame.maxY, sign.frame.minY) - 20
         }
-        for _ in 0..<20 { if thumbIsClear() && hint.exists { break }; editor.swipeUp() }
+        // Short, reversible drags cannot fling a small settings row past the viewport.
+        // Full-page upward swipes could overshoot it, then keep moving away forever.
+        for _ in 0..<40 {
+            if thumbIsClear() && hint.exists { break }
+            let viewport = editor.frame
+            let upper = viewport.minY + 20
+            let lower = sign.exists ? min(viewport.maxY, sign.frame.minY) - 20 : viewport.maxY - 20
+            let rowAbove = toggle.exists && toggle.frame.midY < upper
+            let startY = upper + (lower - upper) * (rowAbove ? 0.35 : 0.65)
+            let endY = upper + (lower - upper) * (rowAbove ? 0.65 : 0.35)
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            origin.withOffset(CGVector(dx: viewport.midX, dy: startY))
+                .press(forDuration: 0.1, thenDragTo: origin.withOffset(CGVector(dx: viewport.midX, dy: endY)))
+        }
+        capture("runtime-translate-before-thumb-guard")
+        let geometry = XCTAttachment(string: "toggle=\(toggle.frame) editor=\(editor.frame) sign=\(sign.frame) enabled=\(toggle.isEnabled)")
+        geometry.name = "runtime-translate-scroll-geometry"; geometry.lifetime = .keepAlways; add(geometry)
         XCTAssertTrue(thumbIsClear(), "Translation switch tap point must be above the export bar")
         XCTAssertTrue(toggle.exists && hint.exists)
         XCTAssertTrue(hint.label.contains("بعض النصوص بتحتاج إنترنت لتترجم"))
