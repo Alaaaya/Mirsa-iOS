@@ -7,6 +7,7 @@ use rayon::prelude::*;
 use sha1::Digest as _;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const FAIRPLAY_DIR: &str = "SC_Info";
@@ -523,8 +524,20 @@ fn should_hash_resource(relative: &str, executable: &str) -> bool {
 
 fn hash_bundle_file(bundle_path: &Path, path: &Path) -> Result<FileHash> {
     let relative_path = relative_path_string(bundle_path, path)?;
-    let data = read_file_bytes(path)?;
-    let (sha1, sha256) = hash_file_data(data.as_slice());
+    // Resource files can be multi-gigabyte disk images. Hash both digests in
+    // one bounded pass rather than faulting a whole mapping on rayon workers.
+    let mut file = fs::File::open(path).map_err(|e| CodeSignError::io(path, e))?;
+    let mut sha1 = sha1::Sha1::new();
+    let mut sha256 = sha2::Sha256::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        let n = file.read(&mut buffer).map_err(|e| CodeSignError::io(path, e))?;
+        if n == 0 { break; }
+        sha1.update(&buffer[..n]);
+        sha256.update(&buffer[..n]);
+    }
+    let sha1 = sha1.finalize().into();
+    let sha256 = sha256.finalize().into();
     Ok(FileHash {
         optional: relative_path.contains(".lproj"),
         relative_path,
@@ -533,19 +546,6 @@ fn hash_bundle_file(bundle_path: &Path, path: &Path) -> Result<FileHash> {
     })
 }
 
-fn hash_file_data(data: &[u8]) -> ([u8; 20], [u8; 32]) {
-    if data.len() >= 1024 * 1024 {
-        rayon::join(
-            || sha1::Sha1::digest(data).into(),
-            || sha2::Sha256::digest(data).into(),
-        )
-    } else {
-        (
-            sha1::Sha1::digest(data).into(),
-            sha2::Sha256::digest(data).into(),
-        )
-    }
-}
 
 fn encode_code_resources(maps: &CodeResourcesMaps) -> Result<Vec<u8>> {
     let mut code_resources = Dictionary::new();
@@ -659,6 +659,18 @@ fn join_relative(root: &str, child: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn streamed_resource_hash_matches_one_shot_digests() {
+        use super::*;
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = (0..(3 * 1024 * 1024 + 13)).map(|i| (i % 251) as u8).collect();
+        let path = dir.path().join("Disk.img");
+        fs::write(&path, &bytes).unwrap();
+        let hash = hash_bundle_file(dir.path(), &path).unwrap();
+        assert_eq!(hash.sha1, <[u8; 20]>::from(sha1::Sha1::digest(&bytes)));
+        assert_eq!(hash.sha256, <[u8; 32]>::from(sha2::Sha256::digest(&bytes)));
+    }
+
     use super::*;
 
     struct Fixture(std::path::PathBuf);

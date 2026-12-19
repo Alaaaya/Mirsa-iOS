@@ -83,6 +83,13 @@ struct MirsaApp: App {
                 if !MirsaUITestHarness.active { await ForgeStore.shared.syncFixInbox() }
             }
             .task { if PortableBackup43Startup.failure == nil, !MirsaUITestHarness.active { await AppStoreSectionModel.shared.refresh() } }
+            .task {
+                guard PortableBackup43Startup.failure == nil, !MirsaUITestHarness.active else { return }
+                // Initial scene activation is not guaranteed to emit onChange.
+                DispatchQueue.global(qos: .utility).async {
+                    MirsaManagedTmp.recoverInterruptedWork()
+                }
+            }
             // #26: a stale signing record means the previous run died
             // mid-signing (jetsam/OOM). Show it once, then it is gone.
             .task { if PortableBackup43Startup.failure == nil { staleSigningCrash = SigningCrashRecordStore.consumeStale() } }

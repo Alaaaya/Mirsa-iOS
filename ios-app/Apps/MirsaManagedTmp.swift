@@ -151,12 +151,13 @@ enum MirsaManagedTmp {
     }
 
     @discardableResult
-    static func sweep(maxAge: TimeInterval = 3600, now: Date = Date(), root r: URL? = nil) -> Int {
+    static func sweep(maxAge: TimeInterval = 3600, now: Date = Date(), root r: URL? = nil,
+                      includeLegacy: Bool = true) -> Int {
         // Serialize maintenance only, never block lease creation on a disk scan.
         maintenance.lock(); defer { maintenance.unlock() }
         guard let base = safeRoot(r ?? root),
               let items = try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return r == nil ? containerScan(delete: true, maxAge: maxAge, now: now).removed : 0
+            return r == nil && includeLegacy ? containerScan(delete: true, maxAge: maxAge, now: now).removed : 0
         }
         var removed = 0
         for item in items {
@@ -172,8 +173,16 @@ enum MirsaManagedTmp {
             do { try FileManager.default.removeItem(at: item); removed += 1 } catch {}
             lock.lock(); ending.remove(path); lock.unlock()
         }
-        if r == nil { removed += containerScan(delete: true, maxAge: maxAge, now: now).removed }
+        if r == nil && includeLegacy { removed += containerScan(delete: true, maxAge: maxAge, now: now).removed }
         return removed
+    }
+
+    /// Crash recovery is scoped strictly to our dedicated workspace root.
+    /// Registry claims protect concurrent producers and unexpired OTA consumers.
+    /// Unlike manual maintenance, launch never traverses legacy tmp/cache roots.
+    @discardableResult
+    static func recoverInterruptedWork(now: Date = Date(), root r: URL? = nil) -> Int {
+        sweep(maxAge: 0, now: now, root: r, includeLegacy: false)
     }
 
     private static func containerScan(

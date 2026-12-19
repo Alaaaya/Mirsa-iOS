@@ -37,6 +37,9 @@ pub(crate) fn read_file_bytes(path: &Path) -> Result<FileBytes> {
     let mapped = unsafe { MmapOptions::new().map(&file) };
     match mapped {
         Ok(map) => Ok(FileBytes::Mapped(map)),
+        // Large mapped reads must fail closed instead of silently materializing
+        // an entire archive/resource when virtual-memory pressure rejects mmap.
+        Err(source) if len > 32 * 1024 * 1024 => Err(CodeSignError::io(path, source)),
         Err(_) => fs::read(path)
             .map(FileBytes::Owned)
             .map_err(|source| CodeSignError::io(path, source)),

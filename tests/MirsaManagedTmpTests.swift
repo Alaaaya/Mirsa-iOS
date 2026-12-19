@@ -16,6 +16,22 @@ final class MirsaManagedTmpTests: XCTestCase {
     }
     private func exists(_ u: URL) -> Bool { fm.fileExists(atPath: u.path) }
 
+    func testLaunchRecoversRecentCrashButPreservesLiveAndServedWork() throws {
+        let crashed = root.appendingPathComponent("sign-previous-process")
+        try fm.createDirectory(at: crashed, withIntermediateDirectories: true)
+        try Data(count: 100).write(to: crashed.appendingPathComponent("partial.ipa"))
+        let active = try MirsaManagedTmp.begin("sign", root: root)
+        let served = try MirsaManagedTmp.begin("signed-export", root: root)
+        defer { MirsaManagedTmp.end(active, root: root); MirsaManagedTmp.end(served, root: root) }
+        let now = Date().addingTimeInterval(1)
+        MirsaManagedTmp.markServed(served, until: now.addingTimeInterval(600), root: root)
+        XCTAssertEqual(MirsaManagedTmp.recoverInterruptedWork(now: now, root: root), 1)
+        XCTAssertFalse(exists(crashed))
+        XCTAssertTrue(exists(active))
+        XCTAssertTrue(exists(served))
+        XCTAssertEqual(MirsaManagedTmp.recoverInterruptedWork(now: now, root: root), 0)
+    }
+
     func testDownloadCleanupPreservesPendingOriginalAcrossDarwinAliases() throws {
         let download = try MirsaManagedTmp.begin("url-regression")
         let pending = try MirsaManagedTmp.begin("import-regression")
