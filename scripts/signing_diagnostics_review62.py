@@ -1,4 +1,4 @@
-"""Exact inverse of reviewed .62 deltas, retaining the original audit digests.
+"""Exact inverse of reviewed .62 and .63 deltas, retaining the original audit digests.
 
 This is not a general source canonicalizer. Every changed byte outside these
 literal additions must still fail the .41 baseline SHA guards.
@@ -16,6 +16,14 @@ def replace_once(text, new, old):
 
 
 def bridge_baseline(text):
+    # .63 only threads the existing cancellation URL through read-only target
+    # discovery. The request serializer, snapshot and signing paths are unchanged.
+    # Match each whole changed line exactly, so missing/duplicate/altered threading
+    # still fails rather than canonicalizing arbitrary cancellation expressions.
+    text = replace_once(text, '    static func targets(app: URL, scratch: URL, cancellation: URL? = nil) throws -> [(id: String, kind: String, label: String)] {\n', '    static func targets(app: URL, scratch: URL) throws -> [(id: String, kind: String, label: String)] {\n')
+    text = replace_once(text, '        try run("targets", input: app, output: out, cancellation: cancellation)\n', '        try run("targets", input: app, output: out)\n')
+    text = replace_once(text, '    static func injectionCapabilities(app: URL, scratch: URL, entries: [InjectionPlanEntry], cancellation: URL? = nil) throws -> InjectionCapabilities {\n', '    static func injectionCapabilities(app: URL, scratch: URL, entries: [InjectionPlanEntry]) throws -> InjectionCapabilities {\n')
+    text = replace_once(text, '        try run("injection_capabilities", input: app, output: out, injections: entries, cancellation: cancellation)\n', '        try run("injection_capabilities", input: app, output: out, injections: entries)\n')
     text = replace_once(text,
         "replaceCollisions: Bool = false,\n                    sourcePin: String? = nil, snapshotRoot: URL? = nil) throws {",
         "replaceCollisions: Bool = false) throws {")

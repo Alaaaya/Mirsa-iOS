@@ -17,6 +17,19 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(bridge_baseline(BRIDGE).encode()).hexdigest(), BRIDGE_PIN)
         self.assertEqual(hashlib.sha256(lock_baseline(LOCK).encode()).hexdigest(), LOCK_PIN)
 
+    def test_target_cancellation_threading_is_exact(self):
+        lines = [
+            '    static func targets(app: URL, scratch: URL, cancellation: URL? = nil) throws -> [(id: String, kind: String, label: String)] {\n',
+            '        try run("targets", input: app, output: out, cancellation: cancellation)\n',
+            '    static func injectionCapabilities(app: URL, scratch: URL, entries: [InjectionPlanEntry], cancellation: URL? = nil) throws -> InjectionCapabilities {\n',
+            '        try run("injection_capabilities", input: app, output: out, injections: entries, cancellation: cancellation)\n',
+        ]
+        for line in lines:
+            self.assertEqual(BRIDGE.count(line), 1)
+            for replacement in ("", line + line, line.replace("cancellation", "unexpectedCancellation")):
+                with self.subTest(line=line, replacement=replacement), self.assertRaises(AssertionError):
+                    bridge_baseline(BRIDGE.replace(line, replacement, 1))
+
     def test_snapshot_pin_and_clone_policy_cannot_change(self):
         for old, new in [
             ("RuntimeOriginalIPA.pin(input)", '"untrusted"'),
