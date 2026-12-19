@@ -140,6 +140,18 @@ final class PersonalAppsLibrary: ObservableObject {
         apps = list
     }
 
+    #if DEBUG
+    /// Seed the style host through the durable index and real mutation fence.
+    /// An unregistered presentation model is correctly read-only in the editor.
+    func registerStyleProjectFixture(_ app: PersonalLibraryApp) throws {
+        guard MirsaUITestHarness.active,
+              MirsaStyleShots.page == "certificate-parity-29" else { return }
+        guard !apps.contains(where: { $0.id == app.id }) else { return }
+        try persist(apps + [app])
+        try reloadFromDisk()
+    }
+    #endif
+
     /// Stamps the last successful signing time, so the projects sort
     /// (newest/oldest) follows the last signing, not the import date.
     /// Called from the project detail when a signing produces a signed IPA.

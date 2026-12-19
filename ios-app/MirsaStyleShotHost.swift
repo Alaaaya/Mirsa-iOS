@@ -46,6 +46,17 @@ struct MirsaStyleShotHost: View {
     private static let fixturePersonal: [PersonalLibraryApp] = (1...6).map(fixturePersonalApp)
 
     #if DEBUG
+    @MainActor
+    private static func registeredCertificateFixture() -> PersonalLibraryApp {
+        let app = fixturePersonalApp(1)
+        do {
+            try PersonalAppsLibrary.shared.registerStyleProjectFixture(app)
+        } catch {
+            preconditionFailure("Certificate UI fixture registration failed: \(error)")
+        }
+        return app
+    }
+
     /// Generated locally, no network and no arbitrary URL.
     private static let fixtureImage: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 600, height: 400)).image { c in
         UIColor.systemIndigo.setFill(); c.fill(CGRect(x: 0, y: 0, width: 600, height: 400))
@@ -70,7 +81,7 @@ struct MirsaStyleShotHost: View {
                 .frame(width: 320, height: 568)
                 .clipped()
                 .onAppear { vm.selectedTab = .apps }
-        case "certificate-parity-29": PersonalProjectDetailView(app: Self.fixturePersonalApp(1))
+        case "certificate-parity-29": PersonalProjectDetailView(app: Self.registeredCertificateFixture())
         case "store-preview-detail": ToolsStorePreviewShotHost(detail: true)
         case "store-preview-card": ToolsStorePreviewShotHost(detail: false)
         case "sources-ts-list": SourcesToolsStoreListHost()
