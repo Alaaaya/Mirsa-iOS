@@ -31,7 +31,7 @@ if __name__ == "__main__":
     assert current["CFBundleExecutable"] == "Mirsa", current["CFBundleExecutable"]
     assert executable == "Payload/Mirsa.app/Mirsa", executable
     assert current["CFBundleIdentifier"] == "com.alaa.mirsa"
-    assert current["CFBundleDisplayName"] == "Mirsa"
+    assert current["CFBundleDisplayName"] == "مرسى بلاس"
     if os.environ.get("GITHUB_RUN_NUMBER"):
         from stamp_ci_build import ci_build
         expected = ci_build(os.environ["GITHUB_RUN_NUMBER"], os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
