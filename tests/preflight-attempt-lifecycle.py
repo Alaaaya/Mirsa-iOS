@@ -63,7 +63,20 @@ enum SigningTools43Preflight {
 }
 struct Intake { func requireReady(loaded: Bool, library: Int) throws {} }
 struct Draft { var executablePreflight: Bool? = true }
-struct Library { func url(_ name: String) -> URL { URL(fileURLWithPath: "/" + name) } }
+// Names remain scan labels; the fixture owns one real project per editor.
+extension String {
+    var id: UUID { UUID(uuidString: "00000000-0000-0000-0000-000000000063")! }
+}
+struct Library {
+    let mutationFence = PersonalProjectMutationFence()
+    init() {
+        try! mutationFence.register("".id, policy: PersonalProjectPolicy()) {}
+    }
+    func beginMutation(for project: UUID) throws -> PersonalProjectMutationFence.Lease {
+        try mutationFence.begin(mutationFence.ticket(for: project))
+    }
+    func url(_ name: String) -> URL { URL(fileURLWithPath: "/" + name) }
+}
 @MainActor final class GlobalSigning {
     var running = false
     var starts = 0
@@ -223,6 +236,8 @@ with tempfile.TemporaryDirectory(prefix="preflight-lifecycle-") as tmp:
     swift.write_text(program)
     subprocess.run([sys.argv[1] if len(sys.argv) > 1 else "swiftc",
                     "-swift-version", "5", "-parse-as-library", str(swift),
+                    str(root / "ios-app/Apps/PersonalLibraryApp.swift"),
+                    str(root / "ios-app/Apps/PersonalProjectMutationFence.swift"),
                     str(root / "ios-app/Apps/PortableBackup43Ownership.swift"),
                     str(root / "ios-app/Apps/LocalFileServer43Core.swift"), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
