@@ -87,12 +87,13 @@ struct IPATweak: Sendable { var targetBundleIDs: [String]? = nil }
         do { _ = try await batch.start([], targets: targets); preconditionFailure("overlapping batch") } catch {}
         gate.release()
         try await until { !batch.running }
-        try await Task.sleep(nanoseconds: 150_000_000)
+        try await until { batch.entries.map(\.status) == [.succeeded, .succeeded, .failed] }
+        // Await the coalesced observable snapshot, not a scheduler-dependent sleep.
         precondition(visits.map(\.0) == [newest.id, middle.id])
         precondition(batch.entries.map(\.status) == [.succeeded, .succeeded, .failed])
         precondition(batch.entries.last?.error != nil && activeWorkers == 0)
         batch.clearFinished()
-        try await Task.sleep(nanoseconds: 120_000_000)
+        try await until { batch.entries.isEmpty }
         precondition(batch.entries.isEmpty)
 
         // Cancelling a utility job never releases its leases before the actual
@@ -108,7 +109,7 @@ struct IPATweak: Sendable { var targetBundleIDs: [String]? = nil }
         catch PersonalProjectMutationFence.AccessError.busy {}
         gate.release()
         try await until { !batch.running }
-        try await Task.sleep(nanoseconds: 120_000_000)
+        try await until { batch.entries.map(\.status) == [.succeeded, .cancelled, .cancelled] }
         precondition(batch.entries.map(\.status) == [.succeeded, .cancelled, .cancelled])
         precondition(visits.map(\.0) == [newest.id, middle.id] && activeWorkers == 0)
         // All leases actually drained.
@@ -123,7 +124,7 @@ struct IPATweak: Sendable { var targetBundleIDs: [String]? = nil }
         let failedFirst = try await failureBatch.start([], targets: fresh)
         precondition(!failedFirst)
         try await until { !failureBatch.running }
-        try await Task.sleep(nanoseconds: 120_000_000)
+        try await until { failureBatch.entries.map(\.status) == [.failed, .succeeded, .succeeded] }
         precondition(calls == [newest.id, middle.id, oldest.id])
         precondition(failureBatch.entries.map(\.status) == [.failed, .succeeded, .succeeded])
         do { _ = try await failureBatch.start([], targets: [fresh[0], fresh[0]]); preconditionFailure("duplicate target") } catch {}
