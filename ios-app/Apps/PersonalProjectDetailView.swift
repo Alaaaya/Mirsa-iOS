@@ -762,9 +762,9 @@ struct PersonalProjectDetailView: View {
         }
     }
     private func reloadButton() -> some View {
-        Button { loadTargets() } label: {
+        Button { cancelTargetDiscovery(); loadTargets() } label: {
             Label(targetsLoading ? tr("Reading app…", "عم أقرأ التطبيق…", ckb: "ئەپەکە دەخوێنرێتەوە…", kmr: "Sepan tê xwendin…") : tr("Reload targets", "إعادة تحميل الأهداف", ckb: "دووبارە بارکردنی ئامانجەکان", kmr: "Armancan ji nû ve bar bike"), systemImage: "arrow.clockwise")
-        }.disabled(targetsLoading)
+        }
     }
     @State private var replacementDiscovery = OriginalReplacementDiscovery()
     @State private var replacementTask: Task<Void, Never>?
@@ -1022,7 +1022,7 @@ struct PersonalProjectDetailView: View {
         do { projectTicket = try library.mutationTicket(for: app.id) }
         catch { targetsLoading = false; targetsError = error.localizedDescription; return }
         let fence = library.mutationFence
-        targetDiscovery.start(scan: {
+        targetDiscovery.startCancellable(scan: { cancellation in
                 let projectLease = try fence.begin(projectTicket)
                 defer { fence.end(projectLease) }
                 let ownership = PortableBackup43Ownership.shared
@@ -1031,17 +1031,18 @@ struct PersonalProjectDetailView: View {
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 try Task.checkCancellation()
-                defer { try? IPAEditorService.run("release_archive_reuse", input: stage) }
-                try IPAEditorService.extractWorkspace(input: input, output: stage)
+                // Target inspection is disposable, not a signing snapshot. Avoid
+                // pinning/copying/hashing the entire source into the persistent cache.
+                try IPAEditorService.run("extract", input: input, output: stage, cancellation: cancellation)
                 try Task.checkCancellation()
                 let app = try IPAEditorService.app(in: stage)
-                let list = try IPAEditorService.targets(app: app, scratch: stage)
+                let list = try IPAEditorService.targets(app: app, scratch: stage, cancellation: cancellation)
                 try Task.checkCancellation()
                 guard let main = list.first(where: { $0.kind == "main" })?.id else {
                     throw SideloadError.message(personalText("The app has no main executable.", "التطبيق ما فيه ملف تنفيذي رئيسي."))
                 }
                 let entries = comps.map { InjectionPlanEntry(id: $0.id, library: $0.url.path, target: main, method: .direct) }
-                let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries)
+                let caps = try IPAEditorService.injectionCapabilities(app: app, scratch: stage, entries: entries, cancellation: cancellation)
                 return (list, caps)
         }, complete: { result in
             guard let callbackLease = try? fence.begin(projectTicket) else {
@@ -1060,7 +1061,7 @@ struct PersonalProjectDetailView: View {
                 targetsError = nil
                 targetList = loaded.0; injectionCaps = loaded.1
             case .failure(InjectionTargetDiscovery.Failure.timeout):
-                let msg = personalText("Reading targets took too long. Retry using Reload targets. The previous scan must finish first.", "قراءة الأهداف طولت. جرّب إعادة تحميل الأهداف؛ لازم الفحص السابق يوقف أولاً.")
+                let msg = personalText("Target inspection timed out and was cancelled. Use Reload targets to try again.", "فحص الأهداف طول وأوقفناه. اضغط إعادة تحميل الأهداف لتجرّب مرة تانية.")
                 targetsError = msg; message = msg
             case .failure(InjectionTargetDiscovery.Failure.draining):
                 targetsError = personalText("The previous scan is still stopping. Retrying automatically…", "الفحص السابق لسه عم يوقف؛ جاري إعادة المحاولة تلقائياً…")
@@ -1232,14 +1233,21 @@ struct PersonalProjectDetailView: View {
             backgroundNotificationsSettings
             toggle(personalText("Strict profile match", "مطابقة صارمة للبروفايل"), personalText("Off: the app keeps its own ID and is signed with your selected profile (compatibility, install not guaranteed). On: reject apps the profile does not cover.", "طافي: التطبيق بيحافظ على معرّفه وبينوقّع ببروفايلك المختار (توافق، التثبيت مو مضمون). شغّال: بيرفض التطبيقات يلي البروفايل ما بيغطيها."), Binding(get: { draft.strictProfile ?? false }, set: { draft.strictProfile = $0 }), symbol: "checkmark.shield", color: .blue)
             toggle(personalText("Remove Watch app", "إزالة تطبيق الساعة"), personalText("Deletes the Watch folder before signing.", "بيحذف مجلد الساعة قبل التوقيع."), draftBinding(\.removeWatchApp), symbol: "applewatch", color: .purple)
-            toggle(personalText("Fix white/blank icon", "إصلاح الأيقونة البيضاء"), personalText("Flattens transparent icon PNGs onto black.", "بيحوّل أيقونات PNG الشفافة لخلفية سودا."), Binding(get: { draft.fixWhiteIcon ?? false }, set: { draft.fixWhiteIcon = $0 }), symbol: "square", color: .gray)
+            toggle(personalText("Fix white/blank icon", "إصلاح الأيقونة البيضاء"), personalText("Flattens transparent icon PNGs onto black.", "بيحوّل أيقونات PNG الشفافة لخلفية سودا."), Binding(get: { draft.fixWhiteIcon ?? false }, set: { draft.fixWhiteIcon = $0 }), symbol: "photo.fill", color: .gray)
             toggle(personalText("Fix dark icon (iOS 18)", "إصلاح الأيقونة الداكنة (iOS 18)"), personalText("Removes primary dark icon renditions only when a matching default exists. Other assets stay intact.", "بيشيل نسخة الأيقونة الداكنة إذا إلها نسخة افتراضية مطابقة. باقي صور التطبيق بتضل."), Binding(get: { draft.fixDarkIcon ?? false }, set: { draft.fixDarkIcon = $0 }), symbol: "moon", color: .yellow)
-            Picker(personalText("Default injection style (all projects)", "طريقة الحقن الافتراضية (كل المشاريع)"), selection: $globalInjectionMethod) {
-                ForEach(InjectionMethod.allCases, id: \.self) { method in
-                    Text(method.title).tag(method.rawValue)
-                }
+            HStack(spacing: 10) {
+                settingSymbol("slider.horizontal.3", color: .blue)
+                Text(personalText("Injection style", "نمط الحقن")).font(.subheadline)
+                Spacer(minLength: 8)
+                Picker(personalText("Injection style", "نمط الحقن"), selection: $globalInjectionMethod) {
+                    ForEach(InjectionMethod.allCases, id: \.self) { method in
+                        Text(method.title).tag(method.rawValue)
+                    }
+                }.pickerStyle(.menu).labelsHidden()
+                    .accessibilityIdentifier("project-global-injection-style")
             }
-            .accessibilityIdentifier("project-global-injection-style")
+            Text(personalText("Default for all projects. Per-add-on choices override it.", "افتراضي لكل المشاريع. اختيارك لكل إضافة بيتقدّم عليه."))
+                .font(.caption).foregroundStyle(.secondary)
             toggle(personalText("New tweaks first", "الإضافات الجديدة أولاً"), personalText("Injected libraries load before the app's own.", "المكتبات المحقونة بتتحمّل قبل مكتبات التطبيق."), Binding(get: { draft.newTweaksFirst ?? false }, set: { draft.newTweaksFirst = $0 }), symbol: "square.3.layers.3d.top.filled", color: .teal)
             HStack(spacing: 10) {
                 settingSymbol("gamecontroller", color: .red)

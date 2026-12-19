@@ -218,10 +218,10 @@ enum IPAEditorService {
         return pin
     }
 
-    static func targets(app: URL, scratch: URL) throws -> [(id: String, kind: String, label: String)] {
+    static func targets(app: URL, scratch: URL, cancellation: URL? = nil) throws -> [(id: String, kind: String, label: String)] {
         let out = scratch.appendingPathComponent("targets-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }
-        try run("targets", input: app, output: out)
+        try run("targets", input: app, output: out, cancellation: cancellation)
         guard let list = try RuntimeOriginalIPA.diagnosticParse(stage: "read-injection-targets", file: "targets.json", { try JSONSerialization.jsonObject(with: Data(contentsOf: out)) }) as? [[String: Any]] else { return [] }
         return list.compactMap { d in
             guard let id = d["id"] as? String, let kind = d["kind"] as? String else { return nil }
@@ -230,10 +230,10 @@ enum IPAEditorService {
     }
 
     /// Read-only backend capability inspection of an extracted .app. `entries` (id + library + main target) make the backend probe each component separately.
-    static func injectionCapabilities(app: URL, scratch: URL, entries: [InjectionPlanEntry]) throws -> InjectionCapabilities {
+    static func injectionCapabilities(app: URL, scratch: URL, entries: [InjectionPlanEntry], cancellation: URL? = nil) throws -> InjectionCapabilities {
         let out = scratch.appendingPathComponent("injcaps-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: out) }
-        try run("injection_capabilities", input: app, output: out, injections: entries)
+        try run("injection_capabilities", input: app, output: out, injections: entries, cancellation: cancellation)
         guard let size = try? out.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 4 * 1024 * 1024,
               let caps = InjectionCapabilities.parse(try Data(contentsOf: out)) else {
             throw SideloadError.message(archiveError("IPA editor failed."))

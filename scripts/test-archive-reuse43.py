@@ -52,6 +52,8 @@ base64="0.22"
     full_editor = (rust / "ipa_editor.rs").read_text()
     encryption_tests = full_editor.split("#[cfg(test)]\nmod signing_encryption_tests {", 1)[1].split("\n#[cfg(test)]\nmod large_binary_tests {", 1)[0]
     editor += "\n#[cfg(test)]\nmod signing_encryption_tests {" + encryption_tests
+    editor += "\n#[cfg(test)]\nmod target_cancellation63_tests {" + full_editor.split(
+        "#[cfg(test)]\nmod target_cancellation63_tests {", 1)[1]
     for name in ("archive_reuse", "plugin_replacement", "tweak_import", "fat_macho", "existing_libraries", "load_control", "hook_engine", "injection_methods", "tweak_targets", "signing_progress", "runtime_libraries"):
         (target / "src" / (name + ".rs")).write_text((rust / (name + ".rs")).read_text())
     # Existing tweak_import module's external tests are part of compilation.

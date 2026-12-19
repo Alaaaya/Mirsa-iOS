@@ -351,41 +351,56 @@ struct OriginalReplacementDiscovery: Sendable {
 
 // MARK: Bounded target discovery
 /// One native scan process-wide. A synchronous FFI call cannot be forcibly killed:
-/// timeout ends UI loading, but its lease stays held until the native call exits.
+/// Cancellation crosses the FFI boundary through a request-owned file token.
+/// Timeout ends UI loading; the lease stays held only until cooperative native exit.
 /// Retrying or reopening therefore cannot accumulate abandoned native workers.
 @MainActor final class InjectionTargetDiscovery {
     enum Failure: Error { case timeout, draining }
     private static var lease: UUID?
-    private static var onLeaseFree: [@MainActor () -> Void] = []
+    private static var onLeaseFree: [ObjectIdentifier: @MainActor () -> Void] = [:]
     private var ticket: UUID?
     private var worker: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
+    private var cancellation: InjectionScanCancellation?
 
     var hasActiveLease: Bool { Self.lease != nil }
 
     func whenLeaseAvailable(_ body: @escaping @MainActor () -> Void) {
         if Self.lease == nil { body() }
-        else { Self.onLeaseFree.append(body) }
+        else { Self.onLeaseFree[ObjectIdentifier(self)] = body }
     }
 
     func cancel() {
         ticket = nil
+        Self.onLeaseFree.removeValue(forKey: ObjectIdentifier(self))
+        cancellation?.cancel(); cancellation = nil
         deadline?.cancel(); deadline = nil
         worker?.cancel(); worker = nil
     }
 
     func start<Value: Sendable>(
-        timeoutNanoseconds: UInt64 = 60_000_000_000,
+        timeoutNanoseconds: UInt64 = 180_000_000_000,
         scan: @escaping @Sendable () throws -> Value,
+        complete: @escaping @MainActor (Result<Value, Error>) -> Void
+    ) {
+        startCancellable(timeoutNanoseconds: timeoutNanoseconds, scan: { _ in try scan() }, complete: complete)
+    }
+
+    func startCancellable<Value: Sendable>(
+        timeoutNanoseconds: UInt64 = 180_000_000_000,
+        scan: @escaping @Sendable (URL) throws -> Value,
         complete: @escaping @MainActor (Result<Value, Error>) -> Void
     ) {
         cancel()
         guard Self.lease == nil else { complete(.failure(Failure.draining)); return }
         let id = UUID()
         ticket = id; Self.lease = id
+        let token = InjectionScanCancellation()
+        cancellation = token
         let native = Task.detached(priority: .userInitiated) {
+            defer { token.finish() }
             try Task.checkCancellation()
-            let value = try scan()
+            let value = try scan(token.url)
             try Task.checkCancellation()
             return value
         }
@@ -395,12 +410,13 @@ struct OriginalReplacementDiscovery: Sendable {
             } onCancel: { native.cancel() }
             if Self.lease == id {
                 Self.lease = nil
-                let waiters = Self.onLeaseFree
+                let waiters = Array(Self.onLeaseFree.values)
                 Self.onLeaseFree.removeAll()
                 waiters.forEach { $0() }
             }
             guard ticket == id, !Task.isCancelled else { return }
             ticket = nil
+            cancellation = nil
             deadline?.cancel(); deadline = nil; worker = nil
             complete(result)
         }
@@ -408,9 +424,28 @@ struct OriginalReplacementDiscovery: Sendable {
             do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
             guard ticket == id else { return }
             ticket = nil
+            cancellation?.cancel(); cancellation = nil
             worker?.cancel()
             deadline = nil
             complete(.failure(Failure.timeout))
         }
+    }
+}
+
+/// The worker owns cleanup. Never remove a cancellation marker on timeout while
+/// native code can still be reading it, and never reuse a path for a later scan.
+private final class InjectionScanCancellation: @unchecked Sendable {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("mirsa-target-cancel-\(UUID().uuidString)")
+    private let lock = NSLock()
+    private var finished = false
+    func cancel() {
+        lock.lock(); defer { lock.unlock() }
+        guard !finished else { return }
+        _ = FileManager.default.createFile(atPath: url.path, contents: Data())
+    }
+    func finish() {
+        lock.lock(); defer { lock.unlock() }
+        finished = true
+        try? FileManager.default.removeItem(at: url)
     }
 }

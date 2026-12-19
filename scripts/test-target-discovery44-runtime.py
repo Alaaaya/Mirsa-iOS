@@ -108,6 +108,56 @@ func caps10() -> InjectionCapabilities {
         ui.start { caps10() }
         await wait { !ui.loading }
         guard case .success = ui.events.last! else { fatalError("retry failed") }
+        // Regression .63: cancellation must reach a synchronous native-style
+        // worker, release its lease, coalesce retries, and enable checked methods.
+        let cancellable = InjectionTargetDiscovery()
+        var timedOut = false
+        var reloaded = false
+        var retryStarts = 0
+        cancellable.startCancellable(timeoutNanoseconds: 40_000_000, scan: { marker -> InjectionCapabilities in
+            let until = Date().addingTimeInterval(1)
+            while !FileManager.default.fileExists(atPath: marker.path) {
+                precondition(Date() < until, "native cancellation marker never arrived")
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            // Model native unwind/cleanup, without overlapping a new worker.
+            Thread.sleep(forTimeInterval: 0.03)
+            throw CancellationError()
+        }) { result in
+            guard case .failure(InjectionTargetDiscovery.Failure.timeout) = result else { fatalError("timeout lost") }
+            timedOut = true
+        }
+        await wait { timedOut }
+        for _ in 0..<20 {
+            cancellable.whenLeaseAvailable {
+                retryStarts += 1
+                cancellable.startCancellable(scan: { _ in caps10() }) { result in
+                    guard case .success(let checked) = result else { fatalError("cancelled scan blocked reload") }
+                    precondition(checked.isEnabled(.direct, component: "a"))
+                    precondition(checked.isEnabled(.load_control, component: "a"))
+                    reloaded = true
+                }
+            }
+        }
+        await wait { reloaded }
+        precondition(retryStarts == 1, "reload waiters multiplied")
+        precondition(!cancellable.hasActiveLease)
+        // Explicit reload/hide cancels immediately, before the deadline.
+        var explicitFinished = false
+        cancellable.startCancellable(timeoutNanoseconds: 1_000_000_000, scan: { marker -> InjectionCapabilities in
+            let until = Date().addingTimeInterval(1)
+            while !FileManager.default.fileExists(atPath: marker.path) {
+                precondition(Date() < until)
+                Thread.sleep(forTimeInterval: 0.001)
+            }
+            throw CancellationError()
+        }) { _ in fatalError("cancelled screen received a stale callback") }
+        // Allow the worker to enter the synchronous section.
+        try! await Task.sleep(nanoseconds: 10_000_000)
+        cancellable.cancel()
+        cancellable.whenLeaseAvailable { explicitFinished = true }
+        await wait { explicitFinished }
+        precondition(!cancellable.hasActiveLease)
         // Production resolver, plan, persistence, explicit reset, legacy saved targets.
         var methods: [String:String]? = ["explicit":"direct"]
         var targets: [String:String]? = ["legacy":"ext2", "explicit":"main"]
@@ -139,6 +189,18 @@ func caps10() -> InjectionCapabilities {
 view = (root/"ios-app/Apps/PersonalProjectDetailView.swift").read_text()
 assert ".onDisappear { cancelTargetDiscovery(); cancelPreflight(); cancelReplacementDiscovery();" in view
 assert "targetDiscoveryContext == context" in view
+assert 'Button { cancelTargetDiscovery(); loadTargets() }' in view
+scan_view = view[view.index("    private func loadTargets("):view.index("    private var loaderOn:")]
+assert 'targetDiscovery.startCancellable(scan: { cancellation in' in scan_view
+assert 'extractWorkspace' not in scan_view
+assert 'cancellation: cancellation' in scan_view
+assert 'previous scan must finish first' not in view
+service = (root/"ios-app/Apps/IPAEditorService.swift").read_text()
+assert 'try run("targets", input: app, output: out, cancellation: cancellation)' in service
+assert 'try run("injection_capabilities", input: app, output: out, injections: entries, cancellation: cancellation)' in service
+assert 'settingSymbol("slider.horizontal.3", color: .blue)' in view
+assert 'Text(personalText("Injection style", "نمط الحقن")).font(.subheadline)' in view
+assert 'symbol: "photo.fill"' in view
 assert "options.useLoader = InjectionMethodStore.defaultMethod(direct: draft.directInjection) == .load_control" in view
 assert "systemImage: configured && m == current" in view
 assert "resetInjectionOverride(comp.id)" in view

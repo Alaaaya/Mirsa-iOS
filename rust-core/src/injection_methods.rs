@@ -5,7 +5,7 @@ use super::*;
 use serde::Serialize;
 
 fn thin(path: &Path, library: bool) -> Result<()> {
-    let bytes = read_macho(path)?;
+    let bytes = read_macho_ro(path)?;
     if bytes.get(..4) != Some(&[0xcf, 0xfa, 0xed, 0xfe]) {
         return Err("shared_unsupported_fat_or_abi".into());
     }
@@ -92,13 +92,24 @@ pub(super) fn capabilities_for(app:&Path,items:&[tweak_targets::Injection],out:&
     let extensions:Vec<_>=targets.iter().filter(|t|t.kind=="extension").collect();
     if extensions.len()>64{return Err("capability_extension_limit".into())}
     let mut scratch = if items.is_empty() { None } else { Some(CapabilityScratch::new(app)?) };
+    // The same verified app graph applies to every imported component. Build
+    // each main/extension pair once, rather than once per tweak and pair.
+    let shared_pairs: Vec<_> = extensions.iter().map(|extension| {
+        target_checkpoint()?;
+        let processes = vec![main.id.clone(), extension.id.clone()];
+        let candidates = shared_candidates(app, &processes);
+        target_checkpoint()?;
+        Ok((processes, candidates))
+    }).collect::<Result<_>>()?;
     let mut components=Vec::new();
     for item in items {
+        target_checkpoint()?;
         let mut methods=Vec::new();
         let mut eligible=serde_json::Map::new();
         for method in ["direct","load_control","separate_extension"] {
             let mut ids=Vec::new();let mut reason=None;
             for target in &targets {
+                target_checkpoint()?;
                 if method=="load_control" && target.kind=="framework" {continue}
                 if method=="separate_extension" && target.kind!="extension" {continue}
                 let mut probe=item.clone();probe.method=Some(method.into());
@@ -112,18 +123,18 @@ pub(super) fn capabilities_for(app:&Path,items:&[tweak_targets::Injection],out:&
         let mut verified=Vec::new();let mut shared_reason=None;
         // Each actual main+appex pair is inspected independently. Unselected
         // extensions cannot hide valid shared targets. No combinatorial subsets.
-        for extension in &extensions {
-            let processes=vec![main.id.clone(),extension.id.clone()];
-            match shared_candidates(app,&processes) {
+        for (processes, candidates) in &shared_pairs {
+            target_checkpoint()?;
+            match candidates {
                 Ok(candidates)=>for id in candidates {
                     let mut probe=item.clone();probe.method=Some("shared_library".into());
                     probe.target=main.id.clone();probe.targets=processes.clone();probe.shared_target=Some(id.clone());
                     match scratch.as_mut().ok_or("Missing capability workspace")?.probe(&probe)? {
-                        Ok(())=>verified.push(Candidate{id:id.clone(),label:id,processes:processes.clone()}),
+                        Ok(())=>verified.push(Candidate{id:id.clone(),label:id.clone(),processes:processes.clone()}),
                         Err(e)=>shared_reason=Some(e)
                     }
                 },
-                Err(e)=>shared_reason=Some(e)
+                Err(e)=>shared_reason=Some(e.clone())
             }
         }
         let enabled=!verified.is_empty();
@@ -192,6 +203,7 @@ impl CapabilityScratch {
         let mut entries = HashSet::new();
         let mut code = Vec::new();
         for file in files {
+            target_checkpoint()?;
             let rel = file.strip_prefix(&original).map_err(err)?.to_path_buf();
             if file.is_file() {
                 let mut head = [0;4];
@@ -217,6 +229,7 @@ impl CapabilityScratch {
         // not leave imported files or empty directories from failed injections.
         current.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
         for file in current {
+            target_checkpoint()?;
             let rel = file.strip_prefix(&self.work).map_err(err)?;
             if !self.entries.contains(rel) {
                 if file.is_dir() { fs::remove_dir(&file).map_err(err)?; }
@@ -224,11 +237,12 @@ impl CapabilityScratch {
             }
         }
         for rel in &self.code {
+            target_checkpoint()?;
             let original = self.original.join(rel);
             let dest = self.work.join(rel);
             // Streaming byte comparison bounds memory independently of app size.
             if !same_file_bytes(&original, &dest)? {
-                fs::copy(&original, &dest).map_err(err)?;
+                target_copy_file(&original, &dest).map_err(err)?;
             }
         }
         Ok(())
@@ -236,6 +250,7 @@ impl CapabilityScratch {
     // Outer failure means rollback failed: abort the entire capability result,
     // rather than accidentally treating a dirty scratch as another disabled method.
     fn probe(&mut self, item: &tweak_targets::Injection) -> Result<Result<()>> {
+        target_checkpoint()?;
         #[cfg(test)]
         if LEGACY_PROBES.with(|v| v.get()) { return Ok(legacy_probe_method(&self.original, item)); }
         if item.replacement.is_some() {
@@ -253,6 +268,7 @@ fn same_file_bytes(a: &Path, b: &Path) -> Result<bool> {
     let mut left = [0u8;65536];
     let mut right = [0u8;65536];
     loop {
+        target_checkpoint()?;
         let n = a.read(&mut left).map_err(err)?;
         if n == 0 { return Ok(true); }
         b.read_exact(&mut right[..n]).map_err(err)?;

@@ -30,6 +30,53 @@ use std::{
 use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
 
 type Result<T> = std::result::Result<T, String>;
+// Only opt-in read-only target requests install this worker-local scope.
+// A Swift Task cancellation cannot interrupt synchronous Rust by itself.
+thread_local! {
+    static TARGET_CANCELLATION: std::cell::RefCell<Option<(PathBuf, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
+}
+struct TargetCancellationScope;
+impl TargetCancellationScope {
+    fn begin(path: &str) -> Self {
+        TARGET_CANCELLATION.with(|v| *v.borrow_mut() = if path.is_empty() { None } else {
+            Some((PathBuf::from(path), std::time::Instant::now() + std::time::Duration::from_secs(180)))
+        });
+        Self
+    }
+}
+impl Drop for TargetCancellationScope {
+    fn drop(&mut self) { TARGET_CANCELLATION.with(|v| *v.borrow_mut() = None); }
+}
+fn target_checkpoint() -> Result<()> {
+    TARGET_CANCELLATION.with(|v| {
+        if let Some((path, deadline)) = v.borrow().as_ref() {
+            if path.exists() || std::time::Instant::now() >= *deadline {
+                return Err("Target inspection cancelled".into());
+            }
+        }
+        Ok(())
+    })
+}
+fn target_copy<R: Read, W: io::Write>(reader: &mut R, writer: &mut W) -> io::Result<u64> {
+    if !TARGET_CANCELLATION.with(|v| v.borrow().is_some()) { return io::copy(reader, writer); }
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut bytes = 0;
+    loop {
+        target_checkpoint().map_err(io::Error::other)?;
+        let n = reader.read(&mut buffer)?;
+        if n == 0 { return Ok(bytes); }
+        writer.write_all(&buffer[..n])?;
+        bytes += n as u64;
+    }
+}
+fn target_copy_file(from: &Path, to: &Path) -> io::Result<u64> {
+    if !TARGET_CANCELLATION.with(|v| v.borrow().is_some()) { return fs::copy(from, to); }
+    let mut input = File::open(from)?;
+    let mut output = File::create(to)?;
+    let bytes = target_copy(&mut input, &mut output)?;
+    fs::set_permissions(to, input.metadata()?.permissions())?;
+    Ok(bytes)
+}
 // Diagnostics only. Keep .40 IO/buffering/compression/proof behavior unchanged.
 // Aggregate by phase, never print filenames or emit a log line per syscall.
 #[derive(Clone, Default)]
@@ -209,7 +256,7 @@ fn checked_write_limit<R: Read>(mut reader: R, path: &Path, size: u64, mode: u32
     // Read through EOF as before, so the ZIP reader still verifies its CRC.
     use std::io::Write;
     let mut out = io::BufWriter::with_capacity(1 << 20, out);
-    let copied = diagnostic_phase(13, || io::copy(&mut reader.by_ref().take(size + 1), &mut out)).map_err(err)?;
+    let copied = diagnostic_phase(13, || target_copy(&mut reader.by_ref().take(size + 1), &mut out)).map_err(err)?;
     out.flush().map_err(err)?;
     if copied != size {
         return Err("Truncated or oversized archive entry".into());
@@ -234,6 +281,7 @@ fn validate_zip<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<()> {
     let mut files = HashSet::new();
     let mut total = 0u64;
     for i in 0..zip.len() {
+            target_checkpoint()?;
         let f = zip.by_index(i).map_err(err)?;
         let p = relative(f.name())?;
         let key = p.to_string_lossy().to_lowercase();
@@ -305,6 +353,7 @@ fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool)
     if inspection {
         let mut app = None;
         for i in 0..zip.len() {
+            target_checkpoint()?;
             let f = zip.by_index(i).map_err(err)?;
             let p = relative(f.name())?;
             let c: Vec<_> = p.iter().collect();
@@ -345,6 +394,7 @@ fn extract_zip_options(input: &Path, dest: &Path, inspection: bool, reuse: bool)
     diagnostic_phase(8, || fresh_dir(dest))?;
     let result = (|| {
         for i in 0..zip.len() {
+            target_checkpoint()?;
             let mut f = zip.by_index(i).map_err(err)?;
             let rel = relative(f.name())?;
             if inspection && !selected.contains(&rel) { continue; }
@@ -384,6 +434,7 @@ fn extract_proof(input: &Path, dest: &Path, paths: &[String]) -> Result<()> {
     archive_reuse::validate_headers(&mut zip, &mut headers)?;
     let mut apps = HashSet::new();
     for i in 0..zip.len() {
+            target_checkpoint()?;
         let f = zip.by_index(i).map_err(err)?;
         let p = relative(f.name())?;
         let mut parts = p.components();
@@ -406,6 +457,7 @@ fn extract_proof(input: &Path, dest: &Path, paths: &[String]) -> Result<()> {
     let mut indices = Vec::new();
     let mut bytes = 0u64;
     for i in 0..zip.len() {
+            target_checkpoint()?;
         let f = zip.by_index(i).map_err(err)?;
         if selected.remove(&relative(f.name())?) {
             if f.is_dir() { return Err("Proof paths must be regular files".into()); }
@@ -434,10 +486,12 @@ pub(crate) fn walk(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     walk_depth(root, out, 0)
 }
 fn walk_depth(root: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result<()> {
+    target_checkpoint()?;
     if depth > 64 {
         return Err("Directory tree is too deep".into());
     }
     for entry in fs::read_dir(root).map_err(err)? {
+        target_checkpoint()?;
         let p = entry.map_err(err)?.path();
         let m = fs::symlink_metadata(&p).map_err(err)?;
         if m.file_type().is_symlink() || !(m.is_dir() || m.is_file()) {
@@ -1019,6 +1073,7 @@ impl AsRef<[u8]> for MachBytes { fn as_ref(&self)->&[u8] { self } }
 /// reading a hundreds-of-MB executable (TikTok) never spikes RAM. Only the
 /// pages the caller actually touches (header, signature) become resident.
 pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
+    target_checkpoint()?;
     // #51: name the file — a bare "os error 2" hid which binary was missing.
     let mut input = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
     let size=input.metadata().map_err(err)?.len();
@@ -1031,7 +1086,7 @@ pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
     }
     let mut snapshot=tempfile::tempfile_in(p.parent().ok_or("Missing Mach-O parent")?)
         .map_err(|_| "Mach-O editing storage unavailable")?;
-    let copied=io::copy(&mut input.by_ref().take(size+1),&mut snapshot)
+    let copied=target_copy(&mut input.by_ref().take(size+1),&mut snapshot)
         .map_err(|_| "Mach-O editing storage unavailable")?;
     if copied!=size {return Err("Mach-O changed while reading".into())}
     // SAFETY: tempfile is unlinked and exclusively owned here. Its descriptor
@@ -1051,6 +1106,7 @@ pub(crate) fn read_macho(p: &Path) -> Result<MachBytes> {
 /// file is never written through this mapping. Use read_macho when the bytes
 /// will be mutated (injection / signing rewrite).
 pub(crate) fn read_macho_ro(p: &Path) -> Result<MachBytes> {
+    target_checkpoint()?;
     // #51: name the file — a bare "os error 2" hid which binary was missing.
     let mut input = File::open(p).map_err(|e| format!("Cannot open Mach-O {}: {e}", p.display()))?;
     let size=input.metadata().map_err(err)?.len();
@@ -1626,6 +1682,7 @@ fn dependency_target(
     names.get(base).cloned().ok_or_else(|| format!("Missing dependency: {dep}. Import its compatible dylib/framework yourself."))
 }
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    target_checkpoint()?;
     let m = fs::symlink_metadata(from).map_err(|e| io_err(from, "stat", e))?;
     if m.file_type().is_symlink() {
         return Err("Framework symlinks are unsupported".into());
@@ -1637,7 +1694,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
             copy_tree(&e.path(), &to.join(e.file_name()))?;
         }
     } else if m.is_file() {
-        fs::copy(from, to).map_err(|e| format!("Cannot copy {} to {}: {e}", from.display(), to.display()))?;
+        target_copy_file(from, to).map_err(|e| format!("Cannot copy {} to {}: {e}", from.display(), to.display()))?;
     } else {
         return Err("Special files are unsupported".into());
     }
@@ -2145,6 +2202,11 @@ struct Request {
     signing_options: crate::personal_sign::Options,
 }
 fn run(r: Request) -> Result<crate::personal_sign::Verification> {
+    let _target_cancellation = TargetCancellationScope::begin(
+        if matches!(r.operation.as_str(), "extract" | "targets" | "injection_capabilities") {
+            &r.cancellation_path
+        } else { "" });
+    target_checkpoint()?;
     match r.operation.as_str() {
         #[cfg(test)]
         "__test_worker_panic" => panic!("synthetic worker panic"),
@@ -3633,5 +3695,65 @@ mod large_binary_tests {
         let live_deps: Vec<_> = deps.iter().filter(|d| d.to_ascii_lowercase().contains("mirsaliveedit.dylib")).collect();
         assert_eq!(live_deps, vec!["@loader_path/Frameworks/MirsaLiveEdit.dylib"]);
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod target_cancellation63_tests {
+    use super::*;
+    fn ffi_json(request: serde_json::Value) -> serde_json::Value {
+        let request = CString::new(request.to_string()).unwrap();
+        let ptr = unsafe { al_ipa_editor_run(request.as_ptr()) };
+        assert!(!ptr.is_null());
+        let owned = unsafe { CString::from_raw(ptr) };
+        serde_json::from_slice(owned.as_bytes()).unwrap()
+    }
+    #[test]
+    fn cancel_interrupts_stream_and_deadline_without_leaking_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("cancel");
+        let scope = TargetCancellationScope::begin(marker.to_str().unwrap());
+        struct CancelOnRead { marker: PathBuf, reads: usize }
+        impl Read for CancelOnRead {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.reads += 1;
+                fs::write(&self.marker, [])?;
+                buffer.fill(7);
+                Ok(buffer.len())
+            }
+        }
+        let mut source = CancelOnRead { marker: marker.clone(), reads: 0 };
+        assert!(target_copy(&mut source, &mut io::sink()).is_err());
+        assert_eq!(source.reads, 1, "cancel must stop at the next bounded chunk");
+        // Enumeration, extraction and scratch rollback all share the checkpoint.
+        assert!(walk(temp.path(), &mut Vec::new()).is_err());
+        fs::remove_file(&marker).unwrap();
+        TARGET_CANCELLATION.with(|v| v.borrow_mut().as_mut().unwrap().1 = std::time::Instant::now());
+        assert!(target_checkpoint().is_err(), "native hard deadline must work without Swift");
+        drop(scope);
+        assert!(target_checkpoint().is_ok(), "cancellation leaked into an unrelated operation");
+    }
+    #[test]
+    fn ffi_cancelled_extract_does_not_create_stage_and_fresh_retry_succeeds() {
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("cancel");
+        let input = temp.path().join("app.ipa");
+        let stage = temp.path().join("stage");
+        {
+            use std::io::Write;
+            let mut zip = ZipWriter::new(File::create(&input).unwrap());
+            zip.start_file("Payload/Test.app/test", SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"scan fixture").unwrap();
+            zip.finish().unwrap();
+        }
+        fs::write(&marker, []).unwrap();
+        let request = serde_json::json!({"operation":"extract","input":input,"output":stage,"cancellation_path":marker});
+        let failed = ffi_json(request.clone());
+        assert_eq!(failed["ok"], false);
+        assert!(!stage.exists());
+        fs::remove_file(&marker).unwrap();
+        let retried = ffi_json(request);
+        assert_eq!(retried["ok"], true, "{retried}");
+        assert_eq!(fs::read(stage.join("Payload/Test.app/test")).unwrap(), b"scan fixture");
     }
 }

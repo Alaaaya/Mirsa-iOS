@@ -25,7 +25,7 @@ pub(super) fn targets(app:&Path)->Result<Vec<Target>>{
  let mut result=Vec::new();
  for p in std::iter::once(app.clone()).chain(files.into_iter().filter(|p|p.is_dir() && matches!(p.extension().and_then(|s|s.to_str()),Some("appex"|"framework")))) {
   let ex=executable(&p)?;let path=p.join(&ex);
-  macho(read_macho(&path)?,p.extension().and_then(|s|s.to_str())==Some("framework"))?;
+  macho(read_macho_ro(&path)?,p.extension().and_then(|s|s.to_str())==Some("framework"))?;
   let id=path.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 target")?.to_owned();
   result.push(Target{id,kind:if p==app{"main"}else if p.extension().and_then(|s|s.to_str())==Some("appex"){"extension"}else{"framework"}.into(),label:ex});
  }
@@ -196,6 +196,7 @@ pub(super) fn inject_plan_in_place_with_options(app:&Path,items:&[Injection],ord
 /// the actual size, with the "Limit exceeded: " prefix the Swift side passes
 /// through verbatim so the numbers reach the user.
 fn checked_tree_limits(root: &Path, file_limit: u64, total_limit: u64) -> Result<()> {
+    target_checkpoint()?;
     let m = fs::symlink_metadata(root).map_err(err)?;
     if m.file_type().is_symlink() || !(m.is_file() || m.is_dir()) {
         return Err("Links or special files not supported".into());
@@ -211,6 +212,7 @@ fn checked_tree_limits(root: &Path, file_limit: u64, total_limit: u64) -> Result
     let mut names = BTreeMap::new();
     let mut total = 0u64;
     for p in files {
+        target_checkpoint()?;
         let rel = p.strip_prefix(root).map_err(err)?.to_str().ok_or("Non UTF8 tree path")?.to_owned();
         relative(&rel)?;
         if names.insert(rel.to_lowercase(), rel.clone()).is_some() {
