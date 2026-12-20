@@ -11,9 +11,9 @@ def body(src, start, end="\n    }\n"):
     return "\n".join(l for l in b.splitlines() if not l.strip().startswith("//"))
 
 class SelfRenewSourceTests(unittest.TestCase):
-    def test_refresh_reinstalls_running_bundle_only(self):
-        b = body(NATIVE, "func refresh(store: AppsStore, vm: AppViewModel) async throws {")
-        self.assertIn("await store.installSelf(vm: vm, from: nil, feedback: false)", b)
+    def test_refresh_renews_running_bundle_only(self):
+        b = body(NATIVE, "func refresh(store: AppsStore, vm: AppViewModel, returnWhenAccepted: Bool = false) async throws {")
+        self.assertIn("await store.installSelf(vm: vm, from: nil, feedback: false, returnWhenAccepted: returnWhenAccepted)", b)
         self.assertIn("recordPending(", b)
         self.assertLess(b.index("recordPending("), b.index("installSelf("))
         for forbidden in ["URLSession", "download", "Keychain.", "SecItem", "MirsaNativeHandoff", "uninstall", "revoke"]:
@@ -23,7 +23,7 @@ class SelfRenewSourceTests(unittest.TestCase):
 
     def test_installself_still_copies_bundle_main_and_keeps_bundle_id(self):
         store = (ROOT / "ios-app/Apps/AppsStore.swift").read_text()
-        b = body(store, "func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true) async {", "\n    /// Turn the raw")
+        b = body(store, "func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true,", "\n    /// Turn the raw")
         self.assertIn("try fm.copyItem(at: source ?? Bundle.main.bundleURL, to: copy)", b)
         self.assertIn("try SelfInstallIdentity44.prepare(copy: copy, running: Bundle.main.bundleURL,", b)
         self.assertIn("runningID: Bundle.main.bundleIdentifier, setup: Self.isSetupMode,", b)
@@ -34,15 +34,15 @@ class SelfRenewSourceTests(unittest.TestCase):
     def test_mirsa_runs_last_and_only_when_due(self):
         run = NATIVE.split("static func run(", 1)[1].split("private static func containerLine", 1)[0]
         self.assertLess(run.index("refreshAllDetailed"), run.index("MirsaNativeRefresh.shared.refresh"))
-        self.assertLess(run.index("store.resign(app)"), run.index("MirsaNativeRefresh.shared.refresh"))
+        self.assertLess(run.index("store.resign(app, editBeforeSigning: false)"), run.index("MirsaNativeRefresh.shared.refresh"))
         self.assertIn("guard let w = withinDays, let own = store.ownExpiry else { return true }", run)
-        self.assertIn("let ok = selfOK && report.failed.isEmpty && containersOK", run)
+        self.assertIn("!pendingSelf && selfOK && report.failed.isEmpty && containersOK", run)
 
     def test_receipt_requires_new_profile_and_later_expiry(self):
         d = body(NATIVE, "static func decide(pending: [String: Any]?, currentUUID: String?, currentExpiry: Date?) -> Outcome {")
         self.assertIn("guard let pending else { return .none }", d)
-        self.assertIn("old == uuid { return .notRenewed }", d)
-        self.assertIn("exp.timeIntervalSince1970 <= oldExp { return .notRenewed }", d)
+        self.assertIn("old.caseInsensitiveCompare(uuid) != .orderedSame", d)
+        self.assertIn("exp.timeIntervalSince1970 > oldExp else { return .notRenewed }", d)
         self.assertEqual(d.count(".renewed("), 1)
         self.assertIn("clearPending()", body(NATIVE, "static func consume(currentExpiry: Date?) -> Outcome {"))
 

@@ -1,4 +1,4 @@
-"""Exercise the exact build 64 gate using synthetic package metadata only."""
+"""Exercise the exact build 65 gate using synthetic package metadata only."""
 import json
 import pathlib
 import plistlib
@@ -14,7 +14,7 @@ EXT = 'Payload/Mirsa.app/PlugIns/Widget.appex/Info.plist'
 
 class ReleaseMetadataTests(unittest.TestCase):
     def run_gate(self, mutate=lambda p: None, accepted=False):
-        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '2.9.12', 'CFBundleVersion': '8.544.64'}
+        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '2.9.13', 'CFBundleVersion': '8.544.65'}
         extension = dict(main, CFBundleIdentifier='com.alaa.mirsa.widget')
         entries = {APP: main, EXT: extension}
         mutate(entries)
@@ -27,7 +27,7 @@ class ReleaseMetadataTests(unittest.TestCase):
             self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
             if accepted:
                 proof = json.loads(result.stdout)
-                self.assertEqual(proof['build'], '8.544.64')
+                self.assertEqual(proof['build'], '8.544.65')
                 self.assertEqual(proof['checkedMainAndExtensions'], 2)
                 self.assertEqual(proof['bytes'], path.stat().st_size)
 
@@ -36,7 +36,7 @@ class ReleaseMetadataTests(unittest.TestCase):
 
     def test_wrong_or_missing_versions_rejected_for_both_bundles(self):
         for name in (APP, EXT):
-            for key, bad_values in [('CFBundleVersion', ('8.544.63', '8.544.65', None)), ('CFBundleShortVersionString', ('2.9.11', '2.9.13', None))]:
+            for key, bad_values in [('CFBundleVersion', ('8.544.64', '8.544.66', None)), ('CFBundleShortVersionString', ('2.9.12', '2.9.14', None))]:
                 for value in bad_values:
                     with self.subTest(name=name, key=key, value=value):
                         def mutate(entries):
