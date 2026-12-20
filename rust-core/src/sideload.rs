@@ -624,6 +624,25 @@ async fn install(
         crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
     }
 
+    // Renewal of the executing Mirsa is complete after misagent acknowledges
+    // every fresh authorized profile. Never upload/reinstall our running IPA.
+    if install_intent == "selfRenew54" {
+        let profiles = crate::personal_sign::install_identity::self_renew_profiles(&signed, &team.team_id)?;
+        progress(0.5, "Installing");
+        let selected: Vec<&[u8]> = profiles.iter().map(Vec::as_slice).collect();
+        install_profiles_on_tunnel(&mut tunnel, &selected).await?;
+        progress(1.0, "Done");
+        return Ok(serde_json::json!({
+            "install_accepted": true,
+            "profile_only": true,
+            "bundle_id": bundle_id,
+            "name": "Mirsa",
+            "version": info.get("CFBundleShortVersionString").and_then(|v| v.as_string()).unwrap_or_default(),
+            "expires": expires,
+            "team_id": team.team_id,
+        }));
+    }
+
     progress(0.5, "Installing");
     let p4 = progress.clone();
     let cb = move |pct: u64| p4(0.5 + (pct as f64 / 100.0) * 0.5, "Installing");
@@ -1273,11 +1292,17 @@ where
 /// Install only the already-authorized public profiles used by personal signing.
 /// Uses the same RSD/Lockdown misagent connector as the device profile tools.
 pub(crate) async fn install_personal_profiles(pairing: &[u8], profiles: &[&[u8]]) -> Result<(), String> {
-    use idevice::services::misagent::MisagentClient;
     let _guard = install_lock().lock().await;
     let logger = Logger { cb: None, ctx: std::ptr::null_mut() };
     let mut tunnel = exploit::connect_tunnel(pairing, &logger).await?;
-    let mut client: MisagentClient = dev_connect(&mut tunnel).await?;
+    install_profiles_on_tunnel(&mut tunnel, profiles).await
+}
+
+// Caller already owns install_lock. Reuse the connected tunnel rather than
+// recursively taking that lock or opening another relay connection.
+async fn install_profiles_on_tunnel(tunnel: &mut AppDeviceTunnel, profiles: &[&[u8]]) -> Result<(), String> {
+    use idevice::services::misagent::MisagentClient;
+    let mut client: MisagentClient = dev_connect(tunnel).await?;
     let mut installed = client.copy_all().await.map_err(|e| format!("misagent: {e:?}"))?;
     for profile in profiles {
         if installed.iter().any(|p| p.as_slice() == *profile) { continue; }

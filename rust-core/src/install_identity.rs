@@ -418,6 +418,35 @@ pub(crate) async fn preflight_setup(root: &Path, tunnel: &mut AppDeviceTunnel, l
     expected: &signing::Snapshot) -> Result<(), String> {
     preflight_with_setup(root, tunnel, logger, Some(expected), false).await
 }
+// Called only after the installed-running-bundle identity preflight succeeds.
+// Collect every non-framework profile, including extensions. Fail closed before
+// any misagent mutation when a node/team/expiry is outside this Mirsa renewal.
+pub(crate) fn self_renew_profiles(root: &Path, team: &str) -> Result<Vec<Vec<u8>>, String> {
+    let nodes = signed_identities(root).map_err(|r| r.to_owned())?;
+    let main = nodes[0].id.clone();
+    let expected = format!("com.alaa.mirsa.{team}");
+    if main != "com.alaa.mirsa" && main != expected {
+        return Err("Profile-only renewal is restricted to Mirsa itself.".into());
+    }
+    let prefix = format!("{main}.");
+    let now = std::time::SystemTime::now();
+    let mut profiles = Vec::new();
+    for node in nodes {
+        if (node.id != main && !node.id.starts_with(&prefix)) || node.identity.team.as_deref() != Some(team) {
+            return Err("Self-renewal profile identity or team differs.".into());
+        }
+        let path = root.join(&node.relative_path).join("embedded.mobileprovision");
+        let profile = read_profile_checked(&path).map_err(str::to_owned)?;
+        let expiry = profile.plist().get("ExpirationDate").and_then(Value::as_date)
+            .map(std::time::SystemTime::from);
+        if !expiry.is_some_and(|date| date > now) {
+            return Err("Self-renewal profile is expired or missing its expiry.".into());
+        }
+        profiles.push(std::fs::read(path).map_err(|e| format!("Read renewal profile: {e}"))?);
+    }
+    Ok(profiles)
+}
+
 pub(crate) async fn preflight_self_renew(root: &Path, tunnel: &mut AppDeviceTunnel, logger: &Logger) -> Result<(), String> {
     preflight_with_setup(root, tunnel, logger, None, true).await
 }
