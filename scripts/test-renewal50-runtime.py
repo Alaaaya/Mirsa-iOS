@@ -45,6 +45,8 @@ struct ManagedApp { let name: String; let location: Location }
     var busy: String?
     var installedSelfBundleID: String?
     var selfRenewAccepted = false
+    // Legacy reinstall fixture; profile-only success has its own .65 harness.
+    var selfRenewProfileOnly = false
     var apps: [ManagedApp] = []
     var report = RefreshReport()
     var changedContainers: [ContainerResignResult] = []
