@@ -31,8 +31,8 @@ REVIEWED43 = {
             '    SWIFT_VERSION: "5.0"\n'
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
-            '    MARKETING_VERSION: "2.9.12"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.64"\n',
+            '    MARKETING_VERSION: "2.9.13"\n'
+            '    CURRENT_PROJECT_VERSION: "8.544.65"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
@@ -154,16 +154,24 @@ class Glass(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(reviewed43_expected(path), (ROOT/path).read_text())
 
-    def test_release64_version_delta_is_exact(self):
+    def test_release65_version_delta_is_exact(self):
         expected = reviewed43_expected("project.yml")
-        version = '    CURRENT_PROJECT_VERSION: "8.544.64"\n'
+        version = '    CURRENT_PROJECT_VERSION: "8.544.65"\n'
         self.assertEqual(expected.count(version), 1)
         self.assertEqual(expected, (ROOT/"project.yml").read_text())
         for replacement in ['', version + version,
-                            version.replace("8.544.64", "8.544.63"),
-                            version.replace("8.544.64", "8.544.65")]:
+                            version.replace("8.544.65", "8.544.64"),
+                            version.replace("8.544.65", "8.544.66")]:
             with self.subTest(replacement=replacement):
                 self.assertNotEqual(expected, expected.replace(version, replacement, 1))
+
+        marketing = '    MARKETING_VERSION: "2.9.13"\n'
+        self.assertEqual(expected.count(marketing), 1)
+        for replacement in ["", marketing + marketing,
+                            marketing.replace("2.9.13", "2.9.12"),
+                            marketing.replace("2.9.13", "2.9.14")]:
+            with self.subTest(marketing=replacement):
+                self.assertNotEqual(expected, expected.replace(marketing, replacement, 1))
 
     def test_standalone_target_delta_rejects_partial_or_extra_exclusions(self):
         expected = reviewed43_expected("project.yml")
