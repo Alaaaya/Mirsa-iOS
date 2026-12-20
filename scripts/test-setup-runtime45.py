@@ -51,7 +51,37 @@ with tempfile.TemporaryDirectory(prefix='setup-runtime45-') as tmp:
     prefix='use plist::{Dictionary,Value}; use std::collections::{BTreeSet,HashMap};\n'
     walk_source=(src/'ipa_editor.rs').read_text()
     walk = 'mod ipa_editor { use std::{path::{Path,PathBuf},fs}; type Result<T> = std::result::Result<T,String>; fn err(e:impl std::fmt::Display)->String { e.to_string() }\n'
+    # Keep the production worker-local cancellation scope and checkpoint intact.
+    # walk_depth now depends on them even when Setup has no opt-in scope.
+    walk += walk_source[walk_source.index('thread_local! {'):walk_source.index('fn target_copy<')]
     walk += re.search(r'const ENTRY_LIMIT[^;]+;',walk_source).group(0)+'\n'
-    walk += 'pub(crate) '+function(walk_source,'walk')+'\n'+function(walk_source,'walk_depth')+'\n}\n'
+    walk += 'pub(crate) '+function(walk_source,'walk')+'\n'+function(walk_source,'walk_depth')+'\n'
+    walk += r'''
+#[cfg(test)] mod cancellation_fixture_tests {
+    use super::*;
+    #[test]
+    fn actual_walk_honors_marker_deadline_and_scope_reset() {
+        let root = std::env::temp_dir().join(format!("setup-walk-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&root).unwrap();
+        let marker = root.join("cancel");
+        fs::write(root.join("owned-fixture"), b"fixture").unwrap();
+        assert!(walk(&root, &mut Vec::new()).is_ok());
+        let scope = TargetCancellationScope::begin(marker.to_str().unwrap());
+        assert!(walk(&root, &mut Vec::new()).is_ok());
+        fs::write(&marker, []).unwrap();
+        assert_eq!(walk(&root, &mut Vec::new()).unwrap_err(), "Target inspection cancelled");
+        // Direct recursive entry must honor the same production checkpoint.
+        assert_eq!(walk_depth(&root, &mut Vec::new(), 1).unwrap_err(), "Target inspection cancelled");
+        fs::remove_file(&marker).unwrap();
+        TARGET_CANCELLATION.with(|v| v.borrow_mut().as_mut().unwrap().1 = std::time::Instant::now());
+        assert!(walk(&root, &mut Vec::new()).is_err());
+        drop(scope);
+        assert!(walk(&root, &mut Vec::new()).is_ok());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+'''
+    walk += '\n}\n'
     (p/'src/lib.rs').write_text(walk+'mod personal_sign { pub(crate) use crate::identity::Options; }\nmod identity {\n'+prefix+helpers+f'\n#[path="{src / "fresh_registration51.rs"}"] mod fresh_registration51;\n'+'\n'+core+'\n'+snapshot_module+f'\n#[path="{src / "install_identity_plan.rs"}"] mod plan;\n#[path="{src / "setup_install_route45.rs"}"] mod setup_route45;\n'+(ROOT/'tests/SetupRuntime45Tests.rs').read_text()+'\n}')
     subprocess.run(['cargo','test','--offline','--manifest-path',str(p/'Cargo.toml')],check=True,timeout=180)
