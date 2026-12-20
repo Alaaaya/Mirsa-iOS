@@ -1,28 +1,21 @@
 import Foundation
 
-/// Self-renewal re-signs and reinstalls the CURRENTLY INSTALLED Mirsa bundle
-/// with Mirsa's own Apple ID session and pairing record: the same existing
-/// installSelf path the in-app IPA update uses, with no downloaded IPA. Same
-/// bundle id/team/entitlements are required for in-place replacement, but are
-/// not by themselves proof that the session survives the replacement.
-/// iOS terminates Mirsa when the replacement lands, so a returned call is NOT a
-/// receipt; the receipt is checked on the next launch (MirsaSelfRenewReceipt).
+/// Self-renewal installs fresh authorized profiles through misagent without
+/// replacing the running app. Downloaded IPA updates keep their install path.
 @MainActor
 final class MirsaNativeRefresh {
     static let shared = MirsaNativeRefresh()
-    // Enabled at the owner's request after on-device in-place updates preserved
-    // the active session through builds .49, .51 and .52. The next-launch
-    // receipt still decides whether self-renewal actually completed.
+    // Uses the existing authenticated signing and paired-device identity gates.
     static let isReady = true
     private init() {}
     static var statusMessage: String {
-        tr5("Mirsa renews itself last. iOS closes Mirsa when the renewed copy is installed; reopen Mirsa to see the result.",
-            "مرسى بيجدّد حالو بالآخر. iOS بيسكّر مرسى لما تنزل النسخة المجدّدة؛ افتح مرسى من جديد لتشوف النتيجة.",
-            de: "Mirsa erneuert sich zuletzt selbst. iOS schließt Mirsa, sobald die erneuerte Kopie installiert ist; Mirsa erneut öffnen, um das Ergebnis zu sehen.",
-            ckb: "میرسا لە کۆتاییدا خۆی نوێ دەکاتەوە. iOS میرسا دادەخات کاتێک وەشانی نوێکراوە دادەمەزرێت؛ میرسا دووبارە بکەرەوە بۆ بینینی ئەنجام.",
-            kmr: "Mirsa herî dawî xwe nû dike. Dema kopiya nûkirî tê sazkirin iOS Mirsa digire; ji bo dîtina encamê Mirsa dîsa veke.")
+        tr5("Mirsa renews its profiles without closing or reinstalling the app.",
+            "مرسى بيجدّد البروفايلات بدون ما يسكّر أو يعيد تثبيت التطبيق.",
+            de: "Mirsa erneuert seine Profile, ohne die App zu schließen oder neu zu installieren.",
+            ckb: "میرسا پرۆفایلەکانی نوێ دەکاتەوە بەبێ داخستن یان دامەزراندنەوەی ئەپەکە.",
+            kmr: "Mirsa profîlên xwe nû dike bê girtin an ji nû ve sazkirina sepanê.")
     }
-    /// Re-sign + reinstall the running bundle. Throws on any recorded failure.
+    /// Renew the running bundle profiles. Throws on any recorded failure.
     func refresh(store: AppsStore, vm: AppViewModel, returnWhenAccepted: Bool = false) async throws {
         guard Self.isReady else {
             throw MirsaNativeRefreshError.failed("Self-renewal is paused while update session preservation is verified. Other app renewals are unchanged.")
@@ -42,7 +35,9 @@ final class MirsaNativeRefresh {
             throw MirsaNativeRefreshError.failed(tr5("No installation result was reported.", "ما وصلت نتيجة تثبيت.",
                 de: "Kein Installationsergebnis gemeldet.", ckb: "هیچ ئەنجامێکی دامەزراندن نەگەیشت.", kmr: "Tu encama sazkirinê nehat ragihandin."))
         }
-        // Pending receipt stays; the next launch confirms or reports it.
+        // Profile-only success is acknowledged synchronously by misagent.
+        // Old reinstall receipts still apply to older/non-profile install paths.
+        if store.selfRenewProfileOnly { MirsaSelfRenewReceipt.clearPending() }
     }
 }
 
@@ -102,7 +97,7 @@ enum MirsaSelfRenewReceipt {
 
 // One foreground coordinator for EXISTING controls, not a new AppIntent.
 // Existing managed-app/container operations retain their detailed results.
-// Self-renewal has no fallback and cannot report success in this build.
+// Profile-only self-renewal reports success after every misagent install succeeds.
 struct MirsaRenewalResult {
     let succeeded: Bool
     let message: String
@@ -184,14 +179,14 @@ enum MirsaRenewalCoordinator {
             lines.append(containerLine(result))
         }
         lines.insert(L.f("refresh.report.ok", renewed, attempted), at: 0)
-        // Mirsa itself goes LAST: iOS terminates this process when the renewed
-        // copy replaces it. Only when due (or when no window was given).
+        // Mirsa itself goes last, only when due (or no window was given).
         let selfDue: Bool = {
             guard let w = withinDays, let own = store.ownExpiry else { return true }
             return own.timeIntervalSinceNow <= Double(w) * 86_400
         }()
         var selfOK = true
         var pendingSelf = false
+        var completedSelf = false
         if selfDue, !includeSelf {
             lines.append(tr5("Mirsa needs opening Mirsa to renew itself. Other apps were renewed without replacing Mirsa.",
                 "تجديد مرسى بحاجة لفتح مرسى. تجدّدت التطبيقات الأخرى بدون إعادة تثبيت مرسى.",
@@ -206,9 +201,16 @@ enum MirsaRenewalCoordinator {
                 } else {
                     try await MirsaNativeRefresh.shared.refresh(store: store, vm: vm, returnWhenAccepted: returnWhenSelfAccepted)
                 }
-                // A returned call is not a receipt; the next launch confirms it.
-                pendingSelf = true
-                lines.append(deferSelfUntilReply ? MirsaShortcutSelfRenew61.queuedMessage : returnWhenSelfAccepted ? "Mirsa renewal accepted by the device. Completion will be checked next launch." : MirsaNativeRefresh.statusMessage)
+                if !deferSelfUntilReply && store.selfRenewProfileOnly {
+                    completedSelf = true
+                    renewed += 1
+                    attempted += 1
+                    lines.append("Mirsa: ✓")
+                    lines[0] = L.f("refresh.report.ok", renewed, attempted)
+                } else {
+                    pendingSelf = true
+                    lines.append(deferSelfUntilReply ? MirsaShortcutSelfRenew61.queuedMessage : MirsaNativeRefresh.statusMessage)
+                }
             } catch {
                 selfOK = false
                 lines.append(error.localizedDescription)
@@ -218,7 +220,7 @@ enum MirsaRenewalCoordinator {
         let ok = !Task.isCancelled && !pendingSelf && selfOK && report.failed.isEmpty && containersOK
         var result = MirsaRenewalResult(succeeded: ok, message: lines.joined(separator: "\n"))
         result.requested = report.attempted + containers.count + (selfDue && includeSelf ? 1 : 0)
-        result.attempted = attempted + (selfDue && includeSelf && !Task.isCancelled ? 1 : 0)
+        result.attempted = attempted + (selfDue && includeSelf && !Task.isCancelled && !completedSelf ? 1 : 0)
         result.completed = renewed
         result.failed = report.failed.count + containers.filter { if case .failed = $0.outcome { return true }; return false }.count + (selfOK ? 0 : 1)
         result.skipped = containers.filter { if case .skipped = $0.outcome { return true }; return false }.count

@@ -985,14 +985,25 @@ final class AppsStore: ObservableObject {
 
     /// Expiry of AirCard's own provisioning profile, when it has one.
     lazy var ownExpiry: Date? = {
-        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
-              let data = try? Data(contentsOf: url),
-              let s = String(data: data, encoding: .isoLatin1),
-              let a = s.range(of: "<?xml"), let b = s.range(of: "</plist>") else { return nil }
-        let xml = String(s[a.lowerBound..<b.upperBound])
-        guard let d = xml.data(using: .isoLatin1),
-              let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return nil }
-        return p["ExpirationDate"] as? Date
+        let embedded: Date? = {
+            guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+                  let data = try? Data(contentsOf: url),
+                  let s = String(data: data, encoding: .isoLatin1),
+                  let a = s.range(of: "<?xml"), let b = s.range(of: "</plist>") else { return nil }
+            let xml = String(s[a.lowerBound..<b.upperBound])
+            guard let d = xml.data(using: .isoLatin1),
+                  let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any] else { return nil }
+            return p["ExpirationDate"] as? Date
+        }()
+        // misagent renewal leaves embedded.mobileprovision untouched. Keep only
+        // a successful profile-install receipt scoped to this exact app build.
+        if let receipt = UserDefaults.standard.dictionary(forKey: "mirsa.selfRenew.profileReceipt"),
+           receipt["build"] as? String == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+           receipt["bundle"] as? String == Bundle.main.bundleIdentifier,
+           let expiry = receipt["expiry"] as? Double, expiry.isFinite, expiry > 0 {
+            return max(embedded ?? .distantPast, Date(timeIntervalSince1970: expiry))
+        }
+        return embedded
     }()
 
     /// The date shown on the hero ring: soonest real-app expiry, else AirCard's own.
@@ -2387,9 +2398,11 @@ final class AppsStore: ObservableObject {
     /// Container apps must be signed by the same team as the AirCard that loads
     /// them. This installs a copy of AirCard signed with the user's Apple ID.
     private(set) var selfRenewAccepted = false
+    private(set) var selfRenewProfileOnly = false
     func installSelf(vm: AppViewModel?, from source: URL? = nil, feedback: Bool = true,
                      returnWhenAccepted: Bool = false) async {
         selfRenewAccepted = false
+        selfRenewProfileOnly = false
         if returnWhenAccepted && (source != nil || Self.isSetupMode || MirsaInstallMode.ownCertificate) {
             error = "Background self-renew requires the installed Mirsa and its paired Apple ID session."
             return
@@ -2529,6 +2542,27 @@ final class AppsStore: ObservableObject {
                     }
                 }
             }.value
+            if o["profile_only"] as? Bool == true {
+                guard source == nil, !Self.isSetupMode,
+                      o["bundle_id"] as? String == Bundle.main.bundleIdentifier,
+                      let expiry = o["expires"] as? Double, expiry.isFinite,
+                      expiry > Date().timeIntervalSince1970 else {
+                    throw SideloadError.message("Self-renewal profile result is invalid.")
+                }
+                ownExpiry = Date(timeIntervalSince1970: expiry)
+                UserDefaults.standard.set([
+                    "build": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+                    "bundle": Bundle.main.bundleIdentifier ?? "",
+                    "expiry": expiry
+                ], forKey: "mirsa.selfRenew.profileReceipt")
+                MirsaSelfRenewReceipt.clearPending()
+                selfRenewProfileOnly = true
+                selfRenewAccepted = true
+                installedSelfBundleID = o["bundle_id"] as? String
+                needsRepair = false
+                activitySucceeded = true
+                return
+            }
             if returnWhenAccepted {
                 guard o["install_accepted"] as? Bool == true else {
                     throw SideloadError.message("The device did not acknowledge self-renewal.")
