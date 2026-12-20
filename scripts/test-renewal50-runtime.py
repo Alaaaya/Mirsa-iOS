@@ -47,6 +47,7 @@ struct ManagedApp { let name: String; let location: Location }
     var selfRenewAccepted = false
     // Legacy reinstall fixture; profile-only success has its own .65 harness.
     var selfRenewProfileOnly = false
+    var profileRenewalSucceeds = false
     var apps: [ManagedApp] = []
     var report = RefreshReport()
     var changedContainers: [ContainerResignResult] = []
@@ -66,7 +67,14 @@ struct ManagedApp { let name: String; let location: Location }
     func resign(_ app: ManagedApp, editBeforeSigning: Bool = false) async -> ContainerResignOutcome {
         resignCalls += 1; return outcomes.removeFirst()
     }
-    func installSelf(vm: AppViewModel?, from: URL?, feedback: Bool, returnWhenAccepted: Bool = false) async { installCalls += 1; if returnWhenAccepted { selfRenewAccepted = true; installedSelfBundleID = "fixture.mirsa" } }
+    func installSelf(vm: AppViewModel?, from: URL?, feedback: Bool, returnWhenAccepted: Bool = false) async {
+        installCalls += 1
+        selfRenewProfileOnly = profileRenewalSucceeds
+        if returnWhenAccepted || profileRenewalSucceeds {
+            selfRenewAccepted = true
+            installedSelfBundleID = "fixture.mirsa"
+        }
+    }
 }
 '''
 checks = r'''

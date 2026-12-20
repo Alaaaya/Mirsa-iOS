@@ -209,7 +209,7 @@ enum MirsaRenewalCoordinator {
                     lines[0] = L.f("refresh.report.ok", renewed, attempted)
                 } else {
                     pendingSelf = true
-                    lines.append(deferSelfUntilReply ? MirsaShortcutSelfRenew61.queuedMessage : MirsaNativeRefresh.statusMessage)
+                    lines.append(deferSelfUntilReply ? MirsaShortcutSelfRenew61.queuedMessage : returnWhenSelfAccepted ? "Mirsa renewal accepted by the device. Completion will be checked next launch." : MirsaNativeRefresh.statusMessage)
                 }
             } catch {
                 selfOK = false

@@ -66,6 +66,20 @@ checks = r'''
             precondition(UserDefaults.standard.dictionary(forKey: MirsaSelfRenewReceipt.key) != nil)
             MirsaSelfRenewReceipt.clearPending()
         }
+        for guestRenewed in [false, true] {
+            let store = AppsStore()
+            store.profileRenewalSucceeds = true
+            if guestRenewed { store.report.renewed = ["guest"] }
+            let result = await MirsaRenewalCoordinator.run(store: store, vm: AppViewModel(),
+                returnWhenSelfAccepted: true)
+            let expected = guestRenewed ? 2 : 1
+            precondition(store.installCalls == 1 && store.selfRenewProfileOnly)
+            precondition(result.succeeded && !result.pendingSelf && result.failed == 0)
+            precondition(result.completed == expected && result.requested == expected && result.attempted == expected)
+            precondition(result.message.hasPrefix("\(expected)/\(expected)\n"))
+            precondition(result.message.contains("Mirsa: ✓"))
+            precondition(UserDefaults.standard.dictionary(forKey: MirsaSelfRenewReceipt.key) == nil)
+        }
         print("PASS .59 compiled renewal coordinator: background guests only, failures retained, foreground self path")
     }
 }
