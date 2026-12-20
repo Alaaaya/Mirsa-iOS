@@ -32,7 +32,7 @@ REVIEWED43 = {
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
             '    MARKETING_VERSION: "2.9.12"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.63"\n',
+            '    CURRENT_PROJECT_VERSION: "8.544.64"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
@@ -153,6 +153,17 @@ class Glass(unittest.TestCase):
         for path in REVIEWED43:
             with self.subTest(path=path):
                 self.assertEqual(reviewed43_expected(path), (ROOT/path).read_text())
+
+    def test_release64_version_delta_is_exact(self):
+        expected = reviewed43_expected("project.yml")
+        version = '    CURRENT_PROJECT_VERSION: "8.544.64"\n'
+        self.assertEqual(expected.count(version), 1)
+        self.assertEqual(expected, (ROOT/"project.yml").read_text())
+        for replacement in ['', version + version,
+                            version.replace("8.544.64", "8.544.63"),
+                            version.replace("8.544.64", "8.544.65")]:
+            with self.subTest(replacement=replacement):
+                self.assertNotEqual(expected, expected.replace(version, replacement, 1))
 
     def test_standalone_target_delta_rejects_partial_or_extra_exclusions(self):
         expected = reviewed43_expected("project.yml")
