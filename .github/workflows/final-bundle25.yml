@@ -294,6 +294,7 @@ jobs:
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           mkdir -p build/keyboard-fixture
           trap 'if [ -s build/keyboard-fixture/device.udid ]; then DEVICE=$(cat build/keyboard-fixture/device.udid); python3 scripts/run-fixture-bounded.py --seconds 30 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true; fi' EXIT
+          python3 scripts/test-provisioning-udid66.py
           # Compile UIKit before cold simulator migration consumes the runner's CPU/memory.
           # Keep the same 120s compiler bound and all runtime assertions.
           python3 scripts/prepare-keyboard-fixture.py --app "$PWD/build/keyboard-fixture/KeyboardBarTests.app"
@@ -391,7 +392,7 @@ jobs:
                   command(prefix + "-ready-confirm", ["xcrun", "simctl", "bootstatus", device, "-b"], 90)
                   devices = document(prefix + "-devices", ["xcrun", "simctl", "list", "devices", "-j"]).get("devices")
                   groups = devices.values() if isinstance(devices, dict) else ()
-                  if not any(d.get("udid") == device and d.get("state") == "Booted" and available(d)
+                  if not any(str(d.get("udid", "")).upper().strip() == device.upper().strip() and d.get("state") == "Booted" and available(d)
                              for group in groups for d in records(group)):
                       raise RuntimeError("Chosen simulator UDID %s absent, unavailable or not Booted in readiness JSON" % device)
                   (out / "provisioning-ready.json").write_text(json.dumps({"device": device, "runtime": runtime["identifier"], "attempt": attempt}))
