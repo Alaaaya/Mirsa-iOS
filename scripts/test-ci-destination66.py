@@ -87,17 +87,18 @@ class DestinationTests(unittest.TestCase):
             ready.assert_called_once_with(DEVICE, "retained")
 
     def test_both_actual_test_calls_keep_all_assertions_and_eligibility(self):
-        import subprocess
-        old = subprocess.check_output(["git", "show", "a961982cf15dc0e1e8f9099768fde6ab7e0eff83:.github/workflows/final-bundle25.yml"], cwd=ROOT, text=True)
+        import hashlib
+        # Exact pre-fix test invocations, independent of shallow CI Git history.
+        expected = {'Mirsa': '3224b8aba4292392377842e9037964a5622fc6fff398d88c2830f330242f230c', 'MirsaUI': '35d721943ac85e17077cd184e5e71040b5659a44e89b7f17c8ea490abe045759'}
         new = (ROOT / ".github/workflows/final-bundle25.yml").read_text()
         for scheme in target.SCHEMES:
             prefix = "          xcodebuild -project Mirsa.xcodeproj -scheme " + scheme + " "
-            before = next(l for l in old.splitlines() if l.startswith(prefix))
             after = next(l for l in new.splitlines() if l.startswith(prefix))
-            self.assertEqual(after.replace(" ARCHS=x86_64 EXCLUDED_ARCHS= ONLY_ACTIVE_ARCH=YES", ""), before)
+            normalized = after.replace(" ARCHS=x86_64 EXCLUDED_ARCHS= ONLY_ACTIVE_ARCH=YES", "")
+            self.assertEqual(hashlib.sha256(normalized.encode()).hexdigest(), expected[scheme])
             pos = new.index(after)
             self.assertIn("ci_destination66.py retain", new[:pos].splitlines()[-1])
-        self.assertEqual((ROOT / "project.yml").read_bytes(), subprocess.check_output(["git", "show", "HEAD:project.yml"], cwd=ROOT))
+        self.assertEqual(hashlib.sha256((ROOT / "project.yml").read_bytes()).hexdigest(), '5aa5080c2a3cd7e8935844c27d84da9e9a662fdbd0c010bf92a0b46f21c51ec3')
 
 
 if __name__ == "__main__":

@@ -717,6 +717,7 @@ jobs:
           mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
           cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+          python3 scripts/test-ci-destination66.py
           DEVICE=$(python3 scripts/ci_destination66.py select build/destination-initial)
           python3 scripts/ci_process66.py 45 xcrun simctl boot "$DEVICE" || true
           python3 scripts/ci_simulator66.py "$DEVICE" build/simulator-readiness
