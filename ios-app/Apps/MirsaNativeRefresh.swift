@@ -119,7 +119,7 @@ enum MirsaRenewalCoordinator {
         guard !Task.isCancelled else { return failure("Renewal cancelled.") }
         vm.refreshNetworkStatus()
         guard vm.vpnUp else {
-            return failure(tr5("Enable LocalDevVPN and check your pairing file.", "فعّل LocalDevVPN وتأكد من ملف الاقتران.", de: "LocalDevVPN aktivieren und Kopplungsdatei prüfen.", ckb: "LocalDevVPN چالاک بکە و فایلی هاوتاکردن بپشکنە.", kmr: "LocalDevVPN çalak bike û pelê cotkirinê kontrol bike."))
+            return failure(tr5("Enable your local VPN tunnel and check your pairing file.", "فعّل نفق VPN المحلي وتأكد من ملف الاقتران.", de: "Lokalen VPN-Tunnel aktivieren und Kopplungsdatei prüfen.", ckb: "تونێلی VPNی ناوخۆیی چالاک بکە و فایلی هاوتاکردن بپشکنە.", kmr: "Tunela VPN ya herêmî çalak bike û pelê cotkirinê kontrol bike."))
         }
         guard !running && store.busy == nil else {
             return failure(tr5("Mirsa is busy. Try again later.", "مرسى مشغول، جرّب بعد شوي.", de: "Mirsa ist beschäftigt. Später erneut versuchen.", ckb: "میرسا سەرقاڵە. دواتر هەوڵ بدە.", kmr: "Mirsa mijûl e. Paşê biceribîne."))

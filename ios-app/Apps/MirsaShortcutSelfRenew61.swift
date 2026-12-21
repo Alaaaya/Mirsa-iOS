@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class MirsaShortcutSelfRenew61 {
     static let shared = MirsaShortcutSelfRenew61()
-    static let queuedMessage = "Mirsa renewal queued. Keep LocalDevVPN connected while renewal runs. Completion is checked next launch."
+    static let queuedMessage = "Mirsa renewal queued. Keep your local VPN tunnel connected while renewal runs. Completion is checked next launch."
     private var work: Task<Void, Never>?
     private var assertion: UIBackgroundTaskIdentifier = .invalid
     private init() {}

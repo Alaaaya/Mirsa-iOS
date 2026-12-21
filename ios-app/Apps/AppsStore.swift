@@ -627,11 +627,11 @@ final class AppsStore: ObservableObject {
                         ckb: "میرسا نوێکرایەوە تا ", kmr: "Mirsa hat nûkirin heta ")
                 + until.formatted(date: .abbreviated, time: .omitted)
         case .notRenewed:
-            error = tr5("Mirsa renewal did not complete. Mirsa still runs on its old signature; renew again with LocalDevVPN on.",
-                        "تجديد مرسى ما كمل. مرسى لسا شغال بالتوقيع القديم؛ جدّد مرة تانية وLocalDevVPN شغّال.",
-                        de: "Die Erneuerung von Mirsa wurde nicht abgeschlossen. Mirsa läuft weiter mit der alten Signatur; mit aktivem LocalDevVPN erneut erneuern.",
-                        ckb: "نوێکردنەوەی میرسا تەواو نەبوو. میرسا هێشتا بە واژۆی کۆن کار دەکات؛ بە LocalDevVPNی چالاک دووبارە نوێی بکەرەوە.",
-                        kmr: "Nûkirina Mirsa temam nebû. Mirsa hîn bi îmzeya kevn dixebite; bi LocalDevVPN vekirî dîsa nû bike.")
+            error = tr5("Mirsa renewal did not complete. Mirsa still runs on its old signature; renew again with your local VPN tunnel on.",
+                        "تجديد مرسى ما كمل. مرسى لسا شغال بالتوقيع القديم؛ جدّد مرة تانية ونفق VPN المحلي شغّال.",
+                        de: "Die Erneuerung von Mirsa wurde nicht abgeschlossen. Mirsa läuft weiter mit der alten Signatur; mit aktivem lokalem VPN-Tunnel erneut erneuern.",
+                        ckb: "نوێکردنەوەی میرسا تەواو نەبوو. میرسا هێشتا بە واژۆی کۆن کار دەکات؛ بە تونێلی VPNی ناوخۆیی چالاک دووبارە نوێی بکەرەوە.",
+                        kmr: "Nûkirina Mirsa temam nebû. Mirsa hîn bi îmzeya kevn dixebite; bi tunela VPN ya herêmî vekirî dîsa nû bike.")
         case .none: break
         }
         if hadInterruptedInstall && !completedUpdate && !renewed {
@@ -669,33 +669,54 @@ final class AppsStore: ObservableObject {
         return DeviceConnectionPolicy.mayAttempt(tunnelRoute: s.vpn, hasPairing: hasPairing)
     }
 
-    /// This prerequisite belongs only to Apple ID real-app installs/renewals.
-    /// Import, editing, library and certificate OTA never call it.
-    func realAppNetworkReady(_ vm: AppViewModel?, selfUpdate: Bool = false) async -> Bool {
+    /// Full Apple ID installs need Wi-Fi; installed-self profile renewal does not.
+    /// Route/pairing is only a prerequisite. Rust still authenticates the tunnel
+    /// and validates the identity and profiles before any misagent operation.
+    /// Import, editing, library and certificate OTA never call this.
+    func realAppNetworkReady(_ vm: AppViewModel?, selfUpdate: Bool = false,
+                             profileOnlySelfRenewal: Bool = false) async -> Bool {
         vpnRetry = nil
-        let path = await WiFiPathMonitor.shared.resolve()
-        switch WiFiPathPolicy.verdict(path: path) {
-        case .allow: break
-        case .needWiFi:
-            fail(selfUpdate
-                 ? tr("Updating needs Wi-Fi, not mobile data. Connect to Wi-Fi, keep LocalDevVPN on, then try again.",
-                      "التحديث بدو واي فاي مو بيانات الموبايل. وصّل على الواي فاي وخلّي LocalDevVPN شغّال وجرّب مرة تانية.")
-                 : tr("Real app installation needs Wi-Fi, not mobile data. Connect to Wi-Fi, keep LocalDevVPN on, then try again.",
-                      "التثبيت الحقيقي بدو واي فاي مو بيانات الموبايل. وصّل على الواي فاي وخلّي LocalDevVPN شغّال وجرّب مرة تانية."),
-                 offersSettings: true)
-            return false
-        case .undetermined:
-            fail(tr("Could not confirm your connection yet. Wait a moment and try again.",
-                    "ما قدرت أتأكد من الاتصال هلأ. استنى شوي وجرّب مرة تانية."), offersSettings: false)
-            return false
+        if !profileOnlySelfRenewal {
+            let path = await WiFiPathMonitor.shared.resolve()
+            switch WiFiPathPolicy.verdict(path: path) {
+            case .allow: break
+            case .needWiFi:
+                fail(selfUpdate
+                     ? tr5("Updating needs Wi-Fi, not mobile data. Connect to Wi-Fi, keep your local VPN tunnel on, then try again.",
+                           "التحديث بدو واي فاي مو بيانات الموبايل. وصّل على الواي فاي وخلّي نفق VPN المحلي شغّال وجرّب مرة تانية.",
+                           de: "Updates benötigen WLAN statt Mobilfunk. Mit WLAN verbinden, den lokalen VPN-Tunnel eingeschaltet lassen und erneut versuchen.",
+                           ckb: "نوێکردنەوە پێویستی بە وایفایە، نە داتای مۆبایل. بە وایفای پەیوەست بە و تونێلی VPNی ناوخۆیی چالاک بهێڵەوە و دووبارە هەوڵ بدە.",
+                           kmr: "Ji bo nûkirinê Wi-Fi pêwîst e, ne daneyên mobîl. Bi Wi-Fi ve girê bide, tunela VPN ya herêmî vekirî bihêle û dîsa biceribîne.")
+                     : tr5("Real app installation needs Wi-Fi, not mobile data. Connect to Wi-Fi, keep your local VPN tunnel on, then try again.",
+                           "التثبيت الحقيقي بدو واي فاي مو بيانات الموبايل. وصّل على الواي فاي وخلّي نفق VPN المحلي شغّال وجرّب مرة تانية.",
+                           de: "Die App-Installation benötigt WLAN statt Mobilfunk. Mit WLAN verbinden, den lokalen VPN-Tunnel eingeschaltet lassen und erneut versuchen.",
+                           ckb: "دامەزراندنی ڕاستەقینەی ئەپ پێویستی بە وایفایە، نە داتای مۆبایل. بە وایفای پەیوەست بە و تونێلی VPNی ناوخۆیی چالاک بهێڵەوە و دووبارە هەوڵ بدە.",
+                           kmr: "Ji bo sazkirina rastîn a sepanê Wi-Fi pêwîst e, ne daneyên mobîl. Bi Wi-Fi ve girê bide, tunela VPN ya herêmî vekirî bihêle û dîsa biceribîne."),
+                     offersSettings: true)
+                return false
+            case .undetermined:
+                fail(tr5("Could not confirm your connection yet. Wait a moment and try again.",
+                         "ما قدرت أتأكد من الاتصال هلأ. استنى شوي وجرّب مرة تانية.",
+                         de: "Die Verbindung konnte noch nicht bestätigt werden. Kurz warten und erneut versuchen.",
+                         ckb: "هێشتا نەکرا پەیوەندییەکەت پشتڕاست بکرێتەوە. کەمێک چاوەڕێ بکە و دووبارە هەوڵ بدە.",
+                         kmr: "Girêdana te hîn nehat piştrastkirin. Hinekî bisekine û dîsa biceribîne."), offersSettings: false)
+                return false
+            }
         }
         guard networkReady(vm) else {
-            fail(selfUpdate
-                 ? tr("Updating needs LocalDevVPN running and a pairing file. Turn LocalDevVPN on and try again.",
-                      "التحديث بدو LocalDevVPN شغّال وملف اقتران. شغّل LocalDevVPN وجرّب مرة تانية.")
-                 : tr("Real app installation needs LocalDevVPN running and a pairing file. Turn LocalDevVPN on and try again.",
-                      "التثبيت الحقيقي بدو LocalDevVPN شغّال وملف اقتران. شغّل LocalDevVPN وجرّب مرة تانية."),
+            fail(profileOnlySelfRenewal
+                 ? tr5("Renewal needs an active local VPN tunnel and a pairing file. Enable the tunnel and check pairing, then try again.",
+                       "التجديد بدو نفق VPN محلي شغّال وملف اقتران. فعّل النفق وتأكد من الاقتران وجرّب مرة تانية.",
+                       de: "Die Erneuerung benötigt einen aktiven lokalen VPN-Tunnel und eine Kopplungsdatei. Tunnel aktivieren, Kopplung prüfen und erneut versuchen.",
+                       ckb: "نوێکردنەوە پێویستی بە تونێلی VPNی ناوخۆیی چالاک و فایلی هاوتاکردن هەیە. تونێلەکە چالاک بکە و هاوتاکردن بپشکنە و دووبارە هەوڵ بدە.",
+                       kmr: "Ji bo nûkirinê tunela VPN ya herêmî ya çalak û pelê cotkirinê pêwîst in. Tunelê çalak bike, cotkirinê kontrol bike û dîsa biceribîne.")
+                 : tr5("Installation needs an active local VPN tunnel and a pairing file. Enable the tunnel and check pairing, then try again.",
+                       "التثبيت بدو نفق VPN محلي شغّال وملف اقتران. فعّل النفق وتأكد من الاقتران وجرّب مرة تانية.",
+                       de: "Die Installation benötigt einen aktiven lokalen VPN-Tunnel und eine Kopplungsdatei. Tunnel aktivieren, Kopplung prüfen und erneut versuchen.",
+                       ckb: "دامەزراندن پێویستی بە تونێلی VPNی ناوخۆیی چالاک و فایلی هاوتاکردن هەیە. تونێلەکە چالاک بکە و هاوتاکردن بپشکنە و دووبارە هەوڵ بدە.",
+                       kmr: "Ji bo sazkirinê tunela VPN ya herêmî ya çalak û pelê cotkirinê pêwîst in. Tunelê çalak bike, cotkirinê kontrol bike û dîsa biceribîne."),
                  offersSettings: false)
+            // Keep the existing app-specific recovery callback and URL scheme.
             errorOffersLocalDevVPN = true
             return false
         }
@@ -2450,7 +2471,11 @@ final class AppsStore: ObservableObject {
                     outcome: activitySucceeded ? .success : operationOutcome)
             }
         }
-        guard await realAppNetworkReady(vm, selfUpdate: true) else {
+        // Only this exact installed-self intent skips the upload Wi-Fi gate.
+        // Supplied updates, setup and certificate OTA keep their existing routes.
+        let profileOnlySelfRenewal = source == nil && !Self.isSetupMode && !MirsaInstallMode.ownCertificate
+        guard await realAppNetworkReady(vm, selfUpdate: true,
+                                        profileOnlySelfRenewal: profileOnlySelfRenewal) else {
             if errorOffersLocalDevVPN {
                 do {
                     // The updater deletes its extraction when this failed attempt returns.

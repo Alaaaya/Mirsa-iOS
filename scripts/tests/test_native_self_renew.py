@@ -29,7 +29,8 @@ class SelfRenewSourceTests(unittest.TestCase):
         self.assertIn("runningID: Bundle.main.bundleIdentifier, setup: Self.isSetupMode,", b)
         self.assertNotIn('info["CFBundleIdentifier"] = "com.alaa.mirsa"', b)
         self.assertIn("guard await ensureSession() else { return }", b)
-        self.assertIn("realAppNetworkReady(vm, selfUpdate: true)", b)
+        self.assertIn("realAppNetworkReady(vm, selfUpdate: true,", b)
+        self.assertIn("profileOnlySelfRenewal: profileOnlySelfRenewal)", b)
 
     def test_mirsa_runs_last_and_only_when_due(self):
         run = NATIVE.split("static func run(", 1)[1].split("private static func containerLine", 1)[0]
