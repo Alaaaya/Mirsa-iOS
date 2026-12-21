@@ -643,15 +643,30 @@ async fn install(
         }));
     }
 
+    // .66 evidence is historical only. Generic apps never gain a profile-only
+    // route from it. Setup/self-update cannot mint before relaunch/readback.
+    use crate::personal_sign::install_identity::receipts;
+    let receipt_key = receipts::storage_key(&udid, &bundle_id, &team.team_id);
+    let receipt_store = if matches!(install_intent.as_str(), "install" | "freshInstall") && !return_when_accepted {
+        storage().ok().filter(|store| {
+            // Invalidate BEFORE replacing the app. Read back because the Swift
+            // Keychain callback has no error return. Stale evidence is not reused.
+            store.delete(&receipt_key).is_ok()
+                && matches!(store.retrieve(&receipt_key), Ok(None))
+        })
+    } else { None };
+    let receipt_candidate = if receipt_store.is_some() {
+        receipts::prepare(&signed, &udid, &team.team_id).ok()
+    } else { None };
     progress(0.5, "Installing");
     let p4 = progress.clone();
     let cb = move |pct: u64| p4(0.5 + (pct as f64 / 100.0) * 0.5, "Installing");
-    let res = match tunnel {
-        AppDeviceTunnel::Rsd { mut adapter, mut handshake } => {
-            isideload::sideload::install::install_app_rsd_mode(&mut adapter, &mut handshake, &signed, cb, return_when_accepted).await
+    let res = match &mut tunnel {
+        AppDeviceTunnel::Rsd { adapter, handshake } => {
+            isideload::sideload::install::install_app_rsd_mode(adapter, handshake, &signed, cb, return_when_accepted).await
         }
         AppDeviceTunnel::Lockdown { provider, .. } => {
-            isideload::sideload::install::install_app_mode(&provider, &signed, cb, return_when_accepted).await
+            isideload::sideload::install::install_app_mode(provider, &signed, cb, return_when_accepted).await
         }
     };
     // The pinned native pipeline awaits recursive AFC upload and closes each
@@ -666,9 +681,27 @@ async fn install(
         if let Some(line) = crate::install_proxy_diagnostic::envelope(&reason) { logger.log(line); }
         format!("Install failed: {reason}")
     })?;
+    // Only the awaited Complete path reaches this point. Obtain a NEW Lookup
+    // on the same authenticated device tunnel; never reuse preflight metadata.
+    let historical_receipt: Option<String> = if let (Some(candidate), Some(store)) = (receipt_candidate, receipt_store) {
+        async {
+            let mut client = tunnel.connect_installation_proxy(logger).await.ok()?;
+            let apps = client.get_apps(Some("Any"), Some(candidate.ids())).await.ok()?;
+            let receipt = receipts::finish(candidate, &signed, &apps, !return_when_accepted).ok()?;
+            store.store(&receipt_key, &receipt).ok()?;
+            if store.retrieve(&receipt_key).ok().flatten().as_deref() != Some(receipt.as_str()) {
+                let _ = store.delete(&receipt_key);
+                return None;
+            }
+            Some(receipt)
+        }.await
+    } else { None };
+    let receipt_status = if historical_receipt.is_some() { "historical_only" } else { "not_recorded" };
     if !return_when_accepted { progress(1.0, "Done"); }
 
     Ok(serde_json::json!({
+        "install_receipt_status": receipt_status,
+        "profile_only_eligibility": receipts::eligibility(historical_receipt.as_deref()),
         "install_accepted": return_when_accepted,
         "bundle_id": bundle_id,
         "name": info.get("CFBundleDisplayName").or_else(|| info.get("CFBundleName")).and_then(|v| v.as_string()).unwrap_or_default(),

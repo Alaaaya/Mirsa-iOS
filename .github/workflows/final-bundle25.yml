@@ -352,6 +352,7 @@ jobs:
           python3 scripts/test-self-renew65.py
           python3 scripts/test-cellular-self-renew66.py
           python3 scripts/test-self-renew66-entry.py
+          python3 scripts/test-install-receipt66.py
           python3 scripts/test-release66-versions.py
           python3 scripts/tests/test_native_self_renew.py
           python3 scripts/test-renewal50-runtime.py

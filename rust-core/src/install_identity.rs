@@ -9,6 +9,8 @@ pub(crate) mod signing;
 mod fresh_registration51;
 #[path = "setup_install_route45.rs"]
 mod setup_route45;
+#[path = "install_receipt66.rs"]
+pub(crate) mod receipts;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};
