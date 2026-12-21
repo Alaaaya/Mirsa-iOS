@@ -107,9 +107,20 @@ jobs:
 
   native-hook-smoke:
     if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
-    runs-on: macos-26
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Select Xcode 26 and record runner image
+        run: |
+          set -euo pipefail
+          printf 'ImageOS=%s\nImageVersion=%s\nRUNNER_ARCH=%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH"
+          XC=$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort -V | tail -1)
+          test -n "$XC" || { echo 'Xcode 26 is required'; exit 1; }
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcode-select -p
+          VERSION=$(xcodebuild -version)
+          printf '%s\n' "$VERSION"
+          [[ "$VERSION" == Xcode\ 26.* ]] || { echo 'Selected Xcode must be version 26'; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
       - name: Translation injection preserves every existing dylib ordinal
         run: python3 scripts/test-translation-ordinals26.py
@@ -512,7 +523,7 @@ jobs:
   simulator:
     if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
     needs: [backend, native-hook-smoke]
-    runs-on: macos-26
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Mint isolated one-hour staging fixture after runner queue
@@ -538,9 +549,15 @@ jobs:
           python3 scripts/check-runtime-staging-fixture.py
       - name: Select Xcode
         run: |
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
-          xcodebuild -version
+          set -euo pipefail
+          printf 'ImageOS=%s\nImageVersion=%s\nRUNNER_ARCH=%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH"
+          XC=$(find /Applications -maxdepth 1 -type d -name 'Xcode_26*.app' | sort -V | tail -1)
+          test -n "$XC" || { echo 'Xcode 26 is required'; exit 1; }
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcode-select -p
+          VERSION=$(xcodebuild -version)
+          printf '%s\n' "$VERSION"
+          [[ "$VERSION" == Xcode\ 26.* ]] || { echo 'Selected Xcode must be version 26'; exit 1; }
       - name: Rebuild owned device libraries and verify authorized inspector assets
         run: |
           python3 scripts/test-hook-build-boundary.py
