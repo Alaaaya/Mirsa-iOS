@@ -107,7 +107,7 @@ jobs:
 
   native-hook-smoke:
     if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Select Xcode 26 and record runner image
@@ -523,7 +523,7 @@ jobs:
   simulator:
     if: ${{ inputs.inspector_assets_only != true && inputs.exact_launch_diagnostic != true && inputs.test_build_only != true }}
     needs: [backend, native-hook-smoke]
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
       - name: Mint isolated one-hour staging fixture after runner queue
@@ -584,7 +584,7 @@ jobs:
           (cd runtime-translation && python3 test_runtime.py)
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios-sim
+          targets: x86_64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust-core
@@ -594,9 +594,9 @@ jobs:
           IPHONEOS_DEPLOYMENT_TARGET: "18.0"
         run: |
           cargo test --manifest-path rust-core/vendor/apple-codesign-quick/Cargo.toml --lib
-          cargo build --release --manifest-path rust-core/Cargo.toml --target aarch64-apple-ios-sim
+          cargo build --release --manifest-path rust-core/Cargo.toml --target x86_64-apple-ios
           rm -rf AirliftFFI.xcframework
-          xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios-sim/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
+          xcodebuild -create-xcframework -library rust-core/target/x86_64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
       - name: Execute native UIKit, placeholder, bidi, logger and privacy smoke
         run: bash runtime-translation/simulator-smoke.sh 2>&1 | tee runtime-native-smoke.log
       - name: Prove embedded-dictionary first frame and OTA cache after real relaunch
