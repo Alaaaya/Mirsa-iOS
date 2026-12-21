@@ -298,15 +298,16 @@ jobs:
           # Keep the same 120s compiler bound and all runtime assertions.
           python3 scripts/prepare-keyboard-fixture.py --app "$PWD/build/keyboard-fixture/KeyboardBarTests.app"
           python3 - <<'PYPROVISION'
-          import json, os, pathlib, signal, subprocess
+          import json, os, pathlib, re, signal, subprocess, uuid
           if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
               raise SystemExit("Simulator reset is restricted to ephemeral GitHub-hosted CI")
           out = pathlib.Path("build/keyboard-fixture")
           def command(label, args, seconds, optional=False):
               path = out / (label + ".log")
-              with path.open("w", buffering=1) as log:
+              output = out / (label + ".stdout.log")
+              with path.open("w", buffering=1) as log, output.open("wb") as stream:
                   log.write("START " + repr(args) + "\n")
-                  process = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                  process = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
                   try:
                       code = process.wait(timeout=seconds)
                   except subprocess.TimeoutExpired:
@@ -319,38 +320,83 @@ jobs:
                           except subprocess.TimeoutExpired: pass
                       code = 124
                   log.write("END status=%s\n" % code)
-              text = path.read_text()
+              # stdout can be exactly empty on successful shutdown, erase, boot and readiness.
+              text = output.read_text(errors="replace")
               print(label, "status", code, "\n" + "\n".join(text.splitlines()[-15:]), flush=True)
               if code and not optional: raise RuntimeError("%s failed (%s), see %s" % (label, code, path))
-              return text.split("\nEND status=", 1)[0].split("\n", 1)[1].strip()
+              return text.strip()
+          def document(label, args):
+              text = command(label, args, 30)
+              try: value = json.loads(text)
+              except (ValueError, TypeError) as error:
+                  raise RuntimeError("%s returned missing or invalid simctl JSON; see stdout log" % label) from error
+              if not isinstance(value, dict): raise RuntimeError("%s simctl JSON must be an object" % label)
+              return value
+          def records(value):
+              return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+          def available(record):
+              return record.get("isAvailable") is not False and not record.get("availabilityError") and "unavailable" not in str(record.get("availability", "")).lower()
+          def version(runtime):
+              value = runtime.get("version", "")
+              if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)*", value): return ()
+              return tuple(int(n) for n in value.split("."))
+          def choose(inventory):
+              runtimes = [r for r in records(inventory.get("runtimes"))
+                          if available(r) and isinstance(r.get("identifier"), str)
+                          and ".iOS-" in r["identifier"] and version(r) >= (26,)]
+              if not runtimes: raise RuntimeError("No available iOS 26+ simulator runtime in simctl JSON")
+              groups = inventory.get("devices")
+              groups = groups if isinstance(groups, dict) else {}
+              kinds = [t for t in records(inventory.get("devicetypes"))
+                       if available(t) and isinstance(t.get("name"), str) and t["name"].startswith("iPhone")
+                       and isinstance(t.get("identifier"), str) and t["identifier"].strip()]
+              def rank(kind):
+                  names = ("iPhone 17 Pro", "iPhone 16 Pro", "iPhone 16")
+                  return (names.index(kind["name"]) if kind["name"] in names else len(names), kind["name"], kind["identifier"])
+              for runtime in sorted(runtimes, key=lambda r: (version(r), r["identifier"]), reverse=True):
+                  devices = [d for d in records(groups.get(runtime["identifier"]))
+                             if available(d) and isinstance(d.get("name"), str) and d["name"].startswith("iPhone")]
+                  candidates = list(kinds)
+                  # Older inventory variants may omit devicetypes but identify existing devices.
+                  for d in devices:
+                      identifier = d.get("deviceTypeIdentifier")
+                      if isinstance(identifier, str) and identifier.strip():
+                          candidates.append({"name": d["name"], "identifier": identifier})
+                  if candidates:
+                      known_names = {d["name"] for d in devices}
+                      kind = min(candidates, key=lambda t: (t["name"] not in known_names, rank(t)))
+                      return runtime, kind
+              raise RuntimeError("No available iPhone device type by name or existing-device fallback in simctl JSON")
           # These operations affect only this disposable hosted runner, never a user device.
           command("reset-shutdown-all", ["xcrun", "simctl", "shutdown", "all"], 90)
           command("reset-erase-all", ["xcrun", "simctl", "erase", "all"], 90)
-          inventory = json.loads(command("inventory", ["xcrun", "simctl", "list", "-j"], 30))
-          runtimes = [r for r in inventory["runtimes"] if r.get("isAvailable") and ".iOS-" in r["identifier"] and int(r["version"].split(".")[0]) >= 26]
-          runtime = max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))
-          types = inventory["devicetypes"]
-          kind = next(t for name in ("iPhone 17 Pro", "iPhone 16 Pro", "iPhone 16")
-                      for t in types if t["name"] == name)
-          (out / "provisioning-selection.json").write_text(json.dumps({"runtime": runtime, "deviceType": kind}, indent=2))
+          inventory = document("inventory", ["xcrun", "simctl", "list", "-j"])
+          runtime, kind = choose(inventory)
+          selection = {"runtime": runtime, "deviceType": kind}
+          (out / "provisioning-selection.json").write_text(json.dumps(selection, indent=2))
+          print("Selected simulator runtime=%s iPhone=%s type=%s" % (runtime["identifier"], kind["name"], kind["identifier"]), flush=True)
           for attempt in (1, 2):
               prefix = "provision-%d" % attempt
               name = "Mirsa-Keyboard-%s-%s-%d" % (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"], attempt)
-              device = command(prefix + "-create", ["xcrun", "simctl", "create", name, kind["identifier"], runtime["identifier"]], 30).strip()
-              import uuid
-              device = str(uuid.UUID(device))
+              value = command(prefix + "-create", ["xcrun", "simctl", "create", name, kind["identifier"], runtime["identifier"]], 30)
+              try: device = str(uuid.UUID(value))
+              except (ValueError, TypeError, AttributeError) as error:
+                  raise RuntimeError("simctl create returned missing or invalid UDID; see %s-create.stdout.log" % prefix) from error
               (out / "device.udid").write_text(device + "\n")
+              print("Chosen simulator UDID=%s name=%s runtime=%s attempt=%d" % (device, kind["name"], runtime["identifier"], attempt), flush=True)
               try:
                   # All simctl boot commands target this fresh device, not an arbitrary prebooted one.
                   command(prefix + "-boot", ["xcrun", "simctl", "boot", device], 45)
                   command(prefix + "-bootstatus", ["xcrun", "simctl", "bootstatus", device, "-b"], 480)
-                  # Prove readiness remains responsive before the unchanged fixture's own check.
                   command(prefix + "-ready-confirm", ["xcrun", "simctl", "bootstatus", device, "-b"], 90)
-                  devices = json.loads(command(prefix + "-devices", ["xcrun", "simctl", "list", "devices", "-j"], 30))
-                  assert any(d["udid"] == device and d["state"] == "Booted" for group in devices["devices"].values() for d in group)
+                  devices = document(prefix + "-devices", ["xcrun", "simctl", "list", "devices", "-j"]).get("devices")
+                  groups = devices.values() if isinstance(devices, dict) else ()
+                  if not any(d.get("udid") == device and d.get("state") == "Booted" and available(d)
+                             for group in groups for d in records(group)):
+                      raise RuntimeError("Chosen simulator UDID %s absent, unavailable or not Booted in readiness JSON" % device)
                   (out / "provisioning-ready.json").write_text(json.dumps({"device": device, "runtime": runtime["identifier"], "attempt": attempt}))
                   break
-              except (RuntimeError, AssertionError):
+              except RuntimeError:
                   command(prefix + "-diagnostics", ["xcrun", "simctl", "list", "devices", "-j"], 30, optional=True)
                   command(prefix + "-shutdown", ["xcrun", "simctl", "shutdown", device], 60, optional=True)
                   command(prefix + "-erase", ["xcrun", "simctl", "erase", device], 60)
