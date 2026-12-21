@@ -88,9 +88,9 @@ jobs:
       - name: Replay unmodified production signed own fixture with passive dyld diagnostics
         run: |
           set -euo pipefail
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
+          DEVICE=$(python3 scripts/ci_process66.py 30 xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          python3 scripts/ci_process66.py 45 xcrun simctl boot "$DEVICE" || true
+          python3 scripts/ci_simulator66.py "$DEVICE" build/simulator-readiness
           export SIMCTL_CHILD_DYLD_PRINT_LIBRARIES=1
           export SIMCTL_CHILD_DYLD_PRINT_INITIALIZERS=1
           python3 scripts/verify-exact-hook-launch25.py diagnostic-source/build/production-sign-proof "$DEVICE" 2>&1 | tee diagnostic-source/exact-replay.log
@@ -293,39 +293,19 @@ jobs:
           SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
           python3 -c 'import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"' "$SDK_VERSION"
           mkdir -p build/keyboard-fixture
-          trap 'if [ -s build/keyboard-fixture/device.udid ]; then DEVICE=$(cat build/keyboard-fixture/device.udid); python3 scripts/run-fixture-bounded.py --seconds 30 --log build/keyboard-fixture/shutdown.log -- xcrun simctl shutdown "$DEVICE" || true; fi' EXIT
+          trap 'if [ -s build/keyboard-fixture/device.udid ]; then DEVICE=$(cat build/keyboard-fixture/device.udid); python3 scripts/ci_process66.py 30 xcrun simctl shutdown "$DEVICE" > build/keyboard-fixture/shutdown.log 2>&1 || true; fi' EXIT
           python3 scripts/test-provisioning-udid66.py
+          python3 scripts/test-simulator-ready66.py
           # Compile UIKit before cold simulator migration consumes the runner's CPU/memory.
           # Keep the same 120s compiler bound and all runtime assertions.
           python3 scripts/prepare-keyboard-fixture.py --app "$PWD/build/keyboard-fixture/KeyboardBarTests.app"
           python3 - <<'PYPROVISION'
-          import json, os, pathlib, re, signal, subprocess, uuid
+          import json, os, pathlib, re, subprocess, sys, time, uuid
+          sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
+          from ci_simulator66 import command, records, available, wait_ready
           if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
               raise SystemExit("Simulator reset is restricted to ephemeral GitHub-hosted CI")
           out = pathlib.Path("build/keyboard-fixture")
-          def command(label, args, seconds, optional=False):
-              path = out / (label + ".log")
-              output = out / (label + ".stdout.log")
-              with path.open("w", buffering=1) as log, output.open("wb") as stream:
-                  log.write("START " + repr(args) + "\n")
-                  process = subprocess.Popen(args, stdout=stream, stderr=subprocess.STDOUT, start_new_session=True)
-                  try:
-                      code = process.wait(timeout=seconds)
-                  except subprocess.TimeoutExpired:
-                      log.write("DEADLINE exceeded after %ss\n" % seconds)
-                      # Stop descendants only on timeout, never after successful boot.
-                      for sig in (signal.SIGTERM, signal.SIGKILL):
-                          try: os.killpg(process.pid, sig)
-                          except (ProcessLookupError, PermissionError) as error: log.write(repr(error) + "\n")
-                          try: process.wait(timeout=2)
-                          except subprocess.TimeoutExpired: pass
-                      code = 124
-                  log.write("END status=%s\n" % code)
-              # stdout can be exactly empty on successful shutdown, erase, boot and readiness.
-              text = output.read_text(errors="replace")
-              print(label, "status", code, "\n" + "\n".join(text.splitlines()[-15:]), flush=True)
-              if code and not optional: raise RuntimeError("%s failed (%s), see %s" % (label, code, path))
-              return text.strip()
           def document(label, args):
               text = command(label, args, 30)
               try: value = json.loads(text)
@@ -333,10 +313,6 @@ jobs:
                   raise RuntimeError("%s returned missing or invalid simctl JSON; see stdout log" % label) from error
               if not isinstance(value, dict): raise RuntimeError("%s simctl JSON must be an object" % label)
               return value
-          def records(value):
-              return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
-          def available(record):
-              return record.get("isAvailable") is not False and not record.get("availabilityError") and "unavailable" not in str(record.get("availability", "")).lower()
           def version(runtime):
               value = runtime.get("version", "")
               if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)*", value): return ()
@@ -388,19 +364,13 @@ jobs:
               try:
                   # All simctl boot commands target this fresh device, not an arbitrary prebooted one.
                   command(prefix + "-boot", ["xcrun", "simctl", "boot", device], 45)
-                  command(prefix + "-bootstatus", ["xcrun", "simctl", "bootstatus", device, "-b"], 480)
-                  command(prefix + "-ready-confirm", ["xcrun", "simctl", "bootstatus", device, "-b"], 90)
-                  devices = document(prefix + "-devices", ["xcrun", "simctl", "list", "devices", "-j"]).get("devices")
-                  groups = devices.values() if isinstance(devices, dict) else ()
-                  if not any(str(d.get("udid", "")).upper().strip() == device.upper().strip() and d.get("state") == "Booted" and available(d)
-                             for group in groups for d in records(group)):
-                      raise RuntimeError("Chosen simulator UDID %s absent, unavailable or not Booted in readiness JSON" % device)
-                  (out / "provisioning-ready.json").write_text(json.dumps({"device": device, "runtime": runtime["identifier"], "attempt": attempt}))
+                  readiness = wait_ready(device, prefix)
+                  (out / "provisioning-ready.json").write_text(json.dumps({"device": device, "runtime": runtime["identifier"], "attempt": attempt, "readiness": readiness}))
                   break
               except RuntimeError:
                   command(prefix + "-diagnostics", ["xcrun", "simctl", "list", "devices", "-j"], 30, optional=True)
                   command(prefix + "-shutdown", ["xcrun", "simctl", "shutdown", device], 60, optional=True)
-                  command(prefix + "-erase", ["xcrun", "simctl", "erase", device], 60)
+                  command(prefix + "-erase", ["xcrun", "simctl", "erase", device], 60, optional=True)
                   if attempt == 2: raise
           PYPROVISION
           python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- env MIRSA_KEYBOARD_PREBUILT_APP="$PWD/build/keyboard-fixture/KeyboardBarTests.app" bash keyboard-bar/simulator-tests.sh
@@ -730,20 +700,20 @@ jobs:
           mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
           cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
+          DEVICE=$(python3 scripts/ci_process66.py 30 xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          python3 scripts/ci_process66.py 45 xcrun simctl boot "$DEVICE" || true
+          python3 scripts/ci_simulator66.py "$DEVICE" build/simulator-readiness
           # A pending Mirsa notification prompt blocks genuine foreground activation
           # of the later exact-payload UIKit host. Set only the CI app's permission
           # before its first launch; never synthesize host lifecycle notifications.
           brew tap wix/brew
           brew install wix/brew/applesimutils
           applesimutils --byId "$DEVICE" --bundle com.alaa.mirsa --setPermissions "notifications=YES"
-          xcrun simctl spawn "$DEVICE" defaults write NSGlobalDomain AppleLanguages -array ar en
-          xcrun simctl spawn "$DEVICE" defaults write NSGlobalDomain AppleLocale ar
+          python3 scripts/ci_process66.py 30 xcrun simctl spawn "$DEVICE" defaults write NSGlobalDomain AppleLanguages -array ar en
+          python3 scripts/ci_process66.py 30 xcrun simctl spawn "$DEVICE" defaults write NSGlobalDomain AppleLocale ar
           mkdir -p build
           xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SimulatorData -resultBundlePath build/PersonalUI.xcresult -only-testing:MirsaTests/DiscoveryAuthTests -only-testing:MirsaTests/RuntimeArabicTranslation25Tests -only-testing:MirsaTests/RuntimeTranslationScanner25Tests -only-testing:MirsaTests/RuntimeStagingNetwork25Tests -only-testing:MirsaTests/RuntimeStagingSession25Tests -only-testing:MirsaTests/BackgroundNotifications25Tests -only-testing:MirsaTests/GeneralArabicLocalization24Tests -only-testing:MirsaTests/ArabicLocalize31Tests -only-testing:MirsaTests/SignedAppsFolder24Tests -only-testing:MirsaTests/CertificateInstallTests -only-testing:MirsaTests/LocalOTATests -only-testing:MirsaTests/SourceCatalogTests/testMainAppSearchMatchesAppsOnlyAcrossSourcesAndInvalidatesCache -only-testing:MirsaTests/SourceCatalogTests/testVersionDisplayNormalizesOnlyLeadingPrefixes test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/runtime-simulator-keychain.entitlements" 2>&1 | tee build/simulator-validation.log
-          CONTAINER=$(xcrun simctl get_app_container "$DEVICE" com.alaa.mirsa data)
+          CONTAINER=$(python3 scripts/ci_process66.py 90 xcrun simctl get_app_container "$DEVICE" com.alaa.mirsa data)
           mkdir -p build/production-sign-proof
           cp "$CONTAINER/Library/Application Support/RuntimeSigningProof25/ON.ipa" build/production-sign-proof/
           cp "$CONTAINER/Library/Application Support/RuntimeSigningProof25/ON-dictionary-proof.json" build/production-sign-proof/
@@ -776,8 +746,8 @@ jobs:
           MODAL_APP="$GITHUB_WORKSPACE/build/launch-proof/modal-host/SwiftUIRefreshSmoke.app"
           test -f "$MODAL_APP/Info.plist"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$MODAL_APP/Info.plist")" = app.mirsa.tests.swiftui-refresh
-          xcrun simctl install "$DEVICE" "$MODAL_APP"
-          xcrun simctl get_app_container "$DEVICE" app.mirsa.tests.swiftui-refresh app
+          python3 scripts/ci_process66.py 120 xcrun simctl install "$DEVICE" "$MODAL_APP"
+          python3 scripts/ci_process66.py 90 xcrun simctl get_app_container "$DEVICE" app.mirsa.tests.swiftui-refresh app
           xcodebuild -project Mirsa.xcodeproj -scheme MirsaUI -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SimulatorData -resultBundlePath build/SignedFolderUI.xcresult -only-testing:MirsaUITests/RuntimeTranslate25UITests -only-testing:MirsaUITests/SignedAppsFolder24UITests -only-testing:MirsaUITests/ExpandableDock27UITests test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/runtime-simulator-keychain.entitlements" 2>&1 | tee build/signed-folder-ui.log
       - name: Export runtime screenshot attachments
         if: always()

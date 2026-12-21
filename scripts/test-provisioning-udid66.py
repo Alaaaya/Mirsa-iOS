@@ -5,9 +5,7 @@ import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-workflow = (ROOT / ".github/workflows/final-bundle25.yml").read_text()
-start = "          python3 - <<'PYPROVISION'\n"
-source = textwrap.dedent(workflow.split(start, 1)[1].split("          PYPROVISION", 1)[0])
+source = (ROOT / "scripts/ci_simulator66.py").read_text()
 tree = ast.parse(source)
 scope = {}
 for node in tree.body:

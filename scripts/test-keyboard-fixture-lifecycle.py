@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 SOURCE = (ROOT / "keyboard-bar/Tests.m").read_text()
 SCRIPT = (ROOT / "keyboard-bar/simulator-tests.sh").read_text()
 RUNNER = SCRIPT.split("<<'PYRESULT'\n", 1)[1].split("\nPYRESULT", 1)[0]
@@ -82,7 +83,7 @@ class Lifecycle(unittest.TestCase):
                     result.write_text(json.dumps({"passed": True, "checks": 200, "failures": []}))
 
             with mock.patch.object(sys, "argv", ["runner", str(result), "123", str(out)]), \
-                 mock.patch("subprocess.run", side_effect=capture), \
+                 mock.patch("ci_process66.bounded_run", side_effect=capture), \
                  mock.patch("os.kill"), mock.patch("time.sleep", side_effect=tick), \
                  mock.patch("builtins.print"):
                 if outcome == "success":
