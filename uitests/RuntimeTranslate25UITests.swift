@@ -93,11 +93,16 @@ final class RuntimeTranslate25UITests: XCTestCase {
         let toggle = app.switches["project-sign-translate-ar"]
         let hint = app.staticTexts["project-sign-translate-ar-hint"]
         let sign = app.buttons["mirsa.project.sign"]
-        // A switch can be hittable while its trailing tap point is under the fixed export bar.
-        // Match the five-language signing test's visible-thumb guard before sending the tap.
+        // The themed fixture's accessibility row includes trailing padding outside the
+        // native switch. CI 50722991634 recorded the old 0.93 tap at x346.53 while
+        // the visible track ends near x341. Target its interior at x319.70 instead.
+        // Keep the same point for scrolling clearance and both actual state changes.
+        func switchPoint() -> XCUICoordinate {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+        }
         func thumbIsClear() -> Bool {
             guard toggle.exists, toggle.isHittable, toggle.isEnabled, sign.exists else { return false }
-            let point = toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).screenPoint
+            let point = switchPoint().screenPoint
             return point.y > editor.frame.minY + 20 &&
                 point.y < min(editor.frame.maxY, sign.frame.minY) - 20
         }
@@ -130,10 +135,14 @@ final class RuntimeTranslate25UITests: XCTestCase {
         XCTAssertFalse(app.textFields["Runtime staging session"].exists)
         capture("runtime-translate-hint-initial")
         let start = toggle.value as? String
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(start, "0", "Fixture must begin with translation disabled")
+        let target = XCTAttachment(string: "switch tap=\(switchPoint().screenPoint)")
+        target.name = "runtime-translate-switch-target"; target.lifetime = .keepAlways; add(target)
+        switchPoint().tap()
         XCTAssertNotEqual(toggle.value as? String, start)
+        XCTAssertEqual(toggle.value as? String, "1", "The actual switch must turn on")
         capture("runtime-translate-hint-toggled")
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        switchPoint().tap()
         XCTAssertEqual(toggle.value as? String, start)
         capture("runtime-translate-hint-restored")
         XCTAttachment(string: app.debugDescription).lifetime = .keepAlways

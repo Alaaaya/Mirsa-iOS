@@ -46,3 +46,21 @@ test-renewal50-runtime.py compiles the production renewal coordinator. Rust
 portable production setup/identity/profile planner tests and update profile
 routing tests remain separate. Full iOS app compilation and simulator tests
 must pass in the exact-source CI before artifact verification.
+
+
+## Initial simulator tap correction
+
+Run 50722991634 failed at RuntimeTranslate25UITests line 134 on the first
+state-change assertion, before any persistence/relaunch question. Its exported
+runtime-translate-hint-initial screenshot (3F5A7821-B653-49AC-A84F-2D5E5218817A)
+shows the native switch track ending near x341 points on a 402-point display.
+The synthesized event (01091C07-1CCA-4EAE-8A20-2A10555CA065) records the old
+normalized 0.93 row tap at x346.52667739868167, y477. The accessibility row
+includes trailing padding and spans x34.67 to x370. Thus the old tap misses
+the visible control. The fixture test now targets row offset 0.85, x319.70,
+inside the actual switch track, and uses this identical point in its viewport
+guard and both taps. Production code is unchanged. All previous state-change,
+restoration and hint assertions remain, with explicit 0 and 1 assertions and
+an exported tap-target attachment added. Only successful fresh exact-source
+CI can establish this correction works; screenshot diagnosis alone is not
+release clearance or evidence about physical-device renewal.
