@@ -31,8 +31,8 @@ REVIEWED43 = {
             '    SWIFT_VERSION: "5.0"\n'
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
-            '    MARKETING_VERSION: "2.9.13"\n'
-            '    CURRENT_PROJECT_VERSION: "8.544.65"\n',
+            '    MARKETING_VERSION: "2.9.14"\n'
+            '    CURRENT_PROJECT_VERSION: "8.544.66"\n',
         ),
         (
             '    DEVELOPMENT_TEAM: ""\n\npackages:\n',
@@ -156,20 +156,20 @@ class Glass(unittest.TestCase):
 
     def test_release65_version_delta_is_exact(self):
         expected = reviewed43_expected("project.yml")
-        version = '    CURRENT_PROJECT_VERSION: "8.544.65"\n'
+        version = '    CURRENT_PROJECT_VERSION: "8.544.66"\n'
         self.assertEqual(expected.count(version), 1)
         self.assertEqual(expected, (ROOT/"project.yml").read_text())
         for replacement in ['', version + version,
-                            version.replace("8.544.65", "8.544.64"),
-                            version.replace("8.544.65", "8.544.66")]:
+                            version.replace("8.544.66", "8.544.65"),
+                            version.replace("8.544.66", "8.544.67")]:
             with self.subTest(replacement=replacement):
                 self.assertNotEqual(expected, expected.replace(version, replacement, 1))
 
-        marketing = '    MARKETING_VERSION: "2.9.13"\n'
+        marketing = '    MARKETING_VERSION: "2.9.14"\n'
         self.assertEqual(expected.count(marketing), 1)
         for replacement in ["", marketing + marketing,
-                            marketing.replace("2.9.13", "2.9.12"),
-                            marketing.replace("2.9.13", "2.9.14")]:
+                            marketing.replace("2.9.14", "2.9.13"),
+                            marketing.replace("2.9.14", "2.9.15")]:
             with self.subTest(marketing=replacement):
                 self.assertNotEqual(expected, expected.replace(marketing, replacement, 1))
 
