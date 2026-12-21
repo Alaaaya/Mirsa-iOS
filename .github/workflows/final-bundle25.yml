@@ -325,6 +325,24 @@ jobs:
                   raise RuntimeError("%s returned missing or invalid simctl JSON; see stdout log" % label) from error
               if not isinstance(value, dict): raise RuntimeError("%s simctl JSON must be an object" % label)
               return value
+          def wait_springboard(device, prefix):
+              # CI50912890922 captured an Apple boot logo with progress at screenshot readiness.
+              # A framebuffer is not proof that installation services or SpringBoard are ready.
+              deadline = time.monotonic() + 300
+              count = 0
+              while time.monotonic() < deadline:
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 4: break
+                  count += 1
+                  status, text = command(prefix + "-springboard-service-%03d" % count,
+                                         ["xcrun", "simctl", "spawn", device, "launchctl", "print", "system"],
+                                         min(15, remaining - 4), optional=True, result=True)
+                  if status == 0 and "com.apple.springboard" in text.lower():
+                      return "springboard-service"
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 4: break
+                  time.sleep(min(5, remaining))
+              raise RuntimeError("Target simulator SpringBoard service readiness deadline (300s); boot-logo screenshots are not readiness")
           def version(runtime):
               value = runtime.get("version", "")
               if not isinstance(value, str) or not re.fullmatch(r"\d+(?:\.\d+)*", value): return ()
@@ -377,6 +395,8 @@ jobs:
                   # All simctl boot commands target this fresh device, not an arbitrary prebooted one.
                   command(prefix + "-boot", ["xcrun", "simctl", "boot", device], 45)
                   readiness = wait_ready(device, prefix)
+                  # Keep the existing Booted/UI poll, then require the actual SpringBoard service.
+                  readiness = wait_springboard(device, prefix)
                   (out / "provisioning-ready.json").write_text(json.dumps({"device": device, "runtime": runtime["identifier"], "attempt": attempt, "readiness": readiness}))
                   break
               except RuntimeError:
@@ -385,7 +405,7 @@ jobs:
                   command(prefix + "-erase", ["xcrun", "simctl", "erase", device], 60, optional=True)
                   if attempt == 2: raise
           PYPROVISION
-          python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- env MIRSA_KEYBOARD_PREBUILT_APP="$PWD/build/keyboard-fixture/KeyboardBarTests.app" bash keyboard-bar/simulator-tests.sh
+          python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- env MIRSA_KEYBOARD_PREBUILT_APP="$PWD/build/keyboard-fixture/KeyboardBarTests.app" bash -x keyboard-bar/simulator-tests.sh
           # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
           python3 scripts/verify-authorized-inspector.py
       - uses: actions/upload-artifact@v4
