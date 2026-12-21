@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.65"
+  MIRSA_RELEASE_BUILD: "8.544.66"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -350,6 +350,9 @@ jobs:
           python3 scripts/test-shared-session299.py
           python3 scripts/test-renew-identity50.py
           python3 scripts/test-self-renew65.py
+          python3 scripts/test-cellular-self-renew66.py
+          python3 scripts/test-self-renew66-entry.py
+          python3 scripts/test-release66-versions.py
           python3 scripts/tests/test_native_self_renew.py
           python3 scripts/test-renewal50-runtime.py
           python3 scripts/test-export-diagnostics2910.py
