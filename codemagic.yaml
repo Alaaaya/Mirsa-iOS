@@ -15,6 +15,14 @@ workflows:
 
         xcodebuild -version
 
+        # Frozen historical test inputs are not guaranteed in a shallow CI clone.
+        # Fetch exact objects, never repin a baseline or restore over current sources.
+        git fetch --no-tags origin fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0 b3771d934ef17924f3b670f43d6f616be46fe834
+
+        for path in keyboard-bar/KeyboardBar.m ios-app/Apps/KeyboardBarSettingsView.swift project.yml; do git cat-file -e "fe3d3ab18bc845f548a8a7e1c7b940e772ad31d0:$path"; done
+
+        for path in ios-app/InspectorAssets/MirsaInspector.dylib ios-app/LiveEditAssets/MirsaLiveEdit.dylib live-edit/build-proof.json; do git cat-file -e "b3771d934ef17924f3b670f43d6f616be46fe834:$path"; done
+
         python3 -m pip install --user pyyaml --break-system-packages
 
         printf ''GITHUB_RUN_NUMBER=%s\nGITHUB_RUN_ATTEMPT=1\nMIRSA_RELEASE_BUILD=8.544.68\nMIRSA_SKIP_TESTS=0\n'' "$BUILD_NUMBER" >> "$CM_ENV"
