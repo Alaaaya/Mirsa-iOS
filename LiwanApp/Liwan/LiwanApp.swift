@@ -85,7 +85,8 @@ struct ContentView: View {
                     loginError = "كلمة السر غلط، جرّب مرة تانية"
                     self.credentials = nil
                 }
-                .ignoresSafeArea(.container, edges: .bottom)
+                // Respect the safe areas: nothing hides under the Dynamic
+                // Island at the top or the home indicator at the bottom.
             } else {
                 LoginView(error: loginError) { username, password in
                     Keychain.save(username: username, password: password)
@@ -170,6 +171,41 @@ struct WebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        // Tidy layout inside the app (v1.1): tighter bubbles and text,
+        // opaque bubbles so the moon/stars do not blob through the words,
+        // clear space above the composer and below the status area.
+        let tidyCSS = """
+        .messages{padding:20px 12px 122px!important;gap:12px!important}
+        .message{max-width:88%!important;gap:8px!important}
+        .avatar{width:30px!important;height:30px!important}
+        .bubble{padding:9px 13px!important;border-radius:18px!important;
+          background:rgba(18,28,48,.92)!important;
+          backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+        .message.sender-kat .bubble{background:rgba(46,36,24,.92)!important}
+        .message.sender-durgham .bubble{background:rgba(18,44,46,.92)!important}
+        .message.sender-alaa .bubble{background:rgba(44,32,22,.92)!important}
+        .bubble p{font-size:.93rem!important;line-height:1.62!important}
+        .bubble code{font-size:.78em!important;padding:1px 7px!important}
+        .meta{font-size:.72rem!important;gap:6px!important}
+        .meta strong{font-size:.8rem!important}
+        .next-step{font-size:.9rem!important;line-height:1.65!important}
+        header.topbar{top:8px!important}
+        .mcp-badge{font-size:.68rem!important;padding:4px 10px!important;
+          background:rgba(16,40,32,.85)!important}
+        footer.composer{bottom:calc(8px + env(safe-area-inset-bottom))!important;
+          padding:6px 10px!important}
+        #compose{background:rgba(22,35,61,.86)!important;
+          backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+        """
+        let script = WKUserScript(
+            source: """
+            var s=document.createElement('style');
+            s.textContent=`\(tidyCSS)`;
+            document.head.appendChild(s);
+            """,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true)
+        config.userContentController.addUserScript(script)
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default()
