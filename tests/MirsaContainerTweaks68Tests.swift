@@ -85,8 +85,10 @@ final class MirsaContainerTweaks68Tests: XCTestCase {
         let item = try XCTUnwrap(MirsaContainerTweaks.items(at: root).first)
         let folder = root.appendingPathComponent(item.id.uuidString).appendingPathComponent("Frameworks")
         try Data("duplicate".utf8).write(to: folder.appendingPathComponent("Tweak.dylib"))
-        XCTAssertThrowsError(try MirsaContainerTweaks.items(at: root))
+        XCTAssertNotNil(try MirsaContainerTweaks.items(at: root).first?.issue)
         XCTAssertThrowsError(try MirsaContainerTweaks.setEnabled(true, item: item, root: root))
+        try MirsaContainerTweaks.remove(item, root: root)
+        XCTAssertEqual(try MirsaContainerTweaks.items(at: root), [])
     }
 
     func testHiddenStagingFoldersAreNotPublished() throws {
@@ -98,11 +100,24 @@ final class MirsaContainerTweaks68Tests: XCTestCase {
         XCTAssertFalse(MirsaContainerTweaks.isEnabledName(".hidden.dylib"))
     }
 
+    func testRemovalDoesNotTouchOtherPackagesOrSource() throws {
+        let source = try frameworks()
+        try MirsaContainerTweaks.publish(frameworks: source, name: "First", root: root)
+        try MirsaContainerTweaks.publish(frameworks: frameworks("Second"), name: "Second", root: root)
+        let item = try XCTUnwrap(MirsaContainerTweaks.items(at: root).first)
+        try MirsaContainerTweaks.remove(item, root: root)
+        XCTAssertEqual(try MirsaContainerTweaks.items(at: root).count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: source.appendingPathComponent("Tweak.dylib").path))
+        XCTAssertThrowsError(try MirsaContainerTweaks.remove(item, root: root))
+    }
+
     func testOversizedMetadataRejected() throws {
         try MirsaContainerTweaks.publish(frameworks: frameworks(), name: "Example", root: root)
         let item = try XCTUnwrap(MirsaContainerTweaks.items(at: root).first)
         let metadata = root.appendingPathComponent(item.id.uuidString).appendingPathComponent("metadata.json")
         try Data(repeating: 32, count: 4097).write(to: metadata)
-        XCTAssertThrowsError(try MirsaContainerTweaks.items(at: root))
+        XCTAssertNotNil(try MirsaContainerTweaks.items(at: root).first?.issue)
+        try MirsaContainerTweaks.remove(item, root: root)
+        XCTAssertEqual(try MirsaContainerTweaks.items(at: root), [])
     }
 }

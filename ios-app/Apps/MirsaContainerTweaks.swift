@@ -7,6 +7,10 @@ enum MirsaContainerTweaks {
         let id: UUID
         let name: String
         let enabled: Bool
+        let issue: String?
+        init(id: UUID, name: String, enabled: Bool, issue: String? = nil) {
+            self.id = id; self.name = name; self.enabled = enabled; self.issue = issue
+        }
     }
     struct Metadata: Codable { let name: String }
     enum Failure: LocalizedError {
@@ -47,8 +51,9 @@ enum MirsaContainerTweaks {
         guard FileManager.default.fileExists(atPath: root.path) else { return [] }
         let urls = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         let packages = urls.filter { UUID(uuidString: $0.lastPathComponent) != nil }
-        guard packages.count <= 64 else { throw Failure.tooMany }
-        return try packages.map { package in
+        guard packages.count <= 512 else { throw Failure.tooMany }
+        return packages.map { package in
+            do {
             try validate(package)
             let info = package.appendingPathComponent("metadata.json")
             try validate(info)
@@ -68,15 +73,25 @@ enum MirsaContainerTweaks {
                 throw Failure.invalidPackage
             }
             return Item(id: UUID(uuidString: package.lastPathComponent)!, name: meta.name, enabled: onExists)
+            } catch {
+                return Item(id: UUID(uuidString: package.lastPathComponent)!, name: "Damaged tweak package", enabled: false, issue: error.localizedDescription)
+            }
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
     static func setEnabled(_ enabled: Bool, item: Item, root: URL) throws {
         let latest = try items(at: root)
-        guard let saved = latest.first(where: { $0.id == item.id }) else { throw Failure.invalidPackage }
+        guard let saved = latest.first(where: { $0.id == item.id }), saved.issue == nil else { throw Failure.invalidPackage }
         if saved.enabled == enabled { return }
         let code = root.appendingPathComponent(item.id.uuidString).appendingPathComponent("Frameworks").appendingPathComponent(entry)
         let off = code.appendingPathExtension("disabled")
         try FileManager.default.moveItem(at: enabled ? off : code, to: enabled ? code : off)
+    }
+    static func remove(_ item: Item, root: URL) throws {
+        try validate(root)
+        let package = root.appendingPathComponent(item.id.uuidString, isDirectory: true)
+        try validate(package)
+        guard FileManager.default.fileExists(atPath: package.path) else { throw Failure.invalidPackage }
+        try FileManager.default.removeItem(at: package)
     }
     /// Publishes a fully prepared and signed package atomically, disabled by default.
     /// The caller owns the staging directory and must never pass the live guest.
