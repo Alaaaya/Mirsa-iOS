@@ -1,0 +1,57 @@
+name: Build Liwan IPA
+
+on:
+  push:
+    branches: ["liwan/ios-app"]
+    paths:
+      - "LiwanApp/**"
+      - ".github/workflows/liwan-ios.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: liwan-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode app icon
+        working-directory: LiwanApp
+        run: |
+          base64 -D -i icon-1024.png.b64 -o Liwan/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          ls -la Liwan/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate project
+        working-directory: LiwanApp
+        run: xcodegen generate
+
+      - name: Build unsigned
+        working-directory: LiwanApp
+        run: |
+          xcodebuild -project Liwan.xcodeproj -scheme Liwan \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: Package IPA
+        working-directory: LiwanApp
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Liwan.app Payload/
+          zip -qry Liwan-1.0.0-unsigned.ipa Payload
+          ls -la Liwan-1.0.0-unsigned.ipa
+          shasum -a 256 Liwan-1.0.0-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Liwan-IPA
+          path: LiwanApp/Liwan-1.0.0-unsigned.ipa
+          retention-days: 30
