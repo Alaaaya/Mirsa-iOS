@@ -143,6 +143,7 @@ struct AppsTab: View {
     @State private var showPicker = false
     @State private var showURLImport = false
     @State private var showLogin = false
+    @State private var tweaksApp: ManagedApp?
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
@@ -241,6 +242,9 @@ struct AppsTab: View {
     private var settingsPresentations: some View {
         installPresentations
             .modifier(MirsaHandoffDisabledPresentation())
+            .sheet(item: $tweaksApp) { app in
+                MirsaContainerTweaksSheet(store: store, app: app)
+            }
             .sheet(isPresented: $showSettings) {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
@@ -705,6 +709,18 @@ struct AppsTab: View {
 
     @ViewBuilder
     private func containerMenu(for app: ManagedApp) -> some View {
+        Button {
+            if progressState.entry(for: app.id) == nil { store.launch(app, jitTargetHost: vm.deviceIP) }
+        } label: {
+            Label(personalText("Launch with JIT (Wi-Fi)", "تشغيل مع JIT (واي فاي)"), systemImage: "bolt")
+        }
+        .disabled(store.busy != nil || store.pendingInstallInProgress)
+
+        Button { tweaksApp = app } label: {
+            Label(personalText("Tweaks", "التويكس"), systemImage: "puzzlepiece.extension")
+        }
+        .disabled(store.busy != nil || store.pendingInstallInProgress)
+
         Button { Task { await store.move(app, to: .real, vm: vm) } } label: {
             Label(L.t("menu.toReal"), systemImage: "iphone.and.arrow.forward")
         }

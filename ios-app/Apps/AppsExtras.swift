@@ -664,7 +664,9 @@ final class MirsaUpdater: ObservableObject {
         let store = AppsStore.shared
         installing = true; defer { installing = false }
         available = nil
-        guard store.downloadTask == nil, store.busy == nil else { return }
+        guard store.downloadTask == nil, store.busy == nil, !store.containerJITInProgress else { return }
+        // Reserve before downloading so a later await cannot steal the helper lock.
+        store.busy = tr("Downloading update…", "عم ينزّل التحديث…")
         let updToken = InstallTracker.shared.begin(key: "mirsa-update")
         defer { InstallTracker.shared.end(updToken) }
         let fm = FileManager.default

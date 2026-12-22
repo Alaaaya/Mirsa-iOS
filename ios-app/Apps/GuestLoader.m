@@ -23,6 +23,7 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <dlfcn.h>
+#import <sys/stat.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <signal.h>
@@ -372,8 +373,69 @@ static int MirsaNotesHostReport(NSUserDefaults *defaults) {
 
 typedef int (*guest_main_t)(int, char **, char **, char **);
 
+
+// Tweak code uses the same OS-validated loading path as the guest. Failed
+// signatures/dependencies are reported, never bypassed. Libraries stay loaded
+// for the lifetime of the guest; toggling takes effect on the next launch.
+static BOOL MirsaTweakPathSafe(NSString *path, BOOL directory) {
+    NSString *p = path.stringByStandardizingPath;
+    if ([p isEqualToString:@"/var"] || [p hasPrefix:@"/var/"]) p = [@"/private" stringByAppendingString:p];
+    NSString *walk = @"/";
+    struct stat st;
+    for (NSString *component in p.pathComponents) {
+        if ([component isEqualToString:@"/"]) continue;
+        walk = [walk stringByAppendingPathComponent:component];
+        if (lstat(walk.fileSystemRepresentation, &st) != 0 || S_ISLNK(st.st_mode)) return NO;
+    }
+    return directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode);
+}
+
+static void MirsaLoadTweakFolder(NSString *root) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    // Roots must already exist, created by the native host before launch.
+    if (!MirsaTweakPathSafe(root, YES)) return;
+    NSArray<NSString *> *names = [[fm contentsOfDirectoryAtPath:root error:nil] sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *report = [NSMutableArray array];
+    NSUInteger count = 0;
+    for (NSString *name in names) {
+        if ([name hasPrefix:@"."] || [name hasSuffix:@".disabled"]) continue;
+        NSString *binary = nil;
+        NSString *candidate = [root stringByAppendingPathComponent:name];
+        if ([name hasSuffix:@".dylib"]) {
+            binary = candidate;
+        } else if ([[NSUUID alloc] initWithUUIDString:name] && MirsaTweakPathSafe(candidate, YES)) {
+            binary = [candidate stringByAppendingPathComponent:@"Frameworks/Tweak.dylib"];
+            if (![fm fileExistsAtPath:binary]) continue; // disabled packages are inert
+        } else {
+            continue;
+        }
+        if (++count > 64) {
+            [report addObject:@{@"name": @"", @"error": @"Tweak limit exceeded; remaining entries skipped."}];
+            break;
+        }
+        if (!MirsaTweakPathSafe(binary, NO)) {
+            [report addObject:@{@"name": name, @"error": @"Unsafe tweak path; skipped."}];
+            continue;
+        }
+        dlerror();
+        void *image = dlopen(binary.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
+        if (!image) {
+            const char *reason = dlerror();
+            NSString *detail = reason ? [NSString stringWithUTF8String:reason] : @"Unknown loader error";
+            [report addObject:@{@"name": name, @"error": detail ?: @"Loader error"}];
+        } else {
+            [report addObject:@{@"name": name, @"loaded": @YES}];
+        }
+    }
+    NSData *data = [NSJSONSerialization dataWithJSONObject:report options:0 error:nil];
+    NSString *reportPath = [root stringByAppendingPathComponent:@".last-load.json"];
+    // Atomic replacement never follows a pre-existing report-file symlink.
+    [data writeToFile:reportPath options:NSDataWritingAtomic error:nil];
+}
+
 static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL inProcess) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    BOOL skipTweaks = [NSUserDefaults.standardUserDefaults boolForKey:@"mirsa.containerTweaks.safeMode"];
     NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
     NSString *exe = guest.executablePath;
     if (!guest || exe.length == 0) {
@@ -446,6 +508,11 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:clearMarker];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:clearMarker];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ clearMarker(nil); });
+    // Guest classes exist now. Constructors already run by dlopen are not replayed.
+    if (!skipTweaks) {
+        if (gOrigHome) MirsaLoadTweakFolder([[NSString stringWithUTF8String:gOrigHome] stringByAppendingPathComponent:@"Documents/Tweaks"]);
+        MirsaLoadTweakFolder([dataPath stringByAppendingPathComponent:@"Tweaks"]);
+    }
     int rc = entry(1, gargv, *_NSGetEnviron(), apple);
     if (!inProcess) {
         exit(rc);

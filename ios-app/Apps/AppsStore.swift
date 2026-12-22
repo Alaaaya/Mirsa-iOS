@@ -1516,6 +1516,10 @@ final class AppsStore: ObservableObject {
     private var containerRecoveryFailure: String?
 
     private func containerOperationsAllowed() -> Bool {
+        guard guestLaunchJITToken == nil else {
+            error = "Wait for the JIT helper to finish before starting another operation."
+            return false
+        }
         guard igQuarantineOperationsAllowed55() else { return false }
         guard let failure = containerRecoveryFailure else { return true }
         error = "Container recovery is required before continuing. " + failure
@@ -2428,7 +2432,7 @@ final class AppsStore: ObservableObject {
             error = "Background self-renew requires the installed Mirsa and its paired Apple ID session."
             return
         }
-        guard containerOperationsAllowed(), !pendingInstallInProgress,
+        guard containerOperationsAllowed(), busy == nil, !pendingInstallInProgress,
               containerReplacementInFlight == nil, pending?.replacingContainerID == nil,
               deletingApps.isEmpty else {
             if error == nil { error = "Finish container recovery or the active editor/install/delete operation first." }
@@ -2488,8 +2492,9 @@ final class AppsStore: ObservableObject {
             }
             return
         }
+        guard !containerJITInProgress, busy == nil else { error = Self.busyMessage(); return }
         guard await ensureSession() else { return }
-        guard igQuarantineOperationsAllowed55() else { return }
+        guard containerOperationsAllowed(), busy == nil else { return }
         busy = L.t("busy.installing"); progress = 0
         defer { busy = nil }
         let fm = FileManager.default
@@ -2621,22 +2626,30 @@ final class AppsStore: ObservableObject {
     private var guestLaunchToken: UInt64 = 0
     // Signing retains the global busy reservation until the worker actually exits.
     private var guestLaunchSigningToken: UInt64?
+    // The debugger/helper lease outlives logical launch cancellation.
+    // Do not release busy until the helper reports completed cleanup.
+    private var guestLaunchJITToken: UInt64?
+    private var guestLaunchJITCancellation: MirsaJITCancellation68?
+    var containerJITInProgress: Bool { guestLaunchJITToken != nil }
     private var guestLaunchReservationToken: UInt64?
     func cancelGuestLaunch(background: Bool = false) {
+        guestLaunchJITCancellation?.cancel()
         MirsaGuestLaunchCancel(guestLaunchToken, background ? 1 : 0)
         if MirsaGuestLaunchCurrent(guestLaunchToken) == 0,
            guestLaunchReservationToken == guestLaunchToken {
             guestLaunchReservationToken = nil
-            if guestLaunchSigningToken == nil { busy = nil }
+            if guestLaunchSigningToken == nil, guestLaunchJITToken == nil { busy = nil }
         }
         launchCandidate = nil
     }
 
     /// Container: hand the app to the loader and relaunch AirCard into it.
-    func launch(_ app: ManagedApp) {
+    func launch(_ app: ManagedApp) { launch(app, jitTargetHost: nil) }
+
+    func launch(_ app: ManagedApp, jitTargetHost: String?) {
         cancelGuestLaunch()
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
-        guard deletingApps.isEmpty, busy == nil else {
+        guard guestLaunchJITToken == nil, deletingApps.isEmpty, busy == nil else {
             error = "Finish the current operation before launching an app."
             return
         }
@@ -2679,7 +2692,7 @@ final class AppsStore: ObservableObject {
                     if guestLaunchSigningToken == token { guestLaunchSigningToken = nil; busy = nil }
                     switch res.outcome {
                     case .completed:
-                        confirmLaunch(res.app, token: token)
+                        confirmLaunch(res.app, token: token, jitTargetHost: jitTargetHost)
                     case .failed(let reason):
                         cancelGuestLaunch()
                         self.error = reason
@@ -2689,7 +2702,7 @@ final class AppsStore: ObservableObject {
                 }
                 return
             }
-            confirmLaunch(app, token: token)
+            confirmLaunch(app, token: token, jitTargetHost: jitTargetHost)
         }
     }
 
@@ -2697,15 +2710,102 @@ final class AppsStore: ObservableObject {
         launch(app)
     }
 
-    private func confirmLaunch(_ app: ManagedApp, token: UInt64) {
+
+    private func prepareContainerJIT(_ app: ManagedApp, token: UInt64, targetHost: String) {
+        guard MirsaGuestLaunchCurrent(token) != 0 else { return }
+        let generation = accountGeneration
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }),
+              var presenter = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else {
+            cancelGuestLaunch()
+            error = personalText("Return to Mirsa and try again.", "ارجع لمرسى وجرب من جديد.")
+            return
+        }
+        while let presented = presenter.presentedViewController { presenter = presented }
+        let pairing: Data
+        do {
+            let url = URL(fileURLWithPath: PairingController.pairingFilePath())
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  let bytes = attributes[.size] as? NSNumber,
+                  bytes.int64Value > 0, bytes.int64Value <= 8 * 1024 * 1024 else {
+                throw SideloadError.message("Import a valid pairing file before enabling JIT.")
+            }
+            pairing = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            cancelGuestLaunch()
+            self.error = error.localizedDescription
+            return
+        }
+        guestLaunchReservationToken = token
+        guestLaunchJITToken = token
+        busy = personalText("Enabling container JIT", "تفعيل JIT للحاوية")
+        guestLaunchJITCancellation = MirsaJITCoordinator68.enable(
+            from: presenter, pairing: pairing, targetHost: targetHost,
+            isCurrent: { [weak self] in
+                guard let self else { return false }
+                return self.guestLaunchJITToken == token &&
+                    self.guestLaunchReservationToken == token &&
+                    MirsaGuestLaunchCurrent(token) != 0 &&
+                    self.accountGeneration == generation &&
+                    self.apps.contains(where: { $0.id == app.id && $0.location == .container })
+            }) { [weak self] outcome in
+            guard let self else { return }
+            guard self.guestLaunchJITToken == token else { return }
+            self.guestLaunchJITCancellation = nil
+            self.guestLaunchJITToken = nil
+            let stillReserved = self.guestLaunchReservationToken == token
+            if stillReserved { self.guestLaunchReservationToken = nil }
+            if self.guestLaunchSigningToken == nil { self.busy = nil }
+            guard stillReserved, MirsaGuestLaunchCurrent(token) != 0,
+                  self.accountGeneration == generation,
+                  UIApplication.shared.applicationState == .active,
+                  self.apps.contains(where: { $0.id == app.id && $0.location == .container }) else {
+                self.cancelGuestLaunch()
+                return
+            }
+            switch outcome {
+            case .ready(let permit):
+                guard permit.consume() else {
+                    self.cancelGuestLaunch()
+                    self.error = personalText("The JIT permission expired. Try again.", "انتهت صلاحية إذن JIT، جرب من جديد.")
+                    return
+                }
+                self.confirmLaunch(app, token: token, oneShotInProcess: true)
+            case .cancelled:
+                self.cancelGuestLaunch()
+            case .unavailable(let reason):
+                self.cancelGuestLaunch()
+                self.error = reason
+            }
+        }
+    }
+
+    private func confirmLaunch(_ app: ManagedApp, token: UInt64, jitTargetHost: String? = nil, oneShotInProcess: Bool = false) {
         guard !Task.isCancelled, MirsaGuestLaunchCurrent(token) != 0 else { return }
         guard containerOperationsAllowed(), !pendingInstallInProgress else { return }
-        guard deletingApps.isEmpty, busy == nil else {
+        guard guestLaunchJITToken == nil, deletingApps.isEmpty, busy == nil else {
             error = "Finish the current operation before launching an app."
             return
         }
         guard containerReplacementInFlight == nil, pending?.replacingContainerID == nil else {
             error = "Finish or cancel the container editor before launching an app."
+            return
+        }
+        if let targetHost = jitTargetHost {
+            prepareContainerJIT(app, token: token, targetHost: targetHost)
+            return
+        }
+        do {
+            let lease = try PortableBackup43Ownership.shared.beginMutation()
+            defer { PortableBackup43Ownership.shared.endMutation(lease) }
+            if !UserDefaults.standard.bool(forKey: "mirsa.containerTweaks.safeMode") {
+                _ = try MirsaContainerTweaks.folder(Self.tweaksFolder(for: app.id, global: false), create: true)
+                _ = try MirsaContainerTweaks.folder(Self.tweaksFolder(for: app.id, global: true), create: true)
+            }
+        } catch {
+            self.error = error.localizedDescription
+            cancelGuestLaunch()
             return
         }
         launchCandidate = nil
@@ -2717,7 +2817,7 @@ final class AppsStore: ObservableObject {
         busy = L.t("busy.launching")
         let d = UserDefaults.standard
         d.removeObject(forKey: "aircard.guest.lastError")
-        if d.bool(forKey: "mirsa.debug.inProcessGuestLaunch") {
+        if oneShotInProcess || d.bool(forKey: "mirsa.debug.inProcessGuestLaunch") {
             d.synchronize()
             let rc = Self.appDir(app.id).path.withCString { bundleC in
                 Self.dataDir(app.id).path.withCString { dataC in
@@ -3003,5 +3103,99 @@ enum MirsaGuestNotesRepair {
 enum MirsaGuestFileInventory {
     static func export(bundleID: String, guestRoot: URL) throws -> URL {
         try MirsaGuestFileInventory55.export(bundleID: bundleID, guestRoot: guestRoot)
+    }
+}
+
+
+// MARK: - Runtime tweak packages
+extension AppsStore {
+    static func tweaksFolder(for id: String, global: Bool) -> URL {
+        guard GuestDeletionSafety.validID(id) else {
+            return hostSandboxRoot.appendingPathComponent(".mirsa-invalid-container", isDirectory: true)
+        }
+        let base = global ? hostSandboxRoot.appendingPathComponent("Documents", isDirectory: true) : dataDir(id)
+        return MirsaContainerCleanup.canonicalHostContainerURL(base).appendingPathComponent("Tweaks", isDirectory: true)
+    }
+
+    func toggleContainerTweak(_ item: MirsaContainerTweaks.Item, enabled: Bool, app: ManagedApp, global: Bool) throws {
+        guard GuestDeletionSafety.validID(app.id), app.location == .container,
+              containerOperationsAllowed(), busy == nil, pending == nil, !pendingInstallInProgress,
+              deletingApps.isEmpty, guestLaunchSigningToken == nil, guestLaunchReservationToken == nil,
+              !Self.containerIsLoadedOrLaunching(app.id) else {
+            throw SideloadError.message("Finish the current operation and close the container first.")
+        }
+        let lease = try PortableBackup43Ownership.shared.beginMutation()
+        defer { PortableBackup43Ownership.shared.endMutation(lease) }
+        try MirsaContainerTweaks.setEnabled(enabled, item: item, root: Self.tweaksFolder(for: app.id, global: global))
+    }
+
+    func removeContainerTweak(_ item: MirsaContainerTweaks.Item, app: ManagedApp, global: Bool) throws {
+        guard GuestDeletionSafety.validID(app.id), app.location == .container,
+              containerOperationsAllowed(), busy == nil, pending == nil, !pendingInstallInProgress,
+              deletingApps.isEmpty, guestLaunchSigningToken == nil, guestLaunchReservationToken == nil,
+              !Self.containerIsLoadedOrLaunching(app.id) else {
+            throw SideloadError.message("Finish the current operation and close the container first.")
+        }
+        let lease = try PortableBackup43Ownership.shared.beginMutation()
+        defer { PortableBackup43Ownership.shared.endMutation(lease) }
+        try MirsaContainerTweaks.remove(item, root: Self.tweaksFolder(for: app.id, global: global))
+    }
+
+    func importContainerTweak(_ source: URL, app: ManagedApp, global: Bool) async throws {
+        guard GuestDeletionSafety.validID(app.id), app.location == .container,
+              containerOperationsAllowed(), busy == nil, pending == nil, !pendingInstallInProgress,
+              deletingApps.isEmpty, guestLaunchSigningToken == nil, guestLaunchReservationToken == nil,
+              !Self.containerIsLoadedOrLaunching(app.id),
+              apps.contains(where: { $0.id == app.id && $0.location == .container }) else {
+            throw SideloadError.message("Finish the current operation and close the container first.")
+        }
+        let lease = try PortableBackup43Ownership.shared.beginMutation()
+        defer { PortableBackup43Ownership.shared.endMutation(lease) }
+        let generation = accountGeneration
+        busy = personalText("Preparing tweak", "تجهيز التويك")
+        defer { busy = nil }
+        guard await ensureSession(), generation == accountGeneration else {
+            throw SideloadError.message("Sign in with your Apple ID before importing a tweak.")
+        }
+        let workspace = try MirsaManagedTmp.begin("container-tweak")
+        defer { MirsaManagedTmp.end(workspace) }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let liveApp = Self.appDir(app.id)
+        let root = Self.tweaksFolder(for: app.id, global: global)
+        let displayName = source.lastPathComponent
+        let hostID = Bundle.main.bundleIdentifier ?? ""
+        guard !hostID.isEmpty else { throw SideloadError.message("Host identity is unavailable.") }
+        try await Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let attributes = try fm.attributesOfItem(atPath: source.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  ((attributes[.size] as? NSNumber)?.int64Value ?? Int64.max) <= 64 * 1024 * 1024,
+                  source.pathExtension.lowercased() == "dylib" else {
+                throw SideloadError.message("Choose a single .dylib file of at most 64 MiB.")
+            }
+            let infoURL = liveApp.appendingPathComponent("Info.plist")
+            guard let info = NSDictionary(contentsOf: infoURL),
+                  let executable = info["CFBundleExecutable"] as? String,
+                  !executable.isEmpty, executable == URL(fileURLWithPath: executable).lastPathComponent else {
+                throw SideloadError.message("The container executable is unavailable.")
+            }
+            let stage = workspace.appendingPathComponent("TweakSigning.app", isDirectory: true)
+            try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+            try fm.copyItem(at: infoURL, to: stage.appendingPathComponent("Info.plist"))
+            try fm.copyItem(at: liveApp.appendingPathComponent(executable), to: stage.appendingPathComponent(executable))
+            // Work only on an isolated app skeleton. The live container is never edited.
+            let input = workspace.appendingPathComponent(MirsaContainerTweaks.entry)
+            try fm.copyItem(at: source, to: input)
+            try IPAEditorService.run("inject", input: stage, executable: executable, libraries: [input])
+            _ = try SideloadService.containerSign(appDir: stage.path)
+        }.value
+        try Task.checkCancellation()
+        guard generation == accountGeneration, apps.contains(where: { $0.id == app.id && $0.location == .container }),
+              !Self.containerIsLoadedOrLaunching(app.id) else {
+            throw SideloadError.message("The account or container changed. Import again.")
+        }
+        let frameworks = workspace.appendingPathComponent("TweakSigning.app/Frameworks", isDirectory: true)
+        try MirsaContainerTweaks.publish(frameworks: frameworks, name: displayName, root: root)
     }
 }

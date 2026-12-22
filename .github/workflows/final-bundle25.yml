@@ -35,7 +35,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: "8.544.67"
+  MIRSA_RELEASE_BUILD: "8.544.68"
   MIRSA_SKIP_TESTS: ${{ inputs.test_build_only == true && inputs.skip_tests == true && '1' || '0' }}
 jobs:
   inspector-assets:
@@ -123,6 +123,8 @@ jobs:
           printf '%s\n' "$VERSION"
           [[ "$VERSION" == Xcode\ 26.* ]] || { echo 'Selected Xcode must be version 26'; exit 1; }
       - uses: dtolnay/rust-toolchain@stable
+      - name: Verify isolated container tweak folders
+        run: python3 scripts/test-container-tweaks68.py
       - name: Translation injection preserves every existing dylib ordinal
         run: python3 scripts/test-translation-ordinals26.py
       - name: Build and exercise own Substrate-compatible engine
@@ -773,7 +775,7 @@ jobs:
           python3 scripts/ci_process66.py 30 xcrun simctl spawn "$DEVICE" defaults write NSGlobalDomain AppleLocale ar
           mkdir -p build
           python3 scripts/ci_simulator66.py "$DEVICE" build/simulator-readiness-before-unit
-          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SimulatorData -resultBundlePath build/PersonalUI.xcresult -only-testing:MirsaTests/DiscoveryAuthTests -only-testing:MirsaTests/RuntimeArabicTranslation25Tests -only-testing:MirsaTests/RuntimeTranslationScanner25Tests -only-testing:MirsaTests/RuntimeStagingNetwork25Tests -only-testing:MirsaTests/RuntimeStagingSession25Tests -only-testing:MirsaTests/BackgroundNotifications25Tests -only-testing:MirsaTests/GeneralArabicLocalization24Tests -only-testing:MirsaTests/ArabicLocalize31Tests -only-testing:MirsaTests/SignedAppsFolder24Tests -only-testing:MirsaTests/CertificateInstallTests -only-testing:MirsaTests/LocalOTATests -only-testing:MirsaTests/SourceCatalogTests/testMainAppSearchMatchesAppsOnlyAcrossSourcesAndInvalidatesCache -only-testing:MirsaTests/SourceCatalogTests/testVersionDisplayNormalizesOnlyLeadingPrefixes test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/runtime-simulator-keychain.entitlements" 2>&1 | tee build/simulator-validation.log
+          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Debug -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build/SimulatorData -resultBundlePath build/PersonalUI.xcresult -only-testing:MirsaTests/MirsaContainerTweaks68Tests -only-testing:MirsaTests/DiscoveryAuthTests -only-testing:MirsaTests/RuntimeArabicTranslation25Tests -only-testing:MirsaTests/RuntimeTranslationScanner25Tests -only-testing:MirsaTests/RuntimeStagingNetwork25Tests -only-testing:MirsaTests/RuntimeStagingSession25Tests -only-testing:MirsaTests/BackgroundNotifications25Tests -only-testing:MirsaTests/GeneralArabicLocalization24Tests -only-testing:MirsaTests/ArabicLocalize31Tests -only-testing:MirsaTests/SignedAppsFolder24Tests -only-testing:MirsaTests/CertificateInstallTests -only-testing:MirsaTests/LocalOTATests -only-testing:MirsaTests/SourceCatalogTests/testMainAppSearchMatchesAppsOnlyAcrossSourcesAndInvalidatesCache -only-testing:MirsaTests/SourceCatalogTests/testVersionDisplayNormalizesOnlyLeadingPrefixes test CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS="$GITHUB_WORKSPACE/scripts/runtime-simulator-keychain.entitlements" 2>&1 | tee build/simulator-validation.log
           CONTAINER=$(python3 scripts/ci_process66.py 90 xcrun simctl get_app_container "$DEVICE" com.alaa.mirsa data)
           mkdir -p build/production-sign-proof
           cp "$CONTAINER/Library/Application Support/RuntimeSigningProof25/ON.ipa" build/production-sign-proof/

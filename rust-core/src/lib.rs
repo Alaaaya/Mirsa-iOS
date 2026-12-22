@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_void};
 
 pub mod exploit;
 mod connection_failure;
+mod jit_helper68;
 mod connection_route;
 pub mod ffi_util;
 pub mod grappa;

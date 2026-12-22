@@ -11,7 +11,7 @@ settings:
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"
     MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"
     MARKETING_VERSION: "2.9.15"
-    CURRENT_PROJECT_VERSION: "8.544.67"
+    CURRENT_PROJECT_VERSION: "8.544.68"
     TARGETED_DEVICE_FAMILY: "1"
     # AirliftFFI is arm64-only (aws-lc-rs / idevice); drop x86_64 simulator slice.
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
@@ -100,6 +100,8 @@ targets:
         product: Logging
       - target: MirsaLiveActivity
         embed: true
+      - target: MirsaJITHelper68
+        embed: true
       - framework: AirliftFFI.xcframework
         embed: false
     settings:
@@ -117,6 +119,24 @@ targets:
         OTHER_LDFLAGS[sdk=iphoneos*]: '$(inherited) -lc++ "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphoneos/CoreUI.tbd" "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphoneos/CoreSVG.tbd"'
         OTHER_LDFLAGS[sdk=iphonesimulator*]: '$(inherited) -lc++ "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphonesimulator/CoreUI.tbd" "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphonesimulator/CoreSVG.tbd"'
         GENERATE_INFOPLIST_FILE: NO
+  MirsaJITHelper68:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: jit-helper68
+      - path: ios-app/Apps/MirsaJITContract68.swift
+      - path: ios-app/Apps/WiFiPathMonitor.swift
+    dependencies:
+      - framework: AirliftFFI.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: MirsaJITHelper68
+        PRODUCT_BUNDLE_IDENTIFIER: com.alaa.mirsa.jithelper
+        INFOPLIST_FILE: jit-helper68/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   MirsaLiveActivity:
     type: app-extension
     platform: iOS
