@@ -9,6 +9,7 @@
 
 use std::ffi::{c_char, c_void};
 
+mod loopback;
 pub mod exploit;
 mod connection_failure;
 mod jit_helper68;

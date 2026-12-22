@@ -9,6 +9,7 @@ name = "airlift_ffi"
 crate-type = ["staticlib"]
 
 [dependencies]
+mirsa-loopback = { path = "../vendor/MirsaLoopback" }
 # idevice: RPPairing host, loopback RSD tunnel, streaming_zip_conduit, AFC.
 # Pinned to the same revision as SideInstaller for a known-good implementation.
 idevice = { git = "https://github.com/jkcoxson/idevice.git", rev = "7bd551c16c6dd2e058740d85a2d9399a51a776e9", default-features = false, features = [

@@ -77,6 +77,7 @@ struct MirsaApp: App {
             .mirsaLeftToRightChrome()
             .task {
                 guard PortableBackup43Startup.failure == nil else { return }
+                MirsaLoopback.shared.scene(active: scenePhase == .active)
                 if scenePhase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
                 }
@@ -105,6 +106,7 @@ struct MirsaApp: App {
             }
             .onChange(of: scenePhase) { _, phase in
                 guard PortableBackup43Startup.failure == nil else { return }
+                if phase != .inactive { MirsaLoopback.shared.scene(active: phase == .active) }
                 if phase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
                     OpenInProjectCoordinator.shared.presentNext()

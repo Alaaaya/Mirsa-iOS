@@ -1694,6 +1694,7 @@ struct AppsSettingsSheet: View {
                 adminSection
                 accountSection
                 installModeSection
+                MirsaLoopbackSettings()
                 layoutSection
                 completionSection
                 autoUpdateSection
