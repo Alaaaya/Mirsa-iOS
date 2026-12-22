@@ -1,0 +1,188 @@
+workflows:
+  mirsa-68-private:
+    name: Mirsa .68 private device test IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 110
+    environment:
+      xcode: '26.4'
+    scripts:
+    - name: Select native Apple toolchain and pin private checkout
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        test "$(uname -m)" = arm64
+
+        xcodebuild -version
+
+        python3 -m pip install --user pyyaml --break-system-packages
+
+        printf ''GITHUB_RUN_NUMBER=%s\nGITHUB_RUN_ATTEMPT=1\nMIRSA_RELEASE_BUILD=8.544.68\nMIRSA_SKIP_TESTS=0\n'' "$BUILD_NUMBER" >> "$CM_ENV"
+
+        '
+    - name: Private .68 model, disabled JIT and metadata tests
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        python3 scripts/test-container-tweaks68.py
+
+        python3 scripts/test-jit-helper68.py
+
+        python3 scripts/test-release66-versions.py
+
+        python3 scripts/test-verify-release298.py
+
+        '
+    - name: Install Rust device toolchain
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        if ! command -v rustup >/dev/null 2>&1; then curl --proto ''=https'' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; fi
+
+        export PATH="$HOME/.cargo/bin:$PATH"
+
+        rustup default stable
+
+        rustup target add aarch64-apple-ios
+
+        printf ''PATH=%s\n'' "$PATH" >> "$CM_ENV"
+
+        cargo test --locked --manifest-path vendor/MirsaLoopback/Cargo.toml
+
+        '
+    - name: Reject missing or invalid packaged MP3 runtime dependencies
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        python3 scripts/test-verify-mp3-codec-ipa.py
+
+        python3 scripts/test-sound-voice-preview-source.py
+
+        python3 scripts/test-bootstrap-source.py
+
+        python3 scripts/test-translation-nonfatal.py
+
+        python3 scripts/tests/test_keyboard_central_contract.py
+
+        python3 scripts/test-keyboard-library-signatures.py
+
+        python3 keyboard-bar/test_source.py
+
+        python3 keyboard-bar/test_settings.py
+
+        python3 keyboard-bar/test_geometry.py
+
+        python3 keyboard-bar/test_glass.py
+
+        python3 scripts/test-fixture-diagnostics.py
+
+        python3 scripts/test-keyboard-fixture-lifecycle.py
+
+        python3 scripts/test-keyboard-prepare62.py
+
+        python3 scripts/test-sound-rate-fixture62.py
+
+        SDK_VERSION=$(xcrun --sdk iphoneos --show-sdk-version)
+
+        python3 -c ''import sys; assert int(sys.argv[1].split(".")[0]) >= 26, "SDK 26 required for native glass compile"'' "$SDK_VERSION"
+
+        xcrun --sdk iphoneos clang -target arm64-apple-ios15.0 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -fobjc-arc -fblocks -Wall -Wextra -Werror -Wno-deprecated-declarations -Wno-unused-function -c keyboard-bar/Tests.m -o /tmp/mirsa-keyboard-uikit-tests.o
+
+        nm -u /tmp/mirsa-keyboard-uikit-tests.o | grep -F ''_OBJC_CLASS_$_UIGlassEffect''
+
+        '
+    - name: Execute production sound encode and decode fixtures on Apple frameworks
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        bash scripts/test-sound-apple.sh'
+    - name: Verify authorized inspector exact source and native asset proof
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        python3 scripts/verify-authorized-inspector.py'
+    - name: Rebuild owned device libraries and verify authorized inspector assets
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 scripts/test-hook-build-boundary.py; fi
+
+        python3 scripts/verify-native-fixture-uuid26.py
+
+        rm -f hook-engine/dist/CydiaSubstrate.framework/CydiaSubstrate
+
+        bash hook-engine/build.sh
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 scripts/test-verify-hook-engine.py; fi
+
+        python3 scripts/verify-hook-engine.py
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then (cd runtime-translation && clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation MergeRace.m -o /tmp/mirsa-merge-race && /tmp/mirsa-merge-race); fi
+
+        bash runtime-translation/build-apple.sh
+
+        bash background-notifications/build-apple.sh
+
+        # Inspector asset built separately from authorized source, require exact committed proof.
+
+        python3 scripts/verify-authorized-inspector.py
+
+        git diff --exit-code -- ios-app/LiveEditAssets live-edit/build-proof.json ios-app/InspectorAssets
+
+        bash ad-block/build.sh
+
+        bash addons-lock-shot/build.sh
+
+        OUT=ios-app/AddonAssets/MirsaKeyboardBar.dylib bash keyboard-bar/build.sh
+
+        OUT=ios-app/AddonAssets/MirsaListMotion.dylib bash list-motion/build.sh
+
+        python3 scripts/verify-keyboard-library-signatures.py
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 addons-lock-shot/test_cleanup_source.py; fi
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then python3 background-notifications/test_background.py; fi
+
+        mkdir -p runtime-translation/out
+
+        cp ios-app/RuntimeTranslationAssets/MirsaTranslate.dylib runtime-translation/out/MirsaTranslate.dylib
+
+        if [ "$MIRSA_SKIP_TESTS" != "1" ]; then (cd runtime-translation && python3 test_runtime.py); fi
+
+        '
+    - name: Build Rust device library
+      script: '#!/bin/bash
+
+        set -euo pipefail
+
+        cd rust-core
+
+        cargo build --release --target aarch64-apple-ios
+
+        cd ..
+
+        mv AirliftFFI.xcframework AirliftFFI.pre68.xcframework
+
+        xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a -headers rust-core/include -output AirliftFFI.xcframework
+
+        '
+    - name: Build application
+      script: "#!/bin/bash\nset -euo pipefail\nbash scripts/prepare-privatekits-sdk.sh iphoneos\ncommand -v xcodegen >/dev/null || brew install xcodegen\n# Device packaging does not build tests. Keep their generated IPA inputs\n# strict in project.yml and all simulator gates, omit only in this spec.\npython3 scripts/prepare-device-build-spec26.py\nxcodegen generate --spec project.device.generated.yml\npython3 scripts/verify-self-install-source45.py Mirsa.xcodeproj/project.pbxproj\ntrue # Generated device spec retained for audit\nmkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm\ncp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved\ncp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved\nbash build-ipa.sh\npython3 scripts/test-verify-release298.py\npython3 scripts/verify-release298.py build/Mirsa.ipa\npython3 background-notifications/validate_ipa.py build/Mirsa.ipa\npython3 scripts/verify-keyboard-library-signatures.py\
+        \ --ipa build/Mirsa.ipa\npython3 - <<'PYVERIFY'\nimport hashlib, json, pathlib, plistlib, zipfile\nroot = pathlib.Path(\".\")\nwith zipfile.ZipFile(\"build/Mirsa.ipa\") as z:\n    app = \"Payload/Mirsa.app/\"\n    for folder, names in {\n        \"AddonAssets\": (\"MirsaAppLock.dylib\", \"MirsaLongShot.dylib\", \"MirsaKeyboardBar.dylib\", \"MirsaListMotion.dylib\"),\n        \"AdBlockAssets\": (\"MirsaAdBlock.dylib\",),\n        \"InspectorAssets\": (\"MirsaInspector.dylib\",),\n        \"LiveEditAssets\": (\"MirsaLiveEdit.dylib\",),\n    }.items():\n        for name in names:\n            expected = (root / \"ios-app\" / folder / name).read_bytes()\n            assert z.read(app + folder + \"/\" + name) == expected, \"packaged add-on mismatch: \" + name\n    assets = app + \"RuntimeTranslationAssets/\"\n    for name in (\"MirsaTranslate.dylib\", \"provenance.json\"):\n        expected = (root / \"ios-app/RuntimeTranslationAssets\" / name).read_bytes()\n        assert z.read(assets\
+        \ + name) == expected, \"packaged runtime resource mismatch: \" + name\n    proof = json.loads(z.read(assets + \"provenance.json\"))\n    assert proof[\"genericTableEmpty\"] is True\n    assert proof[\"dylibSHA256\"] == hashlib.sha256(z.read(assets + \"MirsaTranslate.dylib\")).hexdigest()\n    for name, digest in proof[\"sources\"].items():\n        assert hashlib.sha256((root / \"runtime-translation\" / name).read_bytes()).hexdigest() == digest\n    info = plistlib.loads(z.read(app + \"Info.plist\"))\n    executable = z.read(app + info[\"CFBundleExecutable\"])\n    hook = (root / \"hook-engine/dist/CydiaSubstrate.framework/CydiaSubstrate\").read_bytes()\n    assert hook in executable, \"exact rebuilt hook engine not embedded in packaged executable\"\nprint(\"Exact-revision runtime provenance and embedded hook resource verified in final IPA\")\nPYVERIFY\nshasum -a 256 build/Mirsa.ipa > build/device.sha256\ngit rev-parse HEAD > build/source-revision.txt\n"
+    - name: Verify disabled helper embedding and source identity
+      script: "#!/bin/bash\nset -euo pipefail\npython3 - <<'PYIPA'\nimport zipfile,plistlib,hashlib,json,pathlib\np=pathlib.Path('build/Mirsa.ipa')\nwith zipfile.ZipFile(p) as z:\n assert z.testzip() is None\n main=plistlib.loads(z.read('Payload/Mirsa.app/Info.plist'))\n assert main['CFBundleIdentifier']=='com.alaa.mirsa'\n assert main['CFBundleShortVersionString']=='2.9.16'\n assert main['CFBundleVersion']=='8.544.68'\n helpers=[n for n in z.namelist() if n.endswith('MirsaJITHelper68.appex/Info.plist')]\n assert len(helpers)==1,helpers\n for n in helpers:\n  i=plistlib.loads(z.read(n));assert i['CFBundleVersion']=='8.544.68';assert i['CFBundleShortVersionString']=='2.9.16'\nreport={'sha256':hashlib.file_digest(p.open('rb'),'sha256').hexdigest(),'bytes':p.stat().st_size,'version':'2.9.16','build':'8.544.68','privateOnly':True,'JIT':'unavailable','deviceRuntime':'unverified','includesLoopback':True}\npathlib.Path('build/private68-proof.json').write_text(json.dumps(report,indent=2)+'\\n')\n\
+        print(json.dumps(report))\nPYIPA\n"
+    artifacts:
+    - build/Mirsa.ipa
+    - build/private68-proof.json
+    - build/device.sha256
+    - build/source-revision.txt
+    - build/SigningMP3Codec-source.zip
+    - build/*.log
