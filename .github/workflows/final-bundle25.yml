@@ -389,6 +389,15 @@ jobs:
           import json, pathlib, sys, time
           sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
           from ci_simulator66 import command
+          def springboard_pid(text):
+              # launchctl list in the selected guest's caller bootstrap lists its UI services.
+              # The system domain contains only system daemons on this simulator runtime.
+              for line in text.splitlines():
+                  fields = line.split()
+                  if (len(fields) == 3 and fields[2].lower() == "com.apple.springboard"
+                          and fields[0].isdigit() and int(fields[0]) > 0):
+                      return int(fields[0])
+              return None
           def wait_springboard(device, prefix):
               # CI50912890922 captured an Apple boot logo with progress at screenshot readiness.
               # A framebuffer is not proof that installation services or SpringBoard are ready.
@@ -399,10 +408,11 @@ jobs:
                   if remaining <= 4: break
                   count += 1
                   status, text = command(prefix + "-springboard-service-%03d" % count,
-                                         ["xcrun", "simctl", "spawn", device, "launchctl", "print", "system"],
+                                         ["xcrun", "simctl", "spawn", device, "launchctl", "list"],
                                          min(15, remaining - 4), optional=True, result=True)
-                  if status == 0 and "com.apple.springboard" in text.lower():
-                      return "springboard-service"
+                  pid = springboard_pid(text) if status == 0 else None
+                  if pid is not None:
+                      return pid
                   remaining = deadline - time.monotonic()
                   if remaining <= 4: break
                   time.sleep(min(5, remaining))
@@ -410,9 +420,10 @@ jobs:
           # Preserve the original provisioning receipt and its regression contract.
           # A separate stricter gate must pass before any keyboard installation or assertion.
           device = pathlib.Path("build/keyboard-fixture/device.udid").read_text().strip()
-          readiness = wait_springboard(device, "fixture")
+          pid = wait_springboard(device, "fixture")
           pathlib.Path("build/keyboard-fixture/springboard-service-ready.json").write_text(
-              json.dumps({"device": device, "readiness": readiness}))
+              json.dumps({"device": device, "readiness": "springboard-service", "pid": pid,
+                          "probe": "simctl spawn exact-device launchctl list"}))
           PYSPRINGBOARD
           python3 scripts/run-fixture-bounded.py --seconds 610 --log build/keyboard-fixture/keyboard-fixture.log -- env MIRSA_KEYBOARD_PREBUILT_APP="$PWD/build/keyboard-fixture/KeyboardBarTests.app" bash -x keyboard-bar/simulator-tests.sh
           # Inspector runtime remains unverified under the explicit keyboard simulator waiver.
