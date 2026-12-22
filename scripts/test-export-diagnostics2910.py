@@ -16,8 +16,8 @@ rust = (root/'rust-core/src/sideload.rs').read_text()
 assert 'captured.lock().ok()' not in rust
 assert 'Err(reason) => (None, Some(reason))' in rust
 project = (root/'project.yml').read_text()
-assert 'MARKETING_VERSION: "2.9.14"' in project
-assert 'CURRENT_PROJECT_VERSION: "8.544.66"' in project
+assert 'MARKETING_VERSION: "2.9.15"' in project
+assert 'CURRENT_PROJECT_VERSION: "8.544.67"' in project
 assert 'com.alaa.mirsa' in project
 source = (root/'ios-app/Apps/InstallErrorText.swift').read_text()
 shim = '''\nenum MirsaDiagnosticPrivacy { static func line(_ s: String) -> String { s } }\n'''

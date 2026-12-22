@@ -5,7 +5,7 @@ import plistlib
 import re
 
 root = Path(__file__).resolve().parents[1]
-expected = ("2.9.14", "8.544.66")
+expected = ("2.9.15", "8.544.67")
 for relative in ["ios-app/Info.plist", "MirsaLiveActivity/Info.plist"]:
     meta = plistlib.loads((root / relative).read_bytes())
     assert (meta["CFBundleShortVersionString"], meta["CFBundleVersion"]) == expected, relative
