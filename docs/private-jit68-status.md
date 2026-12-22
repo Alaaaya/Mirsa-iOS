@@ -49,3 +49,5 @@ Rust protocol fixtures use an in-memory transport and do not attach a debugger.
 Native iOS compilation, extension scheduling, signed-device behavior and actual
 JIT execution require independent verification. No device success, IPA, CI run
 or public publication is established by this work.
+
+Private device IPA packaging omits the disabled JIT helper extension. The existing trusted a-Shell upgrade signer authorizes only the original main and LiveActivity components. JIT remains unavailable; no identity-safety checks were weakened to add an unused component.

@@ -100,8 +100,6 @@ targets:
         product: Logging
       - target: MirsaLiveActivity
         embed: true
-      - target: MirsaJITHelper68
-        embed: true
       - framework: AirliftFFI.xcframework
         embed: false
     settings:
@@ -119,24 +117,6 @@ targets:
         OTHER_LDFLAGS[sdk=iphoneos*]: '$(inherited) -lc++ "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphoneos/CoreUI.tbd" "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphoneos/CoreSVG.tbd"'
         OTHER_LDFLAGS[sdk=iphonesimulator*]: '$(inherited) -lc++ "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphonesimulator/CoreUI.tbd" "$(SRCROOT)/vendor/PrivateKits/LinkerStubs/iphonesimulator/CoreSVG.tbd"'
         GENERATE_INFOPLIST_FILE: NO
-  MirsaJITHelper68:
-    type: app-extension
-    platform: iOS
-    sources:
-      - path: jit-helper68
-      - path: ios-app/Apps/MirsaJITContract68.swift
-      - path: ios-app/Apps/WiFiPathMonitor.swift
-    dependencies:
-      - framework: AirliftFFI.xcframework
-        embed: false
-    settings:
-      base:
-        PRODUCT_NAME: MirsaJITHelper68
-        PRODUCT_BUNDLE_IDENTIFIER: com.alaa.mirsa.jithelper
-        INFOPLIST_FILE: jit-helper68/Info.plist
-        GENERATE_INFOPLIST_FILE: NO
-        APPLICATION_EXTENSION_API_ONLY: YES
-        SKIP_INSTALL: YES
   MirsaLiveActivity:
     type: app-extension
     platform: iOS
