@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.0"
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"
     MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"
-    MARKETING_VERSION: "2.9.15"
+    MARKETING_VERSION: "2.9.16"
     CURRENT_PROJECT_VERSION: "8.544.68"
     TARGETED_DEVICE_FAMILY: "1"
     # AirliftFFI is arm64-only (aws-lc-rs / idevice); drop x86_64 simulator slice.
