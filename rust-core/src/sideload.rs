@@ -506,6 +506,21 @@ fn snapshot_app(workspace: &crate::install_workspace::InstallWorkspace, source: 
     Ok(target)
 }
 
+// A relay can disappear between apps in a batch. Retry only the installed
+// self-renew intent, with bounded authenticated connection attempts.
+async fn connect_self_renew_tunnel67(pairing: &[u8], logger: &Logger) -> Result<AppDeviceTunnel, String> {
+    match exploit::connect_tunnel(pairing, logger).await {
+        Ok(tunnel) => Ok(tunnel),
+        Err(first) => {
+            logger.log("self-renew67: device connection failed; retrying authenticated tunnel once");
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            exploit::connect_tunnel(pairing, logger).await.map_err(|last| {
+                format!("{last} (self-renew reconnect also failed; initial error: {first})")
+            })
+        }
+    }
+}
+
 async fn install(
     pairing_path: String,
     app_path: String,
@@ -530,7 +545,10 @@ async fn install(
     };
     let pairing = std::fs::read(&pairing_path).map_err(|e| format!("Read pairing file: {e}"))?;
     progress(0.02, "Connecting to device");
-    let mut tunnel = exploit::connect_tunnel(&pairing, logger).await?;
+    let mut tunnel = match install_intent.as_str() {
+        "selfRenew54" => connect_self_renew_tunnel67(&pairing, logger).await?,
+        _ => exploit::connect_tunnel(&pairing, logger).await?,
+    };
 
     // Work out the device UDID (needed to register it with the team).
     let (udid, name) = match &tunnel {
@@ -619,28 +637,44 @@ async fn install(
     if install_intent == "setupInstall45" {
         crate::personal_sign::install_identity::preflight_setup(&signed, &mut tunnel, logger, &identity_snapshot).await?;
     } else if install_intent == "selfRenew54" {
+        // Signing may outlive a cellular relay session. Release it before
+        // authenticating a new tunnel; never keep two device relays alive.
+        drop(tunnel);
+        tunnel = connect_self_renew_tunnel67(&pairing, logger).await?;
         crate::personal_sign::install_identity::preflight_self_renew(&signed, &mut tunnel, logger).await?;
     } else {
         crate::personal_sign::install_identity::preflight(&signed, &mut tunnel, logger).await?;
     }
 
-    // Renewal of the executing Mirsa is complete after misagent acknowledges
-    // every fresh authorized profile. Never upload/reinstall our running IPA.
+    // Prefer profile-only renewal. An unavailable/stalled misagent service
+    // falls back to the existing native full installer, not to a success claim.
     if install_intent == "selfRenew54" {
         let profiles = crate::personal_sign::install_identity::self_renew_profiles(&signed, &team.team_id)?;
         progress(0.5, "Installing");
         let selected: Vec<&[u8]> = profiles.iter().map(Vec::as_slice).collect();
-        install_profiles_on_tunnel(&mut tunnel, &selected).await?;
-        progress(1.0, "Done");
-        return Ok(serde_json::json!({
-            "install_accepted": true,
-            "profile_only": true,
-            "bundle_id": bundle_id,
-            "name": "Mirsa",
-            "version": info.get("CFBundleShortVersionString").and_then(|v| v.as_string()).unwrap_or_default(),
-            "expires": expires,
-            "team_id": team.team_id,
-        }));
+        let profile_result = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            install_profiles_on_tunnel(&mut tunnel, &selected).await?;
+            Ok::<(), String>(())
+        }).await;
+        if matches!(profile_result, Ok(Ok(()))) {
+            progress(1.0, "Done");
+            return Ok(serde_json::json!({
+                "install_accepted": true,
+                "profile_only": true,
+                "bundle_id": bundle_id,
+                "name": "Mirsa",
+                "version": info.get("CFBundleShortVersionString").and_then(|v| v.as_string()).unwrap_or_default(),
+                "expires": expires,
+                "team_id": team.team_id,
+            }));
+        }
+        logger.log("self-renew67: profile service did not complete; retrying with native full install");
+        // The timeout future and misagent client have been dropped. Reconnect
+        // and repeat the SAME identity preflight before uploading signed bytes.
+        // Identity/signing/profile authorization failures above never fall back.
+        drop(tunnel);
+        tunnel = connect_self_renew_tunnel67(&pairing, logger).await?;
+        crate::personal_sign::install_identity::preflight_self_renew(&signed, &mut tunnel, logger).await?;
     }
 
     // .66 evidence is historical only. Generic apps never gain a profile-only
