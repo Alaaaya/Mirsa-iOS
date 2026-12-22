@@ -25,6 +25,10 @@ workflows:
 
         set -euo pipefail
 
+        command -v xcodegen >/dev/null || brew install xcodegen
+
+        python3 scripts/tests/test_container_tweaks68_runner.py
+
         python3 scripts/test-container-tweaks68.py
 
         python3 scripts/test-jit-helper68.py
@@ -185,3 +189,11 @@ workflows:
     - build/source-revision.txt
     - build/SigningMP3Codec-source.zip
     - build/*.log
+    - build/xctest68/**/xcodegen.log
+    - build/xctest68/**/boot*.log
+    - build/xctest68/**/xcodebuild.log
+    - build/xctest68/**/simulators.json
+    - build/xctest68/**/selection.json
+    - build/xctest68/**/summary.json
+    - build/xctest68/**/project.json
+    - build/xctest68/**/Tests.xcresult
