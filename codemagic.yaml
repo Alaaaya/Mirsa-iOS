@@ -2,7 +2,7 @@ workflows:
   mirsa-68-private:
     name: Mirsa .68 private device test IPA
     instance_type: mac_mini_m2
-    max_build_duration: 110
+    max_build_duration: 95
     environment:
       xcode: '26.4'
     scripts:
