@@ -32,7 +32,7 @@ struct SetupPairingSheet: View {
             }
             .scrollIndicators(.hidden)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .sheet(isPresented: $showFilePicker) {
             DocumentPickerView(allowedContentTypes: [
                 UTType(filenameExtension: "mobiledevicepairing") ?? .data,

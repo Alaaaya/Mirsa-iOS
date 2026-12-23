@@ -54,13 +54,13 @@ struct PersonalCertificateManagerView: View {
             }
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button(personalText("Back", "رجوع")) { dismiss() } } }
         }
-        .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $adding, onDismiss: reload) {
             NavigationStack {
                 ScrollView { PersonalCertificateView(onSaved: reload).padding(20) }
                     .background(AuroraBackground())
                     .toolbar { ToolbarItem(placement: .topBarLeading) { Button(personalText("Back", "رجوع")) { adding = false } } }
-            }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+            }.preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         }
         .confirmationDialog(personalText("Delete this certificate?", "حذف هالشهادة؟"),
                             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),

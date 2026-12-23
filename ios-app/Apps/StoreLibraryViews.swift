@@ -75,7 +75,7 @@ struct StoreLibraryToolsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .task {
             notify = UserDefaults.standard.bool(forKey: StoreWishlistNotifications.preference)
             accounts = (try? await MirsaStoreOnDeviceClient.shared.listAccounts()) ?? []

@@ -87,7 +87,7 @@ struct PersonalCertificateDetailsView: View {
         .navigationTitle(personalText("Certificate details", "تفاصيل الشهادة"))
         .navigationBarTitleDisplayMode(.inline)
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
     }
     private func metadata(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {

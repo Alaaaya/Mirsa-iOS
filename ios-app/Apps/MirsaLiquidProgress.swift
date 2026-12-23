@@ -200,7 +200,7 @@ struct MirsaLiquidReviewHost: View {
             }.padding(24)
         }
         .background(Color(red: 0.05, green: 0.04, blue: 0.1))
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.locale, Locale(identifier: arabic ? "ar" : "en"))
         .environment(\.layoutDirection, arabic ? .rightToLeft : .leftToRight)
         .accessibilityIdentifier("liquid.review")

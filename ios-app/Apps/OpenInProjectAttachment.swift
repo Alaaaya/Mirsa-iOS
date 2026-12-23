@@ -327,7 +327,7 @@ struct OpenInProjectAttachmentSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .interactiveDismissDisabled(busy)
         .sheet(item: Binding(get: { ownsImporter ? tweaks.pendingImport : nil }, set: { if ownsImporter { tweaks.pendingImport = $0 } }), onDismiss: { if ownsImporter { tweaks.finishImportSelection(nil) } }) { choice in
             IPATweakImportSelectionView(choice: choice) { tweaks.finishImportSelection($0) }

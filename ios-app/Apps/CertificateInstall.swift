@@ -145,7 +145,7 @@ struct CertificateInstallSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(personalText("Close", "إغلاق")) { dismiss() }.disabled(working) } }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(working)
         .sheet(isPresented: $sharing) { if let retainedURL { PersonalSignedShare(url: retainedURL) } }
         .task { reload() }

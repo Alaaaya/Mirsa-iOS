@@ -53,7 +53,7 @@ struct SetupView: View {
 
             if let busy = store.busy { BusyOverlay(text: busy, progress: store.progress, isDownloading: store.isDownloading, hasKnownSize: store.downloadHasKnownSize, onCancel: { store.cancelDownload() }) }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .sheet(isPresented: $showPairing, onDismiss: {
             vm.refreshPairingFile(); vm.refreshNetworkStatus()
         }) {

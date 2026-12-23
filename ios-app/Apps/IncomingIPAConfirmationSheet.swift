@@ -114,7 +114,7 @@ struct IncomingIPAConfirmationSheet: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .interactiveDismissDisabled(submitted)
         .sheet(isPresented: $login, onDismiss: {

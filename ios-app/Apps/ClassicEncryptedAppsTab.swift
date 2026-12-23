@@ -75,7 +75,7 @@ struct ClassicEncryptedAppsTab: View {
                                       showingAppStore = true } })
         }
         .mirsaStatusBarScrim()
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $picking) {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { url in

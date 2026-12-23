@@ -47,7 +47,7 @@ struct IncomingIPAChoiceSheet: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(store.busy != nil)
         .onChange(of: store.pending?.id) { _, id in
             // Cancel and successful certificate install also close this owner sheet.

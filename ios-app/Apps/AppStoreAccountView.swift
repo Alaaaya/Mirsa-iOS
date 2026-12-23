@@ -131,7 +131,7 @@ struct AppStoreAccountView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(StoreGalleryPageBackdrop())
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -172,7 +172,7 @@ struct AppStoreAccountView: View {
                 .navigationTitle(t("Search storefront", "متجر البحث", "ستۆری گەڕان", "Stoya lêgerînê"))
                 .toolbar { Button(t("Done", "تمام", "تەواو", "Temam")) { showCountries = false } }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
         }
         .onChange(of: busy) { _, value in busySince = value == nil ? nil : (busySince ?? Date()) }
         .confirmationDialog(StoreFeatureText.osConfirmTitle, isPresented: Binding(get: { pendingOS != nil }, set: { if !$0 { pendingOS = nil } }), titleVisibility: .visible) {

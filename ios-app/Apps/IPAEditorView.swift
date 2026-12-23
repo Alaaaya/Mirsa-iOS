@@ -95,7 +95,7 @@ struct IPAEditorView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(saving)
         .onAppear { store.injectTweakIDs = nil }
     }
@@ -332,7 +332,7 @@ struct IPATweakLibraryView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(library.importing)
     }
 }

@@ -758,7 +758,7 @@ struct MirsaUpdateSheet: View {
                 .font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
         }
         .padding(MirsaSpacing.xl)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
     }
 
     private var releaseNotes: some View {

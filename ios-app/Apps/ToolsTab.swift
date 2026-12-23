@@ -61,7 +61,7 @@ struct ToolsTab: View {
                 AuroraBackground().ignoresSafeArea()
             }
         }
-        .preferredColorScheme(section == .store ? storeTheme.colorScheme : .dark)
+        .preferredColorScheme(section == .store ? storeTheme.colorScheme : MirsaPalette.scheme)
         .preference(key: ToolsStoreActiveKey.self, value: section == .store)
         .onPreferenceChange(ForgeChatComposerFocusKey.self) { chatComposerFocused = $0 }
     }

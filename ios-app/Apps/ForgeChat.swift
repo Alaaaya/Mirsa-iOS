@@ -532,7 +532,7 @@ struct ForgeChatRoot: View {
                     }
                 }
             }
-            .scrollContentBackground(.hidden).listRowSpacing(10).background(AuroraBackground().ignoresSafeArea()).preferredColorScheme(.dark)
+            .scrollContentBackground(.hidden).listRowSpacing(10).background(AuroraBackground().ignoresSafeArea()).preferredColorScheme(MirsaPalette.scheme)
             .onChange(of: store.threads) { _, t in
                 local.baselineIfNeeded(t)
                 if !t.isEmpty { UserDefaults.standard.set(true, forKey: ForgeChatLocal.usedKey) }
@@ -1444,7 +1444,7 @@ struct ForgeChatReportSheet: View {
         .padding(20)
         .presentationDetents([.height(350)])
         .presentationBackground { AuroraBackground() }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
     }
 }
 

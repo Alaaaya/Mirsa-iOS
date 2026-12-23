@@ -559,7 +559,7 @@ struct PersonalAppsHub: View {
             }.scrollIndicators(.hidden)
             .mirsaStatusBarScrim()
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .task { reloadDrafts() }
         .onReceive(NotificationCenter.default.publisher(for: .mirsaProjectAttached)) { _ in reloadDrafts() }

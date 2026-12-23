@@ -104,7 +104,7 @@ struct EncryptedAppsTab: View {
                                       storeAccount.updateAccount(nil); storeViewID = UUID()
                                       showingAppStore = true } })
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $picking) {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { url in
