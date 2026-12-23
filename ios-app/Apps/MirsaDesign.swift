@@ -7,30 +7,169 @@ import UIKit
 // numbers so the same element looks and measures the same on every screen.
 
 enum MirsaPalette {
+    /// The active theme (Settings › Theme). Liquid Glass and Classic keep Mirsa's original
+    /// values; Sky Glass and Pearl take theirs from `MirsaSkinTokens`.
+    private static var theme: MirsaTheme { MirsaTheme.current }
+    private typealias Sky = MirsaSkinTokens.Sky
+    private typealias Pearl = MirsaSkinTokens.Pearl
+    private typealias Onyx = MirsaSkinTokens.Onyx
+
     /// Brand accent (violet) and its partner (blue) used for gradients.
-    static let accent = Color(red: 0.49, green: 0.38, blue: 1.0)          // #7D61FF
-    static let accent2 = Color(red: 0.20, green: 0.60, blue: 0.98)        // #339AFA
-    static let accentSoft = Color(red: 0.62, green: 0.55, blue: 1.0)      // links / tint on dark
+    static var accent: Color {
+        switch theme {
+        case .skyGlass: return Sky.accent
+        case .pearl: return Color(skinHex: 0x7F77CF)
+        case .onyx: return Onyx.champagne
+        default: return Color(red: 0.49, green: 0.38, blue: 1.0)          // #7D61FF
+        }
+    }
+    static var accent2: Color {
+        switch theme {
+        case .skyGlass: return Sky.accent2
+        case .pearl: return Pearl.button[1]
+        case .onyx: return Onyx.champagneDeep
+        default: return Color(red: 0.20, green: 0.60, blue: 0.98)        // #339AFA
+        }
+    }
+    /// Links and tint on the page background.
+    static var accentSoft: Color {
+        switch theme {
+        case .skyGlass: return Sky.linkOnDark
+        case .pearl: return Pearl.lavenderInk
+        case .onyx: return Onyx.link
+        default: return Color(red: 0.62, green: 0.55, blue: 1.0)
+        }
+    }
     static var accentGradient: LinearGradient {
-        LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
+        switch theme {
+        case .skyGlass, .pearl, .onyx: return MirsaSkin.primaryFill
+        default: return LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
+        }
+    }
+    /// Control tint: toggles, steppers, pickers, links in forms.
+    static var tint: Color {
+        switch theme {
+        case .skyGlass: return Sky.accent
+        case .pearl: return Pearl.button[0]
+        case .onyx: return Onyx.toggleTint
+        default: return accentSoft
+        }
+    }
+    /// Window appearance for the active theme (Pearl is light, every other theme dark).
+    static var scheme: ColorScheme { theme.colorScheme }
+
+    /// Card surfaces. Opaque in Classic/Liquid; glass (Sky) or pearl white (Pearl) in the skins.
+    static var card: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.11)
+        case .pearl: return Pearl.surface
+        case .onyx: return Onyx.glassBottom
+        default: return Color(red: 0.110, green: 0.114, blue: 0.212)        // #1C1D36
+        }
+    }
+    static var cardTop: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.20)
+        case .pearl: return Color.white.opacity(0.96)
+        case .onyx: return Onyx.glassTop
+        default: return Color(red: 0.137, green: 0.141, blue: 0.255)     // #232441
+        }
+    }
+    static var cardRaised: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.18)
+        case .pearl: return Color.white
+        case .onyx: return Onyx.surface3
+        default: return Color(red: 0.160, green: 0.165, blue: 0.290)  // #292A4A
+        }
+    }
+    /// List / form rows.
+    static var row: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.13)
+        case .pearl: return Color.white.opacity(0.90)
+        case .onyx: return Onyx.surface2.opacity(0.82)
+        default: return Color(red: 0.118, green: 0.122, blue: 0.224)
+        }
+    }
+    /// Page colour for sheets.
+    static var sheet: Color {
+        switch theme {
+        case .skyGlass: return Sky.deep
+        case .pearl: return Pearl.bgTop
+        case .onyx: return Onyx.surface1
+        default: return Color(red: 0.066, green: 0.070, blue: 0.150)       // #111226
+        }
+    }
+    static var stroke: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.22)
+        case .pearl: return Pearl.hairline
+        case .onyx: return Onyx.separator
+        default: return Color.white.opacity(0.09)
+        }
+    }
+    static var strokeStrong: Color {
+        switch theme {
+        case .skyGlass: return Color.white.opacity(0.38)
+        case .pearl: return Color(skinHex: 0x29263D, opacity: 0.16)
+        case .onyx: return Color.white.opacity(0.26)
+        default: return Color.white.opacity(0.16)
+        }
     }
 
-    /// Solid surfaces (no blur). Card sits on the aurora background; sheet is a page colour.
-    static let card = Color(red: 0.110, green: 0.114, blue: 0.212)        // #1C1D36
-    static let cardTop = Color(red: 0.137, green: 0.141, blue: 0.255)     // #232441
-    static let cardRaised = Color(red: 0.160, green: 0.165, blue: 0.290)  // #292A4A
-    static let row = Color(red: 0.118, green: 0.122, blue: 0.224)         // list / form rows
-    static let sheet = Color(red: 0.066, green: 0.070, blue: 0.150)       // #111226
-    static let stroke = Color.white.opacity(0.09)
-    static let strokeStrong = Color.white.opacity(0.16)
+    /// Text on the page and on cards. `textPrimary` is white in every dark theme and
+    /// Pearl ink (#29263D) in Pearl; `onAccent` stays white on filled buttons in all themes.
+    static var textPrimary: Color {
+        switch theme {
+        case .pearl: return Pearl.ink
+        case .onyx: return Onyx.text
+        default: return Color.white
+        }
+    }
+    static var textSecondary: Color {
+        switch theme {
+        case .skyGlass: return Sky.ink2
+        case .pearl: return Pearl.ink2
+        case .onyx: return Onyx.text2
+        default: return Color.white.opacity(0.68)
+        }
+    }
+    static var textTertiary: Color {
+        switch theme {
+        case .skyGlass: return Sky.ink3
+        case .pearl: return Pearl.ink3
+        case .onyx: return Onyx.text3
+        default: return Color.white.opacity(0.46)
+        }
+    }
+    /// Text on a primary (accent-filled) button: white, except on Royal Black's platinum (#0A0A0B).
+    static var onAccent: Color { theme == .onyx ? Onyx.onPlatinum : Color.white }
 
-    static let textPrimary = Color.white
-    static let textSecondary = Color.white.opacity(0.68)
-    static let textTertiary = Color.white.opacity(0.46)
-
-    static let success = Color(red: 0.25, green: 0.82, blue: 0.56)
-    static let warning = Color(red: 1.0, green: 0.66, blue: 0.24)
-    static let danger = Color(red: 1.0, green: 0.36, blue: 0.40)
+    static var success: Color {
+        switch theme {
+        case .skyGlass: return Sky.success
+        case .pearl: return Pearl.mintInk
+        case .onyx: return Onyx.success
+        default: return Color(red: 0.25, green: 0.82, blue: 0.56)
+        }
+    }
+    static var warning: Color {
+        switch theme {
+        case .skyGlass: return Sky.warning
+        case .pearl: return Pearl.butterInk
+        case .onyx: return Onyx.champagneLight
+        default: return Color(red: 1.0, green: 0.66, blue: 0.24)
+        }
+    }
+    static var danger: Color {
+        switch theme {
+        case .skyGlass: return Sky.danger
+        case .pearl: return Pearl.danger
+        case .onyx: return Onyx.danger
+        default: return Color(red: 1.0, green: 0.36, blue: 0.40)
+        }
+    }
 }
 
 enum MirsaSpacing {
@@ -112,10 +251,18 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        if theme == MirsaTheme.liquid.rawValue && !reduceTransparency {
+        switch MirsaTheme.from(theme) {
+        case .skyGlass:
+            content.modifier(MirsaSkyGlassSurface(shape: shape, tint: tint, elevation: elevation))
+        case .pearl:
+            content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: elevation))
+        case .onyx:
+            content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: elevation))
+        case .liquid where !reduceTransparency:
             glass(content)
-        } else {
+        default:
             solid(content)
         }
     }
@@ -229,9 +376,13 @@ struct MirsaPrimaryButtonStyle: ButtonStyle {
     @Environment(\.controlSize) private var controlSize
     func makeBody(configuration: Configuration) -> some View {
         let destructive = configuration.role == .destructive
+        let skin = MirsaTheme.current
+        let pressed = configuration.isPressed
+        // Royal Black: a disabled button becomes graphite (#232326→#18181A) with #5A5A5F text.
+        let onyxDisabled = skin == .onyx && !enabled && !destructive
         configuration.label
             .font(MirsaFont.button)
-            .foregroundStyle(.white)
+            .foregroundStyle(destructive ? Color.white : (onyxDisabled ? MirsaSkinTokens.Onyx.disabledText : MirsaPalette.onAccent))
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, controlSize == .small || controlSize == .mini ? 12 : 18)
@@ -239,13 +390,25 @@ struct MirsaPrimaryButtonStyle: ButtonStyle {
             .background {
                 Capsule().fill(destructive
                                ? AnyShapeStyle(MirsaPalette.danger)
-                               : AnyShapeStyle(MirsaPalette.accentGradient))
+                               : (onyxDisabled
+                                  ? AnyShapeStyle(LinearGradient(colors: MirsaSkinTokens.Onyx.disabled, startPoint: .top, endPoint: .bottom))
+                                  : AnyShapeStyle(MirsaPalette.accentGradient)))
+                    // Pressed: a touch darker in the skins (their buttons are bright gloss);
+                    // Royal Black's platinum dims to ~82% brightness.
+                    .overlay(Capsule().fill(Color.black.opacity(pressed ? (skin == .onyx ? 0.18 : (skin.isSkin ? 0.12 : 0)) : 0)))
             }
-            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-            .shadow(color: (destructive ? MirsaPalette.danger : MirsaPalette.accent).opacity(enabled ? 0.35 : 0), radius: 10, y: 4)
-            .opacity(enabled ? 1 : 0.45)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .animation(MirsaMotion.press, value: configuration.isPressed)
+            .overlay {
+                // Sky Glass: glossy top highlight on the button face.
+                if (skin == .skyGlass || (skin == .onyx && !onyxDisabled)) && !destructive { MirsaSkinGloss(shape: Capsule()) }
+            }
+            .overlay(Capsule().strokeBorder(.white.opacity(skin == .skyGlass ? 0.45 : (skin == .pearl ? 0.28 : (skin == .onyx ? (onyxDisabled ? 0.06 : 0.6) : 0.18))), lineWidth: 1))
+            .shadow(color: (destructive ? MirsaPalette.danger : MirsaSkin.primaryShadow).opacity(enabled ? (skin.isSkin ? 0.40 : 0.35) : 0),
+                    radius: skin.isSkin ? 12 : 10, y: skin.isSkin ? 6 : 4)
+            // Disabled: Sky Glass also drains the colour so it reads as frosted, not just faded.
+            .saturation(enabled || skin != .skyGlass ? 1 : 0.35)
+            .opacity(enabled || skin == .onyx ? 1 : (skin == .skyGlass ? 0.55 : 0.45))
+            .scaleEffect(pressed ? 0.97 : 1)
+            .animation(MirsaMotion.press, value: pressed)
             .contentShape(Capsule())
     }
 }
@@ -256,15 +419,22 @@ struct MirsaSecondaryButtonStyle: ButtonStyle {
     @Environment(\.controlSize) private var controlSize
     func makeBody(configuration: Configuration) -> some View {
         let destructive = configuration.role == .destructive
+        let skin = MirsaTheme.current
         configuration.label
             .font(MirsaFont.button)
-            .foregroundStyle(destructive ? MirsaPalette.danger : MirsaPalette.textPrimary)
+            .foregroundStyle(destructive ? MirsaPalette.danger : (skin == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : MirsaPalette.textPrimary))
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, controlSize == .small || controlSize == .mini ? 12 : 16)
             .frame(minHeight: controlSize == .small || controlSize == .mini ? 34 : (controlSize == .large ? 50 : 40))
-            .background(Capsule().fill(MirsaPalette.cardRaised))
-            .overlay(Capsule().strokeBorder(MirsaPalette.strokeStrong, lineWidth: 1))
+            .background {
+                Capsule().fill(destructive && skin == .pearl ? MirsaSkinTokens.Pearl.dangerTint : MirsaPalette.cardRaised)
+                    .overlay(Capsule().fill(Color.black.opacity(skin.isSkin && configuration.isPressed ? 0.08 : 0)))
+            }
+            .overlay {
+                if skin == .skyGlass { MirsaSkinGloss(shape: Capsule()).opacity(0.5) }
+            }
+            .overlay(Capsule().strokeBorder(skin == .pearl ? MirsaSkinTokens.Pearl.lavender.opacity(0.7) : MirsaPalette.strokeStrong, lineWidth: 1))
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(MirsaMotion.press, value: configuration.isPressed)
@@ -289,7 +459,7 @@ struct MirsaIconButtonLabel: View {
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: MirsaIconSize.m, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(MirsaPalette.textPrimary)
             .frame(width: size, height: size)
     }
 }
@@ -315,7 +485,11 @@ enum MirsaChrome {
         // scroll edge and a solid page colour (no blur) once content scrolls under it.
         // White on the dark themes; the Light Sources/Tools Store theme switches the window to
         // light, where a white bar title was invisible on the pale backdrop.
-        let titleColor = UIColor { $0.userInterfaceStyle == .light ? UIColor(red: 0x17 / 255, green: 0x13 / 255, blue: 0x2E / 255, alpha: 1) : .white }
+        let skin = MirsaTheme.current
+        let lightTitle = skin == .pearl
+            ? UIColor(red: 0x29 / 255, green: 0x26 / 255, blue: 0x3D / 255, alpha: 1)
+            : UIColor(red: 0x17 / 255, green: 0x13 / 255, blue: 0x2E / 255, alpha: 1)
+        let titleColor = UIColor { $0.userInterfaceStyle == .light ? lightTitle : .white }
         func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
             let base = UIFont.systemFont(ofSize: size, weight: weight)
             return base.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: size) } ?? base
@@ -325,8 +499,21 @@ enum MirsaChrome {
         let solid = UINavigationBarAppearance()
         solid.configureWithTransparentBackground()
         solid.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterial)
-        solid.backgroundColor = UIColor(red: 0.066, green: 0.070, blue: 0.150, alpha: 0.18)
-        solid.shadowColor = UIColor.white.withAlphaComponent(0.06)
+        switch skin {
+        case .skyGlass:
+            solid.backgroundColor = UIColor(red: 0x08 / 255, green: 0x38 / 255, blue: 0x7A / 255, alpha: 0.22)
+            solid.shadowColor = UIColor.white.withAlphaComponent(0.16)
+        case .onyx:
+            solid.backgroundColor = UIColor(white: 0, alpha: 0.42)
+            solid.shadowColor = UIColor.white.withAlphaComponent(0.075)
+        case .pearl:
+            solid.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
+            solid.backgroundColor = UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 0.55)
+            solid.shadowColor = UIColor(red: 0x29 / 255, green: 0x26 / 255, blue: 0x3D / 255, alpha: 0.08)
+        default:
+            solid.backgroundColor = UIColor(red: 0.066, green: 0.070, blue: 0.150, alpha: 0.18)
+            solid.shadowColor = UIColor.white.withAlphaComponent(0.06)
+        }
         solid.largeTitleTextAttributes = [.font: rounded(32, .heavy), .foregroundColor: titleColor]
         solid.titleTextAttributes = [.font: rounded(17, .bold), .foregroundColor: titleColor]
         let clear = UINavigationBarAppearance()
@@ -343,7 +530,22 @@ enum MirsaChrome {
     /// Trait override on every window, so presented sheets, alerts and menus (which
     /// inherit the window's traits) lay out left-to-right too.
     /// Base colour of the Liquid backdrop (#090A1E), used behind every window.
-    static let windowBase = UIColor(red: 9 / 255, green: 10 / 255, blue: 30 / 255, alpha: 1)
+    /// Follows the theme: deep azure for Sky Glass, pearl for Pearl.
+    static var windowBase: UIColor {
+        switch MirsaTheme.current {
+        case .skyGlass: return UIColor(red: 0x04 / 255, green: 0x1C / 255, blue: 0x44 / 255, alpha: 1)
+        case .pearl: return UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 1)
+        case .onyx: return UIColor(red: 0, green: 0, blue: 0, alpha: 1)
+        default: return UIColor(red: 9 / 255, green: 10 / 255, blue: 30 / 255, alpha: 1)
+        }
+    }
+    /// Every window colour this file has ever painted, so a theme change can repaint them.
+    private static let paintedBases: [UIColor] = [
+        UIColor(red: 9 / 255, green: 10 / 255, blue: 30 / 255, alpha: 1),
+        UIColor(red: 0x04 / 255, green: 0x1C / 255, blue: 0x44 / 255, alpha: 1),
+        UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 1),
+        UIColor(red: 0, green: 0, blue: 0, alpha: 1),
+    ]
 
     static func forceWindowsLeftToRight() {
         for scene in UIApplication.shared.connectedScenes {
@@ -356,8 +558,10 @@ enum MirsaChrome {
             // A bare UIWindow is black. Sheet/keyboard transitions and rubber-band
             // overscroll briefly reveal it, which read as black bars at the top and
             // bottom edges. Paint it with the backdrop's own base colour instead.
-            for w in ws.windows where w.backgroundColor == nil || w.backgroundColor == .black {
-                w.backgroundColor = windowBase
+            let base = windowBase
+            for w in ws.windows where w.backgroundColor == nil || w.backgroundColor == .black
+                || paintedBases.contains(where: { $0 == w.backgroundColor }) {
+                w.backgroundColor = base
             }
         }
     }
@@ -392,7 +596,7 @@ struct MirsaPageHeader<Trailing: View>: View {
                 }
                 Text(title)
                     .font(MirsaFont.pageTitle)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
