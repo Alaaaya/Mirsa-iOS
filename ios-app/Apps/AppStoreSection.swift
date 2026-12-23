@@ -642,7 +642,7 @@ struct StoreAccountSwitcherSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationBackground(.ultraThinMaterial)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .task { await load() }
     }
@@ -805,9 +805,11 @@ struct AppStoreDownloadSettingsPage: View {
             }
         }
         .toolbar(.visible, for: .navigationBar)
-        .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbarColorScheme(MirsaPalette.scheme, for: .navigationBar)
         .environment(\.layoutDirection, .leftToRight)
         .onAppear { loadTempSize() }
+        // A theme picked here is applied app-wide when this page closes.
+        .onDisappear { MirsaThemeRefresh.apply() }
     }
 
     private func loadTempSize() {
@@ -973,7 +975,7 @@ struct AppStorePurchasesPage: View {
                     store.add(entry)
                 }, searchOnly: true, openAppID: item.id)
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
         }
         .task(id: loadIdentity) {
             reloadID = UUID(); reloadTask?.cancel()

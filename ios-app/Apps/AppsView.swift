@@ -31,7 +31,13 @@ struct AuroraBackground: View {
     }
     var body: some View {
         // The UI-test harness freezes the drifting light so XCUITest can reach idle.
-        if theme == MirsaTheme.liquid.rawValue { LiquidBackground(paused: paused || MirsaUITestHarness.active) } else { classic }
+        switch MirsaTheme.from(theme) {
+        case .liquid: LiquidBackground(paused: paused || MirsaUITestHarness.active)
+        case .skyGlass: MirsaSkinBackground(theme: .skyGlass)
+        case .pearl: MirsaSkinBackground(theme: .pearl)
+        case .onyx: MirsaSkinBackground(theme: .onyx)
+        case .classic: classic
+        }
     }
 
     private var classic: some View {
@@ -108,7 +114,7 @@ struct AppsTab: View {
     @Namespace private var segNS
 
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: theme == MirsaTheme.liquid.rawValue ? 14 : 18), count: theme == MirsaTheme.liquid.rawValue ? 4 : 3) }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: MirsaTheme.from(theme).usesCompactGrid ? 14 : 18), count: MirsaTheme.from(theme).usesCompactGrid ? 4 : 3) }
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -180,7 +186,7 @@ struct AppsTab: View {
 
             if let busy = store.busy, !(store.isDownloading && operationOnTile) { BusyOverlay(text: busy, progress: store.progress, isDownloading: store.isDownloading, hasKnownSize: store.downloadHasKnownSize, onCancel: { store.cancelDownload() }) }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .sheet(isPresented: $showURLImport) {
             // Same downloader as the personal library; importIPA copies the file into
             // its own work folder, then the Container/Real App choice sheet follows.
@@ -664,7 +670,7 @@ struct RenewalRing: View {
 struct AppTile: View {
     let app: ManagedApp
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
-    private var liquid: Bool { theme == MirsaTheme.liquid.rawValue }
+    private var liquid: Bool { MirsaTheme.from(theme).usesCompactGrid }
     // Cached decode (revalidated by file date): the grid re-renders on every progress tick,
     // and reading + decoding the PNG from disk in body made scrolling stutter.
     private var icon: UIImage? { MirsaIconCache.image(id: app.id, path: AppsStore.iconURL(app.id).path) }
@@ -915,7 +921,7 @@ struct InstallChoiceSheet: View {
                 .padding(.bottom, 30)
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .interactiveDismissDisabled(savingPersonal)
         .disabled(savingPersonal)
@@ -1058,7 +1064,7 @@ struct LoginSheet: View {
             }
             .padding(.horizontal, 24)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .sheet(item: $store.prompt) { p in
             PromptSheet(prompt: p) { store.prompt = nil }
                 .presentationDetents([.medium, .large])
@@ -1097,7 +1103,7 @@ struct PromptSheet: View {
             }
             .padding(24)
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .onDisappear { answer("abort") }
     }
 
@@ -1248,11 +1254,9 @@ struct AppsSettingsSheet: View {
                     }
                 }
                 MirsaTempCleanRow()
-                Section(tr("Theme", "الثيم")) {
-                    Picker(tr("Theme", "الثيم"), selection: $theme) {
-                        ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
-                    }
-                    .pickerStyle(.segmented)
+                Section(tr("Theme", "الثيم", ckb: "ڕووکار", kmr: "Tema")) {
+                    MirsaThemePicker(selection: $theme)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                 }
                 Section {
                     StoreStylePicker()
@@ -1322,6 +1326,8 @@ struct AppsSettingsSheet: View {
             }
             .sheet(isPresented: $showCertificates) { PersonalCertificateManagerView() }
         }
+        // A theme picked here is applied app-wide once Settings closes.
+        .onDisappear { MirsaThemeRefresh.apply() }
     }
 }
 
