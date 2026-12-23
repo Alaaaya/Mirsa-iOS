@@ -30,15 +30,15 @@ def inventory():
     }
 
 
-def summary():
-    return {"result": "Passed", "totalTestCount": 9, "passedTests": 9,
+def summary(count=9):
+    return {"result": "Passed", "totalTestCount": count, "passedTests": count,
             "failedTests": 0, "skippedTests": 0, "expectedFailures": 0}
 
 
 class RunnerTests(unittest.TestCase):
     def test_all_existing_cases_and_exact_production_source(self):
         names = runner.test_names()
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 12)
         target = runner.project_spec()["targets"][runner.TARGET]
         self.assertEqual(target["sources"], [{"path": str(runner.MODEL)}, {"path": str(runner.TESTS)}])
         self.assertEqual(target["type"], "bundle.unit-test")
@@ -105,7 +105,7 @@ class RunnerTests(unittest.TestCase):
                      patch.dict(os.environ, {"SDKROOT": "/device/sdk", "IPHONEOS_DEPLOYMENT_TARGET": "26.4"}), \
                      patch.object(runner, "logged", side_effect=record), \
                      patch.object(runner.subprocess, "check_output",
-                                  side_effect=[json.dumps(data), json.dumps(summary())]):
+                                  side_effect=[json.dumps(data), json.dumps(summary(len(runner.test_names())))]):
                     runner.run_simulator(runner.test_names())
                 command = next(c for c in calls if c[0] == "xcodebuild")
                 self.assertEqual(command[1], "test")
