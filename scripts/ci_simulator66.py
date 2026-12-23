@@ -35,9 +35,9 @@ def available(record):
     return record.get("isAvailable") is not False and not record.get("availabilityError") and "unavailable" not in str(record.get("availability", "")).lower()
 
 
-def wait_ready(device, prefix):
+def wait_ready(device, prefix, timeout=300):
     # One wall-clock deadline includes all per-call timeouts and cleanup.
-    deadline = time.monotonic() + 300
+    deadline = time.monotonic() + timeout
     count = 0
     last = "device not yet Booted"
     def poll(label, args):
@@ -63,7 +63,7 @@ def wait_ready(device, prefix):
             status, text = poll(label + "-springboard", ["xcrun", "simctl", "spawn", device, "launchctl", "print", "system"])
             if status == 0 and "com.apple.springboard" in text.lower():
                 return "springboard"
-            shot = out / (label + "-screen.png")
+            shot = (out / (label + "-screen.png")).resolve()
             status, _ = poll(label + "-screenshot", ["xcrun", "simctl", "io", device, "screenshot", str(shot)])
             # A stale/partial PNG from a failing command never establishes readiness.
             if status == 0 and shot.is_file() and shot.stat().st_size > 0:
@@ -73,11 +73,11 @@ def wait_ready(device, prefix):
         if remaining <= 4:
             break
         time.sleep(min(5, remaining))
-    raise RuntimeError("Simulator %s readiness deadline (300s): %s" % (device, last))
+    raise RuntimeError("Simulator %s readiness deadline (%ss): %s" % (device, timeout, last))
 
 
 if __name__ == "__main__":
     device = str(__import__("uuid").UUID(sys.argv[1]))
     out = pathlib.Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    print("Simulator ready via " + wait_ready(device, "simulator"), flush=True)
+    print("Simulator ready via " + wait_ready(device, "simulator", timeout=900), flush=True)
