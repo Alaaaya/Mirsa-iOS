@@ -9,7 +9,15 @@ import SwiftUI
 // callers pass their existing actions in as closures. The Classic style never uses this file.
 
 enum StoreGallery {
-    static let ink = Color(red: 0.020, green: 0.016, blue: 0.039)      // #05040a
+    /// Page base. Follows Sky Glass / Pearl so the App Store tab matches the rest of the app.
+    static var ink: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return MirsaSkinTokens.Sky.deep
+        case .pearl: return MirsaSkinTokens.Pearl.bgTop
+        case .onyx: return Color.black
+        default: return Color(red: 0.020, green: 0.016, blue: 0.039)      // #05040a
+        }
+    }
     static let violet = Color(red: 0.486, green: 0.361, blue: 1.0)      // #7c5cff
     static let blue = Color(red: 0.310, green: 0.545, blue: 1.0)        // #4f8bff
     static let cyan = Color(red: 0.0, green: 0.784, blue: 1.0)          // #00c8ff
@@ -18,13 +26,14 @@ enum StoreGallery {
     static let badge = Color(red: 1.0, green: 0.231, blue: 0.361)       // #ff3b5c
     static let mint = Color(red: 0.239, green: 1.0, blue: 0.557)        // #3dff8e, connected
     static let rose = Color(red: 1.0, green: 0.361, blue: 0.478)        // #ff5c7a, sign out
-    static let secondary = Color.white.opacity(0.62)
-    static let tertiary = Color.white.opacity(0.42)
-    static let hairline = Color.white.opacity(0.08)
+    static var secondary: Color { MirsaTheme.current.isSkin ? MirsaPalette.textSecondary : Color.white.opacity(0.62) }
+    static var tertiary: Color { MirsaTheme.current.isSkin ? MirsaPalette.textTertiary : Color.white.opacity(0.42) }
+    static var hairline: Color { MirsaTheme.current.isSkin ? MirsaPalette.stroke : Color.white.opacity(0.08) }
 
     /// Selected capsule item and primary accents.
     static var accent: LinearGradient {
-        LinearGradient(colors: [violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+        if MirsaTheme.current.isSkin { return MirsaSkin.primaryFill }
+        return LinearGradient(colors: [violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     /// Progress ring and identity glow.
     static var ring: LinearGradient {
@@ -99,8 +108,12 @@ enum StoreGalleryText {
 /// Reduce Motion handling and costs no animation while scrolling.
 struct StoreGalleryBackground: View {
     var body: some View {
-        MirsaScreenAnchored { _ in
-            mesh
+        if MirsaTheme.current.isSkin {
+            MirsaSkinBackground(theme: MirsaTheme.current)
+        } else {
+            MirsaScreenAnchored { _ in
+                mesh
+            }
         }
     }
 
@@ -136,7 +149,21 @@ struct StoreGalleryGlass<S: InsettableShape>: ViewModifier {
     var tint: Color? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        switch MirsaTheme.current {
+        case .skyGlass:
+            content.modifier(MirsaSkyGlassSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .pearl:
+            content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .onyx:
+            content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: 0.6))
+        default:
+            legacy(content)
+        }
+    }
+
+    private func legacy(_ content: Content) -> some View {
         content
             .background {
                 ZStack {
@@ -173,11 +200,17 @@ extension View {
 
 enum StoreGalleryPillStyle {
     case light, dark, accent
-    var foreground: Color { self == .light ? Color.black : Color.white }
+    var foreground: Color {
+        switch self {
+        case .light: return MirsaTheme.current == .skyGlass ? MirsaSkinTokens.Sky.navy : (MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : Color.black)
+        case .dark: return MirsaPalette.textPrimary
+        case .accent: return MirsaPalette.onAccent
+        }
+    }
     var fill: AnyShapeStyle {
         switch self {
-        case .light: return AnyShapeStyle(Color.white.opacity(0.95))
-        case .dark: return AnyShapeStyle(Color.white.opacity(0.12))
+        case .light: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderTint : Color.white.opacity(0.95))
+        case .dark: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.ink.opacity(0.06) : Color.white.opacity(0.12))
         case .accent: return AnyShapeStyle(StoreGallery.accent)
         }
     }
@@ -187,15 +220,32 @@ enum StoreGalleryPillStyle {
 struct StoreGalleryRoundLabel: View {
     let systemName: String
     var size: CGFloat = 40
-    var tint: Color = .white
+    var tint: Color = MirsaPalette.textPrimary
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(Circle().fill(Color.black.opacity(0.28)))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+            .background(Circle().fill(face))
+            .overlay(Circle().strokeBorder(rim, lineWidth: 0.7))
             .contentShape(Circle())
+    }
+
+    private var face: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return Color.white.opacity(0.18)
+        case .pearl: return Color.white.opacity(0.92)
+        case .onyx: return MirsaSkinTokens.Onyx.surface2
+        default: return Color.black.opacity(0.28)
+        }
+    }
+    private var rim: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return Color.white.opacity(0.55)
+        case .pearl: return MirsaSkinTokens.Pearl.hairline
+        case .onyx: return Color.white.opacity(0.18)
+        default: return Color.white.opacity(0.14)
+        }
     }
 }
 

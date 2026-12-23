@@ -85,11 +85,24 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         }
     }
 
-    var isLight: Bool { self == .light }
+    /// Sky Glass and Pearl (Settings › Theme) repaint Sources and the Tools Store too,
+    /// so the whole app reads as one theme; the Sources palette menu is hidden then.
+    static var skin: MirsaTheme? { MirsaTheme.current.isSkin ? MirsaTheme.current : nil }
+
+    var isLight: Bool {
+        if let skin = Self.skin { return skin.isLight }
+        return self == .light
+    }
     var colorScheme: ColorScheme { isLight ? .light : .dark }
 
     /// Gradient pair for primary buttons (install, +, store actions).
     var accent: [Color] {
+        switch Self.skin {
+        case .skyGlass?: return [MirsaSkinTokens.Sky.gloss[1], MirsaSkinTokens.Sky.gloss[3]]
+        case .pearl?: return MirsaSkinTokens.Pearl.button
+        case .onyx?: return [Color(skinHex: 0xECECEF), Color(skinHex: 0xB3B5BB)]
+        default: break
+        }
         switch self {
         case .aurora: return [Color(sourcesRGB: 0x8B5CF6), Color(sourcesRGB: 0x5B8CFF)]
         case .sunset: return [Color(sourcesRGB: 0xF97316), Color(sourcesRGB: 0xEC4899)]
@@ -100,6 +113,12 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
     var accentGradient: LinearGradient { LinearGradient(colors: accent, startPoint: .leading, endPoint: .trailing) }
 
     var glow: Color {
+        switch Self.skin {
+        case .skyGlass?: return MirsaSkinTokens.Sky.ice.opacity(0.55)
+        case .pearl?: return MirsaSkinTokens.Pearl.mintTint
+        case .onyx?: return MirsaSkinTokens.Onyx.vignette
+        default: break
+        }
         switch self {
         case .aurora: return Color(sourcesRGB: 0x4B2A9C)
         case .sunset: return Color(sourcesRGB: 0x9A3412)
@@ -109,17 +128,63 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
     }
 
     var base: [Color] {
-        isLight ? [Color(sourcesRGB: 0xF6F4FB), Color(sourcesRGB: 0xEFEAF9)]
-                : [Color(sourcesRGB: 0x120C2E), Color(sourcesRGB: 0x0A0A1C)]
+        switch Self.skin {
+        case .skyGlass?: return [MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.bright]
+        case .pearl?: return [MirsaSkinTokens.Pearl.bgTop, MirsaSkinTokens.Pearl.bgBottom]
+        case .onyx?: return [Color.black, Color.black]
+        default: break
+        }
+        return isLight ? [Color(sourcesRGB: 0xF6F4FB), Color(sourcesRGB: 0xEFEAF9)]
+                       : [Color(sourcesRGB: 0x120C2E), Color(sourcesRGB: 0x0A0A1C)]
     }
 
-    var text: Color { isLight ? Color(sourcesRGB: 0x17132E) : .white }
-    var secondary: Color { isLight ? Color(sourcesRGB: 0x7D7896) : Color(sourcesRGB: 0xA7A2C4) }
-    var card: Color { isLight ? .white : Color.white.opacity(0.07) }
-    var stroke: Color { isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.12) }
-    var success: Color { isLight ? Color(sourcesRGB: 0x15803D) : Color(sourcesRGB: 0x86EFAC) }
+    var text: Color {
+        switch Self.skin {
+        case .skyGlass?: return .white
+        case .pearl?: return MirsaSkinTokens.Pearl.ink
+        case .onyx?: return MirsaSkinTokens.Onyx.text
+        default: return isLight ? Color(sourcesRGB: 0x17132E) : .white
+        }
+    }
+    var secondary: Color {
+        switch Self.skin {
+        case .skyGlass?: return MirsaSkinTokens.Sky.ink3
+        case .pearl?: return MirsaSkinTokens.Pearl.ink2
+        case .onyx?: return MirsaSkinTokens.Onyx.text2
+        default: return isLight ? Color(sourcesRGB: 0x7D7896) : Color(sourcesRGB: 0xA7A2C4)
+        }
+    }
+    var card: Color {
+        switch Self.skin {
+        case .skyGlass?: return Color.white.opacity(0.14)
+        case .pearl?: return Color.white.opacity(0.92)
+        case .onyx?: return MirsaSkinTokens.Onyx.surface2.opacity(0.82)
+        default: return isLight ? .white : Color.white.opacity(0.07)
+        }
+    }
+    var stroke: Color {
+        switch Self.skin {
+        case .skyGlass?: return Color.white.opacity(0.30)
+        case .pearl?: return MirsaSkinTokens.Pearl.hairline
+        case .onyx?: return Color.white.opacity(0.10)
+        default: return isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.12)
+        }
+    }
+    var success: Color {
+        switch Self.skin {
+        case .skyGlass?: return MirsaSkinTokens.Sky.success
+        case .pearl?: return MirsaSkinTokens.Pearl.mintInk
+        case .onyx?: return MirsaSkinTokens.Onyx.success
+        default: return isLight ? Color(sourcesRGB: 0x15803D) : Color(sourcesRGB: 0x86EFAC)
+        }
+    }
     var sheetBase: [Color] {
-        isLight ? base : [Color(sourcesRGB: 0x2A1D5E), Color(sourcesRGB: 0x151036), Color(sourcesRGB: 0x0D0B22)]
+        switch Self.skin {
+        case .skyGlass?: return [MirsaSkinTokens.Sky.azure, MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.abyss]
+        case .pearl?: return base
+        case .onyx?: return [MirsaSkinTokens.Onyx.surface3, MirsaSkinTokens.Onyx.surface1, Color.black]
+        default: return isLight ? base : [Color(sourcesRGB: 0x2A1D5E), Color(sourcesRGB: 0x151036), Color(sourcesRGB: 0x0D0B22)]
+        }
     }
 }
 
@@ -152,8 +217,12 @@ struct SourcesThemeBackground: View {
     let theme: SourcesTheme
     var glowTint: Color? = nil
     var body: some View {
-        MirsaScreenAnchored { _ in
-            mesh
+        if let skin = SourcesTheme.skin {
+            MirsaSkinBackground(theme: skin)
+        } else {
+            MirsaScreenAnchored { _ in
+                mesh
+            }
         }
     }
 
@@ -181,7 +250,16 @@ struct SourcesGlass<S: InsettableShape>: ViewModifier {
         content
             .background {
                 ZStack {
-                    if theme.isLight {
+                    if SourcesTheme.skin == .onyx {
+                        shape.fill(LinearGradient(colors: [MirsaSkinTokens.Onyx.glassTop, MirsaSkinTokens.Onyx.glassBottom],
+                                                  startPoint: .top, endPoint: .bottom))
+                    } else if SourcesTheme.skin == .skyGlass {
+                        // Sky Glass: white glass with a top-left specular light.
+                        shape.fill(LinearGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.09)],
+                                                  startPoint: .top, endPoint: .bottom))
+                        shape.fill(RadialGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
+                                                  center: .topLeading, startRadius: 0, endRadius: 160))
+                    } else if theme.isLight {
                         shape.fill(Color.white)
                     } else {
                         // Flat translucent fill instead of a live blur per row: Sources lists
@@ -192,8 +270,12 @@ struct SourcesGlass<S: InsettableShape>: ViewModifier {
                     }
                 }
             }
-            .overlay(shape.strokeBorder(theme.stroke, lineWidth: 1))
-            .shadow(color: theme.isLight ? Color(sourcesRGB: 0x3C2878).opacity(0.08) : .clear, radius: 12, y: 4)
+            .overlay(shape.strokeBorder(SourcesTheme.skin == .skyGlass
+                                        ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.65), Color.white.opacity(0.14), Color.white.opacity(0.36)],
+                                                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+                                        : AnyShapeStyle(theme.stroke), lineWidth: 1))
+            .shadow(color: SourcesTheme.skin == .skyGlass ? MirsaSkinTokens.Sky.shadow.opacity(0.22)
+                    : (theme.isLight ? Color(sourcesRGB: 0x3C2878).opacity(0.08) : .clear), radius: 12, y: 4)
     }
 }
 
@@ -214,7 +296,7 @@ struct SourcesCircleLabel: View {
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(filled ? Color.white : theme.text)
+            .foregroundStyle(filled ? MirsaPalette.onAccent : theme.text)
             .frame(width: 42, height: 42)
             .background {
                 if filled {
@@ -249,7 +331,7 @@ struct SourcesPillLabel: View {
                 Text(title)
                     .lineLimit(1)
                     .frame(maxWidth: expand ? .infinity : nil)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.onAccent)
                     .padding(.horizontal, 16).padding(.vertical, 7)
                     .background(Capsule().fill(theme.accentGradient))
                     .shadow(color: theme.accent[0].opacity(0.4), radius: 8, y: 4)
@@ -263,8 +345,16 @@ struct SourcesPillLabel: View {
 /// Palette menu that switches the Sources theme. The choice is persisted in `SourcesTheme.key`.
 struct SourcesThemeMenu: View {
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
+    @AppStorage(MirsaTheme.key) private var mirsaTheme = MirsaTheme.liquid.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
     var body: some View {
+        // Sky Glass and Pearl theme Sources themselves, so the palette menu has nothing to pick.
+        if !MirsaTheme.from(mirsaTheme).isSkin {
+            menu
+        }
+    }
+
+    private var menu: some View {
         Menu {
             Picker(SourcesText.theme, selection: Binding(get: { theme }, set: { value in
                 withAnimation(.easeInOut(duration: 0.35)) { themeRaw = value.rawValue }
