@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "1.1.1"
+    CURRENT_PROJECT_VERSION: "3"
 targets:
   Liwan:
     type: application
@@ -23,3 +23,13 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         CODE_SIGNING_REQUIRED: NO
+    postCompileScripts:
+      - name: Copy loose app icon PNGs
+        script: |
+          ICON="$SRCROOT/Liwan/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          if [ -f "$ICON" ]; then
+            sips -z 120 120 "$ICON" --out "$TARGET_BUILD_DIR/$WRAPPER_NAME/AppIcon60x60@2x.png" >/dev/null
+            sips -z 180 180 "$ICON" --out "$TARGET_BUILD_DIR/$WRAPPER_NAME/AppIcon60x60@3x.png" >/dev/null
+            sips -z 152 152 "$ICON" --out "$TARGET_BUILD_DIR/$WRAPPER_NAME/AppIcon76x76@2x~ipad.png" >/dev/null
+            sips -z 167 167 "$ICON" --out "$TARGET_BUILD_DIR/$WRAPPER_NAME/AppIcon83.5x83.5@2x~ipad.png" >/dev/null
+          fi

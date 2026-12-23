@@ -8,7 +8,7 @@ private let liwanURL: URL = {
     let data = Data(base64Encoded: encoded)!
     return URL(string: String(data: data, encoding: .utf8)!)!
 }()
-private let night = Color(red: 0.086, green: 0.137, blue: 0.239) // #16233d
+private let night = Color(red: 0.051, green: 0.078, blue: 0.141) // #0d1424, matches web theme
 private let gold = Color(red: 0.91, green: 0.72, blue: 0.42)
 
 // MARK: - Keychain
@@ -85,8 +85,11 @@ struct ContentView: View {
                     loginError = "كلمة السر غلط، جرّب مرة تانية"
                     self.credentials = nil
                 }
-                // Respect the safe areas: nothing hides under the Dynamic
-                // Island at the top or the home indicator at the bottom.
+                // Full-bleed: the page paints under the status bar and
+                // home indicator (web CSS adds safe-area padding for the
+                // floating badge/settings/composer), so no native
+                // #16233d bands show at the top/bottom edges.
+                .ignoresSafeArea()
             } else {
                 LoginView(error: loginError) { username, password in
                     Keychain.save(username: username, password: password)
@@ -179,11 +182,11 @@ struct WebView: UIViewRepresentable {
         .message{max-width:88%!important;gap:8px!important}
         .avatar{width:30px!important;height:30px!important}
         .bubble{padding:9px 13px!important;border-radius:18px!important;
-          background:rgba(18,28,48,.92)!important;
+          background:rgba(18,28,48,.55)!important;
           backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
-        .message.sender-kat .bubble{background:rgba(46,36,24,.92)!important}
-        .message.sender-durgham .bubble{background:rgba(18,44,46,.92)!important}
-        .message.sender-alaa .bubble{background:rgba(44,32,22,.92)!important}
+        .message.sender-kat .bubble{background:rgba(255,120,180,.16)!important}
+        .message.sender-durgham .bubble{background:rgba(60,200,170,.18)!important}
+        .message.sender-alaa .bubble{background:rgba(255,180,80,.18)!important}
         .bubble p{font-size:.93rem!important;line-height:1.62!important}
         .bubble code{font-size:.78em!important;padding:1px 7px!important}
         .meta{font-size:.72rem!important;gap:6px!important}
@@ -194,7 +197,7 @@ struct WebView: UIViewRepresentable {
           background:rgba(16,40,32,.85)!important}
         footer.composer{bottom:calc(8px + env(safe-area-inset-bottom))!important;
           padding:6px 10px!important}
-        #compose{background:rgba(22,35,61,.86)!important;
+        #compose{background:rgba(22,35,61,.45)!important;
           backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
         """
         let script = WKUserScript(
@@ -215,7 +218,7 @@ struct WebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.isOpaque = false
-        webView.backgroundColor = UIColor(red: 0.086, green: 0.137, blue: 0.239, alpha: 1)
+        webView.backgroundColor = UIColor(red: 0.051, green: 0.078, blue: 0.141, alpha: 1) // #0d1424
         webView.scrollView.backgroundColor = webView.backgroundColor
         webView.scrollView.contentInsetAdjustmentBehavior = .never
 
