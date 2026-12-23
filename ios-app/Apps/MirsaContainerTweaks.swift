@@ -27,13 +27,30 @@ enum MirsaContainerTweaks {
     static func isEnabledName(_ name: String) -> Bool {
         name.hasSuffix(".dylib") && !name.hasPrefix(".")
     }
-    /// Reject aliases at every existing component, not only the final filename.
+    /// Check lexical traversal without Foundation standardization: on Darwin that
+    /// may rewrite /private/var to the symlink alias /var. Only that OS alias is
+    /// mapped back; caller-controlled links remain forbidden at every component.
+    static func validationPath(_ url: URL, darwinAliases: Bool) throws -> String {
+        let path = url.path
+        guard url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              path.hasPrefix("/"), !path.utf8.contains(0),
+              !path.split(separator: "/", omittingEmptySubsequences: false)
+                .contains(where: { $0 == "." || $0 == ".." }) else { throw Failure.unsafePath }
+        if darwinAliases && (path == "/var" || path.hasPrefix("/var/")) {
+            return "/private" + path
+        }
+        return path
+    }
     static func validate(_ url: URL) throws {
-        let normalized = url.standardizedFileURL
-        guard normalized.path == url.path else { throw Failure.unsafePath }
+        #if canImport(Darwin)
+        let darwinAliases = true
+        #else
+        let darwinAliases = false
+        #endif
+        let path = try validationPath(url, darwinAliases: darwinAliases)
         var current = URL(fileURLWithPath: "/", isDirectory: true)
-        for part in normalized.pathComponents.dropFirst() {
-            current.appendPathComponent(part)
+        for part in path.split(separator: "/") {
+            current.appendPathComponent(String(part))
             do {
                 let a = try FileManager.default.attributesOfItem(atPath: current.path)
                 guard a[.type] as? FileAttributeType != .typeSymbolicLink else { throw Failure.unsafePath }

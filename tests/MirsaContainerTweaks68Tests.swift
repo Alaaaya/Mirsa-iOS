@@ -23,6 +23,52 @@ final class MirsaContainerTweaks68Tests: XCTestCase {
         return dir
     }
 
+    func testDarwinContainerSpellingAndSpacesAreNotTraversal() throws {
+        let suffix = "/mobile/Containers/Data/Application/ABC/Library/Application Support/AirCardApps/Container/Data/com.iosdump.Debs.Debs/Tweaks"
+        let canonical = "/private/var" + suffix
+        XCTAssertEqual(try MirsaContainerTweaks.validationPath(URL(fileURLWithPath: canonical), darwinAliases: true), canonical)
+        XCTAssertEqual(try MirsaContainerTweaks.validationPath(URL(fileURLWithPath: "/var" + suffix), darwinAliases: true), canonical)
+        XCTAssertEqual(try MirsaContainerTweaks.validationPath(URL(fileURLWithPath: "/variable/test"), darwinAliases: true), "/variable/test")
+        #if canImport(Darwin)
+        // Real OS alias, not a test-only exception to the no-follow policy.
+        try MirsaContainerTweaks.validate(URL(fileURLWithPath: "/private/var"))
+        try MirsaContainerTweaks.validate(URL(fileURLWithPath: "/var"))
+        #endif
+    }
+
+    func testTraversalAndNonFileURLsRejected() throws {
+        for path in [base.path + "/../Escape", base.path + "/./Tweaks"] {
+            XCTAssertThrowsError(try MirsaContainerTweaks.validate(URL(fileURLWithPath: path)))
+        }
+        XCTAssertThrowsError(try MirsaContainerTweaks.validate(try XCTUnwrap(URL(string: "https://example.org/Tweaks"))))
+    }
+
+    func testCanonicalRootBehindAliasImportsDebsTweakAndRejectsEscape() throws {
+        let real = base.appendingPathComponent("Real")
+        let alias = base.appendingPathComponent("Alias")
+        try fm.createDirectory(at: real, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: alias, withDestinationURL: real)
+        let relative = "Library/Application Support/AirCardApps/Container/Data/com.iosdump.Debs.Debs/Tweaks"
+        let linkedRoot = alias.appendingPathComponent(relative)
+        // Arbitrary symlinks are never trusted, even when their target is local.
+        XCTAssertThrowsError(try MirsaContainerTweaks.folder(linkedRoot, create: true))
+        let canonicalRoot = real.appendingPathComponent(relative)
+        try MirsaContainerTweaks.publish(frameworks: frameworks(), name: "MirsaLiveEdit.dylib", root: canonicalRoot)
+        let item = try XCTUnwrap(MirsaContainerTweaks.items(at: canonicalRoot).first)
+        XCTAssertEqual(item.name, "MirsaLiveEdit.dylib")
+        try MirsaContainerTweaks.setEnabled(true, item: item, root: canonicalRoot)
+        try MirsaContainerTweaks.setEnabled(false, item: item, root: canonicalRoot)
+        let outside = base.appendingPathComponent("Outside")
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        let package = canonicalRoot.appendingPathComponent(item.id.uuidString)
+        let code = package.appendingPathComponent("Frameworks/Tweak.dylib.disabled")
+        try fm.removeItem(at: code)
+        try fm.createSymbolicLink(at: code, withDestinationURL: outside)
+        XCTAssertNotNil(try MirsaContainerTweaks.items(at: canonicalRoot).first?.issue)
+        XCTAssertThrowsError(try MirsaContainerTweaks.setEnabled(true, item: item, root: canonicalRoot))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+    }
+
     func testImportStartsDisabledAndRetainsDependencies() throws {
         let source = try frameworks()
         let dep = source.appendingPathComponent("Runtime.framework")
