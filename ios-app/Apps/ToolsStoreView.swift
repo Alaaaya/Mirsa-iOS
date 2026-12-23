@@ -573,7 +573,7 @@ private struct ToolsStoreActionBar: View {
         Button(action: action) {
             Label(title, systemImage: icon)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.onAccent)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.vertical, 8)

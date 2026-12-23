@@ -41,7 +41,7 @@ struct IPAEditorView: View {
                         tweaksPanel
                         Text(editorText("Edits are saved into the IPA used for this installation and future refreshes. The source download stays unchanged.",
                                         "التعديلات بتنحفظ بملف التثبيت والتجديد. ملف التنزيل الأصلي ما بيتغير."))
-                            .font(.footnote).foregroundStyle(.white.opacity(0.55))
+                            .font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
                         if let failure {
                             Label(failure, systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange).textSelection(.enabled)
@@ -118,7 +118,7 @@ struct IPAEditorView: View {
                     Button(editorText("Choose icon from Files", "اختار أيقونة من الملفات")) { chooseIcon = true }
                     if options.iconPNG != nil {
                         Button(editorText("Use original icon", "رجّع الأيقونة الأصلية")) { options.iconPNG = nil }
-                            .font(.caption).foregroundStyle(.white.opacity(0.6))
+                            .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     }
                 }
                 Spacer(minLength: 0)
@@ -159,7 +159,7 @@ struct IPAEditorView: View {
             }
             Text(editorText("Changes the main Info.plist only. It cannot add missing iOS APIs or lower Mach-O deployment targets; incompatible apps may still fail to launch.",
                             "بيغيّر شرط الإصدار بملف التطبيق الأساسي بس. ما بيضيف ميزات iOS الناقصة ولا بيغيّر متطلبات الملفات التنفيذية، وممكن التطبيق ما يشتغل."))
-                .font(.caption).foregroundStyle(.white.opacity(0.6))
+                .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
         }
         .padding(18).appsGlass(cornerRadius: 22)
     }
@@ -174,7 +174,7 @@ struct IPAEditorView: View {
             if library.items.isEmpty {
                 Text(editorText("Import your own .dylib, .deb or .framework from the library.",
                                 "ضيف ملفاتك .dylib أو .deb أو .framework من المكتبة."))
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .font(.subheadline).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             }
             ForEach(library.items) { item in
                 Button {
@@ -186,9 +186,9 @@ struct IPAEditorView: View {
                         Image(systemName: options.tweakIDs.contains(item.id) ? "checkmark.square.fill" : "square")
                             .foregroundStyle(options.tweakIDs.contains(item.id) ? .purple : .white.opacity(0.5))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                            Text(item.name).font(.subheadline.weight(.medium)).foregroundStyle(MirsaPalette.textPrimary)
                             Text(MirsaTr.p("codeFiles", item.roots.count))
-                                .font(.caption).foregroundStyle(.white.opacity(0.5))
+                                .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                         }
                         Spacer()
                     }
@@ -209,10 +209,10 @@ struct IPAEditorView: View {
 
     private func field(_ title: String, text: Binding<String>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.65))
+            Text(title).font(.caption.weight(.medium)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
             TextField(title, text: text)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .padding(12).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                .padding(12).background(MirsaPalette.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         }
     }
 
@@ -245,7 +245,7 @@ struct IPATweakLibraryView: View {
                             .font(MirsaFont.sheetTitle)
                         Text(editorText("Files are kept on this device. Imports are not executed. Only select code from developers you trust.",
                                         "الملفات بتنحفظ على هالجهاز وما بتشتغل وقت الإضافة. اختار ملفات من مطوّرين بتوثق فيهم."))
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                            .font(.subheadline).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
                         Button { showFiles = true } label: {
                             Label(editorText("Import from Files", "إضافة من الملفات"), systemImage: "folder.badge.plus")
                                 .font(.headline).frame(maxWidth: .infinity).padding(16)
@@ -256,7 +256,7 @@ struct IPATweakLibraryView: View {
                             Text(editorText("Direct HTTPS download", "رابط تنزيل HTTPS مباشر")).font(.subheadline.weight(.medium))
                             TextField("https://example.com/tweak.deb", text: $remoteURL)
                                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                                .padding(12).background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                                .padding(12).background(MirsaPalette.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
                             Button(editorText("Download into library", "نزّل عالمكتبة")) {
                                 Task {
                                     failure = nil
@@ -280,7 +280,7 @@ struct IPATweakLibraryView: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(item.name).font(.headline)
                                     Text(item.roots.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", "))
-                                        .font(.caption).foregroundStyle(.white.opacity(0.6))
+                                        .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                                     if item.packageOnlyCode {
                                         Text(editorText("Debian code only. Scripts, filters and resources outside frameworks are not installed.",
                                                         "كود الحزمة بس. السكربتات والفلاتر والموارد خارج الفريمورك ما بتنثبت."))

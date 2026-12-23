@@ -72,7 +72,7 @@ struct LanguageGlobeMenu: View {
         } label: {
             Image(systemName: "globe")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .frame(width: size, height: size)
         }
         .accessibilityLabel(tr("Language", "اللغة"))

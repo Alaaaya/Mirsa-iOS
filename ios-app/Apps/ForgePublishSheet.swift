@@ -46,7 +46,7 @@ struct ForgePublishSheet: View {
                             }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
                             VStack(alignment: .leading) {
                                 Text(targetApp?.name ?? project?.appName ?? "")
-                                Text(targetBundleID).font(.caption).foregroundStyle(.white.opacity(0.55))
+                                Text(targetBundleID).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
                             }
                         }
                         if !library.apps.isEmpty {
@@ -83,7 +83,7 @@ struct ForgePublishSheet: View {
             .navigationTitle(Self.title).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(tr("Cancel", "إلغاء", ckb: "هەڵوەشاندنەوە", kmr: "Betal")) { dismiss() } } }
         }
-        .foregroundStyle(.white).font(.subheadline)
+        .foregroundStyle(MirsaPalette.textPrimary).font(.subheadline)
         .environment(\.layoutDirection, .leftToRight)
         .onChange(of: uploaded) { _, _ in what = "" }
         .onDisappear { if let uploadFile { try? FileManager.default.removeItem(at: uploadFile) } }
@@ -106,7 +106,7 @@ struct ForgePublishSheet: View {
     private var uploadSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(tr("Shown in the gallery as Uploaded, not server-built. The file is checked on-device and again on the server; nothing is executed.", "بتظهر بالمعرض كـ «مرفوع» مو مبني بالسيرفر. الملف بينفحص بالجهاز وبالسيرفر وما بينشغّل شي.", ckb: "لە گەلەری وەک «بارکراو» دەردەکەوێت، نەک دروستکراوی سێرڤەر. هیچ شتێک جێبەجێ ناکرێت.", kmr: "Di galeriyê de wekî «barkirî» tê nîşandan, ne çêkirina serverê. Tiştek nayê xebitandin."))
-                .font(.caption).foregroundStyle(.white.opacity(0.6))
+                .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             Button { importing = true } label: { Label(tr("Choose from Files", "اختر من الملفات", ckb: "لە فایلەکان هەڵبژێرە", kmr: "Ji Pelan hilbijêre"), systemImage: "folder") }
             HStack {
                 TextField("https://…", text: $uploadURLText).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
@@ -121,7 +121,7 @@ struct ForgePublishSheet: View {
         }
     }
 
-    private func label(_ s: String) -> some View { Text(s).font(.caption.bold()).foregroundStyle(.white.opacity(0.7)) }
+    private func label(_ s: String) -> some View { Text(s).font(.caption.bold()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)) }
 
     private func load(_ work: @escaping () async throws -> (dylib: URL, info: ForgeDylibInfo)) {
         guard !busy else { return }; busy = true; error = nil

@@ -133,8 +133,8 @@ private struct BrowserBody: View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 16, weight: .semibold))
                 .frame(width: 38, height: 38)
-                .background(Color.white.opacity(0.10), in: Circle())
-                .foregroundColor(.white.opacity(enabled ? 1 : 0.3))
+                .background(MirsaPalette.textPrimary.opacity(0.10), in: Circle())
+                .foregroundColor(MirsaPalette.textPrimary.opacity(enabled ? 1 : 0.3))
         }.disabled(!enabled).accessibilityLabel(label)
     }
 
@@ -149,8 +149,8 @@ private struct BrowserBody: View {
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     .submitLabel(.go).onSubmit { focused.wrappedValue = false; model.go(field) }
                     .padding(.horizontal, 12).frame(height: 38)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
-                    .foregroundColor(.white)
+                    .background(MirsaPalette.textPrimary.opacity(0.10), in: RoundedRectangle(cornerRadius: 10))
+                    .foregroundColor(MirsaPalette.textPrimary)
                 icon(model.loading ? "xmark.circle" : "arrow.clockwise", label: tr("Reload", "تحديث")) {
                     if model.loading { model.webView.stopLoading() } else { model.webView.reload() }
                 }
@@ -190,8 +190,8 @@ private struct BrowserBody: View {
                     case .validating: EmptyView()
                     }
                 }
-                .padding(10).foregroundColor(.white)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                .padding(10).foregroundColor(MirsaPalette.textPrimary)
+                .background(MirsaPalette.textPrimary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .padding(.horizontal, 12).padding(.bottom, 8)

@@ -122,10 +122,10 @@ struct ForgeCommunityCard: View {
                     Text(item.name).font(.system(size: 19, weight: .bold))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     Text(item.bundleID).font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.58))
+                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.58))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     Text(versionLine).font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.72))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     Text(description).font(.system(size: 15, weight: .medium))
                         .lineLimit(2).multilineTextAlignment(.trailing)
@@ -137,7 +137,7 @@ struct ForgeCommunityCard: View {
                                ? tr("Uploaded · unverified", "مرفوع · غير مجرّب", ckb: "بارکراو · تاقی نەکراو", kmr: "Barkirî · neceribandî")
                                : tr("Server-built", "مبني بالسيرفر", ckb: "دروستکراوی سێرڤەر", kmr: "Li serverê hat çêkirin"))
                     )
-                    .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 12)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 }.fixedSize(horizontal: false, vertical: true)
             }
@@ -168,7 +168,7 @@ struct ForgeCommunityCard: View {
             }
         }
         .padding(16).background(Self.cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .foregroundStyle(.white)
+        .foregroundStyle(MirsaPalette.textPrimary)
         .environment(\.layoutDirection, .leftToRight)
         .task(id: item.bundleID) {
             extractedIcon = nil
@@ -186,7 +186,7 @@ struct ForgeCommunityCard: View {
         (Text(title + " · ").fontWeight(.semibold)
          + Text(Self.explanation(action, uploaded: item.uploaded)))
             .font(.system(size: 13))
-            .foregroundStyle(.white.opacity(0.8))
+            .foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

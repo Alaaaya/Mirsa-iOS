@@ -47,7 +47,7 @@ struct PersonalAppsHome<Menu: View, Overlay: View>: View {
                             Spacer()
                             Button { withAnimation { editing = false } } label: {
                                 Text(tr("Done", "تم")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
-                                    .background(.white.opacity(0.2), in: Capsule())
+                                    .background(MirsaPalette.textPrimary.opacity(0.2), in: Capsule())
                             }
                         }
                     }

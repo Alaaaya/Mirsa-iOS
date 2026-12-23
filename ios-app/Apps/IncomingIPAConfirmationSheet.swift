@@ -45,7 +45,7 @@ struct IncomingIPAConfirmationSheet: View {
                             Text("MIRSA").font(.caption.weight(.bold)).tracking(5).foregroundStyle(gold)
                             Text(tr("Confirm IPA", "تأكيد ملف IPA")).font(MirsaFont.sheetTitle)
                         }
-                    }.foregroundStyle(.white)
+                    }.foregroundStyle(MirsaPalette.textPrimary)
                     if loading {
                         VStack(spacing: 12) {
                             ProgressView().tint(gold)
@@ -179,11 +179,11 @@ struct IncomingIPAConfirmationSheet: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(row.key).font(.caption.monospaced()).foregroundStyle(violet).multilineTextAlignment(.leading)
-                            Text(row.value).font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.7)).multilineTextAlignment(.leading).lineLimit(expanded.wrappedValue ? nil : 4)
+                            Text(row.value).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)).multilineTextAlignment(.leading).lineLimit(expanded.wrappedValue ? nil : 4)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: copiedKey == row.key ? "checkmark" : "doc.on.doc").font(.caption).foregroundStyle(gold)
-                    }.padding(10).background(.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
+                    }.padding(10).background(MirsaPalette.textPrimary.opacity(0.035), in: RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(.mirsaPress).accessibilityLabel(tr("Copy ", "نسخ ") + row.key)
             }
             if rows.count > 5 {

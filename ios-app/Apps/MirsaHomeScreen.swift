@@ -80,7 +80,7 @@ struct MirsaHomeScreen<Menu: View>: View {
                     if editing {
                         Button { withAnimation { editing = false } } label: {
                             Text(tr("Done", "تم")).fontWeight(.semibold).padding(.horizontal, 16).frame(height: 36)
-                                .background(.white.opacity(0.2), in: Capsule())
+                                .background(MirsaPalette.textPrimary.opacity(0.2), in: Capsule())
                         }
                     }
                     SwiftUI.Menu {
@@ -135,7 +135,7 @@ struct MirsaHomeScreen<Menu: View>: View {
                 HStack(spacing: 8) {
                     ForEach(0..<count, id: \.self) { index in
                         Button { withAnimation { page = index } } label: {
-                            Circle().fill(.white.opacity(index == page ? 1 : 0.3)).frame(width: 7, height: 7)
+                            Circle().fill(MirsaPalette.textPrimary.opacity(index == page ? 1 : 0.3)).frame(width: 7, height: 7)
                                 .padding(.vertical, 8)
                         }
                         .accessibilityLabel(MirsaTr.f("page", index + 1))
@@ -176,7 +176,7 @@ struct MirsaHomeScreen<Menu: View>: View {
             .background {
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay(alignment: .topTrailing) {
-                        Circle().fill(.white.opacity(0.09)).frame(width: geo.size.width * 1.4)
+                        Circle().fill(MirsaPalette.textPrimary.opacity(0.09)).frame(width: geo.size.width * 1.4)
                             .blur(radius: 65).offset(x: 150, y: -180)
                     }
                     .ignoresSafeArea()
@@ -187,7 +187,7 @@ struct MirsaHomeScreen<Menu: View>: View {
         .onChange(of: allAppIDs) { _, _ in reconcileLayout() }
         .onChange(of: dockIDs) { _, _ in reconcileLayout() }
         .onDisappear { edgeTimer?.cancel(); edgeTimer = nil }
-        .foregroundStyle(.white)
+        .foregroundStyle(MirsaPalette.textPrimary)
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -321,7 +321,7 @@ struct MirsaHomeItemsGrid<Tile: View, Icon: View>: View {
                     }
                 }
                 .frame(width: 64, height: 64)
-                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .background(MirsaPalette.textPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 Text(f.name).font(.system(size: 13, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 8)
@@ -368,7 +368,7 @@ struct MirsaHomeCell<Content: View>: View {
                 .overlay {
                     if ontoHover {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(.white.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
+                            .stroke(MirsaPalette.textPrimary.opacity(0.8), lineWidth: 2).allowsHitTesting(false)
                     }
                 }
                 .overlay(alignment: .leading) {
@@ -448,7 +448,7 @@ struct MirsaFolderOverlay<Tile: View>: View {
                     return true
                 }
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(MirsaPalette.textPrimary)
             .environment(\.layoutDirection, .leftToRight)
             .transition(.opacity)
         } else {
@@ -509,7 +509,7 @@ struct MirsaHomeOperationBadge: View {
                 MirsaLiquidProgress(value: e.fraction, diameter: 48)
                 if e.canCancel {
                     Button { progress.cancel(e.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary)
                             .frame(width: 44, height: 44).contentShape(Rectangle()).offset(x: 19, y: 19)
                     }
                     .buttonStyle(.plain)

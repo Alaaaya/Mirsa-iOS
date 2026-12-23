@@ -343,12 +343,12 @@ struct StoreArtwork: View {
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
                     .font(.system(size: size * 0.42, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.92))
             }
         }
         .frame(width: size, height: size)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+        .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.16), lineWidth: 0.8))
         .background {
             if size >= 100 { shape.fill(Color.black.opacity(0.35)).shadow(color: .black.opacity(0.3), radius: 8, y: 5) }
         }
@@ -400,7 +400,7 @@ struct StoreMonogram: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1.2))
+        .overlay(Circle().strokeBorder(MirsaPalette.textPrimary.opacity(0.35), lineWidth: 1.2))
         .background(Circle().fill(StoreLuxe.accent.opacity(0.35)).padding(-size * 0.06))
         .accessibilityHidden(true)
     }
@@ -482,7 +482,7 @@ struct StoreSectionTitle: View {
     var body: some View {
         HStack(spacing: 8) {
             Capsule().fill(StoreLuxe.identity).frame(width: 4, height: 16)
-            Text(title).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+            Text(title).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
             Spacer(minLength: 0)
             if let trailing {
                 Text(trailing).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary).monospacedDigit()
@@ -509,7 +509,7 @@ struct StorePageHeader<Trailing: View>: View {
                 }
                 Text(title)
                     .font(MirsaFont.pageTitle)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.textPrimary)
                     .lineLimit(1).minimumScaleFactor(0.6)
             }
             Spacer(minLength: MirsaSpacing.xs)
@@ -537,15 +537,15 @@ struct StoreEmptyState: View {
                     .frame(width: 124, height: 124)
                 Circle().fill(StoreLuxe.identity).frame(width: 64, height: 64)
                     .overlay(Circle().fill(LinearGradient(colors: [Color.white.opacity(0.35), .clear], startPoint: .top, endPoint: .center)))
-                Image(systemName: icon).font(.system(size: 26, weight: .semibold)).foregroundStyle(.white)
+                Image(systemName: icon).font(.system(size: 26, weight: .semibold)).foregroundStyle(MirsaPalette.onAccent)
             }
             .padding(.bottom, 4)
-            Text(title).font(MirsaFont.cardTitle).foregroundStyle(.white).multilineTextAlignment(.center)
+            Text(title).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary).multilineTextAlignment(.center)
             Text(message).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             if let actionTitle, let action {
                 Button(action: action) {
-                    Text(actionTitle).font(MirsaFont.button).foregroundStyle(.white)
+                    Text(actionTitle).font(MirsaFont.button).foregroundStyle(MirsaPalette.textPrimary)
                         .padding(.horizontal, 20).frame(height: 40)
                         .background(StoreLuxe.identity, in: Capsule())
                 }
@@ -586,15 +586,15 @@ struct StoreSkeletonCard: View {
     var iconSize: CGFloat = 60
     var body: some View {
         HStack(spacing: MirsaSpacing.s) {
-            RoundedRectangle(cornerRadius: iconSize * 0.225, style: .continuous).fill(Color.white.opacity(0.10))
+            RoundedRectangle(cornerRadius: iconSize * 0.225, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.10))
                 .frame(width: iconSize, height: iconSize)
             VStack(alignment: .leading, spacing: 8) {
-                Capsule().fill(Color.white.opacity(0.12)).frame(width: 150, height: 12)
-                Capsule().fill(Color.white.opacity(0.08)).frame(width: 100, height: 9)
-                Capsule().fill(Color.white.opacity(0.07)).frame(width: 64, height: 9)
+                Capsule().fill(MirsaPalette.textPrimary.opacity(0.12)).frame(width: 150, height: 12)
+                Capsule().fill(MirsaPalette.textPrimary.opacity(0.08)).frame(width: 100, height: 9)
+                Capsule().fill(MirsaPalette.textPrimary.opacity(0.07)).frame(width: 64, height: 9)
             }
             Spacer(minLength: 0)
-            Capsule().fill(Color.white.opacity(0.10)).frame(width: 64, height: 32)
+            Capsule().fill(MirsaPalette.textPrimary.opacity(0.10)).frame(width: 64, height: 32)
         }
         .padding(MirsaSpacing.card)
         .modifier(StoreShimmer())
@@ -619,7 +619,7 @@ struct StoreStorageSummary: View {
                     Text(storeText("IPA storage", "مساحة ملفات IPA", de: "IPA-Speicher", ckb: "شوێنی IPA", kmr: "Cihê IPA"))
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                     Text(StoreBytes.text(total))
-                        .font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(.white).monospacedDigit()
+                        .font(.system(size: 28, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary).monospacedDigit()
                 }
                 Spacer(minLength: 0)
                 VStack(alignment: .trailing, spacing: 2) {
@@ -635,13 +635,13 @@ struct StoreStorageSummary: View {
             GeometryReader { g in
                 HStack(spacing: 2) {
                     if total <= 0 {
-                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule().fill(MirsaPalette.textPrimary.opacity(0.08))
                     } else {
                         ForEach(slices.prefix(6)) { s in
                             Rectangle().fill(s.color)
                                 .frame(width: max(3, g.size.width * CGFloat(Double(s.bytes) / Double(total)) - 2))
                         }
-                        Rectangle().fill(Color.white.opacity(0.10))
+                        Rectangle().fill(MirsaPalette.textPrimary.opacity(0.10))
                     }
                 }
                 .clipShape(Capsule())

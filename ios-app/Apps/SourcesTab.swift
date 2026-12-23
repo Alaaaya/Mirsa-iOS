@@ -597,7 +597,7 @@ struct SourcesTab: View {
                         Label(store.updatingAll ? tr("Updating apps…", "عم يحدّث التطبيقات…") : tr("Update All", "تحديث الكل"),
                               systemImage: "arrow.down.circle")
                             .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(MirsaPalette.onAccent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 11)
                             .background(Capsule().fill(t.accentGradient))
@@ -1061,7 +1061,7 @@ struct SourceDetailView: View {
                 .padding(.top, 12)
             } else {
                 RemoteIcon(url: SourceURLAction.shareableURL(currentSource.iconURL ?? ""), size: 96, corner: 26)
-                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.2)))
+                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.2)))
                     .shadow(color: t.accent[0].opacity(0.55), radius: 18, y: 6)
                     .padding(.top, 8)
                 Text(currentSource.name).font(.system(size: 30, weight: .bold)).foregroundStyle(t.text)
@@ -1375,7 +1375,7 @@ private struct SourceAppDetailSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 14) {
                     RemoteIcon(url: app.iconURL, size: 88, corner: 22)
-                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.15)))
+                        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.15)))
                     VStack(alignment: .leading, spacing: 4) {
                         Text(app.name).font(.system(size: 24, weight: .bold)).foregroundStyle(t.text)
                             .lineLimit(2).minimumScaleFactor(0.8)
@@ -1420,7 +1420,7 @@ private struct SourceAppDetailSheet: View {
                         if tracker.isActive(requestKey) { tracker.cancelIfSupported(requestKey) } else { install() }
                     } label: {
                         InstallKeyedLabel(key: requestKey) {
-                            Text(installTitle).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+                            Text(installTitle).font(.system(size: 16, weight: .bold)).foregroundStyle(MirsaPalette.onAccent)
                         }
                         .frame(maxWidth: .infinity).frame(height: 52)
                         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(t.accentGradient))

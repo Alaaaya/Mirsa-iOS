@@ -57,7 +57,7 @@ struct AppScreenshotGallery: View {
                 if model.resolved {
                     EmptyView()
                 } else {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.06)).frame(height: 120)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.06)).frame(height: 120)
                         .overlay(ProgressView())
                 }
             } else {
@@ -110,12 +110,12 @@ struct FullscreenScreenshots: View {
             .ignoresSafeArea()
             HStack {
                 Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.headline).foregroundStyle(.white).frame(width: 44, height: 44)
-                        .background(.white.opacity(0.18), in: Circle())
+                    Image(systemName: "xmark").font(.headline).foregroundStyle(MirsaPalette.textPrimary).frame(width: 44, height: 44)
+                        .background(MirsaPalette.textPrimary.opacity(0.18), in: Circle())
                 }
                 .accessibilityLabel(tr("Close", "إغلاق"))
                 Spacer()
-                Text("\(page + 1) / \(urls.count)").font(.subheadline.monospacedDigit()).foregroundStyle(.white.opacity(0.8))
+                Text("\(page + 1) / \(urls.count)").font(.subheadline.monospacedDigit()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
             }
             .padding(16)
         }

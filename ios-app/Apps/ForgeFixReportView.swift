@@ -26,7 +26,7 @@ struct ForgeFixReportView: View {
                         Text(tr("Build failure", "فشل البناء", ckb: "شکستی دروستکردن", kmr: "Têkçûna çêkirinê")).tag("build")
                     }.pickerStyle(.segmented)
                     TextEditor(text: $draft).frame(height: 140).scrollContentBackground(.hidden)
-                        .padding(8).background(Color.white.opacity(0.06)).cornerRadius(10)
+                        .padding(8).background(MirsaPalette.textPrimary.opacity(0.06)).cornerRadius(10)
                     Button(tr("Preview safe report", "معاينة التقرير الآمن", ckb: "پێشبینینی ڕاپۆرتی پارێزراو", kmr: "Rapora ewle bibîne")) {
                         preview = ForgeFixDiagnostic.sanitized(draft, kind: kind)
                         consent = false; reportID = UUID()
@@ -54,7 +54,7 @@ struct ForgeFixReportView: View {
                     if let error { Text(error).foregroundStyle(.orange) }
                 }.padding(18)
             }
-            .background(forgeCard.ignoresSafeArea()).foregroundStyle(.white)
+            .background(forgeCard.ignoresSafeArea()).foregroundStyle(MirsaPalette.textPrimary)
             .navigationTitle(ForgeFixText.report).navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) {
                 Button(tr("Done", "تم", ckb: "تەواو", kmr: "Temam")) { dismiss() }.disabled(sending)

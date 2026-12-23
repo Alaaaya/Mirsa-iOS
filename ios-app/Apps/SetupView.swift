@@ -104,7 +104,7 @@ struct SetupView: View {
             .frame(width: 84, height: 84)
             .clipShape(RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
             .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
-            Text(L.t("setup.title")).font(MirsaFont.pageTitle).foregroundStyle(.white)
+            Text(L.t("setup.title")).font(MirsaFont.pageTitle).foregroundStyle(MirsaPalette.textPrimary)
                 .multilineTextAlignment(.center)
             Text(L.t("setup.sub"))
                 .font(MirsaFont.secondary).multilineTextAlignment(.center)
@@ -123,7 +123,7 @@ struct SetupView: View {
                 .foregroundStyle(.white)
         }
         let texts = VStack(alignment: .leading, spacing: 3) {
-            Text("\(n). \(title)").font(MirsaFont.cardTitle).foregroundStyle(.white)
+            Text("\(n). \(title)").font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(status).font(MirsaFont.secondary)
                 .foregroundStyle(ok ? MirsaPalette.success : MirsaPalette.textSecondary)
@@ -178,7 +178,7 @@ struct SetupView: View {
             Text(L.t("setup.installed"))
                 .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
             if let bid = store.installedSelfBundleID {
                 Button(L.t("setup.open")) { _ = AppsStore.openInstalledApp(bundleID: bid) }
                     .buttonStyle(.mirsaSecondary)

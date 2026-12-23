@@ -22,8 +22,8 @@ struct HiddenPINPad: View {
 
     var body: some View {
         VStack(spacing: 28) {
-            Image(systemName: "lock.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
-            Text(title).font(MirsaFont.sheetTitle).foregroundStyle(.white)
+            Image(systemName: "lock.fill").font(.system(size: 34, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.9))
+            Text(title).font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary)
             HStack(spacing: 14) {
                 ForEach(0..<6, id: \.self) { i in
                     Circle().fill(i < pin.count ? Color.white : Color.white.opacity(0.18)).frame(width: 14, height: 14)
@@ -31,14 +31,14 @@ struct HiddenPINPad: View {
                 }
             }.modifier(Shake(t: CGFloat(shake)))
             Text(message ?? (mode == .create ? personalText("4 to 6 digits. Stored only on this device.", "من 4 لـ 6 أرقام. بينحفظ على جهازك بس.") : personalText("4 to 6 digits", "من 4 لـ 6 أرقام")))
-                .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.65)).frame(minHeight: 34)
+                .font(.footnote).multilineTextAlignment(.center).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65)).frame(minHeight: 34)
             VStack(spacing: 14) {
                 ForEach([[1, 2, 3], [4, 5, 6], [7, 8, 9]], id: \.self) { row in
                     HStack(spacing: 18) { ForEach(row, id: \.self) { key(String($0)) } }
                 }
                 HStack(spacing: 18) {
                     Button { if !pin.isEmpty { pin.removeLast() } } label: { Image(systemName: "delete.left").frame(width: 74, height: 74) }
-                        .foregroundStyle(.white.opacity(0.8)).accessibilityLabel(personalText("Delete", "مسح"))
+                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.8)).accessibilityLabel(personalText("Delete", "مسح"))
                     key("0")
                     Button { submit() } label: { Image(systemName: "checkmark").frame(width: 74, height: 74) }
                         .foregroundStyle(HiddenAppsStore.isValidPIN(pin) ? .white : .white.opacity(0.25))
@@ -53,8 +53,8 @@ struct HiddenPINPad: View {
 
     private func key(_ d: String) -> some View {
         Button { if pin.count < 6 { pin += d } } label: {
-            Text(d).font(.system(size: 28, weight: .medium, design: .rounded)).foregroundStyle(.white)
-                .frame(width: 74, height: 74).background(Circle().fill(Color.white.opacity(0.12)))
+            Text(d).font(.system(size: 28, weight: .medium, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary)
+                .frame(width: 74, height: 74).background(Circle().fill(MirsaPalette.textPrimary.opacity(0.12)))
         }
     }
 
@@ -91,20 +91,20 @@ struct HiddenAppsView<Content: View>: View {
             LinearGradient(colors: [Color(white: 0.10), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             if store.health == .faulted {
                 VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.lock.fill").font(.largeTitle).foregroundStyle(.white)
-                    Text(personalText("Hidden apps are unavailable", "التطبيقات المخفية مو متاحة هلأ")).font(.headline).foregroundStyle(.white)
+                    Image(systemName: "exclamationmark.lock.fill").font(.largeTitle).foregroundStyle(MirsaPalette.textPrimary)
+                    Text(personalText("Hidden apps are unavailable", "التطبيقات المخفية مو متاحة هلأ")).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
                     Text(personalText("The protected data could not be read. Nothing was deleted and your hidden apps stay hidden.", "ما قدرنا نقرا البيانات المحمية. ما انحذف شي والتطبيقات المخفية بتضل مخفية."))
-                        .font(.footnote).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.65))
+                        .font(.footnote).multilineTextAlignment(.center).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
                     Button(personalText("Retry", "جرّب كمان")) { store.reload() }.buttonStyle(.mirsaPrimary)
                 }.padding(32)
             } else if store.isUnlocked {
                 VStack(spacing: 0) {
                     HStack {
                         Button { store.lock(); dismiss() } label: { Image(systemName: "xmark").font(.headline).frame(width: 44, height: 44) }
-                            .foregroundStyle(.white).accessibilityLabel(personalText("Close", "سكّر"))
-                        Text(title).font(.headline).foregroundStyle(.white)
+                            .foregroundStyle(MirsaPalette.textPrimary).accessibilityLabel(personalText("Close", "سكّر"))
+                        Text(title).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
                         Spacer()
-                        Button(personalText("Lock", "قفل")) { store.lock(); dismiss() }.foregroundStyle(.white.opacity(0.8))
+                        Button(personalText("Lock", "قفل")) { store.lock(); dismiss() }.foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
                     }.padding(.horizontal, 12)
                     content()
                 }.environment(\.layoutDirection, .leftToRight)
@@ -151,7 +151,7 @@ struct HiddenAppsGrid: View {
             if items.isEmpty { Text(personalText("No hidden apps", "ما في تطبيقات مخفية")).foregroundStyle(.secondary) }
             ForEach(items) { app in
                 HStack {
-                    Text(app.name).foregroundStyle(.white)
+                    Text(app.name).foregroundStyle(MirsaPalette.textPrimary)
                     Spacer()
                     Button(personalText("Unhide", "إظهار")) { _ = hidden.unhide(HiddenAppID(.main, app.id)) }
                 }

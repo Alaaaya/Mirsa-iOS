@@ -57,13 +57,13 @@ struct ForgeDylibImportSheet: View {
     @State private var error: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(ForgeDylibText.importTitle).font(MirsaFont.sheetTitle).foregroundStyle(.white)
+            Text(ForgeDylibText.importTitle).font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary)
             Button { picking = true } label: { Label(ForgeDylibText.fromFiles, systemImage: "folder") }.buttonStyle(.mirsaSecondary).disabled(busy)
             TextField("https://…", text: $link).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                 .padding(10).background(Color.black.opacity(0.3)).cornerRadius(10).foregroundStyle(.white)
             Button { run { try await ForgeDylibImporter.fromURL(link) } } label: { Label(ForgeDylibText.fromLink, systemImage: "link") }
                 .buttonStyle(.mirsaSecondary).disabled(busy || link.isEmpty)
-            Text(ForgeDylibText.honest).font(.footnote).foregroundStyle(.white.opacity(0.6))
+            Text(ForgeDylibText.honest).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             if busy { ProgressView() }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             Spacer()
@@ -99,23 +99,23 @@ struct ForgeImportedDylibsView: View {
                 if let info = v.importedInfo {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(v.title ?? "dylib").font(.headline).foregroundStyle(.white).lineLimit(1)
+                            Text(v.title ?? "dylib").font(.headline).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                             Spacer()
                             Button { store.moveImported(id, v.id, by: -1) } label: { Image(systemName: "arrow.up").frame(width: 36, height: 36) }
                             Button { store.moveImported(id, v.id, by: 1) } label: { Image(systemName: "arrow.down").frame(width: 36, height: 36) }
                             Toggle("", isOn: Binding(get: { v.importEnabled ?? false }, set: { store.setImportedEnabled(id, v.id, $0) })).labelsHidden()
                         }
                         Text("\(info.arch) · \(ByteCountFormatter.string(fromByteCount: Int64(info.size), countStyle: .file)) · \(info.classes.count) classes · \(info.selectors.count) selectors")
-                            .font(.caption).foregroundStyle(.white.opacity(0.7))
-                        if !info.linked.isEmpty { Text(info.linked.prefix(8).joined(separator: ", ")).font(.caption2).foregroundStyle(.white.opacity(0.5)).lineLimit(2) }
-                        if !info.classes.isEmpty { Text(info.classes.prefix(12).joined(separator: ", ")).font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.5)).lineLimit(3) }
+                            .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
+                        if !info.linked.isEmpty { Text(info.linked.prefix(8).joined(separator: ", ")).font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5)).lineLimit(2) }
+                        if !info.classes.isEmpty { Text(info.classes.prefix(12).joined(separator: ", ")).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5)).lineLimit(3) }
                         Button { request = ""; asking = v } label: { Label(ForgeDylibText.companion, systemImage: "sparkles") }.buttonStyle(.mirsaSecondary)
-                    }.foregroundStyle(.white).padding(10).background(forgeCard)
+                    }.foregroundStyle(MirsaPalette.textPrimary).padding(10).background(forgeCard)
                 }
             }
-            Text(ForgeDylibText.jointNote).font(.caption).foregroundStyle(.white.opacity(0.6))
-            Text(ForgeDylibText.disabledNote).font(.caption).foregroundStyle(.white.opacity(0.6))
-            Text(ForgeDylibText.companionNote).font(.caption).foregroundStyle(.white.opacity(0.5))
+            Text(ForgeDylibText.jointNote).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
+            Text(ForgeDylibText.disabledNote).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
+            Text(ForgeDylibText.companionNote).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             if needsInspector { Button(ForgeInspectorText.open) { openInspector() } }
         }

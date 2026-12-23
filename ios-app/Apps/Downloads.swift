@@ -90,11 +90,11 @@ struct DownloadsList: View {
     var body: some View {
         if lib.items.isEmpty {
             ContentUnavailableView {
-                Label(tr("No downloads yet", "ما في تنزيلات لسا"), systemImage: "arrow.down.circle").foregroundStyle(.white)
+                Label(tr("No downloads yet", "ما في تنزيلات لسا"), systemImage: "arrow.down.circle").foregroundStyle(MirsaPalette.textPrimary)
             } description: {
                 Text(tr("Every IPA you install from a source or a file is kept here, the last two versions of each app.",
                         "كل IPA بتنصّبه من سورس أو ملف بينحفظ هون، آخر نسختين من كل تطبيق."))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
             }
             .padding(.vertical, 30)
             .frame(maxWidth: .infinity)
@@ -103,7 +103,7 @@ struct DownloadsList: View {
             VStack(spacing: 10) {
                 ForEach(lib.items) { i in row(i) }
                 Text(tr("Total ", "المجموع ") + ByteCountFormatter.string(fromByteCount: lib.totalSize, countStyle: .file))
-                    .font(.caption).foregroundStyle(.white.opacity(0.5))
+                    .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
             }
         }
     }
@@ -115,16 +115,16 @@ struct DownloadsList: View {
                 if let img = MirsaIconCache.image(id: "download|" + i.id, path: DownloadsLibrary.iconURL(i).path) {
                     Image(uiImage: img).resizable()
                 } else {
-                    Image(systemName: "app.dashed").resizable().scaledToFit().padding(10).foregroundStyle(.white.opacity(0.6))
+                    Image(systemName: "app.dashed").resizable().scaledToFit().padding(10).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                 }
             }
             .frame(width: 48, height: 48)
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
-                Text(i.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+                Text(i.name).font(.headline).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                 Text("\(i.version) · " + ByteCountFormatter.string(fromByteCount: i.size, countStyle: .file)
                      + " · " + i.date.formatted(date: .abbreviated, time: .omitted))
-                    .font(.caption).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6)).lineLimit(1)
                 if let installed {
                     Text(installed.version == i.version ? tr("Installed", "منصّب") : MirsaTr.f("installedVer", installed.version))
                         .font(.caption2.weight(.semibold)).foregroundStyle(.green.opacity(0.85))
@@ -133,7 +133,7 @@ struct DownloadsList: View {
             Spacer()
             Button { install(i) } label: {
                 Text(installed?.version == i.version ? tr("Reinstall", "أعد") : tr("Install", "نصّب"))
-                    .font(.caption.weight(.bold)).foregroundStyle(.white)
+                    .font(.caption.weight(.bold)).foregroundStyle(MirsaPalette.textPrimary)
                     .padding(.horizontal, 12).padding(.vertical, 7)
             }
             .buttonStyle(.mirsaPress)

@@ -83,7 +83,7 @@ struct ForgeCommunityUpdateSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(tr("Update in community", "تحديث بالمجتمع", ckb: "نوێکردنەوە لە کۆمەڵگا", kmr: "Nûkirin di civakê de")).font(.system(size: 24, weight: .bold))
-                Text(tr("Publishes your latest local version of this tweak so everyone who uses it can update. Your local copies stay untouched.", "بينشر آخر نسخة عندك من هالتويك ليقدر الكل يحدّث. نسخك المحلية ما بتتغير.", ckb: "نوێترین وەشانی خۆجێیی بڵاو دەکاتەوە. کۆپییە خۆجێییەکان نەگۆڕاون.", kmr: "Guhertoya herî nû ya herêmî diweşîne. Kopiyên herêmî nayên guhertin.")).font(.system(size: 14)).foregroundStyle(.white.opacity(0.7))
+                Text(tr("Publishes your latest local version of this tweak so everyone who uses it can update. Your local copies stay untouched.", "بينشر آخر نسخة عندك من هالتويك ليقدر الكل يحدّث. نسخك المحلية ما بتتغير.", ckb: "نوێترین وەشانی خۆجێیی بڵاو دەکاتەوە. کۆپییە خۆجێییەکان نەگۆڕاون.", kmr: "Guhertoya herî nû ya herêmî diweşîne. Kopiyên herêmî nayên guhertin.")).font(.system(size: 14)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
                 if item.uploaded {
                     note(tr("Uploaded binary files can't be updated from here.", "ملفات التويك المرفوعة ما بتنحدث من هون.", ckb: "فایلە بارکراوەکان لێرە نانوێنرێنەوە.", kmr: "Pelên barkirî ji vir nayên nûkirin."))
                 } else if item.version == nil {
@@ -100,7 +100,7 @@ struct ForgeCommunityUpdateSheet: View {
                 } else if let l = local {
                     HStack(alignment: .top, spacing: 10) {
                         column(tr("Published", "المنشور", ckb: "بڵاوکراو", kmr: "Weşandî"), "v\(item.version ?? 0)", dateText(item.updatedAt))
-                        Image(systemName: "arrow.right").padding(.top, 26).foregroundStyle(.white.opacity(0.6))
+                        Image(systemName: "arrow.right").padding(.top, 26).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                         column(tr("Latest local", "آخر نسخة محلية", ckb: "نوێترین خۆجێیی", kmr: "Herêmiya nûtirîn"), "v\(l.number)", dateText(l.created))
                     }
                     Text(tr("Will publish as v\(nextNumber ?? 0)", "رح تنشر كـ v\(nextNumber ?? 0)", ckb: "وەک v\(nextNumber ?? 0) بڵاو دەبێتەوە", kmr: "Wek v\(nextNumber ?? 0) tê weşandin")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 120/255, green: 190/255, blue: 255/255))
@@ -109,7 +109,7 @@ struct ForgeCommunityUpdateSheet: View {
                         .background(Color(red: 34/255, green: 41/255, blue: 58/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     Text(tr("Changes", "التغييرات", ckb: "گۆڕانکاری", kmr: "Guhertin")).font(.system(size: 15, weight: .semibold))
                     if let changes {
-                        ForEach(changes, id: \.self) { Text("• " + $0).font(.system(size: 13)).foregroundStyle(.white.opacity(0.85)) }
+                        ForEach(changes, id: \.self) { Text("• " + $0).font(.system(size: 13)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.85)) }
                     } else if loadFailed {
                         note(tr("Couldn't load the published version, so changes can't be shown and publishing is disabled.", "ما قدرنا نحمّل النسخة المنشورة، فما فينا نعرض التغييرات والنشر معطّل.", ckb: "وەشانی بڵاوکراو بار نەبوو، بۆیە نابینرێت و بڵاوکردنەوە ناچالاکە.", kmr: "Guhertoya weşandî nehat barkirin, ji ber vê weşandin neçalak e."))
                     } else { ProgressView().tint(.white) }
@@ -125,7 +125,7 @@ struct ForgeCommunityUpdateSheet: View {
                 }
             }.padding(20)
         }
-        .foregroundStyle(.white).background(ForgeCommunityCard.sheetColor.ignoresSafeArea())
+        .foregroundStyle(MirsaPalette.textPrimary).background(ForgeCommunityCard.sheetColor.ignoresSafeArea())
         .environment(\.layoutDirection, .leftToRight)
         .task {
             if let p = preloaded { publishedCode = p.code; publishedSettings = p.settings; publishedLoaded = true }

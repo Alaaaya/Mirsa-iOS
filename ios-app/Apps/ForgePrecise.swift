@@ -170,12 +170,12 @@ struct ForgePreciseSection: View {
                     Button { start() } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Label(ForgePreciseText.create, systemImage: "scope")
-                            Text(ForgePreciseText.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6))
+                            Text(ForgePreciseText.subtitle).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.buttonStyle(.mirsaPress).disabled(precise.busy)
                     if !guideSeen {
                         HStack(alignment: .top) {
-                            Text(ForgePreciseText.guide).font(.caption).foregroundStyle(.white.opacity(0.75))
+                            Text(ForgePreciseText.guide).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
                             Button { guideSeen = true } label: { Image(systemName: "xmark") }
                         }
                     }
@@ -186,14 +186,14 @@ struct ForgePreciseSection: View {
                             Image(systemName: it.status == "ready" ? "checkmark.circle" : it.status == "failed" ? "exclamationmark.triangle" : "pencil.and.outline")
                             VStack(alignment: .leading) {
                                 Text(it.prompt).lineLimit(2).font(.caption)
-                                Text(ForgePreciseText.label(it)).font(.caption2).foregroundStyle(.white.opacity(0.6))
+                                Text(ForgePreciseText.label(it)).font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                             }
                             Spacer()
                         }
                     }
                     Button(ForgePreciseText.refresh) { Task { await precise.refresh() } }.font(.caption.bold())
                 }
-                .foregroundStyle(.white).padding(14).appsGlass(cornerRadius: MirsaRadius.l)
+                .foregroundStyle(MirsaPalette.textPrimary).padding(14).appsGlass(cornerRadius: MirsaRadius.l)
                 .environment(\.layoutDirection, .leftToRight)
             }
         }

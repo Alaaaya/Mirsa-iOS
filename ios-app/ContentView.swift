@@ -165,7 +165,7 @@ struct DonateView: View {
                             .font(.subheadline)
                     }
                     .padding(MirsaSpacing.card)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.onAccent)
                     .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
                 }
 

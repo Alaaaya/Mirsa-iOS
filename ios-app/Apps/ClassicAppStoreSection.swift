@@ -32,8 +32,8 @@ struct ClassicAppStoreSectionBar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
                         if on {
-                            Capsule().fill(Color.white.opacity(0.14))
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+                            Capsule().fill(MirsaPalette.textPrimary.opacity(0.14))
+                                .overlay(Capsule().strokeBorder(MirsaPalette.textPrimary.opacity(0.12), lineWidth: 1))
                                 .matchedGeometryEffect(id: "store-tab", in: ns)
                         }
                     }
@@ -65,7 +65,7 @@ struct ClassicAppStoreSearchField: View {
             Image(systemName: "magnifyingglass").foregroundStyle(MirsaPalette.textTertiary)
             TextField(placeholder, text: $text)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textTertiary)
@@ -90,7 +90,7 @@ struct ClassicAppStoreGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.xs) {
             if let title {
-                Text(title).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                Text(title).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                     .padding(.horizontal, MirsaSpacing.xxs)
             }
             VStack(spacing: 0) { content() }
@@ -148,9 +148,9 @@ struct ClassicAppStoreAvatar: View {
         ZStack {
             Circle().fill(MirsaPalette.accentGradient)
             if let initial {
-                Text(initial).font(.system(size: size * 0.42, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                Text(initial).font(.system(size: size * 0.42, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary)
             } else {
-                Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(.white)
+                Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(MirsaPalette.textPrimary)
             }
         }
         .frame(width: size, height: size)
@@ -235,7 +235,7 @@ struct ClassicAppStoreAccountPage: View {
             HStack(spacing: MirsaSpacing.m) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(a.name.isEmpty ? a.email : a.name)
-                        .font(.title3.weight(.bold)).foregroundStyle(.white).lineLimit(1)
+                        .font(.title3.weight(.bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                     Text(a.email).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                         .lineLimit(1).truncationMode(.middle)
                     Label(tr("Storefront: ", "واجهة المتجر: ", ckb: "ستۆر: ", kmr: "Store: ") + AppStoreCountry.label(a.country),
@@ -254,7 +254,7 @@ struct ClassicAppStoreAccountPage: View {
             HStack(spacing: MirsaSpacing.m) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("Not signed in", "مو مسجّل دخول", ckb: "نەچوویتە ژوورەوە", kmr: "Te têneketiye"))
-                        .font(.title3.weight(.bold)).foregroundStyle(.white)
+                        .font(.title3.weight(.bold)).foregroundStyle(MirsaPalette.textPrimary)
                     Text(storeAvailable
                          ? tr("Sign in with your Apple Account to search and download apps it owns.",
                               "سجّل دخول بحساب Apple تبعك لتدوّر وتنزّل التطبيقات يلي بيملكها.",
@@ -287,7 +287,7 @@ struct ClassicAppStoreAccountPage: View {
                 HStack(spacing: MirsaSpacing.s) {
                     ClassicAppStoreAvatar(text: a.name.isEmpty ? a.email : a.name, size: 34)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(a.name.isEmpty ? a.email : a.name).font(MirsaFont.body).foregroundStyle(.white).lineLimit(1)
+                        Text(a.name.isEmpty ? a.email : a.name).font(MirsaFont.body).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                         Text(a.email).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -489,7 +489,7 @@ struct ClassicAppStoreDownloadSettingsPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary)
                 }
                 .accessibilityLabel(tr("Back", "رجوع", ckb: "گەڕانەوە", kmr: "Vegere"))
                 .accessibilityIdentifier("store-settings-back")
@@ -661,7 +661,7 @@ struct ClassicAppStorePurchasesPage: View {
                 .foregroundStyle(months == value ? Color.white : MirsaPalette.textSecondary)
                 .frame(maxWidth: .infinity).padding(.vertical, 10)
                 .background(months == value ? Color.white.opacity(0.14) : Color.white.opacity(0.035), in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.white.opacity(months == value ? 0.22 : 0.07), lineWidth: 1))
+                .overlay(Capsule().strokeBorder(MirsaPalette.textPrimary.opacity(months == value ? 0.22 : 0.07), lineWidth: 1))
         }
         .buttonStyle(.mirsaPress)
         .accessibilityAddTraits(months == value ? .isSelected : [])
@@ -683,7 +683,7 @@ struct ClassicAppStorePurchasesPage: View {
                 ForEach(group.items) { item in
                     purchaseRow(item)
                     if item.id != group.items.last?.id {
-                        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.5)
+                        Rectangle().fill(MirsaPalette.textPrimary.opacity(0.07)).frame(height: 0.5)
                             .padding(.horizontal, MirsaSpacing.card)
                     }
                 }
@@ -718,7 +718,7 @@ struct ClassicAppStorePurchasesPage: View {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 5) {
                 Text(item.name.isEmpty ? item.bundleID : item.name)
-                    .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                    .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
                     .lineLimit(2).multilineTextAlignment(.trailing)
                 if let date = StorePurchaseGroups.validDate(item.date) {
                     Text(date.formatted(.dateTime.day().month(.abbreviated).year()

@@ -25,7 +25,7 @@ struct ForgeShareSheet: UIViewControllerRepresentable {
 }
 private func forgeLabel(_ icon: String, _ title: String) -> some View {
     VStack(spacing: 4) { Image(systemName: icon); Text(title).font(.caption.bold()).lineLimit(1) }
-        .frame(maxWidth: .infinity).padding(.vertical, 10).background(Color.white.opacity(0.12)).foregroundStyle(.white).cornerRadius(12)
+        .frame(maxWidth: .infinity).padding(.vertical, 10).background(MirsaPalette.textPrimary.opacity(0.12)).foregroundStyle(MirsaPalette.textPrimary).cornerRadius(12)
 }
 private func forgeButton(_ icon: String, _ title: String, _ run: @escaping () -> Void) -> some View {
     Button(action: run) {
@@ -33,7 +33,7 @@ private func forgeButton(_ icon: String, _ title: String, _ run: @escaping () ->
             .frame(maxWidth: .infinity).padding(.vertical, MirsaSpacing.s)
             .background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous).strokeBorder(MirsaPalette.strokeStrong, lineWidth: 1))
-            .foregroundStyle(.white)
+            .foregroundStyle(MirsaPalette.textPrimary)
     }.buttonStyle(.mirsaPress)
 }
 
@@ -64,8 +64,8 @@ struct ForgeView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak")).font(MirsaFont.sheetTitle).foregroundStyle(.white)
-                        Text(tr("Describe it, Mirsa writes and injects it.", "اوصفه ومرسى بتكتبه وبتحقنه.", ckb: "وەسفی بکە، میرسا دەینووسێت و دەیچەسپێنێت.", kmr: "Vebêje, Mirsa dinivîse û dixe.")).font(.footnote).foregroundStyle(.white.opacity(0.6))
+                        Text(tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak")).font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary)
+                        Text(tr("Describe it, Mirsa writes and injects it.", "اوصفه ومرسى بتكتبه وبتحقنه.", ckb: "وەسفی بکە، میرسا دەینووسێت و دەیچەسپێنێت.", kmr: "Vebêje, Mirsa dinivîse û dixe.")).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     }
                     Spacer()
                     Menu {
@@ -80,16 +80,16 @@ struct ForgeView: View {
                 ForEach(store.projects) { p in
                     NavigationLink(destination: ForgeProjectView(id: p.id)) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(p.appName).font(.headline).foregroundStyle(.white)
-                            Text(p.bundleID + " · v" + p.appVersion).font(.caption).foregroundStyle(.white.opacity(0.55))
-                            Text(String(p.versions.count) + " " + tr("versions", "نسخ", ckb: "وەشان", kmr: "guhertin")).font(.caption2).foregroundStyle(.white.opacity(0.5))
+                            Text(p.appName).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
+                            Text(p.bundleID + " · v" + p.appVersion).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
+                            Text(String(p.versions.count) + " " + tr("versions", "نسخ", ckb: "وەشان", kmr: "guhertin")).font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                         }.frame(maxWidth: .infinity, alignment: .leading).padding(14).appsGlass(cornerRadius: MirsaRadius.l)
                     }.buttonStyle(.mirsaPress)
                     .contextMenu { Button(role: .destructive) { toDelete = p } label: { Label(forgeDeleteTitle, systemImage: "trash") } }
                     .gesture(DragGesture(minimumDistance: 30).onEnded { g in if g.translation.width < -60 && abs(g.translation.height) < 40 { toDelete = p } })
                 }
                 forgeButton("person.2.fill", tr("Community tweaks", "تويكس المجتمع", ckb: "تویکی کۆمەڵگا", kmr: "Tweakên civakê")) { gallery = true }
-                if let status { Text(status).font(.footnote).foregroundStyle(.white.opacity(0.7)) }
+                if let status { Text(status).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)) }
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
             }.padding(MirsaSpacing.page).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -180,13 +180,13 @@ struct ForgeProjectView: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.left").font(.title3.weight(.semibold)).frame(width: 36, height: 36) }
                     Text(p.appName).font(MirsaFont.sheetTitle).lineLimit(1)
                     Spacer()
-                }.foregroundStyle(.white)
+                }.foregroundStyle(MirsaPalette.textPrimary)
                 VStack(alignment: .leading, spacing: 8) {
                     TextEditor(text: $prompt).frame(height: 90).scrollContentBackground(.hidden).padding(6).background(Color.black.opacity(0.3)).cornerRadius(10).foregroundStyle(.white)
                         .overlay(alignment: .topLeading) { if prompt.isEmpty { Text(tr("Describe the tweak you want…", "اوصف التويك اللي بدك ياه…", ckb: "تویکەکە باس بکە…", kmr: "Tweaka xwe vebêje…")).foregroundStyle(.white.opacity(0.4)).padding(.horizontal, 12).padding(.vertical, 14).allowsHitTesting(false) } }
                     if !attachedClasses.isEmpty {
                         HStack { Image(systemName: "paperclip"); Text(ForgeCaptureContext.chipText(attachedClasses.count)).font(.caption); Spacer(); Button(ForgeCaptureContext.removeText()) { attachments.clear(id) }.font(.caption) }
-                            .padding(8).background(Color.white.opacity(0.1)).cornerRadius(10)
+                            .padding(8).background(MirsaPalette.textPrimary.opacity(0.1)).cornerRadius(10)
                     }
                     forgeButton("square.and.arrow.down.on.square", ForgeDylibText.importTitle) { importingDylib = true }
                     HStack {
@@ -229,9 +229,9 @@ struct ForgeProjectView: View {
                         Label(ForgeFixText.report, systemImage: "wrench.and.screwdriver")
                     }
                     if !v.settings.isEmpty { VStack(alignment: .leading, spacing: 8) {
-                        Text(tr("Settings", "الإعدادات", ckb: "ڕێکخستنەکان", kmr: "Mîheng")).font(.headline).foregroundStyle(.white)
+                        Text(tr("Settings", "الإعدادات", ckb: "ڕێکخستنەکان", kmr: "Mîheng")).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
                         ForEach(v.settings) { s in
-                            Toggle(s.title, isOn: Binding(get: { p.values[s.key] ?? s.default }, set: { store.setValue(id, key: s.key, $0) })).foregroundStyle(.white)
+                            Toggle(s.title, isOn: Binding(get: { p.values[s.key] ?? s.default }, set: { store.setValue(id, key: s.key, $0) })).foregroundStyle(MirsaPalette.textPrimary)
                         }
                         if store.needsRebuild(p) { Text(tr("Toggles apply on the next build.", "الخيارات بتنطبق بالبناء الجاي.", ckb: "گۆڕانکاریەکان لە دروستکردنی داهاتوو جێبەجێ دەبن.", kmr: "Vebijark di çêkirina din de têne bicihanîn.")).font(.caption).foregroundStyle(.orange) }
                     }.padding(14).frame(maxWidth: .infinity, alignment: .leading).appsGlass(cornerRadius: MirsaRadius.l) }
@@ -253,10 +253,10 @@ struct ForgeProjectView: View {
                     ForgeGuideSubtitle(feature: .port)
                     ForgeBlackBoxCard()
                     ForgeGuideSubtitle(feature: .publish)
-                    if !v.explain.isEmpty { Text(v.explain).font(.footnote).foregroundStyle(.white.opacity(0.7)).frame(maxWidth: .infinity, alignment: .leading).padding(14).appsGlass(cornerRadius: MirsaRadius.l) }
+                    if !v.explain.isEmpty { Text(v.explain).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)).frame(maxWidth: .infinity, alignment: .leading).padding(14).appsGlass(cornerRadius: MirsaRadius.l) }
                     if p.versions.contains(where: { $0.importedInfo != nil }) { ForgeImportedDylibsView(id: id, versions: p.versions.filter { $0.importedInfo != nil }, openInspector: { showInspector = true }).padding(14).appsGlass(cornerRadius: MirsaRadius.l) }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(tr("Versions", "النسخ", ckb: "وەشانەکان", kmr: "Guhertin")).font(.headline).foregroundStyle(.white)
+                        Text(tr("Versions", "النسخ", ckb: "وەشانەکان", kmr: "Guhertin")).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
                         ForEach(Array(p.versions.enumerated().reversed()), id: \.element.id) { i, ver in
                             ForgeVersionRow(label: "v\(i + 1) · " + (ver.fixSourceSHA256 != nil ? ForgeFixText.label : (ver.title ?? ver.prompt)), active: ver.id == p.currentVersion?.id,
                                 onRevert: { store.revert(id, to: ver.id) }, onEdit: { actionVersion = ver; renameDraft = ver.title ?? ""; versionMenu = true }, onDelete: { actionVersion = ver; confirmDelete = true })
@@ -271,8 +271,8 @@ struct ForgeProjectView: View {
                         Button(ForgeFixText.report) { reportTarget = ForgeFixReportTarget(versionID: failedVersionID, kind: "build", diagnostic: fullLog) }
                     }
                     DisclosureGroup(tr("Full log", "السجل الكامل", ckb: "تۆماری تەواو", kmr: "Têketina tev")) {
-                        ScrollView(.horizontal) { Text(fullLog).font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.8)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
-                    }.foregroundStyle(.white).padding(14).appsGlass(cornerRadius: MirsaRadius.l)
+                        ScrollView(.horizontal) { Text(fullLog).font(.system(size: 11, design: .monospaced)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                    }.foregroundStyle(MirsaPalette.textPrimary).padding(14).appsGlass(cornerRadius: MirsaRadius.l)
                 }
             }.padding(MirsaSpacing.page).padding(.bottom, 90).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -332,7 +332,7 @@ struct ForgeGalleryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     Text(ForgeCommunityCard.title)
-                        .font(.system(size: 28, weight: .bold)).foregroundStyle(.white)
+                        .font(.system(size: 28, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .trailing).padding(.bottom, 6)
                     ForEach(items.indices, id: \.self) { i in
                         let it = items[i]
@@ -475,9 +475,9 @@ struct ForgeVersionRow: View {
             HStack(spacing: 0) {
                 Button(action: { offset = 0; onEdit() }) { Text(tr("Edit", "تعديل", ckb: "دەستکاری", kmr: "Biguherîne")).font(.caption.bold()).frame(width: 70, height: 44).background(Color.blue) }
                 Button(action: { offset = 0; onDelete() }) { Text(tr("Delete", "حذف", ckb: "سڕینەوە", kmr: "Jê bibe")).font(.caption.bold()).frame(width: 70, height: 44).background(Color.red) }
-            }.foregroundStyle(.white).cornerRadius(10)
+            }.foregroundStyle(MirsaPalette.textPrimary).cornerRadius(10)
             HStack {
-                Text(label).font(.footnote).foregroundStyle(.white).lineLimit(2)
+                Text(label).font(.footnote).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2)
                 Spacer()
                 if active { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
                 else { Button(tr("Revert", "ارجع", ckb: "بگەڕێوە", kmr: "Vegere"), action: onRevert).font(.caption.bold()) }

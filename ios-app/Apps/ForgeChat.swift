@@ -523,10 +523,10 @@ struct ForgeChatRoot: View {
                 }
                 ForEach(store.threads) { t in
                     Button { open = ForgeOpenThread(id: t.id) } label: { ForgeChatRowChevron {
-                        HStack(spacing: 12) { MirsaSailMark().frame(width: 34, height: 34); VStack(alignment: .leading, spacing: 6) { Text(ForgeChatText.cleanTitle(t.title)).font(.system(size: 16, weight: .semibold)).foregroundStyle(.white).lineLimit(2); if let s = t.status, !ForgeChatText.status(s).isEmpty { MirsaChatStatusPill(raw: s) } }
+                        HStack(spacing: 12) { MirsaSailMark().frame(width: 34, height: 34); VStack(alignment: .leading, spacing: 6) { Text(ForgeChatText.cleanTitle(t.title)).font(.system(size: 16, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2); if let s = t.status, !ForgeChatText.status(s).isEmpty { MirsaChatStatusPill(raw: s) } }
                             if local.isUnread(t) { Spacer(minLength: 0); Circle().fill(MirsaChatTheme.blue).frame(width: 11, height: 11).accessibilityLabel(ForgeChatExtrasText.newMessages).accessibilityIdentifier("chat-row-unread") } }.padding(.vertical, 6)
                     } }.buttonStyle(.plain)
-                    .listRowBackground(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(.white.opacity(0.07)).overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 0.5)))
+                    .listRowBackground(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.07)).overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.08), lineWidth: 0.5)))
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) { toDelete = t.id } label: { Label(ForgeChatText.deleteAction, systemImage: "trash") }.tint(.red)
                     }
@@ -602,7 +602,7 @@ struct MirsaSailMark: View {
                 Image(uiImage: img).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
                     .frame(width: g.size.width, height: g.size.height)
                     .clipShape(RoundedRectangle(cornerRadius: g.size.width * 0.225, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: g.size.width * 0.225, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.5))
+                    .overlay(RoundedRectangle(cornerRadius: g.size.width * 0.225, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.12), lineWidth: 0.5))
             }
             .accessibilityHidden(true)
         } else {
@@ -802,7 +802,7 @@ struct ForgeChatThreadView: View {
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .background {
-            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.white.opacity(flashID == id ? 0.12 : 0)).padding(-6)
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(MirsaPalette.textPrimary.opacity(flashID == id ? 0.12 : 0)).padding(-6)
                 .animation(.easeOut(duration: 0.5), value: flashID)
         }
         // The whole row, empty space beside the bubble included, takes the swipe.
@@ -1130,7 +1130,7 @@ struct ForgeChatThreadView: View {
         HStack(spacing: 10) {
             Button { dismiss() } label: {
                 Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9)).frame(width: 40, height: 40)
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.9)).frame(width: 40, height: 40)
                     .background(.ultraThinMaterial, in: Circle())
             }
             .accessibilityLabel(ForgeChatText.close).accessibilityIdentifier("chat-back")
@@ -1305,21 +1305,21 @@ struct ForgeChatThreadView: View {
     }
 
     private func classicUserBubble(_ t: String) -> some View {
-        Text(t).font(.system(size: 17)).foregroundStyle(.white).padding(.horizontal, 16).padding(.vertical, 11).background(MirsaPalette.accentGradient).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: MirsaPalette.accent.opacity(0.25), radius: 8, y: 3).frame(maxWidth: 300, alignment: .trailing)
+        Text(t).font(.system(size: 17)).foregroundStyle(MirsaPalette.onAccent).padding(.horizontal, 16).padding(.vertical, 11).background(MirsaPalette.accentGradient).clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous)).shadow(color: MirsaPalette.accent.opacity(0.25), radius: 8, y: 3).frame(maxWidth: 300, alignment: .trailing)
     }
 
     @ViewBuilder private func classicAssistantBlock<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) { MirsaSailMark().frame(width: 28, height: 28); Text(ForgeChatText.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(MirsaChatTheme.muted) }
-            content().foregroundStyle(.white)
+            content().foregroundStyle(MirsaPalette.textPrimary)
                 .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.white.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 0.5))
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.07)))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.08), lineWidth: 0.5))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func isletUserBubble(_ t: String) -> some View {
-        Text(t).font(.system(size: 16)).foregroundStyle(.white)
+        Text(t).font(.system(size: 16)).foregroundStyle(MirsaPalette.textPrimary)
             .padding(.horizontal, 18).padding(.vertical, 13)
             .background(Color(white: darkChat ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
             .frame(maxWidth: 300, alignment: .trailing)
@@ -1408,19 +1408,19 @@ struct ForgeChatReportSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(ForgeChatText.reportButton).font(.headline).foregroundStyle(.white)
+                Text(ForgeChatText.reportButton).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8)) }.accessibilityLabel(ForgeChatText.cancel)
+                Button { dismiss() } label: { Image(systemName: "xmark").font(.subheadline.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8)) }.accessibilityLabel(ForgeChatText.cancel)
             }
             TextField(ForgeChatText.reportQuestion + " (" + ForgeChatText.reportOptional + ")", text: $note, axis: .vertical)
-                .lineLimit(3...6).padding(12).foregroundStyle(.white)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.08)))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.1), lineWidth: 0.5))
+                .lineLimit(3...6).padding(12).foregroundStyle(MirsaPalette.textPrimary)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.08)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.1), lineWidth: 0.5))
                 .onChange(of: note) { _, v in if v.count > 500 { note = String(v.prefix(500)) } }
                 .accessibilityIdentifier("chat-report-note")
-            Text(ForgeChatText.reportHint).font(.caption).foregroundStyle(.white.opacity(0.6))
+            Text(ForgeChatText.reportHint).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             HStack {
-                Text("\(note.count)/500").font(.caption2).foregroundStyle(.white.opacity(0.5))
+                Text("\(note.count)/500").font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                 Spacer()
                 if let error { Text(error).font(.caption).foregroundStyle(.red).multilineTextAlignment(.trailing) }
             }
@@ -1438,7 +1438,7 @@ struct ForgeChatReportSheet: View {
                 }
             } label: {
                 HStack { Spacer(); if sending { ProgressView().tint(.white) } else { Text(ForgeChatText.reportSend).font(.body.weight(.semibold)) }; Spacer() }
-                    .padding(.vertical, 12).foregroundStyle(.white).background(MirsaPalette.accentGradient).clipShape(Capsule())
+                    .padding(.vertical, 12).foregroundStyle(MirsaPalette.onAccent).background(MirsaPalette.accentGradient).clipShape(Capsule())
             }.buttonStyle(.plain).disabled(sending).accessibilityIdentifier("chat-report-send")
         }
         .padding(20)

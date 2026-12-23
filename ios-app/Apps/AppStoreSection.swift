@@ -222,7 +222,7 @@ struct AppStoreSectionBar: View {
                             ZStack {
                                 Capsule().fill(StoreLuxe.identity).opacity(0.85)
                                 Capsule().fill(LinearGradient(colors: [Color.white.opacity(0.30), .clear], startPoint: .top, endPoint: .center))
-                                Capsule().strokeBorder(Color.white.opacity(0.30), lineWidth: 0.8)
+                                Capsule().strokeBorder(MirsaPalette.textPrimary.opacity(0.30), lineWidth: 0.8)
                             }
                             .matchedGeometryEffect(id: "store-tab", in: ns)
                         }
@@ -252,10 +252,10 @@ struct AppStoreSearchField: View {
 
     var body: some View {
         HStack(spacing: MirsaSpacing.xs) {
-            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.white.opacity(0.55))
+            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
             TextField(placeholder, text: $text)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
             if !text.isEmpty {
                 Button { text = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textTertiary)
@@ -266,8 +266,8 @@ struct AppStoreSearchField: View {
         .font(MirsaFont.body)
         .padding(.horizontal, 18)
         .frame(height: 50)
-        .background(Capsule().fill(Color.white.opacity(0.10)))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+        .background(Capsule().fill(MirsaPalette.textPrimary.opacity(0.10)))
+        .overlay(Capsule().strokeBorder(MirsaPalette.textPrimary.opacity(0.18), lineWidth: 0.7))
     }
 }
 
@@ -285,7 +285,7 @@ struct AppStoreGroup<Content: View>: View {
 struct AppStoreRowDivider: View {
     var inset: CGFloat = 58
     var body: some View {
-        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.6).padding(.leading, inset)
+        Rectangle().fill(MirsaPalette.textPrimary.opacity(0.07)).frame(height: 0.6).padding(.leading, inset)
     }
 }
 
@@ -313,9 +313,9 @@ struct AppStoreAvatar: View {
         ZStack {
             Circle().fill(MirsaPalette.accentGradient)
             if let initial {
-                Text(initial).font(.system(size: size * 0.42, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                Text(initial).font(.system(size: size * 0.42, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary)
             } else {
-                Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(.white)
+                Image(systemName: "person.fill").font(.system(size: size * 0.42)).foregroundStyle(MirsaPalette.textPrimary)
             }
         }
         .frame(width: size, height: size)
@@ -416,7 +416,7 @@ struct AppStoreAccountPage: View {
                     Image(systemName: "person.fill")
                         .font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 58, height: 58)
-                        .background(Circle().fill(Color.white.opacity(0.2)))
+                        .background(Circle().fill(MirsaPalette.textPrimary.opacity(0.2)))
                         .accessibilityHidden(true)
                     Text(tr("Not signed in", "مو مسجّل دخول", ckb: "نەچوویتە ژوورەوە", kmr: "Te têneketiye"))
                         .font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
@@ -446,7 +446,7 @@ struct AppStoreAccountPage: View {
             .background(RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(LinearGradient(colors: [StoreGallery.violet.opacity(0.42), StoreGallery.cyan.opacity(0.18)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.2), lineWidth: 0.7))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("store-account-profile")
         }
@@ -591,7 +591,7 @@ struct StoreAccountSwitcherSheet: View {
                                 StoreMonogram(name: row.account.name, email: row.account.email, size: 44)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(row.account.name.isEmpty ? row.account.email : row.account.name)
-                                        .font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(1)
+                                        .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                                     Text(row.account.email).font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                                         .lineLimit(1).truncationMode(.middle)
                                 }
@@ -617,7 +617,7 @@ struct StoreAccountSwitcherSheet: View {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onAddAccount() }
                     } label: {
                         Label(tr("Add account", "إضافة حساب", ckb: "زیادکردنی ئەکاونت", kmr: "Hesab zêde bike"), systemImage: "plus.circle.fill")
-                            .font(MirsaFont.button).foregroundStyle(.white)
+                            .font(MirsaFont.button).foregroundStyle(MirsaPalette.textPrimary)
                             .frame(maxWidth: .infinity, minHeight: 48)
                             .background(StoreLuxe.identity, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
@@ -798,7 +798,7 @@ struct AppStoreDownloadSettingsPage: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: {
-                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary)
                 }
                 .accessibilityLabel(tr("Back", "رجوع", ckb: "گەڕانەوە", kmr: "Vegere"))
                 .accessibilityIdentifier("store-settings-back")
@@ -891,7 +891,7 @@ struct AppStorePurchasesPage: View {
                             Image(systemName: "chevron.left").flipsForRightToLeftLayoutDirection(true)
                             Text(AppStoreSectionTab.account.title)
                         }
-                        .font(MirsaFont.button).foregroundStyle(.white)
+                        .font(MirsaFont.button).foregroundStyle(MirsaPalette.textPrimary)
                         .padding(.horizontal, 14).frame(height: 36)
                         .galleryGlassCapsule()
                     }
@@ -918,7 +918,7 @@ struct AppStorePurchasesPage: View {
                     HStack(spacing: MirsaSpacing.xs) {
                         Text((purchases.isEmpty && (loading || model.refreshingPurchases) ? "…" : String(shown.count)) + storeText(" items", " عنصراً", de: " Einträge", ckb: " بڕگە", kmr: " tişt"))
                             .font(MirsaFont.caption.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(MirsaPalette.onAccent)
                             .padding(.horizontal, 12).padding(.vertical, 7)
                             .background(Capsule().fill(StoreGallery.accent))
                             .accessibilityIdentifier("store-purchases-count")
@@ -1061,7 +1061,7 @@ struct AppStorePurchasesPage: View {
                 Image(systemName: "calendar").font(.system(size: 12, weight: .bold)).foregroundStyle(StoreGallery.lilac)
                 Text(group.month.map { StorePurchaseGroups.title($0, locale: AppLanguageStore.shared.current.locale) }
                      ?? storeText("Date unavailable", "التاريخ مو متوفر", de: "Datum nicht verfügbar", ckb: "بەروار بەردەست نییە", kmr: "Dîrok ne berdest e"))
-                    .font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                    .font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Text(String(group.items.count)).font(MirsaFont.caption.weight(.bold)).foregroundStyle(.white)
@@ -1084,7 +1084,7 @@ struct AppStorePurchasesPage: View {
             StoreArtwork(url: art, seed: item.bundleID, name: item.name.isEmpty ? item.bundleID : item.name, size: 52)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.name.isEmpty ? item.bundleID : item.name)
-                    .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                    .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
                     .lineLimit(2)
                 HStack(spacing: 6) {
                     if let date = StorePurchaseGroups.validDate(item.date) {
@@ -1103,10 +1103,10 @@ struct AppStorePurchasesPage: View {
                     Button { StoreHaptics.get(); Task { await download(item) } } label: {
                         Image(systemName: "icloud.and.arrow.down")
                             .font(.system(size: 19, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(MirsaPalette.onAccent)
                             .frame(width: 44, height: 44)
                             .background(StoreGallery.accent, in: Circle())
-                            .overlay(Circle().strokeBorder(Color.white.opacity(0.25), lineWidth: 0.8))
+                            .overlay(Circle().strokeBorder(MirsaPalette.textPrimary.opacity(0.25), lineWidth: 0.8))
                     }
                     .buttonStyle(.mirsaPress)
                     .disabled(loading || downloading != nil || store.busy != nil)

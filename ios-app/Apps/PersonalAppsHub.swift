@@ -355,8 +355,8 @@ private struct PersonalAppIcon: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Text(String(app.name.prefix(1)).uppercased())
-                    .font(MirsaFont.sheetTitle).foregroundStyle(Color.white.opacity(0.8))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white.opacity(0.08))
+                    .font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).background(MirsaPalette.textPrimary.opacity(0.08))
             }
         }
         .frame(width: 56, height: 56)
@@ -370,7 +370,7 @@ private struct PersonalAppIcon: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.14), lineWidth: 1))
         .task(id: app.id) {
             image = library.icon(for: app)
             if let refreshed = await library.ensureIcon(for: app) { image = refreshed }
@@ -448,7 +448,7 @@ struct PersonalAppsHub: View {
     private func chip(_ text: String, blue: Bool = false) -> some View {
         Text(text).font(.caption2.weight(.medium)).foregroundStyle(blue ? Color.cyan : Color.white.opacity(0.75))
             .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(MirsaPalette.textPrimary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
     private func projectCard(_ app: PersonalLibraryApp) -> some View {
         let draft = drafts[app.id]
@@ -481,7 +481,7 @@ struct PersonalAppsHub: View {
                                     .frame(width: 28, height: 28).contentShape(Rectangle())
                             }.buttonStyle(.mirsaPress).accessibilityLabel(personalText("Remove ", "إزالة ") + item.name)
                         }.font(.caption2).padding(.horizontal, 9).padding(.vertical, 5)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .background(MirsaPalette.textPrimary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     Button { detail = app } label: {
                         chip(MirsaTr.p("addons", ids.count))
@@ -522,7 +522,7 @@ struct PersonalAppsHub: View {
                         HStack(spacing: MirsaSpacing.s) {
                             Image(systemName: "signature")
                                 .font(.system(size: MirsaIconSize.m, weight: .semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(MirsaPalette.onAccent)
                                 .frame(width: MirsaIconSize.well, height: MirsaIconSize.well)
                                 .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
                             Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
@@ -633,7 +633,7 @@ struct PersonalHiddenGrid: View {
             if items.isEmpty { Text(personalText("No hidden projects", "ما في مشاريع مخفية")).foregroundStyle(.secondary) }
             ForEach(items) { app in
                 HStack {
-                    Text(app.name).foregroundStyle(.white)
+                    Text(app.name).foregroundStyle(MirsaPalette.textPrimary)
                     Spacer()
                     Button(personalText("Unhide", "إظهار")) { _ = hidden.unhide(HiddenAppID(.personal, app.id.uuidString)) }
                 }

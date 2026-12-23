@@ -53,7 +53,7 @@ struct SetupPairingSheet: View {
                 Image(systemName: ok ? "checkmark" : icon).font(.system(size: MirsaIconSize.m, weight: .bold)).foregroundStyle(.white)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(MirsaFont.cardTitle).foregroundStyle(.white)
+                Text(title).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
                 Text(sub).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -97,11 +97,11 @@ struct SetupPairingSheet: View {
                 HStack(spacing: 10) {
                     ProgressView().tint(.white)
                     Text(vm.pairingStatus.isEmpty ? L.t("pair.starting") : vm.pairingStatus)
-                        .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                        .font(.subheadline).foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
                     Spacer()
                 }
                 if let pin = vm.pairingPIN {
-                    Text(L.t("pair.enterPIN")).font(.caption.bold()).foregroundStyle(.white.opacity(0.6))
+                    Text(L.t("pair.enterPIN")).font(.caption.bold()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     HStack {
                         Text(pin).font(.system(size: 40, weight: .black, design: .monospaced)).foregroundStyle(.orange)
                         Spacer()
@@ -111,7 +111,7 @@ struct SetupPairingSheet: View {
                         } label: { MirsaRoundIcon(systemName: "doc.on.doc") }
                         .buttonStyle(.mirsaPress)
                     }
-                    Text(L.t("pair.where")).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.8))
+                    Text(L.t("pair.where")).font(.footnote.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
@@ -155,7 +155,7 @@ struct SetupPairingSheet: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: MirsaIconSize.s, weight: .bold)).foregroundStyle(MirsaPalette.textTertiary)
             }
-            .foregroundStyle(.white).padding(MirsaSpacing.card)
+            .foregroundStyle(MirsaPalette.textPrimary).padding(MirsaSpacing.card)
             .appsGlass(cornerRadius: MirsaRadius.l)
         }
         .buttonStyle(.mirsaPress)
