@@ -77,27 +77,60 @@ final class MirsaTheme69UITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: "mirsa-theme-picker").firstMatch
     }
 
-    /// Scrolls the Settings form vertically until the theme picker is on screen.
+    /// AX isHittable is not a visibility guarantee for a nested SwiftUI ScrollView. In run
+    /// 51582525427 the picker was clipped below the form, and tap() scrolled past it without
+    /// selecting. Require the complete vertical strip inside the unobscured sheet viewport.
+    private func settingsViewport(_ app: XCUIApplication) -> CGRect {
+        let screen = app.frame
+        let bar = app.navigationBars.firstMatch.frame
+        let top = max(screen.minY, bar.maxY) + 12
+        return CGRect(x: screen.minX + 12, y: top,
+                      width: screen.width - 24, height: screen.maxY - 24 - top)
+    }
+
+    private func pickerIsVisible(_ app: XCUIApplication) -> Bool {
+        let strip = picker(app)
+        guard strip.exists && strip.isHittable else { return false }
+        let rect = strip.frame
+        let viewport = settingsViewport(app)
+        return rect.height > 0 && rect.minY >= viewport.minY && rect.maxY <= viewport.maxY
+    }
+
+    /// Short, reversible vertical drags cannot silently run past the lazy Theme section.
+    /// Keep the original 25-gesture bound, including correction when a strip is above us.
     private func revealPicker(_ app: XCUIApplication) {
-        let form = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
         var tries = 0
-        while !(picker(app).exists && picker(app).isHittable) && tries < 25 {
+        while !pickerIsVisible(app) && tries < 25 {
             tries += 1
-            (form.exists ? form : app).swipeUp()
+            let viewport = settingsViewport(app)
+            let strip = picker(app)
+            let scrollDown = strip.exists && strip.frame.midY < viewport.midY
+            let delta = viewport.height * 0.15
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: viewport.midX,
+                                                  dy: viewport.midY + (scrollDown ? -delta : delta)))
+            let end = origin.withOffset(CGVector(dx: viewport.midX,
+                                                dy: viewport.midY + (scrollDown ? delta : -delta)))
+            start.press(forDuration: 0.05, thenDragTo: end)
         }
-        XCTAssertTrue(picker(app).waitForExistence(timeout: 5) && picker(app).isHittable, "Theme picker not reachable in Settings after scrolling")
+        XCTAssertTrue(picker(app).waitForExistence(timeout: 5) && pickerIsVisible(app), "Theme picker not reachable in Settings after scrolling")
     }
 
     /// Opens Settings if needed, scrolls the picker into view, and returns the tile.
     private func tile(_ theme: String, in app: XCUIApplication) -> XCUIElement {
-        if !settingsOpen(app) { openSettings(app) } else if !(picker(app).exists && picker(app).isHittable) { revealPicker(app) }
+        if !settingsOpen(app) { openSettings(app) } else if !pickerIsVisible(app) { revealPicker(app) }
         let tile = app.buttons["mirsa-theme-" + theme]
+        // isHittable alone also accepts clipped tiles. Check the full tap target before
+        // using tap(), which otherwise auto-scrolls a nested strip instead of activating it.
+        func fullyVisible() -> Bool {
+            tile.exists && tile.isHittable && settingsViewport(app).contains(tile.frame)
+        }
         // Horizontal strip only: scroll sideways in both directions (RTL starts at the other end).
         var tries = 0
-        while !tile.isHittable && tries < 4 { tries += 1; picker(app).swipeLeft() }
+        while !fullyVisible() && tries < 4 { tries += 1; picker(app).swipeLeft() }
         tries = 0
-        while !tile.isHittable && tries < 8 { tries += 1; picker(app).swipeRight() }
-        XCTAssertTrue(tile.waitForExistence(timeout: 5) && tile.isHittable, "Theme tile \(theme) not reachable")
+        while !fullyVisible() && tries < 8 { tries += 1; picker(app).swipeRight() }
+        XCTAssertTrue(tile.waitForExistence(timeout: 5) && fullyVisible(), "Theme tile \(theme) not reachable")
         return tile
     }
 

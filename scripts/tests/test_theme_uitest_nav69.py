@@ -1,4 +1,4 @@
-import re, unittest, pathlib
+import re, unittest, pathlib, subprocess
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = (ROOT / "uitests/MirsaTheme69UITests.swift").read_text()
 APP = (ROOT / "ios-app/Apps/AppsView.swift").read_text()
@@ -24,9 +24,33 @@ class ThemePickerNavigation69(unittest.TestCase):
 
     def test_reveal_scrolls_vertically_and_still_requires_hittable_picker(self):
         b = body("revealPicker")
-        self.assertIn("swipeUp", b)
-        self.assertIn("isHittable", b)
+        self.assertIn("thenDragTo: end", b)
+        self.assertIn("tries < 25", b)
+        self.assertIn("strip.frame.midY < viewport.midY", b)
+        self.assertIn("scrollDown ? -delta : delta", b)
+        self.assertIn("scrollDown ? delta : -delta", b)
+        self.assertIn("pickerIsVisible(app)", b)
         self.assertIn("XCTAssertTrue", b)
+        visible = body("pickerIsVisible")
+        self.assertIn("isHittable", visible)
+        self.assertIn("rect.minY >= viewport.minY", visible)
+        self.assertIn("rect.maxY <= viewport.maxY", visible)
+
+    def test_tile_must_be_fully_inside_viewport_before_tap(self):
+        b = body("tile")
+        self.assertIn("settingsViewport(app).contains(tile.frame)", b)
+        self.assertIn("tile.exists && tile.isHittable", b)
+        self.assertIn("while !fullyVisible() && tries < 4", b)
+        self.assertIn("while !fullyVisible() && tries < 8", b)
+        self.assertIn("tile.waitForExistence(timeout: 5) && fullyVisible()", b)
+        self.assertIn('tile(theme, in: app).tap()', body("select"))
+
+    def test_all_behavioral_assertions_flows_and_deadlines_unchanged(self):
+        original = subprocess.check_output(["git", "show", "e29ac2609da854f7a50f3ef7744a36724d33182a:uitests/MirsaTheme69UITests.swift"], cwd=ROOT, text=True)
+        for name in ("cycleThemes", "persistThemes", "select", "assertSelected", "assertDock", "launch", "dismissSettings"):
+            with self.subTest(name=name):
+                previous = re.search(r"func %s\(.*?\n    }\n" % name, original, re.S).group(0)
+                self.assertEqual(body(name), previous)
 
     def test_not_weakened(self):
         for t in ("liquid", "classic", "skyGlass", "pearl", "onyx"):
