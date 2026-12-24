@@ -157,4 +157,21 @@ for kw in ["password", "token", "secret", "p12", "mobileprovision", "customentit
 # Also guard against accidental double-optional or sync disk read in init.
 assert "Self.load(" not in recipes
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home, live recipes")
+# Mirsa MCP Server foundation (3.2): disabled by default, Keychain token, constant-time compare, scoped tools, owner approval gate.
+mcp = (APPS / "MirsaMCPBridge.swift").read_text()
+assert mcp.count("{") == mcp.count("}"), "Unbalanced braces in MirsaMCPBridge.swift"
+assert mcp.count("(") == mcp.count(")"), "Unbalanced parens in MirsaMCPBridge.swift"
+assert "var enabled: Bool = false" in mcp
+assert "MirsaMCPKeychain" in mcp and "kSecAttrAccessibleWhenUnlockedThisDeviceOnly" in mcp
+assert "tokensMatch(" in mcp and "diff |= lhs[i] ^ rhs[i]" in mcp
+assert "requiresOwnerConfirmation: true" in mcp
+assert "pending_owner_approval" in mcp
+assert "MirsaFont.sectionTitle" in mcp and re.search(r"MirsaFont\.section(?!Title)\b", mcp) is None
+assert "http://" not in mcp and "https://" not in mcp
+for c in iter_tr5_calls(mcp):
+    for kw in ["de:", "ckb:", "kmr:"]:
+        assert kw in c, f"Incomplete 5-language tr5() in MirsaMCPBridge.swift: {c[:60]}"
+# Never store the Bearer token in UserDefaults.
+assert 'UserDefaults.standard.set(token' not in mcp and 'UserDefaults.standard.set(next' not in mcp
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home, live recipes, MCP bridge")
