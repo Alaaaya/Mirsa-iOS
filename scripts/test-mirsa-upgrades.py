@@ -87,4 +87,32 @@ for name, src in [
         for kw in ["de:", "ckb:", "kmr:"]:
             assert kw in c, f"Incomplete 5-language tr5() in {name}: {c[:60]}"
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5")
+# Vibrant («ملوّن حيوي») theme integration & performance guards (zero live blur, light scheme, dock LTR).
+skins = (APPS / "MirsaSkins.swift").read_text()
+design = (APPS / "MirsaDesign.swift").read_text()
+sources_theme = (APPS / "SourcesTheme.swift").read_text()
+apps_view = (APPS / "AppsView.swift").read_text()
+store_redesign = (APPS / "StoreRedesign.swift").read_text()
+store_gallery = (APPS / "StoreGallery.swift").read_text()
+
+assert "case liquid, classic, skyGlass, pearl, onyx, vibrant" in style
+assert "var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant }" in skins
+assert "var isLight: Bool { self == .pearl || self == .vibrant }" in skins
+assert "struct MirsaVibrantSurface" in skins
+assert "struct VibrantBackdrop" in skins
+assert "case .vibrant: VibrantBackdrop" in skins
+assert "case .vibrant:" in design and "MirsaVibrantSurface" in design
+assert "case .vibrant:" in apps_view
+assert "case .vibrant:" in dock and "MirsaSkinTokens.Vibrant" in dock
+assert "case aurora, sunset, ocean, light, vibrant" in sources_theme
+assert "return self == .light || self == .vibrant" in sources_theme
+assert "case .vibrant:" in store_redesign and "case .vibrant:" in store_gallery
+# Vibrant backdrop & surface must stay blur-free and rasterized.
+vib_surface = skins.split("struct MirsaVibrantSurface", 1)[1].split("// MARK: - Backdrops", 1)[0]
+vib_backdrop = skins.split("struct VibrantBackdrop", 1)[1].split("// MARK: - Theme picker", 1)[0]
+for label, block in [("MirsaVibrantSurface", vib_surface), ("VibrantBackdrop", vib_backdrop)]:
+    assert ".drawingGroup()" in block, f"Missing .drawingGroup() in {label}"
+    for forbidden in [".blur(", "ultraThinMaterial", "glassEffect", "TimelineView", "repeatForever"]:
+        assert forbidden not in block, f"Forbidden live effect {forbidden} in {label}"
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme")

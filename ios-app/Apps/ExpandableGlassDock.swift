@@ -294,7 +294,7 @@ struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
     @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
     func body(content: Content) -> some View {
         if MirsaTheme.from(themeRaw).isSkin {
-            // Sky Glass, Pearl and Royal Black draw their own dock surface (no native glass).
+            // Sky Glass, Pearl, Royal Black and Vibrant draw their own dock surface (no native glass).
             content.background { MirsaSkinDockSurface(shape: shape, skin: MirsaTheme.from(themeRaw), reduceTransparency: solid) }
         } else {
             #if compiler(>=6.2)
@@ -368,6 +368,12 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.08)],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
+                .allowsHitTesting(false)
+        case .vibrant:
+            // Solid white floating pill dock with zero live blur and a soft violet shadow.
+            shape.fill(reduceTransparency ? Color.white : Color.white.opacity(0.95))
+                .overlay(shape.strokeBorder(MirsaSkinTokens.Vibrant.rim, lineWidth: 1))
+                .shadow(color: MirsaSkinTokens.Vibrant.shadow.opacity(0.18), radius: 10, y: 5)
                 .allowsHitTesting(false)
         default:
             Group {

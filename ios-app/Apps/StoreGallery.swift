@@ -15,6 +15,7 @@ enum StoreGallery {
         case .skyGlass: return MirsaSkinTokens.Sky.deep
         case .pearl: return MirsaSkinTokens.Pearl.bgTop
         case .onyx: return Color.black
+        case .vibrant: return MirsaSkinTokens.Vibrant.bgCoral
         default: return Color(red: 0.020, green: 0.016, blue: 0.039)      // #05040a
         }
     }
@@ -158,6 +159,8 @@ struct StoreGalleryGlass<S: InsettableShape>: ViewModifier {
             content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: 0.6))
         case .onyx:
             content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .vibrant:
+            content.modifier(MirsaVibrantSurface(shape: shape, tint: tint, elevation: 0.6))
         default:
             legacy(content)
         }
@@ -202,15 +205,15 @@ enum StoreGalleryPillStyle {
     case light, dark, accent
     var foreground: Color {
         switch self {
-        case .light: return MirsaTheme.current == .skyGlass ? MirsaSkinTokens.Sky.navy : (MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : Color.black)
+        case .light: return MirsaTheme.current == .skyGlass ? MirsaSkinTokens.Sky.navy : (MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : (MirsaTheme.current == .vibrant ? MirsaSkinTokens.Vibrant.text : Color.black))
         case .dark: return MirsaPalette.textPrimary
         case .accent: return MirsaPalette.onAccent
         }
     }
     var fill: AnyShapeStyle {
         switch self {
-        case .light: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderTint : Color.white.opacity(0.95))
-        case .dark: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.ink.opacity(0.06) : Color.white.opacity(0.12))
+        case .light: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderTint : (MirsaTheme.current == .vibrant ? MirsaSkinTokens.Vibrant.cardRaised : Color.white.opacity(0.95)))
+        case .dark: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.ink.opacity(0.06) : (MirsaTheme.current == .vibrant ? MirsaSkinTokens.Vibrant.text.opacity(0.07) : Color.white.opacity(0.12)))
         case .accent: return AnyShapeStyle(StoreGallery.accent)
         }
     }
@@ -236,6 +239,7 @@ struct StoreGalleryRoundLabel: View {
         case .skyGlass: return Color.white.opacity(0.18)
         case .pearl: return Color.white.opacity(0.92)
         case .onyx: return MirsaSkinTokens.Onyx.surface2
+        case .vibrant: return MirsaSkinTokens.Vibrant.card
         default: return Color.black.opacity(0.28)
         }
     }
@@ -244,6 +248,7 @@ struct StoreGalleryRoundLabel: View {
         case .skyGlass: return Color.white.opacity(0.55)
         case .pearl: return MirsaSkinTokens.Pearl.hairline
         case .onyx: return Color.white.opacity(0.18)
+        case .vibrant: return MirsaSkinTokens.Vibrant.rim
         default: return Color.white.opacity(0.14)
         }
     }

@@ -1277,7 +1277,7 @@ struct SourceDetailView: View {
             withAnimation(.easeInOut(duration: 0.2)) { action() }
         } label: {
             Text(title).font(.system(size: 13, weight: .bold))
-                .foregroundStyle(selected ? (t.isLight ? Color.white : Color(sourcesRGB: 0x1A1238)) : t.text)
+                .foregroundStyle(selected ? (t.isLight ? MirsaPalette.onAccent : Color(sourcesRGB: 0x1A1238)) : t.text)
                 .padding(.horizontal, 14).padding(.vertical, 7)
                 .background {
                     if selected {

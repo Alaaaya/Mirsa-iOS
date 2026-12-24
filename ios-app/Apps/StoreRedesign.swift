@@ -52,6 +52,7 @@ enum StoreLuxe {
         case .skyGlass: return Color.white.opacity(0.22)
         case .pearl: return Color.white.opacity(0.96)
         case .onyx: return MirsaSkinTokens.Onyx.glassTop
+        case .vibrant: return MirsaSkinTokens.Vibrant.card
         default: return Color(red: 0.20, green: 0.19, blue: 0.34).opacity(0.62)
         }
     }
@@ -60,6 +61,7 @@ enum StoreLuxe {
         case .skyGlass: return Color.white.opacity(0.10)
         case .pearl: return MirsaSkinTokens.Pearl.pearlMid.opacity(0.92)
         case .onyx: return MirsaSkinTokens.Onyx.glassBottom
+        case .vibrant: return MirsaSkinTokens.Vibrant.card
         default: return Color(red: 0.11, green: 0.10, blue: 0.22).opacity(0.70)
         }
     }
@@ -98,6 +100,8 @@ struct StoreGlass<S: InsettableShape>: ViewModifier {
             content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
         case .onyx:
             content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
+        case .vibrant:
+            content.modifier(MirsaVibrantSurface(shape: shape, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
         default:
             legacy(content)
         }

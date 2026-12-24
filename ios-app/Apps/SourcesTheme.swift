@@ -66,12 +66,13 @@ enum SourcesText {
     static var sunset: String { t("Sunset", "غروب", "Sonnenuntergang", "خۆرئاوابوون", "Avabûna rojê") }
     static var ocean: String { t("Ocean", "محيط", "Ozean", "زەریا", "Okyanûs") }
     static var light: String { t("Light", "فاتح", "Hell", "ڕووناک", "Ronî") }
+    static var vibrant: String { t("Vibrant", "ملوّن حيوي", "Lebendig", "ڕەنگاوڕەنگ", "Rengîn") }
 }
 
 // MARK: - Theme for the Sources screens (and the Tools Store, which follows it)
 
 enum SourcesTheme: String, CaseIterable, Identifiable {
-    case aurora, sunset, ocean, light
+    case aurora, sunset, ocean, light, vibrant
     static let key = "mirsa.sourceTheme"
     var id: String { rawValue }
 
@@ -85,25 +86,27 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .sunset: return SourcesText.sunset
         case .ocean: return SourcesText.ocean
         case .light: return SourcesText.light
+        case .vibrant: return SourcesText.vibrant
         }
     }
 
-    /// Sky Glass and Pearl (Settings › Theme) repaint Sources and the Tools Store too,
+    /// Full-app skins (Settings › Theme) repaint Sources and the Tools Store too,
     /// so the whole app reads as one theme; the Sources palette menu is hidden then.
     static var skin: MirsaTheme? { MirsaTheme.current.isSkin ? MirsaTheme.current : nil }
 
     var isLight: Bool {
         if let skin = Self.skin { return skin.isLight }
-        return self == .light
+        return self == .light || self == .vibrant
     }
     var colorScheme: ColorScheme { isLight ? .light : .dark }
 
-    /// Gradient pair for primary buttons (install, +, store actions).
+    /// Gradient stops for primary buttons (install, +, store actions).
     var accent: [Color] {
         switch Self.skin {
         case .skyGlass?: return [MirsaSkinTokens.Sky.gloss[1], MirsaSkinTokens.Sky.gloss[3]]
         case .pearl?: return MirsaSkinTokens.Pearl.button
         case .onyx?: return [Color(skinHex: 0xECECEF), Color(skinHex: 0xB3B5BB)]
+        case .vibrant?: return MirsaSkinTokens.Vibrant.button
         default: break
         }
         switch self {
@@ -111,6 +114,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .sunset: return [Color(sourcesRGB: 0xF97316), Color(sourcesRGB: 0xEC4899)]
         case .ocean: return [Color(sourcesRGB: 0x14B8A6), Color(sourcesRGB: 0x3B82F6)]
         case .light: return [Color(sourcesRGB: 0x7C3AED), Color(sourcesRGB: 0x6366F1)]
+        case .vibrant: return MirsaSkinTokens.Vibrant.button
         }
     }
     var accentGradient: LinearGradient { LinearGradient(colors: accent, startPoint: .leading, endPoint: .trailing) }
@@ -120,6 +124,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return MirsaSkinTokens.Sky.ice.opacity(0.55)
         case .pearl?: return MirsaSkinTokens.Pearl.mintTint
         case .onyx?: return MirsaSkinTokens.Onyx.vignette
+        case .vibrant?: return MirsaSkinTokens.Vibrant.blush.opacity(0.45)
         default: break
         }
         switch self {
@@ -127,6 +132,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .sunset: return Color(sourcesRGB: 0x9A3412)
         case .ocean: return Color(sourcesRGB: 0x0F766E)
         case .light: return Color(sourcesRGB: 0xE9DCFF)
+        case .vibrant: return MirsaSkinTokens.Vibrant.blush
         }
     }
 
@@ -135,7 +141,13 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return [MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.bright]
         case .pearl?: return [MirsaSkinTokens.Pearl.bgTop, MirsaSkinTokens.Pearl.bgBottom]
         case .onyx?: return [Color.black, Color.black]
+        case .vibrant?: return MirsaSkinTokens.Vibrant.gradientStops
         default: break
+        }
+        if self == .vibrant {
+            // Coral -> violet -> turquoise, static gradient only (no live blur):
+            // speed and smoothness first.
+            return MirsaSkinTokens.Vibrant.gradientStops
         }
         return isLight ? [Color(sourcesRGB: 0xF6F4FB), Color(sourcesRGB: 0xEFEAF9)]
                        : [Color(sourcesRGB: 0x120C2E), Color(sourcesRGB: 0x0A0A1C)]
@@ -146,6 +158,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return .white
         case .pearl?: return MirsaSkinTokens.Pearl.ink
         case .onyx?: return MirsaSkinTokens.Onyx.text
+        case .vibrant?: return MirsaSkinTokens.Vibrant.text
         default: return isLight ? Color(sourcesRGB: 0x17132E) : .white
         }
     }
@@ -154,6 +167,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return MirsaSkinTokens.Sky.ink3
         case .pearl?: return MirsaSkinTokens.Pearl.ink2
         case .onyx?: return MirsaSkinTokens.Onyx.text2
+        case .vibrant?: return MirsaSkinTokens.Vibrant.text2
         default: return isLight ? Color(sourcesRGB: 0x5B5575) : Color(sourcesRGB: 0xB8B3D2)
         }
     }
@@ -162,6 +176,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return Color.white.opacity(0.14)
         case .pearl?: return Color.white.opacity(0.92)
         case .onyx?: return MirsaSkinTokens.Onyx.surface2.opacity(0.82)
+        case .vibrant?: return MirsaSkinTokens.Vibrant.card
         default: return isLight ? .white : Color.white.opacity(0.07)
         }
     }
@@ -170,6 +185,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return Color.white.opacity(0.30)
         case .pearl?: return MirsaSkinTokens.Pearl.hairline
         case .onyx?: return Color.white.opacity(0.10)
+        case .vibrant?: return MirsaSkinTokens.Vibrant.hairline
         default: return isLight ? Color.black.opacity(0.06) : Color.white.opacity(0.12)
         }
     }
@@ -178,6 +194,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return MirsaSkinTokens.Sky.success
         case .pearl?: return MirsaSkinTokens.Pearl.mintInk
         case .onyx?: return MirsaSkinTokens.Onyx.success
+        case .vibrant?: return MirsaSkinTokens.Vibrant.success
         default: return isLight ? Color(sourcesRGB: 0x15803D) : Color(sourcesRGB: 0x86EFAC)
         }
     }
@@ -186,6 +203,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return [MirsaSkinTokens.Sky.azure, MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.abyss]
         case .pearl?: return base
         case .onyx?: return [MirsaSkinTokens.Onyx.surface3, MirsaSkinTokens.Onyx.surface1, Color.black]
+        case .vibrant?: return [Color(skinHex: 0xFFF5F8), Color(skinHex: 0xF5F0FF), Color(skinHex: 0xE8FBF9)]
         default: return isLight ? base : [Color(sourcesRGB: 0x2A1D5E), Color(sourcesRGB: 0x151036), Color(sourcesRGB: 0x0D0B22)]
         }
     }
@@ -231,15 +249,22 @@ struct SourcesThemeBackground: View {
     }
 
     private var mesh: some View {
-        ZStack {
-            LinearGradient(colors: theme.base, startPoint: .top, endPoint: .bottom)
-            RadialGradient(colors: [theme.glow.opacity(theme.isLight ? 1 : 0.9), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 420)
-            RadialGradient(colors: [theme.accent[1].opacity(theme.isLight ? 0.15 : 0.25), .clear],
-                           center: .leading, startRadius: 0, endRadius: 380)
-            if let glowTint {
-                RadialGradient(colors: [glowTint.opacity(theme.isLight ? 0.35 : 0.55), .clear],
-                               center: UnitPoint(x: 0.5, y: 0.08), startRadius: 0, endRadius: 280)
+        Group {
+            if theme == .vibrant {
+                LinearGradient(colors: theme.base, startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .drawingGroup()
+            } else {
+                ZStack {
+                    LinearGradient(colors: theme.base, startPoint: .top, endPoint: .bottom)
+                    RadialGradient(colors: [theme.glow.opacity(theme.isLight ? 1 : 0.9), .clear],
+                                   center: .topTrailing, startRadius: 0, endRadius: 420)
+                    RadialGradient(colors: [theme.accent[1].opacity(theme.isLight ? 0.15 : 0.25), .clear],
+                                   center: .leading, startRadius: 0, endRadius: 380)
+                    if let glowTint {
+                        RadialGradient(colors: [glowTint.opacity(theme.isLight ? 0.35 : 0.55), .clear],
+                                       center: UnitPoint(x: 0.5, y: 0.08), startRadius: 0, endRadius: 280)
+                    }
+                }
             }
         }
         .ignoresSafeArea()
@@ -263,6 +288,8 @@ struct SourcesGlass<S: InsettableShape>: ViewModifier {
                                                   startPoint: .top, endPoint: .bottom))
                         shape.fill(RadialGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0)],
                                                   center: .topLeading, startRadius: 0, endRadius: 160))
+                    } else if SourcesTheme.skin == .vibrant || theme == .vibrant {
+                        shape.fill(MirsaSkinTokens.Vibrant.card)
                     } else if theme.isLight {
                         shape.fill(Color.white)
                     } else {
@@ -273,13 +300,15 @@ struct SourcesGlass<S: InsettableShape>: ViewModifier {
                         shape.fill(theme.card)
                     }
                 }
+                .drawingGroup()
             }
             .overlay(shape.strokeBorder(SourcesTheme.skin == .skyGlass
                                         ? AnyShapeStyle(LinearGradient(colors: [Color.white.opacity(0.65), Color.white.opacity(0.14), Color.white.opacity(0.36)],
                                                                        startPoint: .topLeading, endPoint: .bottomTrailing))
                                         : AnyShapeStyle(theme.stroke), lineWidth: 1))
             .shadow(color: SourcesTheme.skin == .skyGlass ? MirsaSkinTokens.Sky.shadow.opacity(0.22)
-                    : (theme.isLight ? Color(sourcesRGB: 0x3C2878).opacity(0.08) : .clear), radius: 12, y: 4)
+                    : (SourcesTheme.skin == .vibrant || theme == .vibrant ? MirsaSkinTokens.Vibrant.shadow.opacity(0.14)
+                    : (theme.isLight ? Color(sourcesRGB: 0x3C2878).opacity(0.08) : .clear)), radius: 8, y: 4)
     }
 }
 

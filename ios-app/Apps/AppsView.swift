@@ -36,6 +36,7 @@ struct AuroraBackground: View {
         case .skyGlass: MirsaSkinBackground(theme: .skyGlass)
         case .pearl: MirsaSkinBackground(theme: .pearl)
         case .onyx: MirsaSkinBackground(theme: .onyx)
+        case .vibrant: MirsaSkinBackground(theme: .vibrant)
         case .classic: classic
         }
     }
