@@ -923,7 +923,7 @@ struct ForgeChatThreadView: View {
     // Opens on the last message and stays pinned to the bottom (new reply, keyboard, composer focus).
     .defaultScrollAnchor(.bottom, for: .initialOffset)
     .defaultScrollAnchor(.bottom, for: .sizeChanges)
-    .onChange(of: rows.map(\.id)) { _, _ in pinToBottom(proxy) }
+    .onChange(of: ForgeChatTimeline.orderedIDs(confirmed: msgs, pending: queued)) { _, _ in pinToBottom(proxy) }
     .onChange(of: jumpTo) { _, target in
         guard let target else { return }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { proxy.scrollTo(target, anchor: .center) }

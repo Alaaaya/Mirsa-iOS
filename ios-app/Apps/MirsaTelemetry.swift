@@ -136,10 +136,21 @@ enum MirsaCrashParser {
         guard let s = s, !s.isEmpty else { return nil }
         return s.count > maxString ? String(s.prefix(maxString)) : s
     }
+    private static let isoDateFormatter = ISO8601DateFormatter()
+    private static let crashDateFormatters: [DateFormatter] = [
+        "yyyy-MM-dd HH:mm:ss.SSS Z", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd HH:mm:ss.SSS xx"
+    ].map { fmt in
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = fmt
+        return f
+    }
+
     private static func parseDate(_ s: String) -> Date? {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
-        for fmt in ["yyyy-MM-dd HH:mm:ss.SSS Z", "yyyy-MM-dd HH:mm:ss Z", "yyyy-MM-dd HH:mm:ss.SSS xx"] { f.dateFormat = fmt; if let d = f.date(from: s) { return d } }
-        return ISO8601DateFormatter().date(from: s)
+        for f in crashDateFormatters {
+            if let d = f.date(from: s) { return d }
+        }
+        return isoDateFormatter.date(from: s)
     }
 }
 
@@ -168,9 +179,13 @@ enum MirsaRedactor {
         return out
     }
 
+    private static let shareDateFormatter: DateFormatter = {
+        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .medium; return f
+    }()
+
     /// Share/copy text: redacted by default, frames and symbols kept.
     static func shareText(_ r: MirsaCrashReport, redacted: Bool = true) -> String {
-        let f = DateFormatter(); f.dateStyle = .medium; f.timeStyle = .medium
+        let f = shareDateFormatter
         var l: [String] = ["App: \(r.appName ?? r.bundleID ?? "unknown") \(r.version ?? "")",
                            "Bundle: \(r.bundleID ?? "unknown")",
                            "Time: \(r.date.map { f.string(from: $0) } ?? "unknown")",

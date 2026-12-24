@@ -63,10 +63,15 @@ import CoreImage.CIFilterBuiltins
         }
         return Link(shareURL: url, expiresAt: expires)
     }
-    private static func parseDate(_ value: String) -> Date? {
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        return f
+    }()
+    private static let isoFormatter = ISO8601DateFormatter()
+
+    private static func parseDate(_ value: String) -> Date? {
+        isoFractionalFormatter.date(from: value) ?? isoFormatter.date(from: value)
     }
 }
 private func linkText(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String {

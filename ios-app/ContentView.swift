@@ -581,6 +581,7 @@ struct DocumentPickerView: UIViewControllerRepresentable {
 struct ContentView: View {
     var sourcesStore: SourcesStore = .shared
     @EnvironmentObject var vm: AppViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("aircard.dont_show_support_on_launch") private var dontShowSupportOnLaunch: Bool = false
     @State private var showSupportPopup: Bool = false
     @State private var incoming: IncomingItem?
@@ -781,7 +782,7 @@ struct ContentView: View {
             applyThemeIfNeeded()
         }
         .environment(\.layoutDirection, .leftToRight)
-        .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
+        .animation(MirsaMotion.resolve(MirsaMotion.select, reduceMotion: reduceMotion), value: keyboardVisibility.isVisible)
         .overlay(alignment: .topLeading) {
             #if DEBUG
             if MirsaUITestHarness.active {

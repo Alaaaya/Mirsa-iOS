@@ -287,6 +287,7 @@ struct LiquidTabBar: View {
     @ObservedObject private var chatStore = ForgeChatStore.shared
     @ObservedObject private var chatLocal = ForgeChatLocal.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     private func glow(for tab: AppTab) -> Color {
@@ -311,7 +312,7 @@ struct LiquidTabBar: View {
         let selected = selection == item.tab
         return Button {
             if selection == item.tab { onReselect?() }
-            else { withAnimation(MirsaMotion.select) { selection = item.tab } }
+            else { withAnimation(MirsaMotion.resolve(MirsaMotion.select, reduceMotion: reduceMotion)) { selection = item.tab } }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)

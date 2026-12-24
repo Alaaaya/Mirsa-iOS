@@ -170,12 +170,29 @@ struct PersonalProjectDetailView: View {
         .fileImporter(isPresented: $pickingIcon, allowedContentTypes: [.image]) { result in
             do {
                 let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard ((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? Int.max) <= 16 * 1024 * 1024 else {
-                    throw SideloadError.message("Choose an image smaller than 16 MB.")
+                guard let ticket = iconInputTicket else { throw PersonalProjectMutationFence.AccessError.stale }
+                let projectLease = try library.mutationFence.begin(ticket)
+                let rootLease: PortableBackup43Ownership.MutationLease
+                do { rootLease = try PortableBackup43Ownership.shared.beginMutation() }
+                catch { library.mutationFence.end(projectLease); throw error }
+                Task {
+                    defer {
+                        PortableBackup43Ownership.shared.endMutation(rootLease)
+                        library.mutationFence.end(projectLease)
+                    }
+                    do {
+                        let data = try await Task.detached(priority: .userInitiated) { () -> Data in
+                            let scoped = url.startAccessingSecurityScopedResource()
+                            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                            guard ((try url.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? Int.max) <= 16 * 1024 * 1024 else {
+                                throw SideloadError.message("Choose an image smaller than 16 MB.")
+                            }
+                            return try Data(contentsOf: url)
+                        }.value
+                        try Task.checkCancellation()
+                        try setProjectIcon(data)
+                    } catch { message = error.localizedDescription }
                 }
-                try withProjectInput(iconInputTicket) { try setProjectIcon(Data(contentsOf: url)) }
             } catch { message = error.localizedDescription }
         }
         // Keep the presenter on the editor, not inside the transient Menu.
@@ -1480,8 +1497,11 @@ struct PersonalProjectDetailView: View {
         if let refreshed = await library.ensureIcon(for: app) { icon = refreshed }
         var d = PersonalProjectDraft(name: app.name, bundleID: app.bundleID, version: app.version,
                                      outputFilename: app.name.replacingOccurrences(of: "/", with: "-") + "-signed")
-        if let data = try? Data(contentsOf: library.draftURL(app)),
-           let saved = try? JSONDecoder().decode(PersonalProjectDraft.self, from: data) { d = saved }
+        let draftURL = library.draftURL(app)
+        if let saved = await Task.detached(priority: .userInitiated, operation: {
+            guard let data = try? Data(contentsOf: draftURL) else { return nil as PersonalProjectDraft? }
+            return try? JSONDecoder().decode(PersonalProjectDraft.self, from: data)
+        }).value { d = saved }
         #if DEBUG
         if MirsaUITestHarness.active && ProcessInfo.processInfo.arguments.contains("-MirsaProjectThemesFixture") {
             d.tweakIDs = [tweaks.projectThemesScreenshotFixture()]

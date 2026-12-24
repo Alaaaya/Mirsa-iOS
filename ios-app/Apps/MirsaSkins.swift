@@ -508,6 +508,7 @@ struct OnyxBackdrop: View {
                 .position(x: w - min(124, w * 0.30) * 0.46, y: 96)
         }
         .frame(width: w, height: h)
+        .drawingGroup()
     }
 }
 
@@ -552,6 +553,7 @@ struct PearlBackdrop: View {
                            center: UnitPoint(x: 1.0, y: 0.92), startRadius: 0, endRadius: 320)
         }
         .frame(width: size.width, height: size.height)
+        .drawingGroup()
     }
 }
 
