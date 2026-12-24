@@ -345,7 +345,12 @@ struct StoreGalleryHeroCard: View {
             .frame(height: 400)
             .clipShape(shape)
             .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.12), lineWidth: 0.7))
-            .background(shape.fill(tint.opacity(0.22)).blur(radius: 22).offset(y: 14).allowsHitTesting(false))
+            .background(
+                LinearGradient(colors: [tint.opacity(0.20), .clear], startPoint: .top, endPoint: .bottom)
+                    .clipShape(shape)
+                    .offset(y: 12)
+                    .allowsHitTesting(false)
+            )
             .contentShape(shape)
         }
         .buttonStyle(.mirsaPress)

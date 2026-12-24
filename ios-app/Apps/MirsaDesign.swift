@@ -281,17 +281,9 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
     }
 
     @ViewBuilder private func glass(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(tint.map { Glass.regular.tint($0.opacity(0.35)) } ?? .regular, in: shape)
-                .contentShape(shape)
-        } else {
-            material(content)
-        }
-        #else
+        // Keep live Liquid Glass for the floating dock only; scrolling cards use
+        // pre-tinted translucent glass rasterized once so lists stay smooth at 120 Hz.
         material(content)
-        #endif
     }
 
     /// iOS 18 / older SDK: translucent pre-tinted glass with a light rim, so the background
@@ -307,8 +299,9 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
                     shape.fill(Color.white.opacity(0.04))
                     if let tint { shape.fill(tint.opacity(0.18)) }
                 }
-                // Only raised cards keep a soft shadow; small chips and buttons stay flat.
-                .shadow(color: .black.opacity(elevation >= 1 ? 0.18 * elevation : 0), radius: 12 * elevation, y: 6 * elevation)
+                // Rasterize static gradient + tint fill once; only raised cards keep a soft shadow.
+                .drawingGroup()
+                .shadow(color: .black.opacity(elevation >= 1 ? 0.16 * elevation : 0), radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay {
                 shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],

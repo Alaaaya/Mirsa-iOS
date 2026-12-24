@@ -154,7 +154,7 @@ enum SourcesTheme: String, CaseIterable, Identifiable {
         case .skyGlass?: return MirsaSkinTokens.Sky.ink3
         case .pearl?: return MirsaSkinTokens.Pearl.ink2
         case .onyx?: return MirsaSkinTokens.Onyx.text2
-        default: return isLight ? Color(sourcesRGB: 0x7D7896) : Color(sourcesRGB: 0xA7A2C4)
+        default: return isLight ? Color(sourcesRGB: 0x5B5575) : Color(sourcesRGB: 0xB8B3D2)
         }
     }
     var card: Color {

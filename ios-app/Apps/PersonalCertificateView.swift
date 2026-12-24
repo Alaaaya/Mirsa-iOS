@@ -1093,6 +1093,8 @@ extension Notification.Name {
 
 struct PersonalCertificateView: View {
     var onSaved: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var p12: Data?
     @State private var profile: Data?
     @State private var password = ""
@@ -1212,7 +1214,16 @@ struct PersonalCertificateView: View {
                 let kind: ImportKind = url.pathExtension.lowercased() == "mobileprovision" ? .profile : .p12
                 receive(url, kind: kind)
             }
-            withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            if !reduceMotion && scenePhase == .active {
+                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            }
+        }
+        .onChange(of: scenePhase) { _, active in
+            if active == .active && !reduceMotion {
+                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            } else {
+                phase = 0
+            }
         }
         .onDisappear { password = ""; p12 = nil; profile = nil; p12Name = ""; profileName = "" }
     }

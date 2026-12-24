@@ -82,6 +82,7 @@ enum IconTint {
         if let cg = px.cgImage, let data = cg.dataProvider?.data, let p = CFDataGetBytePtr(data) {
             c = Color(red: Double(p[0]) / 255, green: Double(p[1]) / 255, blue: Double(p[2]) / 255)
         }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[id] = c
         return c
     }

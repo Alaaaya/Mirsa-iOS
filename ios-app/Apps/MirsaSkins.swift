@@ -233,28 +233,19 @@ struct MirsaSkyGlassSurface<S: InsettableShape>: ViewModifier {
     }
 
     @ViewBuilder private func glass(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .background { layers(fillStrength: 0.55) }
-                .glassEffect(Glass.regular.tint((tint ?? MirsaSkinTokens.Sky.ice).opacity(tint == nil ? 0.10 : 0.24)), in: shape)
-                .overlay { rim }
-                .contentShape(shape)
-        } else {
-            fallback(content)
-        }
-        #else
+        // Keep live Liquid Glass for the floating dock only; scrolling Sky Glass cards use
+        // the rasterized translucent recipe so lists stay smooth at 120 Hz on iOS 26 too.
         fallback(content)
-        #endif
     }
 
-    /// Pre-iOS 26: translucent pre-tinted glass, no live blur per card (keeps long lists smooth).
+    /// Pre-iOS 26: translucent pre-tinted glass, rasterized flat with no live blur per card (keeps long lists smooth).
     private func fallback(_ content: Content) -> some View {
         content
             .background {
                 layers(fillStrength: 1)
-                    .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(elevation >= 1 ? 0.32 * elevation : 0.14),
-                            radius: 16 * elevation, y: 8 * elevation)
+                    .drawingGroup()
+                    .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(elevation >= 1 ? 0.26 * elevation : 0.12),
+                            radius: 10 * elevation, y: 5 * elevation)
             }
             .overlay { rim }
             .contentShape(shape)
@@ -309,8 +300,9 @@ struct MirsaPearlSurface<S: InsettableShape>: ViewModifier {
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                 }
-                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(elevation >= 1 ? 0.10 * elevation : 0.05),
-                        radius: 14 * elevation, y: 6 * elevation)
+                .drawingGroup()
+                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(elevation >= 1 ? 0.08 * elevation : 0.04),
+                        radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay { shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1).allowsHitTesting(false) }
             .contentShape(shape)
@@ -340,7 +332,8 @@ struct MirsaOnyxSurface<S: InsettableShape>: ViewModifier {
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                 }
-                .shadow(color: Color.black.opacity(elevation >= 1 ? 0.6 : 0.3), radius: 18 * elevation, y: 8 * elevation)
+                .drawingGroup()
+                .shadow(color: Color.black.opacity(elevation >= 1 ? 0.35 : 0.18), radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay {
                 shape.strokeBorder(LinearGradient(stops: [
@@ -436,22 +429,30 @@ private struct SkyClouds: View {
 /// a specular highlight on its lit edge.
 struct SkyCrescentMoon: View {
     let diameter: CGFloat
+    var blurred: Bool = true
     var body: some View {
         let d = diameter
         ZStack {
-            Circle()
-                .fill(MirsaSkinTokens.Sky.ice.opacity(0.35))
-                .frame(width: d * 1.35, height: d * 1.35)
-                .blur(radius: d * 0.22)
+            if blurred {
+                Circle()
+                    .fill(MirsaSkinTokens.Sky.ice.opacity(0.35))
+                    .frame(width: d * 1.35, height: d * 1.35)
+                    .blur(radius: d * 0.22)
+            } else {
+                Circle()
+                    .fill(RadialGradient(colors: [MirsaSkinTokens.Sky.ice.opacity(0.38), .clear],
+                                         center: .center, startRadius: 0, endRadius: d * 0.72))
+                    .frame(width: d * 1.35, height: d * 1.35)
+            }
             crescent(d)
                 .fill(LinearGradient(colors: [Color.white, Color(skinHex: 0xE6F5FF), MirsaSkinTokens.Sky.cloud],
                                      startPoint: .topTrailing, endPoint: .bottomLeading))
                 .frame(width: d, height: d)
-                .shadow(color: MirsaSkinTokens.Sky.ice.opacity(0.8), radius: d * 0.12)
+                .shadow(color: MirsaSkinTokens.Sky.ice.opacity(blurred ? 0.8 : 0.45), radius: blurred ? d * 0.12 : d * 0.08)
             crescent(d)
                 .stroke(Color.white.opacity(0.9), lineWidth: 1)
                 .frame(width: d, height: d)
-                .blur(radius: 0.4)
+                .blur(radius: blurred ? 0.4 : 0)
         }
         .frame(width: d * 1.4, height: d * 1.4)
         .allowsHitTesting(false)
@@ -508,20 +509,29 @@ struct OnyxBackdrop: View {
                 .position(x: w - min(124, w * 0.30) * 0.46, y: 96)
         }
         .frame(width: w, height: h)
+        .drawingGroup()
     }
 }
 
 /// Obsidian crescent: near-black disc with a thin silver rim on its lit edge.
 struct OnyxCrescentMoon: View {
     let diameter: CGFloat
+    var blurred: Bool = true
     var body: some View {
         let d = diameter
         let crescent = CrescentShape(cutOffset: CGPoint(x: -0.30, y: 0.20), cutScale: 0.86)
         ZStack {
-            Circle()
-                .fill(Color.white.opacity(0.05))
-                .frame(width: d * 1.3, height: d * 1.3)
-                .blur(radius: d * 0.2)
+            if blurred {
+                Circle()
+                    .fill(Color.white.opacity(0.05))
+                    .frame(width: d * 1.3, height: d * 1.3)
+                    .blur(radius: d * 0.2)
+            } else {
+                Circle()
+                    .fill(RadialGradient(colors: [Color.white.opacity(0.08), .clear],
+                                         center: .center, startRadius: 0, endRadius: d * 0.68))
+                    .frame(width: d * 1.3, height: d * 1.3)
+            }
             crescent
                 .fill(LinearGradient(colors: [Color(skinHex: 0x2A2A2D), Color(skinHex: 0x0C0C0D)],
                                      startPoint: .topTrailing, endPoint: .bottomLeading))
@@ -552,6 +562,7 @@ struct PearlBackdrop: View {
                            center: UnitPoint(x: 1.0, y: 0.92), startRadius: 0, endRadius: 320)
         }
         .frame(width: size.width, height: size.height)
+        .drawingGroup()
     }
 }
 
@@ -561,6 +572,7 @@ struct PearlBackdrop: View {
 /// per theme with its name and a check on the selected one.
 struct MirsaThemePicker: View {
     @Binding var selection: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -577,7 +589,7 @@ struct MirsaThemePicker: View {
     private func tile(_ item: MirsaTheme) -> some View {
         let selected = MirsaTheme.from(selection) == item
         return Button {
-            withAnimation(MirsaMotion.select) { selection = item.rawValue }
+            withAnimation(reduceMotion ? nil : MirsaMotion.select) { selection = item.rawValue }
         } label: {
             VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
@@ -636,7 +648,7 @@ struct MirsaThemeSwatch: View {
             ZStack(alignment: .topTrailing) {
                 LinearGradient(colors: [MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.cerulean, MirsaSkinTokens.Sky.horizon],
                                startPoint: .top, endPoint: .bottom)
-                SkyCrescentMoon(diameter: s.height * 0.34).offset(x: 2, y: -2)
+                SkyCrescentMoon(diameter: s.height * 0.34, blurred: false).offset(x: 2, y: -2)
             }
         case .pearl:
             LinearGradient(colors: [MirsaSkinTokens.Pearl.bgTop, MirsaSkinTokens.Pearl.lavenderTint],
@@ -644,7 +656,7 @@ struct MirsaThemeSwatch: View {
         case .onyx:
             ZStack(alignment: .topTrailing) {
                 Color.black
-                OnyxCrescentMoon(diameter: s.height * 0.34).offset(x: 2, y: -2)
+                OnyxCrescentMoon(diameter: s.height * 0.34, blurred: false).offset(x: 2, y: -2)
             }
         case .liquid:
             ZStack {

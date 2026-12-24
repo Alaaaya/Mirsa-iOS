@@ -334,10 +334,15 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
     var body: some View {
         switch skin {
         case .skyGlass:
-            // Frosted material, white 14% to 8% body, top gloss, bright top-left rim, blue shadow.
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(reduceTransparency ? MirsaSkinTokens.Sky.solidGlass.opacity(0.95)
-                                                       : MirsaSkinTokens.Sky.deep.opacity(0.18)))
+            // Respect Reduce Transparency (skip live material blur when solid glass is requested).
+            Group {
+                if reduceTransparency {
+                    shape.fill(MirsaSkinTokens.Sky.solidGlass.opacity(0.96))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(MirsaSkinTokens.Sky.deep.opacity(0.18)))
+                }
+            }
                 .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)],
                                                    startPoint: .top, endPoint: .bottom)))
                 .overlay(shape.strokeBorder(LinearGradient(stops: [
@@ -345,23 +350,36 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
                     .init(color: Color.white.opacity(0.14), location: 0.5),
                     .init(color: Color.white.opacity(0.42), location: 1),
                 ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-                .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(0.38), radius: 16, y: 8)
+                .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(0.32), radius: 12, y: 6)
                 .allowsHitTesting(false)
         case .onyx:
-            // Black glass capsule with a faint white rim and a deep shadow.
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D, opacity: reduceTransparency ? 1 : 0.74),
-                                                            Color(skinHex: 0x080809, opacity: reduceTransparency ? 1 : 0.86)],
-                                                   startPoint: .top, endPoint: .bottom)))
+            // Black glass capsule with a faint white rim; solid fill when Reduce Transparency is on.
+            Group {
+                if reduceTransparency {
+                    shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D), Color(skinHex: 0x080809)],
+                                              startPoint: .top, endPoint: .bottom))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D, opacity: 0.74),
+                                                                    Color(skinHex: 0x080809, opacity: 0.86)],
+                                                           startPoint: .top, endPoint: .bottom)))
+                }
+            }
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.08)],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.7), radius: 18, y: 8)
+                .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
                 .allowsHitTesting(false)
         default:
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Color.white.opacity(reduceTransparency ? 0.96 : 0.80)))
+            Group {
+                if reduceTransparency {
+                    shape.fill(Color.white.opacity(0.98))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(Color.white.opacity(0.80)))
+                }
+            }
                 .overlay(shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1))
-                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.14), radius: 16, y: 7)
+                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.12), radius: 12, y: 6)
                 .allowsHitTesting(false)
         }
     }
