@@ -188,8 +188,8 @@ class Private69SourceTests(unittest.TestCase):
 
     def test_private_workflow_exact_cap_machine_version_and_no_publication(self):
         changes = (
-            lambda w: w.update(max_build_duration=56),
-            lambda w: w.update(max_build_duration=54),
+            lambda w: w.update(max_build_duration=47),
+            lambda w: w.update(max_build_duration=45),
             lambda w: w.update(max_build_duration=True),
             lambda w: w.update(instance_type="mac_mini_m2_max"),
             lambda w: w["environment"]["vars"].update(MIRSA_RELEASE_BUILD="8.544.68"),
@@ -211,7 +211,7 @@ class Private69WorkflowTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(prefix).hexdigest(), PUBLIC68_SHA)
         workflows = yaml.safe_load(raw)["workflows"]
         old, new = workflows["mirsa-68-private"], workflows["mirsa-69-private"]
-        self.assertEqual(new["max_build_duration"], 55)
+        self.assertEqual(new["max_build_duration"], 46)
         self.assertNotIn("triggering", new)
         self.assertNotIn("publishing", new)
         # Untouched mandatory sound, codec, inspector, and owned native rebuild steps.

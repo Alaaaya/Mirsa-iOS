@@ -39,8 +39,8 @@ def check_versions(root, private69=False):
         require(set(config) == {"workflows"}, "unexpected Codemagic root configuration")
         require(set(config["workflows"]) == {"mirsa-68-private", "mirsa-69-private"}, "unexpected workflows")
         private = config["workflows"]["mirsa-69-private"]
-        require(type(private.get("max_build_duration")) is int and private["max_build_duration"] == 55,
-                "private69 hard cap must be 55 minutes")
+        require(type(private.get("max_build_duration")) is int and private["max_build_duration"] == 46,
+                "private69 hard cap must be 46 minutes")
         require(private.get("instance_type") == "mac_mini_m2", "private69 requires M2")
         require(private.get("environment", {}).get("vars", {}).get("MIRSA_RELEASE_BUILD") == "8.544.69",
                 "private69 CI version must be .69")

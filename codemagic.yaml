@@ -199,7 +199,7 @@ workflows:
   mirsa-69-private:
     name: Mirsa .69 private full theme UI and device IPA
     instance_type: mac_mini_m2
-    max_build_duration: 55
+    max_build_duration: 46
     environment:
       xcode: '26.4'
       vars:
