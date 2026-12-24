@@ -6,6 +6,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
+OTA_RUNTIME_SCRIPT = "# OTA candidates carry the byte-exact production generic and a Foundation-only\n# runtime regression harness. Existing UI candidates retain their original path.\nif grep -Fxq '// MIRSA_OTA_WATCHDOG_PRECOMMIT_V1' build/precommit/MirsaTheme69UITests.swift; then\n  xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -module-name Watchdog69Regression -target arm64-apple-macosx14.0 build/precommit/MirsaTheme69UITests.swift -o build/precommit/watchdog-runtime\n  nm build/precommit/Theme69Precommit.o > build/precommit/object-symbols.txt\n  grep 'OTAUploadWatchdog' build/precommit/object-symbols.txt\n  python3 - <<'PYRUNTIME'\nimport json, pathlib, subprocess\nresult = subprocess.run(['build/precommit/watchdog-runtime'], text=True, stdout=subprocess.PIPE,\n                        stderr=subprocess.STDOUT, timeout=30)\npathlib.Path('build/precommit/watchdog-runtime.log').write_text(result.stdout)\nprint(result.stdout, end='')\nresult.check_returncode()\nproof = json.loads(pathlib.Path('build/precommit/watchdog-runtime.json').read_text())\nif proof.get('status') != 'PASS' or proof.get('testCount') != 11 or proof.get('raceIterations') != 20:\n    raise SystemExit('Incomplete OTA watchdog runtime regressions')\nPYRUNTIME\n  shasum -a 256 build/precommit/watchdog-runtime >> build/precommit/SHA256SUMS\nfi\n"
+
 
 def validate(workflow, canonical):
     if workflow['permissions'] != {'contents': 'read'}:
@@ -95,6 +97,11 @@ class GitHubArtifact69Tests(unittest.TestCase):
             'git', 'show', '32d1543d990f7578044ea2ce3c641fe8bd582055:.github/workflows/mirsa69-artifact.yml'
         ], cwd=ROOT, text=True))
         current = copy.deepcopy(self.workflow)
+        # This authorized extension is precommit-only. Remove only the exact
+        # pinned new step before retaining the historical comparison.
+        runtime_step = current['jobs']['precommit']['steps'].pop(4)
+        self.assertEqual(runtime_step, {'name': 'Run exact OTA watchdog native runtime regressions when supplied',
+                                        'run': OTA_RUNTIME_SCRIPT})
         for name, job in current['jobs'].items():
             self.assertEqual(job['runs-on'], 'macos-15')
             job['runs-on'] = 'macos-26'
@@ -149,6 +156,23 @@ class GitHubArtifact69Tests(unittest.TestCase):
                             self.assertFalse(Path('build/ffi69/runner-compatibility.json').exists())
                     finally:
                         os.chdir(old_cwd)
+
+
+    def test_ota_precommit_extension_preserves_full_build_and_ui_compile(self):
+        import subprocess
+        baseline = yaml.safe_load(subprocess.check_output([
+            'git', 'show', 'bc50dd5b7a27ff58e2d4b7b2fad27836e00572ae:.github/workflows/mirsa69-artifact.yml'
+        ], cwd=ROOT, text=True))
+        self.assertEqual(self.workflow['jobs']['build'], baseline['jobs']['build'])
+        current = copy.deepcopy(self.workflow)
+        step = current['jobs']['precommit']['steps'].pop(4)
+        self.assertEqual(step, {'name': 'Run exact OTA watchdog native runtime regressions when supplied',
+                                'run': OTA_RUNTIME_SCRIPT})
+        self.assertEqual(current, baseline)
+        self.assertIn('swiftc -swift-version 5 -parse-as-library', OTA_RUNTIME_SCRIPT)
+        self.assertIn("result.check_returncode()", OTA_RUNTIME_SCRIPT)
+        self.assertIn("timeout=30", OTA_RUNTIME_SCRIPT)
+        self.assertIn("proof.get('testCount') != 11", OTA_RUNTIME_SCRIPT)
 
     def test_canonical_gate_parity(self):
         validate(self.workflow, self.canonical)

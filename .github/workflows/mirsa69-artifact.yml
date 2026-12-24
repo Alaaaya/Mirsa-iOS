@@ -86,6 +86,27 @@ jobs:
         \ raw)\nif (magic, cpu, filetype) != (0xfeedfacf, 0x100000c, 1) or len(raw) < 1000:\n    raise SystemExit('Expected\
         \ native arm64 MH_OBJECT')\nprint('Verified native arm64 MH_OBJECT', len(raw), 'bytes')\nPYOBJECT\nshasum -a 256 build/precommit/MirsaTheme69UITests.swift\
         \ build/precommit/Theme69Precommit.o > build/precommit/SHA256SUMS\n"
+    - name: Run exact OTA watchdog native runtime regressions when supplied
+      run: |
+        # OTA candidates carry the byte-exact production generic and a Foundation-only
+        # runtime regression harness. Existing UI candidates retain their original path.
+        if grep -Fxq '// MIRSA_OTA_WATCHDOG_PRECOMMIT_V1' build/precommit/MirsaTheme69UITests.swift; then
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library -module-name Watchdog69Regression -target arm64-apple-macosx14.0 build/precommit/MirsaTheme69UITests.swift -o build/precommit/watchdog-runtime
+          nm build/precommit/Theme69Precommit.o > build/precommit/object-symbols.txt
+          grep 'OTAUploadWatchdog' build/precommit/object-symbols.txt
+          python3 - <<'PYRUNTIME'
+        import json, pathlib, subprocess
+        result = subprocess.run(['build/precommit/watchdog-runtime'], text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=30)
+        pathlib.Path('build/precommit/watchdog-runtime.log').write_text(result.stdout)
+        print(result.stdout, end='')
+        result.check_returncode()
+        proof = json.loads(pathlib.Path('build/precommit/watchdog-runtime.json').read_text())
+        if proof.get('status') != 'PASS' or proof.get('testCount') != 11 or proof.get('raceIterations') != 20:
+            raise SystemExit('Incomplete OTA watchdog runtime regressions')
+        PYRUNTIME
+          shasum -a 256 build/precommit/watchdog-runtime >> build/precommit/SHA256SUMS
+        fi
     - uses: actions/upload-artifact@v4
       if: ${{ always() }}
       with:
