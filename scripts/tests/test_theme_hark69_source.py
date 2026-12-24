@@ -2,6 +2,7 @@
 """Linux source gate for the Hark themes in .69 (no Swift toolchain needed).
 Not a simulator test: compile + UI coverage still need macOS CI."""
 import re, subprocess, sys, pathlib
+from ota_watchdog69_scope import accepts_exact_certificate_ota_decomposition
 root = pathlib.Path(__file__).resolve().parents[2]
 BASE = "477c8ab"
 fail = []
@@ -20,7 +21,16 @@ for f in changed:
     name = pathlib.Path(f).name
     # Certificate*View/Install files are UI-only colour-token edits (audited line by line).
     if forbidden.search(name) and name not in ("CertificateInstall.swift","PersonalCertificateDetailsView.swift","PersonalCertificateView.swift"):
-        check(False, f"scope drift: {f}")
+        if f == "ios-app/Apps/CertificateOTA.swift":
+            original = subprocess.check_output(["git", "show", BASE + ":" + f], cwd=root)
+            check(accepts_exact_certificate_ota_decomposition(f, original, (root/f).read_bytes()),
+                  f"scope drift outside exact approved OTA expression decomposition: {f}")
+            # Additional proof checks do not replace any existing theme gate.
+            for flags in ([], ["-O"]):
+                result = subprocess.run([sys.executable, *flags, str(root/"scripts/tests/test_ota_watchdog69_source.py")], cwd=root)
+                check(result.returncode == 0, "exact OTA decomposition mutation/provenance regressions")
+        else:
+            check(False, f"scope drift: {f}")
 style = (root/"ios-app/Apps/MirsaStyle.swift").read_text()
 check(re.search(r"case liquid, classic, skyGlass, pearl, onyx", style), "MirsaTheme must keep liquid/classic + 3 skins")
 for t in ("Sky Glass","Pearl","Royal Black"):

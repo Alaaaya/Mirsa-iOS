@@ -29,12 +29,12 @@ enum MirsaInstallMode {
                     diagnostic: @escaping (String) -> Void,
                     operation: @escaping (@escaping () -> Void) async throws -> T) async throws -> T {
         let box = OTAUploadWatchdog<T>()
-        return try await withTaskCancellationHandler {
+        let waitForResult: @MainActor () async throws -> T = {
             try Task.checkCancellation()
-            return try await withCheckedThrowingContinuation { c in
+            return try await withCheckedThrowingContinuation { (c: CheckedContinuation<T, Error>) in
                 box.continuation = c
                 diagnostic("[mirsa-time] ota upload-" + phase + " begin idle-limit=" + String(Int(idleTimeout)) + "s")
-                box.worker = Task { @MainActor in
+                box.worker = Task<Void, Never> { @MainActor in
                     do {
                         let value = try await operation {
                             Task { @MainActor in box.lastActivity = ProcessInfo.processInfo.systemUptime }
@@ -51,13 +51,16 @@ enum MirsaInstallMode {
                         box.finish(.failure(error))
                     }
                 }
-                box.timer = Task { @MainActor in
+                box.timer = Task<Void, Never> { @MainActor in
                     while !Task.isCancelled {
                         do { try await Task.sleep(nanoseconds: UInt64(tick * 1e9)) } catch { return }
                         guard !box.finished else { return }
                         let now = ProcessInfo.processInfo.systemUptime
                         let idle = now - box.lastActivity
-                        diagnostic("[mirsa-time] ota upload-" + phase + " waiting elapsed=" + String(Int(now - box.started)) + "s idle=" + String(Int(idle)) + "s")
+                        let elapsedSeconds: String = String(Int(now - box.started))
+                        let idleSeconds: String = String(Int(idle))
+                        let waiting: String = "[mirsa-time] ota upload-" + phase + " waiting elapsed=" + elapsedSeconds
+                        diagnostic(waiting + "s idle=" + idleSeconds + "s")
                         if idle >= idleTimeout {
                             diagnostic("[mirsa-time] ota upload-" + phase + " timeout domain=NSURLErrorDomain code=-1001")
                             let message = personalText("Upload stalled during " + phase + ". No progress for 45 seconds. Try again.",
@@ -69,9 +72,11 @@ enum MirsaInstallMode {
                     }
                 }
             }
-        } onCancel: {
+        }
+        let cancelWait: @Sendable () -> Void = {
             Task { @MainActor in box.finish(.failure(CancellationError())) }
         }
+        return try await withTaskCancellationHandler(operation: waitForResult, onCancel: cancelWait)
     }
 }
 
