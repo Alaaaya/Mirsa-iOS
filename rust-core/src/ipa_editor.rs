@@ -133,23 +133,31 @@ impl DiagnosticFile {
 }
 impl Read for DiagnosticFile {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().read(b);
+        let t = std::time::Instant::now();
+        let file = self.file.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "diagnostic file closed"))?;
+        let result = file.read(b);
         diagnostic_record(0, t, result.as_ref().copied().unwrap_or(0) as u64); result
     }
 }
 impl Seek for DiagnosticFile {
     fn seek(&mut self, p: SeekFrom) -> io::Result<u64> {
-        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().seek(p);
+        let t = std::time::Instant::now();
+        let file = self.file.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "diagnostic file closed"))?;
+        let result = file.seek(p);
         diagnostic_record(if self.output { 5 } else { 1 }, t, 0); result
     }
 }
 impl io::Write for DiagnosticFile {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        let t = std::time::Instant::now(); let result = self.file.as_mut().unwrap().write(b);
+        let t = std::time::Instant::now();
+        let file = self.file.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "diagnostic file closed"))?;
+        let result = file.write(b);
         diagnostic_record(4, t, result.as_ref().copied().unwrap_or(0) as u64); result
     }
     fn flush(&mut self) -> io::Result<()> {
-        let t = std::time::Instant::now(); let result = io::Write::flush(self.file.as_mut().unwrap());
+        let t = std::time::Instant::now();
+        let file = self.file.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "diagnostic file closed"))?;
+        let result = io::Write::flush(file);
         diagnostic_record(6, t, 0); result
     }
 }
