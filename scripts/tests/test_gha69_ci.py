@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def validate(workflow, canonical):
     if workflow['permissions'] != {'contents': 'read'}:
         raise ValueError('Workflow token must be read-only')
-    if set(workflow['on']) != {'workflow_dispatch'}:
-        raise ValueError('Manual dispatch only')
+    if set(workflow['on']) != {'workflow_call'}:
+        raise ValueError('Only exact-commit reusable workflow calls are permitted')
     if workflow['env'] != {'MIRSA_RELEASE_BUILD': '8.544.69', 'MIRSA_SKIP_TESTS': '0'}:
         raise ValueError('Wrong version or skipped tests')
     for mode, job in workflow['jobs'].items():
@@ -44,8 +44,49 @@ def validate(workflow, canonical):
 
 class GitHubArtifact69Tests(unittest.TestCase):
     def setUp(self):
-        self.workflow = yaml.safe_load((ROOT / '.github/workflows/precise-build.yml').read_text())
+        self.workflow = yaml.safe_load((ROOT / '.github/workflows/mirsa69-artifact.yml').read_text())
         self.canonical = yaml.safe_load((ROOT / 'codemagic.yaml').read_text())['workflows']['mirsa-69-private']
+
+
+    def test_registered_dispatcher_preserves_legacy_and_routes_exact_commit(self):
+        import subprocess
+        original = yaml.safe_load(subprocess.check_output([
+            'git', 'show', 'c3ca860142605c7a2b45adbb9f34e624a94e6f16:.github/workflows/precise-build.yml'
+        ], cwd=ROOT, text=True))
+        dispatcher = yaml.safe_load((ROOT / '.github/workflows/precise-build.yml').read_text())
+        expected = copy.deepcopy(original['jobs']['build'])
+        expected['if'] = "${{ github.ref != 'refs/heads/mirsa69-hark-themes' && (github.event_name == 'push' || inputs.mode == 'legacy') }}"
+        self.assertEqual(dispatcher['jobs']['build'], expected)
+        # PyYAML 1.1 parses legacy unquoted `on` as True; retain those bytes verbatim.
+        self.assertEqual(dispatcher[True]['push'], original[True]['push'])
+        self.assertEqual(dispatcher[True]['workflow_dispatch']['inputs']['compile_only'],
+                         original[True]['workflow_dispatch']['inputs']['compile_only'])
+        self.assertEqual(dispatcher['permissions'], original['permissions'])
+        self.assertEqual(dispatcher['jobs']['mirsa69'], {
+            'if': "${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.compile_only != true && (inputs.mode == 'build' || inputs.mode == 'precommit') }}",
+            'uses': './.github/workflows/mirsa69-artifact.yml',
+            'with': {k: '${{ inputs.' + k + ' }}' for k in ('mode', 'candidate_b64', 'candidate_sha256')},
+        })
+        self.assertEqual(set(self.workflow['on']['workflow_call']['inputs']),
+                         {'mode', 'candidate_b64', 'candidate_sha256'})
+        self.assertEqual(self.workflow['on']['workflow_call']['inputs']['mode']['type'], 'string')
+
+    def test_workflow_shell_and_embedded_python_compile(self):
+        import ast
+        import subprocess
+        for job in self.workflow['jobs'].values():
+            for step in job['steps']:
+                script = step.get('run')
+                if not script:
+                    continue
+                result = subprocess.run(['bash', '-n'], input=script, text=True, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                lines = script.splitlines()
+                for i, line in enumerate(lines):
+                    if "<<'PY" in line:
+                        marker = line.split("<<'", 1)[1].split("'", 1)[0]
+                        end = lines.index(marker, i + 1)
+                        ast.parse('\n'.join(lines[i + 1:end]), filename=step['name'] + '/' + marker)
 
     def test_canonical_gate_parity(self):
         validate(self.workflow, self.canonical)
