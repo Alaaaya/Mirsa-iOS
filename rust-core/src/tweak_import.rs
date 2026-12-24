@@ -263,7 +263,7 @@ fn fingerprint(root:&Path,budget:&mut Budget)->Result<String>{
  for file in files{
   budget.check()?;let m=fs::symlink_metadata(&file).map_err(err)?;
   if m.file_type().is_symlink()||!(m.is_file()||m.is_dir()){return Err(failure("links"))}
-  let rel=if file==root{root.file_name().unwrap().to_string_lossy().to_string()}else{file.strip_prefix(root).map_err(err)?.to_string_lossy().to_string()};
+  let rel=if file==root{root.file_name().ok_or_else(||failure("unsafe_path"))?.to_string_lossy().to_string()}else{file.strip_prefix(root).map_err(err)?.to_string_lossy().to_string()};
   let p=safe(&rel)?;seen.add(&p,m.is_dir())?;
   if root.is_dir(){digest.update(rel.as_bytes());digest.update([0]);}
   if m.is_file(){
@@ -318,14 +318,16 @@ pub(super) fn prepare(input:&Path,session:&Path,cancel:&Path)->Result<()>{
     let packages:Vec<_>=entries.into_iter().filter(|p|p.is_file()&&p.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("deb"))&&!p.ancestors().any(|p|p.extension().and_then(|s|s.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("framework")))).collect();
     for (i,p) in packages.iter().enumerate(){
      let out=session.join(format!("deb-{i}"));deb_extract(p,&out,&mut budget)?;
-     candidates(&out,session,&format!("deb / {}",p.file_name().unwrap().to_string_lossy()),&mut budget,&mut result)?;
+     let pkg_name = p.file_name().ok_or_else(|| failure("unsafe_path"))?.to_string_lossy();
+     candidates(&out,session,&format!("deb / {pkg_name}"),&mut budget,&mut result)?;
     }
    },
    "deb"=>{let out=session.join("deb-0");deb_extract(input,&out,&mut budget)?;candidates(&out,session,"deb",&mut budget,&mut result)?;},
    "framework"=>{candidates(input.parent().ok_or_else(||failure("unsafe_path"))?,session,"direct",&mut budget,&mut result)?;},
    "dylib"=>{
     // Snapshot name is preserved by Swift, including install basename.
-    let out=tree.join(input.file_name().ok_or_else(||failure("unsafe_path"))?);safe(out.file_name().unwrap().to_str().ok_or_else(||failure("unsafe_path"))?)?;
+    let out_name=input.file_name().ok_or_else(||failure("unsafe_path"))?;
+    let out=tree.join(out_name);safe(out_name.to_str().ok_or_else(||failure("unsafe_path"))?)?;
     let mut f=File::open(input).map_err(err)?;let mut w=output_file(&out)?;budget.entry(size)?;budget.copy(&mut f,&mut w,size)?;
     candidates(&tree,session,"direct",&mut budget,&mut result)?;
    },

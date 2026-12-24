@@ -447,7 +447,7 @@ fn extract_proof(input: &Path, dest: &Path, paths: &[String]) -> Result<()> {
         }
     }
     if apps.len() != 1 { return Err("IPA must contain exactly one Payload app".into()); }
-    let app = apps.into_iter().next().unwrap();
+    let app = apps.into_iter().next().ok_or("IPA must contain exactly one Payload app")?;
     if paths.len() > ENTRY_LIMIT { return Err("Too many proof paths".into()); }
     let mut selected = HashSet::new();
     selected.insert(app.join("Info.plist"));
@@ -1634,7 +1634,7 @@ fn swift_runtime_dependency(s: &str) -> bool {
         })
 }
 fn relative_loader(from: &Path, to: &Path) -> String {
-    let a: Vec<_> = from.parent().unwrap().components().collect();
+    let a: Vec<_> = from.parent().map(|p| p.components().collect()).unwrap_or_default();
     let b: Vec<_> = to.components().collect();
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let mut parts = vec!["@loader_path".to_string()];
@@ -1653,7 +1653,7 @@ fn dependency_target(
     names: &BTreeMap<String, PathBuf>,
 ) -> Result<PathBuf> {
     if let Some(rest) = dep.strip_prefix("@loader_path/") {
-        let p = current.parent().unwrap().join(rest);
+        let p = current.parent().ok_or("Invalid dependency source path")?.join(rest);
         if let Ok(p) = fs::canonicalize(p) {
             if p.starts_with(app) && p.is_file() {
                 return Ok(p);
@@ -1997,7 +1997,8 @@ fn inject_scoped(app: &Path, executable: &str, libraries: &[String], first: bool
     let mut names = BTreeMap::new();
     let mut ambiguous_names = HashSet::new();
     for p in files.iter().filter(|p| p.is_file()) {
-        let base = p.file_name().unwrap().to_string_lossy().to_string();
+        let Some(base_os) = p.file_name() else { continue };
+        let base = base_os.to_string_lossy().to_string();
         // Only Mach-O dependencies are candidates. Non-code resources stay untouched.
         let mut f = File::open(p).map_err(|e| io_err(p, "open", e))?;
         let mut head = [0u8; 4];

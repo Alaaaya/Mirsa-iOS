@@ -35,12 +35,12 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified> {
         require(seen.insert(a.oid))?;
         if a.oid.to_string() == "1.2.840.113549.1.9.3" {
             require(a.values.len() == 1)?;
-            let value = a.values.iter().next().unwrap().decode_as::<ObjectIdentifier>().map_err(bad)?;
+            let value = a.values.iter().next().ok_or_else(|| bad(""))?.decode_as::<ObjectIdentifier>().map_err(bad)?;
             require(value == sd.encap_content_info.econtent_type)?; has_type = true;
         }
         if a.oid.to_string() == "1.2.840.113549.1.9.4" {
             require(a.values.len() == 1)?;
-            let value = a.values.iter().next().unwrap().decode_as::<OctetString>().map_err(bad)?;
+            let value = a.values.iter().next().ok_or_else(|| bad(""))?.decode_as::<OctetString>().map_err(bad)?;
             require(value.as_bytes() == digest)?; has_digest = true;
         }
     }

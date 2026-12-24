@@ -227,7 +227,7 @@ pub(super) fn constrain_with_groups(request: &Dictionary, allowed: &Dictionary, 
             .filter(|v| k != APP_GROUPS || v.as_array().is_some_and(|a| !a.is_empty()));
         // Report substitutions as well as dropped entries, never as success with
         // the original app-group identity. Strict mode never uses the plan.
-        let changed_groups = k == APP_GROUPS && &v != request.get(k).unwrap();
+        let changed_groups = k == APP_GROUPS && request.get(k) != Some(&v);
 
         if changed_groups || filtered.as_ref() != Some(&v) {
             if strict { return Err(format!("الصلاحية المطلوبة {k} مو موجودة بالبروفايل. استورد بروفايل يدعمها.")); }

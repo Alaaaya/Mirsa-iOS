@@ -82,7 +82,9 @@ pub unsafe extern "C" fn al_personal_p12_import(request:*const c_char)->*mut c_c
         process(CStr::from_ptr(request).to_str().map_err(|_|"invalid")?)
     }).unwrap_or(Err("invalid"));
     let json=match result {Ok(v)=>v,Err(code)=>serde_json::json!({"ok":false,"code":code})};
-    CString::new(json.to_string()).unwrap().into_raw()
+    CString::new(json.to_string())
+        .unwrap_or_else(|_| CString::new(r#"{"ok":false,"code":"invalid"}"#).expect("static valid cstr"))
+        .into_raw()
 }
 #[cfg(test)]
 mod tests {

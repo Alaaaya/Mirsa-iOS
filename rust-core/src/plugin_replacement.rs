@@ -19,7 +19,7 @@ fn allowed(s:&str)->Result<()>{
  let root=parts.len()==2&&parts[0]=="Frameworks";
  let extension=parts.len()==4&&parts[0]=="PlugIns"&&parts[1].ends_with(".appex")&&parts[2]=="Frameworks";
  if !root&&!extension{return Err("replacement_requires_standalone_frameworks_dylib".into())}
- let n=parts.last().unwrap().to_lowercase();
+ let n=parts.last().ok_or("replacement_noncanonical_path")?.to_lowercase();
  if !n.ends_with(".dylib")||n.starts_with("libswift")||["mirsa","substrate","substitute","libhooker"].iter().any(|r|n.contains(r)){return Err("replacement_reserved_or_unsupported".into())}Ok(())
 }
 fn thin(path:&Path)->Result<Mach>{
@@ -42,7 +42,7 @@ pub(super) fn validate(app:&Path,source:&Path,r:&Replacement)->Result<PathBuf>{
  if source.file_name()!=Path::new(&r.bundled_path).file_name(){return Err("replacement_requires_matching_filename".into())}
  let graph=existing_libraries::graph(app)?;
  if !graph.iter().any(|e|e.owner==r.owner&&e.load_path==r.load_path&&e.bundled_path.as_deref()==Some(&r.bundled_path)){return Err("replacement_stale_or_missing_exact_edge".into())}
- let name=Path::new(&r.bundled_path).file_name().unwrap();
+ let name=Path::new(&r.bundled_path).file_name().ok_or("replacement_noncanonical_path")?;
  if graph.iter().any(|e|e.bundled_path.is_none()&&Path::new(&e.load_path).file_name()==Some(name)){return Err("replacement_ambiguous_incoming_dependency".into())}
  if graph.iter().any(|e|e.owner==r.bundled_path&&e.bundled_path.is_none()){return Err("replacement_unresolved_dependency".into())}
  let target=app.join(&r.bundled_path);
