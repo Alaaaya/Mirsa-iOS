@@ -25,6 +25,7 @@ struct WallpaperMakerSection: View {
     /// Replaces the chosen row's file in place. Returns false when nothing was replaced.
     var onReplace: (TendieItem, URL) async -> Bool
     var onEditDone: () -> Void
+    @Environment(\.mirsaDockBottomSafeArea) private var dockBottomSafeArea
     @State private var editingItem: TendieItem?
     init(applyRunning: Bool, editRequest: TendieEditRequest? = nil,
          onReplace: @escaping (TendieItem, URL) async -> Bool = { _, _ in false },
@@ -217,7 +218,7 @@ struct WallpaperMakerSection: View {
             Text(t(.compatibility)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("wallpaper-compatibility")
             // Keeps the last (destructive) button clear of the floating dock, keyboard and large text.
-            Color.clear.frame(height: MirsaTabBarMetrics.clearance).listRowBackground(Color.clear)
+            Color.clear.frame(height: MirsaTabBarMetrics.scrollClearance(dockBottomSafeArea)).listRowBackground(Color.clear)
                 .accessibilityHidden(true)
         }
         .onAppear {

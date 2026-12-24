@@ -148,7 +148,6 @@ struct ExpandableGlassDock: View {
             }
         }
         .padding(.top, 14).padding(.horizontal, 12).padding(.bottom, 6)
-        .environment(\.layoutDirection, (L.lang == .arabic || L.lang == .sorani) ? .rightToLeft : .leftToRight)
         .background {
             GeometryReader { geo in
                 Color.clear

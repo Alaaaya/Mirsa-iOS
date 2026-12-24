@@ -188,6 +188,7 @@ private struct ToolsStorePresenters: ViewModifier {
 
 struct ToolsStoreView: View {
     @EnvironmentObject var vm: AppViewModel
+    @Environment(\.mirsaDockBottomSafeArea) private var dockBottomSafeArea
     @StateObject private var model = ToolsStoreModel()
     @StateObject private var actions = ToolsStoreActions()
     @ObservedObject private var saved = ToolsStoreSaved.shared
@@ -270,7 +271,7 @@ struct ToolsStoreView: View {
             .padding(.top, 4)
             // Reserve space for the final card INSIDE the scrollable content.
             // Padding the ScrollView itself cuts its viewport above the dock.
-            .padding(.bottom, 40 + MirsaTabBarMetrics.clearance)
+            .padding(.bottom, 40 + MirsaTabBarMetrics.scrollClearance(dockBottomSafeArea))
         }
         // The Tools tab already receives the dock safe-area reservation. Let
         // this scrolling surface draw through it, all the way to the window edge.
