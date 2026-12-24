@@ -6,7 +6,7 @@ on:
       mode:
         description: Legacy precise build or separate branch-only .69 pipeline
         type: choice
-        options: [legacy, precommit, build]
+        options: [legacy, precommit, build, private-device]
         default: legacy
       candidate_b64:
         description: Exact source for .69 precommit native object only
@@ -158,3 +158,8 @@ jobs:
       mode: ${{ inputs.mode }}
       candidate_b64: ${{ inputs.candidate_b64 }}
       candidate_sha256: ${{ inputs.candidate_sha256 }}
+  mirsa69-private-device:
+    if: ${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.compile_only != true && inputs.mode == 'private-device' }}
+    uses: ./.github/workflows/mirsa69-private-device.yml
+    with:
+      mode: ${{ inputs.mode }}
