@@ -250,6 +250,11 @@ enum MirsaMotion {
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.72)
     static let appear = Animation.spring(response: 0.5, dampingFraction: 0.86)
     static let select = Animation.spring(response: 0.35, dampingFraction: 0.82)
+    static let dockExpand = Animation.spring(response: 0.42, dampingFraction: 0.82)
+
+    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
 }
 
 // MARK: - Solid card

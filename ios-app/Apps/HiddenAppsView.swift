@@ -85,8 +85,6 @@ struct HiddenAppsView<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var changingCode = false
     @State private var message: String?
-    @State private var now = Date()
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ZStack {
@@ -136,7 +134,6 @@ struct HiddenAppsView<Content: View>: View {
         .onChange(of: phase) { p in if p != .active { store.lock() } }
         .sheet(isPresented: $changingCode) { HiddenCodeChangeView(store: store) }
         .onDisappear { store.lock() }
-        .onReceive(ticker) { now = $0 }
     }
 
     private var lockedText: String? { nil }
