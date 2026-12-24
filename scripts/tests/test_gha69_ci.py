@@ -111,7 +111,13 @@ class GitHubArtifact69Tests(unittest.TestCase):
         self.assertEqual(current, previous)
         for path in ('.github/workflows/precise-build.yml', 'codemagic.yaml',
                      'live-edit/build-proof.json', 'live-edit/test_source.py', 'scripts/run-theme-uitests69.py'):
-            self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output([
+            raw = (ROOT / path).read_bytes()
+            if path == '.github/workflows/precise-build.yml':
+                extension = b"  mirsa69-private-device:\n    if: ${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.compile_only != true && inputs.mode == 'private-device' }}\n    uses: ./.github/workflows/mirsa69-private-device.yml\n    with:\n      mode: ${{ inputs.mode }}\n"
+                self.assertTrue(raw.endswith(extension))
+                self.assertEqual(raw.count(b'options: [legacy, precommit, build, private-device]'), 1)
+                raw = raw[:-len(extension)].replace(b'options: [legacy, precommit, build, private-device]', b'options: [legacy, precommit, build]')
+            self.assertEqual(raw, subprocess.check_output([
                 'git', 'show', '32d1543d990f7578044ea2ce3c641fe8bd582055:' + path], cwd=ROOT))
 
     def test_fallback_compatibility_fails_closed_on_host_sdk_or_runtime_mismatch(self):
@@ -173,6 +179,31 @@ class GitHubArtifact69Tests(unittest.TestCase):
         self.assertIn("result.check_returncode()", OTA_RUNTIME_SCRIPT)
         self.assertIn("timeout=30", OTA_RUNTIME_SCRIPT)
         self.assertIn("proof.get('testCount') != 11", OTA_RUNTIME_SCRIPT)
+
+    def test_private_device_exception_preserves_all_other_gates(self):
+        private = yaml.safe_load((ROOT / '.github/workflows/mirsa69-private-device.yml').read_text())
+        self.assertEqual(private['permissions'], self.workflow['permissions'])
+        self.assertEqual(private['env'], self.workflow['env'])
+        self.assertEqual(private['on'], {'workflow_call': {'inputs': {'mode': {'type': 'string', 'required': True}}}})
+        self.assertEqual(private['concurrency'], self.workflow['concurrency'])
+        self.assertEqual(set(private['jobs']), {'build'})
+        current = copy.deepcopy(private['jobs']['build'])
+        self.assertEqual(current['if'], "${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.mode == 'private-device' }}")
+        current['if'] = self.workflow['jobs']['build']['if']
+        report = current['steps'].pop(0)
+        self.assertEqual(report['name'], 'Explicit owner private .69 simulator and UI exception, NOT VERIFIED')
+        self.assertIn('NOT RUN, UNVERIFIED', report['run'])
+        self.assertIn('ownerDeviceAcceptance', report['run'])
+        for step in current['steps']:
+            if step.get('uses') == 'actions/upload-artifact@v4':
+                suffix = '\nbuild/private69-ui-acceptance.json'
+                self.assertTrue(step['with']['path'].endswith(suffix))
+                step['with']['path'] = step['with']['path'][:-len(suffix)]
+        expected = copy.deepcopy(self.workflow['jobs']['build'])
+        name = 'Full app simulator Rust and four theme UI tests, exact device FFI restoration'
+        self.assertEqual(sum(s.get('name') == name for s in expected['steps']), 1)
+        expected['steps'] = [s for s in expected['steps'] if s.get('name') != name]
+        self.assertEqual(current, expected)
 
     def test_canonical_gate_parity(self):
         validate(self.workflow, self.canonical)
