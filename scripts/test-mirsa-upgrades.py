@@ -140,4 +140,21 @@ assert "if dockRaw.isEmpty" in iphone_home
 assert "MirsaIPhoneHomeActive" not in iphone_home  # uses MirsaDockState.shared.iPhoneHomeActive
 assert "MirsaDockState.shared.iPhoneHomeActive" in iphone_home
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home")
+# Mirsa Live Recipes (.mirsa v1): secret-free, zero-network, size-capped, Time-Machine rollback on apply.
+recipes = (APPS / "MirsaLiveRecipes.swift").read_text()
+assert recipes.count("{") == recipes.count("}"), "Unbalanced braces in MirsaLiveRecipes.swift"
+assert recipes.count("(") == recipes.count(")"), "Unbalanced parens in MirsaLiveRecipes.swift"
+assert "URLSession" not in recipes and "http://" not in recipes and "https://" not in recipes
+assert "maxImportBytes = 64 * 1024" in recipes
+assert "recordRollback(projectID: projectID, label: label, draft: draft)" in recipes
+assert "isExcludedFromBackup = true" in recipes and "completeFileProtection" in recipes
+assert "MirsaFont.sectionTitle" in recipes and re.search(r"MirsaFont\.section(?!Title)\b", recipes) is None
+for c in iter_tr5_calls(recipes):
+    for kw in ["de:", "ckb:", "kmr:"]:
+        assert kw in c, f"Incomplete 5-language tr5() in MirsaLiveRecipes.swift: {c[:60]}"
+for kw in ["password", "token", "secret", "p12", "mobileprovision", "customentitlements", "iconpng"]:
+    assert kw in recipes, f"Missing forbidden-key guard {kw}"
+# Also guard against accidental double-optional or sync disk read in init.
+assert "Self.load(" not in recipes
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home, live recipes")
