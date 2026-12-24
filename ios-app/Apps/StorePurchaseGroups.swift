@@ -40,12 +40,25 @@ enum StorePurchaseGroups {
         return groups
     }
 
+    private static let formatterLock = NSLock()
+    private static var formatterCache: [String: DateFormatter] = [:]
+
     static func title(_ month: Date, locale: Locale, calendar: Calendar = .current) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.setLocalizedDateFormatFromTemplate("MMMM yyyy")
+        let key = "\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)"
+        formatterLock.lock()
+        defer { formatterLock.unlock() }
+        let formatter: DateFormatter
+        if let cached = formatterCache[key] {
+            formatter = cached
+        } else {
+            let f = DateFormatter()
+            f.locale = locale
+            f.calendar = calendar
+            f.timeZone = calendar.timeZone
+            f.setLocalizedDateFormatFromTemplate("MMMM yyyy")
+            formatterCache[key] = f
+            formatter = f
+        }
         return formatter.string(from: month)
     }
 }

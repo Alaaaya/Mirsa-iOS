@@ -1081,7 +1081,9 @@ final class AppsStore: ObservableObject {
                 return try IPAEditorService.app(in: extractDir)
             }.value
             var info = try IPAEditorService.info(in: app)
-            let bid = info["CFBundleIdentifier"] as! String
+            guard let bid = info["CFBundleIdentifier"] as? String, !bid.isEmpty else {
+                throw SideloadError.message("The app is missing a valid bundle identifier.")
+            }
             let name = (info["CFBundleDisplayName"] as? String) ?? (info["CFBundleName"] as? String) ?? bid
             let version = (info["CFBundleShortVersionString"] as? String) ?? "1.0"
             // Optional "translate to Arabic": inspects the downloaded contents; fail-open, original IPA kept for Downloads.

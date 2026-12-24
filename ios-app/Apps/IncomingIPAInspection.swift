@@ -48,7 +48,9 @@ enum IncomingIPAInspection {
         try IPAEditorService.run("incoming_preview", input: app, output: out)
         let signature = try decode(IncomingSignature.self, at: out)
         let info = try IPAEditorService.info(in: app)
-        let id = info["CFBundleIdentifier"] as! String
+        guard let id = info["CFBundleIdentifier"] as? String, !id.isEmpty else {
+            throw SideloadError.message(personalText("The app is missing a valid bundle identifier.", "التطبيق ما فيه معرّف حزمة صالح."))
+        }
         let version = info["CFBundleShortVersionString"] as? String ?? "?"
         let build = info["CFBundleVersion"] as? String
         return IncomingIPAPreview(

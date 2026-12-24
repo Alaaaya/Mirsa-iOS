@@ -80,11 +80,16 @@ actor MirsaStoreServerClient {
         let appID: Int64; let externalVersionID: String?
     }
 
-    static func date(_ value: String) -> Date? {
+    private static let isoPlainFormatter = ISO8601DateFormatter()
+    private static let isoFractionalFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
-        if let date = f.date(from: value) { return date }
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: value)
+        return f
+    }()
+
+    static func date(_ value: String) -> Date? {
+        if let date = isoPlainFormatter.date(from: value) { return date }
+        return isoFractionalFormatter.date(from: value)
     }
 
     private func begin() throws -> UInt64 {

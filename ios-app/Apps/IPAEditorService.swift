@@ -387,8 +387,13 @@ enum IPAEditorService {
             try fm.copyItem(at: sourceRoot, to: stage)
             let app = try self.app(in: stage)
             var info = try self.info(in: app)
-            try run("validate", input: app.appendingPathComponent(info["CFBundleExecutable"] as! String))
-            let originalID = info["CFBundleIdentifier"] as! String
+            guard let executable = info["CFBundleExecutable"] as? String, !executable.isEmpty else {
+                throw SideloadError.message("The app is missing a valid executable name.")
+            }
+            try run("validate", input: app.appendingPathComponent(executable))
+            guard let originalID = info["CFBundleIdentifier"] as? String, !originalID.isEmpty else {
+                throw SideloadError.message("The app is missing a valid bundle identifier.")
+            }
             if let expected = pending.replacingContainerID, options.bundleID != expected || originalID != expected {
                 throw SideloadError.message("Container re-signing must keep the existing bundle identifier.")
             }

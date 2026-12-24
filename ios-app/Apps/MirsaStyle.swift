@@ -284,10 +284,7 @@ struct LiquidTabBar: View {
     private var skin: MirsaTheme { MirsaTheme.from(themeRaw) }
     /// Pearl always draws the light dock; the other themes keep the caller's choice.
     private var isLight: Bool { light || skin == .pearl }
-    @ObservedObject private var chatStore = ForgeChatStore.shared
-    @ObservedObject private var chatLocal = ForgeChatLocal.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     private func glow(for tab: AppTab) -> Color {
         switch skin {
@@ -330,7 +327,7 @@ struct LiquidTabBar: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if item.tab == .mirsaAI {
-                            ForgeChatUnreadDot(count: chatUnread).offset(x: 9, y: -5)
+                            MirsaAIChatUnreadBadge().offset(x: 9, y: -5)
                         }
                     }
                 Text(item.title)
@@ -348,6 +345,7 @@ struct LiquidTabBar: View {
                     // ONE selection surface that travels between tabs:
                     // matchedGeometryEffect interpolates its frame from the old
                     // tab to the new one (the expand/slide), on every iOS.
+                    #if compiler(>=6.2)
                     if #available(iOS 26.0, *) {
                         // Geometry first, then glass: the native glass is drawn in
                         // the interpolated frame, and glassEffectID lets the shared
@@ -366,6 +364,18 @@ struct LiquidTabBar: View {
                             .overlay(Capsule().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
                             .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
                     }
+                    #else
+                    if item.tab == .mirsaAI && !embedded {
+                        Circle()
+                            .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
+                            .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                    } else {
+                        Capsule()
+                            .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
+                            .overlay(Capsule().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                            .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
+                    }
+                    #endif
                 }
             }
             .contentShape(Capsule())
@@ -480,6 +490,14 @@ struct LiquidTabBar: View {
         .environment(\.layoutDirection, .leftToRight)
         .padding(.horizontal, MirsaTabBarMetrics.sideInset)
         .padding(.bottom, MirsaTabBarMetrics.bottomGap)
+    }
+}
+
+struct MirsaAIChatUnreadBadge: View {
+    @ObservedObject private var chatStore = ForgeChatStore.shared
+    @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    var body: some View {
+        ForgeChatUnreadDot(count: chatLocal.unreadCount(chatStore.threads))
     }
 }
 

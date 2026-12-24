@@ -172,9 +172,6 @@ struct MirsaAICircleButton: View {
     var light = false
     /// The dock's glass namespace, when hosted in its GlassEffectContainer.
     var glassNamespace: Namespace.ID? = nil
-    @ObservedObject private var chatStore = ForgeChatStore.shared
-    @ObservedObject private var chatLocal = ForgeChatLocal.shared
-    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     var body: some View {
         let selected = selection == item.tab
@@ -197,7 +194,7 @@ struct MirsaAICircleButton: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        ForgeChatUnreadDot(count: chatUnread).offset(x: 9, y: -5)
+                        MirsaAIChatUnreadBadge().offset(x: 9, y: -5)
                     }
                 Text(item.title)
                     .font(MirsaFont.tabLabel)
@@ -271,11 +268,15 @@ struct DockAction: Identifiable {
 /// Share one native sampling region for the dock and its separate AI circle.
 struct MirsaDockGlassContainer: ViewModifier {
     func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             GlassEffectContainer(spacing: 0) { content }
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -295,22 +296,31 @@ struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
         if MirsaTheme.from(themeRaw).isSkin {
             // Sky Glass, Pearl and Royal Black draw their own dock surface (no native glass).
             content.background { MirsaSkinDockSurface(shape: shape, skin: MirsaTheme.from(themeRaw), reduceTransparency: solid) }
-        } else if #available(iOS 26.0, *) {
-            if let glassID, let glassNamespace {
-                content
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .glassEffectID(glassID, in: glassNamespace)
-            } else {
-                content.glassEffect(.regular.interactive(), in: shape)
-            }
         } else {
-            content.background {
-                shape.fill(.ultraThinMaterial)
-                    .overlay(shape.fill((light ? Color.white : Color.black).opacity(solid ? 0.94 : (light ? 0.76 : 0.36))))
-                    .overlay(shape.strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.08 : 0.18), lineWidth: 0.75))
-                    .shadow(color: .black.opacity(light ? 0.10 : 0.30), radius: 14, y: 7)
-                    .allowsHitTesting(false)
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                if let glassID, let glassNamespace {
+                    content
+                        .glassEffect(.regular.interactive(), in: shape)
+                        .glassEffectID(glassID, in: glassNamespace)
+                } else {
+                    content.glassEffect(.regular.interactive(), in: shape)
+                }
+            } else {
+                legacyGlass(content)
             }
+            #else
+            legacyGlass(content)
+            #endif
+        }
+    }
+    private func legacyGlass(_ content: Content) -> some View {
+        content.background {
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill((light ? Color.white : Color.black).opacity(solid ? 0.94 : (light ? 0.76 : 0.36))))
+                .overlay(shape.strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.08 : 0.18), lineWidth: 0.75))
+                .shadow(color: .black.opacity(light ? 0.10 : 0.30), radius: 14, y: 7)
+                .allowsHitTesting(false)
         }
     }
 }

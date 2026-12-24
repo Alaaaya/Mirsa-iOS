@@ -4,6 +4,12 @@ import Foundation
 struct MirsaRequestReadyPolicy: Codable {
     var statuses: [UUID: String] = [:]
     var initialized = false
+    private static let isoFractional: ISO8601DateFormatter = {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
     static func ready(_ status: String?) -> Bool {
         ["done", "ready", "completed", "delivered"].contains((status ?? "").lowercased())
     }
@@ -11,9 +17,7 @@ struct MirsaRequestReadyPolicy: Codable {
         let result = threads.filter { thread in
             guard initialized, let old = statuses[thread.id], !Self.ready(old), Self.ready(thread.status),
                   let stamp = thread.updatedAt else { return false }
-            let parser = ISO8601DateFormatter()
-            parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            let date = parser.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp)
+            let date = Self.isoFractional.date(from: stamp) ?? Self.isoPlain.date(from: stamp)
             guard let date else { return false }
             let age = now.timeIntervalSince(date)
             return age >= -300 && age <= 24 * 60 * 60

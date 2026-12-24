@@ -167,10 +167,15 @@ enum OCSPChecker {
         }
         return data
     }
-    static func generalizedTime(_ s: String) -> Date? {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC")
+    private static let generalizedTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
         f.dateFormat = "yyyyMMddHHmmss'Z'"
-        return f.date(from: s)
+        return f
+    }()
+    static func generalizedTime(_ s: String) -> Date? {
+        generalizedTimeFormatter.date(from: s)
     }
     static func requestBody(issuer: ParsedCertificate, serial: [UInt8]) -> [UInt8] {
         let sha1: [UInt8] = [0x2B, 0x0E, 0x03, 0x02, 0x1A]

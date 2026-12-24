@@ -144,13 +144,15 @@ struct ForgePortPlan: Equatable {
 }
 
 enum ForgePortMapper {
+    private static let hookRe = try! NSRegularExpression(pattern: "^\\s*%hook\\s+([A-Za-z_][A-Za-z0-9_.$]*)")
+    private static let methRe = try! NSRegularExpression(pattern: "^\\s*[-+]\\s*\\([^)]*\\)\\s*(.+?)\\s*\\{?\\s*$")
+    private static let getRe = try! NSRegularExpression(pattern: "(?:objc_getClass\\(\\s*\"|NSClassFromString\\(\\s*@\")([A-Za-z_][A-Za-z0-9_.$]*)\"")
+    private static let selectorRe = try! NSRegularExpression(pattern: "([A-Za-z_][A-Za-z0-9_]*)\\s*:")
+
     /// Class names the tweak source hooks, with the selectors it overrides in each %hook block.
     static func hooks(in code: String) -> [String: Set<String>] {
         var result: [String: Set<String>] = [:]
         var current: String?
-        let hookRe = try! NSRegularExpression(pattern: "^\\s*%hook\\s+([A-Za-z_][A-Za-z0-9_.$]*)")
-        let methRe = try! NSRegularExpression(pattern: "^\\s*[-+]\\s*\\([^)]*\\)\\s*(.+?)\\s*\\{?\\s*$")
-        let getRe = try! NSRegularExpression(pattern: "(?:objc_getClass\\(\\s*\"|NSClassFromString\\(\\s*@\")([A-Za-z_][A-Za-z0-9_.$]*)\"")
         for raw in code.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = String(raw), ns = line as NSString, range = NSRange(location: 0, length: ns.length)
             if let m = hookRe.firstMatch(in: line, range: range) {
@@ -165,9 +167,8 @@ enum ForgePortMapper {
         return result
     }
     static func selector(_ declaration: String) -> String {
-        let re = try! NSRegularExpression(pattern: "([A-Za-z_][A-Za-z0-9_]*)\\s*:")
         let ns = declaration as NSString
-        let parts = re.matches(in: declaration, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) + ":" }
+        let parts = selectorRe.matches(in: declaration, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) + ":" }
         if !parts.isEmpty { return parts.joined() }
         let id = declaration.prefix { $0.isLetter || $0.isNumber || $0 == "_" }
         return String(id)

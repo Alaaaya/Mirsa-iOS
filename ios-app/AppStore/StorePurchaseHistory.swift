@@ -44,6 +44,15 @@ struct PurchaseHistoryDiagnostic: Error, LocalizedError, Sendable {
 }
 
 enum MirsaStorePurchaseHistory {
+    private static let httpDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter
+    }()
+    private static let clientTimeFormatter = ISO8601DateFormatter()
+
     static func fetch(owner: Account, guid: String = Configuration.deviceIdentifier) async throws -> [MirsaStorePurchase] {
         try Task.checkCancellation()
         // Validate the exact shared session before attempting SAP/network work.
@@ -94,10 +103,6 @@ enum MirsaStorePurchaseHistory {
             req.httpBody = body
             req.timeoutInterval = 45
             let now = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
             let headers = [
                 "Content-Type": binary ? "application/x-dmap-tagged" : "application/x-www-form-urlencoded",
                 "User-Agent": "Configurator/2.21 (Macintosh; OS X 15.2; 24C5089c) AppleWebKit/0620.1.16.11.6",
@@ -109,8 +114,8 @@ enum MirsaStorePurchaseHistory {
                 "Client-Cloud-DAAP-Request-Reason": "5",
                 "Client-Cloud-Purchase-Daap-Version": "1.1/Configurator-2.0",
                 "Client-DAAP-Version": "3.12",
-                "Date": formatter.string(from: now),
-                "X-Apple-I-Client-Time": ISO8601DateFormatter().string(from: now),
+                "Date": httpDateFormatter.string(from: now),
+                "X-Apple-I-Client-Time": clientTimeFormatter.string(from: now),
                 "X-Apple-I-Locale": "en_US", "X-Apple-I-TimeZone": "Local",
                 "X-Apple-TZ": String(TimeZone.current.secondsFromGMT(for: now) / 60),
                 "X-Guid": guid
