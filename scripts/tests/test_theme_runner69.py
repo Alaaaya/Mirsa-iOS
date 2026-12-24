@@ -33,6 +33,28 @@ class RunnerTests(unittest.TestCase):
     def command(self, source, **kwargs):
         return runner.run([sys.executable, '-c', source], self.log, os.environ.copy(), **kwargs)
 
+    def test_permission_denied_probe_still_escalates_and_reaps(self):
+        process = mock.Mock(pid=12345)
+        def killpg(pid, sig):
+            if sig == 0:
+                raise PermissionError('Darwin teardown probe')
+        with mock.patch.object(runner.os, 'killpg', side_effect=killpg) as kill:
+            runner.stop_group(process)
+        self.assertIn(mock.call(process.pid, signal.SIGTERM), kill.call_args_list)
+        self.assertIn(mock.call(process.pid, signal.SIGKILL), kill.call_args_list)
+        process.wait.assert_called_once_with(timeout=runner.TERMINATE_GRACE_SECONDS)
+
+    def test_real_signal_permission_errors_are_not_suppressed(self):
+        for denied in (signal.SIGTERM, signal.SIGKILL):
+            process = mock.Mock(pid=12345)
+            def killpg(pid, sig):
+                if sig == denied:
+                    raise PermissionError('real termination forbidden')
+            with self.subTest(signal=denied):
+                with mock.patch.object(runner.os, 'killpg', side_effect=killpg):
+                    with self.assertRaises(PermissionError):
+                        runner.stop_group(process)
+
     def test_silent_sleeper_deadline_and_reap(self):
         spawned = []
         original = subprocess.Popen

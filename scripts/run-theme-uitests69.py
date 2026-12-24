@@ -65,6 +65,11 @@ def stop_group(process):
                     os.killpg(process.pid, 0)
                 except ProcessLookupError:
                     break
+                except PermissionError:
+                    # Darwin may deny a signal-0 group probe during teardown.
+                    # This is not proof of exit: retain the bounded grace and
+                    # still send SIGKILL. Real signal failures remain fatal.
+                    pass
                 time.sleep(min(0.01, max(0, until - time.monotonic())))
     process.wait(timeout=TERMINATE_GRACE_SECONDS)
 
