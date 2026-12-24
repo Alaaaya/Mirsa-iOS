@@ -255,7 +255,7 @@ struct CertificateInstallSheet: View {
         }
         .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(working)
         .sheet(isPresented: $sharing) { if let retainedURL { PersonalSignedShare(url: retainedURL) } }
         .task { reload() }

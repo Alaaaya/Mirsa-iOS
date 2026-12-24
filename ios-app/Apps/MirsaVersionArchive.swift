@@ -94,20 +94,20 @@ struct MirsaVersionArchiveSection: View {
             HStack {
                 Text(tr("Saved versions", "النسخ المحفوظة", ckb: "وەشانە پاشەکەوتکراوەکان", kmr: "Guhertinên tomarkirî")).font(.headline)
                 Spacer()
-                Text(ByteCountFormatter.string(fromByteCount: archive.bytes(of: bundleID), countStyle: .file)).font(.caption).foregroundStyle(.white.opacity(0.6))
+                Text(ByteCountFormatter.string(fromByteCount: archive.bytes(of: bundleID), countStyle: .file)).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             }
             ForgeFeatureGuide(.archive)
             Stepper(value: Binding(get: { archive.keep }, set: { archive.keep = $0 }), in: 1...20) {
                 Text(tr("Keep", "احتفظ بـ", ckb: "هەڵبگرە", kmr: "Bihêle") + " \(archive.keep) " + tr("per app", "لكل تطبيق", ckb: "بۆ هەر ئەپێک", kmr: "ji bo her appê")).font(.subheadline)
             }
             if list.isEmpty {
-                Text(tr("No saved versions yet. Each IPA you add or sign is kept here.", "ما في نسخ محفوظة لسا. كل IPA بتضيفه أو بتوقّعه بينحفظ هون.", ckb: "هێشتا وەشانی پاشەکەوتکراو نییە.", kmr: "Hê guhertinên tomarkirî tune ne.")).font(.caption).foregroundStyle(.white.opacity(0.6))
+                Text(tr("No saved versions yet. Each IPA you add or sign is kept here.", "ما في نسخ محفوظة لسا. كل IPA بتضيفه أو بتوقّعه بينحفظ هون.", ckb: "هێشتا وەشانی پاشەکەوتکراو نییە.", kmr: "Hê guhertinên tomarkirî tune ne.")).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             }
             ForEach(list) { i in
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("v" + i.version + " · " + (i.signed ? tr("Signed", "موقّع", ckb: "واژۆکراو", kmr: "Îmzekirî") : tr("Original", "أصلي", ckb: "ڕەسەن", kmr: "Resen"))).font(.subheadline.bold())
-                        Text(i.date.formatted(date: .abbreviated, time: .shortened) + " · " + ByteCountFormatter.string(fromByteCount: i.bytes, countStyle: .file)).font(.caption).foregroundStyle(.white.opacity(0.55))
+                        Text(i.date.formatted(date: .abbreviated, time: .shortened) + " · " + ByteCountFormatter.string(fromByteCount: i.bytes, countStyle: .file)).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
                     }
                     Spacer()
                     Button { reinstall(i) } label: { Image(systemName: "arrow.down.app").frame(width: 36, height: 36) }

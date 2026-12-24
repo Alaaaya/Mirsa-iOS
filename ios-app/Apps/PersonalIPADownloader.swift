@@ -199,7 +199,7 @@ struct PersonalURLImportSheet: View {
                 Button(personalText("Back", "رجوع")) { downloader.cancel(); dismiss() }
             } }
         }
-        .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .interactiveDismissDisabled(working)
     }
     private var progressText: String {

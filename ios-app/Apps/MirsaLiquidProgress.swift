@@ -46,7 +46,7 @@ struct MirsaLiquidProgress: View {
                                 .shadow(color: .black.opacity(0.6), radius: 3)
                         } else if fraction == nil {
                             // Indeterminate only. Small orbs with a measured value show the liquid level alone.
-                            Image(systemName: "ellipsis").foregroundStyle(.white)
+                            Image(systemName: "ellipsis").foregroundStyle(MirsaPalette.textPrimary)
                                 .font(.system(size: max(8, diameter * 0.26), weight: .bold))
                         }
                     }
@@ -200,7 +200,7 @@ struct MirsaLiquidReviewHost: View {
             }.padding(24)
         }
         .background(Color(red: 0.05, green: 0.04, blue: 0.1))
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.locale, Locale(identifier: arabic ? "ar" : "en"))
         .environment(\.layoutDirection, arabic ? .rightToLeft : .leftToRight)
         .accessibilityIdentifier("liquid.review")

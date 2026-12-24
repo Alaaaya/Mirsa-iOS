@@ -122,7 +122,7 @@ struct ClassicEncryptedAppsTab: View {
             ClassicPackageExportPicker(url: target.url) { StoreIPAProtection.endSharing(id: target.id) }
         }
         .mirsaStatusBarScrim()
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $picking) {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { url in
@@ -158,7 +158,7 @@ struct ClassicEncryptedAppsTab: View {
         }
         .overlay(alignment: .top) {
             if let toast = store.toast {
-                Text(toast).font(MirsaFont.button).foregroundStyle(.white)
+                Text(toast).font(MirsaFont.button).foregroundStyle(MirsaPalette.textPrimary)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                     .mirsaCard(radius: MirsaRadius.l)
                     .padding(.top, 8)
@@ -271,7 +271,7 @@ struct ClassicEncryptedAppsTab: View {
                     importButton
                 } else {
                     Text(t("Items: ", "العناصر: ", "بڕگەکان: ", "Tişt: ") + "\(shownEntries.count)")
-                        .font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                        .font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                         .padding(.top, MirsaSpacing.xs)
                     if shownEntries.isEmpty {
                         Text(t("Nothing matches.", "ما في شي مطابق.", "هیچ شتێک ناگونجێت.", "Tiştek li hev nayê."))
@@ -286,7 +286,7 @@ struct ClassicEncryptedAppsTab: View {
                     importButton
                 }
                 Text(t("About App Store IPAs", "عن ملفات IPA من App Store", "دەربارەی IPAکانی App Store", "Derbarê IPAyên App Store"))
-                    .font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                    .font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                     .padding(.top, MirsaSpacing.s)
                 introCard
                 benefitsCard
@@ -424,7 +424,7 @@ struct ClassicEncryptedAppsTab: View {
     private var benefitsCard: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             Text(t("What you get", "شو بتستفيد", "چی بەدەست دێنیت", "Tu çi werdigirî"))
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             benefitRow("clock.arrow.circlepath",
                        t("Keep a copy of an app you bought: an older version you like, or an app removed from the App Store.",
                          "احتفظ بنسخة من تطبيق اشتريته: نسخة قديمة بتحبها، أو تطبيق انشال من App Store.",
@@ -499,7 +499,7 @@ struct ClassicEncryptedAppsTab: View {
         VStack(spacing: MirsaSpacing.s) {
             Image(systemName: "lock.doc").font(.largeTitle).foregroundStyle(MirsaPalette.textTertiary)
             Text(t("No encrypted IPAs yet", "لسّا ما في IPA مشفّرة", "هێشتا هیچ IPAیەکی شفرەکراو نییە", "Hêj IPA ya şîfrekirî tune"))
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             Text(t("Import an App Store IPA from Files.",
                    "استورد IPA من App Store من الملفات.",
                    "IPAیەکی App Store لە Files هاوردە بکە.",
@@ -537,7 +537,7 @@ private struct ClassicEncryptedEntryCard: View {
                 .background(MirsaPalette.cardRaised)
                 .clipShape(RoundedRectangle(cornerRadius: MirsaRadius.icon, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.name).font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(2)
+                    Text(entry.name).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2)
                     Text("\(entry.version) · \(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))")
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)
                     Text(entry.bundleID).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)

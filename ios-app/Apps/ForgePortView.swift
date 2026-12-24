@@ -71,7 +71,7 @@ struct ForgePortView: View {
                     if let error { Text(error).foregroundStyle(.orange).font(.footnote) }
                 }.padding(18)
             }
-            .background(forgeCard.ignoresSafeArea()).foregroundStyle(.white)
+            .background(forgeCard.ignoresSafeArea()).foregroundStyle(MirsaPalette.textPrimary)
             .navigationTitle(ForgePortText.title).navigationBarTitleDisplayMode(.inline)
             .onDisappear { for f in [oldFile, newFile].compactMap({ $0 }) { try? FileManager.default.removeItem(at: f) } }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(tr("Done", "تم", ckb: "تەواو", kmr: "Temam")) { dismiss() }.disabled(busy) } }
@@ -86,7 +86,7 @@ struct ForgePortView: View {
     private func pickRow(_ slot: String, _ title: String, _ scan: ForgePortScan?) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button(title) { picking = slot }.buttonStyle(.mirsaSecondary).disabled(busy)
-            if let scan { Text(scan.version + " (" + scan.build + ") · " + String(scan.classes.count) + " " + tr5("classes", "كلاس", de: "Klassen", ckb: "کڵاس", kmr: "klas")).font(.caption).foregroundStyle(.white.opacity(0.65)) }
+            if let scan { Text(scan.version + " (" + scan.build + ") · " + String(scan.classes.count) + " " + tr5("classes", "كلاس", de: "Klassen", ckb: "کڵاس", kmr: "klas")).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65)) }
         }
     }
 
@@ -109,7 +109,7 @@ struct ForgePortView: View {
                 Button(tr5("Send repair request", "إرسال طلب الإصلاح", de: "Reparaturanfrage senden", ckb: "ناردنی داواکاری چاککردن", kmr: "Daxwaza sererastkirinê bişîne")) { send(plan) }
                     .disabled(!consent || !caps.port || busy || sent)
             }
-        }.padding(12).background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+        }.padding(12).background(MirsaPalette.textPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func load(_ url: URL, slot: String) {

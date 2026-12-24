@@ -31,7 +31,13 @@ struct AuroraBackground: View {
     }
     var body: some View {
         // The UI-test harness freezes the drifting light so XCUITest can reach idle.
-        if theme == MirsaTheme.liquid.rawValue { LiquidBackground(paused: paused || MirsaUITestHarness.active) } else { classic }
+        switch MirsaTheme.from(theme) {
+        case .liquid: LiquidBackground(paused: paused || MirsaUITestHarness.active)
+        case .skyGlass: MirsaSkinBackground(theme: .skyGlass)
+        case .pearl: MirsaSkinBackground(theme: .pearl)
+        case .onyx: MirsaSkinBackground(theme: .onyx)
+        case .classic: classic
+        }
     }
 
     private var classic: some View {
@@ -168,7 +174,7 @@ struct AppsTab: View {
     @Namespace private var segNS
 
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
-    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: theme == MirsaTheme.liquid.rawValue ? 14 : 18), count: theme == MirsaTheme.liquid.rawValue ? 4 : 3) }
+    private var columns: [GridItem] { Array(repeating: GridItem(.flexible(), spacing: MirsaTheme.from(theme).usesCompactGrid ? 14 : 18), count: MirsaTheme.from(theme).usesCompactGrid ? 4 : 3) }
 
     // Each opaque result is a separate constraint-solving boundary. Keep presentation
     // order and state in AppsTab; do not erase views or recreate state in helpers.
@@ -186,7 +192,7 @@ struct AppsTab: View {
 
     private var importPresentations: some View {
         contentLayout
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .sheet(isPresented: $showURLImport) {
             // Same downloader as the personal library; importIPA copies the file into
             // its own work folder, then the Container/Real App choice sheet follows.
@@ -570,6 +576,7 @@ struct AppsTab: View {
             .buttonStyle(.mirsaPress)
             .appsGlassCapsule()
             .accessibilityLabel(L.t("settings.title"))
+            .accessibilityIdentifier("apps-open-settings")
         }
     }
 
@@ -616,7 +623,7 @@ struct AppsTab: View {
                     .lineLimit(1).minimumScaleFactor(0.7).allowsTightening(true)
                 Text(trailing)
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(segment == s ? 0.9 : 0.5))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(segment == s ? 0.9 : 0.5))
             }
             .foregroundStyle(segment == s ? .white : .white.opacity(0.6))
             .frame(maxWidth: .infinity)
@@ -656,10 +663,10 @@ struct AppsTab: View {
         } else if currentApps.isEmpty {
             ContentUnavailableView {
                 Label(L.t("empty.title"), systemImage: segment == .container ? "shippingbox" : "app.badge")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.textPrimary)
             } description: {
                 Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
                     .accessibilityIdentifier("apps-empty-description")
             } actions: {
                 Button { showPicker = true } label: {
@@ -807,10 +814,10 @@ struct AppsTab: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.onAccent)
                 .frame(width: 58, height: 58)
                 .background(Circle().fill(MirsaPalette.accentGradient))
-                .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
+                .overlay(Circle().strokeBorder(MirsaPalette.textPrimary.opacity(0.28), lineWidth: 1))
                 .shadow(color: MirsaPalette.accent.opacity(0.5), radius: 14, y: 6)
         }
             .buttonStyle(.mirsaPress)
@@ -823,7 +830,7 @@ struct AppsTab: View {
         if let t = store.toast {
             Text(t)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .appsGlassCapsule(tint: .green)
                 .padding(.top, 8)
@@ -871,13 +878,13 @@ struct HeroCard: View {
                          ? tr("Saved Apple ID", "Apple ID محفوظ")
                          : L.t("hero.signedOut")))
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(MirsaPalette.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                     if let email = store.account?.email ?? store.savedDeveloperEmail {
                         Text(email)
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.65))
+                            .foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -888,7 +895,7 @@ struct HeroCard: View {
                     Label(canRenew ? L.t("hero.refresh") : L.t("hero.signIn"),
                           systemImage: canRenew ? "arrow.clockwise" : "person.crop.circle")
                         .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(MirsaPalette.textPrimary)
                         .lineLimit(1)
                         .fixedSize()
                         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -940,12 +947,12 @@ struct HeroQuota: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.caption2.weight(.medium))
-                .foregroundStyle(.white.opacity(0.66))
+                .foregroundStyle(MirsaPalette.textPrimary.opacity(0.66))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Text(L.f("hero.count", left, total))
                 .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .lineLimit(1)
             GeometryReader { geo in
                 let fillWidth = geo.size.width * fraction
@@ -962,7 +969,7 @@ struct HeroQuota: View {
                     if !rtl { Spacer(minLength: 0) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .background(Capsule().fill(.white.opacity(0.10)))
+                .background(Capsule().fill(MirsaPalette.textPrimary.opacity(0.10)))
                 .environment(\.layoutDirection, .leftToRight)
             }
             .frame(height: 5)
@@ -972,8 +979,8 @@ struct HeroQuota: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.white.opacity(0.06))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.07), lineWidth: 1))
+                .fill(MirsaPalette.textPrimary.opacity(0.06))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.07), lineWidth: 1))
         }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spoken)
@@ -987,7 +994,7 @@ struct RenewalRing: View {
         let fraction = days.map { min(1, Double($0) / 7.0) } ?? 0
         let color: Color = (days ?? 7) <= 1 ? .red : ((days ?? 7) <= 3 ? .orange : Color(red: 0.4, green: 0.9, blue: 0.7))
         ZStack {
-            Circle().stroke(.white.opacity(0.12), lineWidth: size < 60 ? 5 : 6)
+            Circle().stroke(MirsaPalette.textPrimary.opacity(0.12), lineWidth: size < 60 ? 5 : 6)
             Circle()
                 .trim(from: 0, to: fraction)
                 .stroke(AngularGradient(colors: [color.opacity(0.6), color], center: .center),
@@ -997,10 +1004,10 @@ struct RenewalRing: View {
             VStack(spacing: -2) {
                 Text(days.map(String.init) ?? "–")
                     .font(.system(size: size < 60 ? 18 : 20, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.textPrimary)
                 Text(L.t("hero.days"))
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             }
         }
             .frame(width: size, height: size)
@@ -1014,7 +1021,7 @@ struct RenewalRing: View {
 struct AppTile: View {
     let app: ManagedApp
     @AppStorage(MirsaTheme.key) private var theme = MirsaTheme.liquid.rawValue
-    private var liquid: Bool { theme == MirsaTheme.liquid.rawValue }
+    private var liquid: Bool { MirsaTheme.from(theme).usesCompactGrid }
     // Cached decode (revalidated by file date): the grid re-renders on every progress tick,
     // and reading + decoding the PNG from disk in body made scrolling stutter.
     private var icon: UIImage? { MirsaIconCache.image(id: app.id, path: AppsStore.iconURL(app.id).path) }
@@ -1041,7 +1048,7 @@ struct AppTile: View {
                 }
                 .frame(width: iconSize, height: iconSize)
                 .clipShape(RoundedRectangle(cornerRadius: iconRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: iconRadius, style: .continuous).strokeBorder(.white.opacity(0.15), lineWidth: 0.5))
+                .overlay(RoundedRectangle(cornerRadius: iconRadius, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.15), lineWidth: 0.5))
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 5)
             }
             // The icon stands on its own, like on the Home Screen; no glass tile around it.
@@ -1052,7 +1059,7 @@ struct AppTile: View {
 
             Text(app.name)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .lineLimit(1)
                 .frame(maxWidth: liquid ? 82 : 96)
         }
@@ -1068,7 +1075,7 @@ struct AppTile: View {
                 MirsaLiquidProgress(value: e.fraction, diameter: 48)
                 if e.canCancel {
                     Button { progress.cancel(e.id) } label: {
-                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: "xmark").font(.system(size: 11, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary)
                             .frame(width: 44, height: 44).contentShape(Rectangle()).offset(x: 19, y: 19)
                     }.buttonStyle(.mirsaPress).accessibilityLabel(tr("Cancel download", "إلغاء التنزيل")).accessibilityAddTraits(.isButton)
                 }
@@ -1122,7 +1129,7 @@ struct WarningPill: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(.orange)
-            Text(text).font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.85))
+            Text(text).font(.caption.weight(.medium)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.85))
             Spacer(minLength: 0)
         }
             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -1141,14 +1148,14 @@ struct BusyOverlay: View {
             Color.black.opacity(0.35).ignoresSafeArea()
             VStack(spacing: 14) {
                 MirsaLiquidProgress(value: isDownloading && !hasKnownSize ? nil : (progress > 0 ? progress : nil), diameter: 112)
-                Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary)
                 if isDownloading, let onCancel {
                     Button(action: onCancel) {
                         Text(tr("Cancel", "إلغاء"))
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(MirsaPalette.textPrimary)
                             .frame(width: 160).padding(.vertical, 10)
-                            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                            .background(MirsaPalette.textPrimary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.mirsaPress)
                 }
@@ -1193,7 +1200,7 @@ struct InstallChoiceSheet: View {
             AuroraBackground().ignoresSafeArea(edges: .bottom)
             ScrollView {
                 VStack(spacing: 18) {
-                    Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
+                    Capsule().fill(MirsaPalette.textPrimary.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
                     appHeader
                     if let status = store.pendingInstallMessage ?? store.error {
                         Text(status).font(.footnote).foregroundStyle(.secondary)
@@ -1211,7 +1218,7 @@ struct InstallChoiceSheet: View {
                     Button(L.t("choice.cancel")) { store.cancelPending(); dismiss() }
                         .disabled(certificateSigning.running)
                         .font(.headline)
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
                         .padding(.vertical, 8)
                 }
                 .padding(.horizontal, 20)
@@ -1223,7 +1230,7 @@ struct InstallChoiceSheet: View {
     private var choiceAppearance: some View {
         choiceLayout
             .presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .environment(\.layoutDirection, .leftToRight)
             .interactiveDismissDisabled(savingPersonal || certificateSigning.running)
             .disabled(savingPersonal)
@@ -1326,12 +1333,12 @@ struct InstallChoiceSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("Edit IPA & inject tweaks", "تعديل التطبيق والتويكس")).font(.headline)
                     Text(SigningSoundText.text(.editSubtitle))
-                        .font(.caption).foregroundStyle(.white.opacity(0.6))
+                        .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.white).padding(16).appsGlass(cornerRadius: 22, tint: .purple)
+            .foregroundStyle(MirsaPalette.textPrimary).padding(16).appsGlass(cornerRadius: 22, tint: .purple)
         }
             .buttonStyle(.mirsaPress)
             .disabled(store.busy != nil)
@@ -1390,14 +1397,14 @@ struct InstallChoiceSheet: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "bell.badge.fill").foregroundStyle(.yellow)
-                Text(L.t("choice.note")).font(.footnote).foregroundStyle(.white.opacity(0.85))
+                Text(L.t("choice.note")).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.85))
             }
             Divider().overlay(.white.opacity(0.15))
             Label(L.f("choice.slots", store.slotsLeft, store.realLimit), systemImage: "square.grid.3x3.fill")
-                .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                .font(.caption.weight(.medium)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
             if let a = store.account, let avail = a.appIDsAvailable, let max = a.appIDsMax {
                 Label(L.f("choice.appIDs", avail, max), systemImage: "number.circle.fill")
-                    .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.75))
+                    .font(.caption.weight(.medium)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
             }
             if store.slotsLeft == 0 {
                 Label(L.t("choice.full"), systemImage: "exclamationmark.triangle.fill")
@@ -1464,10 +1471,10 @@ struct InstallChoiceSheet: View {
             .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
             .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
             VStack(alignment: .leading, spacing: 4) {
-                Text(L.f("choice.title", current.name)).font(.title3.bold()).foregroundStyle(.white)
+                Text(L.f("choice.title", current.name)).font(.title3.bold()).foregroundStyle(MirsaPalette.textPrimary)
                 Text("\(current.version) · \(ByteCountFormatter.string(fromByteCount: current.sizeBytes, countStyle: .file))")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.65))
-                Text(current.bundleID).font(.caption2).foregroundStyle(.white.opacity(0.45)).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
+                Text(current.bundleID).font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.45)).lineLimit(1)
             }
             Spacer()
         }
@@ -1486,13 +1493,13 @@ struct InstallChoiceSheet: View {
                     .background(Circle().fill(iconTint.gradient))
                     .shadow(color: iconTint.opacity(0.6), radius: 10)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.headline).foregroundStyle(.white)
-                    Text(sub).font(.caption).foregroundStyle(.white.opacity(0.65))
+                    Text(title).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
+                    Text(sub).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.65))
                 }
                 Spacer()
                 Text(trailing)
                     .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.9))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.9))
             }
             .padding(16)
             .appsGlass(cornerRadius: 22, tint: selected ? iconTint : nil)
@@ -1521,12 +1528,12 @@ struct LoginSheet: View {
             VStack(spacing: 18) {
                 Image(systemName: "apple.logo")
                     .font(.system(size: 40))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.textPrimary)
                     .padding(.top, 30)
-                Text(L.t("login.title")).font(MirsaFont.sheetTitle).foregroundStyle(.white)
+                Text(L.t("login.title")).font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary)
                 Text(L.t("login.sub"))
                     .font(.subheadline).multilineTextAlignment(.center)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
 
                 VStack(spacing: 0) {
                     TextField(L.t("login.email"), text: $email)
@@ -1540,7 +1547,7 @@ struct LoginSheet: View {
                         .textContentType(.password)
                         .padding(14)
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .appsGlass(cornerRadius: 18)
 
                 Button {
@@ -1558,12 +1565,12 @@ struct LoginSheet: View {
 
                 Text(L.t("login.privacy"))
                     .font(.caption2).multilineTextAlignment(.center)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                 Spacer()
             }
             .padding(.horizontal, 24)
         }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .sheet(item: $store.prompt) { p in
             PromptSheet(prompt: p) { store.prompt = nil }
                 .presentationDetents([.medium, .large])
@@ -1597,21 +1604,21 @@ struct PromptSheet: View {
                 case .maxCerts: certs
                 }
                 Button(L.t("choice.cancel")) { answer("abort") }
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
                 Spacer()
             }
             .padding(24)
         }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .onDisappear { answer("abort") }
     }
 
     private var twoFactor: some View {
         VStack(spacing: 16) {
-            Image(systemName: "lock.shield.fill").font(.system(size: 40)).foregroundStyle(.white).padding(.top, 20)
-            Text(L.t("twofa.title")).font(MirsaFont.sheetTitle).foregroundStyle(.white)
+            Image(systemName: "lock.shield.fill").font(.system(size: 40)).foregroundStyle(MirsaPalette.textPrimary).padding(.top, 20)
+            Text(L.t("twofa.title")).font(MirsaFont.sheetTitle).foregroundStyle(MirsaPalette.textPrimary)
             Text(prompt.sms ? L.t("twofa.subSMS") : L.t("twofa.sub"))
-                .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.7))
+                .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
             if let e = prompt.lastError, !e.isEmpty {
                 Text(e).font(.caption).foregroundStyle(.orange)
             }
@@ -1620,7 +1627,7 @@ struct PromptSheet: View {
                 .textContentType(.oneTimeCode)
                 .multilineTextAlignment(.center)
                 .font(.system(size: 30, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(.white)
+                .foregroundStyle(MirsaPalette.textPrimary)
                 .padding(14)
                 .appsGlass(cornerRadius: 18)
             Button { answer("code:" + code) } label: {
@@ -1640,19 +1647,19 @@ struct PromptSheet: View {
                 }
                 Button(L.t("twofa.resend")) { answer("resend") }.font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(MirsaPalette.textPrimary.opacity(0.85))
         }
     }
 
     private var certs: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L.t("certs.title")).font(.title3.bold()).foregroundStyle(.white).padding(.top, 20)
-            Text(L.t("certs.sub")).font(.footnote).foregroundStyle(.white.opacity(0.7))
+            Text(L.t("certs.title")).font(.title3.bold()).foregroundStyle(MirsaPalette.textPrimary).padding(.top, 20)
+            Text(L.t("certs.sub")).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
             ForEach(prompt.certs) { c in
                 HStack {
                     VStack(alignment: .leading) {
-                        Text(c.machine.isEmpty ? c.name : c.machine).font(.headline).foregroundStyle(.white)
-                        Text(c.serial).font(.caption2.monospaced()).foregroundStyle(.white.opacity(0.5))
+                        Text(c.machine.isEmpty ? c.name : c.machine).font(.headline).foregroundStyle(MirsaPalette.textPrimary)
+                        Text(c.serial).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                     }
                     Spacer()
                     Button(L.t("certs.revoke"), role: .destructive) { answer(c.serial) }
@@ -1727,6 +1734,10 @@ struct AppsSettingsSheet: View {
             }
             .sheet(isPresented: $showCertificates) { PersonalCertificateManagerView() }
         }
+        // A theme picked here is applied app-wide once the whole sheet closes. Not on a List
+        // section: rows fire onDisappear while scrolling, which would rebuild the host and
+        // tear the open sheet down mid-edit.
+        .onDisappear { MirsaThemeRefresh.apply() }
     }
 
     private var adminSection: some View {
@@ -1842,10 +1853,8 @@ struct AppsSettingsSheet: View {
 
     private var themeSection: some View {
         Section(tr("Theme", "الثيم")) {
-            Picker(tr("Theme", "الثيم"), selection: $theme) {
-                ForEach(MirsaTheme.allCases) { t in Text(t.title).tag(t.rawValue) }
-            }
-            .pickerStyle(.segmented)
+            MirsaThemePicker(selection: $theme)
+                .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
         }
     }
 

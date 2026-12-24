@@ -9,7 +9,15 @@ import SwiftUI
 // callers pass their existing actions in as closures. The Classic style never uses this file.
 
 enum StoreGallery {
-    static let ink = Color(red: 0.020, green: 0.016, blue: 0.039)      // #05040a
+    /// Page base. Follows Sky Glass / Pearl so the App Store tab matches the rest of the app.
+    static var ink: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return MirsaSkinTokens.Sky.deep
+        case .pearl: return MirsaSkinTokens.Pearl.bgTop
+        case .onyx: return Color.black
+        default: return Color(red: 0.020, green: 0.016, blue: 0.039)      // #05040a
+        }
+    }
     static let violet = Color(red: 0.486, green: 0.361, blue: 1.0)      // #7c5cff
     static let blue = Color(red: 0.310, green: 0.545, blue: 1.0)        // #4f8bff
     static let cyan = Color(red: 0.0, green: 0.784, blue: 1.0)          // #00c8ff
@@ -18,13 +26,14 @@ enum StoreGallery {
     static let badge = Color(red: 1.0, green: 0.231, blue: 0.361)       // #ff3b5c
     static let mint = Color(red: 0.239, green: 1.0, blue: 0.557)        // #3dff8e, connected
     static let rose = Color(red: 1.0, green: 0.361, blue: 0.478)        // #ff5c7a, sign out
-    static let secondary = Color.white.opacity(0.62)
-    static let tertiary = Color.white.opacity(0.42)
-    static let hairline = Color.white.opacity(0.08)
+    static var secondary: Color { MirsaTheme.current.isSkin ? MirsaPalette.textSecondary : Color.white.opacity(0.62) }
+    static var tertiary: Color { MirsaTheme.current.isSkin ? MirsaPalette.textTertiary : Color.white.opacity(0.42) }
+    static var hairline: Color { MirsaTheme.current.isSkin ? MirsaPalette.stroke : Color.white.opacity(0.08) }
 
     /// Selected capsule item and primary accents.
     static var accent: LinearGradient {
-        LinearGradient(colors: [violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+        if MirsaTheme.current.isSkin { return MirsaSkin.primaryFill }
+        return LinearGradient(colors: [violet, blue], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
     /// Progress ring and identity glow.
     static var ring: LinearGradient {
@@ -99,8 +108,12 @@ enum StoreGalleryText {
 /// Reduce Motion handling and costs no animation while scrolling.
 struct StoreGalleryBackground: View {
     var body: some View {
-        MirsaScreenAnchored { _ in
-            mesh
+        if MirsaTheme.current.isSkin {
+            MirsaSkinBackground(theme: MirsaTheme.current)
+        } else {
+            MirsaScreenAnchored { _ in
+                mesh
+            }
         }
     }
 
@@ -136,7 +149,21 @@ struct StoreGalleryGlass<S: InsettableShape>: ViewModifier {
     var tint: Color? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        switch MirsaTheme.current {
+        case .skyGlass:
+            content.modifier(MirsaSkyGlassSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .pearl:
+            content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .onyx:
+            content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: 0.6))
+        default:
+            legacy(content)
+        }
+    }
+
+    private func legacy(_ content: Content) -> some View {
         content
             .background {
                 ZStack {
@@ -147,7 +174,7 @@ struct StoreGalleryGlass<S: InsettableShape>: ViewModifier {
                     }
                 }
             }
-            .overlay { shape.strokeBorder(Color.white.opacity(0.11), lineWidth: 0.7).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.11), lineWidth: 0.7).allowsHitTesting(false) }
     }
 }
 
@@ -173,11 +200,17 @@ extension View {
 
 enum StoreGalleryPillStyle {
     case light, dark, accent
-    var foreground: Color { self == .light ? Color.black : Color.white }
+    var foreground: Color {
+        switch self {
+        case .light: return MirsaTheme.current == .skyGlass ? MirsaSkinTokens.Sky.navy : (MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : Color.black)
+        case .dark: return MirsaPalette.textPrimary
+        case .accent: return MirsaPalette.onAccent
+        }
+    }
     var fill: AnyShapeStyle {
         switch self {
-        case .light: return AnyShapeStyle(Color.white.opacity(0.95))
-        case .dark: return AnyShapeStyle(Color.white.opacity(0.12))
+        case .light: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.lavenderTint : Color.white.opacity(0.95))
+        case .dark: return AnyShapeStyle(MirsaTheme.current == .pearl ? MirsaSkinTokens.Pearl.ink.opacity(0.06) : Color.white.opacity(0.12))
         case .accent: return AnyShapeStyle(StoreGallery.accent)
         }
     }
@@ -187,15 +220,32 @@ enum StoreGalleryPillStyle {
 struct StoreGalleryRoundLabel: View {
     let systemName: String
     var size: CGFloat = 40
-    var tint: Color = .white
+    var tint: Color = MirsaPalette.textPrimary
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: size * 0.42, weight: .semibold))
             .foregroundStyle(tint)
             .frame(width: size, height: size)
-            .background(Circle().fill(Color.black.opacity(0.28)))
-            .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.7))
+            .background(Circle().fill(face))
+            .overlay(Circle().strokeBorder(rim, lineWidth: 0.7))
             .contentShape(Circle())
+    }
+
+    private var face: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return Color.white.opacity(0.18)
+        case .pearl: return Color.white.opacity(0.92)
+        case .onyx: return MirsaSkinTokens.Onyx.surface2
+        default: return Color.black.opacity(0.28)
+        }
+    }
+    private var rim: Color {
+        switch MirsaTheme.current {
+        case .skyGlass: return Color.white.opacity(0.55)
+        case .pearl: return MirsaSkinTokens.Pearl.hairline
+        case .onyx: return Color.white.opacity(0.18)
+        default: return Color.white.opacity(0.14)
+        }
     }
 }
 
@@ -212,9 +262,9 @@ struct StoreGalleryHeader<Trailing: View>: View {
         HStack(alignment: .bottom, spacing: MirsaSpacing.s) {
             VStack(alignment: .leading, spacing: 2) {
                 if let eyebrow {
-                    Text(eyebrow).font(StoreGallery.eyebrowFont).foregroundStyle(Color.white.opacity(0.55)).lineLimit(1)
+                    Text(eyebrow).font(StoreGallery.eyebrowFont).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55)).lineLimit(1)
                 }
-                Text(title).font(StoreGallery.titleFont).foregroundStyle(.white)
+                Text(title).font(StoreGallery.titleFont).foregroundStyle(MirsaPalette.textPrimary)
                     .lineLimit(1).minimumScaleFactor(0.6)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -233,7 +283,7 @@ struct StoreGallerySectionTitle: View {
     var action: (() -> Void)? = nil
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: MirsaSpacing.xs) {
-            Text(title).font(StoreGallery.sectionFont).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
+            Text(title).font(StoreGallery.sectionFont).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1).minimumScaleFactor(0.75)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: MirsaSpacing.xs)
             if let trailing {
@@ -294,7 +344,7 @@ struct StoreGalleryHeroCard: View {
             }
             .frame(height: 400)
             .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 0.7))
+            .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.12), lineWidth: 0.7))
             .background(shape.fill(tint.opacity(0.22)).blur(radius: 22).offset(y: 14).allowsHitTesting(false))
             .contentShape(shape)
         }
@@ -311,9 +361,9 @@ struct StoreGalleryRankedItem: View {
     var body: some View {
         VStack(spacing: 6) {
             StoreArtwork(url: artworkURL, seed: seed, name: name, size: 64)
-            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+            Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary)
                 .lineLimit(1).frame(width: 78)
-            Text("\(rank)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(Color.white.opacity(0.5))
+            Text("\(rank)").font(.system(size: 13, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                 .monospacedDigit()
         }
         .frame(width: 80)
@@ -340,12 +390,12 @@ struct StoreGalleryTile: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 .offset(x: 8, y: height * 0.16)
                 .accessibilityHidden(true)
-            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary)
                 .lineLimit(2).padding(14)
         }
         .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(selected ? 0.85 : 0.10), lineWidth: selected ? 2 : 0.6))
+        .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(selected ? 0.85 : 0.10), lineWidth: selected ? 2 : 0.6))
         .contentShape(shape)
     }
 }
@@ -366,7 +416,7 @@ struct StoreGalleryProgressRing<Center: View>: View {
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+            Circle().stroke(MirsaPalette.textPrimary.opacity(0.12), lineWidth: lineWidth)
             Circle()
                 .trim(from: 0, to: CGFloat(min(max(fraction ?? 0.25, 0.02), 1)))
                 .stroke(StoreGallery.ring, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
@@ -388,7 +438,7 @@ struct StoreGalleryThinBar: View {
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.10))
+                Capsule().fill(MirsaPalette.textPrimary.opacity(0.10))
                 Capsule().fill(fraction == nil ? AnyShapeStyle(StoreGallery.lilac) : AnyShapeStyle(StoreGallery.ring))
                     .frame(width: max(6, g.size.width * CGFloat(min(max(fraction ?? 0.18, 0), 1))))
             }
@@ -409,7 +459,7 @@ struct StoreGalleryGroup<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.xs) {
             if let title {
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.white.opacity(0.5))
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                     .padding(.horizontal, MirsaSpacing.xxs)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -461,7 +511,7 @@ struct StoreGalleryRow<Trailing: View>: View {
 
 struct StoreGalleryRowDivider: View {
     var body: some View {
-        Rectangle().fill(Color.white.opacity(0.07)).frame(height: 0.6).padding(.leading, 58)
+        Rectangle().fill(MirsaPalette.textPrimary.opacity(0.07)).frame(height: 0.6).padding(.leading, 58)
     }
 }
 
@@ -470,7 +520,7 @@ struct StoreGalleryChevron: View {
     var body: some View {
         Image(systemName: "chevron.right")
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color.white.opacity(0.3))
+            .foregroundStyle(MirsaPalette.textPrimary.opacity(0.3))
             .flipsForRightToLeftLayoutDirection(true)
             .accessibilityHidden(true)
     }
@@ -487,9 +537,9 @@ struct StoreGalleryChip: View {
             Text(title).lineLimit(1)
         }
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.white)
+        .foregroundStyle(MirsaPalette.textPrimary)
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(Capsule().fill(Color.white.opacity(0.12)))
+        .background(Capsule().fill(MirsaPalette.textPrimary.opacity(0.12)))
     }
 }
 
@@ -508,22 +558,22 @@ struct StoreGalleryAccountCard: View {
         VStack(alignment: .leading, spacing: MirsaSpacing.m) {
             HStack(spacing: MirsaSpacing.s) {
                 Text(String(StoreIdentity.initials(name: name, email: email).prefix(1)))
-                    .font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 24, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary)
                     .frame(width: 58, height: 58)
-                    .background(Circle().fill(Color.white.opacity(0.2)))
+                    .background(Circle().fill(MirsaPalette.textPrimary.opacity(0.2)))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(name.isEmpty ? StoreGallery.maskedEmail(email) : name)
-                        .font(.system(size: 19, weight: .bold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                        .font(.system(size: 19, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1).minimumScaleFactor(0.7)
                     Text(StoreGallery.maskedEmail(email))
-                        .font(.system(size: 14)).foregroundStyle(Color.white.opacity(0.7)).lineLimit(1)
+                        .font(.system(size: 14)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)).lineLimit(1)
                         .environment(\.layoutDirection, .leftToRight)
                         .accessibilityLabel(email)
                 }
                 Spacer(minLength: MirsaSpacing.xs)
                 Button(action: onSwitch) {
                     Image(systemName: "arrow.left.arrow.right")
-                        .font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
+                        .font(.system(size: 19, weight: .semibold)).foregroundStyle(MirsaPalette.textPrimary)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -547,7 +597,7 @@ struct StoreGalleryAccountCard: View {
                 shape.fill(LinearGradient(colors: [Color.white.opacity(0.10), .clear], startPoint: .top, endPoint: .center))
             }
         }
-        .overlay(shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.7))
+        .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.22), lineWidth: 0.7))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("store-account-profile")
     }
@@ -645,7 +695,7 @@ struct StoreGalleryCapsuleBar: View {
                 shape.fill(Color(red: 0.157, green: 0.141, blue: 0.235).opacity(0.55))
             }
         }
-        .overlay(shape.strokeBorder(Color.white.opacity(0.20), lineWidth: 0.7))
+        .overlay(shape.strokeBorder(MirsaPalette.textPrimary.opacity(0.20), lineWidth: 0.7))
         .shadow(color: Color.black.opacity(0.45), radius: 15, y: 10)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -792,12 +842,12 @@ struct StoreGalleryCatalogSection: View {
                             // Cached + downsampled (320pt ≈ 960px): AsyncImage
                             // re-downloads and decodes the full-size shot on every appearance.
                             MirsaRemoteImage(url: url, maxPixel: 960, contentMode: .fit) {
-                                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.08))
+                                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.08))
                                     .frame(width: 160)
                             }
                             .frame(height: 320)
                             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.6))
+                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.12), lineWidth: 0.6))
                         }
                     }
                     .padding(.vertical, 2)
@@ -869,14 +919,14 @@ struct StoreGalleryCatalogSection: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(Color.white.opacity(0.08)).frame(width: 0.6, height: 30)
+        Rectangle().fill(MirsaPalette.textPrimary.opacity(0.08)).frame(width: 0.6, height: 30)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 3) {
-            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(Color.white.opacity(0.5))
+            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.5))
                 .lineLimit(1).minimumScaleFactor(0.7)
-            Text(value).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundStyle(.white)
+            Text(value).font(.system(size: 17, weight: .bold, design: .rounded)).foregroundStyle(MirsaPalette.textPrimary)
                 .lineLimit(1).minimumScaleFactor(0.55)
                 .environment(\.layoutDirection, .leftToRight)
         }

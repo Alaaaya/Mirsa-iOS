@@ -92,11 +92,11 @@ struct ForgeFeatureGuide: View {
                     }
                 }
                 .padding(12)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                .background(MirsaPalette.textPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(.white.opacity(0.75))
+        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(\.layoutDirection, .leftToRight)
     }
@@ -106,7 +106,7 @@ struct ForgeGuideSubtitle: View {
     let feature: ForgeGuide
 
     var body: some View {
-        Text(feature.subtitle).font(.caption).foregroundStyle(.white.opacity(0.6))
+        Text(feature.subtitle).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

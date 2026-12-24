@@ -33,25 +33,32 @@ extension View {
             .scrollContentBackground(.hidden)
             .background(AuroraBackground().ignoresSafeArea())
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .tint(MirsaPalette.accentSoft)
+            .tint(MirsaPalette.tint)
             .environment(\.defaultMinListRowHeight, 50)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
     }
 }
 
 // MARK: - Themes (Settings › Theme): Classic or Liquid Glass
 
 enum MirsaTheme: String, CaseIterable, Identifiable {
-    case liquid, classic
+    case liquid, classic, skyGlass, pearl, onyx
     static let key = "mirsa.theme"
     var id: String { rawValue }
     var title: String {
         switch self {
         case .liquid: return tr("Liquid Glass", "زجاج سائل")
         case .classic: return tr("Classic", "الكلاسيكي")
+        case .skyGlass: return SourcesText.t("Sky Glass", "زجاج سماوي", "Himmelsglas", "شووشەی ئاسمانی", "Cama ezmanî")
+        case .pearl: return SourcesText.t("Pearl", "لؤلؤي", "Perle", "مرواری", "Mirarî")
+        case .onyx: return SourcesText.t("Royal Black", "أسود ملكي", "Königsschwarz", "ڕەشی شاهانە", "Reşa padîşahî")
         }
     }
-    static var isLiquid: Bool { (UserDefaults.standard.string(forKey: key) ?? MirsaTheme.liquid.rawValue) == MirsaTheme.liquid.rawValue }
+    /// Stored value → theme. Unknown or missing values keep the current default (Liquid Glass).
+    static func from(_ raw: String?) -> MirsaTheme { raw.flatMap(MirsaTheme.init(rawValue:)) ?? .liquid }
+    /// The selected theme, read straight from the setting so every caller agrees.
+    static var current: MirsaTheme { from(UserDefaults.standard.string(forKey: key)) }
+    static var isLiquid: Bool { current == .liquid }
 }
 
 extension View {
@@ -273,12 +280,22 @@ struct LiquidTabBar: View {
     var embedded = false
     var onReselect: (() -> Void)? = nil
     var onHold: (() -> Void)? = nil
+    @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
+    private var skin: MirsaTheme { MirsaTheme.from(themeRaw) }
+    /// Pearl always draws the light dock; the other themes keep the caller's choice.
+    private var isLight: Bool { light || skin == .pearl }
     @ObservedObject private var chatStore = ForgeChatStore.shared
     @ObservedObject private var chatLocal = ForgeChatLocal.shared
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     private func glow(for tab: AppTab) -> Color {
+        switch skin {
+        case .skyGlass: return MirsaSkinTokens.Sky.ice
+        case .pearl: return MirsaSkinTokens.pearlTab(tab).fill
+        case .onyx: return Color.white.opacity(0.55)
+        default: break
+        }
         switch tab {
         case .apps: return Color(red: 1, green: 0.52, blue: 0.24)
         case .sources: return Color(red: 0.28, green: 0.62, blue: 1)
@@ -322,10 +339,12 @@ struct LiquidTabBar: View {
                     .minimumScaleFactor(0.65)
                     .allowsTightening(true)
             }
-            .foregroundStyle(light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
+            .foregroundStyle(itemColor(item.tab, selected: selected))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
-                if selected {
+                if selected && skin.isSkin {
+                    selectionPill(item.tab)
+                } else if selected {
                     // ONE selection surface that travels between tabs:
                     // matchedGeometryEffect interpolates its frame from the old
                     // tab to the new one (the expand/slide), on every iOS.
@@ -372,9 +391,51 @@ struct LiquidTabBar: View {
         .frame(height: MirsaTabBarMetrics.height)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mirsa-tab-dock")
-        .accessibilityValue(light ? "light" : "dark")
-        .environment(\.colorScheme, light ? .light : .dark)
+        .accessibilityValue(isLight ? "light" : "dark")
+        .environment(\.colorScheme, isLight ? .light : .dark)
         .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func itemColor(_ tab: AppTab, selected: Bool) -> Color {
+        switch skin {
+        case .skyGlass:
+            return Color.white.opacity(selected ? 1 : 0.72)
+        case .pearl:
+            return selected ? MirsaSkinTokens.pearlTab(tab).ink : MirsaSkinTokens.Pearl.ink2
+        case .onyx:
+            return selected ? MirsaSkinTokens.Onyx.text : MirsaSkinTokens.Onyx.text3
+        default:
+            return light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76)
+        }
+    }
+
+    /// Selected item in the skins: a lit glass lozenge (Sky Glass) or the tab's pastel (Pearl).
+    @ViewBuilder
+    private func selectionPill(_ tab: AppTab) -> some View {
+        let shape = RoundedRectangle(cornerRadius: tab == .mirsaAI ? 28 : 20, style: .continuous)
+        switch skin {
+        case .skyGlass:
+            shape.fill(LinearGradient(colors: [Color.white.opacity(0.34), Color.white.opacity(0.14)],
+                                      startPoint: .top, endPoint: .bottom))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.85), Color.white.opacity(0.20)],
+                                                           startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+                .shadow(color: MirsaSkinTokens.Sky.ice.opacity(0.45), radius: 8)
+        case .onyx:
+            // Lit graphite pill with a 14×2 champagne underline.
+            shape.fill(LinearGradient(colors: [Color(skinHex: 0x2A2A2D), Color(skinHex: 0x18181A)],
+                                      startPoint: .top, endPoint: .bottom))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .overlay(alignment: .bottom) {
+                    Capsule().fill(MirsaSkinTokens.Onyx.champagne)
+                        .frame(width: 14, height: 2)
+                        .shadow(color: MirsaSkinTokens.Onyx.champagne.opacity(0.6), radius: 3)
+                        .padding(.bottom, 3)
+                }
+        default:
+            shape.fill(MirsaSkinTokens.pearlTab(tab).fill.opacity(0.55))
+                .overlay(shape.strokeBorder(MirsaSkinTokens.pearlTab(tab).fill, lineWidth: 1))
+        }
     }
 
     var body: some View {
@@ -412,8 +473,8 @@ struct LiquidTabBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mirsa-tab-dock")
-        .accessibilityValue(light ? "light" : "dark")
-        .environment(\.colorScheme, light ? .light : .dark)
+        .accessibilityValue(isLight ? "light" : "dark")
+        .environment(\.colorScheme, isLight ? .light : .dark)
         // Preserve Mirsa's physical tab order in every language; Arabic/Sorani
         // labels keep their native text shaping without mirroring the icons.
         .environment(\.layoutDirection, .leftToRight)

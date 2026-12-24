@@ -52,7 +52,7 @@ struct ForgeFeaturesView: View {
             if busy { ProgressView() }
         }
         .font(.subheadline)
-        .foregroundStyle(.white)
+        .foregroundStyle(MirsaPalette.textPrimary)
         .padding(14).appsGlass(cornerRadius: MirsaRadius.l)
         .environment(\.layoutDirection, .leftToRight)
         .disabled(busy || store.busy != nil)
@@ -80,7 +80,7 @@ struct ForgeFeaturesView: View {
                 .navigationTitle(text("Inspector", "المفتش")).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button(text("Done", "تم")) { showInspector = false } } }
         }
-        .foregroundStyle(.white).font(.subheadline)
+        .foregroundStyle(MirsaPalette.textPrimary).font(.subheadline)
         .environment(\.layoutDirection, .leftToRight)
         .fileImporter(isPresented: $importingCapture, allowedContentTypes: [.json]) { result in
             guard case .success(let url) = result, let p = store.project(id) else { return }
@@ -110,11 +110,11 @@ struct ForgeFeaturesView: View {
                 Label(text("Smart suggestions", "اقتراحات ذكية"), systemImage: "sparkles")
             }
             Text(text("Based on this IPA's classes and supported UIKit hooks. Selectors are not available. Uses one generation request.", "حسب كلاسات هالتطبيق وUIKit المدعوم. أسماء الدوال مو متاحة. بيستخدم طلب توليد واحد."))
-                .font(.caption).foregroundStyle(.white.opacity(0.55))
+                .font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
             ForEach(suggestions, id: \.self) { suggestion in
                 Button { prompt = suggestion } label: {
                     Text(suggestion).font(.caption).multilineTextAlignment(.leading).padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading).background(Color.white.opacity(0.08)).cornerRadius(8)
+                        .frame(maxWidth: .infinity, alignment: .leading).background(MirsaPalette.textPrimary.opacity(0.08)).cornerRadius(8)
                 }.buttonStyle(.mirsaPress)
             }
         }
@@ -145,7 +145,7 @@ struct ForgeFeaturesView: View {
                             message = ForgePreciseText.queued; cleanJPEG = nil; photo = nil; markRegion = nil
                         }
                     }.disabled(markRegion == nil || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    Text(ForgePreciseText.subtitle).font(.caption).foregroundStyle(.white.opacity(0.55))
+                    Text(ForgePreciseText.subtitle).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
                 }
                 Button(text("Remove image", "إزالة الصورة")) { cleanJPEG = nil; photo = nil; markRegion = nil }
             }
@@ -156,7 +156,7 @@ struct ForgeFeaturesView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text(text("Choose 2–5 local versions for this same app. Originals remain unchanged. A new dylib version is created; no auto-install.", "اختر ٢–٥ نسخ محلية لنفس التطبيق. الأصلي بيضل. بتنضاف نسخة dylib جديدة بدون تثبيت تلقائي.")).font(.caption)
                 if candidates.isEmpty {
-                    Text(text("No saved tweaks for this app", "ما في تويكات محفوظة لهالتطبيق")).font(.caption).foregroundStyle(.white.opacity(0.55))
+                    Text(text("No saved tweaks for this app", "ما في تويكات محفوظة لهالتطبيق")).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
                 }
                 ForEach(candidates, id: \.1.id) { project, version in
                     Button {
@@ -244,7 +244,7 @@ struct ForgeFeaturesView: View {
             DisclosureGroup(text("Crash repair", "إصلاح بعد الكراش")) {
                 VStack(alignment: .leading, spacing: 8) {
                     Toggle(text("Opt in to assisted crash repair", "تفعيل إصلاح الكراش بموافقتي"), isOn: $repairOptIn)
-                    Text(text("No automatic crash access or guard reset. Import a fresh inspector capture for this exact tweak with known enabled guard. Paste your crash diagnostic, review redaction, and explicitly send. Maximum 3 server attempts per stable chain. Repairs require review and never auto-install.", "ما في قراءة كراش تلقائية ولا إعادة تفعيل للحماية. استورد التقاط جديد لنفس التويك وحمايته شغّالة. الصق سجل الكراش، راجع إخفاء البيانات ووافق عالإرسال. أقصى شي ٣ محاولات للسلسلة. الإصلاح للمراجعة وبدون تثبيت تلقائي.")).font(.caption).foregroundStyle(.white.opacity(0.6))
+                    Text(text("No automatic crash access or guard reset. Import a fresh inspector capture for this exact tweak with known enabled guard. Paste your crash diagnostic, review redaction, and explicitly send. Maximum 3 server attempts per stable chain. Repairs require review and never auto-install.", "ما في قراءة كراش تلقائية ولا إعادة تفعيل للحماية. استورد التقاط جديد لنفس التويك وحمايته شغّالة. الصق سجل الكراش، راجع إخفاء البيانات ووافق عالإرسال. أقصى شي ٣ محاولات للسلسلة. الإصلاح للمراجعة وبدون تثبيت تلقائي.")).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     if repairOptIn {
                         TextEditor(text: $crashLog).frame(height: 90).scrollContentBackground(.hidden).background(Color.black.opacity(0.2))
                         Button(text("Preview sanitized diagnostic", "معاينة السجل بعد إخفاء البيانات")) {

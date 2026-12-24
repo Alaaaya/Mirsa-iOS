@@ -494,7 +494,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
             HStack(spacing: 12) {
                 HStack(spacing: 9) {
                     ForEach(0..<pages, id: \.self) { i in
-                        Circle().fill(.white.opacity(i == page ? 1 : 0.4)).frame(width: 7, height: 7)
+                        Circle().fill(MirsaPalette.textPrimary.opacity(i == page ? 1 : 0.4)).frame(width: 7, height: 7)
                             .onTapGesture { withAnimation { page = i } }
                     }
                 }
@@ -520,7 +520,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, 7)
                 .background(.ultraThinMaterial.opacity(0.8), in: Capsule())
-                .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 0.5))
+                .overlay(Capsule().stroke(MirsaPalette.textPrimary.opacity(0.18), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
             .disabled(editing)
@@ -546,7 +546,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
         .padding(.horizontal, 16)
         .frame(maxWidth: .infinity, minHeight: side + 32)
         .background(RoundedRectangle(cornerRadius: 38, style: .continuous).fill(.ultraThinMaterial.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 38, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 0.6))
+        .overlay(RoundedRectangle(cornerRadius: 38, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.16), lineWidth: 0.6))
         .dropDestination(for: String.self) { items, _ in
             guard editing, let id = items.first, known.contains(id), !dockIDs.contains(id) else { return false }
             appendToDock(id)
@@ -562,7 +562,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
         case MirsaIPhoneSystem.settings:
             // Mirsa's Aurora accent instead of the stock gray, white gear.
             MirsaPalette.accentGradient
-                .overlay(Image(systemName: "gearshape.fill").font(.system(size: side * 0.62)).foregroundStyle(.white))
+                .overlay(Image(systemName: "gearshape.fill").font(.system(size: side * 0.62)).foregroundStyle(MirsaPalette.onAccent))
         case MirsaIPhoneSystem.downloads:
             LinearGradient(colors: [Color(red: 0.25, green: 0.62, blue: 1), Color(red: 0.05, green: 0.38, blue: 0.95)], startPoint: .top, endPoint: .bottom)
                 .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: side * 0.55)).foregroundStyle(.white))
@@ -620,7 +620,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
         let mini = (side - 2 * pad - 2 * gap) / 3
         return RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
             .fill(.ultraThinMaterial)
-            .overlay(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.14), lineWidth: 0.5))
             .frame(width: side, height: side)
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: gap) {
@@ -766,14 +766,14 @@ struct MirsaIPhoneHome<Menu: View>: View {
                     .accessibilityIdentifier("iphone-folder-name-field")
                 if !f.name.isEmpty {
                     Button { renameFolder(token, to: "") } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.6))
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(MirsaIPhoneText.cancel)
                 }
             }
             .padding(.horizontal, 14).frame(height: 48)
-            .background(.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(MirsaPalette.textPrimary.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         } else {
             Text(folderName(f)).font(.system(size: 32, weight: .bold)).lineLimit(1)
                 .shadow(color: .black.opacity(0.3), radius: 3)
@@ -850,21 +850,21 @@ struct MirsaIPhoneHome<Menu: View>: View {
         return VStack(spacing: 18) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.white.opacity(0.7))
+                    Image(systemName: "magnifyingglass").foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
                     TextField(MirsaIPhoneText.search, text: $query).focused($searchFocused).submitLabel(.search)
                         .accessibilityIdentifier("iphone-home-search-field")
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.white.opacity(0.6)) } }
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textPrimary.opacity(0.6)) } }
                 }
                 .padding(.horizontal, 12).frame(height: 40)
-                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(MirsaPalette.textPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Button { searchFocused = false; withAnimation(.easeOut(duration: 0.2)) { searching = false } } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 40)
-                        .background(.white.opacity(0.14), in: Circle())
+                        .background(MirsaPalette.textPrimary.opacity(0.14), in: Circle())
                 }.accessibilityLabel(ForgeChatText.cancel)
             }
             .padding(.horizontal, 18).padding(.top, 14)
             if hits.isEmpty {
-                Text(MirsaIPhoneText.noResults).font(.title3.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).padding(.top, 40)
+                Text(MirsaIPhoneText.noResults).font(.title3.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)).padding(.top, 40)
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 16) {

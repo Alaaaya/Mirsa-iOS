@@ -290,8 +290,12 @@ struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
     var glassID: String? = nil
     var glassNamespace: Namespace.ID? = nil
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
+        if MirsaTheme.from(themeRaw).isSkin {
+            // Sky Glass, Pearl and Royal Black draw their own dock surface (no native glass).
+            content.background { MirsaSkinDockSurface(shape: shape, skin: MirsaTheme.from(themeRaw), reduceTransparency: solid) }
+        } else if #available(iOS 26.0, *) {
             if let glassID, let glassNamespace {
                 content
                     .glassEffect(.regular.interactive(), in: shape)
@@ -307,6 +311,48 @@ struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
                     .shadow(color: .black.opacity(light ? 0.10 : 0.30), radius: 14, y: 7)
                     .allowsHitTesting(false)
             }
+        }
+    }
+}
+
+
+/// The dock surface of the Hark themes. Same shapes and colours as the Hark build.
+struct MirsaSkinDockSurface<S: InsettableShape>: View {
+    let shape: S
+    let skin: MirsaTheme
+    let reduceTransparency: Bool
+    var body: some View {
+        switch skin {
+        case .skyGlass:
+            // Frosted material, white 14% to 8% body, top gloss, bright top-left rim, blue shadow.
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(reduceTransparency ? MirsaSkinTokens.Sky.solidGlass.opacity(0.95)
+                                                       : MirsaSkinTokens.Sky.deep.opacity(0.18)))
+                .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)],
+                                                   startPoint: .top, endPoint: .bottom)))
+                .overlay(shape.strokeBorder(LinearGradient(stops: [
+                    .init(color: Color.white.opacity(0.75), location: 0),
+                    .init(color: Color.white.opacity(0.14), location: 0.5),
+                    .init(color: Color.white.opacity(0.42), location: 1),
+                ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+                .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(0.38), radius: 16, y: 8)
+                .allowsHitTesting(false)
+        case .onyx:
+            // Black glass capsule with a faint white rim and a deep shadow.
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D, opacity: reduceTransparency ? 1 : 0.74),
+                                                            Color(skinHex: 0x080809, opacity: reduceTransparency ? 1 : 0.86)],
+                                                   startPoint: .top, endPoint: .bottom)))
+                .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.08)],
+                                                           startPoint: .top, endPoint: .bottom), lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.7), radius: 18, y: 8)
+                .allowsHitTesting(false)
+        default:
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill(Color.white.opacity(reduceTransparency ? 0.96 : 0.80)))
+                .overlay(shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1))
+                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.14), radius: 16, y: 7)
+                .allowsHitTesting(false)
         }
     }
 }

@@ -35,7 +35,7 @@ struct NoProfileShortcutGuide: View {
                 ShortcutAssetsSheet(text: guide, icon: UIImage(contentsOfFile: AppsStore.iconURL(app.id).path))
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
     }
 }
 

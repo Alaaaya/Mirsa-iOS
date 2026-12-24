@@ -133,7 +133,7 @@ struct EncryptedAppsTab: View {
                                       storeAccount.updateAccount(nil); storeViewID = UUID()
                                       showingAppStore = true } })
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $picking) {
             DocumentPickerView(allowedContentTypes: [UTType(filenameExtension: "ipa") ?? .data]) { url in
@@ -462,9 +462,9 @@ struct EncryptedAppsTab: View {
                     .buttonStyle(.mirsaPress)
                     .accessibilityIdentifier("store-now-pause-resume")
                     Button { StoreHaptics.delete(); transferControl.discardCurrent() } label: {
-                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
+                        Image(systemName: "xmark").font(.system(size: 15, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary)
                             .frame(width: 38, height: 38)
-                            .background(Circle().fill(Color.white.opacity(0.12)))
+                            .background(Circle().fill(MirsaPalette.textPrimary.opacity(0.12)))
                     }
                     .buttonStyle(.mirsaPress)
                     .accessibilityLabel(tr("Cancel", "إلغاء", ckb: "هەڵوەشاندنەوە", kmr: "Betal"))
@@ -842,7 +842,7 @@ struct EncryptedAppsTab: View {
                 .frame(width: 40, height: 40)
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(StoreGallery.violet.opacity(0.25)))
             VStack(alignment: .leading, spacing: 6) {
-                Text(store.busy ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(2)
+                Text(store.busy ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2)
                 StoreGalleryThinBar(fraction: decrypting ? store.decryptProgress : nil)
                 if decrypting, let time = store.decryptTimeLine {
                     Text(time).font(.system(size: 12).monospacedDigit()).foregroundStyle(StoreGallery.secondary).lineLimit(1)
@@ -850,7 +850,7 @@ struct EncryptedAppsTab: View {
             }
             if decrypting {
                 Text("\(store.decryptPercent)%")
-                    .font(.system(size: 13, weight: .bold).monospacedDigit()).foregroundStyle(.white)
+                    .font(.system(size: 13, weight: .bold).monospacedDigit()).foregroundStyle(MirsaPalette.textPrimary)
             } else {
                 Text(storeText("Loading", "عم يحمّل", de: "Lädt", ckb: "بارکردن", kmr: "Tê barkirin"))
                     .font(.system(size: 12)).foregroundStyle(StoreGallery.secondary)
@@ -880,7 +880,7 @@ struct EncryptedAppsTab: View {
     private var benefitsCard: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             Text(t("What you get", "شو بتستفيد", "چی بەدەست دێنیت", "Tu çi werdigirî"))
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             benefitRow("clock.arrow.circlepath",
                        t("Keep a copy of an app you bought: an older version you like, or an app removed from the App Store.",
                          "احتفظ بنسخة من تطبيق اشتريته: نسخة قديمة بتحبها، أو تطبيق انشال من App Store.",
@@ -960,7 +960,7 @@ struct EncryptedAppsTab: View {
         VStack(spacing: MirsaSpacing.s) {
             Image(systemName: "lock.doc").font(.largeTitle).foregroundStyle(MirsaPalette.textTertiary)
             Text(t("No encrypted IPAs yet", "لسّا ما في IPA مشفّرة", "هێشتا هیچ IPAیەکی شفرەکراو نییە", "Hêj IPA ya şîfrekirî tune"))
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             Text(t("Import an App Store IPA from Files.",
                    "استورد IPA من App Store من الملفات.",
                    "IPAیەکی App Store لە Files هاوردە بکە.",
@@ -1030,10 +1030,10 @@ private struct EncryptedEntryCard: View {
                 }
                 .frame(width: 56, height: 56)
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(MirsaPalette.textPrimary.opacity(0.16), lineWidth: 0.8))
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(entry.name).font(.system(size: 16, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                        Text(entry.name).font(.system(size: 16, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                         stateBadge
                     }
                     Text("\(entry.version) · \(ByteCountFormatter.string(fromByteCount: entry.sizeBytes, countStyle: .file))")
@@ -1139,11 +1139,11 @@ private struct EncryptedEntryCard: View {
                     Image(systemName: "xmark.octagon.fill").foregroundStyle(StoreLuxe.failed)
                     Text(storeText("The last install did not finish.", "آخر تثبيت ما كمل.", de: "Die letzte Installation wurde nicht abgeschlossen.",
                                    ckb: "دوایین دامەزراندن تەواو نەبوو.", kmr: "Sazkirina dawî neqediya."))
-                        .font(MirsaFont.caption).foregroundStyle(.white)
+                        .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textPrimary)
                     Spacer(minLength: 0)
                     Button { onInstall() } label: {
                         Label(storeText("Retry", "إعادة المحاولة", de: "Erneut", ckb: "دووبارە", kmr: "Dîsa"), systemImage: "arrow.clockwise")
-                            .font(MirsaFont.button).foregroundStyle(.white)
+                            .font(MirsaFont.button).foregroundStyle(MirsaPalette.textPrimary)
                             .padding(.horizontal, 12).frame(height: 32)
                             .background(StoreLuxe.failed.opacity(0.85), in: Capsule())
                     }
@@ -1441,7 +1441,7 @@ private struct PackageEntryRow: View {
             .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8))
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.name).font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(2)
+                Text(entry.name).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2)
                 HStack(spacing: 6) {
                     Text("\(entry.version) · \(ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file))")
                         .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textSecondary)

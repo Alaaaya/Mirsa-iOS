@@ -74,11 +74,11 @@ struct ForgeBlackBoxCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Toggle(ForgeBlackBoxText.toggle, isOn: Binding(get: { on }, set: { change($0) })).font(.subheadline.bold()).disabled(busy || (!on && !caps.blackbox))
             ForgeFeatureGuide(.blackbox)
-            Text(ForgeBlackBoxText.privacy).font(.caption2).foregroundStyle(.white.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
+            Text(ForgeBlackBoxText.privacy).font(.caption2).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6)).fixedSize(horizontal: false, vertical: true)
             if !caps.blackbox && !on { Text(ForgeBlackBoxText.unavailable).font(.caption2).foregroundStyle(.orange) }
             if let error { Text(error).font(.caption2).foregroundStyle(.orange) }
         }
-        .padding(14).foregroundStyle(.white).appsGlass(cornerRadius: MirsaRadius.l)
+        .padding(14).foregroundStyle(MirsaPalette.textPrimary).appsGlass(cornerRadius: MirsaRadius.l)
         .task { caps = await ForgeRepairGate.fetch() }
     }
     private func change(_ v: Bool) {

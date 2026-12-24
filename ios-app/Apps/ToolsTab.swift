@@ -63,7 +63,7 @@ struct ToolsTab: View {
                 AuroraBackground().ignoresSafeArea()
             }
         }
-        .preferredColorScheme(section == .store ? storeTheme.colorScheme : .dark)
+        .preferredColorScheme(section == .store ? storeTheme.colorScheme : MirsaPalette.scheme)
         .preference(key: ToolsStoreActiveKey.self, value: section == .store)
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("mirsa.wallpaper.imported.open"))) { _ in
             section = .wallpapers

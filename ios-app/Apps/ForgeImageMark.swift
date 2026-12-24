@@ -30,7 +30,7 @@ struct ForgeImageMarkView: View {
                 .frame(maxWidth: .infinity)
             }
             .frame(height: 260)
-            Text(Self.hint).font(.caption).foregroundStyle(.white.opacity(0.55))
+            Text(Self.hint).font(.caption).foregroundStyle(MirsaPalette.textPrimary.opacity(0.55))
             if region != nil { Button(tr("Clear mark", "امسح العلامة", ckb: "نیشانە بسڕەوە", kmr: "Nîşanê jê bibe")) { region = nil } }
         }
     }

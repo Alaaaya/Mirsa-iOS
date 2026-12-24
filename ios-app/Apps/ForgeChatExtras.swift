@@ -205,14 +205,14 @@ struct ForgeChatQuote: View {
                 RoundedRectangle(cornerRadius: 2).fill(ref.fromUser ? AnyShapeStyle(MirsaPalette.accentGradient) : AnyShapeStyle(MirsaChatTheme.blue)).frame(width: 3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(ref.fromUser ? ForgeChatExtrasText.replyToYou : ForgeChatExtrasText.replyToMirsa).font(.system(size: 11, weight: .semibold)).foregroundStyle(MirsaChatTheme.muted)
-                    Text(exists ? ref.snippet : ForgeChatExtrasText.originalGone).font(.system(size: 13)).foregroundStyle(.white.opacity(exists ? 0.85 : 0.5)).lineLimit(1)
+                    Text(exists ? ref.snippet : ForgeChatExtrasText.originalGone).font(.system(size: 13)).foregroundStyle(MirsaPalette.textPrimary.opacity(exists ? 0.85 : 0.5)).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             .frame(maxWidth: 260, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(MirsaPalette.textPrimary.opacity(0.08)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.08), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
         .disabled(!exists)
@@ -232,11 +232,11 @@ struct ForgeChatComposerContext: View {
             RoundedRectangle(cornerRadius: 2).fill(MirsaPalette.accentGradient).frame(width: 3, height: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(MirsaChatTheme.muted)
-                Text(line).font(.system(size: 14)).foregroundStyle(.white).lineLimit(1)
+                Text(line).font(.system(size: 14)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
             }
             Spacer(minLength: 0)
             Button(action: onCancel) {
-                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+                Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
                     .frame(width: 28, height: 28).background(.ultraThinMaterial, in: Circle())
             }
             .accessibilityLabel(ForgeChatText.cancel).accessibilityIdentifier("chat-context-cancel")
@@ -253,7 +253,7 @@ struct ForgeChatReactionChip: View {
         Text(emoji).font(.system(size: 15))
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(Capsule().fill(.ultraThinMaterial))
-            .overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.5))
+            .overlay(Capsule().stroke(MirsaPalette.textPrimary.opacity(0.14), lineWidth: 0.5))
             .accessibilityIdentifier("chat-reaction")
     }
 }
@@ -270,8 +270,8 @@ struct ForgeChatSwipeToReply: ViewModifier {
             .overlay(alignment: .leading) {
                 if dx > 4 {
                     Image(systemName: "arrowshape.turn.up.left.fill").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 30, height: 30)
-                        .background(Circle().fill(.white.opacity(armed ? 0.25 : 0.1)))
+                        .foregroundStyle(MirsaPalette.textPrimary).frame(width: 30, height: 30)
+                        .background(Circle().fill(MirsaPalette.textPrimary.opacity(armed ? 0.25 : 0.1)))
                         .scaleEffect(armed ? 1.1 : 0.85).opacity(Double(min(1, dx / 50)))
                         .offset(x: dx - 36)
                 }
@@ -379,7 +379,7 @@ struct ForgeChatMessageMenu: View {
                 if showHint {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "hand.tap").foregroundStyle(MirsaPalette.accentGradient)
-                        Text(ForgeChatExtrasText.reactionsHint).font(.footnote).foregroundStyle(.white.opacity(0.92))
+                        Text(ForgeChatExtrasText.reactionsHint).font(.footnote).foregroundStyle(MirsaPalette.textPrimary.opacity(0.92))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9).frame(maxWidth: 300, alignment: .leading)
@@ -404,7 +404,7 @@ struct ForgeChatMessageMenu: View {
                     .scaleEffect(shown ? 1 : 0.6, anchor: target.isUser ? .bottomTrailing : .bottomLeading).opacity(shown ? 1 : 0)
                     .accessibilityIdentifier("chat-reaction-bar")
                 }
-                Text(target.text.isEmpty ? "📎" : target.text).font(.system(size: 16)).foregroundStyle(.white).lineLimit(8)
+                Text(target.text.isEmpty ? "📎" : target.text).font(.system(size: 16)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(8)
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background {
                         if target.isUser { RoundedRectangle(cornerRadius: 22, style: .continuous).fill(MirsaPalette.accentGradient) }

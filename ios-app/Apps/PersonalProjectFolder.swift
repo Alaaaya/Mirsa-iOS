@@ -150,7 +150,7 @@ struct PersonalProjectFolderBrowser: View {
                     }
                 }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
     }
 }

@@ -73,7 +73,7 @@ struct ForgeChatInjectSheet: View {
                 }
             }
         }
-        .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .onDisappear {
             close(handedOff)
             // The certificate path reuses the existing «Attach to project» sheet,

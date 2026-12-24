@@ -1235,7 +1235,7 @@ struct PersonalCertificateView: View {
                 Spacer()
                 Image(systemName: done ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(done ? Color.green : Color.secondary)
             }
-            .padding(14).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .padding(14).background(MirsaPalette.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(border(done))
         }.buttonStyle(.mirsaPress)
     }
@@ -1255,7 +1255,7 @@ struct PersonalCertificateView: View {
                 Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill").foregroundStyle(.secondary)
             }.buttonStyle(.mirsaPress)
         }
-        .padding(14).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(14).background(MirsaPalette.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(border(passwordFocused))
     }
     private func savedCard(_ item: PersonalIdentityVault.SavedIdentity) -> some View {

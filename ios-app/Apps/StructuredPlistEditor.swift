@@ -93,7 +93,7 @@ struct StructuredPlistEditor: View {
         .alert(label("Staged with warnings"), isPresented: $showWarnings) {
             Button(label("OK")) { dismiss() }
         } message: { Text(warnings.joined(separator: "\n")) }
-        .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .task {
             do {
                 if case .plist(let doc) = try manager.read(entry.path) { document = doc; raw = try doc.xmlText() }
@@ -290,7 +290,7 @@ private struct PlistValueSheet: View {
                     }
                 }
             }
-        }.preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+        }.preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         .onAppear { key = item.key; type = item.type; text = item.text }
     }
 }

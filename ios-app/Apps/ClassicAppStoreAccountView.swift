@@ -114,7 +114,7 @@ struct ClassicAppStoreAccountView: View {
                     if searchOnly { searchHeader }
                     if !searchOnly {
                         Text(t("My App Store", "حسابي بالـApp Store", "ئەپستۆری من", "App Store ya min"))
-                            .font(MirsaFont.pageTitle).foregroundStyle(.white)
+                            .font(MirsaFont.pageTitle).foregroundStyle(MirsaPalette.textPrimary)
                         infoCard
                     }
                     if let account { signedInCards(account) }
@@ -134,7 +134,7 @@ struct ClassicAppStoreAccountView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AuroraBackground().ignoresSafeArea())
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .task {
             #if DEBUG
@@ -157,7 +157,7 @@ struct ClassicAppStoreAccountView: View {
                 .navigationTitle(t("Search storefront", "متجر البحث", "ستۆری گەڕان", "Stoya lêgerînê"))
                 .toolbar { Button(t("Done", "تمام", "تەواو", "Temam")) { showCountries = false } }
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
         }
         .onChange(of: busy) { _, value in busySince = value == nil ? nil : (busySince ?? Date()) }
         .confirmationDialog(StoreFeatureText.osConfirmTitle, isPresented: Binding(get: { pendingOS != nil }, set: { if !$0 { pendingOS = nil } }), titleVisibility: .visible) {
@@ -294,7 +294,7 @@ struct ClassicAppStoreAccountView: View {
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             Label(t("Step 2: Apple verification code", "الخطوة 2: رمز تحقق Apple", "هەنگاوی ٢: کۆدی پشتڕاستکردنەوەی Apple", "Gava 2: Koda piştrastkirinê ya Apple"),
                   systemImage: "number.circle.fill")
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             Text(t("Apple is asking for a 6-digit code before it finishes signing you in. Open the code on another device already signed in to this Apple Account, then type it below.",
                    "Apple عم تطلب رمز من 6 أرقام قبل ما تكمّل الدخول. افتح الرمز عجهاز تاني مسجّل فيه نفس حساب Apple واكتبو تحت.",
                    "Apple پێش تەواوکردنی چوونەژوورەوە کۆدێکی ٦ ژمارەیی دەخوازێت. کۆدەکە لە ئامێرێکی تر بکەرەوە کە بەم ئەکاونتی Apple ەوە چووەتە ژوورەوە و لە خوارەوە بینووسە.",
@@ -321,7 +321,7 @@ struct ClassicAppStoreAccountView: View {
     private var signInCard: some View {
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             Text(t("Apple Account", "حساب Apple", "ئەکاونتی Apple", "Hesabê Apple"))
-                .font(MirsaFont.cardTitle).foregroundStyle(.white)
+                .font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
             TextField(t("Apple Account email", "إيميل حساب Apple", "ئیمەیڵی ئەکاونتی Apple", "E-nameya hesabê Apple"), text: $email)
                 .keyboardType(.emailAddress).textContentType(.username).textInputAutocapitalization(.never)
                 .autocorrectionDisabled().focused($focus).fieldStyle()
@@ -350,7 +350,7 @@ struct ClassicAppStoreAccountView: View {
         if !searchOnly {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(a.name.isEmpty ? a.email : a.name).font(MirsaFont.cardTitle).foregroundStyle(.white)
+                    Text(a.name.isEmpty ? a.email : a.name).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
                     Text("\(a.email) · \(a.country.uppercased())").font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                 }
                 Spacer()
@@ -373,7 +373,7 @@ struct ClassicAppStoreAccountView: View {
                 .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
         }
         if !results.isEmpty {
-            Text(t("Results", "النتائج", "ئەنجامەکان", "Encam")).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+            Text(t("Results", "النتائج", "ئەنجامەکان", "Encam")).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
         }
         // Lazy like the new store: a long result list no longer builds every row (and its artwork) up front.
         LazyVStack(alignment: .leading, spacing: MirsaSpacing.m) {
@@ -430,7 +430,7 @@ struct ClassicAppStoreAccountView: View {
     private var searchHeader: some View {
         HStack(alignment: .center) {
             Text(t("Search", "بحث", "گەڕان", "Lêgerîn"))
-                .font(MirsaFont.pageTitle).foregroundStyle(.white)
+                .font(MirsaFont.pageTitle).foregroundStyle(MirsaPalette.textPrimary)
             Spacer()
             Button(action: onOpenAccount) {
                 ClassicAppStoreAvatar(text: account?.name ?? "", size: 38)
@@ -456,7 +456,7 @@ struct ClassicAppStoreAccountView: View {
                 TextField(t("App name, App ID or link", "اسم التطبيق أو App ID أو الرابط", "ناوی ئەپ، App ID یان بەستەر", "Navê sepanê, App ID an girêdan"), text: $term)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .submitLabel(.search).onSubmit { search() }.focused($focus)
-                    .disabled(busy != nil).foregroundStyle(.white)
+                    .disabled(busy != nil).foregroundStyle(MirsaPalette.textPrimary)
                     .accessibilityIdentifier("store-search-input")
                 if !term.isEmpty {
                     Button { exitSearchToMain() } label: { Image(systemName: "xmark.circle.fill") }
@@ -534,7 +534,7 @@ struct ClassicAppStoreAccountView: View {
         VStack(spacing: 0) {
             HStack {
                 Text(t("Recent searches", "عمليات البحث الأخيرة", "گەڕانەکانی ئەم دواییە", "Lêgerînên dawî"))
-                    .font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                    .font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
                 if !StoreRecentSearches.read(recentSearchData).isEmpty {
                     Button(t("Clear", "مسح", "سڕینەوە", "Paqij bike")) { recentSearchData = Data() }
@@ -574,7 +574,7 @@ struct ClassicAppStoreAccountView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(discoveryGenreTitle).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                        Text(discoveryGenreTitle).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                         Text(AppStoreCountry.label(effectiveCountry) + " · " + t("Top free · Apple", "الأكثر تنزيلاً مجاناً · Apple", "بێبەرامبەر · Apple", "Belaş · Apple"))
                             .font(MirsaFont.caption).foregroundStyle(MirsaPalette.textTertiary)
                     }
@@ -614,8 +614,8 @@ struct ClassicAppStoreAccountView: View {
                                         }
                                         .frame(width: 92, height: 92)
                                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
-                                        Text(app.name).font(MirsaFont.secondary).foregroundStyle(.white)
+                                        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(MirsaPalette.textPrimary.opacity(0.1), lineWidth: 0.5))
+                                        Text(app.name).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textPrimary)
                                             .lineLimit(2).multilineTextAlignment(.leading).frame(width: 92, alignment: .leading)
                                     }.contentShape(Rectangle())
                                 }.buttonStyle(.plain).disabled(busy != nil)
@@ -627,7 +627,7 @@ struct ClassicAppStoreAccountView: View {
             }.accessibilityIdentifier("store-top-free")
             VStack(alignment: .leading, spacing: 14) {
                 Text(t("Browse by category", "تصفح حسب الفئة", "بەپێی پۆل بگەڕێ", "Li gorî kategoriyê bigere"))
-                    .font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                    .font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                     categoryTile(6014, title: t("Games", "الألعاب", "یاری", "Lîstik"), icon: "gamecontroller.fill", colors: [Color(red: 0.42, green: 0.30, blue: 0.88), Color(red: 0.24, green: 0.17, blue: 0.52)])
                     categoryTile(6007, title: t("Productivity", "الإنتاجية", "بەرهەمهێنان", "Berhemdarî"), icon: "checkmark.seal.fill", colors: [Color(red: 0.13, green: 0.53, blue: 0.94), Color(red: 0.10, green: 0.28, blue: 0.64)])
@@ -666,7 +666,7 @@ struct ClassicAppStoreAccountView: View {
             }
             .foregroundStyle(.white).padding(16).frame(maxWidth: .infinity, minHeight: 104, alignment: .bottomLeading)
             .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(discoveryGenre == genre ? 0.8 : 0.12), lineWidth: discoveryGenre == genre ? 2 : 0.5))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(MirsaPalette.textPrimary.opacity(discoveryGenre == genre ? 0.8 : 0.12), lineWidth: discoveryGenre == genre ? 2 : 0.5))
             .contentShape(RoundedRectangle(cornerRadius: 18))
         }.buttonStyle(.plain).disabled(busy != nil || discoveryGenre == genre)
         .accessibilityIdentifier("store-genre-\(genre)")
@@ -747,7 +747,7 @@ struct ClassicAppStoreAccountView: View {
                 HStack(spacing: MirsaSpacing.s) {
                     artwork(app, size: 64)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(app.name).font(MirsaFont.cardTitle).foregroundStyle(.white).lineLimit(2)
+                        Text(app.name).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary).lineLimit(2)
                             if removedResults.contains(app.id) {
                                 Text(storeText("Removed", "مُزال", de: "Entfernt", ckb: "لابراو", kmr: "Rakirin"))
                                     .font(MirsaFont.badge).foregroundStyle(Color.red)
@@ -764,7 +764,7 @@ struct ClassicAppStoreAccountView: View {
             .accessibilityHint(t("Opens the app page", "بيفتح صفحة التطبيق", "پەڕەی ئەپەکە دەکاتەوە", "Rûpela sepanê vedike"))
             Button { if inlineActive(app, get: false) { cancelInline() } else { guardedStart(app, acquire: false) } } label: {
                 Group { if inlineActive(app, get: false) { inlineIndicator } else { Text(app.platform == .mac ? MirsaStoreError.macDownloadUnsupported.localizedDescription : canDownload(app) ? t("Download", "تنزيل", "داگرتن", "Daxe") : t("Not in account store", "مو بمتجر حسابك", "لە ستۆرەکەت نییە", "Ne li stoya te ye"))
-                    .font(MirsaFont.button).foregroundStyle(.white)
+                    .font(MirsaFont.button).foregroundStyle(MirsaPalette.onAccent)
                     .padding(.horizontal, 16).frame(height: 34)
                     .background(Capsule().fill(MirsaPalette.accentGradient))
                     }
@@ -817,7 +817,7 @@ struct ClassicAppStoreAccountView: View {
         HStack(alignment: .top, spacing: MirsaSpacing.m) {
             artwork(app, size: 96)
             VStack(alignment: .leading, spacing: 4) {
-                Text(app.name).font(.title2.weight(.bold)).foregroundStyle(.white).lineLimit(3)
+                Text(app.name).font(.title2.weight(.bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(3)
                 Text(t("Version ", "الإصدار ", "وەشان ", "Guherto ") + app.version)
                     .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                 Text(app.bundleID).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)
@@ -874,7 +874,7 @@ struct ClassicAppStoreAccountView: View {
         }
         .padding(MirsaSpacing.card).frame(maxWidth: .infinity, alignment: .leading).mirsaCard()
 
-        Text(t("Older versions", "نسخ أقدم", "وەشانە کۆنەکان", "Guhertoyên kevn")).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+        Text(t("Older versions", "نسخ أقدم", "وەشانە کۆنەکان", "Guhertoyên kevn")).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
             .padding(.top, MirsaSpacing.xs)
         VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             versionRow(key: key, id: nil, title: t("Latest", "الأحدث", "نوێترین", "Ya herî nû"), subtitle: app.version)
@@ -932,7 +932,7 @@ struct ClassicAppStoreAccountView: View {
         } label: {
             HStack(spacing: MirsaSpacing.s) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(MirsaFont.body).foregroundStyle(.white).lineLimit(1)
+                    Text(title).font(MirsaFont.body).foregroundStyle(MirsaPalette.textPrimary).lineLimit(1)
                     Text(subtitle).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -1522,6 +1522,6 @@ extension ClassicAppStoreAccountView {
 private extension View {
     func fieldStyle() -> some View {
         self.padding(12).background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
-            .foregroundStyle(.white)
+            .foregroundStyle(MirsaPalette.textPrimary)
     }
 }

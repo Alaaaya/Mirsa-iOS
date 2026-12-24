@@ -165,7 +165,7 @@ struct DonateView: View {
                             .font(.subheadline)
                     }
                     .padding(MirsaSpacing.card)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(MirsaPalette.onAccent)
                     .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
                 }
 
@@ -656,11 +656,28 @@ struct ContentView: View {
         vm.selectedTab == .sources || (vm.selectedTab == .pairing && toolsStoreActive)
     }
     private var lightSourcesDock: Bool {
-        usesSourcesBackdrop && sourceThemeRaw == SourcesTheme.light.rawValue
+        // Sky Glass / Pearl override the Sources sub-theme (SourcesTheme.isLight follows them).
+        usesSourcesBackdrop && (SourcesTheme(rawValue: sourceThemeRaw) ?? .aurora).isLight
+    }
+    private var skin: MirsaTheme { MirsaTheme.from(theme) }
+    /// Window appearance: Pearl is light everywhere; Sources/Tools Store "Light" stays light too.
+    private var lightWindow: Bool { lightSourcesDock || skin.isLight }
+    /// The theme the tab host is currently built with. Most screens read MirsaPalette
+    /// statically, so a new theme is applied by rebuilding the host once (see MirsaThemeRefresh).
+    @State private var appliedTheme = MirsaTheme.current.rawValue
+
+    private func applyThemeIfNeeded() {
+        guard appliedTheme != theme else { return }
+        MirsaChrome.apply()
+        MirsaChrome.forceWindowsLeftToRight()
+        appliedTheme = theme
     }
 
     @ViewBuilder private var windowBackdrop: some View {
-        if usesSourcesBackdrop {
+        if skin.isSkin {
+            // Sky Glass / Pearl: one backdrop for every tab, the App Store and Sources included.
+            MirsaSkinBackground(theme: skin)
+        } else if usesSourcesBackdrop {
             SourcesThemeBackground(theme: SourcesTheme(rawValue: sourceThemeRaw) ?? .aurora)
         } else if vm.selectedTab == .encrypted && newStoreStyle {
             StoreGalleryBackground()
@@ -725,6 +742,8 @@ struct ContentView: View {
                     .accessibilityIdentifier("personal-hub-root")
             }
         }
+        // Rebuilt once when a new theme is applied, so every screen picks up its tokens.
+        .id(appliedTheme)
         // The dock animates its selection pill, not the retained NavigationStacks.
         // Inheriting its spring shrinks/fades the old stack over the new UIKit bar.
         // Suppress only selection-change animation inside the content host.
@@ -753,7 +772,14 @@ struct ContentView: View {
         .modifier(MirsaWindowBackdropHost())
         .background { windowBackdrop.ignoresSafeArea() }
         .onAppear { loadedTabs.insert(vm.selectedTab) }
-        .onChange(of: vm.selectedTab) { _, t in loadedTabs.insert(t) }
+        .onChange(of: vm.selectedTab) { _, t in
+            loadedTabs.insert(t)
+            // A theme picked somewhere without a close hook applies on the next tab switch.
+            applyThemeIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MirsaThemeRefresh.applyNotification)) { _ in
+            applyThemeIfNeeded()
+        }
         .environment(\.layoutDirection, .leftToRight)
         .animation(MirsaMotion.select, value: keyboardVisibility.isVisible)
         .overlay(alignment: .topLeading) {
@@ -768,7 +794,7 @@ struct ContentView: View {
         // UIVisualEffect materials resolve from the hosting window's appearance.
         // A child colorScheme environment alone leaves the dock's UIKit blur dark.
         // Scope the window preference to the active page, not retained hidden tabs.
-        .preferredColorScheme(lightSourcesDock ? .light : .dark)
+        .preferredColorScheme(lightWindow ? .light : .dark)
         .onPreferenceChange(ToolsStoreActiveKey.self) { toolsStoreActive = $0 }
         .onPreferenceChange(WallpaperMakerFocusKey.self) { wallpaperMakerFocused = $0 }
         .onOpenURL { url in

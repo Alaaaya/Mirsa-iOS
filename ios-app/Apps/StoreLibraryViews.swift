@@ -85,7 +85,7 @@ struct StoreLibraryToolsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .task {
             notify = UserDefaults.standard.bool(forKey: StoreWishlistNotifications.preference)
             accounts = (try? await MirsaStoreOnDeviceClient.shared.listAccounts()) ?? []
@@ -193,7 +193,7 @@ struct StoreCatalogDetailCard: View {
                         } }
                     }
                 }
-                Text(T.whatsNew).font(MirsaFont.sectionTitle).foregroundStyle(.white)
+                Text(T.whatsNew).font(MirsaFont.sectionTitle).foregroundStyle(MirsaPalette.textPrimary)
                 if let notes = item.notes(forVersion: externalVersionID), !notes.isEmpty {
                     Text(notes).font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                 } else {
