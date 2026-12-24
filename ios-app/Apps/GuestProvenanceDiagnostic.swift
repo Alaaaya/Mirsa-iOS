@@ -9,6 +9,7 @@ import Glibc
 /// Opt-in, read-only provenance export. Never use this report as authorization to repair/delete.
 /// Call off the main thread. Supplying identities is optional; only whitelisted fields survive.
 enum GuestProvenanceDiagnostic {
+    private static let createdUTCFormatter = ISO8601DateFormatter()
     static let targets = ["com.burbn.instagram", "com.atebits.Tweetie2"]
     static let identityKeys = ["id", "version", "location", "installedBundleID", "hasExtensions"]
     static let maxEntries = 256
@@ -149,7 +150,7 @@ enum GuestProvenanceDiagnostic {
             return ["id": id, "included": entries, "payloadHashExcluded": true]
         }
         let bundle = Bundle.main
-        return ["schema": 1, "createdUTC": ISO8601DateFormatter().string(from: Date()),
+        return ["schema": 1, "createdUTC": Self.createdUTCFormatter.string(from: Date()),
                 "hostVersion": bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
                 "hostBuild": bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
                 "targets": activeTargets,

@@ -33,12 +33,18 @@ struct ForgeFixItem: Codable {
               settings.allSatisfy({ $0.key.range(of: "^[A-Za-z_][A-Za-z0-9_]{0,63}$", options: .regularExpression) != nil && $0.title.utf8.count <= 256 })
         else { throw ForgeClient.Failure.message("Invalid fix metadata.") }
     }
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
     static func validDate(_ text: String) -> Bool {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if formatter.date(from: text) != nil { return true }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: text) != nil
+        isoFractional.date(from: text) != nil || isoPlain.date(from: text) != nil
     }
     func validateLibrary(_ bytes: Data) throws {
         try validate()

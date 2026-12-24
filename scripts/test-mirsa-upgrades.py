@@ -8,6 +8,7 @@ APPS = ROOT / "ios-app/Apps"
 preflight = (APPS / "MirsaPreflightCompat.swift").read_text()
 presets = (APPS / "MirsaAppPresets.swift").read_text()
 diag = (APPS / "MirsaOfflineDiagnostics.swift").read_text()
+renewal = (APPS / "MirsaRenewalHealth.swift").read_text()
 style = (APPS / "MirsaStyle.swift").read_text()
 dock = (APPS / "ExpandableGlassDock.swift").read_text()
 
@@ -15,6 +16,7 @@ for name, src in [
     ("MirsaPreflightCompat.swift", preflight),
     ("MirsaAppPresets.swift", presets),
     ("MirsaOfflineDiagnostics.swift", diag),
+    ("MirsaRenewalHealth.swift", renewal),
 ]:
     assert src.count("{") == src.count("}"), f"Unbalanced braces in {name}"
     assert src.count("(") == src.count(")"), f"Unbalanced parens in {name}"
@@ -66,10 +68,16 @@ def iter_tr5_calls(src: str):
             pos += 1
         idx = pos + 1
 
+# Renewal health uses LocalDevVPN (never WireGuard) and classifies expiry cleanly.
+assert "LocalDevVPN" in renewal and "WireGuard" not in renewal
+for status in ["healthy", "expiringSoon", "critical", "expired", "unknown"]:
+    assert f"case {status}" in renewal
+
 for name, src in [
     ("MirsaPreflightCompat.swift", preflight),
     ("MirsaAppPresets.swift", presets),
     ("MirsaOfflineDiagnostics.swift", diag),
+    ("MirsaRenewalHealth.swift", renewal),
 ]:
     calls = list(iter_tr5_calls(src))
     assert calls, f"No tr5 calls found in {name}"

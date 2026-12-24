@@ -258,6 +258,7 @@ enum ChatAttachmentImage {
         return meta
     }
 
+    private static let fixtureISO = ISO8601DateFormatter()
     private func fixtureMeta(_ p: ChatAttachmentPayload) -> ChatAttachmentMeta {
         let size: Int64?
         switch p { case .image(let d, _): size = Int64(d.count); case .text(let d, _, _), .binary(let d, _, _), .audio(let d, _, _): size = Int64(d.count); case .link: size = nil }
@@ -265,7 +266,7 @@ enum ChatAttachmentImage {
         if case .link(let u, _) = p { url = u.absoluteString }
         let mime: String? = { switch p { case .image: return "image/jpeg"; case .text(_, _, let m), .binary(_, _, let m): return m; case .audio: return "audio/mp4"; case .link: return nil } }()
         return ChatAttachmentMeta(id: UUID(), kind: p.kind, name: ChatAttachmentRules.safeName(p.name), mime: mime, size: size, durationMS: { if case .audio(_, _, let ms) = p { return ms }; return nil }(), sha256: { if case .audio(let d, _, _) = p { return SHA256.hash(data: d).map { String(format: "%02x", $0) }.joined() }; return nil }(),
-                                  expiresAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(86_400)), available: true, url: url)
+                                  expiresAt: Self.fixtureISO.string(from: Date().addingTimeInterval(86_400)), available: true, url: url)
     }
 
     /// One request with the chat's existing credentials. Errors are {error:<code>} with 401/403/404/410/422/409/503.

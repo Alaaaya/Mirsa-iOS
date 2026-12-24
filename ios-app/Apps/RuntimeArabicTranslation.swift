@@ -1004,12 +1004,16 @@ struct RuntimeArabicBackendTranslator: RuntimeDictionaryTranslating {
               activation.split(separator: ".", omittingEmptySubsequences: false).count == 3,
               activation.split(separator: ".", omittingEmptySubsequences: false).allSatisfy({ !$0.isEmpty }),
               let installation = value["installationId"], !installation.isEmpty, installation.count <= 128 else { return nil }
-        let formatter = ISO8601DateFormatter()
-        var date = formatter.date(from: expiry)
-        if date == nil { formatter.formatOptions.insert(.withFractionalSeconds); date = formatter.date(from: expiry) }
+        let date = Self.grantISOPlain.date(from: expiry) ?? Self.grantISOFractional.date(from: expiry)
         guard let date, date > now, date.timeIntervalSince(now) <= 90 * 86_400 else { return nil }
         return value
     }
+    private static let grantISOPlain = ISO8601DateFormatter()
+    private static let grantISOFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions.insert(.withFractionalSeconds)
+        return f
+    }()
 }
 
 /// Rejects redirects even to the same host. Streams and caps response bytes before JSON parsing.

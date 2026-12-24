@@ -73,12 +73,18 @@ enum OTAOracleWire {
         guard d >= 0, d == d.rounded(), d <= 9_007_199_254_740_992 else { return nil }
         return n.int64Value
     }
-    static func parseDate(_ s: String) -> Date? {
+    private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
+        return f
+    }()
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
+        return f
+    }()
+    static func parseDate(_ s: String) -> Date? {
+        isoFractional.date(from: s) ?? isoPlain.date(from: s)
     }
     static func session(from data: Data, now: Date = Date()) throws -> OTASession {
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],

@@ -324,9 +324,10 @@ extension ForgeStore {
         v.settings.map { ["key": $0.key, "title": $0.title, "default": $0.default] }
     }
     /// Local identity fields for an exact version of a project (linkage only, never proof of authorship).
+    private static let linkageISO = ISO8601DateFormatter()
     static func linkage(project p: ForgeProject, version v: ForgeVersion) -> [String: Any] {
         var out: [String: Any] = ["projectID": p.id.uuidString, "localVersionID": v.id.uuidString,
-                                  "localVersionCreatedAt": ISO8601DateFormatter().string(from: v.created)]
+                                  "localVersionCreatedAt": linkageISO.string(from: v.created)]
         if let i = p.versions.firstIndex(where: { $0.id == v.id }) { out["localVersionNumber"] = i + 1 }
         return out
     }
