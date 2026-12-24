@@ -183,7 +183,9 @@ struct MirsaRollbackSnapshot: Identifiable, Codable, Equatable, Sendable {
         self.id = UUID()
         self.projectID = projectID
         let clean = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.label = clean.isEmpty ? "Snapshot" : String(clean.prefix(80))
+        self.label = clean.isEmpty
+            ? tr5("Snapshot", "لقطة محفوظة", de: "Sicherung", ckb: "وێنەی پاشەکەوت", kmr: "Nîşan")
+            : String(clean.prefix(80))
         self.createdAt = now
         self.flags = MirsaSigningPreset.SafeFlags(from: draft)
         self.tweakIDs = draft.tweakIDs
@@ -333,7 +335,7 @@ struct MirsaPresetsCard: View {
                     .foregroundStyle(.cyan)
                 Text(tr5("Signing Presets", "قوالب الإعدادات الجاهزة",
                          de: "Signier-Vorlagen", ckb: "قاڵبی ڕێکخستن", kmr: "Şablonên Mîhengan"))
-                    .font(MirsaFont.section)
+                    .font(MirsaFont.sectionTitle)
                     .foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
             }
@@ -427,7 +429,7 @@ struct MirsaRollbackCard: View {
                     .foregroundStyle(.orange)
                 Text(tr5("Rollback Recipes", "وصفات الاسترجاع السريع",
                          de: "Wiederherstellungspunkte", ckb: "گەڕانەوەی خێرا", kmr: "Vegerandina Bilez"))
-                    .font(MirsaFont.section)
+                    .font(MirsaFont.sectionTitle)
                     .foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
                 Text("\(items.count)/\(MirsaPresetsStore.maxRollbackPerProject)")
@@ -462,7 +464,14 @@ struct MirsaRollbackCard: View {
                             Text(snap.label)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(MirsaPalette.textPrimary)
-                            Text("\(Self.shortDateFormatter.string(from: snap.createdAt)) · \(snap.tweakIDs.count) tweak(s) · \(snap.flags.enabledAddonCount) add-on(s)")
+                            Text(String(format: tr5("%@ · %d tweak(s) · %d add-on(s)",
+                                                    "%@ · %d أداة · %d إضافة مدمجة",
+                                                    de: "%@ · %d Tweak(s) · %d Add-on(s)",
+                                                    ckb: "%@ · %d ئامراز · %d زیادکراو",
+                                                    kmr: "%@ · %d tweak · %d pêvek"),
+                                        Self.shortDateFormatter.string(from: snap.createdAt),
+                                        snap.tweakIDs.count,
+                                        snap.flags.enabledAddonCount))
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(MirsaPalette.textSecondary)
                         }

@@ -82,6 +82,7 @@ struct MirsaOfflineDiagnosticsCard: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @ObservedObject private var presets = MirsaPresetsStore.shared
     @State private var reportText = ""
+    @State private var generating = false
     @State private var copied = false
 
     private var dir: LayoutDirection {
@@ -96,12 +97,20 @@ struct MirsaOfflineDiagnosticsCard: View {
                     .foregroundStyle(.mint)
                 Text(tr5("Offline Diagnostics", "تقرير تشخيصي بدون إنترنت",
                          de: "Offline-Diagnose", ckb: "پشکنینی بێ ئینتەرنێت", kmr: "Teşxîsa Bê Înternet"))
-                    .font(MirsaFont.section)
+                    .font(MirsaFont.sectionTitle)
                     .foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
-                Button(tr5("Generate", "توليد", de: "Erstellen", ckb: "دروستکردن", kmr: "Çêbike")) {
-                    generate()
+                Button { generate() } label: {
+                    if generating {
+                        HStack(spacing: 6) {
+                            ProgressView().scaleEffect(0.8)
+                            Text(tr5("Generating…", "جارٍ التوليد…", de: "Wird erstellt…", ckb: "دروست دەکرێت…", kmr: "Tê çêkirin…"))
+                        }
+                    } else {
+                        Text(tr5("Generate", "توليد", de: "Erstellen", ckb: "دروستکردن", kmr: "Çêbike"))
+                    }
                 }
+                .disabled(generating)
                 .font(.subheadline.weight(.semibold))
                 .accessibilityIdentifier("mirsa-offline-diag-generate")
             }
@@ -159,13 +168,25 @@ struct MirsaOfflineDiagnosticsCard: View {
     }
 
     private func generate() {
+        guard !generating else { return }
         copied = false
-        let snap = MirsaOfflineDiagnostics.build(
-            reduceMotion: reduceMotion,
-            reduceTransparency: reduceTransparency,
-            savedPresetCount: presets.customPresets.count,
-            rawRecentEvents: recentEvents
-        )
-        reportText = MirsaOfflineDiagnostics.renderJSON(snap)
+        generating = true
+        let rm = reduceMotion
+        let rt = reduceTransparency
+        let presetCount = presets.customPresets.count
+        let events = recentEvents
+        Task {
+            let rendered = await Task.detached(priority: .userInitiated) {
+                let snap = MirsaOfflineDiagnostics.build(
+                    reduceMotion: rm,
+                    reduceTransparency: rt,
+                    savedPresetCount: presetCount,
+                    rawRecentEvents: events
+                )
+                return MirsaOfflineDiagnostics.renderJSON(snap)
+            }.value
+            reportText = rendered
+            generating = false
+        }
     }
 }

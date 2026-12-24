@@ -74,6 +74,14 @@ enum MirsaRenewalHealth {
                 )
             )
         } else if hours <= 24 {
+            let h = max(1, hours)
+            let arHours: String
+            switch h {
+            case 1: arHours = "ساعة واحدة"
+            case 2: arHours = "ساعتين"
+            case 3...10: arHours = "\(h) ساعات"
+            default: arHours = "\(h) ساعة"
+            }
             return Assessment(
                 id: id,
                 label: label,
@@ -82,47 +90,51 @@ enum MirsaRenewalHealth {
                 hoursRemaining: hours,
                 daysRemaining: max(1, days),
                 needsRenewalNow: true,
-                recommendation: String(format: tr5(
-                    "Less than %d hour(s) left. Renew now with LocalDevVPN active.",
-                    "تبقّى أقل من %d ساعة. جدّد الآن مع تشغيل LocalDevVPN.",
-                    de: "Weniger als %d Stunde(n) übrig. Mit LocalDevVPN jetzt erneuern.",
-                    ckb: "کەمتر لە %d کاتژمێر ماوە. ئێستا بە LocalDevVPN نوێی بکەرەوە.",
-                    kmr: "Kêmtir ji %d saet(an) maye. Niha bi LocalDevVPN nû bike."
-                ), max(1, hours))
+                recommendation: tr5(
+                    "Less than \(h) hour(s) left. Renew now with LocalDevVPN active.",
+                    "تبقّى أقل من \(arHours). جدّد الآن مع تشغيل LocalDevVPN.",
+                    de: "Weniger als \(h) Stunde(n) übrig. Mit LocalDevVPN jetzt erneuern.",
+                    ckb: "کەمتر لە \(h) کاتژمێر ماوە. ئێستا بە LocalDevVPN نوێی بکەرەوە.",
+                    kmr: "Kêmtir ji \(h) saet(an) maye. Niha bi LocalDevVPN nû bike."
+                )
             )
         } else if hours <= 72 {
+            let d = max(1, days)
+            let arDays = d == 1 ? "يوم واحد" : (d == 2 ? "يومين" : (d <= 10 ? "\(d) أيام" : "\(d) يوم"))
             return Assessment(
                 id: id,
                 label: label,
                 status: .expiringSoon,
                 expiresAt: expiresAt,
                 hoursRemaining: hours,
-                daysRemaining: days,
+                daysRemaining: d,
                 needsRenewalNow: true,
-                recommendation: String(format: tr5(
-                    "Expiring in ~%d day(s). Schedule a LocalDevVPN renewal soon.",
-                    "تنتهي خلال ~%d يوم. خطّط للتجديد عبر LocalDevVPN قريباً.",
-                    de: "Läuft in ~%d Tag(en) ab. Bald über LocalDevVPN erneuern.",
-                    ckb: "لە ~%d ڕۆژدا بەسەردەچێت. بەم زووانە بە LocalDevVPN نوێی بکەرەوە.",
-                    kmr: "Di ~%d roj(an) de diqede. Di demeke nêzîk de bi LocalDevVPN nû bike."
-                ), max(1, days))
+                recommendation: tr5(
+                    "Expiring in ~\(d) day(s). Schedule a LocalDevVPN renewal soon.",
+                    "تنتهي خلال ~\(arDays). خطّط للتجديد عبر LocalDevVPN قريباً.",
+                    de: "Läuft in ~\(d) Tag(en) ab. Bald über LocalDevVPN erneuern.",
+                    ckb: "لە ~\(d) ڕۆژدا بەسەردەچێت. بەم زووانە بە LocalDevVPN نوێی بکەرەوە.",
+                    kmr: "Di ~\(d) roj(an) de diqede. Di demeke nêzîk de bi LocalDevVPN nû bike."
+                )
             )
         } else {
+            let d = max(1, days)
+            let arDays = d == 1 ? "يوم واحد" : (d == 2 ? "يومين" : (d <= 10 ? "\(d) أيام" : "\(d) يوم"))
             return Assessment(
                 id: id,
                 label: label,
                 status: .healthy,
                 expiresAt: expiresAt,
                 hoursRemaining: hours,
-                daysRemaining: days,
+                daysRemaining: d,
                 needsRenewalNow: false,
-                recommendation: String(format: tr5(
-                    "Healthy — %d day(s) remaining before renewal is needed.",
-                    "سليمة — متبقي %d يوم قبل الحاجة للتجديد.",
-                    de: "In Ordnung — noch %d Tag(e) bis zur Erneuerung.",
-                    ckb: "باشە — %d ڕۆژ ماوە پێش نوێکردنەوە.",
-                    kmr: "Baş e — %d roj mane berî nûkirinê."
-                ), max(1, days))
+                recommendation: tr5(
+                    "Healthy — \(d) day(s) remaining before renewal is needed.",
+                    "سليمة — متبقي \(arDays) قبل الحاجة للتجديد.",
+                    de: "In Ordnung — noch \(d) Tag(e) bis zur Erneuerung.",
+                    ckb: "باشە — \(d) ڕۆژ ماوە پێش نوێکردنەوە.",
+                    kmr: "Baş e — \(d) roj mane berî nûkirinê."
+                )
             )
         }
     }
@@ -165,7 +177,7 @@ struct MirsaRenewalHealthCard: View {
                     .foregroundStyle(color(for: urgent?.status ?? .unknown))
                 Text(tr5("Renewal Health", "صحة التجديد والصلاحية",
                          de: "Erneuerungsstatus", ckb: "تەندروستی نوێکردنەوە", kmr: "Rewşa Nûkirinê"))
-                    .font(MirsaFont.section)
+                    .font(MirsaFont.sectionTitle)
                     .foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
                 if let urgent, urgent.needsRenewalNow, let onOpenRenewal {
@@ -203,7 +215,7 @@ struct MirsaRenewalHealthCard: View {
                                 if let days = item.daysRemaining {
                                     Text(item.status == .expired
                                          ? tr5("Expired", "منتهية", de: "Abgelaufen", ckb: "بەسەرچووە", kmr: "Qediya")
-                                         : "\(days)d")
+                                         : String(format: tr5("%dd", "%d ي", de: "%d T.", ckb: "%d ڕۆژ", kmr: "%d r"), days))
                                         .font(.caption2.weight(.bold).monospacedDigit())
                                         .foregroundStyle(color(for: item.status))
                                 }

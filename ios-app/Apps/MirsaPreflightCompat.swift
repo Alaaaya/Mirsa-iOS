@@ -438,7 +438,7 @@ struct MirsaPreflightCard: View {
                     .foregroundStyle(headerColor)
                 Text(tr5("Pre-Signing Check", "فحص التوافق قبل التوقيع",
                          de: "Prüfung vor Signierung", ckb: "پشکنینی پێش واژۆکردن", kmr: "Kontrola berî îmzekirinê"))
-                    .font(MirsaFont.section)
+                    .font(MirsaFont.sectionTitle)
                     .foregroundStyle(MirsaPalette.textPrimary)
                 Spacer()
                 Button { runCheck() } label: {
@@ -460,7 +460,7 @@ struct MirsaPreflightCard: View {
                         statPill("iOS \(minOS)+", color: report.hasBlockers ? .red : .green)
                     }
                     if report.extensionCount > 0 {
-                        statPill("\(report.extensionCount) ext", color: .orange)
+                        statPill(String(format: tr5("%d ext", "%d إضافة", de: "%d Ext.", ckb: "%d پێوەکراو", kmr: "%d pêvek"), report.extensionCount), color: .orange)
                     }
                 }
                 ForEach(report.findings) { item in

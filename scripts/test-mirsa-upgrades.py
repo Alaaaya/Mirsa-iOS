@@ -23,6 +23,8 @@ for name, src in [
     assert "URLSession" not in src and "http://" not in src and "https://" not in src, f"Unexpected network reference in {name}"
     assert "tr5(" in src, f"Missing 5-language tr5() in {name}"
     assert "mirsaCard()" in src, f"Missing native mirsaCard() styling in {name}"
+    assert re.search(r"MirsaFont\.section(?!Title)\b", src) is None, f"Invalid MirsaFont.section token in {name}"
+    assert "MirsaFont.sectionTitle" in src, f"Expected MirsaFont.sectionTitle in {name}"
 
 # Preflight covers essential read-only checks.
 for token in ["Info.plist", "CFBundleIdentifier", "MinimumOSVersion", "CFBundleExecutable", "detectMachO", "PlugIns", "Watch", "ar.lproj", "builtInAddonMap"]:
