@@ -15,7 +15,7 @@ def validate(workflow, canonical):
     if workflow['env'] != {'MIRSA_RELEASE_BUILD': '8.544.69', 'MIRSA_SKIP_TESTS': '0'}:
         raise ValueError('Wrong version or skipped tests')
     for mode, job in workflow['jobs'].items():
-        if job['runs-on'] != 'macos-26':
+        if job['runs-on'] != 'macos-15':
             raise ValueError('Only the standard free macOS runner is permitted')
         if "github.ref == 'refs/heads/mirsa69-hark-themes'" not in job['if']:
             raise ValueError('Wrong branch')
@@ -88,6 +88,68 @@ class GitHubArtifact69Tests(unittest.TestCase):
                         end = lines.index(marker, i + 1)
                         ast.parse('\n'.join(lines[i + 1:end]), filename=step['name'] + '/' + marker)
 
+
+    def test_fallback_changes_only_label_and_strict_compatibility_gate(self):
+        import subprocess
+        previous = yaml.safe_load(subprocess.check_output([
+            'git', 'show', '32d1543d990f7578044ea2ce3c641fe8bd582055:.github/workflows/mirsa69-artifact.yml'
+        ], cwd=ROOT, text=True))
+        current = copy.deepcopy(self.workflow)
+        for name, job in current['jobs'].items():
+            self.assertEqual(job['runs-on'], 'macos-15')
+            job['runs-on'] = 'macos-26'
+            step = job['steps'].pop(2)
+            self.assertEqual(step['name'], 'Verify native ARM64 Xcode 26 and complete simulator compatibility')
+            self.assertIn('runner-compatibility.json', step['run'])
+        self.assertEqual(current, previous)
+        for path in ('.github/workflows/precise-build.yml', 'codemagic.yaml',
+                     'live-edit/build-proof.json', 'live-edit/test_source.py', 'scripts/run-theme-uitests69.py'):
+            self.assertEqual((ROOT / path).read_bytes(), subprocess.check_output([
+                'git', 'show', '32d1543d990f7578044ea2ce3c641fe8bd582055:' + path], cwd=ROOT))
+
+    def test_fallback_compatibility_fails_closed_on_host_sdk_or_runtime_mismatch(self):
+        import json
+        import os
+        import tempfile
+        from unittest.mock import patch
+        script = self.workflow['jobs']['build']['steps'][2]['run']
+        code = compile(script.split("<<'PYCOMPAT'\n", 1)[1].split('\nPYCOMPAT', 1)[0], '<compatibility>', 'exec')
+        runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
+        inventory = {'runtimes': [{'identifier': runtime, 'version': '26.2', 'isAvailable': True}],
+                     'devices': {runtime: [{'name': 'iPhone 17', 'isAvailable': True}]}}
+        cases = [('Darwin', 'arm64', 'Xcode 26.3\nBuild version 17C529', '26.2', inventory, True),
+                 ('Darwin', 'x86_64', 'Xcode 26.3', '26.2', inventory, False),
+                 ('Linux', 'arm64', 'Xcode 26.3', '26.2', inventory, False),
+                 ('Darwin', 'arm64', 'Xcode 16.4', '26.2', inventory, False),
+                 ('Darwin', 'arm64', 'Xcode 26.3', '18.5', inventory, False),
+                 ('Darwin', 'arm64', 'Xcode 26.3', 'invalid', inventory, False),
+                 ('Darwin', 'arm64', 'Xcode 26.3', '26.2', {'runtimes': [], 'devices': {}}, False)]
+        old_cwd = Path.cwd()
+        for system, arch, xcode, sdk, inv, accepted in cases:
+            with self.subTest(system=system, arch=arch, xcode=xcode, sdk=sdk, accepted=accepted):
+                def output(args, text):
+                    if args == ('xcodebuild', '-version'):
+                        return xcode
+                    if args[0:2] == ('xcrun', '--sdk'):
+                        return sdk
+                    if args == ('xcrun', 'simctl', 'list', '--json'):
+                        return json.dumps(inv)
+                    raise AssertionError(args)
+                with tempfile.TemporaryDirectory() as folder, patch('platform.system', return_value=system), \
+                     patch('platform.machine', return_value=arch), patch('subprocess.check_output', side_effect=output), \
+                     patch('builtins.print'):
+                    try:
+                        os.chdir(folder)
+                        if accepted:
+                            exec(code, {})
+                            self.assertTrue(Path('build/ffi69/runner-compatibility.json').is_file())
+                        else:
+                            with self.assertRaises(ValueError):
+                                exec(code, {})
+                            self.assertFalse(Path('build/ffi69/runner-compatibility.json').exists())
+                    finally:
+                        os.chdir(old_cwd)
+
     def test_canonical_gate_parity(self):
         validate(self.workflow, self.canonical)
 
@@ -98,7 +160,7 @@ class GitHubArtifact69Tests(unittest.TestCase):
             validate(workflow, self.canonical)
 
     def test_reject_paid_runner(self):
-        self.reject(lambda w: w['jobs']['build'].update({'runs-on': 'macos-26-xlarge'}))
+        self.reject(lambda w: w['jobs']['build'].update({'runs-on': 'macos-15-xlarge'}))
 
     def test_reject_write_token(self):
         self.reject(lambda w: w['permissions'].update({'contents': 'write'}))

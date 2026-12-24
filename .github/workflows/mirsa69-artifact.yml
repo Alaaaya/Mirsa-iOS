@@ -1,4 +1,4 @@
-# Reusable branch-only .69 artifact pipeline, called at the exact dispatcher commit.
+# Reusable branch-only .69 artifact pipeline, exact-commit standard free macos-15 fallback.
 name: Mirsa .69 artifact build only
 run-name: Mirsa .69 ${{ inputs.mode }} ${{ github.sha }}
 'on':
@@ -30,7 +30,7 @@ env:
 jobs:
   precommit:
     if: ${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.mode == 'precommit' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
     - &id001
@@ -52,6 +52,24 @@ jobs:
         xcodebuild -version
 
         '
+    - name: Verify native ARM64 Xcode 26 and complete simulator compatibility
+      run: "set -euo pipefail\npython3 - <<'PYCOMPAT'\nimport json, pathlib, platform, re, subprocess\n\ndef output(*args):\n\
+        \    return subprocess.check_output(args, text=True).strip()\n\ndef major(value):\n    if not re.fullmatch(r\"[0-9]+(?:\\\
+        .[0-9]+)*\", value):\n        raise ValueError(\"Invalid SDK version: \" + value)\n    return int(value.split(\".\"\
+        )[0])\n\nhost = {\"system\": platform.system(), \"architecture\": platform.machine()}\nif host != {\"system\": \"\
+        Darwin\", \"architecture\": \"arm64\"}:\n    raise ValueError(\"This pipeline requires native Darwin arm64, no Intel/translation\
+        \ fallback\")\nxcode = output(\"xcodebuild\", \"-version\")\nif not re.search(r\"^Xcode 26(?:\\.|$)\", xcode, re.MULTILINE):\n\
+        \    raise ValueError(\"Xcode 26 is required\")\nsdks = {sdk: output(\"xcrun\", \"--sdk\", sdk, \"--show-sdk-version\"\
+        )\n        for sdk in (\"iphoneos\", \"iphonesimulator\")}\nif any(major(value) < 26 for value in sdks.values()):\n\
+        \    raise ValueError(\"Both iOS device and simulator SDKs must be >=26\")\ninventory = json.loads(output(\"xcrun\"\
+        , \"simctl\", \"list\", \"--json\"))\nruntimes = {row[\"identifier\"] for row in inventory[\"runtimes\"]\n       \
+        \     if row.get(\"isAvailable\") is True\n            and row[\"identifier\"].startswith(\"com.apple.CoreSimulator.SimRuntime.iOS-\"\
+        )\n            and major(row[\"version\"]) >= 26}\nif not any(device.get(\"isAvailable\") is True and device[\"name\"\
+        ].startswith(\"iPhone\")\n           for runtime, devices in inventory[\"devices\"].items() if runtime in runtimes\
+        \ for device in devices):\n    raise ValueError(\"Available iOS >=26 iPhone simulator required, no tests may be skipped\"\
+        )\nproof = dict(host, runnerLabel=\"macos-15\", xcode=xcode, sdks=sdks, eligibleRuntimes=sorted(runtimes))\npath =\
+        \ pathlib.Path(\"build/ffi69/runner-compatibility.json\")\npath.parent.mkdir(parents=True, exist_ok=True)\npath.write_text(json.dumps(proof,\
+        \ indent=2) + \"\\n\")\nprint(json.dumps(proof, sort_keys=True))\nPYCOMPAT\n"
     - name: Compile exact uncommitted UI source to native object
       env:
         CANDIDATE_B64: ${{ inputs.candidate_b64 }}
@@ -77,7 +95,7 @@ jobs:
         if-no-files-found: error
   build:
     if: ${{ github.ref == 'refs/heads/mirsa69-hark-themes' && inputs.mode == 'build' }}
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
     - *id001
@@ -95,6 +113,24 @@ jobs:
         xcodebuild -version
 
         '
+    - name: Verify native ARM64 Xcode 26 and complete simulator compatibility
+      run: "set -euo pipefail\npython3 - <<'PYCOMPAT'\nimport json, pathlib, platform, re, subprocess\n\ndef output(*args):\n\
+        \    return subprocess.check_output(args, text=True).strip()\n\ndef major(value):\n    if not re.fullmatch(r\"[0-9]+(?:\\\
+        .[0-9]+)*\", value):\n        raise ValueError(\"Invalid SDK version: \" + value)\n    return int(value.split(\".\"\
+        )[0])\n\nhost = {\"system\": platform.system(), \"architecture\": platform.machine()}\nif host != {\"system\": \"\
+        Darwin\", \"architecture\": \"arm64\"}:\n    raise ValueError(\"This pipeline requires native Darwin arm64, no Intel/translation\
+        \ fallback\")\nxcode = output(\"xcodebuild\", \"-version\")\nif not re.search(r\"^Xcode 26(?:\\.|$)\", xcode, re.MULTILINE):\n\
+        \    raise ValueError(\"Xcode 26 is required\")\nsdks = {sdk: output(\"xcrun\", \"--sdk\", sdk, \"--show-sdk-version\"\
+        )\n        for sdk in (\"iphoneos\", \"iphonesimulator\")}\nif any(major(value) < 26 for value in sdks.values()):\n\
+        \    raise ValueError(\"Both iOS device and simulator SDKs must be >=26\")\ninventory = json.loads(output(\"xcrun\"\
+        , \"simctl\", \"list\", \"--json\"))\nruntimes = {row[\"identifier\"] for row in inventory[\"runtimes\"]\n       \
+        \     if row.get(\"isAvailable\") is True\n            and row[\"identifier\"].startswith(\"com.apple.CoreSimulator.SimRuntime.iOS-\"\
+        )\n            and major(row[\"version\"]) >= 26}\nif not any(device.get(\"isAvailable\") is True and device[\"name\"\
+        ].startswith(\"iPhone\")\n           for runtime, devices in inventory[\"devices\"].items() if runtime in runtimes\
+        \ for device in devices):\n    raise ValueError(\"Available iOS >=26 iPhone simulator required, no tests may be skipped\"\
+        )\nproof = dict(host, runnerLabel=\"macos-15\", xcode=xcode, sdks=sdks, eligibleRuntimes=sorted(runtimes))\npath =\
+        \ pathlib.Path(\"build/ffi69/runner-compatibility.json\")\npath.parent.mkdir(parents=True, exist_ok=True)\npath.write_text(json.dumps(proof,\
+        \ indent=2) + \"\\n\")\nprint(json.dumps(proof, sort_keys=True))\nPYCOMPAT\n"
     - name: Select native Apple toolchain and pin private checkout
       run: '#!/bin/bash
 
