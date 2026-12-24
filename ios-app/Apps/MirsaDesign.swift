@@ -174,6 +174,10 @@ enum MirsaPalette {
     }
     /// Text on a primary (accent-filled) button: white, except on Royal Black's platinum (#0A0A0B).
     static var onAccent: Color { theme == .onyx ? Onyx.onPlatinum : Color.white }
+    /// Text drawn directly over the page backdrop (headers, standalone subtitles/footnotes).
+    /// Vibrant uses dark ink on white cards, but white reads sharply over its coral-violet-turquoise gradient.
+    static var onBackdrop: Color { theme == .vibrant ? Color.white : textPrimary }
+    static var onBackdropSecondary: Color { theme == .vibrant ? Color.white.opacity(0.88) : textSecondary }
 
     static var success: Color {
         switch theme {
@@ -721,12 +725,12 @@ struct MirsaPageHeader<Trailing: View>: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(MirsaFont.secondary.weight(.medium))
-                        .foregroundStyle(MirsaPalette.textSecondary)
+                        .foregroundStyle(MirsaPalette.onBackdropSecondary)
                         .lineLimit(1)
                 }
                 Text(title)
                     .font(MirsaFont.pageTitle)
-                    .foregroundStyle(MirsaPalette.textPrimary)
+                    .foregroundStyle(MirsaPalette.onBackdrop)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }

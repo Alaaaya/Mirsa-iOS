@@ -115,4 +115,16 @@ for label, block in [("MirsaVibrantSurface", vib_surface), ("VibrantBackdrop", v
     for forbidden in [".blur(", "ultraThinMaterial", "glassEffect", "TimelineView", "repeatForever"]:
         assert forbidden not in block, f"Forbidden live effect {forbidden} in {label}"
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme")
+# Mirsa Setup & Pairing contrast/overdraw guards across light (Pearl/Vibrant) and Onyx skins.
+setup_view = (APPS / "SetupView.swift").read_text()
+setup_pair = (APPS / "SetupPairingSheet.swift").read_text()
+assert "onBackdrop" in design and "onBackdropSecondary" in design
+assert "MirsaPalette.onBackdrop" in setup_view
+assert "badgeForeground" in setup_view
+assert "if showsClose { AuroraBackground() }" in setup_pair
+assert ".mirsaDockClearance()" in setup_pair
+assert ".tint(.white)" not in setup_pair
+assert ".white.opacity(0.7)" not in setup_pair
+assert "foregroundStyle(.orange)" not in setup_pair
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish")
