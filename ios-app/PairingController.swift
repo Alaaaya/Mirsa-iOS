@@ -23,8 +23,14 @@ final class PairingController: ObservableObject {
     @Published var pairingStatus: String = "idle"
     @Published var pairingPIN: String? = nil
 
-    /// Path to the pairing file that was actively found or created.
-    static var customPairingFilePath: String? = nil
+    private nonisolated static let pairingPathLock = NSLock()
+    private nonisolated static var _customPairingFilePath: String? = nil
+
+    /// Path to the pairing file that was actively found or created (thread-safe).
+    nonisolated static var customPairingFilePath: String? {
+        get { pairingPathLock.lock(); defer { pairingPathLock.unlock() }; return _customPairingFilePath }
+        set { pairingPathLock.lock(); defer { pairingPathLock.unlock() }; _customPairingFilePath = newValue }
+    }
 
     /// Persisted altIRK keeps the host identity stable across pairings so a
     /// device that has already paired recognises this host.
@@ -56,7 +62,7 @@ final class PairingController: ObservableObject {
 
     /// Ensures the given pairing file is mirrored to canonical aircard_pairing.plist and airlift_pairing.plist.
     @discardableResult
-    static func syncCanonicalPairingFile(from sourcePath: String) -> String {
+    nonisolated static func syncCanonicalPairingFile(from sourcePath: String) -> String {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let aircardURL = dir.appendingPathComponent("aircard_pairing.plist")
         let airliftURL = dir.appendingPathComponent("airlift_pairing.plist")
@@ -92,7 +98,7 @@ final class PairingController: ObservableObject {
 
     /// Path where the pairing file is written or read from.
     /// Checks for canonical aircard_pairing.plist, airlift_pairing.plist, or custom path.
-    static func pairingFilePath() -> String {
+    nonisolated static func pairingFilePath() -> String {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let aircardPath = dir.appendingPathComponent("aircard_pairing.plist").path
         if FileManager.default.fileExists(atPath: aircardPath) {

@@ -385,15 +385,10 @@ enum SideloadService {
         al_sl_discard_developer_session(handle)
     }
 
-    /// PairingController is @MainActor; resolve the pairing path on the main thread
-    /// so these blocking FFI calls can run from any context.
+    /// PairingController.pairingFilePath() is thread-safe and nonisolated, so
+    /// FFI calls resolve the pairing path directly without blocking the main thread.
     private static func pairingPath() -> String {
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { PairingController.pairingFilePath() }
-        }
-        return DispatchQueue.main.sync {
-            MainActor.assumeIsolated { PairingController.pairingFilePath() }
-        }
+        PairingController.pairingFilePath()
     }
 
     static func logout() { al_sl_logout() }
