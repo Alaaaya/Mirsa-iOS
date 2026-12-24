@@ -1,0 +1,36 @@
+name: Mirsa .69 isolated runner measurement
+on:
+  push:
+    branches: [mirsa69-hark-themes]
+    paths:
+      - .github/workflows/mirsa69-runner-diagnostic.yml
+      - scripts/diagnose-theme-runner69.py
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mirsa69-runner-diagnostic-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  measure:
+    if: ${{ github.ref == 'refs/heads/mirsa69-hark-themes' }}
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require native free Mac and compile Python diagnostic
+        run: |
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          python3 -m py_compile scripts/diagnose-theme-runner69.py
+      - name: Collect unchanged tests and raw monotonic child measurements
+        run: python3 -u scripts/diagnose-theme-runner69.py
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: Mirsa69-runner-diagnostic
+          path: build/runner-diagnostic69
+          retention-days: 3
+          if-no-files-found: error
