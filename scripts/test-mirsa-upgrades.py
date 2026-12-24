@@ -174,4 +174,16 @@ for c in iter_tr5_calls(mcp):
 # Never store the Bearer token in UserDefaults.
 assert 'UserDefaults.standard.set(token' not in mcp and 'UserDefaults.standard.set(next' not in mcp
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home, live recipes, MCP bridge")
+# Local IPA X-Ray & duplicate space-saver (offline SHA-256 streaming, no cloud uploads, 5-language cards).
+xray = (APPS / "MirsaIPAXRay.swift").read_text()
+assert xray.count("{") == xray.count("}"), "Unbalanced braces in MirsaIPAXRay.swift"
+assert xray.count("(") == xray.count(")"), "Unbalanced parens in MirsaIPAXRay.swift"
+assert "URLSession" not in xray and "http://" not in xray and "https://" not in xray
+assert "SHA256()" in xray and "chunkSize = 256 * 1024" in xray
+assert "NSAllowsArbitraryLoads" in xray and "MirsaXRayDiff" in xray
+assert "MirsaFont.sectionTitle" in xray and re.search(r"MirsaFont\.section(?!Title)\b", xray) is None
+for c in iter_tr5_calls(xray):
+    for kw in ["de:", "ckb:", "kmr:"]:
+        assert kw in c, f"Incomplete 5-language tr5() in MirsaIPAXRay.swift: {c[:60]}"
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home, live recipes, MCP bridge, IPA X-Ray")
