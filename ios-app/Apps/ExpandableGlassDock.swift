@@ -12,6 +12,9 @@ final class MirsaDockState: ObservableObject {
     /// bar, Mirsa AI circle — see ClassicStoreFoldedRow). Owned by the Classic
     /// store tab while it is the selected tab; false everywhere else.
     @Published var classicStoreFolded = false
+    /// Optional iPhone Home Screen mode inside AppsTab: folds the main tab bar
+    /// so the home screen shows ONE authentic glass dock + AI circle instead of two stacked bars.
+    @Published var iPhoneHomeActive = false
 }
 
 extension Notification.Name {

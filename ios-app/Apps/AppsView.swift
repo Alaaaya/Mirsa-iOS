@@ -472,6 +472,7 @@ struct AppsTab: View {
         if homeStyle == "iphone" {
             MirsaIPhoneHome(apps: visibleHomeApps,
                             allAppIDs: allHomeAppIDs,
+                            foldsMainDock: true,
                             onLaunch: { launchIfIdle($0) },
                             onSettings: { showSettings = true },
                             onImport: { showPicker = true },
@@ -479,6 +480,8 @@ struct AppsTab: View {
                             onDownloads: { segment = .downloads },
                             // Same path as the context menu's Delete (store.delete); the «−» alert is the confirmation.
                             onDelete: { app in Task { await store.delete(app, vm: vm) } },
+                            onExitHome: { withAnimation(MirsaMotion.select) { homeLayout = false } },
+                            onOpenAI: { withAnimation(MirsaMotion.select) { vm.selectedTab = .mirsaAI } },
                             menu: { app in menu(for: app) })
         } else {
             MirsaHomeScreen(apps: visibleHomeApps,

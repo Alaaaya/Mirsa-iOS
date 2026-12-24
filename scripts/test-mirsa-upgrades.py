@@ -127,4 +127,17 @@ assert ".tint(.white)" not in setup_pair
 assert ".white.opacity(0.7)" not in setup_pair
 assert "foregroundStyle(.orange)" not in setup_pair
 
-print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish")
+# iPhone Home Screen: single Liquid Glass dock (no double bar), AI circle, Mirsa return button, auto-seeded dock, glass folders.
+iphone_home = (APPS / "MirsaIPhoneHome.swift").read_text()
+content_view = (ROOT / "ios-app/ContentView.swift").read_text()
+assert "iPhoneHomeActive" in dock
+assert "!(dockState.iPhoneHomeActive && selection == .apps)" in content_view
+assert "struct MirsaHomeGlass" in iphone_home and "GlassEffectContainer" in iphone_home
+assert "mirsaReturnButton" in iphone_home and "aiCircleButton" in iphone_home
+assert "MirsaAIChatUnreadBadge()" in iphone_home
+assert "iphone-home-return-mirsa" in iphone_home and "iphone-home-ai" in iphone_home
+assert "if dockRaw.isEmpty" in iphone_home
+assert "MirsaIPhoneHomeActive" not in iphone_home  # uses MirsaDockState.shared.iPhoneHomeActive
+assert "MirsaDockState.shared.iPhoneHomeActive" in iphone_home
+
+print("PASS Mirsa upgrades static guards: preflight, secret-free presets/rollbacks, offline diagnostics, badge isolation, 5-language tr5, vibrant theme, setup polish, iPhone home")
