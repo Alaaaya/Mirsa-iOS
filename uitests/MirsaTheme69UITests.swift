@@ -61,36 +61,48 @@ final class MirsaTheme69UITests: XCTestCase {
         return app
     }
 
+    /// The Settings sheet is a lazy Form: the Theme section sits ~12 sections down, so the picker is NOT in the
+    /// accessibility tree until the form has been scrolled to it. Open = nav bar visible, then scroll to the picker.
     private func openSettings(_ app: XCUIApplication) {
         let gear = app.buttons["apps-open-settings"]
         XCTAssertTrue(gear.waitForExistence(timeout: 15))
         gear.tap()
-        XCTAssertTrue(picker(app).waitForExistence(timeout: 15), "Settings sheet must open")
+        XCTAssertTrue(app.navigationBars.firstMatch.waitForExistence(timeout: 15), "Settings sheet must open")
+        revealPicker(app)
     }
+
+    private func settingsOpen(_ app: XCUIApplication) -> Bool { app.navigationBars.firstMatch.exists }
 
     private func picker(_ app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: "mirsa-theme-picker").firstMatch
     }
 
+    /// Scrolls the Settings form vertically until the theme picker is on screen.
+    private func revealPicker(_ app: XCUIApplication) {
+        let form = app.collectionViews.firstMatch.exists ? app.collectionViews.firstMatch : app.tables.firstMatch
+        var tries = 0
+        while !(picker(app).exists && picker(app).isHittable) && tries < 25 {
+            tries += 1
+            (form.exists ? form : app).swipeUp()
+        }
+        XCTAssertTrue(picker(app).waitForExistence(timeout: 5) && picker(app).isHittable, "Theme picker not reachable in Settings after scrolling")
+    }
+
     /// Opens Settings if needed, scrolls the picker into view, and returns the tile.
     private func tile(_ theme: String, in app: XCUIApplication) -> XCUIElement {
-        if !picker(app).exists { openSettings(app) }
+        if !settingsOpen(app) { openSettings(app) } else if !(picker(app).exists && picker(app).isHittable) { revealPicker(app) }
         let tile = app.buttons["mirsa-theme-" + theme]
+        // Horizontal strip only: scroll sideways in both directions (RTL starts at the other end).
         var tries = 0
-        while !tile.isHittable && tries < 10 {
-            tries += 1
-            if picker(app).isHittable { picker(app).swipeLeft() } else { app.swipeUp() }
-        }
-        if !tile.isHittable {
-            // Tiles can be off the edge of the horizontal strip (RTL starts at the other end).
-            for _ in 0..<4 where !tile.isHittable { picker(app).swipeRight() }
-        }
+        while !tile.isHittable && tries < 4 { tries += 1; picker(app).swipeLeft() }
+        tries = 0
+        while !tile.isHittable && tries < 8 { tries += 1; picker(app).swipeRight() }
         XCTAssertTrue(tile.waitForExistence(timeout: 5) && tile.isHittable, "Theme tile \(theme) not reachable")
         return tile
     }
 
     private func select(_ theme: String, in app: XCUIApplication) {
-        if !picker(app).exists { openSettings(app) }
+        if !settingsOpen(app) { openSettings(app) } else if !picker(app).exists { revealPicker(app) }
         let tiles = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mirsa-theme-' AND identifier != 'mirsa-theme-picker'"))
         XCTAssertEqual(tiles.count, allThemes.count, "Picker must offer exactly the five themes; update allThemes if a theme was added")
         tile(theme, in: app).tap()
@@ -117,7 +129,7 @@ final class MirsaTheme69UITests: XCTestCase {
             } else {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap()
             }
-            if !picker(app).waitForNonExistence(timeout: 3) { continue }
+            if !app.navigationBars.firstMatch.waitForNonExistence(timeout: 3) { continue }
             if gear.waitForExistence(timeout: 5) { return }
         }
         XCTFail("Settings sheet did not dismiss")

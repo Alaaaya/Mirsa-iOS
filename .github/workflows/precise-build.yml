@@ -66,8 +66,11 @@ jobs:
         \ -whole-module-optimization -parse-as-library -module-name Theme69Precommit -sdk \"$(xcrun --sdk iphonesimulator\
         \ --show-sdk-path)\" -target arm64-apple-ios18.0-simulator -F \"$PLATFORM/Developer/Library/Frameworks\" -I \"$PLATFORM/Developer/usr/lib\"\
         \ build/precommit/MirsaTheme69UITests.swift uitests/MirsaUILanguages.swift -o build/precommit/Theme69Precommit.o\n\
-        file build/precommit/Theme69Precommit.o | tee build/precommit/object.txt\ngrep -F 'Mach-O 64-bit arm64 object' build/precommit/object.txt\n\
-        shasum -a 256 build/precommit/MirsaTheme69UITests.swift build/precommit/Theme69Precommit.o > build/precommit/SHA256SUMS\n"
+        file build/precommit/Theme69Precommit.o | tee build/precommit/object.txt\npython3 - <<'PYOBJECT'\nimport pathlib,\
+        \ struct\nraw = pathlib.Path('build/precommit/Theme69Precommit.o').read_bytes()\nmagic, cpu, subtype, filetype = struct.unpack_from('<IIII',\
+        \ raw)\nif (magic, cpu, filetype) != (0xfeedfacf, 0x100000c, 1) or len(raw) < 1000:\n    raise SystemExit('Expected\
+        \ native arm64 MH_OBJECT')\nprint('Verified native arm64 MH_OBJECT', len(raw), 'bytes')\nPYOBJECT\nshasum -a 256 build/precommit/MirsaTheme69UITests.swift\
+        \ build/precommit/Theme69Precommit.o > build/precommit/SHA256SUMS\n"
     - uses: actions/upload-artifact@v4
       if: ${{ always() }}
       with:
@@ -119,6 +122,16 @@ jobs:
         python3 -m pip install --user pyyaml --break-system-packages
 
         test "$MIRSA_SKIP_TESTS" = 0
+
+        '
+    - name: GitHub artifact parity and navigation regressions
+      run: 'python3 scripts/tests/test_gha69_ci.py
+
+        python3 -O scripts/tests/test_gha69_ci.py
+
+        python3 scripts/tests/test_theme_uitest_nav69.py
+
+        python3 -O scripts/tests/test_theme_uitest_nav69.py
 
         '
     - name: Private .69 source gates plus all .68 model, disabled JIT and metadata tests
