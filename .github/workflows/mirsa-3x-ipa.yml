@@ -8,10 +8,10 @@ on:
   workflow_dispatch:
     inputs:
       target_ref:
-        description: "Exact branch or commit SHA (3.0=e91f359, 3.1=f0c128d, 3.2=7dccb81)"
+        description: "Exact clean 3.x branch or commit SHA (3.0=f8bd36e, 3.1=7d9223c, 3.2=ebe9471)"
         required: true
         type: string
-        default: "e91f359"
+        default: "f8bd36e"
       version:
         description: "Marketing version string (CFBundleShortVersionString)"
         required: true
@@ -66,6 +66,24 @@ jobs:
           echo "RESOLVED_SHA=$RESOLVED_SHA" | tee -a build/build-summary.txt
           echo "VERSION=$MIRSA_VERSION" | tee -a build/build-summary.txt
           echo "BUILD_NUMBER=$MIRSA_BUILD_NUMBER" | tee -a build/build-summary.txt
+
+      - name: Enforce clean 3.x boundary (reject FairPlay decryption code)
+        run: |
+          set -euo pipefail
+          for f in \
+            ios-app/AppStore/FairPlayDecrypt.c \
+            ios-app/AppStore/FairPlayDecrypt.h \
+            ios-app/AppStore/FairPlayDecryptor.swift; do
+            if [ -e "$f" ]; then
+              echo "ERROR: Forbidden decryption file present: $f"
+              exit 1
+            fi
+          done
+          if grep -rnE "FairPlayDecrypt|mirsa_fp_decrypt_macho|mremap_encrypted|store\.decrypt\(" ios-app/; then
+            echo "ERROR: Forbidden FairPlay decryption reference detected in ios-app/"
+            exit 1
+          fi
+          echo "Clean boundary OK: zero FairPlay decryption files or callers in ios-app/"
 
       - name: Pin package test dependencies
         run: |
