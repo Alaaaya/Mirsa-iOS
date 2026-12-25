@@ -8,7 +8,7 @@ APPS = ROOT / "ios-app/Apps"
 preflight = (APPS / "MirsaPreflightCompat.swift").read_text()
 presets = (APPS / "MirsaAppPresets.swift").read_text()
 diag = (APPS / "MirsaOfflineDiagnostics.swift").read_text()
-renewal = (APPS / "MirsaRenewalHealth.swift").read_text()
+renewal = (APPS / "MirsaLocalDevVPNHealth.swift").read_text()
 style = (APPS / "MirsaStyle.swift").read_text()
 dock = (APPS / "ExpandableGlassDock.swift").read_text()
 
@@ -16,7 +16,7 @@ for name, src in [
     ("MirsaPreflightCompat.swift", preflight),
     ("MirsaAppPresets.swift", presets),
     ("MirsaOfflineDiagnostics.swift", diag),
-    ("MirsaRenewalHealth.swift", renewal),
+    ("MirsaLocalDevVPNHealth.swift", renewal),
 ]:
     assert src.count("{") == src.count("}"), f"Unbalanced braces in {name}"
     assert src.count("(") == src.count(")"), f"Unbalanced parens in {name}"
@@ -79,7 +79,7 @@ for name, src in [
     ("MirsaPreflightCompat.swift", preflight),
     ("MirsaAppPresets.swift", presets),
     ("MirsaOfflineDiagnostics.swift", diag),
-    ("MirsaRenewalHealth.swift", renewal),
+    ("MirsaLocalDevVPNHealth.swift", renewal),
 ]:
     calls = list(iter_tr5_calls(src))
     assert calls, f"No tr5 calls found in {name}"

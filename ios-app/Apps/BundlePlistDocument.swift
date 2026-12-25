@@ -137,7 +137,6 @@ struct PlistDocument {
         }
         return cur
     }
-    private static let isoFormatter = ISO8601DateFormatter()
     static func parse(_ text: String, as type: String) throws -> Any {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch type {
@@ -149,7 +148,7 @@ struct PlistDocument {
             if let u = UInt64(t) { return NSNumber(value: u) }
             throw BundleFileError.typeMismatch(expected: "integer")
         case "real": guard let d = Double(t), d.isFinite else { throw BundleFileError.typeMismatch(expected: "real") }; return d
-        case "date": guard let d = isoFormatter.date(from: t) else { throw BundleFileError.typeMismatch(expected: "date (ISO 8601)") }; return d
+        case "date": guard let d = ISO8601DateFormatter().date(from: t) else { throw BundleFileError.typeMismatch(expected: "date (ISO 8601)") }; return d
         case "data": guard let d = Data(base64Encoded: t) else { throw BundleFileError.typeMismatch(expected: "data (base64)") }; return d
         default: throw BundleFileError.typeMismatch(expected: "scalar")
         }

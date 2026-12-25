@@ -84,16 +84,6 @@ public enum WalletScanParser {
         pattern: #"(?<![-A-Za-z0-9+/=])([A-Za-z0-9+/_-]{27}=)(?![-A-Za-z0-9+/=])"#
     )
 
-    static let jsonActivationPattern = try! NSRegularExpression(
-        pattern: #"\"aid\"\s*:\s*\"([A-Fa-f0-9]{10,64})\"[^}]*\"passId\"\s*:\s*\"([-A-Za-z0-9_+=]{20,64})\""#,
-        options: .caseInsensitive
-    )
-
-    static let passAndAidActivationPattern = try! NSRegularExpression(
-        pattern: #"(?:activating payment pass ID|pass ID)\s*:\s*([-A-Za-z0-9_+=]{20,64}).*?AID\s*:\s*([A-Fa-f0-9]{10,64})"#,
-        options: .caseInsensitive
-    )
-
     static let placeholders: Set<String> = [
         "OM6NYhwXMZrAw0sRUjR62wmF4ZQ=",
         "M6nDwZrkYbFlsodLgCbvyFZQ1cc=",
@@ -147,7 +137,11 @@ public enum WalletScanParser {
         let lineRange = NSRange(line.startIndex..., in: line)
 
         // 1. JSON-style activation: {"aid": "...", "passId": "..."}
-        for match in jsonActivationPattern.matches(in: line, range: lineRange) {
+        let jsonPattern = try! NSRegularExpression(
+            pattern: #"\"aid\"\s*:\s*\"([A-Fa-f0-9]{10,64})\"[^}]*\"passId\"\s*:\s*\"([-A-Za-z0-9_+=]{20,64})\""#,
+            options: .caseInsensitive
+        )
+        for match in jsonPattern.matches(in: line, range: lineRange) {
             guard let r1 = Range(match.range(at: 1), in: line),
                   let r2 = Range(match.range(at: 2), in: line) else { continue }
             let aid = String(line[r1]).uppercased()
@@ -156,7 +150,11 @@ public enum WalletScanParser {
         }
 
         // 2. Stockholm / activation line with pass ID and AID:
-        for match in passAndAidActivationPattern.matches(in: line, range: lineRange) {
+        let passAndAidPattern = try! NSRegularExpression(
+            pattern: #"(?:activating payment pass ID|pass ID)\s*:\s*([-A-Za-z0-9_+=]{20,64}).*?AID\s*:\s*([A-Fa-f0-9]{10,64})"#,
+            options: .caseInsensitive
+        )
+        for match in passAndAidPattern.matches(in: line, range: lineRange) {
             guard let r1 = Range(match.range(at: 1), in: line),
                   let r2 = Range(match.range(at: 2), in: line) else { continue }
             let passId = String(line[r1])

@@ -4,7 +4,7 @@ import XCTest
 /// Not passed -mirsa.theme: a launch argument would override the persisted choice and hide persistence bugs.
 final class MirsaTheme69UITests: XCTestCase {
     /// Must list every MirsaTheme case (raw values). The picker tile count assertion fails if one is added or removed.
-    private let allThemes = ["liquid", "classic", "skyGlass", "pearl", "onyx"]
+    private let allThemes = ["liquid", "classic", "skyGlass", "pearl", "onyx", "vibrant"]
     private let newThemes = ["skyGlass", "pearl", "onyx"]
 
     override func setUpWithError() throws { continueAfterFailure = false }
