@@ -1,0 +1,52 @@
+# Compile check for the mirsa/multitask feature branch only. No signing, no
+# artifact upload, no release, no feed. Mirrors the private .69 build steps
+# (Xcode 26, device spec, build-ipa's xcodebuild flags) without packaging.
+name: Multitask compile check (branch only, not a release)
+on:
+  push:
+    branches: [mirsa/multitask]
+permissions:
+  contents: read
+concurrency:
+  group: multitask-compile-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    if: ${{ github.ref == 'refs/heads/mirsa/multitask' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          XC=$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)
+          test -n "$XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+      - name: Multitask source gates and theme/localization gates
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test_multitask_source.py
+          python3 scripts/tests/test_theme_exhaustive69.py
+          python3 scripts/tests/test_theme_hark69_source.py
+          python3 ios-app/localization-coverage-test.py
+      - name: Compile Mirsa for device (unsigned, not packaged)
+        run: |
+          set -euo pipefail
+          bash scripts/prepare-privatekits-sdk.sh iphoneos
+          command -v xcodegen >/dev/null || brew install xcodegen
+          python3 scripts/prepare-device-build-spec26.py
+          xcodegen generate --spec project.device.generated.yml
+          mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+          set -o pipefail
+          xcodebuild -project Mirsa.xcodeproj -scheme Mirsa -configuration Release \
+            -derivedDataPath build/DerivedData -destination 'generic/platform=iOS' \
+            -skipPackagePluginValidation -skipMacroValidation build \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGN_ENTITLEMENTS="" CODE_SIGNING_ALLOWED="NO" \
+            2>&1 | tee build/xcodebuild.log | grep -E "error:|warning: .*MirsaMultitask|\*\* BUILD" || true
+          grep -q "\*\* BUILD SUCCEEDED \*\*" build/xcodebuild.log
+      - name: Multitask model XCTest on iOS Simulator
+        run: python3 scripts/test-multitask.py
