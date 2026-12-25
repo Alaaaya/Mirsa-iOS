@@ -28,6 +28,8 @@ struct MTHostContext {
     let style: MTThemeStyle
     /// NSUserActivityTypes the guest declares; restoration only delivers these.
     let userActivityTypes: [String]
+    /// The running container bundle (read-only; its folder holds the other bundles).
+    let bundlePath: String
 }
 
 /// The feature's own state file and snapshot cache. Every write and delete is
@@ -127,9 +129,21 @@ enum MirsaMultitaskGuest {
         let store = MTStateStore(hostHome: home)
         let state = store.load()
         let language = MTLanguage.from(defaults.string(forKey: MirsaMultitaskKeys.language))
-        let info = Bundle(path: bundlePath)?.infoDictionary ?? [:]
-        let name = (info["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        // Fast switch: bundle facts prewarming validated moments ago are reused only for
+        // the identical executable and Info.plist (MTWarmRecord.usable); otherwise read fresh.
+        let warm = state.warm.flatMap { record -> MTWarmRecord? in
+            guard record.fingerprint.appID == appID,
+                  record.usable(for: MTPrewarm.currentFingerprint(appID: appID, bundlePath: bundlePath), now: Date()) else { return nil }
+            return record
+        }
+        let info = warm == nil ? (Bundle(path: bundlePath)?.infoDictionary ?? [:]) : [:]
+        let name = warm?.name ?? (info["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (info["CFBundleName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? appID
+        MTGuestFastSwitch.marks = MTGuestFastSwitch.marks(from: state.timeline)
+        if !MTGuestFastSwitch.marks.isEmpty { MTGuestFastSwitch.marks[.guestPrepare] = Date() }
+        if state.timeline != nil || state.launchCover != nil {
+            MTSwitchLog.event("guest-prepare", "guest prepare warmCache=\(warm != nil ? "hit" : "miss")")
+        }
         context = MTHostContext(
             hostHome: home,
             hostBundleID: hostBundleID,
@@ -139,7 +153,8 @@ enum MirsaMultitaskGuest {
                                              journal: state.handleJournal, rtl: language.isRTL),
             language: language,
             style: MTThemeStyle.forTheme(defaults.string(forKey: MirsaMultitaskKeys.theme)),
-            userActivityTypes: info["NSUserActivityTypes"] as? [String] ?? [])
+            userActivityTypes: warm?.userActivityTypes ?? info["NSUserActivityTypes"] as? [String] ?? [],
+            bundlePath: bundlePath)
         self.store = store
     }
 
@@ -153,6 +168,11 @@ enum MirsaMultitaskGuest {
             if let record = state.pendingRestore, record.appID == context.appID { pendingRestore = record }
             state.pendingRestore = nil
             state.pending = nil
+            // Fast switch: the cover is single use and only for this app.
+            if let cover = state.launchCover, cover.applies(to: context.appID, now: now) { MTGuestFastSwitch.cover = cover }
+            state.launchCover = nil
+            state.timeline = nil
+            state.fastSwitch = nil
             state.shelf.prune(now: now)
         }
         observers.append(NotificationCenter.default.addObserver(
@@ -228,6 +248,8 @@ enum MirsaMultitaskHostBridge {
         }
         if let launch {
             launchWhenReady(appID: launch.appID, attempt: 0)
+        } else if MTFastSwitchHost.shared.active {
+            // The fast switch already took its launch; no restore offer over the cover.
         } else if let offer, offer.reason != .resume, lastOfferedClose != offer.closedAt {
             lastOfferedClose = offer.closedAt
             MTRestoreBanner.show(record: offer, language: language,
@@ -256,13 +278,19 @@ enum MirsaMultitaskHostBridge {
     /// library is loaded and nothing else is running.
     private static func launchWhenReady(appID: String, attempt: Int) {
         let store = AppsStore.shared
+        let fast = MTFastSwitchHost.shared
         if UIApplication.shared.applicationState == .active, store.busy == nil,
            let app = store.apps.first(where: { $0.id == appID && $0.location == .container }) {
+            fast.willLaunch(appID: appID)
             store.launch(app)
+            fast.didLaunch(appID: appID, store: store)
             return
         }
-        guard attempt < 20 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        guard attempt < fast.launchRetryLimit else {
+            fast.launchGaveUp(appID: appID)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + fast.launchRetryInterval) {
             MainActor.assumeIsolated { launchWhenReady(appID: appID, attempt: attempt + 1) }
         }
     }

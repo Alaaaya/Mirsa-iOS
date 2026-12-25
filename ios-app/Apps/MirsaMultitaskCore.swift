@@ -395,6 +395,14 @@ struct MTState: Codable, Equatable {
     var pendingRestore: MTRestoreRecord?
     /// Handle position dragged while a container ran; merged into defaults by Mirsa.
     var handleJournal: MTHandlePosition?
+    /// Fast switch (MirsaMultitaskFastSwitch.swift): single-use marker for the next host
+    /// start, the nonce it last used, the cover for the next guest start, the bundle facts
+    /// prewarming read, and the switch's local timing marks.
+    var fastSwitch: MTFastSwitchMarker?
+    var fastSwitchUsedNonce: String?
+    var launchCover: MTLaunchCover?
+    var warm: MTWarmRecord?
+    var timeline: [String: Date]?
 
     static func decode(_ data: Data?) -> MTState {
         guard let data, !data.isEmpty else { return MTState() }
@@ -622,6 +630,7 @@ enum MTStringKey: String, CaseIterable {
     case closeAppHint, restore, restoreOffer, recentlyClosed, switching
     case settingsTitle, settingsToggle, settingsFooter, settingsClear, settingsNothing
     case returnFailed
+    case openingApp, switchFailed
 }
 
 enum MTStrings {
@@ -662,6 +671,8 @@ enum MTStrings {
                           .kmr: "Sepanên konteynerê bi tevahiya ekranê û bi destikekî camî vedibin. Ji bo guhêrbara sepanan wê bitikîne an ji qeraxa jêrîn ber bi jor ve bikişîne; li jêr ber bi alî ve bikişîne da ku di navbera du sepanên dawî de biguherî. Tenê sepana li pêş dixebite; kartên din wêneya xwe ya dawî nîşan didin. Tiştek ji vê amûrê dernakeve û daneyên konteynerê qet nayên destdan."],
         .settingsClear: [.en: "Clear multitask history", .ar: "امسح سجل تعدد المهام", .de: "Multitasking-Verlauf löschen", .ckb: "مێژووی فرە ئەرک بسڕەوە", .kmr: "Dîroka pirkariyê paqij bike"],
         .settingsNothing: [.en: "Nothing closed recently", .ar: "ما في شي مسكّر مؤخراً", .de: "Nichts kürzlich geschlossen", .ckb: "هیچ شتێک بەم دواییانە دانەخراوە", .kmr: "Di van demên dawî de tiştek nehatiye girtin"],
+        .openingApp: [.en: "Opening %@…", .ar: "عم يفتح %@…", .de: "%@ wird geöffnet…", .ckb: "%@ دەکرێتەوە…", .kmr: "%@ tê vekirin…"],
+        .switchFailed: [.en: "Couldn't open %@. You're back in Mirsa.", .ar: "ما قدر يفتح %@. رجعت لمرسى.", .de: "%@ konnte nicht geöffnet werden. Du bist zurück in Mirsa.", .ckb: "نەتوانرا %@ بکرێتەوە. گەڕایتەوە بۆ میرسا.", .kmr: "%@ nehat vekirin. Tu vegeriyayî Mirsa."],
         .returnFailed: [.en: "Open Mirsa from the Home Screen to continue.", .ar: "افتح مرسى من الشاشة الرئيسية لتكمل.", .de: "Öffne Mirsa über den Home-Bildschirm, um fortzufahren.", .ckb: "میرسا لە شاشەی سەرەکی بکەرەوە بۆ بەردەوامبوون.", .kmr: "Ji bo berdewamiyê Mirsa ji ekrana sereke veke."],
     ]
 

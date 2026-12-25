@@ -144,12 +144,37 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
             MainActor.assumeIsolated { self?.attachEdgeGestures() }
         }
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+        showLaunchCoverIfHandedOver()
+        // Preload the app a quick switch would open next (executable only, low priority).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let next = self.machine.recents.quickSwitchTarget(current: self.context.appID)
+                MTGuestFastSwitch.prewarmLikelyNext(next.map { [$0] } ?? [], context: self.context)
+            }
+        }
         if let record = MirsaMultitaskGuest.pendingRestore {
             MirsaMultitaskGuest.pendingRestore = nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 MainActor.assumeIsolated { self?.applyRestore(record) }
             }
         }
+    }
+
+    // MARK: Fast switch cover
+
+    private var launchCover: MTGuestLaunchCover?
+
+    /// The host handed this app over from a switch: its last frame stays on top until
+    /// the app drew its first frames, then fades. Only Mirsa's own snapshot is read.
+    private func showLaunchCoverIfHandedOver() {
+        guard let cover = MTGuestFastSwitch.cover, cover.appID == context.appID else { return }
+        MTGuestFastSwitch.cover = nil
+        let image = store.snapshotURL(appID: context.appID).flatMap { UIImage(contentsOfFile: $0.path) }
+        let launch = MTGuestLaunchCover(guestWindows: { [weak self] in self?.guestWindows ?? [] },
+                                        onFinished: { [weak self] in self?.launchCover = nil })
+        launchCover = launch
+        launch.show(in: view, snapshot: image, name: context.appName, language: language, style: context.style)
     }
 
     // MARK: Handle
@@ -310,6 +335,8 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
             saveCurrentSnapshot()
             persistMachine()
             presentSwitcher()
+            // The owner is about to pick: preload the most likely targets (read-only).
+            MTGuestFastSwitch.prewarmLikelyNext(machine.recents.ids.filter { $0 != context.appID }, context: context)
         case .dismiss:
             dismissSwitcher()
         case .askCloseAllConfirmation:
@@ -326,12 +353,17 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
             ids.forEach { store.removeSnapshot(appID: $0) }
             leave()
         case .switchTo(let id):
+            let tapAt = Date()
             saveCurrentSnapshot()
             let resume = machine.resumeRecord(for: id, now: Date())
             persistMachine()
+            // Prewarm the target (read-only) before this process ends; fast host start next.
+            let fast = MTGuestFastSwitch.prepareSwitch(to: id, context: context, tapAt: tapAt)
             store.update { state in
                 state.pending = MTPendingLaunch(appID: id, requestedAt: Date(), restore: false)
                 state.pendingRestore = resume
+                state.fastSwitch = fast?.0
+                if let warm = fast?.1 { state.warm = warm }
             }
             leave()
         case .returnToHost:
@@ -339,13 +371,17 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
             persistMachine()
             leave()
         case .restore(let id):
+            let tapAt = Date()
             var shelf = machine.shelf
             let record = shelf.take(id)
+            let fast = MTGuestFastSwitch.prepareSwitch(to: id, context: context, tapAt: tapAt)
             store.update { state in
                 state.recents = self.machine.recents
                 state.shelf = shelf
                 state.pendingRestore = record
                 state.pending = MTPendingLaunch(appID: id, requestedAt: Date(), restore: true)
+                state.fastSwitch = fast?.0
+                if let warm = fast?.1 { state.warm = warm }
             }
             leave()
         }

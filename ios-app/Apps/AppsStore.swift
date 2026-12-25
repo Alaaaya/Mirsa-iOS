@@ -2896,6 +2896,20 @@ final class AppsStore: ObservableObject {
     /// Last loader error (set by GuestLoader.m when dlopen fails).
     var lastLaunchError: String? { UserDefaults.standard.string(forKey: "aircard.guest.lastError") }
 
+    /// Mirsa Multitask fast switch: launch() wrote the loader record and asked for the
+    /// relaunch (no re-sign or JIT step pending). Read-only.
+    var guestLaunchHandedOff: Bool {
+        guestLaunchReservationToken != nil && guestLaunchSigningToken == nil && guestLaunchJITToken == nil &&
+            MirsaGuestLaunchCurrent(guestLaunchToken) != 0
+    }
+
+    /// Mirsa Multitask fast switch: the installed bundle of a container app, for
+    /// read-only prewarming. Never the app's data folder.
+    func multitaskBundlePath(for id: String) -> String? {
+        guard apps.contains(where: { $0.id == id && $0.location == .container }) else { return nil }
+        return Self.appDir(id).path
+    }
+
     static func openInstalledApp(bundleID: String) -> Bool {
         guard let cls: AnyObject = NSClassFromString("LSApplicationWorkspace"),
               let ws = cls.perform(NSSelectorFromString("defaultWorkspace"))?.takeUnretainedValue() as? NSObject
