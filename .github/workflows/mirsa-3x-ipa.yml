@@ -1,0 +1,214 @@
+name: Mirsa 3.x unsigned IPA (GitHub-hosted macOS)
+# Isolated, read-only CI artifact builder for Mirsa 3.0 / 3.1 / 3.2.
+# Runs strictly on GitHub-hosted macos-15 runners (no Oracle disk dependency).
+# Never publishes releases, never touches main, 2.9, setup, or mirsa69-hark-themes.
+# An unsigned IPA proves compilation and packaging only; signing and real-device
+# verification on iPhone 15 Pro Max / iOS 27.0.1 remain mandatory before release.
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Exact branch or commit SHA (3.0=e91f359, 3.1=f0c128d, 3.2=7dccb81)"
+        required: true
+        type: string
+        default: "e91f359"
+      version:
+        description: "Marketing version string (CFBundleShortVersionString)"
+        required: true
+        type: choice
+        options:
+          - "3.0"
+          - "3.1"
+          - "3.2"
+        default: "3.0"
+      build_number:
+        description: "Bundle build number (CFBundleVersion), e.g. 3.0.1"
+        required: true
+        type: string
+        default: "3.0.1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirsa-3x-ipa-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  build-unsigned-ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      MIRSA_TARGET_REF: ${{ inputs.target_ref }}
+      MIRSA_VERSION: ${{ inputs.version }}
+      MIRSA_BUILD_NUMBER: ${{ inputs.build_number }}
+    steps:
+      - name: Validate dispatch inputs
+        run: |
+          set -euo pipefail
+          [[ "$MIRSA_TARGET_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "Invalid target_ref"; exit 1; }
+          [[ "$MIRSA_VERSION" =~ ^3\.[0-9]+$ ]] || { echo "Invalid version"; exit 1; }
+          [[ "$MIRSA_BUILD_NUMBER" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || { echo "Invalid build_number"; exit 1; }
+
+      - name: Checkout target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record exact resolved commit
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          RESOLVED_SHA="$(git rev-parse HEAD)"
+          echo "TARGET_REF=$MIRSA_TARGET_REF" | tee build/build-summary.txt
+          echo "RESOLVED_SHA=$RESOLVED_SHA" | tee -a build/build-summary.txt
+          echo "VERSION=$MIRSA_VERSION" | tee -a build/build-summary.txt
+          echo "BUILD_NUMBER=$MIRSA_BUILD_NUMBER" | tee -a build/build-summary.txt
+
+      - name: Pin package test dependencies
+        run: |
+          if [ -f Dependencies/Package.resolved ] && [ -d vendor/ApplePackage ]; then
+            cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved
+          fi
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1 || true); fi
+          if [ -z "$XC" ]; then XC=$(xcode-select -p | sed 's#/Contents/Developer##'); fi
+          sudo xcode-select -s "$XC"
+          xcodebuild -version | tee -a build/build-summary.txt
+
+      - name: Swift parse audit
+        run: |
+          set -euo pipefail
+          find ios-app uitests -name "*.swift" -print0 | xargs -0 xcrun swiftc -frontend -parse
+
+      - name: Run Python upgrade, glass, dock, and localization checks
+        run: |
+          set -euo pipefail
+          for s in \
+            scripts/test-mirsa-upgrades.py \
+            scripts/test-dock-native-glass87.py \
+            scripts/test-perf-glass89.py \
+            scripts/test-store-navigation88.py \
+            scripts/test_ui_language_policy.py \
+            ios-app/localization-coverage-test.py \
+            ios-app/localization-plural-test.py; do
+            if [ -f "$s" ]; then
+              echo "==> Running $s"
+              python3 "$s"
+            fi
+          done
+
+      - name: Prepare private framework linker inputs
+        run: bash scripts/prepare-privatekits-sdk.sh iphoneos
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-core
+          key: ios-device-3x
+
+      - name: Run rust-core tests
+        run: cargo test --manifest-path rust-core/Cargo.toml
+
+      - name: Build AirliftFFI for iOS (device)
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+        run: |
+          set -euo pipefail
+          cargo build --release --manifest-path rust-core/Cargo.toml --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          xcodebuild -create-xcframework \
+            -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a \
+            -headers rust-core/include \
+            -output AirliftFFI.xcframework
+
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+
+      - name: Install committed dependency lock
+        run: |
+          set -euo pipefail
+          if [ -f Dependencies/Package.resolved ]; then
+            mkdir -p Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+            cp Dependencies/Package.resolved Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            [ -d vendor/ApplePackage ] && cp Dependencies/Package.resolved vendor/ApplePackage/Package.resolved || true
+          fi
+
+      - name: Stamp MirsaBuild metadata
+        run: |
+          set -euo pipefail
+          /usr/libexec/PlistBuddy -c "Delete :MirsaBuild" ios-app/Info.plist 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :MirsaBuild string ${GITHUB_RUN_NUMBER}" ios-app/Info.plist
+
+      - name: Build unsigned IPA
+        run: bash build-ipa.sh
+
+      - name: Capture dependency provenance
+        continue-on-error: true
+        run: python3 scripts/capture_dependency_provenance.py
+
+      - name: Stamp 3.x version and verify IPA integrity
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, plistlib, zipfile
+
+          ipa = pathlib.Path("build/Mirsa.ipa")
+          ver = os.environ["MIRSA_VERSION"]
+          build = os.environ["MIRSA_BUILD_NUMBER"]
+
+          with zipfile.ZipFile(ipa) as z:
+              entries = [(info, z.read(info.filename)) for info in z.infolist()]
+
+          with zipfile.ZipFile(ipa, "w", zipfile.ZIP_DEFLATED) as z:
+              for info, data in entries:
+                  if info.filename == "Payload/Mirsa.app/Info.plist" or (
+                      ".appex/" in info.filename and info.filename.endswith("/Info.plist")
+                  ):
+                      plist = plistlib.loads(data)
+                      plist["CFBundleShortVersionString"] = ver
+                      plist["CFBundleVersion"] = build
+                      data = plistlib.dumps(plist)
+                  z.writestr(info, data)
+
+          with zipfile.ZipFile(ipa) as z:
+              assert z.testzip() is None, "IPA zip integrity check failed"
+              app_plist = plistlib.loads(z.read("Payload/Mirsa.app/Info.plist"))
+              assert app_plist["CFBundleShortVersionString"] == ver
+              assert app_plist["CFBundleVersion"] == build
+              macho = z.read("Payload/Mirsa.app/Mirsa")[:4]
+              assert macho == bytes.fromhex("cffaedfe"), f"Unexpected Mach-O magic: {macho.hex()}"
+          print(f"Verified unsigned IPA {ver} ({build})")
+          PY
+          shasum -a 256 build/Mirsa.ipa | tee -a build/build-summary.txt
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-${{ inputs.version }}-unsigned
+          if-no-files-found: error
+          path: |
+            build/Mirsa.ipa
+            build/build-summary.txt
+
+      - name: Upload dependency provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mirsa-${{ inputs.version }}-provenance
+          if-no-files-found: ignore
+          path: |
+            build/dependency-provenance/
+            Mirsa.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            vendor/ApplePackage/Package.resolved
+            build/DerivedData/SourcePackages/workspace-state.json
