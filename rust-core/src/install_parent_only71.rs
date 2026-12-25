@@ -265,10 +265,14 @@ pub(super) mod tests {
     #[test] fn extension_not_nested_or_wrong_prefix_blocks() {
         let p = path();
         for id in ["com.alaa.mirsa.liveactivity", "com.alaa.mirsa.S72V3W2Y49liveactivity",
-                   "com.other.S72V3W2Y49.liveactivity", PARENT, "com.alaa.mirsa.S72V3W2Y49."] {
+                   "com.other.S72V3W2Y49.liveactivity", "com.alaa.mirsa.S72V3W2Y49."] {
             assert_eq!(admit(&ashell_apps(), true, PARENT, Some(TEAMID), &cand(id, &p)).unwrap_err(),
                 Refusal::ExtensionNotNested, "{id}");
         }
+        // The parent's own id as an "extension" is blocked too: its existing
+        // record wins before any nesting decision, exactly as before the rule.
+        assert_eq!(admit(&ashell_apps(), true, PARENT, Some(TEAMID), &cand(PARENT, &p)).unwrap_err(),
+            Refusal::ExtensionRecordPresent);
     }
     #[test] fn extension_outside_plugins_blocks() {
         for rel in ["MirsaLiveActivity.appex", "Frameworks/MirsaLiveActivity.appex",
