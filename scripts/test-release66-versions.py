@@ -17,7 +17,7 @@ def require(condition, message):
 
 
 def check_versions(root, private69=False):
-    expected = ("3.2", "8.544.70" if private69 else "8.544.68")
+    expected = ("3.3", "8.544.70" if private69 else "8.544.68")
     for relative in ["ios-app/Info.plist", "MirsaLiveActivity/Info.plist"]:
         meta = plistlib.loads((root / relative).read_bytes())
         require((meta.get("CFBundleShortVersionString"), meta.get("CFBundleVersion")) == expected, relative)
