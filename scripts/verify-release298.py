@@ -14,7 +14,7 @@ def require(condition, message):
 
 
 def verify(path, private69=False):
-    expected_build = "8.544.69" if private69 else "8.544.68"
+    expected_build = "8.544.70" if private69 else "8.544.68"
     required_main = "Payload/Mirsa.app/Info.plist"
     required_extension = "Payload/Mirsa.app/PlugIns/MirsaLiveActivity.appex/Info.plist"
     with zipfile.ZipFile(path) as archive:

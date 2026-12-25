@@ -203,7 +203,7 @@ workflows:
     environment:
       xcode: '26.4'
       vars:
-        MIRSA_RELEASE_BUILD: 8.544.69
+        MIRSA_RELEASE_BUILD: 8.544.70
     scripts:
     - name: Select native Apple toolchain and pin private checkout
       script: '#!/bin/bash

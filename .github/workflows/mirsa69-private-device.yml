@@ -16,7 +16,7 @@ defaults:
   run:
     shell: bash
 env:
-  MIRSA_RELEASE_BUILD: 8.544.69
+  MIRSA_RELEASE_BUILD: 8.544.70
   MIRSA_SKIP_TESTS: '0'
 jobs:
   build:

@@ -9,7 +9,7 @@
     <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
     <key>CFBundlePackageType</key><string>XPC!</string>
     <key>CFBundleShortVersionString</key><string>3.2</string>
-    <key>CFBundleVersion</key><string>8.544.69</string>
+    <key>CFBundleVersion</key><string>8.544.70</string>
     <key>NSExtension</key>
     <dict><key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string></dict>
 </dict>
