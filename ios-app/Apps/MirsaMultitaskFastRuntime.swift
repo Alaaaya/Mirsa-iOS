@@ -97,7 +97,7 @@ enum MTGuestFastSwitch {
     static var marks: [MTSwitchStage: Date] = [:]
     private static var lastBackgroundPrewarm: String?
 
-    static func marks(from raw: [String: Date]?) -> [MTSwitchStage: Date] {
+    static func decodeMarks(_ raw: [String: Date]?) -> [MTSwitchStage: Date] {
         var out: [MTSwitchStage: Date] = [:]
         for (k, v) in raw ?? [:] { if let stage = MTSwitchStage(rawValue: k) { out[stage] = v } }
         return out
@@ -315,7 +315,7 @@ final class MTFastSwitchHost: ObservableObject {
             MTSwitchLog.event("prewarm-at-relaunch", "prewarm at relaunch cache=\(hit ? "hit" : "miss") " + MTPrewarm.describe(result))
             guard !hit, let record = result.record else { return }
             DispatchQueue.main.async {
-                MainActor.assumeIsolated { store.update { $0.warm = record } }
+                MainActor.assumeIsolated { _ = store.update { $0.warm = record } }
             }
         }
     }

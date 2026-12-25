@@ -295,7 +295,8 @@ class MultitaskSourceTests(unittest.TestCase):
         self.assertIn("F_ADDFILESIGS_RETURN", prewarm)
         self.assertIn("if (files >= MTMaxFiles || budget <= 0) break;", prewarm)
         fast = code_only(feature("MirsaMultitaskFastSwitch.swift"))
-        self.assertIn("guard target.deletingLastPathComponent().path == folder.path else { return nil }", fast)
+        self.assertIn('!comps.contains(".."), !comps.contains(".") else { return nil }', fast)
+        self.assertIn('return "/" + (comps.dropLast() + [targetAppID + ".app"]).joined(separator: "/")', fast)
         runtime = code_only(feature("MirsaMultitaskFastRuntime.swift"))
         # Guest side reaches only sibling bundles of the running one; host side asks AppsStore.
         self.assertIn("MTPrewarmLimits.siblingBundlePath(runningBundlePath: context.bundlePath, targetAppID: appID)", runtime)

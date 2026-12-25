@@ -139,7 +139,7 @@ enum MirsaMultitaskGuest {
         let info = warm == nil ? (Bundle(path: bundlePath)?.infoDictionary ?? [:]) : [:]
         let name = warm?.name ?? (info["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             ?? (info["CFBundleName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? appID
-        MTGuestFastSwitch.marks = MTGuestFastSwitch.marks(from: state.timeline)
+        MTGuestFastSwitch.marks = MTGuestFastSwitch.decodeMarks(state.timeline)
         if !MTGuestFastSwitch.marks.isEmpty { MTGuestFastSwitch.marks[.guestPrepare] = Date() }
         if state.timeline != nil || state.launchCover != nil {
             MTSwitchLog.event("guest-prepare", "guest prepare warmCache=\(warm != nil ? "hit" : "miss")")

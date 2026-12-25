@@ -264,11 +264,13 @@ enum MTPrewarmLimits {
     /// own id. Nothing outside that folder is ever touched.
     static func siblingBundlePath(runningBundlePath: String, targetAppID: String) -> String? {
         guard MTPathGuard.isSafeComponent(targetAppID), runningBundlePath.hasPrefix("/") else { return nil }
-        let running = URL(fileURLWithPath: runningBundlePath).standardizedFileURL
-        guard running.pathExtension == "app" else { return nil }
-        let folder = running.deletingLastPathComponent()
-        let target = folder.appendingPathComponent(targetAppID + ".app", isDirectory: true).standardizedFileURL
-        guard target.deletingLastPathComponent().path == folder.path else { return nil }
-        return target.path
+        var running = runningBundlePath
+        while running.count > 1 && running.hasSuffix("/") { running.removeLast() }
+        let comps = running.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard let last = comps.last, last.hasSuffix(".app"), last.count > 4,
+              !comps.contains(".."), !comps.contains(".") else { return nil }
+        // Plain string work on purpose: no symlink or /private resolution that could make
+        // the target and its folder disagree.
+        return "/" + (comps.dropLast() + [targetAppID + ".app"]).joined(separator: "/")
     }
 }
