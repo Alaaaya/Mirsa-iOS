@@ -17,6 +17,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # theme gate diffs against the themes base commit
       - name: Select Xcode 26
         run: |
           set -euo pipefail
