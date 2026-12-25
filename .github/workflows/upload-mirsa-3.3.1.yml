@@ -1,0 +1,38 @@
+name: Publish Mirsa 3.3.1 release
+on:
+  push:
+    branches: [hark-upload-mirsa-3.3.1]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Mirsa69-verified-device-artifact
+          run-id: 51837182756
+          github-token: ${{ github.token }}
+          path: art
+      - name: Verify and publish Mirsa.ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -la art
+          mkdir x && cd x && unzip -q ../art/Mirsa.ipa 'Payload/*/Info.plist' && cd ..
+          P=$(ls x/Payload/*.app/Info.plist)
+          python3 - "$P" <<'PY'
+          import plistlib,sys
+          d=plistlib.load(open(sys.argv[1],'rb'))
+          print(d['CFBundleIdentifier'],d['CFBundleShortVersionString'],d['CFBundleVersion'])
+          assert d['CFBundleShortVersionString']=='3.3.1' and d['CFBundleVersion']=='8.544.71' and d['CFBundleIdentifier']=='com.alaa.mirsa'
+          PY
+          sha256sum art/Mirsa.ipa; stat -c %s art/Mirsa.ipa
+          cat > notes.md <<'N'
+          مرسى 3.3.1 (8.544.71): إصلاح التحديث من داخل التطبيق فوق مرسى المثبّت عبر a-Shell لما يكون سجل إضافة Live Activity ناقص، مع فحوص صارمة للتطبيق الأب (الفريق ومجموعة التطبيقات والتداخل). أي اختلاف بالأب يضل يوقف التحديث، وما بينحذف شي.
+
+          Mirsa 3.3.1 (8.544.71): fixes the in-app update over an a-Shell-installed Mirsa whose Live Activity extension record is missing, with strict parent checks (team, app group, nesting). Any parent mismatch still stops the update; nothing is deleted.
+          N
+          gh release create 3.3.1 art/Mirsa.ipa --repo "$GITHUB_REPOSITORY" --target 5df5234b711d758a6a5a5932c00f993ce8ee69f7 --title "Mirsa 3.3.1" --notes-file notes.md --latest
