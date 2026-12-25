@@ -115,9 +115,10 @@ enum MTGuestFastSwitch {
         return (MTFastSwitchMarker(appID: appID, nonce: UUID().uuidString, createdAt: now, tapAt: tapAt), record)
     }
 
-    /// While an app runs: warm the executable of the app a quick switch or the switcher
-    /// would open next, at low priority, read-only. Never the frameworks (keeps the page
-    /// cache for the running app), never more than once per target.
+    /// While an app runs: get the app a quick switch or the switcher would open next
+    /// ready, at low priority, read-only: fingerprint it and register its executable's
+    /// signature with the kernel. No read-ahead here (keeps the page cache for the
+    /// running app); that happens once the owner picks. Once per target.
     static func prewarmLikelyNext(_ appIDs: [String], context: MTHostContext) {
         for appID in appIDs.prefix(2) where appID != context.appID && appID != lastBackgroundPrewarm {
             guard let path = MTPrewarmLimits.siblingBundlePath(runningBundlePath: context.bundlePath, targetAppID: appID) else { continue }
@@ -345,11 +346,12 @@ final class MTFastSwitchHost: ObservableObject {
             return
         }
         clearCover()
-        if store.error != nil {
-            fail(message: true)
-        } else {
-            // A re-sign or another operation took over: show Mirsa with its progress.
+        if store.busy != nil {
+            // A re-sign (or another operation launch() started) took over: show Mirsa with its progress.
             finish()
+        } else {
+            // A check refused the launch: Mirsa home, its own error, and a short notice.
+            fail(message: true)
         }
     }
 
