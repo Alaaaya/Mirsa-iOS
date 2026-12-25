@@ -442,4 +442,190 @@ final class MirsaMultitaskTests: XCTestCase {
         XCTAssertTrue(MTThemeStyle.forTheme("liquid").usesNativeGlass)
         XCTAssertEqual(Set(MTThemeStyle.knownThemes.map { MTThemeStyle.forTheme($0).accentHex }).count, 5) // classic shares Mirsa violet
     }
+
+    // MARK: fast switch (ios-app/Apps/MirsaMultitaskFastSwitch.swift)
+
+    private func marker(_ id: String = "b", at t: Date? = nil, nonce: String = "n1") -> MTFastSwitchMarker {
+        MTFastSwitchMarker(appID: id, nonce: nonce, createdAt: t ?? t0, tapAt: t ?? t0)
+    }
+
+    private func fingerprint(_ id: String = "b") -> MTBundleFingerprint {
+        MTBundleFingerprint(appID: id, executableSize: 4_096_000, executableMTimeNs: 1_700_000_000_000_000_000,
+                            executableInode: 42, executableDevice: 16_777_220, infoSize: 2_048, infoMTimeNs: 1_700_000_000_000_000_001)
+    }
+
+    func testFastSwitchMarkerGatingOnlyForAFreshSwitchToThePendingApp() {
+        let pending = MTPendingLaunch(appID: "b", requestedAt: t0, restore: false)
+        let ok = MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: pending, lastUsedNonce: nil, now: t0 + 1)
+        XCTAssertEqual(ok, .fast(appID: "b", nonce: "n1"))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: false, marker: marker(), pending: pending, lastUsedNonce: nil, now: t0 + 1), .normal(.disabled))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: nil, pending: pending, lastUsedNonce: nil, now: t0 + 1), .normal(.noMarker))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: nil, lastUsedNonce: nil, now: t0 + 1), .normal(.noPending),
+                       "only a switch or restore (which always writes a pending launch) takes the fast path")
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker("c"), pending: pending, lastUsedNonce: nil, now: t0 + 1), .normal(.appMismatch))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker("../x"), pending: pending, lastUsedNonce: nil, now: t0 + 1), .normal(.unsafeID))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker(nonce: ""), pending: pending, lastUsedNonce: nil, now: t0 + 1), .normal(.unsafeID))
+    }
+
+    func testFastSwitchMarkerExpiresQuickly() {
+        let pending = MTPendingLaunch(appID: "b", requestedAt: t0, restore: false)
+        XCTAssertTrue(MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: pending, lastUsedNonce: nil,
+                                                now: t0 + MTFastSwitchMarker.maxAge).isFast)
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: pending, lastUsedNonce: nil,
+                                                 now: t0 + MTFastSwitchMarker.maxAge + 0.5), .normal(.expired))
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: pending, lastUsedNonce: nil, now: t0 - 10), .normal(.futureDated))
+        XCTAssertLessThanOrEqual(MTFastSwitchMarker.maxAge, 15, "a marker never outlives a normal relaunch by much")
+        XCTAssertLessThan(MTFastSwitchMarker.maxAge, MTPendingLaunch.maxAge)
+        let stalePending = MTPendingLaunch(appID: "b", requestedAt: t0 - MTPendingLaunch.maxAge - 5, restore: false)
+        XCTAssertEqual(MTFastSwitchPolicy.decide(enabled: true, marker: marker(), pending: stalePending, lastUsedNonce: nil, now: t0 + 1), .normal(.stalePending))
+    }
+
+    func testFastSwitchMarkerIsSingleUse() {
+        var state = MTState()
+        state.pending = MTPendingLaunch(appID: "b", requestedAt: t0, restore: false)
+        state.fastSwitch = marker()
+        // What MTFastSwitchHost.begin does: decide, remember the nonce, always drop the marker.
+        func consume(_ s: inout MTState) -> MTFastSwitchDecision {
+            let d = MTFastSwitchPolicy.decide(enabled: true, marker: s.fastSwitch, pending: s.pending, lastUsedNonce: s.fastSwitchUsedNonce, now: t0 + 1)
+            if let m = s.fastSwitch { s.fastSwitchUsedNonce = m.nonce }
+            s.fastSwitch = nil
+            return d
+        }
+        XCTAssertTrue(consume(&state).isFast)
+        XCTAssertNil(state.fastSwitch)
+        XCTAssertEqual(consume(&state), .normal(.noMarker))
+        state.fastSwitch = marker() // the same marker written back (e.g. an old file restored)
+        XCTAssertEqual(consume(&state), .normal(.alreadyUsed))
+        state.fastSwitch = marker(nonce: "n2")
+        XCTAssertTrue(consume(&state).isFast, "a new switch has a new nonce")
+    }
+
+    func testWarmCacheIsInvalidatedByAnyBundleChange() {
+        let record = MTWarmRecord(fingerprint: fingerprint(), validatedAt: t0, entryOffset: 0x4000, hasCodeSignature: true,
+                                  name: "B", userActivityTypes: [])
+        XCTAssertTrue(record.usable(for: fingerprint(), now: t0 + 5))
+        var changed = fingerprint(); changed.executableSize += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5))
+        changed = fingerprint(); changed.executableMTimeNs += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5), "re-signed in place: new mtime")
+        changed = fingerprint(); changed.executableInode += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5), "replaced file: new inode")
+        changed = fingerprint(); changed.executableDevice += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5))
+        changed = fingerprint(); changed.infoSize += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5))
+        changed = fingerprint(); changed.infoMTimeNs += 1
+        XCTAssertFalse(record.usable(for: changed, now: t0 + 5))
+        XCTAssertFalse(record.usable(for: fingerprint("c"), now: t0 + 5), "keyed by app id")
+        XCTAssertFalse(record.usable(for: nil, now: t0 + 5), "bundle unreadable now")
+        XCTAssertFalse(record.usable(for: fingerprint(), now: t0 + MTWarmRecord.maxAge + 1), "short window only")
+        XCTAssertFalse(record.usable(for: fingerprint(), now: t0 - 30), "a clock jump back never extends it")
+        var broken = record; broken.entryOffset = 0
+        XCTAssertFalse(broken.usable(for: fingerprint(), now: t0 + 5))
+        broken = record; broken.hasCodeSignature = false
+        XCTAssertFalse(broken.usable(for: fingerprint(), now: t0 + 5))
+    }
+
+    func testFingerprintComesOnlyFromACleanPrewarm() {
+        var facts = [Int64](repeating: 0, count: MTBundleFingerprint.factCount)
+        facts[MTBundleFingerprint.Fact.executableSize.rawValue] = 10
+        facts[MTBundleFingerprint.Fact.executableInode.rawValue] = 7
+        facts[MTBundleFingerprint.Fact.infoMTimeNs.rawValue] = 99
+        XCTAssertEqual(MTBundleFingerprint(appID: "b", facts: facts)?.infoMTimeNs, 99)
+        facts[MTBundleFingerprint.Fact.status.rawValue] = 4
+        XCTAssertNil(MTBundleFingerprint(appID: "b", facts: facts), "a bundle that failed to read is never cached")
+        XCTAssertNil(MTBundleFingerprint(appID: "b", facts: [0, 1]))
+    }
+
+    func testLaunchCoverOnlyForTheSameAppAndExpires() {
+        let cover = MTLaunchCover(appID: "b", requestedAt: t0, tapAt: t0 - 1)
+        XCTAssertTrue(cover.applies(to: "b", now: t0 + 2))
+        XCTAssertFalse(cover.applies(to: "c", now: t0 + 2))
+        XCTAssertFalse(cover.applies(to: "b", now: t0 + MTLaunchCover.maxAge + 1))
+        XCTAssertFalse(cover.applies(to: "b", now: t0 - 10))
+    }
+
+    func testCoverShowsSnapshotOrPlaceholderAndFallsBackHome() {
+        var guest = MTCoverMachine()
+        XCTAssertEqual(guest.start(hasSnapshot: true), [.show(.snapshot)])
+        XCTAssertEqual(guest.start(hasSnapshot: true), [], "one cover per start")
+        XCTAssertEqual(guest.firstFrame(), [.crossFade])
+        XCTAssertEqual(guest.firstFrame(), [])
+        XCTAssertEqual(guest.fadeFinished(), [.remove])
+        XCTAssertEqual(guest.phase, .finished)
+
+        var noSnapshot = MTCoverMachine()
+        XCTAssertEqual(noSnapshot.start(hasSnapshot: false), [.show(.placeholder)], "no frame yet: name on the theme background")
+        XCTAssertEqual(noSnapshot.timeout(isHost: false), [.crossFade], "a slow app is revealed anyway")
+
+        var host = MTCoverMachine()
+        _ = host.start(hasSnapshot: true)
+        XCTAssertEqual(host.timeout(isHost: true), [.remove, .fallbackHome], "no hand-off: Mirsa home with a message")
+        XCTAssertEqual(host.phase, .failed)
+
+        var failing = MTCoverMachine()
+        _ = failing.start(hasSnapshot: false)
+        XCTAssertEqual(failing.fail(), [.remove, .fallbackHome])
+        XCTAssertEqual(failing.fail(), [])
+        var idle = MTCoverMachine()
+        XCTAssertEqual(idle.fail(), [], "nothing to fall back from")
+        XCTAssertLessThanOrEqual(MTCoverMachine.guestMaxCoverSeconds, 5)
+    }
+
+    func testSwitchTimingIsNumbersOnly() {
+        let marks: [MTSwitchStage: Date] = [.tap: t0, .hostStart: t0 + 0.4, .handedOff: t0 + 0.9, .guestFirstFrame: t0 + 1.6]
+        XCTAssertEqual(MTSwitchTiming.summary(marks), "hostStart=400ms handedOff=900ms guestFirstFrame=1600ms")
+        XCTAssertNil(MTSwitchTiming.milliseconds(from: t0, to: t0 - 1))
+        XCTAssertNil(MTSwitchTiming.milliseconds(from: nil, to: t0))
+        XCTAssertEqual(MTSwitchTiming.summary([:]), "")
+    }
+
+    func testPrewarmTargetIsASiblingBundleOnly() {
+        let running = "/private/var/mobile/Containers/Data/Application/X/Library/Application Support/AirCardApps/Container/Applications/a.app"
+        XCTAssertEqual(MTPrewarmLimits.siblingBundlePath(runningBundlePath: running, targetAppID: "b"),
+                       "/private/var/mobile/Containers/Data/Application/X/Library/Application Support/AirCardApps/Container/Applications/b.app")
+        XCTAssertNil(MTPrewarmLimits.siblingBundlePath(runningBundlePath: running, targetAppID: ".."))
+        XCTAssertNil(MTPrewarmLimits.siblingBundlePath(runningBundlePath: running, targetAppID: "../b"))
+        XCTAssertNil(MTPrewarmLimits.siblingBundlePath(runningBundlePath: running, targetAppID: "b/../../Data"))
+        XCTAssertNil(MTPrewarmLimits.siblingBundlePath(runningBundlePath: "/tmp/a", targetAppID: "b"), "running path must be a bundle")
+        XCTAssertNil(MTPrewarmLimits.siblingBundlePath(runningBundlePath: "relative/a.app", targetAppID: "b"))
+        XCTAssertLessThanOrEqual(MTPrewarmLimits.maxFiles, 24)
+    }
+
+    func testFastSwitchStateRoundTripAndOldFilesStillDecode() {
+        var s = MTState()
+        s.fastSwitch = marker()
+        s.fastSwitchUsedNonce = "n0"
+        s.launchCover = MTLaunchCover(appID: "b", requestedAt: t0, tapAt: nil)
+        s.warm = MTWarmRecord(fingerprint: fingerprint(), validatedAt: t0, entryOffset: 1, hasCodeSignature: true, name: "B", userActivityTypes: ["x"])
+        s.timeline = ["tap": t0]
+        XCTAssertEqual(MTState.decode(s.encoded()), s)
+        // A 3.4 state file has none of the new keys: it still decodes with its recents.
+        var old = MTState()
+        old.recents.activate(appID: "a", name: "A", at: t0)
+        let oldJSON = String(decoding: old.encoded(), as: UTF8.self)
+        XCTAssertFalse(oldJSON.contains("fastSwitch"))
+        let decoded = MTState.decode(old.encoded())
+        XCTAssertEqual(decoded.recents.ids, ["a"])
+        XCTAssertNil(decoded.fastSwitch)
+        XCTAssertNil(decoded.warm)
+    }
+
+    func testFastSwitchStringsInEveryLanguage() {
+        for key in [MTStringKey.openingApp, .switchFailed] {
+            for lang in MTLanguage.allCases {
+                XCTAssertTrue(MTStrings.has(key, lang), "\(lang) missing \(key)")
+                XCTAssertTrue(MTStrings.f(key, lang, "Notes").contains("Notes"), "\(lang) \(key) names the app")
+            }
+        }
+        XCTAssertNotEqual(MTStrings.t(.switchFailed, .ar), MTStrings.t(.switchFailed, .en))
+    }
+
+    func testStartupWorkNeverDefersLaunchChecks() {
+        let deferred = MTStartupWork.allCases.map(\.rawValue).joined(separator: " ").lowercased()
+        for word in ["launch", "sign", "team", "cert", "backup", "journal", "lease"] {
+            XCTAssertFalse(deferred.contains(word), word)
+        }
+        XCTAssertTrue(MTStartupWork.essential.contains { $0.hasPrefix("AppsStore.launch") })
+    }
 }

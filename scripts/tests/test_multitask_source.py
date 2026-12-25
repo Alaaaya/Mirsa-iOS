@@ -12,8 +12,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 APPS = ROOT / "ios-app/Apps"
-SWIFT = ["MirsaMultitaskCore.swift", "MirsaMultitaskRuntime.swift", "MirsaMultitaskOverlay.swift", "MirsaMultitaskSettings.swift"]
-OBJC = ["MirsaMultitaskRelaunch.m"]
+SWIFT = ["MirsaMultitaskCore.swift", "MirsaMultitaskRuntime.swift", "MirsaMultitaskOverlay.swift", "MirsaMultitaskSettings.swift",
+         "MirsaMultitaskFastSwitch.swift", "MirsaMultitaskFastRuntime.swift"]
+OBJC = ["MirsaMultitaskRelaunch.m", "MirsaMultitaskPrewarm.m"]
 
 
 def read(rel):
@@ -54,9 +55,15 @@ class MultitaskSourceTests(unittest.TestCase):
                 self.assertIsNone(re.search(pattern, text, re.M), f"{name}: {pattern}")
         for name in SWIFT:
             imports = set(re.findall(r"^import\s+(\w+)", feature(name), re.M))
-            self.assertTrue(imports <= {"Foundation", "UIKit", "SwiftUI"}, f"{name}: {imports}")
+            # `os` only for local unified logging / signposts of the switch timing.
+            allowed = {"Foundation", "UIKit", "SwiftUI"} | ({"os"} if name == "MirsaMultitaskFastRuntime.swift" else set())
+            self.assertTrue(imports <= allowed, f"{name}: {imports}")
+        self.assertEqual(set(re.findall(r"^import\s+(\w+)", feature("MirsaMultitaskFastSwitch.swift"), re.M)), {"Foundation"})
         objc_imports = set(re.findall(r"^#(?:import|include)\s+<([^>]+)>", feature("MirsaMultitaskRelaunch.m"), re.M))
         self.assertTrue(objc_imports <= {"Foundation/Foundation.h", "objc/runtime.h", "objc/message.h", "signal.h", "unistd.h"}, objc_imports)
+        prewarm_imports = set(re.findall(r"^#(?:import|include)\s+<([^>]+)>", feature("MirsaMultitaskPrewarm.m"), re.M))
+        self.assertTrue(prewarm_imports <= {"Foundation/Foundation.h", "fcntl.h", "sys/stat.h", "unistd.h", "string.h",
+                                            "limits.h", "mach-o/loader.h"}, prewarm_imports)
 
     def test_never_touches_container_data(self):
         banned = [r"\bcontainerData\b", r"\bdataDir\s*\(", r"Container/Data", r"\bcontainerApps\b", r"\bappDir\s*\(",
@@ -67,7 +74,8 @@ class MultitaskSourceTests(unittest.TestCase):
             for pattern in banned:
                 self.assertIsNone(re.search(pattern, text), f"{name}: {pattern}")
         # Only the store writes or deletes files, and each sink is behind MTPathGuard.
-        for name in ["MirsaMultitaskCore.swift", "MirsaMultitaskOverlay.swift", "MirsaMultitaskSettings.swift"]:
+        for name in ["MirsaMultitaskCore.swift", "MirsaMultitaskOverlay.swift", "MirsaMultitaskSettings.swift",
+                     "MirsaMultitaskFastSwitch.swift", "MirsaMultitaskFastRuntime.swift"]:
             text = code_only(feature(name))
             for sink in [r"removeItem", r"write\(to:", r"createDirectory", r"\bFileHandle", r"\bfopen", r"\bmoveItem", r"\bcopyItem"]:
                 self.assertIsNone(re.search(sink, text), f"{name}: {sink}")
@@ -216,6 +224,117 @@ class MultitaskSourceTests(unittest.TestCase):
         self.assertIn("MTLayout.initialScrollFraction(rtl: language.isRTL)", overlay)
         self.assertIn(".environment(\\.layoutDirection, direction)", feature("MirsaMultitaskSettings.swift"))
         self.assertGreaterEqual(overlay.count("semanticContentAttribute = direction"), 4)
+
+    # MARK: fast switch (MirsaMultitaskFastSwitch.swift / MirsaMultitaskFastRuntime.swift / MirsaMultitaskPrewarm.m)
+
+    def test_fast_switch_marker_written_only_for_switch_and_restore(self):
+        overlay = code_only(feature("MirsaMultitaskOverlay.swift"))
+        self.assertEqual(overlay.count("state.fastSwitch = fast?.0"), 2)
+        perform = overlay[overlay.index("private func perform(_ effect: MTEffect)"):overlay.index("private func presentSwitcher()")]
+        for case, has in [("case .switchTo(let id):", True), ("case .restore(let id):", True), ("case .returnToHost:", False),
+                          ("case .closeAll(let ids):", False), ("case .closeCard(let id, let returnsToHost):", False)]:
+            start = perform.index(case)
+            nxt = perform.find("case .", start + len(case))
+            body = perform[start:nxt if nxt > 0 else len(perform)]
+            self.assertEqual("MTGuestFastSwitch.prepareSwitch" in body, has, case)
+            self.assertEqual("state.fastSwitch = fast?.0" in body, has, case)
+            if has:
+                # Prewarm and marker happen before the process is asked to end.
+                self.assertLess(body.index("prepareSwitch"), body.index("leave()"))
+        host = code_only(feature("MirsaMultitaskFastRuntime.swift"))
+        begin = host[host.index("func begin()"):host.index("private func decisionReason")]
+        self.assertIn("MTFastSwitchPolicy.decide(enabled: enabled, marker: state.fastSwitch, pending: state.pending,", begin)
+        # Single use: the marker is dropped by the first start that sees it, fast or not.
+        self.assertIn("state.fastSwitch = nil", begin)
+        self.assertLess(begin.index("state.fastSwitch = nil"), begin.index("guard case .fast(let id, _) = decision"))
+        self.assertIn("state.fastSwitchUsedNonce = marker.nonce", begin)
+        self.assertIn("guard !AppsStore.isSetupMode, !MirsaUITestHarness.active else { return }", begin)
+        runtime = code_only(feature("MirsaMultitaskRuntime.swift"))
+        arm = runtime[runtime.index("static func arm()"):runtime.index('@_cdecl("mirsa_multitask_guest_prepare")')]
+        for line in ["state.launchCover = nil", "state.timeline = nil", "state.fastSwitch = nil"]:
+            self.assertIn(line, arm)
+
+    def test_fast_switch_keeps_every_launch_check(self):
+        runtime = code_only(feature("MirsaMultitaskRuntime.swift"))
+        ready = runtime[runtime.index("private static func launchWhenReady"):]
+        self.assertLess(ready.index("fast.willLaunch(appID: appID)"), ready.index("store.launch(app)"))
+        self.assertLess(ready.index("store.launch(app)"), ready.index("fast.didLaunch(appID: appID, store: store)"))
+        self.assertIn("store.busy == nil", ready)
+        self.assertIn("$0.location == .container", ready)
+        # The fast files never write a loader record, launch a guest or relaunch by themselves.
+        for name in ["MirsaMultitaskFastSwitch.swift", "MirsaMultitaskFastRuntime.swift", "MirsaMultitaskPrewarm.m"]:
+            text = code_only(feature(name))
+            for banned in ["aircard.guest", "MirsaGuestLaunchNow", "MirsaRelaunchSelf", "MirsaGuestLaunchCommit",
+                           "MirsaGuestLaunchBegin", "MirsaMultitaskRelaunchHost", "store.launch(", ".launch(app"]:
+                self.assertNotIn(banned, text, f"{name}: {banned}")
+        # AppsStore.launch keeps its checks (team, certificate, re-sign, ownership lease, token commit).
+        store = read("ios-app/Apps/AppsStore.swift")
+        launch = store[store.index("func launch(_ app: ManagedApp, jitTargetHost: String?)"):store.index("private func relaunchViaNotification")]
+        for check in ["guard containerOperationsAllowed(), !pendingInstallInProgress else { return }",
+                      "if containerTeamMismatch { error = L.t(\"err.teamMismatch\"); return }",
+                      "if containerCertMismatch { error = L.t(\"err.certMismatch\"); return }",
+                      "performStagedContainerResign(app", "PortableBackup43Ownership.shared.beginMutation()",
+                      "MirsaGuestLaunchCommit(token) != 0", "if MirsaRelaunchSelf(token) != 0"]:
+            self.assertIn(check, launch, check)
+        self.assertNotIn("MTFastSwitch", launch)
+        # Helpers the fast path reads are read-only.
+        helper = store[store.index("var guestLaunchHandedOff: Bool"):store.index("static func openInstalledApp")]
+        self.assertNotIn("=", helper.replace("==", "").replace("!=", "").replace("$0.location == .container", ""))
+        main = read("ios-app/Apps/main.m")
+        self.assertLess(main.index("MirsaGuestLaunchIfRequested(argc, argv);"), main.index("mirsa_swift_main();"))
+
+    def test_fast_switch_prewarm_is_read_only_and_never_runs_app_code(self):
+        prewarm = code_only(feature("MirsaMultitaskPrewarm.m"))
+        for banned in ["dlopen", "dlsym", "mmap", "O_WRONLY", "O_RDWR", "O_CREAT", "unlink", "rename(", "write(",
+                       "writeToFile", "createFile", "removeItem", "moveItem", "copyItem", "NSUserDefaults", "getenv",
+                       "Container/Data", "Documents", "setenv", "posix_spawn", "system("]:
+            self.assertNotIn(banned, prewarm, banned)
+        self.assertEqual(prewarm.count("open("), 2)
+        self.assertEqual(prewarm.count("O_RDONLY | O_NOFOLLOW | O_CLOEXEC"), 2)
+        self.assertIn("F_RDADVISE", prewarm)
+        self.assertIn("F_ADDFILESIGS_RETURN", prewarm)
+        self.assertIn("if (files >= MTMaxFiles || budget <= 0) break;", prewarm)
+        fast = code_only(feature("MirsaMultitaskFastSwitch.swift"))
+        self.assertIn("guard target.deletingLastPathComponent().path == folder.path else { return nil }", fast)
+        runtime = code_only(feature("MirsaMultitaskFastRuntime.swift"))
+        # Guest side reaches only sibling bundles of the running one; host side asks AppsStore.
+        self.assertIn("MTPrewarmLimits.siblingBundlePath(runningBundlePath: context.bundlePath, targetAppID: appID)", runtime)
+        self.assertIn("AppsStore.shared.multitaskBundlePath(for: appID)", runtime)
+        # A cached record is used only when the bundle on disk is unchanged.
+        guest = code_only(feature("MirsaMultitaskRuntime.swift"))
+        self.assertIn("record.usable(for: MTPrewarm.currentFingerprint(appID: appID, bundlePath: bundlePath), now: Date())", guest)
+        self.assertIn("let hit = cached?.usable(for: result.record?.fingerprint, now: Date()) ?? false", runtime)
+
+    def test_fast_switch_cover_and_fallback_home(self):
+        app = read("ios-app/MirsaApp.swift")
+        self.assertIn("else if fastSwitch.active { MTFastSwitchCoverView(host: fastSwitch) } else { ContentView() }", app)
+        self.assertLess(app.index("AppsStore.isSetupMode { SetupView() }"), app.index("MTFastSwitchCoverView(host: fastSwitch)"))
+        # Deferred while the cover is up, run once if Mirsa opens instead.
+        self.assertIn("!MirsaUITestHarness.active, !fastSwitch.active { await AppStoreSectionModel.shared.refresh() }", app)
+        self.assertIn("if !active, PortableBackup43Startup.failure == nil { runDeferredStartup() }", app)
+        deferred = app[app.index("func runDeferredStartup()"):]
+        for step in ["AppStoreSectionModel.shared.refresh()", "ForgeStore.shared.syncFixInbox()", "MirsaManagedTmp.recoverInterruptedWork()",
+                     "SigningCrashRecordStore.consumeStale()", "resumeAfterLocalDevVPN", "StoreWishlistNotifications.schedule()"]:
+            self.assertIn(step, deferred, step)
+        runtime = code_only(feature("MirsaMultitaskFastRuntime.swift"))
+        self.assertIn("MTStrings.f(.switchFailed, language, appName)", runtime)
+        self.assertIn("MTCoverMachine.hostMaxCoverSeconds", runtime)
+        self.assertIn("MTCoverMachine.guestMaxCoverSeconds", runtime)
+        # Covers show only Mirsa's own snapshot cache.
+        self.assertIn("store.snapshotURL(appID: id).flatMap { UIImage(contentsOfFile: $0.path) }", runtime)
+        overlay = code_only(feature("MirsaMultitaskOverlay.swift"))
+        self.assertIn("store.snapshotURL(appID: context.appID).flatMap { UIImage(contentsOfFile: $0.path) }", overlay)
+        self.assertLess(overlay.index("showLaunchCoverIfHandedOver()"), overlay.index("if let record = MirsaMultitaskGuest.pendingRestore {"))
+
+    def test_fast_switch_timing_is_local_only(self):
+        runtime = code_only(feature("MirsaMultitaskFastRuntime.swift"))
+        self.assertIn('OSSignposter(subsystem: "com.alaa.mirsa", category: "multitask-switch")', runtime)
+        self.assertIn('Logger(subsystem: "com.alaa.mirsa", category: "multitask-switch")', runtime)
+        # Log lines carry numbers and reasons only, never a path or an app name.
+        for line in re.findall(r'MTSwitchLog\.event\([^\n]+', runtime):
+            self.assertNotIn("Path", line)
+            self.assertNotIn("appName", line)
+            self.assertNotIn("appID", line.split(",", 1)[1])
 
 
 def language_cases(core):

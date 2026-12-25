@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Owner spec traceability for Mirsa Multitask.
 
-Every point of the owner's spec (10 points plus the three constraints) must keep at
+Every point of the owner's spec (10 points, the three constraints and the three fast-switch points) must keep at
 least one model XCTest (tests/MirsaMultitaskTests.swift) or source gate
 (scripts/tests/test_multitask_source.py) that names it here. A test renamed or deleted
 fails this gate, so "tests for each point" cannot silently erode. Also checks the
@@ -72,6 +72,22 @@ SPEC = {
         "xctest": ["testPathGuardOnlyAllowsMirsaOwnFolders"],
         "gates": ["test_never_touches_container_data", "test_defaults_written_only_by_mirsa_itself"],
     },
+    "fast switch: single-use, short-lived marker only for a switch/restore; every launch check kept": {
+        "xctest": ["testFastSwitchMarkerGatingOnlyForAFreshSwitchToThePendingApp", "testFastSwitchMarkerExpiresQuickly",
+                   "testFastSwitchMarkerIsSingleUse", "testFastSwitchStateRoundTripAndOldFilesStillDecode",
+                   "testStartupWorkNeverDefersLaunchChecks"],
+        "gates": ["test_fast_switch_marker_written_only_for_switch_and_restore", "test_fast_switch_keeps_every_launch_check"],
+    },
+    "fast switch: prewarm the next app (read-only) and cache only an unchanged bundle": {
+        "xctest": ["testWarmCacheIsInvalidatedByAnyBundleChange", "testFingerprintComesOnlyFromACleanPrewarm",
+                   "testPrewarmTargetIsASiblingBundleOnly"],
+        "gates": ["test_fast_switch_prewarm_is_read_only_and_never_runs_app_code"],
+    },
+    "fast switch: last frame until the first frame, Mirsa home with a message on failure, local timing": {
+        "xctest": ["testLaunchCoverOnlyForTheSameAppAndExpires", "testCoverShowsSnapshotOrPlaceholderAndFallsBackHome",
+                   "testSwitchTimingIsNumbersOnly", "testFastSwitchStringsInEveryLanguage"],
+        "gates": ["test_fast_switch_cover_and_fallback_home", "test_fast_switch_timing_is_local_only"],
+    },
 }
 
 
@@ -79,7 +95,7 @@ class MultitaskSpecCoverage(unittest.TestCase):
     def test_every_spec_point_has_tests_that_exist(self):
         xctests = set(re.findall(r"^    func (test\w+)\(", XCTEST, re.MULTILINE))
         gates = set(re.findall(r"^    def (test_\w+)\(", GATES, re.MULTILINE))
-        self.assertEqual(len(SPEC), 13)
+        self.assertEqual(len(SPEC), 16)
         for point, tests in SPEC.items():
             self.assertTrue(tests["xctest"] or tests["gates"], point)
             for name in tests["xctest"]:

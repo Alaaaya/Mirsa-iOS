@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run every Mirsa Multitask model XCTest on iOS Simulator (portable XCTest on Linux).
 
-Compiles the exact production model ios-app/Apps/MirsaMultitaskCore.swift with
+Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
+MirsaMultitaskFastSwitch.swift with
 tests/MirsaMultitaskTests.swift. No app host, UIKit or network needed."""
 import json
 import os
@@ -14,6 +15,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests/MirsaMultitaskTests.swift"
 MODEL = ROOT / "ios-app/Apps/MirsaMultitaskCore.swift"
+# Fast switch model (marker gating, warm cache, cover machine); Foundation only.
+FAST_MODEL = ROOT / "ios-app/Apps/MirsaMultitaskFastSwitch.swift"
 TARGET = "MirsaMultitaskTests"
 
 
@@ -52,7 +55,7 @@ def project_spec():
         "settings": {"base": {"SWIFT_VERSION": "5.0", "CODE_SIGNING_ALLOWED": "NO"}},
         "targets": {TARGET: {
             "type": "bundle.unit-test", "platform": "iOS", "deploymentTarget": "18.0",
-            "sources": [{"path": str(MODEL)}, {"path": str(TESTS)}],
+            "sources": [{"path": str(MODEL)}, {"path": str(FAST_MODEL)}, {"path": str(TESTS)}],
             "settings": {"base": {
                 "PRODUCT_BUNDLE_IDENTIFIER": "com.alaa.mirsa.multitask-tests",
                 "GENERATE_INFOPLIST_FILE": "YES", "TEST_HOST": "", "BUNDLE_LOADER": "",
@@ -139,7 +142,7 @@ def run_portable(names):
         main.write_text("import XCTest\nXCTMain([testCase([\n" + registrations + "\n])])\n")
         executable = directory / "tests"
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
-        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, str(MODEL), str(TESTS),
+        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, str(MODEL), str(FAST_MODEL), str(TESTS),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
         print(f"Portable XCTest: all {len(names)} multitask cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)

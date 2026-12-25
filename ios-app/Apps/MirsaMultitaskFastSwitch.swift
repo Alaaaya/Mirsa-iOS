@@ -218,7 +218,7 @@ struct MTCoverMachine: Equatable {
 /// path it waits; if the switch does not happen, it runs once, as on a normal start.
 enum MTStartupWork: String, CaseIterable {
     case homeInterface, storeSectionRefresh, fixInboxSync, notificationsForeground, tmpRecovery, tmpSweep
-    case staleSigningAlert, localVPNResume, deviceIdentityRefresh, loopbackServer, installActivities
+    case crashNoticeAlert, localVPNResume, deviceIdentityRefresh, loopbackServer, installActivities
     case openInQueue, wishlistSchedule
 
     /// Must never wait: identity, signing and safety checks that AppsStore.launch uses.
