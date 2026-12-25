@@ -535,6 +535,7 @@ struct PersonalAppsHub: View {
     @State private var pendingHide: UUID?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("mirsa.personal.projects.grid") private var gridMode = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sortedApps: [PersonalLibraryApp] {
         let base = hiddenStore.visible(library.apps.filter { !$0.projectPolicy.isArchived }, ns: .personal, id: { $0.id.uuidString })
@@ -578,7 +579,9 @@ struct PersonalAppsHub: View {
                     MirsaRoundIcon(systemName: "gearshape")
                 }.buttonStyle(.mirsaPress)
                 .accessibilityLabel(personalText("Signing settings", "إعدادات التوقيع"))
-                Button { gridMode.toggle() } label: {
+                Button {
+                    withAnimation(MirsaMotion.resolved(MirsaMotion.layout, reduceMotion: reduceMotion)) { gridMode.toggle() }
+                } label: {
                     MirsaRoundIcon(systemName: gridMode ? "list.bullet" : "square.grid.2x2")
                 }.buttonStyle(.mirsaPress)
                 .accessibilityLabel(personalText("Toggle list and grid", "تبديل القائمة والشبكة"))

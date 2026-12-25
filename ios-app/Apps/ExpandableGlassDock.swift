@@ -174,12 +174,13 @@ struct MirsaAICircleButton: View {
     var glassNamespace: Namespace.ID? = nil
     @ObservedObject private var chatStore = ForgeChatStore.shared
     @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     var body: some View {
         let selected = selection == item.tab
         return Button {
-            withAnimation(MirsaMotion.select) { selection = item.tab }
+            withAnimation(MirsaMotion.resolved(MirsaMotion.select, reduceMotion: reduceMotion)) { selection = item.tab }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)
