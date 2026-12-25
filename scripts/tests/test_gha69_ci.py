@@ -14,7 +14,7 @@ def validate(workflow, canonical):
         raise ValueError('Workflow token must be read-only')
     if set(workflow['on']) != {'workflow_call'}:
         raise ValueError('Only exact-commit reusable workflow calls are permitted')
-    if workflow['env'] != {'MIRSA_RELEASE_BUILD': '8.544.71', 'MIRSA_SKIP_TESTS': '0'}:
+    if workflow['env'] != {'MIRSA_RELEASE_BUILD': '8.544.72', 'MIRSA_SKIP_TESTS': '0'}:
         raise ValueError('Wrong version or skipped tests')
     for mode, job in workflow['jobs'].items():
         if job['runs-on'] != 'macos-15':
@@ -110,7 +110,7 @@ class GitHubArtifact69Tests(unittest.TestCase):
             self.assertIn('runner-compatibility.json', step['run'])
         # Build number bump only (8.544.69 published): the historical baseline
         # differs from the current workflow solely in MIRSA_RELEASE_BUILD.
-        self.assertEqual(current['env']['MIRSA_RELEASE_BUILD'], '8.544.71')
+        self.assertEqual(current['env']['MIRSA_RELEASE_BUILD'], '8.544.72')
         current['env']['MIRSA_RELEASE_BUILD'] = previous['env']['MIRSA_RELEASE_BUILD']
         self.assertEqual(current, previous)
         for path in ('.github/workflows/precise-build.yml', 'codemagic.yaml',
@@ -122,9 +122,9 @@ class GitHubArtifact69Tests(unittest.TestCase):
                 self.assertEqual(raw.count(b'options: [legacy, precommit, build, private-device]'), 1)
                 raw = raw[:-len(extension)].replace(b'options: [legacy, precommit, build, private-device]', b'options: [legacy, precommit, build]')
             if path == 'codemagic.yaml':
-                # Only the private69 build number moved from 8.544.69 to 8.544.71.
-                self.assertEqual(raw.count(b'MIRSA_RELEASE_BUILD: 8.544.71\n'), 1)
-                raw = raw.replace(b'MIRSA_RELEASE_BUILD: 8.544.71\n', b'MIRSA_RELEASE_BUILD: 8.544.69\n')
+                # Only the private69 build number moved from 8.544.69 to 8.544.72.
+                self.assertEqual(raw.count(b'MIRSA_RELEASE_BUILD: 8.544.72\n'), 1)
+                raw = raw.replace(b'MIRSA_RELEASE_BUILD: 8.544.72\n', b'MIRSA_RELEASE_BUILD: 8.544.69\n')
             self.assertEqual(raw, subprocess.check_output([
                 'git', 'show', '32d1543d990f7578044ea2ce3c641fe8bd582055:' + path], cwd=ROOT))
 
@@ -184,7 +184,7 @@ class GitHubArtifact69Tests(unittest.TestCase):
                                 'run': OTA_RUNTIME_SCRIPT})
         # Build number bump only (8.544.69 published): the historical baseline
         # differs from the current workflow solely in MIRSA_RELEASE_BUILD.
-        self.assertEqual(current['env']['MIRSA_RELEASE_BUILD'], '8.544.71')
+        self.assertEqual(current['env']['MIRSA_RELEASE_BUILD'], '8.544.72')
         current['env']['MIRSA_RELEASE_BUILD'] = baseline['env']['MIRSA_RELEASE_BUILD']
         self.assertEqual(current, baseline)
         self.assertIn('swiftc -swift-version 5 -parse-as-library', OTA_RUNTIME_SCRIPT)

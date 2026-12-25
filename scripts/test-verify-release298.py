@@ -14,7 +14,7 @@ EXT = 'Payload/Mirsa.app/PlugIns/Widget.appex/Info.plist'
 
 class ReleaseMetadataTests(unittest.TestCase):
     def run_gate(self, mutate=lambda p: None, accepted=False):
-        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '3.3.1', 'CFBundleVersion': '8.544.68'}
+        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '3.4', 'CFBundleVersion': '8.544.68'}
         extension = dict(main, CFBundleIdentifier='com.alaa.mirsa.widget')
         entries = {APP: main, EXT: extension}
         mutate(entries)
@@ -36,7 +36,7 @@ class ReleaseMetadataTests(unittest.TestCase):
 
     def test_wrong_or_missing_versions_rejected_for_both_bundles(self):
         for name in (APP, EXT):
-            for key, bad_values in [('CFBundleVersion', ('8.544.64', '8.544.69', None)), ('CFBundleShortVersionString', ('2.9.12', '3.2', '3.3', None))]:
+            for key, bad_values in [('CFBundleVersion', ('8.544.64', '8.544.69', None)), ('CFBundleShortVersionString', ('2.9.12', '3.2', '3.3', '3.3.1', None))]:
                 for value in bad_values:
                     with self.subTest(name=name, key=key, value=value):
                         def mutate(entries):

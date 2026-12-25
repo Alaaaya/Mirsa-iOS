@@ -14,7 +14,7 @@ def require(condition, message):
 
 
 def verify(path, private69=False):
-    expected_build = "8.544.71" if private69 else "8.544.68"
+    expected_build = "8.544.72" if private69 else "8.544.68"
     required_main = "Payload/Mirsa.app/Info.plist"
     required_extension = "Payload/Mirsa.app/PlugIns/MirsaLiveActivity.appex/Info.plist"
     with zipfile.ZipFile(path) as archive:
@@ -42,7 +42,7 @@ def verify(path, private69=False):
             require(extension_paths == {required_extension.removesuffix("/Info.plist")}, "unexpected extension directory")
         for name in plists:
             info = plistlib.loads(archive.read(name))
-            require(info.get("CFBundleShortVersionString") == "3.3.1", "wrong marketing version in " + name)
+            require(info.get("CFBundleShortVersionString") == "3.4", "wrong marketing version in " + name)
             require(info.get("CFBundleVersion") == expected_build, "wrong build version in " + name)
             if name != roots[0]:
                 if private69:
@@ -51,7 +51,7 @@ def verify(path, private69=False):
                     require(info.get("CFBundleIdentifier", "").startswith("com.alaa.mirsa."), "wrong extension identity")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"sha256": digest, "bytes": path.stat().st_size, "version": "3.3.1",
+    return {"sha256": digest, "bytes": path.stat().st_size, "version": "3.4",
             "build": expected_build, "checkedMainAndExtensions": len(plists)}
 
 
