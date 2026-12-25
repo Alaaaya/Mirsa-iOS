@@ -184,6 +184,11 @@ public func mirsaMultitaskGuestArm() {
     MainActor.assumeIsolated { MirsaMultitaskGuest.arm() }
 }
 
+/// GuestLoader.m: clears the launch's crash marker so a deliberate switch is not
+/// reported as a crash on the next start.
+@_silgen_name("MirsaGuestEndedDeliberately")
+func MirsaGuestEndedDeliberately()
+
 @_silgen_name("MirsaMultitaskRelaunchHost")
 func MirsaMultitaskRelaunchHost(_ hostBundleID: UnsafePointer<CChar>) -> Int32
 

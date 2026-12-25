@@ -407,6 +407,7 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         liveTimer?.invalidate()
         liveTimer = nil
         switcher?.showLeaving(MTStrings.t(.switching, language))
+        MirsaGuestEndedDeliberately()
         let queued = context.hostBundleID.withCString { MirsaMultitaskRelaunchHost($0) } != 0
         // If LaunchServices refuses or never answers, say how to come back; the pending
         // switch stays valid for MTPendingLaunch.maxAge.

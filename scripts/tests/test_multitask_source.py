@@ -138,6 +138,12 @@ class MultitaskSourceTests(unittest.TestCase):
         # Switches go through AppsStore.launch with all its checks, never a hand-written launch record.
         self.assertIn("store.launch(app)", runtime)
         self.assertIn("$0.location == .container", runtime)
+        # A deliberate switch clears the loader's crash marker before the process ends.
+        self.assertIn("gClearCrashMarker = clearMarker;", loader)
+        self.assertLess(run.index("gClearCrashMarker = clearMarker;"), arm)
+        overlay = feature("MirsaMultitaskOverlay.swift")
+        leave = overlay[overlay.index("private func leave()"):]
+        self.assertLess(leave.index("MirsaGuestEndedDeliberately()"), leave.index("MirsaMultitaskRelaunchHost($0)"))
 
     def test_host_hooks(self):
         app = read("ios-app/MirsaApp.swift")

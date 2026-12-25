@@ -46,6 +46,10 @@
 // Mirsa's; arm runs once the guest is loaded, right before its entry point.
 extern void mirsa_multitask_guest_prepare(const char *bundlePath);
 extern void mirsa_multitask_guest_arm(void);
+// Clears this launch's crash marker; set once the marker is written.
+static void (^gClearCrashMarker)(NSNotification *) = nil;
+/// A deliberate exit (Mirsa Multitask switching apps or going back to Mirsa) is not a crash.
+void MirsaGuestEndedDeliberately(void) { if (gClearCrashMarker) gClearCrashMarker(nil); }
 
 static NSString *const kBundleKey = @"aircard.guest.bundlePath";
 static NSString *const kDataKey   = @"aircard.guest.dataPath";
@@ -512,6 +516,7 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
         [d removeObjectForKey:@"mirsa.guest.crashMarker"];
         [d synchronize];
     };
+    gClearCrashMarker = clearMarker;
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:clearMarker];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:clearMarker];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ clearMarker(nil); });
