@@ -194,7 +194,9 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer is MTEdgePanRecognizer, switcher == nil, let v = gestureRecognizer.view else { return true }
+        guard gestureRecognizer is MTEdgePanRecognizer else { return true }
+        // Our edge pans never begin while the switcher is open or the process is leaving.
+        guard switcher == nil, let v = gestureRecognizer.view else { return false }
         let start = gestureRecognizer.location(in: v)
         return MTGestureClassifier.mayBegin(at: start.mt, in: v.bounds.size.mt)
     }

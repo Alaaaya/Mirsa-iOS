@@ -372,6 +372,63 @@ final class MirsaMultitaskTests: XCTestCase {
         XCTAssertTrue(MTStrings.f(.restoreOffer, .ar, "Notes").contains("Notes"))
     }
 
+    // MARK: spec point 3 end to end: a drop on any side survives the process ending
+
+    func testHandleDroppedOnEverySideIsRememberedAcrossRelaunch() {
+        let drops: [(MTPoint, MTEdge)] = [(MTPoint(x: 3, y: 500), .left), (MTPoint(x: 388, y: 300), .right),
+                                         (MTPoint(x: 120, y: 50), .top), (MTPoint(x: 260, y: 806), .bottom)]
+        for (point, edge) in drops {
+            let dropped = MTHandlePosition.snap(center: point, in: screen, safe: safe)
+            XCTAssertEqual(dropped.edge, edge)
+            // Guest process: journaled in Mirsa's own state file.
+            var guestState = MTState()
+            guestState.handleJournal = dropped
+            let onDisk = guestState.encoded()
+            // Mirsa: merges the journal into its defaults ("edge:fraction") and clears it.
+            var hostState = MTState.decode(onDisk)
+            let defaultsValue = hostState.handleJournal?.encoded
+            hostState.handleJournal = nil
+            // Next container launch, either language: the same physical spot.
+            for rtl in [false, true] {
+                let resolved = MTHandleResolver.resolve(defaultsRaw: defaultsValue, journal: hostState.handleJournal, rtl: rtl)
+                XCTAssertEqual(resolved.edge, edge)
+                XCTAssertEqual(resolved.fraction, dropped.fraction, accuracy: 0.0001)
+            }
+        }
+    }
+
+    // MARK: spec point 9 end to end: the running app closed by mistake comes back
+
+    func testAccidentalCloseOfRunningAppIsOfferedThenRestored() {
+        var m = machine(current: "b")
+        _ = m.handle(.open, now: t0)
+        m.updateScene(appID: "b", scene: MTSceneInfo(activityType: "com.b.thread", tabIndex: 2, route: ["Chats", "Sara"]))
+        XCTAssertEqual(m.handle(.swipeUpCard("b"), now: t0 + 1), [.closeCard("b", returnsToHost: true)])
+        // Guest persists recents and shelf, then the process ends.
+        var state = MTState()
+        state.recents = m.recents
+        state.shelf = m.shelf
+        var host = MTState.decode(state.encoded())
+        // Mirsa starts a few seconds later: the close is offered, with the scene that was open.
+        let offer = host.shelf.offer(now: t0 + 6)
+        XCTAssertEqual(offer?.appID, "b")
+        XCTAssertEqual(offer?.reason, .swipedUp)
+        XCTAssertEqual(offer?.scene?.tabIndex, 2)
+        XCTAssertEqual(offer?.scene?.routeSummary, "Chats › Sara")
+        // Tapping Restore hands the record to the next launch of that app, exactly once.
+        host.pendingRestore = host.shelf.take("b")
+        XCTAssertEqual(host.pendingRestore?.scene?.activityType, "com.b.thread")
+        XCTAssertNil(host.shelf.offer(now: t0 + 7))
+        XCTAssertNil(host.shelf.take("b"))
+        // Still restorable from Settings later (within the lifetime), not after it.
+        var later = MTRestoreShelf()
+        later.add(MTRestoreRecord(appID: "b", name: "B", closedAt: t0, reason: .swipedUp, scene: nil))
+        later.prune(now: t0 + 3600)
+        XCTAssertEqual(later.records.count, 1)
+        later.prune(now: t0 + MTRestoreShelf.lifetime + 1)
+        XCTAssertTrue(later.records.isEmpty)
+    }
+
     func testEveryHarkThemeHasTokens() {
         for raw in MTThemeStyle.knownThemes {
             XCTAssertEqual(MTThemeStyle.forTheme(raw).themeRaw, raw)
