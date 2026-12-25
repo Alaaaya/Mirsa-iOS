@@ -41,6 +41,16 @@
 #include "MirsaLaunchGeneration.h"
 #include "MirsaNotesReadProbe.h"
 
+// Mirsa Multitask (MirsaMultitaskRuntime.swift). Both are no-ops while Settings ›
+// Multitask is off. prepare runs while HOME and +[NSBundle mainBundle] are still
+// Mirsa's; arm runs once the guest is loaded, right before its entry point.
+extern void mirsa_multitask_guest_prepare(const char *bundlePath);
+extern void mirsa_multitask_guest_arm(void);
+// Clears this launch's crash marker; set once the marker is written.
+static void (^gClearCrashMarker)(NSNotification *) = nil;
+/// A deliberate exit (Mirsa Multitask switching apps or going back to Mirsa) is not a crash.
+void MirsaGuestEndedDeliberately(void) { if (gClearCrashMarker) gClearCrashMarker(nil); }
+
 static NSString *const kBundleKey = @"aircard.guest.bundlePath";
 static NSString *const kDataKey   = @"aircard.guest.dataPath";
 static NSString *const kErrorKey  = @"aircard.guest.lastError";
@@ -453,6 +463,7 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
     gOrigHome = oh ? strdup(oh) : NULL;
     gOrigFixed = oc ? strdup(oc) : NULL;
     gOrigTmp = ot ? strdup(ot) : NULL;
+    mirsa_multitask_guest_prepare(bundlePath.fileSystemRepresentation);
     if (dataPath.length) MirsaPrepareDataDir(dataPath);
 
     // +[NSBundle mainBundle] -> guest bundle (Info.plist, resources, bundle id).
@@ -505,6 +516,7 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
         [d removeObjectForKey:@"mirsa.guest.crashMarker"];
         [d synchronize];
     };
+    gClearCrashMarker = clearMarker;
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:clearMarker];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillTerminateNotification object:nil queue:nil usingBlock:clearMarker];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ clearMarker(nil); });
@@ -513,6 +525,7 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
         if (gOrigHome) MirsaLoadTweakFolder([[NSString stringWithUTF8String:gOrigHome] stringByAppendingPathComponent:@"Documents/Tweaks"]);
         MirsaLoadTweakFolder([dataPath stringByAppendingPathComponent:@"Tweaks"]);
     }
+    mirsa_multitask_guest_arm();
     int rc = entry(1, gargv, *_NSGetEnviron(), apple);
     if (!inProcess) {
         exit(rc);

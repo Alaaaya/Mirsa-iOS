@@ -1714,6 +1714,7 @@ struct AppsSettingsSheet: View {
                 temporaryStorageRow
                 storageSection
                 navigationSection
+                MirsaMultitaskSettingsSection()
                 iconSection
                 themeSection
                 storeStyleSection

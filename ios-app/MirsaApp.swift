@@ -81,6 +81,7 @@ struct MirsaApp: App {
                 if scenePhase == .active {
                     MirsaInstallActivity.shared.reconcileActivities(foreground: true)
                 }
+                if scenePhase == .active, !MirsaUITestHarness.active, !AppsStore.isSetupMode { MirsaMultitaskHostBridge.hostBecameActive() }
                 if !MirsaUITestHarness.active { await ForgeStore.shared.syncFixInbox() }
             }
             .task { if PortableBackup43Startup.failure == nil, !MirsaUITestHarness.active { await AppStoreSectionModel.shared.refresh() } }
@@ -116,6 +117,7 @@ struct MirsaApp: App {
                 if phase == .active, !MirsaUITestHarness.active { DispatchQueue.global(qos: .utility).async { MirsaManagedTmp.sweep() } }
                 if phase == .active, !MirsaUITestHarness.active { Task { await ForgeStore.shared.syncFixInbox() } }
                 if phase == .active, !MirsaUITestHarness.active, !AppsStore.isSetupMode { MirsaDeviceIdentity.refreshUDIDIfPossible(vm) }
+                if phase == .active, !MirsaUITestHarness.active, !AppsStore.isSetupMode { MirsaMultitaskHostBridge.hostBecameActive() }
             }
         }
     }
