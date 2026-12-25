@@ -24,7 +24,7 @@ final class PairingController: ObservableObject {
     @Published var pairingPIN: String? = nil
 
     private nonisolated static let pairingPathLock = NSLock()
-    private nonisolated static var _customPairingFilePath: String? = nil
+    private nonisolated(unsafe) static var _customPairingFilePath: String? = nil
 
     /// Path to the pairing file that was actively found or created (thread-safe).
     nonisolated static var customPairingFilePath: String? {
