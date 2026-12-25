@@ -12,7 +12,8 @@ struct SetupPairingSheet: View {
 
     var body: some View {
         ZStack {
-            AuroraBackground()
+            // When embedded in ToolsTab (showsClose == false), ToolsTab already paints the backdrop.
+            if showsClose { AuroraBackground() }
             ScrollView {
                 VStack(spacing: MirsaSpacing.m) {
                     MirsaPageHeader(title: L.t("setup.pairing")) {
@@ -31,6 +32,7 @@ struct SetupPairingSheet: View {
                 .padding(.horizontal, MirsaSpacing.page).padding(.top, showsClose ? MirsaSpacing.xl : MirsaSpacing.xxs).padding(.bottom, MirsaSpacing.xl)
             }
             .scrollIndicators(.hidden)
+            .mirsaDockClearance()
         }
         .preferredColorScheme(MirsaPalette.scheme)
         .sheet(isPresented: $showFilePicker) {
@@ -47,10 +49,11 @@ struct SetupPairingSheet: View {
     }
 
     private func row(icon: String, ok: Bool, title: String, sub: String) -> some View {
-        HStack(spacing: 14) {
+        let badgeInk: Color = MirsaTheme.current == .onyx ? MirsaSkinTokens.Onyx.onPlatinum : .white
+        return HStack(spacing: 14) {
             ZStack {
                 Circle().fill(ok ? MirsaPalette.success : MirsaPalette.warning).frame(width: MirsaIconSize.button, height: MirsaIconSize.button)
-                Image(systemName: ok ? "checkmark" : icon).font(.system(size: MirsaIconSize.m, weight: .bold)).foregroundStyle(.white)
+                Image(systemName: ok ? "checkmark" : icon).font(.system(size: MirsaIconSize.m, weight: .bold)).foregroundStyle(badgeInk)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
@@ -95,15 +98,15 @@ struct SetupPairingSheet: View {
         VStack(spacing: 14) {
             if vm.pairingPhase == .pairing {
                 HStack(spacing: 10) {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(MirsaPalette.accentSoft)
                     Text(vm.pairingStatus.isEmpty ? L.t("pair.starting") : vm.pairingStatus)
-                        .font(.subheadline).foregroundStyle(MirsaPalette.textPrimary.opacity(0.75))
+                        .font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
                     Spacer()
                 }
                 if let pin = vm.pairingPIN {
-                    Text(L.t("pair.enterPIN")).font(.caption.bold()).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
+                    Text(L.t("pair.enterPIN")).font(.caption.bold()).foregroundStyle(MirsaPalette.textSecondary)
                     HStack {
-                        Text(pin).font(.system(size: 40, weight: .black, design: .monospaced)).foregroundStyle(.orange)
+                        Text(pin).font(.system(size: 40, weight: .black, design: .monospaced)).foregroundStyle(MirsaPalette.warning)
                         Spacer()
                         Button {
                             UIPasteboard.general.string = pin
@@ -111,7 +114,7 @@ struct SetupPairingSheet: View {
                         } label: { MirsaRoundIcon(systemName: "doc.on.doc") }
                         .buttonStyle(.mirsaPress)
                     }
-                    Text(L.t("pair.where")).font(.footnote.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.8))
+                    Text(L.t("pair.where")).font(.footnote.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button {
                         if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
@@ -125,7 +128,7 @@ struct SetupPairingSheet: View {
             } else {
                 if !vm.pairingStatus.isEmpty && vm.pairingStatus != "idle" {
                     Text(vm.pairingStatus).font(.subheadline).multilineTextAlignment(.center)
-                        .foregroundStyle(vm.pairingStatus.contains("✅") ? .green : .white.opacity(0.7))
+                        .foregroundStyle(vm.pairingStatus.contains("✅") ? MirsaPalette.success : MirsaPalette.textSecondary)
                 }
                 Button { vm.startPairing() } label: {
                     Label(vm.hasPairingFile ? L.t("pair.repair") : L.t("pair.start"),

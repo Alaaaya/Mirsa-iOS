@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Mirsa skins: Sky Glass («زجاج سماوي»), Pearl («لؤلؤي») and Royal Black («أسود ملكي», Onyx)
+// MARK: - Mirsa skins: Sky Glass («زجاج سماوي»), Pearl («لؤلؤي»), Royal Black («أسود ملكي», Onyx) and Vibrant («ملوّن حيوي»)
 //
 // Central token table for the two full-app themes added next to Liquid Glass and
 // Classic in Settings › Theme. Every shared surface (MirsaPalette, MirsaSolidCard,
@@ -22,11 +22,11 @@ extension Color {
 }
 
 extension MirsaTheme {
-    /// Sky Glass and Pearl repaint every shared surface (and override the separate
+    /// Full-app skins repaint every shared surface (and override the separate
     /// Sources/Tools Store and App Store sub-themes so the whole app reads as one theme).
-    var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx }
-    /// Pearl is the only light theme; the others keep Mirsa's dark appearance.
-    var isLight: Bool { self == .pearl }
+    var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant }
+    /// Pearl and Vibrant are light themes; the others keep Mirsa's dark appearance.
+    var isLight: Bool { self == .pearl || self == .vibrant }
     var colorScheme: ColorScheme { isLight ? .light : .dark }
     /// Four-column icon grid and the compact icon size (every theme except Classic).
     var usesCompactGrid: Bool { self != .classic }
@@ -148,6 +148,47 @@ enum MirsaSkinTokens {
         static let danger = Color(skinHex: 0xFF6B63)
     }
 
+    // Vibrant («ملوّن حيوي»): coral -> violet -> turquoise backdrop, solid white cards,
+    // dark ink on cards, bold colored accents, zero live blur.
+    enum Vibrant {
+        static let bgCoral = Color(skinHex: 0xFF738C)
+        static let bgViolet = Color(skinHex: 0x8C4DF2)
+        static let bgTurquoise = Color(skinHex: 0x1ABFC7)
+        static let gradientStops: [Color] = [bgCoral, bgViolet, bgTurquoise]
+
+        static let coral = Color(skinHex: 0xFF5E7A)
+        static let violet = Color(skinHex: 0x8B4DFF)
+        static let turquoise = Color(skinHex: 0x14B8C4)
+        static let button: [Color] = [coral, violet, turquoise]
+
+        static let card = Color.white
+        static let cardRaised = Color(skinHex: 0xF7F5FF)
+        static let row = Color.white.opacity(0.96)
+        static let text = Color(skinHex: 0x191438)
+        static let text2 = Color(skinHex: 0x6B668C)
+        static let text3 = Color(skinHex: 0x7A7499)
+        static let hairline = Color(skinHex: 0x191438, opacity: 0.08)
+        static let rim = Color.white.opacity(0.65)
+        static let shadow = violet
+        static let blush = Color(skinHex: 0xFFD6E0)
+
+        static let success = Color(skinHex: 0x0F9D6B)
+        static let warning = Color(skinHex: 0xC26A0A)
+        static let danger = Color(skinHex: 0xD92D4A)
+        static let dangerTint = Color(skinHex: 0xFFE6EB)
+    }
+
+    /// Bold colorful identity of each main tab in Vibrant (fill, tint, ink).
+    static func vibrantTab(_ tab: AppTab) -> (fill: Color, tint: Color, ink: Color) {
+        switch tab {
+        case .apps: return (Vibrant.coral, Vibrant.coral.opacity(0.14), Color(skinHex: 0xC8274B))
+        case .sources: return (Vibrant.turquoise, Vibrant.turquoise.opacity(0.14), Color(skinHex: 0x0C747D))
+        case .mirsaAI: return (Vibrant.violet, Vibrant.violet.opacity(0.14), Color(skinHex: 0x5B28C8))
+        case .pairing: return (Color(skinHex: 0xFF9F1C), Color(skinHex: 0xFF9F1C).opacity(0.16), Color(skinHex: 0xA85E00))
+        default: return (Vibrant.violet, Vibrant.violet.opacity(0.14), Color(skinHex: 0x5B28C8))
+        }
+    }
+
     /// Pastel identity of each main tab in Pearl (fill, tint, ink).
     static func pearlTab(_ tab: AppTab) -> (fill: Color, tint: Color, ink: Color) {
         switch tab {
@@ -174,6 +215,8 @@ enum MirsaSkin {
             return LinearGradient(colors: MirsaSkinTokens.Pearl.button, startPoint: .top, endPoint: .bottom)
         case .onyx:
             return LinearGradient(stops: MirsaSkinTokens.Onyx.platinumStops, startPoint: .top, endPoint: .bottom)
+        case .vibrant:
+            return LinearGradient(colors: MirsaSkinTokens.Vibrant.button, startPoint: .leading, endPoint: .trailing)
         default:
             return LinearGradient(colors: [MirsaPalette.accent, MirsaPalette.accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
@@ -185,6 +228,7 @@ enum MirsaSkin {
         case .skyGlass: return Color(skinHex: 0x0679BC)
         case .pearl: return Color(skinHex: 0x6A61B6)
         case .onyx: return Color.white.opacity(0.35)
+        case .vibrant: return MirsaSkinTokens.Vibrant.violet
         default: return MirsaPalette.accent
         }
     }
@@ -233,28 +277,19 @@ struct MirsaSkyGlassSurface<S: InsettableShape>: ViewModifier {
     }
 
     @ViewBuilder private func glass(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .background { layers(fillStrength: 0.55) }
-                .glassEffect(Glass.regular.tint((tint ?? MirsaSkinTokens.Sky.ice).opacity(tint == nil ? 0.10 : 0.24)), in: shape)
-                .overlay { rim }
-                .contentShape(shape)
-        } else {
-            fallback(content)
-        }
-        #else
+        // Keep live Liquid Glass for the floating dock only; scrolling Sky Glass cards use
+        // the rasterized translucent recipe so lists stay smooth at 120 Hz on iOS 26 too.
         fallback(content)
-        #endif
     }
 
-    /// Pre-iOS 26: translucent pre-tinted glass, no live blur per card (keeps long lists smooth).
+    /// Pre-iOS 26: translucent pre-tinted glass, rasterized flat with no live blur per card (keeps long lists smooth).
     private func fallback(_ content: Content) -> some View {
         content
             .background {
                 layers(fillStrength: 1)
-                    .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(elevation >= 1 ? 0.32 * elevation : 0.14),
-                            radius: 16 * elevation, y: 8 * elevation)
+                    .drawingGroup()
+                    .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(elevation >= 1 ? 0.26 * elevation : 0.12),
+                            radius: 10 * elevation, y: 5 * elevation)
             }
             .overlay { rim }
             .contentShape(shape)
@@ -309,8 +344,9 @@ struct MirsaPearlSurface<S: InsettableShape>: ViewModifier {
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                 }
-                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(elevation >= 1 ? 0.10 * elevation : 0.05),
-                        radius: 14 * elevation, y: 6 * elevation)
+                .drawingGroup()
+                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(elevation >= 1 ? 0.08 * elevation : 0.04),
+                        radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay { shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1).allowsHitTesting(false) }
             .contentShape(shape)
@@ -340,7 +376,8 @@ struct MirsaOnyxSurface<S: InsettableShape>: ViewModifier {
                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
                     }
                 }
-                .shadow(color: Color.black.opacity(elevation >= 1 ? 0.6 : 0.3), radius: 18 * elevation, y: 8 * elevation)
+                .drawingGroup()
+                .shadow(color: Color.black.opacity(elevation >= 1 ? 0.35 : 0.18), radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay {
                 shape.strokeBorder(LinearGradient(stops: [
@@ -356,6 +393,33 @@ struct MirsaOnyxSurface<S: InsettableShape>: ViewModifier {
     }
 }
 
+/// Vibrant: solid white card with an optional subtle tint, rasterized background,
+/// soft violet shadow and hairline rim. Zero live blur so long lists scroll smoothly at 120 Hz.
+struct MirsaVibrantSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var tint: Color? = nil
+    var elevation: Double = 1
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(MirsaSkinTokens.Vibrant.text)
+            .background {
+                ZStack {
+                    shape.fill(MirsaSkinTokens.Vibrant.card)
+                    if let tint {
+                        shape.fill(LinearGradient(colors: [tint.opacity(0.22), tint.opacity(0.08)],
+                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+                .drawingGroup()
+                .shadow(color: MirsaSkinTokens.Vibrant.shadow.opacity(elevation >= 1 ? 0.18 * elevation : 0.08),
+                        radius: 8 * elevation, y: 4 * elevation)
+            }
+            .overlay { shape.strokeBorder(MirsaSkinTokens.Vibrant.rim, lineWidth: 1).allowsHitTesting(false) }
+            .contentShape(shape)
+    }
+}
+
 // MARK: - Backdrops
 
 /// Full-window backdrop for the active skin. Pinned to the window like the Liquid backdrop,
@@ -367,6 +431,7 @@ struct MirsaSkinBackground: View {
             switch theme {
             case .pearl: PearlBackdrop(size: size)
             case .onyx: OnyxBackdrop(size: size)
+            case .vibrant: VibrantBackdrop(size: size)
             default: SkyGlassBackdrop(size: size)
             }
         }
@@ -436,22 +501,30 @@ private struct SkyClouds: View {
 /// a specular highlight on its lit edge.
 struct SkyCrescentMoon: View {
     let diameter: CGFloat
+    var blurred: Bool = true
     var body: some View {
         let d = diameter
         ZStack {
-            Circle()
-                .fill(MirsaSkinTokens.Sky.ice.opacity(0.35))
-                .frame(width: d * 1.35, height: d * 1.35)
-                .blur(radius: d * 0.22)
+            if blurred {
+                Circle()
+                    .fill(MirsaSkinTokens.Sky.ice.opacity(0.35))
+                    .frame(width: d * 1.35, height: d * 1.35)
+                    .blur(radius: d * 0.22)
+            } else {
+                Circle()
+                    .fill(RadialGradient(colors: [MirsaSkinTokens.Sky.ice.opacity(0.38), .clear],
+                                         center: .center, startRadius: 0, endRadius: d * 0.72))
+                    .frame(width: d * 1.35, height: d * 1.35)
+            }
             crescent(d)
                 .fill(LinearGradient(colors: [Color.white, Color(skinHex: 0xE6F5FF), MirsaSkinTokens.Sky.cloud],
                                      startPoint: .topTrailing, endPoint: .bottomLeading))
                 .frame(width: d, height: d)
-                .shadow(color: MirsaSkinTokens.Sky.ice.opacity(0.8), radius: d * 0.12)
+                .shadow(color: MirsaSkinTokens.Sky.ice.opacity(blurred ? 0.8 : 0.45), radius: blurred ? d * 0.12 : d * 0.08)
             crescent(d)
                 .stroke(Color.white.opacity(0.9), lineWidth: 1)
                 .frame(width: d, height: d)
-                .blur(radius: 0.4)
+                .blur(radius: blurred ? 0.4 : 0)
         }
         .frame(width: d * 1.4, height: d * 1.4)
         .allowsHitTesting(false)
@@ -508,20 +581,29 @@ struct OnyxBackdrop: View {
                 .position(x: w - min(124, w * 0.30) * 0.46, y: 96)
         }
         .frame(width: w, height: h)
+        .drawingGroup()
     }
 }
 
 /// Obsidian crescent: near-black disc with a thin silver rim on its lit edge.
 struct OnyxCrescentMoon: View {
     let diameter: CGFloat
+    var blurred: Bool = true
     var body: some View {
         let d = diameter
         let crescent = CrescentShape(cutOffset: CGPoint(x: -0.30, y: 0.20), cutScale: 0.86)
         ZStack {
-            Circle()
-                .fill(Color.white.opacity(0.05))
-                .frame(width: d * 1.3, height: d * 1.3)
-                .blur(radius: d * 0.2)
+            if blurred {
+                Circle()
+                    .fill(Color.white.opacity(0.05))
+                    .frame(width: d * 1.3, height: d * 1.3)
+                    .blur(radius: d * 0.2)
+            } else {
+                Circle()
+                    .fill(RadialGradient(colors: [Color.white.opacity(0.08), .clear],
+                                         center: .center, startRadius: 0, endRadius: d * 0.68))
+                    .frame(width: d * 1.3, height: d * 1.3)
+            }
             crescent
                 .fill(LinearGradient(colors: [Color(skinHex: 0x2A2A2D), Color(skinHex: 0x0C0C0D)],
                                      startPoint: .topTrailing, endPoint: .bottomLeading))
@@ -552,15 +634,29 @@ struct PearlBackdrop: View {
                            center: UnitPoint(x: 1.0, y: 0.92), startRadius: 0, endRadius: 320)
         }
         .frame(width: size.width, height: size.height)
+        .drawingGroup()
+    }
+}
+
+/// Static coral -> violet -> turquoise gradient. Zero blur, no TimelineView and no
+/// repeat-forever animation: composited once for maximum speed and smoothness.
+struct VibrantBackdrop: View {
+    let size: CGSize
+    var body: some View {
+        LinearGradient(colors: MirsaSkinTokens.Vibrant.gradientStops,
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            .frame(width: size.width, height: size.height)
+            .drawingGroup()
     }
 }
 
 // MARK: - Theme picker (Settings › Theme)
 
-/// Swatch picker for the four themes, as in the approved Settings mockups: a preview tile
+/// Swatch picker for the themes, as in the approved Settings mockups: a preview tile
 /// per theme with its name and a check on the selected one.
 struct MirsaThemePicker: View {
     @Binding var selection: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -577,7 +673,7 @@ struct MirsaThemePicker: View {
     private func tile(_ item: MirsaTheme) -> some View {
         let selected = MirsaTheme.from(selection) == item
         return Button {
-            withAnimation(MirsaMotion.select) { selection = item.rawValue }
+            withAnimation(reduceMotion ? nil : MirsaMotion.select) { selection = item.rawValue }
         } label: {
             VStack(spacing: 6) {
                 ZStack(alignment: .topTrailing) {
@@ -636,7 +732,7 @@ struct MirsaThemeSwatch: View {
             ZStack(alignment: .topTrailing) {
                 LinearGradient(colors: [MirsaSkinTokens.Sky.deep, MirsaSkinTokens.Sky.cerulean, MirsaSkinTokens.Sky.horizon],
                                startPoint: .top, endPoint: .bottom)
-                SkyCrescentMoon(diameter: s.height * 0.34).offset(x: 2, y: -2)
+                SkyCrescentMoon(diameter: s.height * 0.34, blurred: false).offset(x: 2, y: -2)
             }
         case .pearl:
             LinearGradient(colors: [MirsaSkinTokens.Pearl.bgTop, MirsaSkinTokens.Pearl.lavenderTint],
@@ -644,8 +740,11 @@ struct MirsaThemeSwatch: View {
         case .onyx:
             ZStack(alignment: .topTrailing) {
                 Color.black
-                OnyxCrescentMoon(diameter: s.height * 0.34).offset(x: 2, y: -2)
+                OnyxCrescentMoon(diameter: s.height * 0.34, blurred: false).offset(x: 2, y: -2)
             }
+        case .vibrant:
+            LinearGradient(colors: MirsaSkinTokens.Vibrant.gradientStops,
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
         case .liquid:
             ZStack {
                 Color(red: 9 / 255, green: 10 / 255, blue: 30 / 255)
@@ -665,6 +764,7 @@ struct MirsaThemeSwatch: View {
         case .skyGlass: return Color.white.opacity(0.22)
         case .pearl: return Color.white
         case .onyx: return MirsaSkinTokens.Onyx.surface2
+        case .vibrant: return MirsaSkinTokens.Vibrant.card
         case .liquid: return Color.white.opacity(0.12)
         case .classic: return Color(red: 0.137, green: 0.141, blue: 0.255)
         }
@@ -674,6 +774,7 @@ struct MirsaThemeSwatch: View {
         case .skyGlass: return Color.white.opacity(0.7)
         case .pearl: return MirsaSkinTokens.Pearl.hairline
         case .onyx: return Color.white.opacity(0.26)
+        case .vibrant: return MirsaSkinTokens.Vibrant.rim
         default: return Color.white.opacity(0.18)
         }
     }
@@ -682,6 +783,7 @@ struct MirsaThemeSwatch: View {
         case .skyGlass: return LinearGradient(colors: MirsaSkinTokens.Sky.gloss, startPoint: .top, endPoint: .bottom)
         case .pearl: return LinearGradient(colors: MirsaSkinTokens.Pearl.button, startPoint: .top, endPoint: .bottom)
         case .onyx: return LinearGradient(stops: MirsaSkinTokens.Onyx.platinumStops, startPoint: .top, endPoint: .bottom)
+        case .vibrant: return LinearGradient(colors: MirsaSkinTokens.Vibrant.button, startPoint: .leading, endPoint: .trailing)
         default: return LinearGradient(colors: [Color(red: 0.49, green: 0.38, blue: 1.0), Color(red: 0.20, green: 0.60, blue: 0.98)],
                                        startPoint: .leading, endPoint: .trailing)
         }

@@ -199,13 +199,13 @@ struct ProfilesView: View {
         return days < 0 ? tr("Expired", "منتهي") : MirsaTr.p("daysLeft", days)
     }
 
+    private static let profileISO = ISO8601DateFormatter()
     private func load() async {
         guard let arr = await m.run("profiles") as? [[String: Any]] else { return }
-        let iso = ISO8601DateFormatter()
         list = arr.compactMap { d in
             guard let id = d["uuid"] as? String else { return nil }
             return P(id: id, name: (d["name"] as? String) ?? (d["appIDName"] as? String) ?? id,
-                     team: (d["team"] as? String) ?? "", expires: (d["expires"] as? String).flatMap(iso.date(from:)))
+                     team: (d["team"] as? String) ?? "", expires: (d["expires"] as? String).flatMap(Self.profileISO.date(from:)))
         }.sorted { ($0.expires ?? .distantFuture) < ($1.expires ?? .distantFuture) }
     }
 }

@@ -36,6 +36,7 @@ struct AuroraBackground: View {
         case .skyGlass: MirsaSkinBackground(theme: .skyGlass)
         case .pearl: MirsaSkinBackground(theme: .pearl)
         case .onyx: MirsaSkinBackground(theme: .onyx)
+        case .vibrant: MirsaSkinBackground(theme: .vibrant)
         case .classic: classic
         }
     }
@@ -82,6 +83,7 @@ enum IconTint {
         if let cg = px.cgImage, let data = cg.dataProvider?.data, let p = CFDataGetBytePtr(data) {
             c = Color(red: Double(p[0]) / 255, green: Double(p[1]) / 255, blue: Double(p[2]) / 255)
         }
+        if cache.count > 256 { cache.removeAll(keepingCapacity: true) }
         cache[id] = c
         return c
     }
@@ -470,6 +472,7 @@ struct AppsTab: View {
         if homeStyle == "iphone" {
             MirsaIPhoneHome(apps: visibleHomeApps,
                             allAppIDs: allHomeAppIDs,
+                            foldsMainDock: true,
                             onLaunch: { launchIfIdle($0) },
                             onSettings: { showSettings = true },
                             onImport: { showPicker = true },
@@ -477,6 +480,8 @@ struct AppsTab: View {
                             onDownloads: { segment = .downloads },
                             // Same path as the context menu's Delete (store.delete); the «−» alert is the confirmation.
                             onDelete: { app in Task { await store.delete(app, vm: vm) } },
+                            onExitHome: { withAnimation(MirsaMotion.select) { homeLayout = false } },
+                            onOpenAI: { withAnimation(MirsaMotion.select) { vm.selectedTab = .mirsaAI } },
                             menu: { app in menu(for: app) })
         } else {
             MirsaHomeScreen(apps: visibleHomeApps,

@@ -13,6 +13,7 @@ enum MirsaPalette {
     private typealias Sky = MirsaSkinTokens.Sky
     private typealias Pearl = MirsaSkinTokens.Pearl
     private typealias Onyx = MirsaSkinTokens.Onyx
+    private typealias Vibrant = MirsaSkinTokens.Vibrant
 
     /// Brand accent (violet) and its partner (blue) used for gradients.
     static var accent: Color {
@@ -20,6 +21,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.accent
         case .pearl: return Color(skinHex: 0x7F77CF)
         case .onyx: return Onyx.champagne
+        case .vibrant: return Vibrant.coral
         default: return Color(red: 0.49, green: 0.38, blue: 1.0)          // #7D61FF
         }
     }
@@ -28,6 +30,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.accent2
         case .pearl: return Pearl.button[1]
         case .onyx: return Onyx.champagneDeep
+        case .vibrant: return Vibrant.turquoise
         default: return Color(red: 0.20, green: 0.60, blue: 0.98)        // #339AFA
         }
     }
@@ -37,12 +40,13 @@ enum MirsaPalette {
         case .skyGlass: return Sky.linkOnDark
         case .pearl: return Pearl.lavenderInk
         case .onyx: return Onyx.link
+        case .vibrant: return Vibrant.violet
         default: return Color(red: 0.62, green: 0.55, blue: 1.0)
         }
     }
     static var accentGradient: LinearGradient {
         switch theme {
-        case .skyGlass, .pearl, .onyx: return MirsaSkin.primaryFill
+        case .skyGlass, .pearl, .onyx, .vibrant: return MirsaSkin.primaryFill
         default: return LinearGradient(colors: [accent, accent2], startPoint: .topLeading, endPoint: .bottomTrailing)
         }
     }
@@ -52,18 +56,20 @@ enum MirsaPalette {
         case .skyGlass: return Sky.accent
         case .pearl: return Pearl.button[0]
         case .onyx: return Onyx.toggleTint
+        case .vibrant: return Vibrant.violet
         default: return accentSoft
         }
     }
-    /// Window appearance for the active theme (Pearl is light, every other theme dark).
+    /// Window appearance for the active theme (Pearl and Vibrant are light, every other theme dark).
     static var scheme: ColorScheme { theme.colorScheme }
 
-    /// Card surfaces. Opaque in Classic/Liquid; glass (Sky) or pearl white (Pearl) in the skins.
+    /// Card surfaces. Opaque in Classic/Liquid/Vibrant; glass (Sky) or pearl white (Pearl) in the skins.
     static var card: Color {
         switch theme {
         case .skyGlass: return Color.white.opacity(0.11)
         case .pearl: return Pearl.surface
         case .onyx: return Onyx.glassBottom
+        case .vibrant: return Vibrant.card
         default: return Color(red: 0.110, green: 0.114, blue: 0.212)        // #1C1D36
         }
     }
@@ -72,6 +78,7 @@ enum MirsaPalette {
         case .skyGlass: return Color.white.opacity(0.20)
         case .pearl: return Color.white.opacity(0.96)
         case .onyx: return Onyx.glassTop
+        case .vibrant: return Vibrant.card
         default: return Color(red: 0.137, green: 0.141, blue: 0.255)     // #232441
         }
     }
@@ -80,6 +87,7 @@ enum MirsaPalette {
         case .skyGlass: return Color.white.opacity(0.18)
         case .pearl: return Color.white
         case .onyx: return Onyx.surface3
+        case .vibrant: return Vibrant.cardRaised
         default: return Color(red: 0.160, green: 0.165, blue: 0.290)  // #292A4A
         }
     }
@@ -89,6 +97,7 @@ enum MirsaPalette {
         case .skyGlass: return Color.white.opacity(0.13)
         case .pearl: return Color.white.opacity(0.90)
         case .onyx: return Onyx.surface2.opacity(0.82)
+        case .vibrant: return Vibrant.row
         default: return Color(red: 0.118, green: 0.122, blue: 0.224)
         }
     }
@@ -98,6 +107,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.deep
         case .pearl: return Pearl.bgTop
         case .onyx: return Onyx.surface1
+        case .vibrant: return Color(skinHex: 0xFFF5F8)
         default: return Color(red: 0.066, green: 0.070, blue: 0.150)       // #111226
         }
     }
@@ -106,6 +116,7 @@ enum MirsaPalette {
         case .skyGlass: return Color.white.opacity(0.22)
         case .pearl: return Pearl.hairline
         case .onyx: return Onyx.separator
+        case .vibrant: return Vibrant.hairline
         default: return Color.white.opacity(0.09)
         }
     }
@@ -114,6 +125,7 @@ enum MirsaPalette {
         case .skyGlass: return Color.white.opacity(0.38)
         case .pearl: return Color(skinHex: 0x29263D, opacity: 0.16)
         case .onyx: return Color.white.opacity(0.26)
+        case .vibrant: return Color(skinHex: 0x191438, opacity: 0.14)
         default: return Color.white.opacity(0.16)
         }
     }
@@ -131,12 +143,14 @@ enum MirsaPalette {
         LinearGradient(colors: [signedAppsTop, signedAppsBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// Text on the page and on cards. `textPrimary` is white in every dark theme and
-    /// Pearl ink (#29263D) in Pearl; `onAccent` stays white on filled buttons in all themes.
+    /// Text on the page and on cards. `textPrimary` is white in every dark theme,
+    /// Pearl ink (#29263D) in Pearl, and Vibrant ink (#191438) in Vibrant; `onAccent` stays white
+    /// except on Royal Black's platinum (#0A0A0B).
     static var textPrimary: Color {
         switch theme {
         case .pearl: return Pearl.ink
         case .onyx: return Onyx.text
+        case .vibrant: return Vibrant.text
         default: return Color.white
         }
     }
@@ -145,6 +159,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.ink2
         case .pearl: return Pearl.ink2
         case .onyx: return Onyx.text2
+        case .vibrant: return Vibrant.text2
         default: return Color.white.opacity(0.68)
         }
     }
@@ -153,17 +168,23 @@ enum MirsaPalette {
         case .skyGlass: return Sky.ink3
         case .pearl: return Pearl.ink3
         case .onyx: return Onyx.text3
+        case .vibrant: return Vibrant.text3
         default: return Color.white.opacity(0.46)
         }
     }
     /// Text on a primary (accent-filled) button: white, except on Royal Black's platinum (#0A0A0B).
     static var onAccent: Color { theme == .onyx ? Onyx.onPlatinum : Color.white }
+    /// Text drawn directly over the page backdrop (headers, standalone subtitles/footnotes).
+    /// Vibrant uses dark ink on white cards, but white reads sharply over its coral-violet-turquoise gradient.
+    static var onBackdrop: Color { theme == .vibrant ? Color.white : textPrimary }
+    static var onBackdropSecondary: Color { theme == .vibrant ? Color.white.opacity(0.88) : textSecondary }
 
     static var success: Color {
         switch theme {
         case .skyGlass: return Sky.success
         case .pearl: return Pearl.mintInk
         case .onyx: return Onyx.success
+        case .vibrant: return Vibrant.success
         default: return Color(red: 0.25, green: 0.82, blue: 0.56)
         }
     }
@@ -172,6 +193,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.warning
         case .pearl: return Pearl.butterInk
         case .onyx: return Onyx.champagneLight
+        case .vibrant: return Vibrant.warning
         default: return Color(red: 1.0, green: 0.66, blue: 0.24)
         }
     }
@@ -180,6 +202,7 @@ enum MirsaPalette {
         case .skyGlass: return Sky.danger
         case .pearl: return Pearl.danger
         case .onyx: return Onyx.danger
+        case .vibrant: return Vibrant.danger
         default: return Color(red: 1.0, green: 0.36, blue: 0.40)
         }
     }
@@ -307,6 +330,8 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
             content.modifier(MirsaPearlSurface(shape: shape, tint: tint, elevation: elevation))
         case .onyx:
             content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: elevation))
+        case .vibrant:
+            content.modifier(MirsaVibrantSurface(shape: shape, tint: tint, elevation: elevation))
         case .liquid where !reduceTransparency:
             glass(content)
         default:
@@ -315,17 +340,9 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
     }
 
     @ViewBuilder private func glass(_ content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            content
-                .glassEffect(tint.map { Glass.regular.tint($0.opacity(0.35)) } ?? .regular, in: shape)
-                .contentShape(shape)
-        } else {
-            material(content)
-        }
-        #else
+        // Keep live Liquid Glass for the floating dock only; scrolling cards use
+        // pre-tinted translucent glass rasterized once so lists stay smooth at 120 Hz.
         material(content)
-        #endif
     }
 
     /// iOS 18 / older SDK: translucent pre-tinted glass with a light rim, so the background
@@ -341,8 +358,9 @@ struct MirsaSolidCard<S: InsettableShape>: ViewModifier {
                     shape.fill(Color.white.opacity(0.04))
                     if let tint { shape.fill(tint.opacity(0.18)) }
                 }
-                // Only raised cards keep a soft shadow; small chips and buttons stay flat.
-                .shadow(color: .black.opacity(elevation >= 1 ? 0.18 * elevation : 0), radius: 12 * elevation, y: 6 * elevation)
+                // Rasterize static gradient + tint fill once; only raised cards keep a soft shadow.
+                .drawingGroup()
+                .shadow(color: .black.opacity(elevation >= 1 ? 0.16 * elevation : 0), radius: 8 * elevation, y: 4 * elevation)
             }
             .overlay {
                 shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.06)],
@@ -479,19 +497,21 @@ struct MirsaSecondaryButtonStyle: ButtonStyle {
         let skin = MirsaTheme.current
         configuration.label
             .font(MirsaFont.button)
-            .foregroundStyle(destructive ? MirsaPalette.danger : (skin == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : MirsaPalette.textPrimary))
+            .foregroundStyle(destructive ? MirsaPalette.danger : (skin == .pearl ? MirsaSkinTokens.Pearl.lavenderInk : (skin == .vibrant ? MirsaSkinTokens.Vibrant.text : MirsaPalette.textPrimary)))
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .padding(.horizontal, controlSize == .small || controlSize == .mini ? 12 : 16)
             .frame(minHeight: controlSize == .small || controlSize == .mini ? 34 : (controlSize == .large ? 50 : 40))
             .background {
-                Capsule().fill(destructive && skin == .pearl ? MirsaSkinTokens.Pearl.dangerTint : MirsaPalette.cardRaised)
+                Capsule().fill(destructive && skin == .pearl ? MirsaSkinTokens.Pearl.dangerTint
+                               : (destructive && skin == .vibrant ? MirsaSkinTokens.Vibrant.dangerTint : MirsaPalette.cardRaised))
                     .overlay(Capsule().fill(Color.black.opacity(skin.isSkin && configuration.isPressed ? 0.08 : 0)))
             }
             .overlay {
                 if skin == .skyGlass { MirsaSkinGloss(shape: Capsule()).opacity(0.5) }
             }
-            .overlay(Capsule().strokeBorder(skin == .pearl ? MirsaSkinTokens.Pearl.lavender.opacity(0.7) : MirsaPalette.strokeStrong, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(skin == .pearl ? MirsaSkinTokens.Pearl.lavender.opacity(0.7)
+                                            : (skin == .vibrant ? MirsaSkinTokens.Vibrant.violet.opacity(0.28) : MirsaPalette.strokeStrong), lineWidth: 1))
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(MirsaMotion.press, value: configuration.isPressed)
@@ -545,7 +565,9 @@ enum MirsaChrome {
         let skin = MirsaTheme.current
         let lightTitle = skin == .pearl
             ? UIColor(red: 0x29 / 255, green: 0x26 / 255, blue: 0x3D / 255, alpha: 1)
-            : UIColor(red: 0x17 / 255, green: 0x13 / 255, blue: 0x2E / 255, alpha: 1)
+            : (skin == .vibrant
+               ? UIColor(red: 0x19 / 255, green: 0x14 / 255, blue: 0x38 / 255, alpha: 1)
+               : UIColor(red: 0x17 / 255, green: 0x13 / 255, blue: 0x2E / 255, alpha: 1))
         let titleColor = UIColor { $0.userInterfaceStyle == .light ? lightTitle : .white }
         func rounded(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
             let base = UIFont.systemFont(ofSize: size, weight: weight)
@@ -567,6 +589,10 @@ enum MirsaChrome {
             solid.backgroundEffect = UIBlurEffect(style: .systemUltraThinMaterialLight)
             solid.backgroundColor = UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 0.55)
             solid.shadowColor = UIColor(red: 0x29 / 255, green: 0x26 / 255, blue: 0x3D / 255, alpha: 0.08)
+        case .vibrant:
+            solid.backgroundEffect = nil
+            solid.backgroundColor = UIColor.white.withAlphaComponent(0.92)
+            solid.shadowColor = UIColor(red: 0x8B / 255, green: 0x4D / 255, blue: 0xFF / 255, alpha: 0.14)
         default:
             solid.backgroundColor = UIColor(red: 0.066, green: 0.070, blue: 0.150, alpha: 0.18)
             solid.shadowColor = UIColor.white.withAlphaComponent(0.06)
@@ -593,6 +619,7 @@ enum MirsaChrome {
         case .skyGlass: return UIColor(red: 0x04 / 255, green: 0x1C / 255, blue: 0x44 / 255, alpha: 1)
         case .pearl: return UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 1)
         case .onyx: return UIColor(red: 0, green: 0, blue: 0, alpha: 1)
+        case .vibrant: return UIColor(red: 0xFF / 255, green: 0x73 / 255, blue: 0x8C / 255, alpha: 1)
         default: return UIColor(red: 9 / 255, green: 10 / 255, blue: 30 / 255, alpha: 1)
         }
     }
@@ -602,6 +629,7 @@ enum MirsaChrome {
         UIColor(red: 0x04 / 255, green: 0x1C / 255, blue: 0x44 / 255, alpha: 1),
         UIColor(red: 0xF7 / 255, green: 0xF5 / 255, blue: 0xFC / 255, alpha: 1),
         UIColor(red: 0, green: 0, blue: 0, alpha: 1),
+        UIColor(red: 0xFF / 255, green: 0x73 / 255, blue: 0x8C / 255, alpha: 1),
     ]
 
     /// True only for normal-level app windows. System overlay windows (keyboard,
@@ -741,12 +769,12 @@ struct MirsaPageHeader<Trailing: View>: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(MirsaFont.secondary.weight(.medium))
-                        .foregroundStyle(MirsaPalette.textSecondary)
+                        .foregroundStyle(MirsaPalette.onBackdropSecondary)
                         .lineLimit(1)
                 }
                 Text(title)
                     .font(MirsaFont.pageTitle)
-                    .foregroundStyle(MirsaPalette.textPrimary)
+                    .foregroundStyle(MirsaPalette.onBackdrop)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }

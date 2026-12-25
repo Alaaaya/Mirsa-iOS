@@ -431,9 +431,10 @@ enum MirsaWallpaperEvidence {
         try JSONEncoder().encode(events).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+    private static let isoFormatter = ISO8601DateFormatter()
     @discardableResult static func record(_ line: String) -> Bool {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
-        let stamp = ISO8601DateFormatter().string(from: Date())
+        let stamp = isoFormatter.string(from: Date())
         let text = stamp + " uptime=" + String(ProcessInfo.processInfo.systemUptime) +
             " build=" + build + " " + line
         do { try append(text, at: file); return true } catch { return false }

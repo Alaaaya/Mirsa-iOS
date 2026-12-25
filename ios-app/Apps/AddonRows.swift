@@ -58,7 +58,7 @@ struct AddonToolbarIcon: ViewModifier {
     func body(content: Content) -> some View {
         content.font(.footnote.weight(.semibold)).foregroundStyle(tint)
             .frame(width: 34, height: 32)
-            .background(.ultraThinMaterial, in: Circle())
+            .background(AddonTheme.glassTint, in: Circle())
             .overlay(Circle().stroke(AddonTheme.stroke, lineWidth: 0.5))
             .accessibilityLabel(label)
     }
@@ -121,7 +121,6 @@ struct AddonRow<PopoverContent: View>: View {
             }.buttonStyle(.plain).accessibilityLabel(removeLabel)
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .background(AddonTheme.glassTint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AddonTheme.stroke, lineWidth: 0.5))
         .task {

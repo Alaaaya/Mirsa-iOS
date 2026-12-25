@@ -214,8 +214,8 @@ struct MirsaHomeScreen<Menu: View>: View {
             .background {
                 LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
                     .overlay(alignment: .topTrailing) {
-                        Circle().fill(MirsaPalette.textPrimary.opacity(0.09)).frame(width: geo.size.width * 1.4)
-                            .blur(radius: 65).offset(x: 150, y: -180)
+                        RadialGradient(colors: [MirsaPalette.textPrimary.opacity(0.10), .clear],
+                                       center: UnitPoint(x: 0.95, y: 0.05), startRadius: 0, endRadius: geo.size.width * 0.9)
                     }
                     .ignoresSafeArea()
             }

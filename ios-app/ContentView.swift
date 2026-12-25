@@ -1423,7 +1423,7 @@ struct MirsaDockOverlay: View {
                 }
                 VStack(spacing: 0) {
                     Spacer(minLength: 0)
-                    if !dockState.classicStoreFolded {
+                    if !dockState.classicStoreFolded && !(dockState.iPhoneHomeActive && selection == .apps) {
                         ExpandableGlassDock(selection: $selection, items: items, light: light)
                             .padding(.bottom, MirsaTabBarMetrics.windowBottomGap(dockViewport.safeAreaInsets.bottom) - MirsaTabBarMetrics.bottomGap)
                             .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -198,7 +198,10 @@ pub(super) fn plan(
     }
     // Reordering must not imply an initialization order that dependencies defeat.
     for (index, l) in kept.iter().enumerate() {
-        let mut queue = vec![l.bundled_path.clone().unwrap()];
+        let Some(root_path) = l.bundled_path.clone() else {
+            return Err("Unresolved runtime library path".into());
+        };
+        let mut queue = vec![root_path];
         let mut visited = HashSet::new();
         while let Some(owner) = queue.pop() {
             if !visited.insert(owner.clone()) {

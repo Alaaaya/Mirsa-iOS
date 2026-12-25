@@ -42,7 +42,7 @@ extension View {
 // MARK: - Themes (Settings › Theme): Classic or Liquid Glass
 
 enum MirsaTheme: String, CaseIterable, Identifiable {
-    case liquid, classic, skyGlass, pearl, onyx
+    case liquid, classic, skyGlass, pearl, onyx, vibrant
     static let key = "mirsa.theme"
     var id: String { rawValue }
     var title: String {
@@ -52,6 +52,7 @@ enum MirsaTheme: String, CaseIterable, Identifiable {
         case .skyGlass: return SourcesText.t("Sky Glass", "زجاج سماوي", "Himmelsglas", "شووشەی ئاسمانی", "Cama ezmanî")
         case .pearl: return SourcesText.t("Pearl", "لؤلؤي", "Perle", "مرواری", "Mirarî")
         case .onyx: return SourcesText.t("Royal Black", "أسود ملكي", "Königsschwarz", "ڕەشی شاهانە", "Reşa padîşahî")
+        case .vibrant: return SourcesText.t("Vibrant", "ملوّن حيوي", "Lebendig", "ڕەنگاوڕەنگ", "Rengîn")
         }
     }
     /// Stored value → theme. Unknown or missing values keep the current default (Liquid Glass).
@@ -282,19 +283,17 @@ struct LiquidTabBar: View {
     var onHold: (() -> Void)? = nil
     @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
     private var skin: MirsaTheme { MirsaTheme.from(themeRaw) }
-    /// Pearl always draws the light dock; the other themes keep the caller's choice.
-    private var isLight: Bool { light || skin == .pearl }
-    @ObservedObject private var chatStore = ForgeChatStore.shared
-    @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    /// Light themes (Pearl, Vibrant) draw the light dock; the other themes keep the caller's choice.
+    private var isLight: Bool { light || skin.isLight }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     private func glow(for tab: AppTab) -> Color {
         switch skin {
         case .skyGlass: return MirsaSkinTokens.Sky.ice
         case .pearl: return MirsaSkinTokens.pearlTab(tab).fill
         case .onyx: return Color.white.opacity(0.55)
+        case .vibrant: return MirsaSkinTokens.vibrantTab(tab).fill
         default: break
         }
         switch tab {
@@ -331,7 +330,7 @@ struct LiquidTabBar: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if item.tab == .mirsaAI {
-                            ForgeChatUnreadDot(count: chatUnread).offset(x: 9, y: -5)
+                            MirsaAIChatUnreadBadge().offset(x: 9, y: -5)
                         }
                     }
                 Text(item.title)
@@ -349,6 +348,7 @@ struct LiquidTabBar: View {
                     // ONE selection surface that travels between tabs:
                     // matchedGeometryEffect interpolates its frame from the old
                     // tab to the new one (the expand/slide), on every iOS.
+                    #if compiler(>=6.2)
                     if #available(iOS 26.0, *) {
                         // Geometry first, then glass: the native glass is drawn in
                         // the interpolated frame, and glassEffectID lets the shared
@@ -367,6 +367,18 @@ struct LiquidTabBar: View {
                             .overlay(Capsule().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
                             .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
                     }
+                    #else
+                    if item.tab == .mirsaAI && !embedded {
+                        Circle()
+                            .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
+                            .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                    } else {
+                        Capsule()
+                            .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
+                            .overlay(Capsule().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                            .matchedGeometryEffect(id: "dock-selection", in: selectionGlass)
+                    }
+                    #endif
                 }
             }
             .contentShape(Capsule())
@@ -405,6 +417,8 @@ struct LiquidTabBar: View {
             return selected ? MirsaSkinTokens.pearlTab(tab).ink : MirsaSkinTokens.Pearl.ink2
         case .onyx:
             return selected ? MirsaSkinTokens.Onyx.text : MirsaSkinTokens.Onyx.text3
+        case .vibrant:
+            return selected ? MirsaSkinTokens.vibrantTab(tab).ink : MirsaSkinTokens.Vibrant.text2
         default:
             return light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76)
         }
@@ -433,6 +447,9 @@ struct LiquidTabBar: View {
                         .shadow(color: MirsaSkinTokens.Onyx.champagne.opacity(0.6), radius: 3)
                         .padding(.bottom, 3)
                 }
+        case .vibrant:
+            shape.fill(MirsaSkinTokens.vibrantTab(tab).tint)
+                .overlay(shape.strokeBorder(MirsaSkinTokens.vibrantTab(tab).fill.opacity(0.45), lineWidth: 1))
         default:
             shape.fill(MirsaSkinTokens.pearlTab(tab).fill.opacity(0.55))
                 .overlay(shape.strokeBorder(MirsaSkinTokens.pearlTab(tab).fill, lineWidth: 1))
@@ -481,6 +498,14 @@ struct LiquidTabBar: View {
         .environment(\.layoutDirection, .leftToRight)
         .padding(.horizontal, MirsaTabBarMetrics.sideInset)
         .padding(.bottom, MirsaTabBarMetrics.bottomGap)
+    }
+}
+
+struct MirsaAIChatUnreadBadge: View {
+    @ObservedObject private var chatStore = ForgeChatStore.shared
+    @ObservedObject private var chatLocal = ForgeChatLocal.shared
+    var body: some View {
+        ForgeChatUnreadDot(count: chatLocal.unreadCount(chatStore.threads))
     }
 }
 

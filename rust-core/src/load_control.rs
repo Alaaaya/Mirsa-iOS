@@ -35,7 +35,7 @@ fn root_relative(source: &str) -> Result<String> {
 fn target_local(app: &Path, from: &Path, dep: &str) -> Result<PathBuf> {
     if dep == hook_engine::DEPENDENCY { return hook_engine::resolve(app, dep).map_err(|e| format!("Hook engine resolution: {e}")); }
     let p = if let Some(s) = dep.strip_prefix("@loader_path/") {
-        from.parent().unwrap().join(s)
+        from.parent().ok_or_else(|| format!("Invalid loader source path: {}", from.display()))?.join(s)
     } else if let Some(s) = dep.strip_prefix("@executable_path/") {
         app.join(s)
     } else {

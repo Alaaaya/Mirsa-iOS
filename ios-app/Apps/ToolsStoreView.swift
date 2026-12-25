@@ -226,7 +226,7 @@ struct ToolsStoreView: View {
                                 .font(.system(size: 15, weight: .bold)).foregroundStyle(t.text)
                             Spacer(minLength: 0)
                             Text("\(admin.items.count)")
-                                .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                .font(.system(size: 13, weight: .bold)).foregroundStyle(MirsaPalette.onAccent)
                                 .padding(.horizontal, 9).padding(.vertical, 4)
                                 .background(Capsule().fill(t.accentGradient))
                         }
@@ -377,7 +377,7 @@ struct ToolsStoreView: View {
                         Label(c.title, systemImage: c.icon)
                             .font(.system(size: 13, weight: .bold))
                             .fixedSize(horizontal: true, vertical: true)
-                            .foregroundStyle(selected ? Color.white : t.text)
+                            .foregroundStyle(selected ? MirsaPalette.onAccent : t.text)
                             .padding(.horizontal, 13).padding(.vertical, 8)
                             .background {
                                 if selected { Capsule().fill(t.accentGradient) }
@@ -1659,7 +1659,7 @@ private struct ToolsStoreAdminItemCard: View {
                                               fileReviewed: fileReviewed, previewsReviewed: previewsReviewed) }
                 } label: {
                     Label(ToolsStoreText.adminApprove, systemImage: "checkmark")
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                        .font(.system(size: 13, weight: .bold)).foregroundStyle(MirsaPalette.onAccent)
                         .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 36)
                         .background(Capsule().fill(t.accentGradient))
                 }

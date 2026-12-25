@@ -12,6 +12,9 @@ final class MirsaDockState: ObservableObject {
     /// bar, Mirsa AI circle — see ClassicStoreFoldedRow). Owned by the Classic
     /// store tab while it is the selected tab; false everywhere else.
     @Published var classicStoreFolded = false
+    /// Optional iPhone Home Screen mode inside AppsTab: folds the main tab bar
+    /// so the home screen shows ONE authentic glass dock + AI circle instead of two stacked bars.
+    @Published var iPhoneHomeActive = false
 }
 
 extension Notification.Name {
@@ -172,10 +175,7 @@ struct MirsaAICircleButton: View {
     var light = false
     /// The dock's glass namespace, when hosted in its GlassEffectContainer.
     var glassNamespace: Namespace.ID? = nil
-    @ObservedObject private var chatStore = ForgeChatStore.shared
-    @ObservedObject private var chatLocal = ForgeChatLocal.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var chatUnread: Int { chatLocal.unreadCount(chatStore.threads) }
 
     var body: some View {
         let selected = selection == item.tab
@@ -198,7 +198,7 @@ struct MirsaAICircleButton: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) {
-                        ForgeChatUnreadDot(count: chatUnread).offset(x: 9, y: -5)
+                        MirsaAIChatUnreadBadge().offset(x: 9, y: -5)
                     }
                 Text(item.title)
                     .font(MirsaFont.tabLabel)
@@ -272,11 +272,15 @@ struct DockAction: Identifiable {
 /// Share one native sampling region for the dock and its separate AI circle.
 struct MirsaDockGlassContainer: ViewModifier {
     func body(content: Content) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
             GlassEffectContainer(spacing: 0) { content }
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -294,24 +298,33 @@ struct MirsaDockGlass<S: InsettableShape>: ViewModifier {
     @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
     func body(content: Content) -> some View {
         if MirsaTheme.from(themeRaw).isSkin {
-            // Sky Glass, Pearl and Royal Black draw their own dock surface (no native glass).
+            // Sky Glass, Pearl, Royal Black and Vibrant draw their own dock surface (no native glass).
             content.background { MirsaSkinDockSurface(shape: shape, skin: MirsaTheme.from(themeRaw), reduceTransparency: solid) }
-        } else if #available(iOS 26.0, *) {
-            if let glassID, let glassNamespace {
-                content
-                    .glassEffect(.regular.interactive(), in: shape)
-                    .glassEffectID(glassID, in: glassNamespace)
-            } else {
-                content.glassEffect(.regular.interactive(), in: shape)
-            }
         } else {
-            content.background {
-                shape.fill(.ultraThinMaterial)
-                    .overlay(shape.fill((light ? Color.white : Color.black).opacity(solid ? 0.94 : (light ? 0.76 : 0.36))))
-                    .overlay(shape.strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.08 : 0.18), lineWidth: 0.75))
-                    .shadow(color: .black.opacity(light ? 0.10 : 0.30), radius: 14, y: 7)
-                    .allowsHitTesting(false)
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                if let glassID, let glassNamespace {
+                    content
+                        .glassEffect(.regular.interactive(), in: shape)
+                        .glassEffectID(glassID, in: glassNamespace)
+                } else {
+                    content.glassEffect(.regular.interactive(), in: shape)
+                }
+            } else {
+                legacyGlass(content)
             }
+            #else
+            legacyGlass(content)
+            #endif
+        }
+    }
+    private func legacyGlass(_ content: Content) -> some View {
+        content.background {
+            shape.fill(.ultraThinMaterial)
+                .overlay(shape.fill((light ? Color.white : Color.black).opacity(solid ? 0.94 : (light ? 0.76 : 0.36))))
+                .overlay(shape.strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.08 : 0.18), lineWidth: 0.75))
+                .shadow(color: .black.opacity(light ? 0.10 : 0.30), radius: 14, y: 7)
+                .allowsHitTesting(false)
         }
     }
 }
@@ -325,10 +338,15 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
     var body: some View {
         switch skin {
         case .skyGlass:
-            // Frosted material, white 14% to 8% body, top gloss, bright top-left rim, blue shadow.
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(reduceTransparency ? MirsaSkinTokens.Sky.solidGlass.opacity(0.95)
-                                                       : MirsaSkinTokens.Sky.deep.opacity(0.18)))
+            // Respect Reduce Transparency (skip live material blur when solid glass is requested).
+            Group {
+                if reduceTransparency {
+                    shape.fill(MirsaSkinTokens.Sky.solidGlass.opacity(0.96))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(MirsaSkinTokens.Sky.deep.opacity(0.18)))
+                }
+            }
                 .overlay(shape.fill(LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)],
                                                    startPoint: .top, endPoint: .bottom)))
                 .overlay(shape.strokeBorder(LinearGradient(stops: [
@@ -336,23 +354,42 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
                     .init(color: Color.white.opacity(0.14), location: 0.5),
                     .init(color: Color.white.opacity(0.42), location: 1),
                 ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
-                .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(0.38), radius: 16, y: 8)
+                .shadow(color: MirsaSkinTokens.Sky.shadow.opacity(0.32), radius: 12, y: 6)
                 .allowsHitTesting(false)
         case .onyx:
-            // Black glass capsule with a faint white rim and a deep shadow.
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D, opacity: reduceTransparency ? 1 : 0.74),
-                                                            Color(skinHex: 0x080809, opacity: reduceTransparency ? 1 : 0.86)],
-                                                   startPoint: .top, endPoint: .bottom)))
+            // Black glass capsule with a faint white rim; solid fill when Reduce Transparency is on.
+            Group {
+                if reduceTransparency {
+                    shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D), Color(skinHex: 0x080809)],
+                                              startPoint: .top, endPoint: .bottom))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(LinearGradient(colors: [Color(skinHex: 0x1A1A1D, opacity: 0.74),
+                                                                    Color(skinHex: 0x080809, opacity: 0.86)],
+                                                           startPoint: .top, endPoint: .bottom)))
+                }
+            }
                 .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.06), Color.white.opacity(0.08)],
                                                            startPoint: .top, endPoint: .bottom), lineWidth: 1))
-                .shadow(color: Color.black.opacity(0.7), radius: 18, y: 8)
+                .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
+                .allowsHitTesting(false)
+        case .vibrant:
+            // Solid white floating pill dock with zero live blur and a soft violet shadow.
+            shape.fill(reduceTransparency ? Color.white : Color.white.opacity(0.95))
+                .overlay(shape.strokeBorder(MirsaSkinTokens.Vibrant.rim, lineWidth: 1))
+                .shadow(color: MirsaSkinTokens.Vibrant.shadow.opacity(0.18), radius: 10, y: 5)
                 .allowsHitTesting(false)
         default:
-            shape.fill(.ultraThinMaterial)
-                .overlay(shape.fill(Color.white.opacity(reduceTransparency ? 0.96 : 0.80)))
+            Group {
+                if reduceTransparency {
+                    shape.fill(Color.white.opacity(0.98))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(Color.white.opacity(0.80)))
+                }
+            }
                 .overlay(shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1))
-                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.14), radius: 16, y: 7)
+                .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.12), radius: 12, y: 6)
                 .allowsHitTesting(false)
         }
     }

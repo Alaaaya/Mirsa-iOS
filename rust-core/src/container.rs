@@ -40,19 +40,19 @@ pub struct PreparedBundle {
 }
 
 fn rd32(d: &[u8], o: usize) -> u32 {
-    u32::from_le_bytes(d[o..o + 4].try_into().unwrap())
+    d.get(o..o + 4).and_then(|s| s.try_into().ok()).map(u32::from_le_bytes).unwrap_or(0)
 }
 fn wr32(d: &mut [u8], o: usize, v: u32) {
     d[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 fn rd64(d: &[u8], o: usize) -> u64 {
-    u64::from_le_bytes(d[o..o + 8].try_into().unwrap())
+    d.get(o..o + 8).and_then(|s| s.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
 }
 fn wr64(d: &mut [u8], o: usize, v: u64) {
     d[o..o + 8].copy_from_slice(&v.to_le_bytes());
 }
 fn rdbe32(d: &[u8], o: usize) -> u32 {
-    u32::from_be_bytes(d[o..o + 4].try_into().unwrap())
+    d.get(o..o + 4).and_then(|s| s.try_into().ok()).map(u32::from_be_bytes).unwrap_or(0)
 }
 
 fn is_macho(d: &[u8]) -> bool {
@@ -85,17 +85,24 @@ pub fn thin_arm64(d: Vec<u8>) -> Result<Vec<u8>, String> {
             continue;
         }
         let (off, size) = if is64 {
+            let off_bytes: [u8; 8] = d.get(o + 8..o + 16)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| "corrupt FAT header".to_string())?;
+            let size_bytes: [u8; 8] = d.get(o + 16..o + 24)
+                .and_then(|s| s.try_into().ok())
+                .ok_or_else(|| "corrupt FAT header".to_string())?;
             (
-                u64::from_be_bytes(d[o + 8..o + 16].try_into().unwrap()) as usize,
-                u64::from_be_bytes(d[o + 16..o + 24].try_into().unwrap()) as usize,
+                usize::try_from(u64::from_be_bytes(off_bytes)).map_err(|_| "corrupt FAT header".to_string())?,
+                usize::try_from(u64::from_be_bytes(size_bytes)).map_err(|_| "corrupt FAT header".to_string())?,
             )
         } else {
             (rdbe32(&d, o + 8) as usize, rdbe32(&d, o + 12) as usize)
         };
-        if off + size > d.len() {
+        let end = off.checked_add(size).ok_or_else(|| "corrupt FAT header".to_string())?;
+        if end > d.len() {
             return Err("corrupt FAT header".into());
         }
-        return Ok(d[off..off + size].to_vec());
+        return Ok(d[off..end].to_vec());
     }
     Err("no arm64 slice in this binary".into())
 }

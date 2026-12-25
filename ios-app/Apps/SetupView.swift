@@ -41,7 +41,7 @@ struct SetupView: View {
                     Text(L.t("setup.note"))
                         .font(.footnote)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(MirsaPalette.textTertiary)
+                        .foregroundStyle(MirsaTheme.current == .vibrant ? Color.white.opacity(0.84) : MirsaPalette.textTertiary)
                         .padding(.horizontal, 10)
                 }
                 .padding(.horizontal, MirsaSpacing.page)
@@ -103,30 +103,35 @@ struct SetupView: View {
             }
             .frame(width: 84, height: 84)
             .clipShape(RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
-            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
-            Text(L.t("setup.title")).font(MirsaFont.pageTitle).foregroundStyle(MirsaPalette.textPrimary)
+            .shadow(color: .black.opacity(MirsaPalette.scheme == .light ? 0.16 : 0.4), radius: 12, y: 5)
+            Text(L.t("setup.title")).font(MirsaFont.pageTitle).foregroundStyle(MirsaPalette.onBackdrop)
                 .multilineTextAlignment(.center)
             Text(L.t("setup.sub"))
                 .font(MirsaFont.secondary).multilineTextAlignment(.center)
-                .foregroundStyle(MirsaPalette.textSecondary)
+                .foregroundStyle(MirsaPalette.onBackdropSecondary)
         }
         .padding(.bottom, 6)
     }
 
     private func step(_ n: Int, icon: String, title: String, status: String, ok: Bool,
                       action: String?, perform: @escaping () -> Void) -> some View {
+        let badgeForeground: Color = ok
+            ? (MirsaTheme.current == .onyx ? MirsaSkinTokens.Onyx.onPlatinum : .white)
+            : MirsaPalette.textPrimary
         let badge = ZStack {
             Circle().fill(ok ? AnyShapeStyle(MirsaPalette.success) : AnyShapeStyle(MirsaPalette.cardRaised))
                 .frame(width: MirsaIconSize.button, height: MirsaIconSize.button)
             Image(systemName: ok ? "checkmark" : icon)
                 .font(.system(size: MirsaIconSize.m, weight: .bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(badgeForeground)
         }
         let texts = VStack(alignment: .leading, spacing: 3) {
             Text("\(n). \(title)").font(MirsaFont.cardTitle).foregroundStyle(MirsaPalette.textPrimary)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(status).font(MirsaFont.secondary)
                 .foregroundStyle(ok ? MirsaPalette.success : MirsaPalette.textSecondary)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
         let button = action.map { a in
@@ -180,8 +185,10 @@ struct SetupView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(MirsaPalette.textPrimary)
             if let bid = store.installedSelfBundleID {
-                Button(L.t("setup.open")) { _ = AppsStore.openInstalledApp(bundleID: bid) }
-                    .buttonStyle(.mirsaSecondary)
+                Button { _ = AppsStore.openInstalledApp(bundleID: bid) } label: {
+                    Text(L.t("setup.open")).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.mirsaSecondary)
             }
         }
         .padding(MirsaSpacing.card)

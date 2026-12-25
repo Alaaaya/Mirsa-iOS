@@ -1093,6 +1093,8 @@ extension Notification.Name {
 
 struct PersonalCertificateView: View {
     var onSaved: (() -> Void)? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @State private var p12: Data?
     @State private var profile: Data?
     @State private var password = ""
@@ -1212,7 +1214,16 @@ struct PersonalCertificateView: View {
                 let kind: ImportKind = url.pathExtension.lowercased() == "mobileprovision" ? .profile : .p12
                 receive(url, kind: kind)
             }
-            withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            if !reduceMotion && scenePhase == .active {
+                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            }
+        }
+        .onChange(of: scenePhase) { _, active in
+            if active == .active && !reduceMotion {
+                withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { phase = 360 }
+            } else {
+                phase = 0
+            }
         }
         .onDisappear { password = ""; p12 = nil; profile = nil; p12Name = ""; profileName = "" }
     }
@@ -1293,19 +1304,28 @@ struct PersonalCertificateView: View {
     }
     private func receive(_ url: URL, kind: ImportKind) {
         let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-            let limit = kind == .profile ? 256 * 1024 : 1024 * 1024
-            guard size.isRegularFile == true, let bytes = size.fileSize, bytes > 0, bytes <= limit else {
-                throw SideloadError.message(personalText("File is empty, not a regular file, or too large.", "الملف فاضي أو مو عادي أو كبير كتير."))
+        let limit = kind == .profile ? 256 * 1024 : 1024 * 1024
+        let fileName = url.lastPathComponent
+        let invalidMessage = personalText("File is empty, not a regular file, or too large.", "الملف فاضي أو مو عادي أو كبير كتير.")
+        Task {
+            do {
+                let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
+                    defer { if access { url.stopAccessingSecurityScopedResource() } }
+                    let size = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                    guard size.isRegularFile == true, let bytes = size.fileSize, bytes > 0, bytes <= limit else {
+                        throw SideloadError.message(invalidMessage)
+                    }
+                    return try Data(contentsOf: url)
+                }.value
+                message = nil
+                switch kind {
+                case .p12: p12 = data; p12Name = fileName; password = ""
+                case .profile: profile = data; profileName = fileName
+                }
+            } catch {
+                message = error.localizedDescription
             }
-            message = nil
-            switch kind {
-            case .p12: p12 = try Data(contentsOf: url); p12Name = url.lastPathComponent; password = ""
-            case .profile: profile = try Data(contentsOf: url); profileName = url.lastPathComponent
-            }
-        } catch { message = error.localizedDescription }
+        }
     }
     private func save() {
         guard let p12, let profile else { return }

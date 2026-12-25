@@ -206,12 +206,13 @@ struct StructuredPlistEditor: View {
         default: return Color.blue.opacity(0.8)
         }
     }
+    private static let dateDisplayISO = ISO8601DateFormatter()
     static func display(_ value: Any) -> String {
         switch PlistDocument.typeName(value) {
         case "dictionary": return "\((value as? [String: Any])?.count ?? 0)"
         case "array": return "\((value as? [Any])?.count ?? 0)"
         case "data": return (value as? Data)?.base64EncodedString() ?? ""
-        case "date": return (value as? Date).map { ISO8601DateFormatter().string(from: $0) } ?? ""
+        case "date": return (value as? Date).map { dateDisplayISO.string(from: $0) } ?? ""
         case "bool": return (value as? NSNumber)?.boolValue == true ? "true" : "false"
         default: return String(describing: value)
         }

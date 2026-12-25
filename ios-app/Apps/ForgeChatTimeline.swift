@@ -30,13 +30,17 @@ struct ChatAttachmentMeta: Codable, Identifiable, Equatable, Hashable {
         available = (try? c.decode(Bool.self, forKey: .available)) ?? true
         url = try? c.decode(String.self, forKey: .url)
     }
+    private static let expiryISOFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; return f
+    }()
+    private static let expiryISO: ISO8601DateFormatter = {
+        let g = ISO8601DateFormatter(); g.formatOptions = [.withInternetDateTime]; return g
+    }()
     /// Locally known to be past its absolute 24 h TTL (or marked unavailable by the server).
     func isExpired(now: Date = Date()) -> Bool {
         if !available { return true }
         guard let e = expiresAt else { return false }
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let g = ISO8601DateFormatter(); g.formatOptions = [.withInternetDateTime]
-        guard let date = f.date(from: e) ?? g.date(from: e) else { return false }
+        guard let date = Self.expiryISOFractional.date(from: e) ?? Self.expiryISO.date(from: e) else { return false }
         return date <= now
     }
 }

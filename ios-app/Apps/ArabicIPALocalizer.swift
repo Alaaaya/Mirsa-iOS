@@ -195,7 +195,7 @@ enum ArabicIPALocalizer {
                 let fileIndex = scan.files.count
                 var local: [(String, [String])] = []
                 if isDict { collect(plist, path: [], into: &local) }
-                else { for (k, v) in plist where v is String && !skipKeys.contains(k) { local.append((v as! String, [k])) } }
+                else { for (k, v) in plist where !skipKeys.contains(k) { if let s = v as? String { local.append((s, [k])) } } }
                 local = local.filter { worthTranslating($0.0) && (policy.textFilter?($0.0) ?? true) }.sorted { $0.1.joined(separator: "\u{1}") < $1.1.joined(separator: "\u{1}") }
                 guard !local.isEmpty else { continue }
                 scan.files.append(FilePlan(bundleDir: parent, name: file, root: plist, isDict: isDict))
@@ -235,7 +235,7 @@ enum ArabicIPALocalizer {
 
     static func localize(app: URL, bundleID: String, version: String, translator: ArabicTranslating) async -> ArabicLocalizationOutcome {
         let scan: Scan
-        do { scan = try self.scan(app: app) } catch { return .failed(error is CocoaError && (error as! CocoaError).code == .fileReadTooLarge ? .tooLarge : .io) }
+        do { scan = try self.scan(app: app) } catch { return .failed((error as? CocoaError)?.code == .fileReadTooLarge ? .tooLarge : .io) }
         if scan.hasArabic { return .alreadyArabic }
         guard !scan.items.isEmpty else { return .nothingToTranslate }
         let raw: [String: String]

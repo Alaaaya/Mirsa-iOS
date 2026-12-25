@@ -103,8 +103,9 @@ enum ForgeClient {
         var req = URLRequest(url: c.url!, timeoutInterval: 60)
         req.setValue("Bearer " + (try await token()), forHTTPHeaderField: "Authorization")
         let (data, resp) = try await URLSession(configuration: .ephemeral).data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.message(message((resp as? HTTPURLResponse)?.statusCode ?? 0, data)) }
-        let h = resp as! HTTPURLResponse
+        guard let h = resp as? HTTPURLResponse, h.statusCode == 200 else {
+            throw Failure.message(message((resp as? HTTPURLResponse)?.statusCode ?? 0, data))
+        }
         return (data, h.value(forHTTPHeaderField: "x-forge-key") ?? "", h.value(forHTTPHeaderField: "x-forge-kind") ?? "")
     }
 

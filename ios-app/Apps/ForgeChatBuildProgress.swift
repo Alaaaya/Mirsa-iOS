@@ -84,16 +84,23 @@ struct ChatLifecycleStage: Decodable, Equatable {
     let stage: ChatRealBuildStage
     let at: String
     let attempt: Int
-    static func date(_ value: String) -> Date? {
+    private static let isoFractional: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+        return f
+    }()
+    private static let isoPlain = ISO8601DateFormatter()
+    private static let stampFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm:ss"
+        return f
+    }()
+    static func date(_ value: String) -> Date? {
+        isoFractional.date(from: value) ?? isoPlain.date(from: value)
     }
     static func stamp(_ value: String?) -> String? {
         guard let value, let date = date(value) else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "HH:mm:ss"
-        return f.string(from: date)
+        return stampFormatter.string(from: date)
     }
     init(from d: Decoder) throws {
         enum K: String, CodingKey { case stage, at, attempt }

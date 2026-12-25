@@ -34,6 +34,8 @@ enum MirsaIPhoneText {
     static var empty: String { tr("Tap + to install your first app", "اكبس + لتثبّت أول تطبيق", ckb: "+ دابگرە بۆ دامەزراندنی یەکەم ئەپ", kmr: "Ji bo sepana yekem + bitikîne") }
     /// Patch #67 — empty-dock hint, shown once above the dock.
     static var dockHint: String { tr("Hold an app to pin it here", "اضغط مطوّل عالتطبيق لتثبّته هون", ckb: "ئەپێک بگرە بۆ جێگیرکردنی لێرە", kmr: "Sepanekê bigire da ku li vir pin bikî") }
+    static var backToMirsa: String { tr5("Mirsa", "مرسى", de: "Mirsa", ckb: "میرسا", kmr: "Mirsa") }
+    static var mirsaAI: String { tr5("Mirsa AI", "مرسى AI", de: "Mirsa AI", ckb: "میرسا AI", kmr: "Mirsa AI") }
 }
 
 /// The two built-in tiles that behave like apps on this screen.
@@ -55,6 +57,8 @@ private struct MirsaIPhoneFolder: Codable, Hashable, Identifiable {
 struct MirsaIPhoneHome<Menu: View>: View {
     let apps: [ManagedApp]
     let allAppIDs: [String]
+    /// True when hosted inside AppsTab: folds the main tab bar so there is ONE authentic glass dock + AI circle.
+    var foldsMainDock: Bool = false
     let onLaunch: (ManagedApp) -> Void
     let onSettings: () -> Void
     let onImport: () -> Void
@@ -62,7 +66,14 @@ struct MirsaIPhoneHome<Menu: View>: View {
     let onDownloads: () -> Void
     /// Called after the user confirms the «−» badge alert; wired to the app's existing delete path.
     let onDelete: (ManagedApp) -> Void
+    /// Returns from the iPhone Home Screen back to the standard Mirsa interface.
+    var onExitHome: () -> Void = {}
+    /// Opens Mirsa AI from the circular glass button beside the dock.
+    var onOpenAI: () -> Void = {}
     @ViewBuilder let menu: (ManagedApp) -> Menu
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var homeGlassNS
 
     @AppStorage("mirsa.iphone.order") private var orderRaw = "[]"
     @AppStorage("mirsa.iphone.dock") private var dockRaw = ""
@@ -116,13 +127,18 @@ struct MirsaIPhoneHome<Menu: View>: View {
         let n = f?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return n.isEmpty ? MirsaIPhoneText.folder : n
     }
-    /// Patch #67 — Settings is never in the dock: its blue gear showed cut
-    /// off in the middle of the tab bar. It lives in the grid as a tile
-    /// (see gridIDs, which includes the system tiles) and in the long-press
-    /// menu. Folders never go in the dock.
+    /// Patch #67 — Settings is never in the dock: it lives in the grid as a tile
+    /// and in the long-press menu. Folders never go in the dock.
+    /// When the user has never customized `dockRaw` yet (`""`), auto-populate up to
+    /// 3 installed apps + Downloads so the dock is immediately useful instead of a
+    /// giant empty box. Explicit user removals write JSON `"[]"` and stay respected.
     private var dockIDs: [String] {
         let nested = Set(folders.flatMap(\.appIDs))
-        let ids = dockRaw.isEmpty ? [] : Self.decode(dockRaw)
+        if dockRaw.isEmpty {
+            let seeded = apps.map(\.id).filter { !nested.contains($0) }.prefix(3)
+            return Array((Array(seeded) + [MirsaIPhoneSystem.downloads]).prefix(4))
+        }
+        let ids = Self.decode(dockRaw)
         return Array(ids.filter { $0 != MirsaIPhoneSystem.settings && known.contains($0) && !nested.contains($0) }.prefix(4))
     }
     /// Grid order: app ids and `folder:` tokens. A folder whose apps are all hidden is not shown.
@@ -352,14 +368,23 @@ struct MirsaIPhoneHome<Menu: View>: View {
     // MARK: body
     // Split into small pieces so the Swift type checker stays fast.
     var body: some View {
-        GeometryReader { geo in homeContent(size: geo.size) }
+        GeometryReader { geo in homeContent(size: geo.size, bottomInset: geo.safeAreaInsets.bottom) }
             .background { background.ignoresSafeArea() }
             .overlay { if searching { searchOverlay.transition(.opacity) } }
             .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in if let item { Task { await saveWallpaper(item) } } }
-            .onAppear { loadWallpaper(); flashDockHint() }
+            .onAppear {
+                if foldsMainDock { MirsaDockState.shared.iPhoneHomeActive = true }
+                loadWallpaper()
+                flashDockHint()
+            }
             .onChange(of: dockRaw) { _, _ in flashDockHint() }
-            .onDisappear { dragOutTask?.cancel(); dockHintTask?.cancel(); dockHintTask = nil }
+            .onDisappear {
+                if foldsMainDock { MirsaDockState.shared.iPhoneHomeActive = false }
+                dragOutTask?.cancel()
+                dockHintTask?.cancel()
+                dockHintTask = nil
+            }
             .modifier(deleteAlert)
             .foregroundStyle(.white)
             .environment(\.layoutDirection, .leftToRight)
@@ -370,35 +395,40 @@ struct MirsaIPhoneHome<Menu: View>: View {
         MirsaIPhoneDeleteAlert(pending: $pendingDelete, onConfirm: confirmDelete)
     }
 
-    private func homeContent(size: CGSize) -> some View {
-        let iconSide: CGFloat = min(64, (size.width - 2 * 26 - 3 * 24) / 4)
-        let rowHeight = iconSide + 34
-        // Patch #67 — the dock sits above the native tab bar (#60), so the
-        // grid loses the tab-bar clearance as well as the dock itself.
-        let gridHeight = max(rowHeight, size.height - 44 - 12 - 48 - (iconSide + 32 + MirsaSpacing.tabBarClearance))
-        let rows = max(1, Int(gridHeight / (rowHeight + 12)))
+    private func homeContent(size: CGSize, bottomInset: CGFloat) -> some View {
+        let iconSide: CGFloat = min(64, max(52, (size.width - 2 * 24 - 3 * 22) / 4))
+        let dockIconSide: CGFloat = min(56, max(44, (size.width - 32 - 64 - 10 - 24 - 36) / 5))
+        let rowHeight = iconSide + 28
+        let topBarHeight: CGFloat = editing ? 44 : 10
+        let indicatorHeight: CGFloat = 46
+        let dockHeight: CGFloat = dockIconSide + 26
+        // When folding the main tab bar we reclaim its entire clearance so icons fill the screen cleanly like iOS.
+        let bottomPad: CGFloat = foldsMainDock ? max(8, bottomInset > 20 ? 6 : 12) : MirsaSpacing.tabBarClearance
+        let gridHeight = max(rowHeight, size.height - topBarHeight - indicatorHeight - dockHeight - bottomPad - 12)
+        let rows = max(1, Int(gridHeight / (rowHeight + 10)))
         let capacity = rows * 4
         let ids = gridIDs
         let pages = max(1, (ids.count + capacity - 1) / capacity)
-        let cell = (size.width - 2 * 26 - 3 * 12) / 4
+        let cell = (size.width - 2 * 22 - 3 * 12) / 4
         return ZStack {
             VStack(spacing: 0) {
-                topBar.frame(height: 44)
+                topBar.frame(height: topBarHeight)
                 homePages(ids: ids, pages: pages, capacity: capacity, side: iconSide, cell: cell)
-                pageIndicator(pages: pages).frame(height: 48)
-                // Patch #67 — the empty-dock hint lives here, above the dock:
-                // one bubble, shown once, gone after a few seconds.
+                pageIndicator(pages: pages).frame(height: indicatorHeight)
                 if showDockHint {
                     HStack(spacing: 6) {
                         Image(systemName: "hand.tap").font(.caption)
                         Text(MirsaIPhoneText.dockHint).font(.caption2)
                     }
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 12).padding(.vertical, 7)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .modifier(MirsaHomeGlass(shape: Capsule(), interactive: false, reduceTransparency: reduceTransparency))
+                    .padding(.bottom, 6)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
-                // Patch #67 — above the native tab bar (#60), not behind it.
-                dock(side: iconSide).padding(.horizontal, 10).padding(.bottom, MirsaSpacing.tabBarClearance)
+                bottomDockRow(side: dockIconSide)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, bottomPad)
             }
             if openFolderID != nil { folderOverlay(side: iconSide).transition(.opacity.combined(with: .scale(scale: 0.92))) }
         }
@@ -421,7 +451,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
                     tile(id, side: side, showLabel: true, cell: cell)
                 }
             }
-            .padding(.horizontal, 26)
+            .padding(.horizontal, 22)
             // Room for the red badge and the «−» badge on the first row: TabView pages clip their content.
             .padding(.top, 12)
             if apps.isEmpty && p == 0 {
@@ -485,42 +515,45 @@ struct MirsaIPhoneHome<Menu: View>: View {
         .transition(.opacity)
     }
 
-    /// iOS shows the «Search» pill, and page dots while you swipe between pages.
-    /// Patch #67 — the dots stay visible above the dock whenever there is
-    /// more than one page (not only while swiping); the search button sits
-    /// next to them so search stays one tap away.
+    /// Always keeps crisp white controls over wallpaper/aurora regardless of active light theme.
     @ViewBuilder private func pageIndicator(pages: Int) -> some View {
+        let openSearch = {
+            query = ""
+            withAnimation(.easeOut(duration: 0.2)) { searching = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { searchFocused = true }
+        }
         if pages > 1 {
-            HStack(spacing: 12) {
-                HStack(spacing: 9) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     ForEach(0..<pages, id: \.self) { i in
-                        Circle().fill(MirsaPalette.textPrimary.opacity(i == page ? 1 : 0.4)).frame(width: 7, height: 7)
-                            .onTapGesture { withAnimation { page = i } }
+                        Circle().fill(Color.white.opacity(i == page ? 0.98 : 0.38)).frame(width: 7, height: 7)
+                            .onTapGesture { withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { page = i } }
                     }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
+                .padding(.horizontal, 13).padding(.vertical, 8)
+                .modifier(MirsaHomeGlass(shape: Capsule(), interactive: false, reduceTransparency: reduceTransparency))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(MirsaTr.f("page", page + 1))
-                Button { query = ""; withAnimation(.easeOut(duration: 0.2)) { searching = true }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { searchFocused = true } } label: {
+
+                Button(action: openSearch) {
                     Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold))
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial.opacity(0.8), in: Circle())
-                        .overlay(Circle().stroke(.white.opacity(0.18), lineWidth: 0.5))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .modifier(MirsaHomeGlass(shape: Circle(), interactive: true, reduceTransparency: reduceTransparency))
                 }
                 .buttonStyle(.plain)
                 .disabled(editing)
                 .accessibilityIdentifier("iphone-home-search")
             }
         } else {
-            Button { query = ""; withAnimation(.easeOut(duration: 0.2)) { searching = true }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { searchFocused = true } } label: {
+            Button(action: openSearch) {
                 HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .semibold))
-                    Text(MirsaIPhoneText.search).font(.system(size: 15, weight: .medium))
+                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .semibold))
+                    Text(MirsaIPhoneText.search).font(.system(size: 13, weight: .semibold))
                 }
+                .foregroundStyle(.white.opacity(0.95))
                 .padding(.horizontal, 14).padding(.vertical, 7)
-                .background(.ultraThinMaterial.opacity(0.8), in: Capsule())
-                .overlay(Capsule().stroke(MirsaPalette.textPrimary.opacity(0.18), lineWidth: 0.5))
+                .modifier(MirsaHomeGlass(shape: Capsule(), interactive: true, reduceTransparency: reduceTransparency))
             }
             .buttonStyle(.plain)
             .disabled(editing)
@@ -539,14 +572,76 @@ struct MirsaIPhoneHome<Menu: View>: View {
         }
     }
 
-    private func dock(side: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            ForEach(dockIDs, id: \.self) { id in tile(id, side: side, showLabel: false).frame(maxWidth: .infinity) }
+    /// Authentic single bottom row: floating Liquid Glass dock (Mirsa return button + up to 4 apps)
+    /// beside the circular Mirsa AI glass button.
+    private func bottomDockRow(side: CGFloat) -> some View {
+        let dockHeight = side + 24
+        return HStack(alignment: .center, spacing: 10) {
+            dock(side: side, height: dockHeight)
+            aiCircleButton(diameter: min(64, max(54, dockHeight - 8)))
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, minHeight: side + 32)
-        .background(RoundedRectangle(cornerRadius: 38, style: .continuous).fill(.ultraThinMaterial.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 38, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.16), lineWidth: 0.6))
+        .modifier(MirsaHomeGlassContainer())
+        .environment(\.colorScheme, .dark)
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private func mirsaReturnButton(side: CGFloat) -> some View {
+        Button { onExitHome() } label: {
+            Group {
+                if let icon = UIImage(named: "AppIcon") {
+                    Image(uiImage: icon).resizable().scaledToFill()
+                } else {
+                    MirsaPalette.accentGradient
+                        .overlay(Image(systemName: "sailboat.fill").font(.system(size: side * 0.5, weight: .semibold)).foregroundStyle(.white))
+                }
+            }
+            .frame(width: side, height: side)
+            .clipShape(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous))
+            .shadow(color: .black.opacity(0.22), radius: 4, y: 2)
+            .overlay(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.6))
+        }
+        .buttonStyle(.mirsaPress)
+        .accessibilityLabel(MirsaIPhoneText.backToMirsa)
+        .accessibilityIdentifier("iphone-home-return-mirsa")
+    }
+
+    private func aiCircleButton(diameter: CGFloat) -> some View {
+        Button { onOpenAI() } label: {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: diameter * 0.36, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: diameter, height: diameter)
+                    .modifier(MirsaHomeGlass(shape: Circle(), interactive: true, reduceTransparency: reduceTransparency,
+                                             glassID: "iphone-home-ai", glassNamespace: homeGlassNS))
+                MirsaAIChatUnreadBadge().offset(x: -4, y: 4)
+            }
+        }
+        .buttonStyle(.mirsaPress)
+        .accessibilityLabel(MirsaIPhoneText.mirsaAI)
+        .accessibilityIdentifier("iphone-home-ai")
+    }
+
+    private func dock(side: CGFloat, height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: height * 0.44, style: .continuous)
+        return HStack(spacing: 8) {
+            mirsaReturnButton(side: side)
+                .frame(maxWidth: dockIDs.isEmpty ? nil : .infinity)
+            if !dockIDs.isEmpty {
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 1, height: side * 0.62)
+                ForEach(dockIDs, id: \.self) { id in
+                    tile(id, side: side, showLabel: false)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: height)
+        .frame(maxWidth: dockIDs.isEmpty ? nil : .infinity)
+        .modifier(MirsaHomeGlass(shape: shape, interactive: true, reduceTransparency: reduceTransparency,
+                                 glassID: "iphone-home-dock", glassNamespace: homeGlassNS))
         .dropDestination(for: String.self) { items, _ in
             guard editing, let id = items.first, known.contains(id), !dockIDs.contains(id) else { return false }
             appendToDock(id)
@@ -613,15 +708,15 @@ struct MirsaIPhoneHome<Menu: View>: View {
         }
     }
 
-    /// Frosted rounded square, same size as an app icon, with a 3x3 mini-grid of the first 9 apps.
+    /// Frosted Liquid Glass rounded square, same size as an app icon, with a 3x3 mini-grid of the first 9 apps.
     private func folderIcon(_ token: String, side: CGFloat) -> some View {
         let members = folder(token).map { visibleMembers($0) } ?? []
         let pad = side * 0.12, gap = side * 0.06
         let mini = (side - 2 * pad - 2 * gap) / 3
-        return RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
-            .fill(.ultraThinMaterial)
-            .overlay(RoundedRectangle(cornerRadius: side * 0.225, style: .continuous).stroke(MirsaPalette.textPrimary.opacity(0.14), lineWidth: 0.5))
+        let shape = RoundedRectangle(cornerRadius: side * 0.225, style: .continuous)
+        return Color.clear
             .frame(width: side, height: side)
+            .modifier(MirsaHomeGlass(shape: shape, interactive: false, reduceTransparency: reduceTransparency))
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: gap) {
                     ForEach(0..<3, id: \.self) { r in
@@ -766,14 +861,14 @@ struct MirsaIPhoneHome<Menu: View>: View {
                     .accessibilityIdentifier("iphone-folder-name-field")
                 if !f.name.isEmpty {
                     Button { renameFolder(token, to: "") } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(Color.white.opacity(0.65))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(MirsaIPhoneText.cancel)
                 }
             }
             .padding(.horizontal, 14).frame(height: 48)
-            .background(MirsaPalette.textPrimary.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Color.white.opacity(0.16), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         } else {
             Text(folderName(f)).font(.system(size: 32, weight: .bold)).lineLimit(1)
                 .shadow(color: .black.opacity(0.3), radius: 3)
@@ -791,7 +886,7 @@ struct MirsaIPhoneHome<Menu: View>: View {
         }
         .tabViewStyle(.page(indexDisplayMode: pages > 1 ? .always : .never))
         .frame(width: panel, height: panel)
-        .background(shape.fill(.ultraThinMaterial))
+        .modifier(MirsaHomeGlass(shape: shape, interactive: false, reduceTransparency: reduceTransparency))
         .clipShape(shape)
         .contentShape(shape)
         // Empty space in the panel: to the end of this folder.
@@ -850,21 +945,21 @@ struct MirsaIPhoneHome<Menu: View>: View {
         return VStack(spacing: 18) {
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
+                    Image(systemName: "magnifyingglass").foregroundStyle(Color.white.opacity(0.7))
                     TextField(MirsaIPhoneText.search, text: $query).focused($searchFocused).submitLabel(.search)
                         .accessibilityIdentifier("iphone-home-search-field")
-                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textPrimary.opacity(0.6)) } }
+                    if !query.isEmpty { Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Color.white.opacity(0.6)) } }
                 }
                 .padding(.horizontal, 12).frame(height: 40)
-                .background(MirsaPalette.textPrimary.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 Button { searchFocused = false; withAnimation(.easeOut(duration: 0.2)) { searching = false } } label: {
                     Image(systemName: "xmark").font(.system(size: 15, weight: .semibold)).frame(width: 40, height: 40)
-                        .background(MirsaPalette.textPrimary.opacity(0.14), in: Circle())
+                        .background(Color.white.opacity(0.14), in: Circle())
                 }.accessibilityLabel(ForgeChatText.cancel)
             }
             .padding(.horizontal, 18).padding(.top, 14)
             if hits.isEmpty {
-                Text(MirsaIPhoneText.noResults).font(.title3.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.7)).padding(.top, 40)
+                Text(MirsaIPhoneText.noResults).font(.title3.weight(.semibold)).foregroundStyle(Color.white.opacity(0.7)).padding(.top, 40)
             } else {
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 16) {
@@ -960,4 +1055,62 @@ enum MirsaHomeWallpaperCache {
         return current.image
     }
     static func store(_ image: UIImage, stamp: Double) { current = (stamp, image) }
+}
+
+/// Shared native Liquid Glass container for the iPhone Home Screen dock and AI circle.
+private struct MirsaHomeGlassContainer: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) { content }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+/// Real Liquid Glass on iOS 26 (SDK 6.2+) with crisp frosted glass fallback on iOS 18.
+private struct MirsaHomeGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var interactive: Bool = false
+    var reduceTransparency: Bool = false
+    var glassID: String? = nil
+    var glassNamespace: Namespace.ID? = nil
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !reduceTransparency {
+            if let glassID, let glassNamespace {
+                content
+                    .glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+                    .glassEffectID(glassID, in: glassNamespace)
+            } else {
+                content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            }
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content.background {
+            Group {
+                if reduceTransparency {
+                    shape.fill(Color(white: 0.14).opacity(0.94))
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .overlay(shape.fill(Color.white.opacity(0.10)))
+                }
+            }
+            .overlay(shape.strokeBorder(Color.white.opacity(0.24), lineWidth: 0.7))
+            .shadow(color: Color.black.opacity(0.22), radius: 10, y: 4)
+            .allowsHitTesting(false)
+        }
+    }
 }

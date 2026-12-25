@@ -79,12 +79,12 @@ fn safe_join(root:&Path,base:&Path,s:&str)->Result<Option<PathBuf>> {
 fn resolve(root:&Path,owner:&Path,name:&str,cmds:&[Cmd])->Result<Option<String>> {
  let executable_base=owner.ancestors().find(|p|p.extension().and_then(|s|s.to_str()).map(|e|e.eq_ignore_ascii_case("appex")).unwrap_or(false)).unwrap_or(root);
  let expand=|s:&str|->Result<Option<PathBuf>>{
-  if let Some(s)=s.strip_prefix("@loader_path/"){safe_join(root,owner.parent().unwrap(),s)}else if let Some(s)=s.strip_prefix("@executable_path/"){safe_join(root,executable_base,s)}else{Ok(None)}
+  if let Some(s)=s.strip_prefix("@loader_path/"){let parent=owner.parent().ok_or("Missing dependency owner directory")?;safe_join(root,parent,s)}else if let Some(s)=s.strip_prefix("@executable_path/"){safe_join(root,executable_base,s)}else{Ok(None)}
  };
  let mut candidates=Vec::new();
  if let Some(s)=name.strip_prefix("@rpath/") {
   for c in cmds.iter().filter(|c|c.kind==0x8000001c){
-   let r=c.name.as_ref().unwrap();let joined=format!("{}/{}",r.trim_end_matches('/'),s);
+   let Some(r)=c.name.as_ref() else {continue};let joined=format!("{}/{}",r.trim_end_matches('/'),s);
    if let Some(p)=expand(&joined)?{candidates.push(p)}
   }
   // Inherited rpaths are not guessed. Unresolved dependencies protect files.
@@ -125,7 +125,7 @@ fn scan(app:&Path,list_only:bool)->Result<Vec<Library>> {
  for p in binaries_filtered(&app,list_only)? {
   let d=read_macho(&p)?;let owner=p.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 owner")?.to_owned();
   for (a,b) in ranges(&d)? {let s=&d[a..b];if s[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}let cmds=commands(s)?;let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);
-   for c in cmds.iter().filter(|c|load(c.kind)) {let name=c.name.as_ref().unwrap();if system(name){continue}let id=format!("{owner}|{name}");let resolved=resolve(&app,&p,name,&cmds)?;
+   for c in cmds.iter().filter(|c|load(c.kind)) {let Some(name)=c.name.as_ref() else {continue};if system(name){continue}let id=format!("{owner}|{name}");let resolved=resolve(&app,&p,name,&cmds)?;
     let index=out.iter().position(|l|l.id==id).unwrap_or(out.len());
     if index==out.len(){if out.len()>=32768{return Err("Dependency graph exceeds safe limits".into())}out.push(Library{tweak_identity:None,injection_evidence:None,associated_bundles:Vec::new(),id,owner:owner.clone(),load_path:name.clone(),kind:match c.kind{0xc=>"load",0x18|0x80000018=>"weak",0x1f|0x8000001f=>"reexport",0x20=>"lazy",_=>"upward"}.into(),bundled_path:resolved.clone(),provenance:if resolved.is_some(){"bundledDependency"}else{"unresolvedDependency"}.into(),slices:Vec::new()});}
     let entry=&mut out[index];
@@ -311,7 +311,7 @@ pub(super) fn injected_dylibs(app:&Path)->Result<Vec<Library>> {
    let Ok(cmds)=commands(s) else {continue};
    let arch=format!("{:x}:{:x}",u32at(s,4)?,u32at(s,8)?);
    for c in cmds.iter().filter(|c|load(c.kind)) {
-    let name=c.name.as_ref().unwrap();
+    let Some(name)=c.name.as_ref() else {continue};
     if system(name){continue}
     let id=format!("{owner}|{name}");
     let resolved=resolve(&root,&p,name,&cmds).ok().flatten();
