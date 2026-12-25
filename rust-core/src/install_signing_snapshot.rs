@@ -105,8 +105,16 @@ impl Snapshot {
         let observed = plan::ObservedNode { bundle_id: id,
             installed: installed(&self.apps, id, &self.main), lookup_succeeded: true };
         let result = plan::plan(self.intent, &observed, id, false, proposed, selected, team);
-        let detail = result.as_ref().err().and_then(|e|
+        let mut detail = result.as_ref().err().and_then(|e|
             plan::explain(*e, &observed, id, proposed, selected, team));
+        if matches!(result, Err(plan::PlanError::InstalledMetadataUnknown)) && observed.installed.is_none() && id != self.main {
+            // Say which part of the owner's parent-only rule did not hold.
+            let rel = self.paths.iter().find(|(_, v)| v.as_str() == id).map(|(p, _)| p.clone()).unwrap_or_default();
+            let candidate = super::parent_only::Candidate { id, relative_path: &rel, team: None, groups: None };
+            if let Err(r) = super::parent_only::admit(&self.apps, true, &self.main, Some(team), &candidate) {
+                detail = Some(format!("{}; parent-only rule: {}", detail.unwrap_or_default(), r.text()));
+            }
+        }
         // Keep the complete fixed privacy-safe reason intact before appending
         // identifier-only field diagnostics. Never format the raw planner error.
         result
@@ -160,7 +168,39 @@ pub(crate) async fn capture(root: &Path, opts: &crate::personal_sign::Options,
     if intent == plan::Intent::FreshInstall && apps.contains_key(target) {
         return Err("Fresh installation stopped: this bundle is already installed. Choose an in-place update explicitly.".into());
     }
+    if intent == plan::Intent::UpdateInstall && matches!(requested, "updateInstall" | "install") {
+        admit_parent_only(root, &nodes, &mapping, target, &mut apps, logger)?;
+    }
     Ok(Some(Snapshot { main: target.clone(), ids, paths, apps, intent }))
+}
+/// Owner rule (a-Shell parity, see install_parent_only71.rs): an a-Shell-installed
+/// parent is reported without its extension. Admit each missing extension only
+/// when the rule holds; every refusal keeps the original unknown-metadata stop.
+fn admit_parent_only(root: &Path, nodes: &[nested::Node], mapping: &BTreeMap<String, String>,
+    target: &str, apps: &mut HashMap<String, Value>, logger: &Logger) -> Result<(), String> {
+    let mut admitted = Vec::new();
+    for node in nodes.iter().filter(|n| !n.framework && n.path != root) {
+        let id = &mapping[&node.id];
+        if super::installed(apps, id, target).is_some() { continue; }
+        let rel = node.path.strip_prefix(root)
+            .map_err(|_| "Update signing stopped: bundle path is outside the owned root.")?;
+        // Team carried by the IPA extension's own signature, if it has one.
+        // Ad-hoc/unsigned CI builds carry none; signing later uses the parent team.
+        let ipa_team = node.executable().ok()
+            .and_then(|exe| nested::read_entitlements_from_path(&exe).ok())
+            .and_then(|e| super::field(&e, super::TEAM));
+        let candidate = super::parent_only::Candidate { id, relative_path: rel,
+            team: ipa_team.as_deref(), groups: None };
+        match super::parent_only::admit(apps, true, target, None, &candidate) {
+            Ok(value) => admitted.push((id.clone(), value)),
+            Err(r) => logger.log(format!("parent-only extension rule refused for {}: {}", super::shown(Some(id)), r.text())),
+        }
+    }
+    for (id, value) in admitted {
+        logger.log(format!("parent-only extension rule: {} follows its installed parent identity", super::shown(Some(&id))));
+        apps.insert(id, value);
+    }
+    Ok(())
 }
 pub(crate) fn capture_blocking(root: &Path, opts: &crate::personal_sign::Options) -> Result<Option<Snapshot>, String> {
     // Detached/offline signing does not require an installed-app channel.
@@ -478,4 +518,122 @@ mod tests {
         assert!(err.contains("installed keychain groups unreadable (found S72V3W2Y49.*.bad*)"), "{err}");
     }
 
+
+    // ---- Owner rule: extension record missing because a-Shell installed 8.544.69 ----
+    use super::super::parent_only::tests::{ashell_apps, ashell_parent, EXT, GROUP, PARENT, TEAMID};
+    fn ashell_fixture(tag: &str, ext_rel: &str, ext_id: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mirsa-ashell71-{tag}-{}", std::process::id()));
+        // Unique test-owned fixture only. No production or container paths.
+        let ext_dir = root.join(ext_rel);
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let write = |dir: &Path, id: &str, exe: &str| {
+            let mut d = Dictionary::new();
+            d.insert("CFBundleIdentifier".into(), id.into());
+            d.insert("CFBundleExecutable".into(), exe.into());
+            Value::Dictionary(d).to_file_xml(dir.join("Info.plist")).unwrap();
+            std::fs::write(dir.join(exe), b"unsigned fixture").unwrap();
+        };
+        write(&root, PARENT, "Mirsa");
+        write(&ext_dir, ext_id, "MirsaLiveActivity");
+        root
+    }
+    fn logger() -> Logger { Logger { cb: None, ctx: std::ptr::null_mut() } }
+    fn admitted(root: &Path, apps: &mut HashMap<String, Value>) {
+        let nodes = nested::inventory(root, &crate::personal_sign::Options::default()).unwrap();
+        let mapping = nested::id_map(&nodes, PARENT, PARENT).unwrap();
+        admit_parent_only(root, &nodes, &mapping, PARENT, apps, &logger()).unwrap();
+    }
+    fn snapshot(apps: HashMap<String, Value>, ext: &str, rel: &str) -> Snapshot {
+        Snapshot { main: PARENT.into(), ids: BTreeSet::from([PARENT.to_owned(), ext.to_owned()]),
+            paths: BTreeMap::from([(PathBuf::new(), PARENT.to_owned()), (PathBuf::from(rel), ext.to_owned())]),
+            apps, intent: plan::Intent::UpdateInstall }
+    }
+    #[test] fn update_over_ashell_installed_69_with_missing_extension_record_is_allowed() {
+        let rel = "PlugIns/MirsaLiveActivity.appex";
+        let root = ashell_fixture("ok", rel, EXT);
+        let mut apps = ashell_apps();
+        let before = apps.clone();
+        // Before the rule: the exact on-device failure.
+        let s0 = snapshot(before, EXT, rel);
+        let profile = free_profile(TEAMID, &format!("{TEAMID}.{EXT}"), GROUP);
+        let err = s0.apply(EXT, &profile, &profile, TEAMID).unwrap_err();
+        assert!(err.contains("Installed app identity metadata is unknown") && err.contains(EXT), "{err}");
+        // After: the parent-only rule admits the nested extension.
+        admitted(&root, &mut apps);
+        let s = snapshot(apps, EXT, rel);
+        assert!(s.validate_registration_team(TEAMID).is_ok());
+        assert_eq!(s.registration_groups().unwrap()[EXT], vec![GROUP]);
+        let planned = s.apply(EXT, &profile, &profile, TEAMID).unwrap();
+        assert_eq!(planned["application-identifier"].as_string(), Some(format!("{TEAMID}.{EXT}").as_str()));
+        assert_eq!(planned["com.apple.developer.team-identifier"].as_string(), Some(TEAMID));
+        assert_eq!(planned["com.apple.security.application-groups"], Value::Array(vec![GROUP.into()]));
+        assert_eq!(planned["keychain-access-groups"], Value::Array(vec![format!("{TEAMID}.*").into()]));
+        // The parent itself still goes through the unchanged strict plan.
+        let main_profile = free_profile(TEAMID, &format!("{TEAMID}.{PARENT}"), GROUP);
+        assert!(s.apply(PARENT, &main_profile, &main_profile, TEAMID).is_ok());
+        // Signing with another account still stops before Apple registration.
+        assert!(s.validate_registration_team("ZZZZZ99999").is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test] fn parent_conflicts_keep_blocking_ashell_update() {
+        let rel = "PlugIns/MirsaLiveActivity.appex";
+        let root = ashell_fixture("block", rel, EXT);
+        let profile = free_profile(TEAMID, &format!("{TEAMID}.{EXT}"), GROUP);
+        let cases: Vec<(&str, HashMap<String, Value>)> = vec![
+            ("parent missing", HashMap::new()),
+            ("parent duplicate", { let mut a = ashell_apps(); a.insert(format!("{PARENT}.dup"), ashell_parent(TEAMID, GROUP)); a }),
+            ("parent other team", HashMap::from([(PARENT.to_owned(), ashell_parent("ZZZZZ99999", GROUP))])),
+            ("parent other group", HashMap::from([(PARENT.to_owned(), ashell_parent(TEAMID, "group.other"))])),
+        ];
+        for (name, mut apps) in cases {
+            admitted(&root, &mut apps);
+            let s = snapshot(apps, EXT, rel);
+            let ext_ok = s.apply(EXT, &profile, &profile, TEAMID);
+            let team_ok = s.validate_registration_team(TEAMID);
+            assert!(ext_ok.is_err() || team_ok.is_err(), "{name} must still block");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test] fn ashell_rule_refuses_extension_outside_plugins_or_wrong_prefix() {
+        for (tag, rel, id) in [("deep", "PlugIns/Deep/MirsaLiveActivity.appex", EXT),
+                               ("prefix", "PlugIns/MirsaLiveActivity.appex", "com.alaa.mirsa.S72V3W2Y49.liveactivity")] {
+            let root = ashell_fixture(tag, rel, id);
+            let mut apps = ashell_apps();
+            if tag == "prefix" {
+                // Parent renamed in Lookup while IPA keeps another prefix: not nested.
+                let nodes = nested::inventory(&root, &crate::personal_sign::Options::default()).unwrap();
+                let mut mapping = BTreeMap::new();
+                for n in &nodes { mapping.insert(n.id.clone(), if n.id == PARENT { n.id.clone() } else { "com.other.liveactivity".into() }); }
+                admit_parent_only(&root, &nodes, &mapping, PARENT, &mut apps, &logger()).unwrap();
+                assert!(!apps.contains_key("com.other.liveactivity"));
+            } else {
+                admitted(&root, &mut apps);
+            }
+            assert_eq!(apps.len(), 1, "{tag}");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+    #[test] fn present_but_differing_extension_record_is_handled_as_before() {
+        let rel = "PlugIns/MirsaLiveActivity.appex";
+        let root = ashell_fixture("present", rel, EXT);
+        let mut apps = ashell_apps();
+        let mut other = entry(&format!("OTHER.{EXT}"));
+        other.as_dictionary_mut().unwrap().insert("CFBundleIdentifier".into(), EXT.into());
+        apps.insert(EXT.into(), other.clone());
+        admitted(&root, &mut apps);
+        assert_eq!(apps[EXT], other); // never replaced by the rule
+        let s = snapshot(apps, EXT, rel);
+        let profile = free_profile(TEAMID, &format!("{TEAMID}.{EXT}"), GROUP);
+        let err = s.apply(EXT, &profile, &profile, TEAMID).unwrap_err();
+        assert!(!err.contains("parent-only rule"), "{err}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test] fn refused_rule_reason_is_appended_to_the_unknown_metadata_stop() {
+        let rel = "PlugIns/MirsaLiveActivity.appex";
+        let s = snapshot(HashMap::from([(PARENT.to_owned(), ashell_parent(TEAMID, GROUP))]), EXT, rel);
+        let profile = free_profile("ZZZZZ99999", &format!("ZZZZZ99999.{EXT}"), GROUP);
+        let err = s.apply(EXT, &profile, &profile, "ZZZZZ99999").unwrap_err();
+        assert!(err.starts_with(plan::PlanError::InstalledMetadataUnknown.update_signing_message()), "{err}");
+        assert!(err.contains("parent-only rule: team differs from the parent"), "{err}");
+    }
 }

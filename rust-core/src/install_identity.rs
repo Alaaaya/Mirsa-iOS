@@ -11,6 +11,8 @@ mod fresh_registration51;
 mod setup_route45;
 #[path = "install_receipt66.rs"]
 pub(crate) mod receipts;
+#[path = "install_parent_only71.rs"]
+mod parent_only;
 use super::nested;
 use crate::exploit::{AppDeviceTunnel, Logger};
 use plist::{Dictionary, Value};
@@ -394,6 +396,26 @@ fn recover_self_extensions_for_running(
     for (id, value) in missing { apps.insert(id, value); }
     Ok(())
 }
+/// Owner rule (a-Shell parity): a Mirsa extension whose record Lookup omitted
+/// for an a-Shell-installed parent is compared against the parent's observed
+/// identity. Decisions use the raw Lookup only; existing records always win.
+fn admit_parent_only(signed: &[Signed], apps: &mut HashMap<String, Value>, logger: &Logger) {
+    let Some(main) = signed.first() else { return };
+    let mut admitted = Vec::new();
+    for s in signed.iter().skip(1) {
+        if installed(apps, &s.id, &main.id).is_some() { continue; }
+        let candidate = parent_only::Candidate { id: &s.id, relative_path: &s.relative_path,
+            team: s.identity.team.as_deref(), groups: s.identity.groups.as_ref() };
+        match parent_only::admit(apps, true, &main.id, main.identity.team.as_deref(), &candidate) {
+            Ok(value) => admitted.push((s.id.clone(), value)),
+            Err(r) => logger.log(format!("parent-only extension rule refused for {}: {}", shown(Some(&s.id)), r.text())),
+        }
+    }
+    for (id, value) in admitted {
+        logger.log(format!("parent-only extension rule: {} checked against its installed parent", shown(Some(&id))));
+        apps.insert(id, value);
+    }
+}
 fn stop(logger: &Logger, reason: &'static str) -> String {
     logger.log(envelope(UNKNOWN, None, &Identity::default(), &Decision::StopUnknown, reason));
     "Installation stopped to preserve existing data. Identity metadata is unknown or not authorized. A decision is needed; nothing was uninstalled.".to_owned()
@@ -461,6 +483,7 @@ async fn preflight_with_setup(root: &Path, tunnel: &mut AppDeviceTunnel, logger:
     let mut apps = client.get_apps(Some("Any"), Some(signed.iter().map(|s| s.id.clone()).collect()))
         .await.map_err(|_| stop(logger, "lookupUnavailable"))?;
     if self_renew { recover_self_extensions(root, &mut apps)?; }
+    else if expected.is_none() { admit_parent_only(&signed, &mut apps, logger); }
     if let Some(expected) = expected {
         // Strict route/inventory and signed identity checks consume ONE Lookup.
         let ids = signed.iter().map(|s| s.id.clone()).collect();
@@ -492,6 +515,39 @@ mod tests {
         d.insert(APP.into(), app.into()); d.insert(TEAM.into(), team.into()); d
     }
     fn identity(app: &str, team: &str) -> Identity { Identity::entitlements(&ent(app, team)) }
+    #[test]
+    fn preflight_over_ashell_parent_compares_signed_extension_with_parent_identity() {
+        use parent_only::tests::{ashell_apps, EXT, GROUP, PARENT, TEAMID};
+        let logger = Logger { cb: None, ctx: std::ptr::null_mut() };
+        let signed_identity = |app: &str, team: &str, group: &str| {
+            let mut e = ent(app, team);
+            e.insert(KEYCHAIN.into(), Value::Array(vec![format!("{TEAMID}.*").into()]));
+            e.insert(GROUPS.into(), Value::Array(vec![group.into()]));
+            Identity::entitlements(&e)
+        };
+        let main = Signed { id: PARENT.into(), relative_path: PathBuf::new(),
+            identity: signed_identity(&format!("{TEAMID}.{PARENT}"), TEAMID, GROUP) };
+        let ext = |team: &str, group: &str, rel: &str| Signed { id: EXT.into(), relative_path: PathBuf::from(rel),
+            identity: signed_identity(&format!("{team}.{EXT}"), team, group) };
+        // Allowed: same team, same app group, nested in PlugIns.
+        let mut apps = ashell_apps();
+        let signed = [main, ext(TEAMID, GROUP, "PlugIns/MirsaLiveActivity.appex")];
+        admit_parent_only(&signed, &mut apps, &logger);
+        let old = installed(&apps, EXT, PARENT).map(Identity::installed);
+        assert_eq!(compare(old.as_ref(), &signed[1].identity, true).0, Decision::ObservedMatch);
+        assert_eq!(compare(Some(&Identity::installed(&apps[PARENT])), &signed[0].identity, true).0, Decision::ObservedMatch);
+        // Blocking: other team, other group, outside PlugIns -> still extensionMetadataMissing.
+        for (team, group, rel) in [("ZZZZZ99999", GROUP, "PlugIns/MirsaLiveActivity.appex"),
+                                   (TEAMID, "group.other", "PlugIns/MirsaLiveActivity.appex"),
+                                   (TEAMID, GROUP, "MirsaLiveActivity.appex")] {
+            let mut apps = ashell_apps();
+            let signed = [Signed { id: PARENT.into(), relative_path: PathBuf::new(),
+                identity: signed_identity(&format!("{TEAMID}.{PARENT}"), TEAMID, GROUP) }, ext(team, group, rel)];
+            admit_parent_only(&signed, &mut apps, &logger);
+            assert!(installed(&apps, EXT, PARENT).is_none());
+            assert_eq!(compare(None, &signed[1].identity, true), (Decision::StopUnknown, "extensionMetadataMissing"));
+        }
+    }
     #[test]
     fn legacy_prefix_is_not_the_team() {
         let i = identity("LEGACY.com.example.app", "ACTUALTEAM");
