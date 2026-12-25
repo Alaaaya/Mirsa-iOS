@@ -14,7 +14,7 @@ EXT = 'Payload/Mirsa.app/PlugIns/Widget.appex/Info.plist'
 
 class ReleaseMetadataTests(unittest.TestCase):
     def run_gate(self, mutate=lambda p: None, accepted=False):
-        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '2.9.16', 'CFBundleVersion': '8.544.68'}
+        main = {'CFBundleIdentifier': 'com.alaa.mirsa', 'CFBundleShortVersionString': '3.2', 'CFBundleVersion': '8.544.68'}
         extension = dict(main, CFBundleIdentifier='com.alaa.mirsa.widget')
         entries = {APP: main, EXT: extension}
         mutate(entries)

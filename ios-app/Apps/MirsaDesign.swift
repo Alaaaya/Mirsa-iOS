@@ -250,6 +250,40 @@ enum MirsaMotion {
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.72)
     static let appear = Animation.spring(response: 0.5, dampingFraction: 0.86)
     static let select = Animation.spring(response: 0.35, dampingFraction: 0.82)
+    /// Grid ↔ list layout switch.
+    static let layout = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    /// Reduce Motion: every spring becomes a short ease with no bounce.
+    static let reduced = Animation.easeInOut(duration: 0.2)
+
+    /// The spring, or the short ease when Reduce Motion is on.
+    static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
+        reduceMotion ? reduced : animation
+    }
+}
+
+// MARK: - Navigation zoom (3.1)
+
+extension View {
+    /// Marks the view a pushed screen zooms out of (iOS 18+). A nil namespace
+    /// (Reduce Motion) keeps the plain push.
+    @ViewBuilder
+    func mirsaZoomSource<ID: Hashable>(id: ID, in namespace: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let namespace {
+            self.matchedTransitionSource(id: id, in: namespace)
+        } else {
+            self
+        }
+    }
+
+    /// Pushed screen that zooms from its `mirsaZoomSource` (iOS 18+); otherwise the default push.
+    @ViewBuilder
+    func mirsaZoomDestination<ID: Hashable>(id: ID, in namespace: Namespace.ID?) -> some View {
+        if #available(iOS 18.0, *), let namespace {
+            self.navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+    }
 }
 
 // MARK: - Solid card
@@ -376,10 +410,20 @@ struct MirsaAppear: ViewModifier {
 struct MirsaPressStyle: ButtonStyle {
     var scale: CGFloat = 0.97
     func makeBody(configuration: Configuration) -> some View {
+        MirsaPressBody(configuration: configuration, scale: scale)
+    }
+}
+
+/// Press feedback body: scale + dim, or dim only under Reduce Motion.
+private struct MirsaPressBody: View {
+    let configuration: ButtonStyleConfiguration
+    let scale: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(MirsaMotion.press, value: configuration.isPressed)
+            .animation(MirsaMotion.resolved(MirsaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 

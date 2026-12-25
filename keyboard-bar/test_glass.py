@@ -31,7 +31,7 @@ REVIEWED43 = {
             '    SWIFT_VERSION: "5.0"\n'
             '    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MIRSA_TOKEN_HANDOFF_FFI"\n'
             '    MIRSA_UPDATE_MANIFEST_URL: "https://approvingly-guilelessly-liberated-satyr.kitten.space/mirsa-update.json"\n'
-            '    MARKETING_VERSION: "2.9.16"\n'
+            '    MARKETING_VERSION: "3.2"\n'
             '    CURRENT_PROJECT_VERSION: "8.544.69"\n',
         ),
         (
@@ -165,11 +165,11 @@ class Glass(unittest.TestCase):
             with self.subTest(replacement=replacement):
                 self.assertNotEqual(expected, expected.replace(version, replacement, 1))
 
-        marketing = '    MARKETING_VERSION: "2.9.16"\n'
+        marketing = '    MARKETING_VERSION: "3.2"\n'
         self.assertEqual(expected.count(marketing), 1)
         for replacement in ["", marketing + marketing,
-                            marketing.replace("2.9.16", "2.9.13"),
-                            marketing.replace("2.9.16", "2.9.15")]:
+                            marketing.replace("3.2", "2.9.13"),
+                            marketing.replace("3.2", "2.9.16")]:
             with self.subTest(marketing=replacement):
                 self.assertNotEqual(expected, expected.replace(marketing, replacement, 1))
 

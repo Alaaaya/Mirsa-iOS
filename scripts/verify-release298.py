@@ -42,7 +42,7 @@ def verify(path, private69=False):
             require(extension_paths == {required_extension.removesuffix("/Info.plist")}, "unexpected extension directory")
         for name in plists:
             info = plistlib.loads(archive.read(name))
-            require(info.get("CFBundleShortVersionString") == "2.9.16", "wrong marketing version in " + name)
+            require(info.get("CFBundleShortVersionString") == "3.2", "wrong marketing version in " + name)
             require(info.get("CFBundleVersion") == expected_build, "wrong build version in " + name)
             if name != roots[0]:
                 if private69:
@@ -51,7 +51,7 @@ def verify(path, private69=False):
                     require(info.get("CFBundleIdentifier", "").startswith("com.alaa.mirsa."), "wrong extension identity")
     with path.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    return {"sha256": digest, "bytes": path.stat().st_size, "version": "2.9.16",
+    return {"sha256": digest, "bytes": path.stat().st_size, "version": "3.2",
             "build": expected_build, "checkedMainAndExtensions": len(plists)}
 
 

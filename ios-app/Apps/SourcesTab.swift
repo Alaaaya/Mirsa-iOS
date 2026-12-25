@@ -637,6 +637,10 @@ struct SourcesTab: View {
     @State private var editMode: EditMode = .inactive
     @AppStorage(SourcesTheme.key) private var themeRaw = SourcesTheme.aurora.rawValue
     private var theme: SourcesTheme { SourcesTheme(rawValue: themeRaw) ?? .aurora }
+    /// 3.1: source detail zooms out of the row icon (iOS 18+), plain push under Reduce Motion.
+    @Namespace private var sourceZoom
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var sourceZoomNamespace: Namespace.ID? { reduceMotion ? nil : sourceZoom }
 
     init(onSelectIPA: ((URL) async throws -> Void)? = nil, store: SourcesStore = .shared) {
         self.onSelectIPA = onSelectIPA
@@ -697,8 +701,12 @@ struct SourcesTab: View {
                     // The row is the card; the link stays invisible so the system chevron
                     // no longer floats outside the card.
                     ZStack {
-                        NavigationLink { SourceDetailView(source: s, store: store, onSelectIPA: onSelectIPA) } label: { EmptyView() }.opacity(0)
-                        SourceRow(source: s, loading: store.loading.contains(s.url), theme: t)
+                        NavigationLink {
+                            SourceDetailView(source: s, store: store, onSelectIPA: onSelectIPA)
+                                .mirsaZoomDestination(id: s.id, in: sourceZoomNamespace)
+                        } label: { EmptyView() }.opacity(0)
+                        SourceRow(source: s, loading: store.loading.contains(s.url), theme: t,
+                                  zoomNamespace: sourceZoomNamespace)
                     }
                         .deleteDisabled(store.isProtected(s))
                         .moveDisabled(isFiltering)
@@ -912,10 +920,12 @@ private struct SourceRow: View {
     let source: RepoSource
     let loading: Bool
     let theme: SourcesTheme
+    var zoomNamespace: Namespace.ID? = nil
     var body: some View {
         let tint = Color(hex: source.tint) ?? Color(red: 0.45, green: 0.38, blue: 0.95)
         HStack(spacing: 12) {
             RemoteIcon(url: source.iconURL.flatMap(URL.init(string:)), size: 48, corner: MirsaRadius.icon)
+                .mirsaZoomSource(id: source.id, in: zoomNamespace)
                 .shadow(color: tint.opacity(0.45), radius: 10, y: 4)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
