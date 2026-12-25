@@ -30,9 +30,23 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/tests/test_multitask_source.py
+          python3 scripts/tests/test_multitask_spec_coverage.py
           python3 scripts/tests/test_theme_exhaustive69.py
           python3 scripts/tests/test_theme_hark69_source.py
           python3 ios-app/localization-coverage-test.py
+      - name: Build Rust device library (same as the .69 build; the committed framework is older than its callers)
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          printf 'PATH=%s\n' "$PATH" >> "$GITHUB_ENV"
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          SDKROOT="$(xcrun --sdk iphoneos --show-sdk-path)" cargo build --locked --release --manifest-path rust-core/Cargo.toml --target aarch64-apple-ios
+          rm -rf AirliftFFI.xcframework
+          xcodebuild -create-xcframework -library rust-core/target/aarch64-apple-ios/release/libairlift_ffi.a \
+            -headers rust-core/include -output AirliftFFI.xcframework
+          grep -q al_discovery_cancel_new AirliftFFI.xcframework/ios-arm64/Headers/airlift.h
       - name: Compile Mirsa for device (unsigned, not packaged)
         run: |
           set -euo pipefail
