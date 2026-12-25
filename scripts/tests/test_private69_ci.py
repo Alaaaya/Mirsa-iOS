@@ -20,7 +20,7 @@ PYTHON = [sys.executable] + (["-O"] if sys.flags.optimize else [])
 
 
 def entries(build="8.544.69"):
-    main = {"CFBundleIdentifier": "com.alaa.mirsa", "CFBundleShortVersionString": "2.9.16",
+    main = {"CFBundleIdentifier": "com.alaa.mirsa", "CFBundleShortVersionString": "3.2",
             "CFBundleVersion": build}
     return {APP: main, EXT: dict(main, CFBundleIdentifier="com.alaa.mirsa.liveactivity")}
 
@@ -46,7 +46,7 @@ class Private69IPATests(unittest.TestCase):
             if accepted:
                 proof = json.loads(result.stdout)
                 self.assertEqual(proof["build"], "8.544.69" if private else "8.544.68")
-                self.assertEqual(proof["version"], "2.9.16")
+                self.assertEqual(proof["version"], "3.2")
                 self.assertEqual(proof["checkedMainAndExtensions"], 2)
                 self.assertEqual(proof["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
 
