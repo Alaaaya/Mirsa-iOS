@@ -1076,26 +1076,6 @@ private struct EncryptedEntryCard: View {
                     ? t("Install", "تثبيت", "دامەزراندن", "Saz bike")
                     : t("Install as-is", "ثبّت متل ما هو", "وەک خۆی دابمەزرێنە", "Wekî xwe saz bike")))
                 .accessibilityIdentifier("encrypted-primary-action")
-                if !decrypted, entry.encryptedBinary == true, entry.hasSinf {
-                    Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                        HStack(spacing: 6) {
-                            if decrypting { ProgressView().controlSize(.small).tint(MirsaPalette.accent2) }
-                            else { Image(systemName: "lock.open") }
-                            Text(decrypting
-                                 ? t("Decrypting…", "جارٍ فك التشفير…", "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…") + " \(store.decryptPercent)%"
-                                 : t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"))
-                        }
-                        .font(MirsaFont.button).lineLimit(1).minimumScaleFactor(0.75)
-                        .foregroundStyle(MirsaPalette.accent2)
-                        .padding(.horizontal, 14).frame(minHeight: 44)
-                        .background(MirsaPalette.accent2.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MirsaPalette.accent2.opacity(0.45), lineWidth: 1))
-                    }
-                    .buttonStyle(.mirsaPress)
-                    .disabled(store.busy != nil)
-                    .opacity(store.busy != nil ? 0.55 : 1)
-                    .accessibilityIdentifier("encrypted-decrypt")
-                }
                 Spacer(minLength: 0)
                 Menu {
                     Button { shareConfirming = true } label: {
@@ -1463,10 +1443,6 @@ private struct PackageEntryRow: View {
                         Label(t("View decrypt result", "عرض نتيجة فك التشفير", "بینینی ئەنجامی ڕەمزکردنەوە", "Encama vekirinê bibîne"), systemImage: "checkmark.circle")
                     }
                 }
-                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
-                }
-                .disabled(store.busy != nil)
                 Button { saveOriginal() } label: {
                     Label(t("Save original IPA", "حفظ IPA الأصلي", "پاشەکەوتکردنی IPA ئەسڵییەکە", "IPA ya orjînal tomar bike"), systemImage: "folder")
                 }
@@ -1487,10 +1463,6 @@ private struct PackageEntryRow: View {
                 Button { shareDecrypted() } label: {
                     Label(t("Share IPA", "مشاركة IPA", "هاوبەشکردنی IPA", "IPA parve bike"), systemImage: "square.and.arrow.up")
                 }
-                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
-                }
-                .disabled(store.busy != nil)
                 Button(role: .destructive) { StoreHaptics.delete(); store.deleteDecrypted(entry) } label: {
                     Label(t("Delete output file", "حذف ملف الناتج", "سڕینەوەی فایلی ئەنجام", "Pelê encamê jê bibe"), systemImage: "trash")
                 }

@@ -593,14 +593,6 @@ private struct ClassicEncryptedEntryCard: View {
                     .disabled(store.busy != nil || !entry.canInstallOnPhone)
                     .accessibilityIdentifier("encrypted-install-decrypted")
                 }
-            } else if entry.encryptedBinary == true, entry.hasSinf {
-                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                    Label(t("Decrypt", "فك التشفير", "ڕەمزکردنەوە", "Şîfre veke"), systemImage: "lock.open")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.mirsaSecondary)
-                .disabled(store.busy != nil)
-                .accessibilityIdentifier("encrypted-decrypt")
             }
             HStack(spacing: MirsaSpacing.xs) {
                 Button { Task { await store.install(entry, vm: vm) } } label: {
@@ -893,10 +885,6 @@ private struct ClassicPackageEntryRow: View {
                         Label(t("View decrypt result", "عرض نتيجة فك التشفير", "بینینی ئەنجامی ڕەمزکردنەوە", "Encama vekirinê bibîne"), systemImage: "checkmark.circle")
                     }
                 }
-                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
-                }
-                .disabled(store.busy != nil)
                 Button { saveOriginal() } label: {
                     Label(t("Save original IPA", "حفظ IPA الأصلي", "پاشەکەوتکردنی IPA ئەسڵییەکە", "IPA ya orjînal tomar bike"), systemImage: "folder")
                 }
@@ -917,10 +905,6 @@ private struct ClassicPackageEntryRow: View {
                 Button { shareDecrypted() } label: {
                     Label(t("Share IPA", "مشاركة IPA", "هاوبەشکردنی IPA", "IPA parve bike"), systemImage: "square.and.arrow.up")
                 }
-                Button { Task { await store.decrypt(entry, vm: vm) } } label: {
-                    Label(t("Decrypt again", "فك التشفير مجددًا", "دووبارە ڕەمزکردنەوە", "Dîsa şîfreyê veke"), systemImage: "arrow.counterclockwise")
-                }
-                .disabled(store.busy != nil)
                 Button(role: .destructive) { StoreHaptics.delete(); store.deleteDecrypted(entry) } label: {
                     Label(t("Delete output file", "حذف ملف الناتج", "سڕینەوەی فایلی ئەنجام", "Pelê encamê jê bibe"), systemImage: "trash")
                 }

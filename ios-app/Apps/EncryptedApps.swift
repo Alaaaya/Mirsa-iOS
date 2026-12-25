@@ -11,12 +11,8 @@ import ImageIO
 // installation_proxy on Wi-Fi or serves it locally to the iOS installer on
 // cellular. iOS alone decides whether the FairPlay purchase is valid on this device.
 //
-// Decrypt is a separate, explicit action (FairPlayDecryptor): it decrypts
-// the stored copy on-device using the account's own licence, keeps the
-// encrypted original untouched, and hands the decrypted IPA to the normal
-// Apps-tab importer for signing and install (edit, tweaks, container,
-// real app, certificate). It only works for apps the signed-in Apple ID
-// bought, because fairplayd finds the licence by the binary's own path.
+// Note: On-device FairPlay decryption is excluded from clean 3.x builds.
+// Unmodified App Store IPAs are handed straight to iOS without decryption.
 
 enum EncryptedText {
     static func t(_ en: String, _ ar: String, _ ckb: String, _ kmr: String) -> String {
@@ -385,73 +381,14 @@ final class EncryptedAppsStore: ObservableObject {
         return "\(Self.mmss(elapsed)) " + EncryptedText.t("elapsed", "منقضي", "تێپەڕبوو", "derbasbûyî")
     }
 
-    /// Decrypts the stored encrypted IPA on this iPhone (own-account only)
-    /// and hands the decrypted copy to the normal Apps-tab importer, which
-    /// shows the usual install sheet (edit & tweaks, container, real app,
-    /// certificate). The stored encrypted file is kept untouched.
+    /// On-device FairPlay decryption is excluded from clean 3.x builds.
     func decrypt(_ entry: EncryptedIPAEntry, vm: AppViewModel?) async {
-        guard busy == nil, AppsStore.shared.busy == nil else {
-            error = tr("Finish the current import first.", "خلّص الاستيراد الحالي أولاً.")
-            return
-        }
-        guard entry.encryptedBinary != false else {
-            error = EncryptedText.t("This IPA is not encrypted.", "هالـIPA مو مشفّر.",
-                                    "ئەم IPAیە شفرەکراو نییە.", "Ev IPA ne şîfrekirî ye.")
-            return
-        }
-        guard entry.hasSinf else {
-            error = EncryptedText.t("No purchase licence (sinf) in this IPA. Decryption needs the Apple ID that bought the app.",
-                                    "ما في رخصة شراء (sinf) بهالـIPA. فك التشفير بدو حساب Apple يلي اشترى التطبيق.",
-                                    "هیچ مۆڵەتی کڕین (sinf) لەم IPAیەدا نییە. ڕەمزکردنەوە پێویستی بە Apple IDی کڕیار هەیە.",
-                                    "Di vê IPA de lîsansa kirînê (sinf) tune. Vekirina şîfreyê Apple ID ya kirrîyar dixwaze.")
-            return
-        }
-        busy = EncryptedText.t("Decrypting…", "عم نفك التشفير…",
-                               "ڕەمز دەکرێتەوە…", "Şîfre tê vekirin…")
-        decryptingID = entry.id
-        decryptProgress = 0
-        decryptStartedAt = Date()
-        defer { busy = nil; decryptingID = nil; decryptProgress = 0; decryptStartedAt = nil }
-        do {
-            let source = Self.ipaURL(entry.id)
-            let report = try await Task.detached(priority: .userInitiated) {
-                try FairPlayDecryptor.decryptIPA(at: source) { fraction in
-                    Task { @MainActor in
-                        guard self.decryptingID == entry.id else { return }
-                        // Publish only real movement (0.5%+) or completion,
-                        // so a ~1 GB rezip doesn't spam the UI with
-                        // thousands of renders.
-                        let f = min(max(fraction, 0), 1)
-                        if f >= 1 || f - self.decryptProgress >= 0.005 {
-                            self.decryptProgress = f
-                        }
-                    }
-                }
-            }.value
-            // The decryptor returned success — confirm the output file is
-            // really on disk before telling the user it worked.
-            guard FileManager.default.fileExists(atPath: report.outputURL.path) else {
-                throw FairPlayDecryptor.Error.missingOutput(path: report.outputURL.path)
-            }
-            // Decryption succeeded. Persist the decrypted IPA next to the
-            // encrypted one so the card can offer Install later, then end
-            // the FairPlay workdir. The card flips to "تم فك التشفير" +
-            // Install, and the entry moves to the Decrypted section.
-            let dest = Self.decryptedURL(entry.id)
-            try? FileManager.default.removeItem(at: dest)
-            try FileManager.default.copyItem(at: report.outputURL, to: dest)
-            FairPlayDecryptor.endWorkDir(report)
-            guard FileManager.default.fileExists(atPath: dest.path) else {
-                throw FairPlayDecryptor.Error.missingOutput(path: dest.path)
-            }
-            decryptedIDs.insert(entry.id)
-            toast = tr5("Decryption complete — \(entry.name)", "تم فك التشفير — \(entry.name)", de: "Entschlüsselung abgeschlossen — \(entry.name)", ckb: "ڕەمزکردنەوە تەواو بوو — \(entry.name)", kmr: "Vekirina şîfreyê qediya — \(entry.name)")
-        } catch {
-            if let failure = error as? FairPlayDecryptor.Error, let detail = failure.diagnosticDetail {
-                NSLog("%@", detail)
-            }
-            self.error = error.localizedDescription
-        }
+        error = EncryptedText.t(
+            "On-device FairPlay decryption is disabled in this 3.x build. Use Install as-is for unmodified App Store IPAs.",
+            "فك تشفير FairPlay معطّل في هذا الإصدار 3.x. استخدم «ثبّت متل ما هو» لتطبيقات متجر أبل كما هي.",
+            "ڕەمزکردنەوەی FairPlay لەم وەشانی 3.xەدا ناچالاک کراوە. «وەک خۆی دابمەزرێنە» بەکاربێنە.",
+            "Vekirina şîfreya FairPlay di vê guhertoya 3.x de neçalak e. «Wekî xwe saz bike» bi kar bîne."
+        )
     }
 
     /// Install the persisted decrypted IPA: hand it to the normal
