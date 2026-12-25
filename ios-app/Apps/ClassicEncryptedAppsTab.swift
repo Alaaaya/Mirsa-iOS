@@ -762,13 +762,17 @@ private struct ClassicPackageEntryRow: View {
         return entry.sizeBytes
     }
 
-    /// Decryption completion time (the decrypted file's modification time).
-    private var timeText: String? {
-        guard kind == .decrypted, let date = store.decryptedDate(entry) else { return nil }
+    private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_GB")
         f.dateFormat = "HH:mm"
-        return f.string(from: date)
+        return f
+    }()
+
+    /// Decryption completion time (the decrypted file's modification time).
+    private var timeText: String? {
+        guard kind == .decrypted, let date = store.decryptedDate(entry) else { return nil }
+        return Self.timeFormatter.string(from: date)
     }
 
     private var installing: Bool { store.installingID == entry.id }

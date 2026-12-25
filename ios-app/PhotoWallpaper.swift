@@ -154,8 +154,11 @@ enum PhotoWallpaper {
                     try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                     var bytes = try Data(contentsOf: file)
                     if relative.contains("suggestionMetadata") {
-                        var archive = try PropertyListSerialization.propertyList(from: bytes, format: nil) as! [String: Any]
-                        archive["$objects"] = (archive["$objects"] as! [Any]).map {
+                        guard var archive = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any],
+                              let rawObjects = archive["$objects"] as? [Any] else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        archive["$objects"] = rawObjects.map {
                             ($0 as? String) == "MIRSA-GENERATED-UUID" ? uuid : $0
                         }
                         bytes = try PropertyListSerialization.data(fromPropertyList: archive, format: .binary, options: 0)
@@ -202,9 +205,12 @@ enum PhotoWallpaper {
         }
         for name in ["home", "lock"] {
             let target = descriptor.appendingPathComponent("versions/1/RuntimeSnapshotMetadata-\(name).plist")
-            var archive = try PropertyListSerialization.propertyList(from: Data(contentsOf: target), format: nil) as! [String: Any]
-            var objects = archive["$objects"] as! [Any]
-            var color = objects[2] as! [String: Any]
+            guard var archive = try PropertyListSerialization.propertyList(from: Data(contentsOf: target), format: nil) as? [String: Any],
+                  var objects = archive["$objects"] as? [Any],
+                  objects.indices.contains(2),
+                  var color = objects[2] as? [String: Any] else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
             color["r"] = Double(rgba[0]) / 255; color["g"] = Double(rgba[1]) / 255
             color["b"] = Double(rgba[2]) / 255
             objects[2] = color; archive["$objects"] = objects

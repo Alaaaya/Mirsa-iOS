@@ -57,13 +57,17 @@ enum StoreRangeLogic {
         isStrongETag(value) ? value?.trimmingCharacters(in: .whitespaces) : nil
     }
 
-    static func httpDate(_ value: String?) -> Date? {
-        guard let value else { return nil }
+    private static let httpDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "GMT")
         f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
-        return f.date(from: value.trimmingCharacters(in: .whitespaces))
+        return f
+    }()
+
+    static func httpDate(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        return httpDateFormatter.date(from: value.trimmingCharacters(in: .whitespaces))
     }
 
     static func validLastModified(_ value: String?) -> String? {

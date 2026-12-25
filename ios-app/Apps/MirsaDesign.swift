@@ -282,6 +282,13 @@ enum MirsaMotion {
     static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
         reduceMotion ? reduced : animation
     }
+
+    static let dockExpand = Animation.spring(response: 0.42, dampingFraction: 0.82)
+
+    /// Reduce Motion: no animation at all (nil), used by the dock expansion.
+    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : animation
+    }
 }
 
 // MARK: - Navigation zoom (3.1)

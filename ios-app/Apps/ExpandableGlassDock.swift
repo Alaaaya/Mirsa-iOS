@@ -46,7 +46,7 @@ struct ExpandableGlassDock: View {
     private var actions: [DockAction] { DockAction.actions(for: selection) }
     private var current: LiquidTabItem? { items.first { $0.tab == selection } }
     private var spring: Animation? {
-        reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82)
+        MirsaMotion.resolve(MirsaMotion.dockExpand, reduceMotion: reduceMotion)
     }
     private func setExpanded(_ value: Bool) {
         guard value == false || !actions.isEmpty else { return }
@@ -82,7 +82,7 @@ struct ExpandableGlassDock: View {
                                  // ClassicStoreFoldedRow). Downloads stays reachable there,
                                  // so the expandable card does not open for this tab.
                                  if selection == .encrypted && StoreStyle.from(storeStyle) == .classic {
-                                     withAnimation(MirsaMotion.select) { dockState.classicStoreFolded = true }
+                                     withAnimation(MirsaMotion.resolve(MirsaMotion.select, reduceMotion: reduceMotion)) { dockState.classicStoreFolded = true }
                                      return
                                  }
                                  // The press that ends a hold must not toggle it shut again.
@@ -151,6 +151,7 @@ struct ExpandableGlassDock: View {
             }
         }
         .padding(.top, 14).padding(.horizontal, 12).padding(.bottom, 6)
+        .environment(\.layoutDirection, (L.lang == .arabic || L.lang == .sorani) ? .rightToLeft : .leftToRight)
         .background {
             GeometryReader { geo in
                 Color.clear

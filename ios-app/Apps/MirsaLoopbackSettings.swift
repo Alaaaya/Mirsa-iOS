@@ -5,6 +5,8 @@ import UIKit
 struct MirsaLoopbackSettings: View {
     @AppStorage(MirsaLoopback.providerKey) private var selected = MirsaLoopbackProvider.localDevVPN.rawValue
     @ObservedObject private var loopback = MirsaLoopback.shared
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var isVisible = false
     @State private var export: LocalLoopbackExport?
     @State private var shareError: String?
     private let timer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -62,13 +64,18 @@ struct MirsaLoopbackSettings: View {
                     "شغّل نفق محلي واحد بس. هاد مو VPN خارجي. وصول بيانات للنفق ما بيعني إنو الاقتران أو التجديد نجح."))
         }
         .onAppear {
+            isVisible = true
             if selected == MirsaLoopbackProvider.localDevVPN.rawValue && !hasLegacy {
                 selected = MirsaLoopbackProvider.clashMi.rawValue
             }
             loopback.reconcile()
         }
+        .onDisappear { isVisible = false }
         .onChange(of: selected) { _, _ in loopback.reconcile() }
-        .onReceive(timer) { _ in loopback.refreshStatus() }
+        .onReceive(timer) { _ in
+            guard isVisible, scenePhase == .active else { return }
+            loopback.refreshStatus()
+        }
         .sheet(item: $export, onDismiss: { MirsaLoopback.clearExport() }) { item in
             LocalLoopbackShare(url: item.url)
         }

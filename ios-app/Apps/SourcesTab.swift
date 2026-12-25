@@ -477,12 +477,19 @@ final class SourcesStore: ObservableObject {
             })
     }
 
+    private nonisolated static let isoDateFormatter = ISO8601DateFormatter()
+    private nonisolated static let fallbackDateFormatters: [DateFormatter] = [
+        "yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ"
+    ].map { fmt in
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = fmt
+        return f
+    }
+
     nonisolated static func date(_ s: String) -> Date? {
-        let iso = ISO8601DateFormatter()
-        if let d = iso.date(from: s) { return d }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX")
-        for fmt in ["yyyy-MM-dd", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ"] {
-            f.dateFormat = fmt
+        if let d = isoDateFormatter.date(from: s) { return d }
+        for f in fallbackDateFormatters {
             if let d = f.date(from: s) { return d }
         }
         return nil

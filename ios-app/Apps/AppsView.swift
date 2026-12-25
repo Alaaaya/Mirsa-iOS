@@ -171,6 +171,7 @@ struct AppsTab: View {
     @ObservedObject private var downloads = DownloadsLibrary.shared
     @ObservedObject private var dockState = MirsaDockState.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotionDock
+    @Environment(\.mirsaDockBottomSafeArea) private var dockBottomSafeArea
     @AppStorage("mirsa.apps.homeLayout") private var homeLayout = false
     @AppStorage("mirsa.home.style") private var homeStyle = "pages"
     @Namespace private var segNS
@@ -513,10 +514,10 @@ struct AppsTab: View {
 
         fab
             .padding(.trailing, MirsaSpacing.page)
-            // Clear gap above the floating dock (the tab already reserves the dock's own room).
+            // Clear gap above the floating dock (uses the dynamic window bottom safe area).
             // The dock publishes its expanded card height: the button rides above it.
-            .padding(.bottom, MirsaSpacing.xl + MirsaTabBarMetrics.clearance + dockState.expansionHeight)
-            .animation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: dockState.expansionHeight)
+            .padding(.bottom, MirsaSpacing.xl + MirsaTabBarMetrics.scrollClearance(dockBottomSafeArea) + dockState.expansionHeight)
+            .animation(MirsaMotion.resolve(MirsaMotion.dockExpand, reduceMotion: reduceMotionDock), value: dockState.expansionHeight)
     }
 
     private var appGridScroll: some View {
@@ -539,7 +540,7 @@ struct AppsTab: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if currentApps.isEmpty {
                     Color.clear
-                        .frame(height: MirsaSpacing.xl + MirsaTabBarMetrics.clearance
+                        .frame(height: MirsaSpacing.xl + MirsaTabBarMetrics.scrollClearance(dockBottomSafeArea)
                                + dockState.expansionHeight + 58 + MirsaSpacing.s)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -552,7 +553,7 @@ struct AppsTab: View {
                 // Run after the new inset is laid out, so the existing
                 // scroll position cannot leave the description occluded.
                 DispatchQueue.main.async {
-                    withAnimation(reduceMotionDock ? nil : .spring(response: 0.42, dampingFraction: 0.82)) {
+                    withAnimation(MirsaMotion.resolve(MirsaMotion.dockExpand, reduceMotion: reduceMotionDock)) {
                         scroll.scrollTo("apps-grid", anchor: .bottom)
                     }
                 }

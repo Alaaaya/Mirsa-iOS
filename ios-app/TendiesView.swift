@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
 
 struct TendiesView: View {
     @EnvironmentObject var vm: AppViewModel
+    @Environment(\.mirsaDockBottomSafeArea) private var dockBottomSafeArea
     @State private var showFilePicker = false
     @State private var installAfterPicking = false
     @State private var pickedInstallIDs: Set<UUID> = []
@@ -263,7 +264,7 @@ struct TendiesView: View {
             // Classic/native tab bars and expanded Flash Log must not overlap actions.
             // A focused multiline input also needs clearance above the keyboard toolbar.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear.frame(height: makerDescriptionFocused ? 56 : MirsaTabBarMetrics.clearance)
+                Color.clear.frame(height: makerDescriptionFocused ? 56 : MirsaTabBarMetrics.scrollClearance(dockBottomSafeArea))
                     // Decorative clearance must not intercept taps on Form rows
                     // that SwiftUI scrolls into its transparent hosting region.
                     .allowsHitTesting(false)

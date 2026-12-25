@@ -29,7 +29,7 @@ final class MirsaStoreServerTransport: NSObject, URLSessionTaskDelegate, @unchec
     }
 
     func session(delegate: URLSessionDelegate? = nil) -> URLSession {
-        let config = configuration.copy() as! URLSessionConfiguration
+        let config = (configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil

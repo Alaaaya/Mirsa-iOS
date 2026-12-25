@@ -263,13 +263,21 @@ final class PersonalAppsLibrary: ObservableObject {
             return size
         }
         let fm = FileManager.default
+        var dirCache: [URL: [URL]] = [:]
         for name in names.prefix(32) {
             let path = bundle.appendingPathComponent(name)
             let stem = path.deletingPathExtension().lastPathComponent
             let parent = path.deletingLastPathComponent()
-            guard parent.resolvingSymlinksInPath().standardizedFileURL.path + "/" == root ||
-                    parent.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root) else { continue }
-            let files = (try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
+            let parentPath = parent.resolvingSymlinksInPath().standardizedFileURL.path
+            guard parentPath + "/" == root || parentPath.hasPrefix(root) else { continue }
+            let files: [URL]
+            if let cached = dirCache[parent] {
+                files = cached
+            } else {
+                let listed = (try? fm.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
+                dirCache[parent] = listed
+                files = listed
+            }
             let candidates = files.compactMap { file -> (URL, Int)? in
                 let candidate = file.deletingPathExtension().lastPathComponent
                 // Exact name or scale/device variant, NOT AppIconGrey when primary is AppIcon.
