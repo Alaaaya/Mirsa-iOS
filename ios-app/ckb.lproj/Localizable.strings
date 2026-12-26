@@ -16,3 +16,7 @@
 "Installed App" = "ئەپی دامەزراو";
 "IPA link" = "بەستەری IPA";
 "Install as real app" = "وەک ئەپی ڕاستەقینە دایبمەزرێنە";
+"Renew Mirsa" = "میرسا نوێ بکەرەوە";
+"Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch." = "سەرەتا هەموو ئەپەکان نوێ بکەرەوە، پاشان نوێکردنەوەی میرسا لە پاشخان بنێرە. سەرەتا LocalDevVPN ببەستە. تەواوبوون لە دەستپێکردنی داهاتوو دەپشکنرێت.";
+"Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch." = "سەرەتا ئەپەکانی بەڕێوەبردراو نوێ بکەرەوە، پاشان نوێکردنەوەی میرسا لە پاشخان بنێرە. تەواوبوون لە دەستپێکردنی داهاتوو دەپشکنرێت.";
+"Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch." = "نوێکردنەوەی خۆیی میرسا دەنێرێت بەبێ کردنەوەی. وەک کۆتا کرداری کورتبڕ بەکاربهێنە. تەواوبوون لە دەستپێکردنی داهاتوو دەپشکنرێت.";

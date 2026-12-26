@@ -5,7 +5,11 @@ import WidgetKit
 
 @main
 struct MirsaLiveActivityBundle: WidgetBundle {
-    var body: some Widget { MirsaDownloadLiveActivity() }
+    var body: some Widget {
+        MirsaDownloadLiveActivity()
+        MirsaExpiryWidget()
+        MirsaRenewalLiveActivity()
+    }
 }
 
 struct MirsaDownloadLiveActivity: Widget {

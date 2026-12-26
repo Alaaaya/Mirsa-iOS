@@ -16,3 +16,7 @@
 "Installed App" = "Installed App";
 "IPA link" = "IPA link";
 "Install as real app" = "Install as real app";
+"Renew Mirsa" = "Renew Mirsa";
+"Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch." = "Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch.";
+"Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch." = "Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch.";
+"Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch." = "Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch.";

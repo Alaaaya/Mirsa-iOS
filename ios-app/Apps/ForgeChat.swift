@@ -43,30 +43,36 @@ enum ForgeChatText {
     }
     static var waiting: String { tr("Waiting for Mirsa. This can take a while.", "بانتظار مرسى، ممكن ياخد وقت", ckb: "چاوەڕێی مرسا. ڕەنگە کاتی بوێت.", kmr: "Li benda Mirsayê. Dibe ku demek bikşîne.") }
     static var sending: String { tr("Sending…", "عم يتبعت…", ckb: "دەنێردرێت…", kmr: "Tê şandin…") }
-    static var welcome: String { tr("""
-Hi! I can make you:
-• Tweaks for your apps (dylib or deb) the way you want, for example changing the look, hiding things, adding options
-• Full iPhone apps (IPA) that you install right from here
-• Android apps (APK) or ZIP files
-Write what you want in detail, and if you have an image of what you have in mind, send it. I'll work on it and bring you the result back here.
+    static var welcome: String { tr5("""
+Hi! I can help you with:
+• Tweaks for your apps (dylib or deb), full iPhone apps (IPA), Android apps (APK) or ZIP files
+• Renewing your apps or Mirsa itself — one app or all of them
+• Managing containers, backups and X-Ray inspection & comparison
+Anything that installs, renews, deletes or changes something asks for your approval on the iPhone first. Write what you want in detail, and if you have an image of what you have in mind, send it.
 """, """
-أهلين! بقدر أعملك:
-• تويكات لتطبيقاتك (dylib أو deb) حسب ما بدك، مثلاً تغيير شكل، إخفاء أشياء، إضافة خيارات
-• تطبيقات كاملة للآيفون (IPA) بتثبّتها مباشرة من هون
-• تطبيقات أندرويد (APK) أو ملفات ZIP
-اكتبلي شو بدك بالتفصيل، وإذا في صورة للشي اللي ببالك ابعتها، وبشتغل عليه وبرجعلك هون بالنتيجة.
+أهلين! بقدر أساعدك بـ:
+• تويكات لتطبيقاتك (dylib أو deb)، تطبيقات كاملة للآيفون (IPA)، تطبيقات أندرويد (APK) أو ملفات ZIP
+• تجديد تطبيقاتك أو مرسى نفسه — تطبيق واحد أو الكل
+• إدارة الحاويات والنسخ الاحتياطية وفحص ومقارنة X-Ray
+أي شي بيثبّت أو يجدّد أو يحذف أو يغيّر شي بيطلب موافقتك على الآيفون أول. اكتبلي شو بدك بالتفصيل، وإذا في صورة للشي اللي ببالك ابعتها.
+""", de: """
+Hallo! Ich kann dir helfen mit:
+• Tweaks für deine Apps (dylib oder deb), kompletten iPhone-Apps (IPA), Android-Apps (APK) oder ZIP-Dateien
+• Erneuern deiner Apps oder von Mirsa selbst — eine App oder alle
+• Containern, Sicherungen sowie Röntgenprüfung und -vergleich
+Alles, was installiert, erneuert, löscht oder ändert, fragt zuerst auf dem iPhone nach deiner Freigabe. Schreibe ausführlich, was du willst, und sende ein Bild, wenn du eins hast.
 """, ckb: """
-سڵاو! دەتوانم بۆت دروست بکەم:
-• تویکە (dylib یان deb) بۆ ئەپەکانت بەو شێوەیەی دەتەوێت، بۆ نموونە گۆڕینی دیزاین، شاردنەوەی شتەکان، زیادکردنی هەڵبژاردن
-• ئەپی تەواو بۆ ئایفۆن (IPA) کە ڕاستەوخۆ لێرەوە دایدەمەزرێنیت
-• ئەپی ئەندرۆید (APK) یان فایلی ZIP
-بە وردی بنووسە چیت دەوێت، و ئەگەر وێنەیەکت هەیە بۆ ئەوەی لە مێشکتدایە بینێرە. کاری لەسەر دەکەم و ئەنجامەکەت لێرە بۆ دەگەڕێنمەوە.
+سڵاو! دەتوانم یارمەتیت بدەم بە:
+• تویکە بۆ ئەپەکانت (dylib یان deb)، ئەپی تەواوی ئایفۆن (IPA)، ئەپی ئەندرۆید (APK) یان فایلی ZIP
+• نوێکردنەوەی ئەپەکانت یان خودی میرسا — یەک ئەپ یان هەمووی
+• بەڕێوەبردنی کۆنتەینەرەکان، پاشەکەوتەکان و پشکنین و بەراوردکردنی X-Ray
+هەر شتێک دابمەزرێنێت، نوێی بکاتەوە، بسڕێتەوە یان بگۆڕێت، سەرەتا لە ئایفۆن پەسەندکردنت داوا دەکات. بە وردی بنووسە چیت دەوێت، و ئەگەر وێنەیەکت هەیە بینێرە.
 """, kmr: """
-Silav! Ez dikarim ji te re çêkim:
-• Tweakên (dylib an deb) ji bo sepanên te çawa bixwazî, mînak guhertina dîmenê, veşartina tiştan, zêdekirina vebijarkan
-• Sepanên tev ên iPhone (IPA) ku tu rasterast ji vir saz dikî
-• Sepanên Android (APK) an pelên ZIP
-Bi hûrgilî binivîse tu çi dixwazî, û heke wêneyekî tiştê di hişê te de hebe bişîne. Ez li ser dixebitim û encamê li vir ji te re vedigerînim.
+Silav! Ez dikarim alîkariya te bikim bi:
+• Tweakên ji bo sepanên te (dylib an deb), sepanên tev ên iPhone (IPA), sepanên Android (APK) an pelên ZIP
+• Nûkirina sepanên te an Mirsa bi xwe — appek an hemî
+• Rêvebirina konteyneran, kopiyan û kontrola û berhevkirina X-Ray
+Her tiştê saz dike, nû dike, jê dibe an diguhere pêşî li iPhone pejirandina te dixwaze. Bi hûrgilî binivîse tu çi dixwazî, û heke wêneyek hebe bişîne.
 """) }
     static var photo: String { tr("Add image", "أضف صورة", ckb: "وێنە زیاد بکە", kmr: "Wêne zêde bike") }
     static var removeImage: String { tr("Remove image", "إزالة الصورة", ckb: "لابردنی وێنە", kmr: "Wêne rake") }
@@ -721,6 +727,8 @@ struct ForgeChatComposerFocusKey: PreferenceKey {
 struct ForgeChatThreadView: View {
     let threadID: UUID
     @ObservedObject private var store: ForgeChatStore
+    @ObservedObject private var mirsaAI: MirsaAIController = .shared
+    @State private var showMirsaAIAudit = false
     init(threadID: UUID, store: ForgeChatStore = .shared) { self.threadID = threadID; self.store = store }
     @Environment(\.dismiss) private var dismiss
     // The rest of Mirsa can force dark appearance. Read the scene's system
@@ -889,6 +897,8 @@ struct ForgeChatThreadView: View {
                 .id(row.id)
                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .identity))
             }
+            MirsaAIApprovalCardsView(controller: mirsaAI, ink: chatInk, card: chatCard, rim: chatRim)
+            MirsaAILocalChatLinesView(controller: mirsaAI, ink: chatInk, card: chatCard, rim: chatRim)
             if !unsent, ForgeChatTimeline.isWaitingForReply(confirmed: msgs, hasPending: !queued.isEmpty) {
                 HStack(spacing: 10) { MirsaBreathingOrbs(); Text(msgs.last?.attachments?.contains(where: { $0.kind == "audio" }) == true ? ChatVoiceText.queued : ForgeChatText.waiting).font(.system(size: 14)).foregroundStyle(chatMuted) }
                     .padding(.horizontal, 14).padding(.vertical, 8)
@@ -969,6 +979,7 @@ struct ForgeChatThreadView: View {
                 .environment(\.layoutDirection, .leftToRight)
         }
         .alert(ForgeChatText.reportThanks, isPresented: $reportDone) {}
+        .sheet(isPresented: $showMirsaAIAudit) { MirsaAIAuditLogSheet(controller: mirsaAI) }
     }
 
     private var conversationMessageMenu: some View {
@@ -1193,8 +1204,9 @@ struct ForgeChatThreadView: View {
             }
             .accessibilityLabel(ForgeChatText.close).accessibilityIdentifier("chat-back")
             if !shortID.isEmpty { shortIDCapsule }
-            blackBackgroundToggle
             Spacer(minLength: 0)
+            mirsaAuditLogButton
+            blackBackgroundToggle
         }
         .padding(.horizontal, 18).padding(.top, 2).padding(.bottom, 6)
         .zIndex(1)
@@ -1209,11 +1221,25 @@ struct ForgeChatThreadView: View {
                 if !shortID.isEmpty { shortIDCapsule }
             }
             Spacer(minLength: 0)
+            mirsaAuditLogButton
             blackBackgroundToggle
 
         }
         .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 10)
         .zIndex(1)
+    }
+
+    /// Tiny quiet corner button: opens the private Audit Log sheet (who/what/when/result).
+    private var mirsaAuditLogButton: some View {
+        Button { showMirsaAIAudit = true } label: {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(chatInk)
+                .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
+                .overlay(Circle().stroke(chatRim, lineWidth: 0.5))
+                .frame(width: 44, height: 44).contentShape(Circle())
+        }
+        .accessibilityLabel(tr5("Audit Log", "السجل", de: "Protokoll", ckb: "تۆمار", kmr: "Tîmar"))
+        .accessibilityIdentifier("chat-mirsa-ai-audit")
     }
 
     /// Three explicit palettes. Unset preferences continue to follow scene appearance.

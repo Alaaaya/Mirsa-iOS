@@ -336,8 +336,11 @@ final class PairNotifier: NSObject, UNUserNotificationCenterDelegate {
     func prepare() {
         let c = UNUserNotificationCenter.current()
         c.delegate = self
-        c.setNotificationCategories([UNNotificationCategory(identifier: category, actions: [],
-                                                            intentIdentifiers: [], options: [.customDismissAction])])
+        c.setNotificationCategories([
+            UNNotificationCategory(identifier: category, actions: [],
+                                   intentIdentifiers: [], options: [.customDismissAction]),
+            MirsaAIApprovalNotifications.category,
+        ])
         c.requestAuthorization(options: [.alert, .sound, .timeSensitive]) { _, _ in }
     }
 
@@ -380,6 +383,15 @@ final class PairNotifier: NSObject, UNUserNotificationCenterDelegate {
     // Swiped away before pairing finished: show it again.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
+        if response.notification.request.content.categoryIdentifier == MirsaAIApprovalNotifications.categoryIdentifier {
+            let action = response.actionIdentifier
+            let requestId = response.notification.request.identifier
+            Task { @MainActor in
+                await MirsaAIController.shared.handleNotificationAction(actionIdentifier: action, requestIdentifier: requestId)
+                done()
+            }
+            return
+        }
         if response.actionIdentifier != UNNotificationDismissActionIdentifier,
            response.notification.request.content.userInfo["mirsaRoute"] as? String == "wishlist" {
             DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("mirsa.store.wishlist.open"), object: nil) }

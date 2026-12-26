@@ -14,3 +14,9 @@
 "افتح تطبيق في ${applicationName}" = "Sepanekê di ${applicationName} de veke";
 "Install IPA with ${applicationName}" = "IPA bi ${applicationName} saz bike";
 "ثبّت IPA مع ${applicationName}" = "IPA bi ${applicationName} saz bike";
+"Renew everything with ${applicationName}" = "Hemî tişt bi ${applicationName} re nû bike";
+"جدد كلشي مع ${applicationName}" = "Hemî tişt bi ${applicationName} re nû bike";
+"Renew Mirsa with ${applicationName}" = "Mirsa bi ${applicationName} re nû bike";
+"جدد مرسى مع ${applicationName}" = "Mirsa bi ${applicationName} re nû bike";
+"جدد مرسى بـ${applicationName}" = "Mirsa bi ${applicationName} re nû bike";
+"Renew Mirsa itself with ${applicationName}" = "Mirsa bi ${applicationName} re nû bike";

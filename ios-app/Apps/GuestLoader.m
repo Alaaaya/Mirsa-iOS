@@ -447,6 +447,18 @@ static int MirsaLoadAndRunGuest(NSString *bundlePath, NSString *dataPath, BOOL i
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     BOOL skipTweaks = [NSUserDefaults.standardUserDefaults boolForKey:@"mirsa.containerTweaks.safeMode"];
     NSBundle *guest = [NSBundle bundleWithPath:bundlePath];
+    // Mirsa AI Safe Mode: a one-time launch flag set by the owner; cleared right here
+    // so only this single launch skips tweak/dylib loading.
+    NSString *safeGuestID = guest.bundleIdentifier ?: @"";
+    if (safeGuestID.length) {
+        NSString *onceKey = [@"mirsa.ai.safeMode.once." stringByAppendingString:safeGuestID];
+        if ([d boolForKey:onceKey]) {
+            skipTweaks = YES;
+            [d removeObjectForKey:onceKey];
+            [d setObject:@{@"bundleID": safeGuestID, @"at": @(NSDate.date.timeIntervalSince1970)} forKey:@"mirsa.ai.safeMode.lastLaunch"];
+            [d synchronize];
+        }
+    }
     NSString *exe = guest.executablePath;
     if (!guest || exe.length == 0) {
         MirsaGuestFail([NSString stringWithFormat:@"Guest bundle missing: %@", bundlePath]);

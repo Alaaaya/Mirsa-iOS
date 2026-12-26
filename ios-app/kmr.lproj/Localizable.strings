@@ -16,3 +16,7 @@
 "Installed App" = "Sepana sazkirî";
 "IPA link" = "Girêdana IPA";
 "Install as real app" = "Wek sepaneke rastîn saz bike";
+"Renew Mirsa" = "Mirsa nû bike";
+"Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch." = "Pêşî hemî appan nû bike, paşê nûkirina Mirsa li paşnav bişîne. Pêşî LocalDevVPN girêbide. Temambûn di destpêka bê de tê kontrol kirin.";
+"Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch." = "Pêşî appên birêvebirî nû bike, paşê nûkirina Mirsa li paşnav bişîne. Temambûn di destpêka bê de tê kontrol kirin.";
+"Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch." = "Nûkirina xwe ya Mirsa bê vekirin dişîne. Weke çalaka dawî ya kurteriyê bi kar bîne. Temambûn di destpêka bê de tê kontrol kirin.";

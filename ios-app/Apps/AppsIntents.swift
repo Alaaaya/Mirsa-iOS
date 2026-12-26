@@ -43,11 +43,18 @@ struct MirsaAppShortcuts: AppShortcutsProvider {
                         "Renew all apps with \(.applicationName)",
                         "جدد كل التطبيقات مع \(.applicationName)",
                         "جدد كل التطبيقات في \(.applicationName)",
+                        "جدد كلشي مع \(.applicationName)",
+                        "Renew everything with \(.applicationName)",
                     ],
                     shortTitle: "Renew All Apps",
                     systemImageName: "arrow.clockwise")
         AppShortcut(intent: RenewMirsaIntent(),
-                    phrases: ["Renew Mirsa itself with \(.applicationName)"],
+                    phrases: [
+                        "Renew Mirsa itself with \(.applicationName)",
+                        "Renew Mirsa with \(.applicationName)",
+                        "جدد مرسى مع \(.applicationName)",
+                        "جدد مرسى بـ\(.applicationName)",
+                    ],
                     shortTitle: "Renew Mirsa",
                     systemImageName: "arrow.clockwise.circle.fill")
         AppShortcut(intent: RefreshAppIntent(),

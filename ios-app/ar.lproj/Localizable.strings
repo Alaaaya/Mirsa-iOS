@@ -16,3 +16,7 @@
 "Installed App" = "تطبيق مثبت";
 "IPA link" = "رابط IPA";
 "Install as real app" = "ثبّت كتطبيق حقيقي";
+"Renew Mirsa" = "جدّد مرسى";
+"Renew all apps first, then submit Mirsa renewal in the background. Connect LocalDevVPN first. Completion is checked next launch." = "جدّد كل التطبيقات أول، وبعدين ابعت تجديد مرسى بالخلفية. فعّل LocalDevVPN أول. النتيجة تنفحص بالفتحة الجاية.";
+"Renew managed apps first, then submit Mirsa renewal in the background. Completion is checked next launch." = "جدّد التطبيقات المُدارة أول، وبعدين ابعت تجديد مرسى بالخلفية. النتيجة تنفحص بالفتحة الجاية.";
+"Submit Mirsa self-renewal without opening it. Use as the last shortcut action. Completion is verified next launch." = "يرسل تجديد مرسى الذاتي بدون فتحه. استخدمه كآخر خطوة بالشورتكت. النتيجة تنفحص بالفتحة الجاية.";
