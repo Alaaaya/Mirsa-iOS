@@ -81,6 +81,11 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
     private var machine: MTSwitcher
     private var handlePosition: MTHandlePosition
     private let handle = MTHandleView()
+    private var bubblePosition: MTHandlePosition
+    private let bubble = MTFloatingBubbleView()
+    private let topPill = MTTopPillView()
+    private var panStarts: [ObjectIdentifier: Date] = [:]
+    private var holdFired: Set<ObjectIdentifier> = []
     private var switcher: MTSwitcherView?
     private var liveTimer: Timer?
     private var keyObserver: NSObjectProtocol?
@@ -96,6 +101,7 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         let state = store.load()
         machine = MTSwitcher(recents: state.recents, currentAppID: context.appID, shelf: state.shelf)
         handlePosition = context.handle
+        bubblePosition = context.bubble
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -127,14 +133,28 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         super.viewDidLoad()
         view.backgroundColor = .clear
         handle.configure(style: context.style, language: language)
-        handle.onTap = { [weak self] in self?.send(.open) }
+        handle.onTap = { [weak self] in self?.openFromTrigger() }
         handle.onDragEnded = { [weak self] center in self?.handleDropped(at: center) }
+        handle.isHidden = !context.openMethods.contains(.glassHandle)
         view.addSubview(handle)
+
+        bubble.configure(style: context.style, language: language, appID: context.appID)
+        bubble.onTap = { [weak self] in self?.openFromTrigger() }
+        bubble.onDragEnded = { [weak self] center in self?.bubbleDropped(at: center) }
+        bubble.isHidden = !context.openMethods.contains(.floatingBubble)
+        view.addSubview(bubble)
+
+        topPill.configure(style: context.style, language: language)
+        topPill.onTap = { [weak self] in self?.openFromTrigger() }
+        topPill.isHidden = !context.openMethods.contains(.topStatusPill)
+        view.addSubview(topPill)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if !handle.isDragging { placeHandle(animated: false) }
+        if !bubble.isDragging { placeBubble(animated: false) }
+        placeTopPill()
         switcher?.frame = view.bounds
     }
 
@@ -152,7 +172,48 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
-    // MARK: Handle
+    // MARK: Handle, bubble and top pill
+
+    /// Every visible open trigger (handle, bubble, top pill, swipe-and-hold) gives the
+    /// same light haptic before the switcher comes up.
+    private func openFromTrigger() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.impactOccurred()
+        send(.open)
+    }
+
+    private func placeBubble(animated: Bool) {
+        let d = CGFloat(MTBubbleLayout.diameter)
+        let c = MTBubbleLayout.center(for: bubblePosition, in: view.bounds.size.mt, safe: view.safeAreaInsets.mt)
+        let apply = {
+            self.bubble.bounds = CGRect(x: 0, y: 0, width: d, height: d)
+            self.bubble.center = CGPoint(x: c.x, y: c.y)
+        }
+        if animated {
+            UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4, options: [.allowUserInteraction], animations: apply)
+        } else { apply() }
+    }
+
+    private func bubbleDropped(at center: CGPoint) {
+        bubblePosition = MTBubbleLayout.snap(center: center.mt, in: view.bounds.size.mt, safe: view.safeAreaInsets.mt)
+        placeBubble(animated: true)
+        let position = bubblePosition
+        // Inside a container, defaults belong to the guest: journal it in Mirsa's own
+        // folder; Mirsa moves it into its defaults the next time it runs.
+        store.update { $0.bubbleJournal = position }
+    }
+
+    private func placeTopPill() {
+        let safe = view.safeAreaInsets
+        let w: CGFloat = 46, h: CGFloat = 28
+        // Beside the Dynamic Island when there is a deep top safe area, else at the top edge.
+        let island = safe.top > 40
+        let y: CGFloat = island ? max(6, safe.top - 36) : safe.top + 4
+        let offset: CGFloat = island ? 62 + w / 2 + 6 : 0
+        let midX = view.bounds.midX + (language.isRTL ? -offset : offset)
+        topPill.bounds = CGRect(x: 0, y: 0, width: w, height: h)
+        topPill.center = CGPoint(x: min(max(midX, safe.left + w / 2 + 4), view.bounds.width - safe.right - w / 2 - 4), y: y + h / 2)
+    }
 
     private func placeHandle(animated: Bool) {
         let vertical = handlePosition.edge.isVertical
@@ -198,19 +259,44 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         // Our edge pans never begin while the switcher is open or the process is leaving.
         guard switcher == nil, let v = gestureRecognizer.view else { return false }
         let start = gestureRecognizer.location(in: v)
-        return MTGestureClassifier.mayBegin(at: start.mt, in: v.bounds.size.mt)
+        let allowed = MTGestureClassifier.mayBegin(at: start.mt, in: v.bounds.size.mt)
+        if allowed {
+            panStarts[ObjectIdentifier(gestureRecognizer)] = Date()
+            holdFired.remove(ObjectIdentifier(gestureRecognizer))
+        }
+        return allowed
     }
 
     @objc private func edgePan(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .ended, let v = pan.view else { return }
+        guard let v = pan.view else { return }
+        let key = ObjectIdentifier(pan)
         let t = pan.translation(in: v), velocity = pan.velocity(in: v)
         let end = pan.location(in: v)
         let start = CGPoint(x: end.x - t.x, y: end.y - t.y)
         let sample = MTGestureSample(start: start.mt, translation: t.mt, velocity: velocity.mt, bounds: v.bounds.size.mt)
-        switch MTGestureClassifier.classify(sample, rtl: language.isRTL) {
-        case .openSwitcher: send(.open)
+        let holdEnabled = context.openMethods.contains(.bottomHold)
+        if pan.state == .changed {
+            // Swipe up from the bottom edge and rest the finger in the middle: opens the
+            // switcher while the finger is still down. A quick swipe never reaches here
+            // long enough and is left to the system, so it keeps going Home.
+            guard holdEnabled, switcher == nil, !holdFired.contains(key) else { return }
+            let elapsed = Date().timeIntervalSince(panStarts[key] ?? Date())
+            if MTBottomSwipeClassifier.heldLongEnough(translation: t.mt, velocity: velocity.mt, elapsed: elapsed, bounds: v.bounds.size.mt) {
+                _ = holdFired.insert(key)
+                openFromTrigger()
+            }
+            return
+        }
+        guard pan.state == .ended else {
+            if pan.state == .cancelled || pan.state == .failed { holdFired.remove(key) }
+            return
+        }
+        holdFired.remove(key)
+        panStarts[key] = nil
+        switch MTBottomSwipeClassifier.classify(sample, rtl: language.isRTL, holdEnabled: holdEnabled) {
+        case .openSwitcher: openFromTrigger()
         case .quickSwitch(let direction): send(.quickSwitch(direction))
-        case .none: break
+        case .holdOpen, .ignore: break
         }
     }
 
@@ -356,6 +442,7 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
     private func presentSwitcher() {
         let cards = MTLayout.cards(recents: machine.recents, current: context.appID) { [store] in store.snapshotURL(appID: $0) != nil }
         let view = MTSwitcherView(cards: cards, style: context.style, language: language,
+                                  switcherStyle: context.switcherStyle,
                                   snapshot: { [weak self] id in
                                       guard let self else { return nil }
                                       return self.store.snapshotURL(appID: id).flatMap { UIImage(contentsOfFile: $0.path) }
@@ -365,6 +452,8 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         self.view.addSubview(view)
         switcher = view
         handle.isHidden = true
+        bubble.isHidden = true
+        topPill.isHidden = true
         view.showRestoreOffer(machine.shelf.offer(now: Date()))
         view.animateIn()
         setNeedsStatusBarAppearanceUpdate()
@@ -384,7 +473,9 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
         liveTimer = nil
         let old = switcher
         switcher = nil
-        handle.isHidden = false
+        handle.isHidden = !context.openMethods.contains(.glassHandle)
+        bubble.isHidden = !context.openMethods.contains(.floatingBubble)
+        topPill.isHidden = !context.openMethods.contains(.topStatusPill)
         old?.animateOut { old?.removeFromSuperview() }
         setNeedsStatusBarAppearanceUpdate()
         UIAccessibility.post(notification: .screenChanged, argument: nil)
@@ -479,12 +570,172 @@ final class MTHandleView: UIView {
     }
 }
 
-// MARK: - Switcher view
+// MARK: - Deck palette (Spatial Liquid Glass + Cover Flow)
+
+private enum MTDeckPalette {
+    static let liveGreen = UIColor(mtHex: 0x34D399)
+    static let coral = UIColor(mtHex: 0xFF6B6B)
+    static let coverInk = UIColor(mtHex: 0xF5F5F7)
+    static let coverSecondary = UIColor(mtHex: 0x9AA0A8)
+    /// Fixed dark tokens for the Cover Flow deck (studio obsidian, white ink).
+    static let coverStyle = MTThemeStyle(themeRaw: "coverFlow", isLight: false, accentHex: 0xFF6B6B,
+                                         inkHex: 0xF5F5F7, secondaryInkHex: 0x9AA0A8,
+                                         glassTintHex: 0x1B1E24, glassTintAlpha: 0.35,
+                                         usesNativeGlass: true, dimAlpha: 0.6)
+}
+
+// MARK: - Floating glass bubble (AssistiveTouch-style open method)
 
 @MainActor
-final class MTSwitcherView: UIView {
+final class MTFloatingBubbleView: UIView {
+    var onTap: (() -> Void)?
+    var onDragEnded: ((CGPoint) -> Void)?
+    private(set) var isDragging = false
+    private let glass = UIVisualEffectView()
+    private let iconView = UIImageView()
+    private var dragOffset = CGPoint.zero
+    private var configured = false
+    private let idleAlpha: CGFloat = 0.86
+
+    func configure(style: MTThemeStyle, language: MTLanguage, appID: String) {
+        backgroundColor = .clear
+        glass.removeFromSuperview()
+        glass.effect = UIAccessibility.isReduceTransparencyEnabled ? nil
+            : UIBlurEffect(style: style.isLight ? .systemUltraThinMaterialLight : .systemUltraThinMaterialDark)
+        glass.contentView.backgroundColor = UIColor(mtHex: style.isLight ? 0xFFFFFF : 0x111318,
+                                                    alpha: UIAccessibility.isReduceTransparencyEnabled ? 0.94 : 0.35)
+        glass.clipsToBounds = true
+        glass.layer.cornerCurve = .continuous
+        glass.layer.borderWidth = 1
+        glass.layer.borderColor = UIColor(mtHex: style.isLight ? 0x000000 : 0xFFFFFF,
+                                         alpha: style.isLight ? 0.14 : 0.30).cgColor
+        glass.isUserInteractionEnabled = false
+        addSubview(glass)
+        iconView.contentMode = .scaleAspectFill
+        iconView.clipsToBounds = true
+        iconView.layer.cornerCurve = .continuous
+        iconView.image = MirsaIconCache.image(id: appID, path: AppsStore.iconURL(appID).path)
+            ?? UIImage(systemName: "app.fill")
+        iconView.tintColor = UIColor(mtHex: style.secondaryInkHex)
+        iconView.backgroundColor = UIColor(mtHex: style.isLight ? 0xF2F4F8 : 0x1A1D22, alpha: 0.9)
+        glass.contentView.addSubview(iconView)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = style.isLight ? 0.18 : 0.40
+        layer.shadowRadius = 14
+        layer.shadowOffset = CGSize(width: 0, height: 6)
+        alpha = idleAlpha
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = MTStrings.t(.bubbleLabel, language)
+        accessibilityHint = MTStrings.t(.bubbleHint, language)
+        if !configured {
+            configured = true
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+            addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragged(_:))))
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = bounds
+        glass.layer.cornerRadius = min(bounds.width, bounds.height) / 2
+        iconView.frame = bounds.insetBy(dx: 10, dy: 10)
+        iconView.layer.cornerRadius = min(iconView.bounds.width, iconView.bounds.height) * 0.28
+        layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
+    }
+
+    override func accessibilityActivate() -> Bool { onTap?(); return true }
+
+    @objc private func tapped() { onTap?() }
+
+    @objc private func dragged(_ pan: UIPanGestureRecognizer) {
+        guard let parent = superview else { return }
+        let location = pan.location(in: parent)
+        switch pan.state {
+        case .began:
+            isDragging = true
+            dragOffset = CGPoint(x: center.x - location.x, y: center.y - location.y)
+            UIView.animate(withDuration: 0.15) {
+                self.alpha = 1
+                self.transform = CGAffineTransform(scaleX: 1.08, y: 1.08)
+            }
+        case .changed:
+            center = CGPoint(x: location.x + dragOffset.x, y: location.y + dragOffset.y)
+        case .ended, .cancelled, .failed:
+            isDragging = false
+            UIView.animate(withDuration: 0.2) {
+                self.alpha = self.idleAlpha
+                self.transform = .identity
+            }
+            onDragEnded?(center)
+        default: break
+        }
+    }
+}
+
+// MARK: - Top status pill (beside the Dynamic Island)
+
+@MainActor
+final class MTTopPillView: UIView {
+    var onTap: (() -> Void)?
+    private let glass = UIVisualEffectView()
+    private let glyph = UIImageView()
+    private var configured = false
+
+    func configure(style: MTThemeStyle, language: MTLanguage) {
+        backgroundColor = .clear
+        glass.removeFromSuperview()
+        glass.effect = UIAccessibility.isReduceTransparencyEnabled ? nil
+            : UIBlurEffect(style: style.isLight ? .systemUltraThinMaterialLight : .systemUltraThinMaterialDark)
+        glass.contentView.backgroundColor = UIColor(mtHex: style.isLight ? 0xFFFFFF : 0x111318,
+                                                    alpha: UIAccessibility.isReduceTransparencyEnabled ? 0.94 : 0.32)
+        glass.clipsToBounds = true
+        glass.layer.cornerCurve = .continuous
+        glass.layer.borderWidth = 1
+        glass.layer.borderColor = UIColor(mtHex: style.isLight ? 0x000000 : 0xFFFFFF,
+                                         alpha: style.isLight ? 0.14 : 0.30).cgColor
+        glass.isUserInteractionEnabled = false
+        addSubview(glass)
+        glyph.image = UIImage(systemName: "square.stack.3d.up.fill")
+        glyph.tintColor = UIColor(mtHex: style.inkHex)
+        glyph.contentMode = .scaleAspectFit
+        glyph.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        glass.contentView.addSubview(glyph)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = style.isLight ? 0.16 : 0.35
+        layer.shadowRadius = 10
+        layer.shadowOffset = CGSize(width: 0, height: 4)
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        accessibilityLabel = MTStrings.t(.topPillLabel, language)
+        accessibilityHint = MTStrings.t(.topPillHint, language)
+        if !configured {
+            configured = true
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = bounds
+        glass.layer.cornerRadius = bounds.height / 2
+        glyph.frame = bounds.insetBy(dx: 9, dy: 7)
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: bounds.height / 2).cgPath
+    }
+
+    override func accessibilityActivate() -> Bool { onTap?(); return true }
+
+    @objc private func tapped() { onTap?() }
+}
+
+// MARK: - Switcher view (classic strip, Spatial Liquid Glass deck, Cover Flow deck)
+
+@MainActor
+final class MTSwitcherView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     var onEvent: ((MTEvent) -> Void)?
     private let style: MTThemeStyle
+    private let effectiveStyle: MTThemeStyle
+    private let switcherStyle: MTSwitcherStyle
     private let language: MTLanguage
     private let backdrop: UIVisualEffectView
     private let dim = UIView()
@@ -495,26 +746,59 @@ final class MTSwitcherView: UIView {
     private let bar: UIVisualEffectView
     private let buttons = UIStackView()
     private let restoreButton = UIButton(type: .system)
+    private let restoreGlass: UIVisualEffectView
     private let leavingLabel = UILabel()
+    private let deckBackdrop = UIVisualEffectView()
+    private let deckGradient = CAGradientLayer()
+    private let deckDim = UIView()
+    private let countBadge = UILabel()
     private var cardViews: [String: MTCardView] = [:]
+    private var deckIDs: [String] = []
+    private var deckFocusLogical = 0
+    private var deckStep: CGFloat = 1
+    private var isLayingOutDeck = false
+    private var didPlaceDeck = false
     private var restoreID: String?
     private var didScrollInitially = false
 
-    init(cards: [MTCard], style: MTThemeStyle, language: MTLanguage, snapshot: @escaping (String) -> UIImage?) {
+    init(cards: [MTCard], style: MTThemeStyle, language: MTLanguage,
+         switcherStyle: MTSwitcherStyle = .classic, snapshot: @escaping (String) -> UIImage?) {
         self.style = style
+        self.switcherStyle = switcherStyle
         self.language = language
+        let chromeStyle = switcherStyle == .coverFlow ? MTDeckPalette.coverStyle : style
+        effectiveStyle = chromeStyle
         backdrop = UIVisualEffectView(effect: UIAccessibility.isReduceTransparencyEnabled ? nil
             : UIBlurEffect(style: style.isLight ? .systemThinMaterialLight : .systemThinMaterialDark))
-        bar = MTGlass.makeView(style: style, clear: false, interactive: true)
+        bar = MTGlass.makeView(style: chromeStyle, clear: false, interactive: true)
+        restoreGlass = MTGlass.makeView(style: chromeStyle, clear: false, interactive: false)
         super.init(frame: .zero)
+        let isDeck = switcherStyle.isDeck
         let direction: UISemanticContentAttribute = language.isRTL ? .forceRightToLeft : .forceLeftToRight
         semanticContentAttribute = direction
-        let ink = UIColor(mtHex: style.inkHex)
+        let ink = UIColor(mtHex: effectiveStyle.inkHex)
+        let accent = switcherStyle == .coverFlow ? MTDeckPalette.coverInk : UIColor(mtHex: style.accentHex)
 
-        addSubview(backdrop)
-        dim.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(style.dimAlpha) * (UIAccessibility.isReduceTransparencyEnabled ? 1.6 : 1))
-        addSubview(dim)
-        dim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(backgroundTapped)))
+        if isDeck {
+            deckBackdrop.effect = UIAccessibility.isReduceTransparencyEnabled ? nil
+                : UIBlurEffect(style: switcherStyle == .coverFlow ? .systemUltraThinMaterialDark
+                                                                : (style.isLight ? .systemUltraThinMaterialLight : .systemUltraThinMaterialDark))
+            deckBackdrop.clipsToBounds = true
+            addSubview(deckBackdrop)
+            deckGradient.startPoint = CGPoint(x: 0.5, y: 0)
+            deckGradient.endPoint = CGPoint(x: 0.5, y: 1)
+            deckBackdrop.contentView.layer.addSublayer(deckGradient)
+            addSubview(deckDim)
+            deckDim.backgroundColor = .clear
+            deckDim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(backgroundTapped)))
+            backdrop.isHidden = true
+            dim.isHidden = true
+        } else {
+            addSubview(backdrop)
+            dim.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(style.dimAlpha) * (UIAccessibility.isReduceTransparencyEnabled ? 1.6 : 1))
+            addSubview(dim)
+            dim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(backgroundTapped)))
+        }
 
         titleLabel.text = MTStrings.t(.switcherTitle, language)
         titleLabel.font = .preferredFont(forTextStyle: .headline)
@@ -526,24 +810,38 @@ final class MTSwitcherView: UIView {
 
         scroll.showsHorizontalScrollIndicator = false
         scroll.alwaysBounceHorizontal = true
-        scroll.clipsToBounds = false
+        scroll.clipsToBounds = isDeck
         scroll.semanticContentAttribute = direction
+        scroll.decelerationRate = isDeck ? .fast : .normal
+        if isDeck { scroll.contentInsetAdjustmentBehavior = .never }
         addSubview(scroll)
         stack.axis = .horizontal
         stack.spacing = 18
         stack.alignment = .center
         stack.semanticContentAttribute = direction
-        scroll.addSubview(stack)
+        if !isDeck { scroll.addSubview(stack) }
 
+        let presentation: MTCardPresentation = switcherStyle == .spatialGlass ? .spatialCapsule
+            : (switcherStyle == .coverFlow ? .coverFlow : .classic)
+        let cardStyle = switcherStyle == .coverFlow ? MTDeckPalette.coverStyle : style
         for card in cards {
-            let v = MTCardView(card: card, style: style, language: language, image: snapshot(card.appID))
+            let icon: UIImage? = presentation == .spatialCapsule
+                ? MirsaIconCache.image(id: card.appID, path: AppsStore.iconURL(card.appID).path)
+                : nil
+            let v = MTCardView(card: card, style: cardStyle, language: language, image: snapshot(card.appID),
+                               presentation: presentation, icon: icon)
             v.onTap = { [weak self] id in self?.onEvent?(.tapCard(id)) }
             v.onClose = { [weak self] id in self?.onEvent?(.swipeUpCard(id)) }
             cardViews[card.appID] = v
-            stack.addArrangedSubview(v)
+            if isDeck {
+                deckIDs.append(card.appID)
+                scroll.addSubview(v)
+            } else {
+                stack.addArrangedSubview(v)
+            }
         }
         emptyLabel.text = MTStrings.t(.noApps, language)
-        emptyLabel.textColor = UIColor(mtHex: style.secondaryInkHex)
+        emptyLabel.textColor = UIColor(mtHex: effectiveStyle.secondaryInkHex)
         emptyLabel.font = .preferredFont(forTextStyle: .subheadline)
         emptyLabel.textAlignment = .center
         emptyLabel.isHidden = cards.count > 1
@@ -553,24 +851,56 @@ final class MTSwitcherView: UIView {
         restoreButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
         restoreButton.titleLabel?.adjustsFontForContentSizeCategory = true
         restoreButton.titleLabel?.numberOfLines = 2
-        restoreButton.tintColor = UIColor(mtHex: style.accentHex)
-        restoreButton.backgroundColor = UIColor(mtHex: style.glassTintHex, alpha: 0.25)
-        restoreButton.layer.cornerRadius = 18
-        restoreButton.layer.cornerCurve = .continuous
-        restoreButton.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        restoreButton.tintColor = accent
+        if isDeck {
+            restoreButton.backgroundColor = .clear
+            restoreButton.layer.cornerRadius = 22
+            restoreButton.layer.cornerCurve = .continuous
+            restoreButton.contentEdgeInsets = UIEdgeInsets(top: 8, left: 18, bottom: 8, right: 18)
+            restoreGlass.clipsToBounds = true
+            restoreGlass.layer.cornerRadius = 22
+            restoreGlass.layer.cornerCurve = .continuous
+            restoreGlass.isHidden = true
+            restoreGlass.isUserInteractionEnabled = false
+            addSubview(restoreGlass)
+        } else {
+            restoreButton.backgroundColor = UIColor(mtHex: style.glassTintHex, alpha: 0.25)
+            restoreButton.layer.cornerRadius = 18
+            restoreButton.layer.cornerCurve = .continuous
+            restoreButton.contentEdgeInsets = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
+        }
         restoreButton.addTarget(self, action: #selector(restoreTapped), for: .touchUpInside)
         addSubview(restoreButton)
+
+        if switcherStyle == .spatialGlass {
+            countBadge.text = "\(cards.count)"
+            countBadge.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: UIFont.systemFont(ofSize: 13, weight: .semibold))
+            countBadge.adjustsFontForContentSizeCategory = true
+            countBadge.textColor = ink
+            countBadge.textAlignment = .center
+            countBadge.backgroundColor = UIColor(mtHex: effectiveStyle.isLight ? 0xFFFFFF : 0x1B1E24, alpha: 0.35)
+            countBadge.layer.cornerRadius = 15
+            countBadge.layer.cornerCurve = .continuous
+            countBadge.clipsToBounds = true
+            addSubview(countBadge)
+        }
 
         bar.clipsToBounds = true
         bar.layer.cornerCurve = .continuous
         addSubview(bar)
         buttons.axis = .horizontal
         buttons.distribution = .fillEqually
-        buttons.spacing = 6
+        buttons.spacing = isDeck ? 4 : 6
         buttons.semanticContentAttribute = direction
         bar.contentView.addSubview(buttons)
-        for event in MTLayout.buttonOrder {
-            buttons.addArrangedSubview(makeButton(for: event, ink: ink, enabled: event != .closeAllTapped || !cards.isEmpty))
+        if isDeck {
+            for event in MTLayout.deckDockOrder {
+                buttons.addArrangedSubview(makeButton(for: event, ink: ink, enabled: event != .closeAllTapped || !cards.isEmpty))
+            }
+        } else {
+            for event in MTLayout.buttonOrder {
+                buttons.addArrangedSubview(makeButton(for: event, ink: ink, enabled: event != .closeAllTapped || !cards.isEmpty))
+            }
         }
 
         leavingLabel.isHidden = true
@@ -579,6 +909,13 @@ final class MTSwitcherView: UIView {
         leavingLabel.textAlignment = .center
         leavingLabel.numberOfLines = 0
         addSubview(leavingLabel)
+
+        if isDeck {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
+            tap.delegate = self
+            scroll.addGestureRecognizer(tap)
+            scroll.delegate = self
+        }
 
         accessibilityViewIsModal = true
     }
@@ -594,15 +931,19 @@ final class MTSwitcherView: UIView {
             default: return (.backToMirsa, "house")
             }
         }()
+        let deck = switcherStyle.isDeck
         var config = UIButton.Configuration.plain()
         config.image = UIImage(systemName: symbol)
-        config.imagePlacement = .top
-        config.imagePadding = 4
+        config.imagePlacement = deck ? .leading : .top
+        config.imagePadding = deck ? 6 : 4
         config.title = MTStrings.t(key, language)
-        config.baseForegroundColor = event == .closeAllTapped ? UIColor.systemRed : ink
+        config.baseForegroundColor = event == .closeAllTapped
+            ? (switcherStyle == .coverFlow ? MTDeckPalette.coral : UIColor.systemRed)
+            : ink
+        let textStyle: UIFont.TextStyle = deck ? .subheadline : .caption1
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attrs in
             var a = attrs
-            a.font = UIFont.preferredFont(forTextStyle: .caption1)
+            a.font = UIFont.preferredFont(forTextStyle: textStyle)
             return a
         }
         let button = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
@@ -610,11 +951,19 @@ final class MTSwitcherView: UIView {
         })
         button.isEnabled = enabled
         button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.minimumScaleFactor = 0.7
         return button
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if switcherStyle.isDeck { layoutDeck() } else { layoutClassic() }
+    }
+
+    // MARK: Classic strip (Mirsa 3.4 default)
+
+    private func layoutClassic() {
         backdrop.frame = bounds
         dim.frame = bounds
         let safe = safeAreaInsets
@@ -651,10 +1000,157 @@ final class MTSwitcherView: UIView {
         leavingLabel.frame = bounds.insetBy(dx: 32, dy: bounds.height * 0.35)
     }
 
+    // MARK: Glass decks (Spatial Liquid Glass and Cover Flow)
+
+    private func updateDeckGradientColors() {
+        let colors: [UIColor]
+        if switcherStyle == .coverFlow {
+            colors = [UIColor(mtHex: 0x0D0D10), UIColor(mtHex: 0x14161B), UIColor(mtHex: 0x1B1E24)]
+        } else if style.isLight {
+            colors = [UIColor(mtHex: 0xF7F9FC), UIColor(mtHex: 0xE9EEF5), UIColor(mtHex: 0xDDE6F0)]
+        } else {
+            colors = [UIColor(mtHex: 0x15181E), UIColor(mtHex: 0x101318), UIColor(mtHex: 0x0A0C10)]
+        }
+        deckGradient.colors = colors.map { $0.cgColor }
+        deckGradient.locations = [0, 0.55, 1]
+        deckBackdrop.contentView.backgroundColor = switcherStyle == .coverFlow
+            ? UIColor(mtHex: 0x0D0D10, alpha: 0.25)
+            : (style.isLight ? UIColor(mtHex: 0xFFFFFF, alpha: 0.25) : UIColor(mtHex: 0x000000, alpha: 0.25))
+    }
+
+    private func layoutDeck() {
+        isLayingOutDeck = true
+        defer { isLayingOutDeck = false }
+        let safe = safeAreaInsets
+        let side: CGFloat = 20
+        let rtl = language.isRTL
+        let isSpatial = switcherStyle == .spatialGlass
+        deckBackdrop.frame = bounds
+        deckGradient.frame = deckBackdrop.contentView.bounds
+        deckDim.frame = bounds
+        updateDeckGradientColors()
+
+        let titleH: CGFloat = 30
+        let titleY = safe.top + 10
+        let titleSize = titleLabel.sizeThatFits(CGSize(width: bounds.width - side * 2 - 44, height: 44))
+        let titleW = min(titleSize.width, bounds.width - side * 2 - 44)
+        let titleX = rtl ? bounds.width - side - titleW : side
+        titleLabel.frame = CGRect(x: titleX, y: titleY, width: titleW, height: titleH)
+        if isSpatial {
+            let b: CGFloat = 30
+            countBadge.frame = CGRect(x: rtl ? titleLabel.frame.minX - 8 - b : titleLabel.frame.maxX + 8,
+                                      y: titleY + (titleH - b) / 2, width: b, height: b)
+        }
+
+        let barHeight: CGFloat = 66
+        bar.frame = CGRect(x: side, y: bounds.height - safe.bottom - barHeight - 10, width: bounds.width - side * 2, height: barHeight)
+        bar.layer.cornerRadius = barHeight / 2
+        buttons.frame = bar.contentView.bounds.insetBy(dx: 10, dy: 6)
+
+        let restoreSize = restoreButton.sizeThatFits(CGSize(width: bounds.width - side * 2, height: 60))
+        let restoreW = min(bounds.width - side * 2, restoreSize.width + 8)
+        let restoreH: CGFloat = 44
+        restoreButton.frame = CGRect(x: (bounds.width - restoreW) / 2, y: bar.frame.minY - restoreH - 14,
+                                     width: restoreW, height: restoreH)
+        restoreGlass.frame = restoreButton.frame
+
+        let top = titleLabel.frame.maxY + 8
+        let bottom = (restoreButton.isHidden ? bar.frame.minY : restoreButton.frame.minY) - 12
+        let availH = max(80, bottom - top)
+        let widthFraction = CGFloat(isSpatial ? MTLayout.spatialCardWidthFraction : MTLayout.coverFlowCardWidthFraction)
+        let cardWidth = min(bounds.width - (isSpatial ? 30 : 40), bounds.width * widthFraction)
+        let cardAspect = CGFloat(isSpatial ? MTLayout.spatialCardAspect : MTLayout.coverFlowCardAspect)
+        let stepFraction = CGFloat(isSpatial ? MTLayout.spatialDeckStepFraction : MTLayout.coverFlowDeckStepFraction)
+        deckStep = max(cardWidth * stepFraction, 1)
+        let capsuleBlock: CGFloat = isSpatial ? 56 : 62
+        let cardH: CGFloat
+        if isSpatial {
+            cardH = min(cardWidth * cardAspect, max(120, availH - capsuleBlock - 16))
+        } else {
+            cardH = min(cardWidth * cardAspect, max(120, (availH - capsuleBlock) / 1.5))
+        }
+        let totalH: CGFloat = isSpatial ? (capsuleBlock + cardH) : (cardH * 1.5 + capsuleBlock)
+        scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: availH)
+        let count = deckIDs.count
+        let contentW = max(bounds.width, CGFloat(max(0, count - 1)) * deckStep + bounds.width)
+        scroll.contentSize = CGSize(width: contentW, height: availH)
+        let y0 = max(0, (availH - totalH) / 2)
+        for (logicalIndex, id) in deckIDs.enumerated() {
+            guard let v = cardViews[id] else { continue }
+            let physical = rtl ? (count - 1 - logicalIndex) : logicalIndex
+            let centerX = bounds.width / 2 + CGFloat(physical) * deckStep
+            v.size = CGSize(width: cardWidth, height: totalH)
+            v.deckCardHeight = cardH
+            v.deckCapsuleArea = capsuleBlock
+            v.frame = CGRect(x: centerX - cardWidth / 2, y: y0, width: cardWidth, height: totalH)
+        }
+        if !didPlaceDeck, bounds.width > 0 {
+            didPlaceDeck = true
+            deckFocusLogical = 0
+        }
+        deckFocusLogical = min(max(deckFocusLogical, 0), max(0, count - 1))
+        let physicalFocus = rtl ? (count - 1 - deckFocusLogical) : deckFocusLogical
+        let offsetX = count > 0 ? CGFloat(max(0, physicalFocus)) * deckStep : 0
+        if count > 0, abs(scroll.contentOffset.x - offsetX) > 0.5 {
+            scroll.contentOffset = CGPoint(x: offsetX, y: 0)
+        }
+        updateDeckFocus()
+        emptyLabel.frame = CGRect(x: side, y: scroll.frame.midY - 12, width: bounds.width - side * 2, height: 24)
+        leavingLabel.frame = bounds.insetBy(dx: 32, dy: bounds.height * 0.35)
+    }
+
+    private func updateDeckFocus() {
+        guard switcherStyle.isDeck, bounds.width > 0 else { return }
+        let focusX = scroll.contentOffset.x + scroll.bounds.width / 2
+        var distances: [(MTCardView, CGFloat)] = []
+        for id in deckIDs {
+            guard let v = cardViews[id] else { continue }
+            let d = (v.center.x - focusX) / max(deckStep, 1)
+            v.applyDeckFocus(distance: d)
+            distances.append((v, abs(d)))
+        }
+        for (v, _) in distances.sorted(by: { $0.1 > $1.1 }) {
+            scroll.bringSubviewToFront(v)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === scroll, switcherStyle.isDeck, !isLayingOutDeck, deckStep > 0 else { return }
+        let count = deckIDs.count
+        guard count > 0 else { return }
+        let physical = min(max(Int((scroll.contentOffset.x / deckStep).rounded()), 0), count - 1)
+        deckFocusLogical = language.isRTL ? (count - 1 - physical) : physical
+        updateDeckFocus()
+    }
+
+    /// The deck's background tap dismisses the switcher, but taps on a card belong to it.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var v: UIView? = touch.view
+        while let cur = v {
+            if cur is MTCardView { return false }
+            v = cur.superview
+        }
+        return true
+    }
+
     func updateLiveImage(_ image: UIImage, appID: String) { cardViews[appID]?.setImage(image) }
 
     func removeCard(_ id: String) {
         guard let v = cardViews.removeValue(forKey: id) else { return }
+        countBadge.text = "\(cardViews.count)"
+        if switcherStyle.isDeck {
+            if let i = deckIDs.firstIndex(of: id) { deckIDs.remove(at: i) }
+            if deckFocusLogical >= deckIDs.count { deckFocusLogical = max(0, deckIDs.count - 1) }
+            UIView.animate(withDuration: 0.25, animations: {
+                v.alpha = 0
+                v.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+            }) { _ in
+                v.removeFromSuperview()
+                self.emptyLabel.isHidden = self.cardViews.count > 1
+                self.setNeedsLayout()
+            }
+            return
+        }
         UIView.animate(withDuration: 0.25, animations: { v.isHidden = true; self.stack.layoutIfNeeded() }) { _ in
             v.removeFromSuperview()
             self.emptyLabel.isHidden = self.cardViews.count > 1
@@ -664,9 +1160,11 @@ final class MTSwitcherView: UIView {
 
     func showRestoreOffer(_ record: MTRestoreRecord?) {
         restoreID = record?.appID
+        restoreGlass.isHidden = true
         guard let record, record.reason != .resume else { restoreButton.isHidden = true; setNeedsLayout(); return }
         restoreButton.setTitle(MTStrings.f(.restoreOffer, language, record.name) + " · " + MTStrings.t(.restore, language), for: .normal)
         restoreButton.isHidden = false
+        restoreGlass.isHidden = !switcherStyle.isDeck
         setNeedsLayout()
     }
 
@@ -675,7 +1173,9 @@ final class MTSwitcherView: UIView {
         scroll.isHidden = true
         bar.isHidden = true
         restoreButton.isHidden = true
+        restoreGlass.isHidden = true
         emptyLabel.isHidden = true
+        countBadge.isHidden = true
         leavingLabel.text = text
         leavingLabel.isHidden = false
         UIAccessibility.post(notification: .announcement, argument: text)
@@ -702,43 +1202,132 @@ final class MTSwitcherView: UIView {
 
 // MARK: - Card
 
+enum MTCardPresentation: Equatable {
+    case classic
+    case spatialCapsule
+    case coverFlow
+}
+
 @MainActor
-final class MTCardView: UIView {
+final class MTCardView: UIView, UIGestureRecognizerDelegate {
     var onTap: ((String) -> Void)?
     var onClose: ((String) -> Void)?
     var size: CGSize = .zero { didSet { invalidateIntrinsicContentSize(); setNeedsLayout() } }
+    /// Image area height inside a deck card's bounds (set by the switcher before layout).
+    var deckCardHeight: CGFloat = 0 { didSet { setNeedsLayout() } }
+    /// Height of the floating capsule area above (Spatial) or label block below (Cover Flow).
+    var deckCapsuleArea: CGFloat = 0 { didSet { setNeedsLayout() } }
+
     private let appID: String
+    private let presentation: MTCardPresentation
+    private let isLive: Bool
+    private let style: MTThemeStyle
     private let imageView = UIImageView()
     private let nameLabel = UILabel()
     private let badge = UILabel()
+    private let holder = UIView()
+    private let veil = UIView()
+    private let reflectionClip = UIView()
+    private let reflectionView = UIImageView()
+    private let reflectionMask = CAGradientLayer()
+    private var capsule: UIVisualEffectView?
+    private let iconView = UIImageView()
+    private let dotView = UIView()
+    private let panGesture = UIPanGestureRecognizer()
+    private let cardCornerRadius: CGFloat = CGFloat(MTLayout.deckCardCornerRadius)
 
-    init(card: MTCard, style: MTThemeStyle, language: MTLanguage, image: UIImage?) {
+    init(card: MTCard, style: MTThemeStyle, language: MTLanguage, image: UIImage?,
+         presentation: MTCardPresentation = .classic, icon: UIImage? = nil) {
         appID = card.appID
+        self.presentation = presentation
+        isLive = card.isLive
+        self.style = style
         super.init(frame: .zero)
         semanticContentAttribute = language.isRTL ? .forceRightToLeft : .forceLeftToRight
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
-        imageView.layer.cornerRadius = 22
         imageView.layer.cornerCurve = .continuous
-        imageView.backgroundColor = UIColor(mtHex: style.glassTintHex, alpha: 0.35)
         imageView.image = image
-        imageView.layer.borderWidth = card.isLive ? 1.5 : 0.5
-        imageView.layer.borderColor = (card.isLive ? UIColor(mtHex: style.accentHex) : UIColor(mtHex: style.inkHex, alpha: 0.2)).cgColor
-        addSubview(imageView)
-
         nameLabel.text = card.name
-        nameLabel.textColor = UIColor(mtHex: style.inkHex)
-        nameLabel.font = .preferredFont(forTextStyle: .subheadline)
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textAlignment = .natural
-        addSubview(nameLabel)
-
         badge.text = MTStrings.t(card.isLive ? .live : .suspended, language)
-        badge.textColor = card.isLive ? UIColor(mtHex: style.accentHex) : UIColor(mtHex: style.secondaryInkHex)
-        badge.font = .preferredFont(forTextStyle: .caption2)
         badge.adjustsFontForContentSizeCategory = true
         badge.textAlignment = .natural
-        addSubview(badge)
+
+        switch presentation {
+        case .classic:
+            imageView.layer.cornerRadius = 22
+            imageView.backgroundColor = UIColor(mtHex: style.glassTintHex, alpha: 0.35)
+            imageView.layer.borderWidth = card.isLive ? 1.5 : 0.5
+            imageView.layer.borderColor = (card.isLive ? UIColor(mtHex: style.accentHex) : UIColor(mtHex: style.inkHex, alpha: 0.2)).cgColor
+            nameLabel.textColor = UIColor(mtHex: style.inkHex)
+            nameLabel.font = .preferredFont(forTextStyle: .subheadline)
+            badge.textColor = card.isLive ? UIColor(mtHex: style.accentHex) : UIColor(mtHex: style.secondaryInkHex)
+            badge.font = .preferredFont(forTextStyle: .caption2)
+            addSubview(imageView)
+            addSubview(nameLabel)
+            addSubview(badge)
+
+        case .spatialCapsule:
+            configureDeckChrome(isLight: style.isLight, cover: false)
+            addSubview(holder)
+            let cap = MTGlass.makeView(style: style, clear: false, interactive: false)
+            cap.clipsToBounds = true
+            cap.layer.cornerCurve = .continuous
+            cap.layer.borderWidth = 1
+            cap.layer.borderColor = UIColor(mtHex: style.isLight ? 0x000000 : 0xFFFFFF,
+                                            alpha: style.isLight ? 0.12 : 0.28).cgColor
+            cap.isUserInteractionEnabled = false
+            iconView.contentMode = .scaleAspectFill
+            iconView.clipsToBounds = true
+            iconView.layer.cornerCurve = .continuous
+            iconView.image = icon ?? UIImage(systemName: "app.fill")
+            iconView.tintColor = UIColor(mtHex: style.secondaryInkHex)
+            iconView.backgroundColor = UIColor(mtHex: style.isLight ? 0xFFFFFF : 0x1A1D22, alpha: 0.85)
+            nameLabel.textColor = UIColor(mtHex: style.inkHex)
+            nameLabel.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: UIFont.systemFont(ofSize: 15, weight: .semibold))
+            badge.textColor = card.isLive ? MTDeckPalette.liveGreen : UIColor(mtHex: style.secondaryInkHex)
+            badge.font = .preferredFont(forTextStyle: .caption2)
+            dotView.backgroundColor = MTDeckPalette.liveGreen
+            dotView.layer.cornerRadius = 3
+            dotView.isHidden = !card.isLive
+            cap.contentView.addSubview(iconView)
+            cap.contentView.addSubview(nameLabel)
+            cap.contentView.addSubview(dotView)
+            cap.contentView.addSubview(badge)
+            capsule = cap
+            addSubview(cap)
+
+        case .coverFlow:
+            configureDeckChrome(isLight: false, cover: true)
+            addSubview(holder)
+            reflectionClip.clipsToBounds = true
+            reflectionClip.layer.cornerRadius = cardCornerRadius
+            reflectionView.contentMode = .scaleAspectFill
+            reflectionView.clipsToBounds = true
+            reflectionView.layer.cornerRadius = cardCornerRadius
+            reflectionView.layer.cornerCurve = .continuous
+            reflectionView.image = image
+            reflectionView.transform = CGAffineTransform(scaleX: 1, y: -1)
+            reflectionMask.colors = [UIColor.white.withAlphaComponent(0.55).cgColor, UIColor.clear.cgColor]
+            reflectionMask.locations = [0, 1]
+            reflectionClip.layer.mask = reflectionMask
+            reflectionClip.addSubview(reflectionView)
+            nameLabel.textColor = UIColor(mtHex: style.inkHex)
+            nameLabel.font = UIFontMetrics(forTextStyle: .title2).scaledFont(for: UIFont.systemFont(ofSize: 23, weight: .bold))
+            nameLabel.textAlignment = .center
+            badge.textColor = card.isLive ? MTDeckPalette.liveGreen : UIColor(mtHex: style.secondaryInkHex)
+            badge.font = .preferredFont(forTextStyle: .subheadline)
+            badge.textAlignment = .center
+            dotView.backgroundColor = card.isLive ? MTDeckPalette.liveGreen : UIColor(mtHex: style.secondaryInkHex, alpha: 0.6)
+            dotView.layer.cornerRadius = 4.5
+            dotView.isHidden = !card.isLive
+            addSubview(reflectionClip)
+            addSubview(dotView)
+            addSubview(nameLabel)
+            addSubview(badge)
+        }
 
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -750,29 +1339,193 @@ final class MTCardView: UIView {
             return true
         }]
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
-        addGestureRecognizer(pan)
+        panGesture.addTarget(self, action: #selector(panned(_:)))
+        panGesture.delegate = self
+        panGesture.cancelsTouchesInView = false
+        addGestureRecognizer(panGesture)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    private func configureDeckChrome(isLight: Bool, cover: Bool) {
+        imageView.layer.cornerRadius = cardCornerRadius
+        imageView.backgroundColor = cover ? UIColor(mtHex: 0x101216)
+            : (isLight ? UIColor(mtHex: 0xF3F5F8) : UIColor(mtHex: 0x121419))
+        imageView.layer.borderWidth = cover ? 1.0 : 1.4
+        imageView.layer.borderColor = (cover ? UIColor(mtHex: 0xFFFFFF, alpha: 0.22)
+                                           : UIColor(mtHex: 0xFFFFFF, alpha: isLight ? 0.90 : 0.35)).cgColor
+        holder.clipsToBounds = false
+        holder.layer.shadowColor = UIColor.black.cgColor
+        holder.layer.shadowOpacity = cover ? 0.55 : (isLight ? 0.22 : 0.55)
+        holder.layer.shadowRadius = cover ? 22 : 26
+        holder.layer.shadowOffset = CGSize(width: 0, height: cover ? 12 : 16)
+        holder.addSubview(imageView)
+        veil.backgroundColor = cover ? UIColor(mtHex: 0x0D0D10, alpha: 0.85)
+            : UIColor(mtHex: isLight ? 0xFFFFFF : 0x0B0D10, alpha: 0.85)
+        veil.alpha = 0
+        veil.isUserInteractionEnabled = false
+        holder.addSubview(veil)
+    }
+
     override var intrinsicContentSize: CGSize { size }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let labelHeight: CGFloat = 40
-        imageView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - labelHeight))
-        let rtl = semanticContentAttribute == .forceRightToLeft
-        nameLabel.textAlignment = rtl ? .right : .left
-        badge.textAlignment = rtl ? .right : .left
-        nameLabel.frame = CGRect(x: 4, y: imageView.frame.maxY + 4, width: bounds.width - 8, height: 20)
-        badge.frame = CGRect(x: 4, y: nameLabel.frame.maxY, width: bounds.width - 8, height: 16)
+        switch presentation {
+        case .classic:
+            let labelHeight: CGFloat = 40
+            imageView.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - labelHeight))
+            let rtl = semanticContentAttribute == .forceRightToLeft
+            nameLabel.textAlignment = rtl ? .right : .left
+            badge.textAlignment = rtl ? .right : .left
+            nameLabel.frame = CGRect(x: 4, y: imageView.frame.maxY + 4, width: bounds.width - 8, height: 20)
+            badge.frame = CGRect(x: 4, y: nameLabel.frame.maxY, width: bounds.width - 8, height: 16)
+
+        case .spatialCapsule:
+            let w = bounds.width
+            let capArea = deckCapsuleArea > 0 ? deckCapsuleArea : 56
+            let cardH = deckCardHeight > 0 ? deckCardHeight : max(80, bounds.height - capArea)
+            holder.frame = CGRect(x: 0, y: bounds.height - cardH, width: w, height: cardH)
+            imageView.frame = holder.bounds
+            veil.frame = holder.bounds
+            veil.layer.cornerRadius = cardCornerRadius
+            veil.layer.cornerCurve = .continuous
+            veil.clipsToBounds = true
+            holder.layer.shadowPath = UIBezierPath(roundedRect: holder.bounds, cornerRadius: cardCornerRadius).cgPath
+            layoutSpatialCapsule(width: w)
+
+        case .coverFlow:
+            let w = bounds.width
+            let capArea = deckCapsuleArea > 0 ? deckCapsuleArea : 62
+            let cardH = deckCardHeight > 0 ? deckCardHeight : max(80, (bounds.height - capArea) / 1.5)
+            holder.frame = CGRect(x: 0, y: 0, width: w, height: cardH)
+            imageView.frame = holder.bounds
+            veil.frame = holder.bounds
+            veil.layer.cornerRadius = cardCornerRadius
+            veil.layer.cornerCurve = .continuous
+            veil.clipsToBounds = true
+            holder.layer.shadowPath = UIBezierPath(roundedRect: holder.bounds, cornerRadius: cardCornerRadius).cgPath
+            let reflTop = cardH + 2
+            let reflH = max(cardH * 0.42, (bounds.height - capArea) - cardH)
+            reflectionClip.frame = CGRect(x: 0, y: reflTop, width: w, height: reflH)
+            reflectionMask.frame = CGRect(x: 0, y: 0, width: w, height: reflH)
+            reflectionView.bounds = CGRect(x: 0, y: 0, width: w, height: cardH)
+            reflectionView.center = CGPoint(x: w / 2, y: cardH / 2)
+            layoutCoverFlowLabels(width: w, top: reflTop)
+        }
     }
 
-    func setImage(_ image: UIImage) { imageView.image = image }
+    private func layoutSpatialCapsule(width w: CGFloat) {
+        guard let capsule else { return }
+        let capH: CGFloat = 44
+        let rtl = semanticContentAttribute == .forceRightToLeft
+        let nameW = min(240, nameLabel.sizeThatFits(CGSize(width: 240, height: 22)).width)
+        let badgeW = badge.sizeThatFits(CGSize(width: 160, height: 18)).width
+        let statusW = badgeW + (isLive ? 10 : 0)
+        let capW = min(max(120, w - 6), 8 + 30 + 8 + max(nameW, statusW) + 14)
+        capsule.frame = CGRect(x: (w - capW) / 2, y: 0, width: capW, height: capH)
+        capsule.layer.cornerRadius = capH / 2
+        let iconSide: CGFloat = 30
+        iconView.frame = CGRect(x: 8, y: (capH - iconSide) / 2, width: iconSide, height: iconSide)
+        iconView.layer.cornerRadius = 8
+        let textX = iconView.frame.maxX + 8
+        let textW = capW - textX - 12
+        nameLabel.textAlignment = rtl ? .right : .left
+        nameLabel.frame = CGRect(x: textX, y: 5, width: textW, height: 18)
+        let badgeH: CGFloat = 15
+        let bW = max(20, min(badge.sizeThatFits(CGSize(width: textW, height: 16)).width, textW - (isLive ? 10 : 0)))
+        badge.textAlignment = rtl ? .right : .left
+        if isLive {
+            let dotD: CGFloat = 6
+            let dotX = rtl ? textX + textW - dotD : textX
+            dotView.frame = CGRect(x: dotX, y: nameLabel.frame.maxY + 3 + (badgeH - dotD) / 2, width: dotD, height: dotD)
+            dotView.layer.cornerRadius = dotD / 2
+            let badgeX = rtl ? dotX - 4 - bW : dotX + dotD + 4
+            badge.frame = CGRect(x: badgeX, y: nameLabel.frame.maxY + 3, width: bW, height: badgeH)
+        } else {
+            badge.frame = CGRect(x: rtl ? textX + textW - bW : textX, y: nameLabel.frame.maxY + 3, width: bW, height: badgeH)
+        }
+    }
+
+    private func layoutCoverFlowLabels(width w: CGFloat, top: CGFloat) {
+        let rtl = semanticContentAttribute == .forceRightToLeft
+        let nameH: CGFloat = 30
+        nameLabel.frame = CGRect(x: 8, y: top + 8, width: w - 16, height: nameH)
+        let bW = min(badge.sizeThatFits(CGSize(width: 160, height: 20)).width, w - 40)
+        let bH: CGFloat = 20
+        let dotD: CGFloat = 9
+        let total = bW + (isLive ? dotD + 5 : 0)
+        let startX = (w - total) / 2
+        if isLive {
+            let dotX = rtl ? startX + bW + 5 : startX
+            dotView.frame = CGRect(x: dotX, y: nameLabel.frame.maxY + 4 + (bH - dotD) / 2, width: dotD, height: dotD)
+            dotView.layer.cornerRadius = dotD / 2
+            badge.frame = CGRect(x: rtl ? startX : startX + dotD + 5, y: nameLabel.frame.maxY + 4, width: bW, height: bH)
+        } else {
+            badge.frame = CGRect(x: startX, y: nameLabel.frame.maxY + 4, width: bW, height: bH)
+        }
+    }
+
+    func setImage(_ image: UIImage) {
+        imageView.image = image
+        if presentation == .coverFlow { reflectionView.image = image }
+    }
+
+    /// Places this card in the fan: 0 is the focused front card, ±1 the neighbours.
+    func applyDeckFocus(distance: CGFloat) {
+        guard presentation != .classic else { return }
+        let d = max(-2.6, min(2.6, distance))
+        let a = abs(d)
+        let spatial = presentation == .spatialCapsule
+        let visibleRange = CGFloat(spatial ? MTLayout.spatialDeckVisibleRange : MTLayout.coverFlowDeckVisibleRange)
+        let hidden = a > visibleRange
+        holder.alpha = hidden ? 0 : 1
+        holder.isHidden = hidden
+        var t = CATransform3DIdentity
+        t.m34 = spatial ? -1.0 / 1100.0 : -1.0 / 620.0
+        t = CATransform3DRotate(t, d * (spatial ? 0.42 : 0.92), 0, 1, 0)
+        if spatial { t = CATransform3DRotate(t, -d * 0.045, 0, 0, 1) }
+        let scale = spatial ? max(0.68, 1 - a * 0.14) : max(0.74, 1 - a * 0.07)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -d * (spatial ? 8 : 14), a * (spatial ? 6 : 0), 0)
+        holder.layer.transform = hidden ? CATransform3DIdentity : t
+        veil.alpha = hidden ? 0 : min(0.6, a * (spatial ? 0.34 : 0.42))
+        if spatial {
+            capsule?.alpha = hidden ? 0 : max(0.45, 1 - a * 0.28)
+            capsule?.transform = CGAffineTransform(scaleX: max(0.86, 1 - a * 0.1), y: max(0.86, 1 - a * 0.1))
+        } else {
+            reflectionClip.isHidden = false
+            reflectionClip.alpha = hidden ? 0 : max(0, 0.62 - a * 0.5)
+            let labelAlpha: CGFloat = a > 0.8 ? 0 : max(0, 1 - a * 1.1)
+            nameLabel.alpha = labelAlpha
+            badge.alpha = labelAlpha
+            dotView.alpha = labelAlpha
+            nameLabel.isHidden = a > 0.8
+            badge.isHidden = a > 0.8
+            dotView.isHidden = a > 0.8 || !isLive
+        }
+        layer.zPosition = -a * 10
+        isUserInteractionEnabled = !hidden
+        accessibilityElementsHidden = a > 1.1
+    }
 
     @objc private func tapped() { onTap?(appID) }
+
+    /// Only vertical drags belong to the card (swipe up to close). Horizontal drags are
+    /// left to the switcher so swiping between apps works on top of a card too.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === panGesture {
+            let v = pan.velocity(in: self)
+            return abs(v.y) > abs(v.x) * 1.2
+        }
+        return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         let t = pan.translation(in: self)

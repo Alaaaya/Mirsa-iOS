@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Settings › Multitask: the on/off toggle (off by default) and the restore list.
+/// Settings › Multitask: the on/off toggle (off by default), the switcher style, the
+/// multi-select open methods and the restore list.
 /// Written from scratch for Mirsa.
 struct MirsaMultitaskSettingsSection: View {
     @AppStorage(MirsaMultitaskKeys.enabled) private var enabled = MirsaMultitaskKeys.enabledDefault
+    @AppStorage(MirsaMultitaskKeys.switcherStyle) private var switcherStyle = MTSwitcherStyle.default.rawValue
+    @AppStorage(MirsaMultitaskKeys.openMethods) private var openMethodsRaw = MTOpenMethods.defaultSet.encoded
     @ObservedObject private var languageStore = AppLanguageStore.shared
     @State private var closed: [MTRestoreRecord] = []
 
     private var language: MTLanguage { MTLanguage.from(languageStore.current.rawValue) }
     private var direction: LayoutDirection { language.isRTL ? .rightToLeft : .leftToRight }
+    private var openMethods: MTOpenMethods { MTOpenMethods.resolve(raw: openMethodsRaw) }
 
     var body: some View {
         Section {
@@ -17,6 +21,30 @@ struct MirsaMultitaskSettingsSection: View {
             }
             .tint(MirsaPalette.tint)
             if enabled {
+                Picker(MTStrings.t(.switcherStyle, language), selection: $switcherStyle) {
+                    Text(MTStrings.t(.switcherStyleClassic, language)).tag(MTSwitcherStyle.classic.rawValue)
+                    Text(MTStrings.t(.switcherStyleSpatialGlass, language)).tag(MTSwitcherStyle.spatialGlass.rawValue)
+                    Text(MTStrings.t(.switcherStyleCoverFlow, language)).tag(MTSwitcherStyle.coverFlow.rawValue)
+                }
+                .pickerStyle(.menu)
+                .tint(MirsaPalette.accent)
+
+                Text(MTStrings.t(.openMethodsTitle, language))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                ForEach(MTOpenMethods.ordered, id: \.rawValue) { option in
+                    Toggle(isOn: Binding(
+                        get: { openMethods.contains(option) },
+                        set: { on in openMethodsRaw = MTOpenMethods.updated(openMethods, option: option, on: on).encoded }
+                    )) {
+                        Label(MTStrings.t(option.stringKey, language), systemImage: option.symbol)
+                    }
+                    .tint(MirsaPalette.tint)
+                }
+                Text(MTStrings.t(.openMethodsFooter, language))
+                    .font(.caption)
+                    .foregroundStyle(MirsaPalette.textSecondary)
+
                 Text(MTStrings.t(.recentlyClosed, language))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(MirsaPalette.textSecondary)
@@ -56,6 +84,10 @@ struct MirsaMultitaskSettingsSection: View {
         .environment(\.layoutDirection, direction)
         .onAppear { reload() }
         .onChange(of: enabled) { _, _ in reload() }
+        .onChange(of: switcherStyle) { _, new in
+            let resolved = MTSwitcherStyle.resolve(raw: new).rawValue
+            if new != resolved { switcherStyle = resolved }
+        }
     }
 
     private func reload() {

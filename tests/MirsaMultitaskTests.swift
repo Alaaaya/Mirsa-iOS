@@ -442,4 +442,130 @@ final class MirsaMultitaskTests: XCTestCase {
         XCTAssertTrue(MTThemeStyle.forTheme("liquid").usesNativeGlass)
         XCTAssertEqual(Set(MTThemeStyle.knownThemes.map { MTThemeStyle.forTheme($0).accentHex }).count, 5) // classic shares Mirsa violet
     }
+
+    // MARK: 11 switcher styles (.classic default, .spatialGlass, .coverFlow)
+
+    func testSwitcherStyleDefaultsToClassicAndResolvesStoredValues() {
+        XCTAssertEqual(MTSwitcherStyle.default, .classic)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: nil), .classic)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: ""), .classic)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: "unknown"), .classic)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: "classic"), .classic)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: "spatialGlass"), .spatialGlass)
+        XCTAssertEqual(MTSwitcherStyle.resolve(raw: "coverFlow"), .coverFlow)
+        XCTAssertEqual(MTSwitcherStyle.allCases, [.classic, .spatialGlass, .coverFlow])
+        XCTAssertFalse(MTSwitcherStyle.classic.isDeck)
+        XCTAssertTrue(MTSwitcherStyle.spatialGlass.isDeck)
+        XCTAssertTrue(MTSwitcherStyle.coverFlow.isDeck)
+        XCTAssertEqual(MirsaMultitaskKeys.switcherStyle, "mirsa.multitask.switcherStyle")
+    }
+
+    func testGlassDeckTokensStayInRange() {
+        XCTAssertEqual(MTLayout.deckDockOrder, [.backToMirsa, .closeAllTapped, .minimizeAll])
+        XCTAssertEqual(MTLayout.deckDockOrder.count, MTLayout.buttonOrder.count)
+        XCTAssertTrue(MTLayout.deckDockOrder.allSatisfy { MTLayout.buttonOrder.contains($0) })
+        for f in [MTLayout.spatialCardWidthFraction, MTLayout.coverFlowCardWidthFraction,
+                  MTLayout.spatialDeckStepFraction, MTLayout.coverFlowDeckStepFraction] {
+            XCTAssertGreaterThan(f, 0.3); XCTAssertLessThan(f, 0.9)
+        }
+        XCTAssertGreaterThan(MTLayout.spatialCardAspect, 1.5)
+        XCTAssertGreaterThan(MTLayout.coverFlowCardAspect, 1.5)
+        XCTAssertGreaterThan(MTLayout.spatialDeckVisibleRange, 1.0)
+        XCTAssertGreaterThan(MTLayout.coverFlowDeckVisibleRange, 1.0)
+        XCTAssertEqual(MTLayout.deckCardCornerRadius, 28)
+    }
+
+    // MARK: 12 open methods (multi-select)
+
+    func testOpenMethodsDefaultIsHandleOnlyAndMultiSelect() {
+        XCTAssertEqual(MTOpenMethods.defaultSet, [.glassHandle])
+        XCTAssertEqual(MTOpenMethods.resolve(raw: nil), [.glassHandle])
+        XCTAssertEqual(MTOpenMethods.resolve(raw: ""), [.glassHandle])
+        XCTAssertEqual(MTOpenMethods.resolve(raw: "junk"), [.glassHandle])
+        XCTAssertEqual(MTOpenMethods.resolve(raw: "handle").encoded, "handle")
+        let multi = MTOpenMethods.resolve(raw: "hold, bubble ,handle")
+        XCTAssertTrue(multi.contains(.glassHandle))
+        XCTAssertTrue(multi.contains(.floatingBubble))
+        XCTAssertTrue(multi.contains(.bottomHold))
+        XCTAssertFalse(multi.contains(.topStatusPill))
+        XCTAssertEqual(multi.encoded, "handle,bubble,hold")
+        let all = MTOpenMethods.resolve(raw: "handle,bubble,pill,hold")
+        XCTAssertEqual(all, MTOpenMethods.all)
+        XCTAssertEqual(all.encoded, "handle,bubble,pill,hold")
+        for option in MTOpenMethods.ordered {
+            XCTAssertTrue(MTStrings.has(option.stringKey, .ar))
+            XCTAssertTrue(MTStrings.has(option.stringKey, .en))
+            XCTAssertFalse(option.symbol.isEmpty)
+        }
+        XCTAssertEqual(MTOpenMethods.ordered.map(\.rawValue), [1, 2, 4, 8])
+    }
+
+    func testOpenMethodsToggleKeepsOneTrigger() {
+        var set = MTOpenMethods.defaultSet
+        set = MTOpenMethods.updated(set, option: .floatingBubble, on: true)
+        XCTAssertEqual(set, [.glassHandle, .floatingBubble])
+        set = MTOpenMethods.updated(set, option: .glassHandle, on: false)
+        XCTAssertEqual(set, [.floatingBubble])
+        // Turning the very last method off falls back to the glass handle.
+        set = MTOpenMethods.updated(set, option: .floatingBubble, on: false)
+        XCTAssertEqual(set, .defaultSet)
+        // Turning something on twice is stable.
+        set = MTOpenMethods.updated(set, option: .topStatusPill, on: true)
+        set = MTOpenMethods.updated(set, option: .topStatusPill, on: true)
+        XCTAssertEqual(set, [.glassHandle, .topStatusPill])
+    }
+
+    func testBubbleSnapsToNearestSideAndRemembersPosition() {
+        // Left half snaps left, right half snaps right, at any height.
+        let left = MTBubbleLayout.snap(center: MTPoint(x: 40, y: 300), in: screen, safe: safe)
+        XCTAssertEqual(left.edge, .left)
+        let right = MTBubbleLayout.snap(center: MTPoint(x: 330, y: 600), in: screen, safe: safe)
+        XCTAssertEqual(right.edge, .right)
+        // Off-screen drops are clamped into the safe area when placed back.
+        let c = MTBubbleLayout.center(for: right, in: screen, safe: safe)
+        XCTAssertLessThanOrEqual(c.x, screen.width - safe.right - MTBubbleLayout.inset)
+        XCTAssertGreaterThanOrEqual(c.y, safe.top)
+        XCTAssertLessThanOrEqual(c.y, screen.height - safe.bottom)
+        // Journal (drag inside a container) beats defaults; defaults beat the default.
+        let journal = MTHandlePosition(edge: .left, fraction: 0.4)
+        let stored = MTHandlePosition(edge: .right, fraction: 0.7)
+        XCTAssertEqual(MTBubbleLayout.resolve(defaultsRaw: stored.encoded, journal: journal, rtl: false), journal)
+        XCTAssertEqual(MTBubbleLayout.resolve(defaultsRaw: stored.encoded, journal: nil, rtl: false), stored)
+        XCTAssertEqual(MTBubbleLayout.resolve(defaultsRaw: "junk", journal: nil, rtl: false).edge, .left)
+        XCTAssertEqual(MTBubbleLayout.resolve(defaultsRaw: nil, journal: nil, rtl: true).edge, .right)
+        // Only left/right edges are valid bubble positions.
+        let top = MTHandlePosition(edge: .top, fraction: 0.5)
+        XCTAssertNotEqual(MTBubbleLayout.resolve(defaultsRaw: top.encoded, journal: nil, rtl: false).edge, .top)
+        // A bubble drag round-trips through the state file like the handle journal.
+        var state = MTState()
+        state.bubbleJournal = left
+        XCTAssertEqual(MTState.decode(state.encoded()).bubbleJournal, left)
+        XCTAssertEqual(MirsaMultitaskKeys.bubblePosition, "mirsa.multitask.bubblePosition")
+    }
+
+    func testBottomSwipeHoldVersusQuickSwipeClassification() {
+        let start = MTPoint(x: 195, y: 835)
+        // Swipe-and-hold off: unchanged 3.4 behaviour, an upward swipe opens the switcher.
+        let up = MTGestureSample(start: start, translation: MTPoint(x: 0, y: -120), bounds: screen)
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(up, rtl: false, holdEnabled: false), .openSwitcher)
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(up, rtl: false, holdEnabled: true), .ignore)
+        // Quick flick with hold on: ignored (goes Home as usual).
+        let quick = MTGestureSample(start: start, translation: MTPoint(x: 0, y: -90), velocity: MTPoint(x: 0, y: 1400), bounds: screen)
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(quick, rtl: false, holdEnabled: true), .ignore)
+        // Horizontal bottom-edge swipe still switches between the last two apps in both modes.
+        let side = MTGestureSample(start: start, translation: MTPoint(x: 120, y: -6), bounds: screen)
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(side, rtl: false, holdEnabled: true), .quickSwitch(.previous))
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(side, rtl: true, holdEnabled: true), .quickSwitch(.next))
+        // Swipes starting away from the bottom edge are never ours.
+        let interior = MTGestureSample(start: MTPoint(x: 195, y: 400), translation: MTPoint(x: 0, y: -150), bounds: screen)
+        XCTAssertEqual(MTBottomSwipeClassifier.classify(interior, rtl: false, holdEnabled: false), .ignore)
+        // Holds: must be up past the band, resting, and held long enough.
+        XCTAssertFalse(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 0, y: -40), velocity: MTPoint(x: 0, y: 0), elapsed: 0.6, bounds: screen))
+        XCTAssertFalse(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 0, y: -140), velocity: MTPoint(x: 0, y: 0), elapsed: 0.1, bounds: screen))
+        XCTAssertFalse(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 0, y: -140), velocity: MTPoint(x: 0, y: -900), elapsed: 0.6, bounds: screen))
+        XCTAssertFalse(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 0, y: -800), velocity: MTPoint(x: 0, y: 0), elapsed: 0.6, bounds: screen))
+        XCTAssertTrue(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 0, y: -140), velocity: MTPoint(x: 0, y: 12), elapsed: 0.45, bounds: screen))
+        XCTAssertTrue(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 4, y: -300), velocity: MTPoint(x: 20, y: 0), elapsed: 0.30, bounds: screen))
+        XCTAssertEqual(MTBottomSwipeClassifier.holdDelay, 0.30, accuracy: 0.0001)
+    }
 }

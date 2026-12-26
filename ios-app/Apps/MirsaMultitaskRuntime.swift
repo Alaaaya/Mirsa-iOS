@@ -24,6 +24,12 @@ struct MTHostContext {
     let appID: String
     let appName: String
     let handle: MTHandlePosition
+    /// Floating glass bubble position (left/right edge + fraction).
+    let bubble: MTHandlePosition
+    /// App switcher presentation picked in Settings › Multitask.
+    let switcherStyle: MTSwitcherStyle
+    /// Open methods enabled in Settings › Multitask (multi-select).
+    let openMethods: MTOpenMethods
     let language: MTLanguage
     let style: MTThemeStyle
     /// NSUserActivityTypes the guest declares; restoration only delivers these.
@@ -137,6 +143,10 @@ enum MirsaMultitaskGuest {
             appName: name,
             handle: MTHandleResolver.resolve(defaultsRaw: defaults.string(forKey: MirsaMultitaskKeys.handle),
                                              journal: state.handleJournal, rtl: language.isRTL),
+            bubble: MTBubbleLayout.resolve(defaultsRaw: defaults.string(forKey: MirsaMultitaskKeys.bubblePosition),
+                                           journal: state.bubbleJournal, rtl: language.isRTL),
+            switcherStyle: MTSwitcherStyle.resolve(raw: defaults.string(forKey: MirsaMultitaskKeys.switcherStyle)),
+            openMethods: MTOpenMethods.resolve(raw: defaults.string(forKey: MirsaMultitaskKeys.openMethods)),
             language: language,
             style: MTThemeStyle.forTheme(defaults.string(forKey: MirsaMultitaskKeys.theme)),
             userActivityTypes: info["NSUserActivityTypes"] as? [String] ?? [])
@@ -218,6 +228,10 @@ enum MirsaMultitaskHostBridge {
             if let journal = state.handleJournal {
                 UserDefaults.standard.set(journal.encoded, forKey: MirsaMultitaskKeys.handle)
                 state.handleJournal = nil
+            }
+            if let bubble = state.bubbleJournal {
+                UserDefaults.standard.set(bubble.encoded, forKey: MirsaMultitaskKeys.bubblePosition)
+                state.bubbleJournal = nil
             }
             state.shelf.prune(now: now)
             if let pending = state.pending {

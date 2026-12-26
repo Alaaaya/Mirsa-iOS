@@ -72,6 +72,12 @@ SPEC = {
         "xctest": ["testPathGuardOnlyAllowsMirsaOwnFolders"],
         "gates": ["test_never_touches_container_data", "test_defaults_written_only_by_mirsa_itself"],
     },
+    "11 switcher styles (.classic default, Spatial Liquid Glass, Cover Flow) + multi-select open methods": {
+        "xctest": ["testSwitcherStyleDefaultsToClassicAndResolvesStoredValues", "testGlassDeckTokensStayInRange",
+                   "testOpenMethodsDefaultIsHandleOnlyAndMultiSelect", "testOpenMethodsToggleKeepsOneTrigger",
+                   "testBubbleSnapsToNearestSideAndRemembersPosition", "testBottomSwipeHoldVersusQuickSwipeClassification"],
+        "gates": ["test_spatial_coverflow_styles_and_open_methods", "test_localization_ar_en_for_every_key"],
+    },
 }
 
 
@@ -79,7 +85,7 @@ class MultitaskSpecCoverage(unittest.TestCase):
     def test_every_spec_point_has_tests_that_exist(self):
         xctests = set(re.findall(r"^    func (test\w+)\(", XCTEST, re.MULTILINE))
         gates = set(re.findall(r"^    def (test_\w+)\(", GATES, re.MULTILINE))
-        self.assertEqual(len(SPEC), 13)
+        self.assertEqual(len(SPEC), 14)
         for point, tests in SPEC.items():
             self.assertTrue(tests["xctest"] or tests["gates"], point)
             for name in tests["xctest"]:
