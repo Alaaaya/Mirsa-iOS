@@ -126,7 +126,7 @@ enum MirsaAISourceWatcher {
                 best[item.bundleID] = (item.name, item.version, item.sourceName)
             }
         }
-        return installed.compactMap { app in
+        return installed.compactMap { app -> MirsaAISourceWatchItem? in
             guard let candidate = best[app.bundleID], isNewer(available: candidate.version, than: app.version) else { return nil }
             return MirsaAISourceWatchItem(
                 name: app.name.isEmpty ? candidate.name : app.name,

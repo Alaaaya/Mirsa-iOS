@@ -219,7 +219,12 @@ enum MirsaAIDiagnostics {
                             "الاتصال انرفض أو انتهى وقته أو شهادته غير موثوقة. الروابط غير المشفّرة مرفوضة عن قصد.",
                             de: "Die Verbindung wurde abgelehnt, lief ab oder das TLS-Zertifikat war nicht vertrauenswürdig. Unverschlüsselte Links werden absichtlich abgelehnt.",
                             ckb: "پەیوەندی ڕەتکرایەوە، کاتی بەسەرچوو یان بڕوانامەی TLS متمانەپێنەکراوە. بەستەرە نەشیفرەکراوەکان بە مەبەست ڕەت دەکرێنەوە.",
-                            kmr: "Girêdan hat red kirin, dem borî an sertîfîkaya TLS ne ewle bû. Girêdanên neşîfrekirî bi mebest têne red kirin.")
+                            kmr: "Girêdan hat red kirin, dem borî an sertîfîkaya TLS ne ewle bû. Girêdanên neşîfrekirî bi mebest têne red kirin."),
+                fix: tr5("Fix: check the network connection, then use a secure wss:// or https:// address and retry.",
+                         "الحل: تأكد من الاتصال بالشبكة، واستعمل عنوان wss:// أو https:// الآمن وبعدين جرّب مرة تانية.",
+                         de: "Lösung: die Netzwerkverbindung prüfen, dann eine sichere wss://- oder https://-Adresse verwenden und erneut versuchen.",
+                         ckb: "چارەسەر: پەیوەندی تۆڕ بپشکنە، پاشان ناونیشانێکی پارێزراوی wss:// یان https:// بەکاربهێنە و دووبارە هەوڵبدە.",
+                         kmr: "Çareserî: girêdana torê kontrol bike, paşê navnîşaneke ewle wss:// an https:// bi kar bîne û dîsa biceribîne.")
             )
         }
         if hit(["exc_bad_access", "sigsegv", "sigabrt", "0x8badf00d", "crash", "terminated", "انهيار"]) {

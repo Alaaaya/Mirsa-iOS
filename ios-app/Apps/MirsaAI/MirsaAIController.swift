@@ -459,6 +459,19 @@ final class MirsaAIController: ObservableObject {
         }
     }
 
+    private func processEvent(_ frame: [String: Any]) async {
+        let name = (frame["event"] as? String) ?? ""
+        let payload = (frame["payload"] as? [String: Any]) ?? [:]
+        switch name {
+        case "task_result":
+            await handleMuseTaskResult(payload)
+        case "liwan.message":
+            handleInboundLiwan(payload)
+        default:
+            break
+        }
+    }
+
     private func processRequest(_ frame: [String: Any]) async {
         let frameID = (frame["id"] as? String) ?? ""
         guard let body = frame["body"] as? [String: Any] else {
@@ -1272,7 +1285,12 @@ final class MirsaAIController: ObservableObject {
 
     /// Called from the existing background refresh task and on foreground wake.
     func backgroundTick(now: Date? = nil, network: MirsaAINetworkSnapshot? = nil) async {
-        let snapshot = network ?? await MirsaAINetworkMonitor.shared.currentSnapshot(timeoutMs: 1000)
+        let snapshot: MirsaAINetworkSnapshot
+        if let network {
+            snapshot = network
+        } else {
+            snapshot = await MirsaAINetworkMonitor.shared.currentSnapshot(timeoutMs: 1000)
+        }
         _ = await runScheduledRenewalIfDue(now: now, network: snapshot)
         await checkExpiryAlerts(now: now)
         await checkSourceUpdates(now: now)
