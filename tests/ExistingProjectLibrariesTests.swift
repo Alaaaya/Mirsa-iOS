@@ -107,4 +107,17 @@ final class ExistingProjectLibrariesTests: XCTestCase {
         XCTAssertEqual(graph.first?.slices, ["100000c:2"])
     }
 
+    func testExistingLibraryErrorsNameOwnerAndAreArabic() {
+        let symbol = IPAEditorService.existingLibraryError("Linked symbols still bind to the selected library: Main -> @executable_path/Frameworks/CydiaSubstrate.dylib", language: .arabic)
+        XCTAssertTrue(symbol?.contains("Main") ?? false)
+        XCTAssertTrue(symbol?.contains("@executable_path/Frameworks/CydiaSubstrate.dylib") ?? false)
+        XCTAssertTrue(symbol?.contains("ما فينا نشيل") ?? false)
+        let unresolved = IPAEditorService.existingLibraryError("Unresolved dependency prevents safe binary removal: Frameworks/Other.framework/Other -> @rpath/SCRT.dylib", language: .arabic)
+        XCTAssertTrue(unresolved?.contains("Frameworks/Other.framework/Other") ?? false)
+        XCTAssertTrue(unresolved?.contains("@rpath/SCRT.dylib") ?? false)
+        let ambiguous = IPAEditorService.existingLibraryError("Unresolved dependency matches more than one selected library: Main -> @rpath/Dup.dylib", language: .arabic)
+        XCTAssertTrue(ambiguous?.contains("@rpath/Dup.dylib") ?? false)
+        XCTAssertNil(IPAEditorService.existingLibraryError("Something else", language: .arabic))
+        XCTAssertNotNil(IPAEditorService.existingLibraryError("Linked symbols still bind to the selected library: Main -> @rpath/A.dylib", language: .english))
+    }
 }

@@ -216,6 +216,16 @@ class MultitaskSourceTests(unittest.TestCase):
         self.assertIn("if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === panGesture {", overlay)
         self.assertIn("return abs(v.y) > abs(v.x) * 1.2", overlay)
         self.assertIn("panGesture.delegate = self", overlay)
+        # Graceful guest flush inside leave(): ordered lifecycle posts, settle, idempotent.
+        self.assertIn("guard !isLeaving else { return }", overlay)
+        self.assertIn("var plan = MTGuestFlushPlan()", overlay)
+        self.assertIn("UIApplication.willResignActiveNotification", overlay)
+        self.assertIn("UIScene.willDeactivateNotification", overlay)
+        self.assertIn("UIApplication.didEnterBackgroundNotification", overlay)
+        self.assertIn("UIScene.didEnterBackgroundNotification", overlay)
+        self.assertIn("UIApplication.willTerminateNotification", overlay)
+        self.assertIn("UserDefaults.standard.synchronize()", overlay)
+        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + MTGuestFlushPlan.settleDelay)", overlay)
 
     def test_every_theme_has_tokens(self):
         style = read("ios-app/Apps/MirsaStyle.swift")

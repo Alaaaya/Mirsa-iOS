@@ -568,4 +568,30 @@ final class MirsaMultitaskTests: XCTestCase {
         XCTAssertTrue(MTBottomSwipeClassifier.heldLongEnough(translation: MTPoint(x: 4, y: -300), velocity: MTPoint(x: 20, y: 0), elapsed: 0.30, bounds: screen))
         XCTAssertEqual(MTBottomSwipeClassifier.holdDelay, 0.30, accuracy: 0.0001)
     }
+
+    // MARK: 13 graceful guest flush before the process ends
+
+    func testGuestFlushOrderAndIdempotency() {
+        var plan = MTGuestFlushPlan()
+        let steps = plan.begin()
+        XCTAssertEqual(steps, [.willResignActive, .scenesWillDeactivate, .didEnterBackground,
+                               .scenesDidEnterBackground, .willTerminate, .synchronizeDefaults])
+        // Required order: willResignActive → didEnterBackground → willTerminate → synchronize.
+        let resign = steps.firstIndex(of: .willResignActive)!
+        let background = steps.firstIndex(of: .didEnterBackground)!
+        let terminate = steps.firstIndex(of: .willTerminate)!
+        let sync = steps.firstIndex(of: .synchronizeDefaults)!
+        XCTAssertLessThan(resign, background)
+        XCTAssertLessThan(background, terminate)
+        XCTAssertLessThan(terminate, sync)
+        XCTAssertEqual(sync, steps.count - 1, "synchronize runs last")
+        XCTAssertTrue(plan.hasFlushed)
+        // Idempotent: a second leave() gets nothing to post again.
+        XCTAssertEqual(plan.begin(), [])
+        XCTAssertTrue(plan.hasFlushed)
+        // Short guarded settle, not an arbitrary long sleep.
+        XCTAssertGreaterThanOrEqual(MTGuestFlushPlan.settleDelay, 0.12)
+        XCTAssertLessThanOrEqual(MTGuestFlushPlan.settleDelay, 0.20)
+        XCTAssertEqual(MTGuestFlushStep.allCases.count, 6)
+    }
 }

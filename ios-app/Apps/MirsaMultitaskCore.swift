@@ -212,6 +212,47 @@ private extension MTGestureIntent {
     }
 }
 
+// MARK: Graceful guest flush before the process ends
+
+/// The standard in-process lifecycle steps a guest app gets before Mirsa ends its
+/// process to switch apps / go back. Only notifications: no extra App ID, no new
+/// entitlement, no container data read or written.
+enum MTGuestFlushStep: String, CaseIterable, Equatable {
+    case willResignActive
+    case scenesWillDeactivate
+    case didEnterBackground
+    case scenesDidEnterBackground
+    case willTerminate
+    case synchronizeDefaults
+}
+
+/// Ordered, single-shot plan for the guest flush in `leave()`.
+struct MTGuestFlushPlan: Equatable {
+    /// Exact order the guest sees: app resigns active, its scenes deactivate and enter
+    /// background, then terminate + synchronize right before the process ends.
+    static let steps: [MTGuestFlushStep] = [
+        .willResignActive, .scenesWillDeactivate, .didEnterBackground,
+        .scenesDidEnterBackground, .willTerminate, .synchronizeDefaults,
+    ]
+    /// Short settle time (seconds) so main-queue observers of the background
+    /// notifications can run before the host relaunch / exit.
+    static let settleDelay: TimeInterval = 0.14
+    /// Grace period after the host relaunch is queued.
+    static let relaunchDelay: TimeInterval = 0.4
+
+    private(set) var hasFlushed = false
+
+    init() {}
+
+    /// The ordered steps the first time it is called; empty afterwards, so a second
+    /// `leave()` can never post the notifications twice.
+    mutating func begin() -> [MTGuestFlushStep] {
+        guard !hasFlushed else { return [] }
+        hasFlushed = true
+        return MTGuestFlushPlan.steps
+    }
+}
+
 enum MTGate {
     /// A stored value (Bool or NSNumber, or nothing) → is the feature on.
     static func enabled(from raw: Any?) -> Bool {

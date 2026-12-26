@@ -75,6 +75,7 @@ enum IPAEditorService {
             return InjectionCollisionPlan.promptMessage(names: collided, language: language)
         }
         if let message = limitError(detail, language: language) { return message }
+        if let message = existingLibraryError(detail, language: language) { return message }
         let lower = detail.lowercased()
         if let message = hookEngineError(detail, language: language) { return message }
         guard lower.contains("mach-o"), lower.contains("limit") || lower.contains("editing storage") || lower.contains("editing mapping") else { return detail }
@@ -85,6 +86,81 @@ enum IPAEditorService {
         case .kurmanji: return "Ev dosyeya sepanê bi ewlehî nayê guherandin. Mezinahiya piştgirîkirî heta 1.5 GB ye; cihê vala yê têr peyda bike û dîsa biceribîne."
         case .sorani: return "ناتوانرێت فایلی ئەپەکە بە سەلامەتی دەستکاری بکرێت. قەبارەی پشتگیریکراو تا 1.5 GB ـە؛ دڵنیابە شوێنی بەتاڵی پێویست هەیە و دووبارە هەوڵ بدە."
         }
+    }
+
+    /// Actionable, localized errors from the existing-libraries removal planner.
+    /// Rust sends the exact owning binary and load command after " -> " so the user
+    /// can see which file still depends on the selected library.
+    static func existingLibraryError(_ detail: String, language: AppLanguage) -> String? {
+        func text(_ en: String, _ ar: String, _ de: String, _ kmr: String, _ ckb: String) -> String {
+            switch language {
+            case .english: return en
+            case .arabic: return ar
+            case .german: return de
+            case .kurmanji: return kmr
+            case .sorani: return ckb
+            }
+        }
+        func clean(_ raw: String) -> String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let mapped = trimmed.unicodeScalars.map { CharacterSet.controlCharacters.contains($0) ? " " : String($0) }.joined()
+            return String(mapped.prefix(240))
+        }
+        func pair(_ rest: String) -> (String, String)? {
+            guard let range = rest.range(of: " -> ") else { return nil }
+            let owner = clean(String(rest[..<range.lowerBound]))
+            let load = clean(String(rest[range.upperBound...]))
+            guard !owner.isEmpty, !load.isEmpty else { return nil }
+            return (owner, load)
+        }
+        let symbolPrefix = "Linked symbols still bind to the selected library: "
+        if detail.hasPrefix(symbolPrefix), let (owner, load) = pair(String(detail.dropFirst(symbolPrefix.count))) {
+            return text("Cannot remove this library: \(owner) still binds symbols to \(load). Keep it, or rebuild the app without this dependency.",
+                        "ما فينا نشيل هاي المكتبة: الملف \(owner) لسا مربوط برموز (symbols) على \(load). لازم تخليها أو تعيد بناء التطبيق بدون هاي الاعتمادية.",
+                        "Diese Bibliothek kann nicht entfernt werden: \(owner) bindet noch Symbole an \(load). Behalte sie oder baue die App ohne diese Abhängigkeit neu.",
+                        "Ev pirtûkxane nayê rakirin: \(owner) hîn jî sembolên xwe bi \(load) ve girê dide. Wê bihêle an sepanê bêyî vê girêdanê ji nû ve ava bike.",
+                        "ئەم کتێبخانە لابردنی ناکرێت: \(owner) هێشتا هێماکان بە \(load) دەبەستێت. بیھێڵە یان ئەپەکە بەبێ ئەم پێداویستییە دووبارە دروست بکە.")
+        }
+        let unresolvedPrefix = "Unresolved dependency prevents safe binary removal: "
+        if detail.hasPrefix(unresolvedPrefix), let (owner, load) = pair(String(detail.dropFirst(unresolvedPrefix.count))) {
+            return text("Cannot remove safely: \(owner) still has an unresolved load entry for \(load). Check this file or keep the library.",
+                        "ما فينا نشيل بأمان: الملف \(owner) لسا فيه مدخل تحميل غير محلول باسم \(load). افحص هالملف أو خلي المكتبة.",
+                        "Sicheres Entfernen nicht möglich: \(owner) hat noch einen unaufgelösten Ladeeintrag für \(load). Prüfe diese Datei oder behalte die Bibliothek.",
+                        "Rakirina ewle nîne: \(owner) hîn jî têketineke barkirinê ya neçareserkirî ji bo \(load) heye. Vê pelê kontrol bike an pirtûkxaneyê bihêle.",
+                        "لابردنی بە سەلامەتی ناکرێت: \(owner) هێشتا تۆمارێکی بارکردنی چارەسەرنەکراوی هەیە بۆ \(load). ئەم فایلە بپشکنە یان کتێبخانەکە بیھێڵە.")
+        }
+        let remainingPrefix = "A remaining dependency still loads the selected library: "
+        if detail.hasPrefix(remainingPrefix), let (owner, load) = pair(String(detail.dropFirst(remainingPrefix.count))) {
+            return text("Cannot remove: \(owner) still loads the selected library (\(load)).",
+                        "ما فينا نشيل: الملف \(owner) لسا يحمّل المكتبة المختارة (\(load)).",
+                        "Entfernen nicht möglich: \(owner) lädt die gewählte Bibliothek weiterhin (\(load)).",
+                        "Rakirin nabe: \(owner) hîn jî pirtûkxaneya hilbijartî bar dike (\(load)).",
+                        "لابردن ناکرێت: \(owner) هێشتا کتێبخانەی هەڵبژێردراو بار دەکات (\(load)).")
+        }
+        let ambiguousPrefix = "Unresolved dependency matches more than one selected library: "
+        if detail.hasPrefix(ambiguousPrefix), let (owner, load) = pair(String(detail.dropFirst(ambiguousPrefix.count))) {
+            return text("Cannot remove safely: \(owner) has an inherited load entry for \(load) that matches more than one selected library. Deselect one of them and try again.",
+                        "ما فينا نشيل بأمان: الملف \(owner) فيه مدخل تحميل موروث (\(load)) يطابق أكتر من مكتبة مختارة. ألغِ اختيار واحدة وجرّب مرة تانية.",
+                        "Sicheres Entfernen nicht möglich: \(owner) hat einen geerbten Ladeeintrag für \(load), der zu mehr als einer gewählten Bibliothek passt. Wähle eine ab und versuche es erneut.",
+                        "Rakirina ewle nîne: \(owner) têketineke barkirinê ya mîrasî ji bo \(load) heye ku bi zêdetir ji pirtûkxaneyek hilbijartî re tê. Yekê hilbijartinê betal bike û dîsa biceribîne.",
+                        "لابردنی بە سەلامەتی ناکرێت: \(owner) تۆمارێکی بارکردنی بۆماوەیی هەیە بۆ \(load) کە لەگەڵ زیاتر لە کتێبخانەیەکی هەڵبژێردراو دەگونجێت. یەکێک لە هەڵبژاردنەکان لابەرە و دووبارە هەوڵ بدە.")
+        }
+        let dynamicPrefix = "Detectable dynamic loading may reference selected library: "
+        if detail.hasPrefix(dynamicPrefix), let (owner, load) = pair(String(detail.dropFirst(dynamicPrefix.count))) {
+            return text("Cannot remove: \(owner) may load the selected library dynamically (\(load)).",
+                        "ما فينا نشيل: الملف \(owner) ممكن يحمّل المكتبة المختارة ديناميكياً (\(load)).",
+                        "Entfernen nicht möglich: \(owner) lädt die gewählte Bibliothek möglicherweise dynamisch (\(load)).",
+                        "Rakirin nabe: \(owner) dibe ku pirtûkxaneya hilbijartî bi awayekî dînamîk bar bike (\(load)).",
+                        "لابردن ناکرێت: \(owner) ڕەنگە کتێبخانەی هەڵبژێردراو بە دینامیکی بار بکات (\(load)).")
+        }
+        if detail.contains("This library still has linked symbols. Removing it would break the app") {
+            return text("This library still has linked symbols. Removing it would break the app; keep it or rebuild the app without this dependency.",
+                        "هاي المكتبة لسا فيها رموز مرتبطة. شيلها بيكسر التطبيق؛ خليها أو أعد بناء التطبيق بدون هاي الاعتمادية.",
+                        "Diese Bibliothek enthält noch verknüpfte Symbole. Ihr Entfernen würde die App beschädigen; behalte sie oder baue die App ohne diese Abhängigkeit neu.",
+                        "Ev pirtûkxane hîn jî sembolên girêdayî heye. Rakirina wê sepanê bigihîne; wê bihêle an sepanê bêyî vê girêdanê ji nû ve ava bike.",
+                        "ئەم کتێبخانە هێشتا هێمای گرێدراوی هەیە. لابردنی ئەپەکە تێکدەدات؛ بیھێڵە یان ئەپەکە بەبێ ئەم پێداویستییە دووبارە دروست بکە.")
+        }
+        return nil
     }
 
     /// Extract only bounded size/unit data from Rust limit messages, never archive paths.

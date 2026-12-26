@@ -616,6 +616,87 @@ fn validate_expected_targets(app:&Path, edits:&[Edit])->Result<()> {
  }
  Ok(())
 }
+fn unresolved_alias_matches(candidate:&str,load_path:&str)->bool {
+ let Some(rest)=load_path.strip_prefix("@rpath/") else {return false};
+ if rest.is_empty(){return false}
+ rest==candidate||candidate.ends_with(&format!("/{rest}"))
+}
+/// Read-only scan: which of `removed` load-command names actually have symbols bound
+/// to them in this Mach-O (symbol table, dyld bind opcodes, chained fixups).
+fn symbol_bindings_to(d:&[u8],removed:&HashSet<String>)->Result<Vec<String>> {
+ if removed.is_empty(){return Ok(Vec::new())}
+ let mut found:HashSet<String>=HashSet::new();
+ for(a,b) in ranges(d)? {
+  let s=&d[a..b];if s.len()<32||s[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}
+  let cmds=commands(s)?;
+  let mut ordinals:Vec<Option<String>>=vec![None];
+  for c in cmds.iter().filter(|c|load(c.kind)) {
+   let name=c.name.as_ref().filter(|n|removed.contains(*n)).cloned();
+   ordinals.push(name);
+  }
+  for c in &cmds {
+   match c.kind {
+    0x22|0x80000022=>{
+     if c.size<48{return Err("Short dyld info".into())}
+     for off in [16usize,24,32] {
+      let start=u32at(s,c.at+off)? as usize;let len=u32at(s,c.at+off+4)? as usize;
+      if len==0{continue}
+      let end=start.checked_add(len).ok_or("Bind overflow")?;
+      if start<32||end>s.len(){return Err("Bind metadata outside binary".into())}
+      let mut p=start;let mut cur:Option<u64>=Some(0);
+      while p<end {
+       let op=s[p];p+=1;
+       match op&0xf0 {
+        0x00=>{cur=Some(0)},
+        0x10=>{cur=Some((op&15) as u64)},
+        0x20=>{cur=Some(uleb(s,&mut p,end)?)},
+        0x30=>{cur=None},
+        0x40=>{while p<end&&s[p]!=0{p+=1}if p>=end{return Err("Unterminated bind symbol".into())}p+=1},
+        0x50=>{},
+        0x60=>{while p<end{let x=s[p];p+=1;if x&128==0{break}}},
+        0x70|0x80=>{uleb(s,&mut p,end)?;},
+        0x90|0xa0|0xb0|0xc0=>{
+         if let Some(old)=cur{if let Some(name)=ordinals.get(old as usize).cloned().flatten(){found.insert(name);}}
+         if matches!(op&0xf0,0xa0|0xc0){uleb(s,&mut p,end)?;}
+         if op&0xf0==0xc0{uleb(s,&mut p,end)?;}
+        },
+        _=>return Err("Threaded or unknown dyld binding format cannot safely reorder libraries".into()),
+       }
+      }
+     }
+    },
+    0x80000034=>{
+     if c.size<16{return Err("Short chained fixups command".into())}
+     let start=u32at(s,c.at+8)? as usize;let len=u32at(s,c.at+12)? as usize;
+     if len==0{continue}
+     let end=start.checked_add(len).ok_or("Import overflow")?;
+     if len<28||start<32||end>s.len(){return Err("Chained imports outside metadata".into())}
+     let table=start.checked_add(u32at(s,start+8)? as usize).ok_or("Import overflow")?;
+     let count=u32at(s,start+16)? as usize;let format=u32at(s,start+20)?;
+     let stride=match format{1=>4usize,2=>8,3=>16,_=>return Err("Unsupported chained import format".into())};
+     if table<start+28||count>1000000||table.checked_add(count*stride).ok_or("Import overflow")?>end{return Err("Chained imports outside metadata".into())}
+     for i in 0..count {
+      let p=table+i*stride;
+      let old=if format==3{word(s,p,8,true)?&65535}else{(u32at(s,p)? as u64)&255};
+      if old>0{if let Some(name)=ordinals.get(old as usize).cloned().flatten(){found.insert(name);}}
+     }
+    },
+    0x2=>{
+     if c.size<24{return Err("Short symbol command".into())}
+     let start=u32at(s,c.at+8)? as usize;let n=u32at(s,c.at+12)? as usize;
+     if n>10000000||start.checked_add(n*16).ok_or("Symbol overflow")?>s.len()||(n>0&&start<32){return Err("Invalid symbol table".into())}
+     for i in 0..n {
+      let p=start+i*16;let ty=s[p+4];if ty&0xe0!=0||!matches!(ty&0xe,0|0xc){continue}
+      let old=s[p+7] as u64;
+      if old>0&&old<0xfe{if let Some(name)=ordinals.get(old as usize).cloned().flatten(){found.insert(name);}}
+     }
+    },
+    _=>{},
+   }
+  }
+ }
+ let mut out:Vec<String>=found.into_iter().collect();out.sort();Ok(out)
+}
 /// Explicit removals select a bundled binary, not just one incoming edge.
 /// Every referring owner is rewritten in the disposable staged app. Dependencies
 /// of the selected binary are never recursively removed.
@@ -659,8 +740,54 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
    if !e.removed.contains(&edge.load_path){e.removed.push(edge.load_path.clone());}
   }else{planned.push(Edit{owner:edge.owner.clone(),removed:vec![edge.load_path.clone()],..Edit::default()})}
  }
- let (runtime,runtime_patch)=runtime_libraries::plan(&app,&original,&planned)?;
  let mut patches=BTreeMap::new();
+ // Inherited @rpath loads cannot be resolved statically by resolve(). When such an
+ // unresolved load command uniquely names a selected library (component suffix
+ // match, e.g. @rpath/CydiaSubstrate.framework/CydiaSubstrate for a selected
+ // Frameworks/CydiaSubstrate.framework/CydiaSubstrate), plan to remove it from its
+ // owner together with the library so no dangling load command survives. An
+ // ambiguous match fails with the exact owner and load path.
+ if !candidates.is_empty() {
+  for p in binaries(&app)? {
+   let rel=p.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 owner")?.to_owned();
+   if candidates.contains(&rel)||rel==runtime_libraries::OWNER{continue}
+   let d=read_macho(&p)?;let mut extra:Vec<String>=Vec::new();
+   for(a,b) in ranges(&d)? {
+    let slice=&d[a..b];if slice.len()<32||slice[..4]!=[0xcf,0xfa,0xed,0xfe]{continue}
+    let cmds=commands(slice)?;
+    for c in cmds.iter().filter(|c|load(c.kind)) {
+     let n=c.name.as_ref().unwrap();
+     if system(n)||!n.starts_with("@rpath/"){continue}
+     if resolve(&app,&p,n,&cmds)?.is_some(){continue}
+     let matched:Vec<&String>=candidates.iter().filter(|cand|unresolved_alias_matches(cand,n)).collect();
+     if matched.len()>1{return Err(format!("Unresolved dependency matches more than one selected library: {rel} -> {n}").into())}
+     if matched.len()==1&&!extra.contains(n){extra.push(n.clone())}
+    }
+   }
+   if extra.is_empty(){continue}
+   if let Some(e)=planned.iter_mut().find(|e|e.owner==rel) {
+    if extra.iter().any(|n|e.disabled.contains(n)||e.order.contains(n)){return Err("Selected library has conflicting keep, disable or order edits".into())}
+    for n in extra {if !e.removed.contains(&n){e.removed.push(n)}}
+   } else {
+    planned.push(Edit{owner:rel,removed:extra,..Edit::default()})
+   }
+  }
+ }
+ // Real symbol dependency check before any edit: a surviving Mach-O whose symbols
+ // are bound to a selected library (nlist, dyld bind opcodes or chained fixups) must
+ // not lose its load command — dyld would crash at launch.
+ if !candidates.is_empty() {
+  for p in binaries(&app)? {
+   let rel=p.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 owner")?.to_owned();
+   if candidates.contains(&rel){continue}
+   let removed:HashSet<String>=planned.iter().filter(|e|e.owner==rel).flat_map(|e|e.removed.iter().cloned()).collect();
+   if removed.is_empty(){continue}
+   let d=read_macho(&p)?;
+   let bound=symbol_bindings_to(&d,&removed)?;
+   if let Some(name)=bound.first(){return Err(format!("Linked symbols still bind to the selected library: {rel} -> {name}").into())}
+  }
+ }
+ let (runtime,runtime_patch)=runtime_libraries::plan(&app,&original,&planned)?;
  for edit in &planned {
   if edit.owner==runtime_libraries::OWNER||edit.owner=="Frameworks"||candidates.contains(&edit.owner){continue}
   if !original.iter().any(|l|l.owner==edit.owner){return Err("Unknown library owner".into())}
@@ -682,8 +809,18 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
     let cmds=commands(slice)?;
     for c in cmds.iter().filter(|c|load(c.kind)) {
      let n=c.name.as_ref().unwrap();if system(n){continue}
-     let target=resolve(&app,&p,n,&cmds)?.ok_or("Unresolved dependency prevents safe binary removal")?;
-     if candidates.contains(&target){return Err("A remaining dependency still loads the selected library".into())}
+     match resolve(&app,&p,n,&cmds)? {
+      Some(target)=>if candidates.contains(&target){return Err(format!("A remaining dependency still loads the selected library: {rel} -> {n}").into())},
+      None=>{
+       // An inherited @rpath entry that could still name a selected library must fail
+       // closed with exact details. Unrelated unresolved entries (e.g. @rpath swift
+       // libraries resolved by a loader rpath) cannot point at a deleted file, so they
+       // no longer block removal outright.
+       if candidates.iter().any(|cand|unresolved_alias_matches(cand,n)){
+        return Err(format!("Unresolved dependency prevents safe binary removal: {rel} -> {n}").into())
+       }
+      },
+     }
     }
     // Detect literal dynamic loading conservatively. Computed/encrypted paths
     // cannot be proven absent by static analysis; no runtime guarantee is made.
@@ -693,7 +830,7 @@ pub(super) fn remove_selected_binaries(app:&Path,edits:&[Edit])->Result<()> {
     if contains(b"dlopen")||contains(b"NSCreateObjectFileImageFromFile") {
      for target in &candidates {
       let base=target.rsplit('/').next().unwrap();
-      if contains(base.as_bytes()){return Err("Detectable dynamic loading may reference selected library".into())}
+      if contains(base.as_bytes()){return Err(format!("Detectable dynamic loading may reference selected library: {rel} -> {base}").into())}
      }
     }
    }
@@ -816,6 +953,68 @@ mod tests {
   let e:Edit=serde_json::from_str(r#"{"owner":"Main","removed":[],"order":[]}"#).unwrap();assert!(e.disabled.is_empty());
  }
  #[test] fn threaded_bind_and_resize_fail_closed(){let mut d=linked();d[1024]=0xd0;assert!(rewrite(&d,&edit(&["@rpath/Unused.dylib"],&[])).unwrap_err().contains("Threaded"));assert!(replace_uleb(&mut [0;2],0,2,1).is_err());}
+ #[test] fn unresolved_inherited_rpath_alias_is_removed_with_selected_library(){
+  let p=root();
+  let sel="@executable_path/Frameworks/CydiaSubstrate.framework/CydiaSubstrate";
+  fs::create_dir_all(p.join("Frameworks/CydiaSubstrate.framework")).unwrap();
+  fs::create_dir_all(p.join("Frameworks/Other.framework")).unwrap();
+  fs::write(p.join("Main"),fixture(&[(0xc,sel),(0xc,"/usr/lib/libSystem.B.dylib")],&[])).unwrap();
+  fs::write(p.join("Frameworks/Other.framework/Other"),fixture(&[(0xc,"@rpath/CydiaSubstrate.framework/CydiaSubstrate")],&[])).unwrap();
+  fs::write(p.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate"),fixture(&[],&[])).unwrap();
+  let rows=inventory(&p).unwrap();
+  let row=rows.iter().find(|r|r.owner=="Main"&&r.load_path==sel).unwrap();
+  remove_selected_binaries(&p,&[selection(row)]).unwrap();
+  assert!(!p.join("Frameworks/CydiaSubstrate.framework/CydiaSubstrate").exists());
+  assert!(names(&fs::read(p.join("Frameworks/Other.framework/Other")).unwrap()).is_empty(),"inherited @rpath alias removed with the library");
+  assert_eq!(names(&fs::read(p.join("Main")).unwrap()),vec!["/usr/lib/libSystem.B.dylib"].into_iter().map(String::from).collect::<Vec<_>>());
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn ambiguous_unresolved_alias_names_owner_and_load_path(){
+  let p=root();
+  fs::create_dir_all(p.join("Frameworks/Other.framework")).unwrap();fs::create_dir_all(p.join("Other")).unwrap();
+  let lib=fixture(&[],&[]);
+  fs::write(p.join("Main"),fixture(&[(0xc,"@executable_path/Frameworks/Dup.dylib"),(0xc,"@executable_path/Other/Dup.dylib")],&[])).unwrap();
+  fs::write(p.join("Frameworks/Dup.dylib"),&lib).unwrap();fs::write(p.join("Other/Dup.dylib"),&lib).unwrap();
+  fs::write(p.join("Frameworks/Other.framework/Other"),fixture(&[(0xc,"@rpath/Dup.dylib")],&[])).unwrap();
+  let rows=inventory(&p).unwrap();
+  let edits:Vec<_>=rows.iter().filter(|r|r.owner=="Main").map(selection).collect();
+  let before=snapshot(&p);
+  let err=remove_selected_binaries(&p,&edits).unwrap_err();
+  assert!(err.contains("more than one selected library"),"{err}");
+  assert!(err.contains("Frameworks/Other.framework/Other -> @rpath/Dup.dylib"),"{err}");
+  assert_eq!(snapshot(&p),before);
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn symbol_binding_refuses_removal_with_owner_and_library(){
+  let p=root();
+  let load="@executable_path/Frameworks/Bound.dylib";
+  let mut dyld=cmd(0x80000022,48);
+  put32(&mut dyld,16,2000);put32(&mut dyld,20,2);
+  let mut main=fixture(&[(0xc,load),(0xc,"/usr/lib/libSystem.B.dylib")],&[dyld,cmd(2,24)]);
+  main[2000]=0x11;main[2001]=0x90; // bind ordinal 1 = Bound.dylib
+  fs::write(p.join("Main"),&main).unwrap();
+  fs::write(p.join("Frameworks/Bound.dylib"),fixture(&[],&[])).unwrap();
+  let rows=inventory(&p).unwrap();
+  let row=rows.iter().find(|r|r.owner=="Main"&&r.load_path==load).unwrap();
+  let before=snapshot(&p);
+  let err=remove_selected_binaries(&p,&[selection(row)]).unwrap_err();
+  assert!(err.contains("Linked symbols still bind to the selected library"),"{err}");
+  assert!(err.contains("Main -> @executable_path/Frameworks/Bound.dylib"),"{err}");
+  assert_eq!(snapshot(&p),before);
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn unrelated_unresolved_rpath_does_not_block_selected_removal(){
+  let p=root();
+  let load="@executable_path/Frameworks/Selected.dylib";
+  fs::write(p.join("Main"),fixture(&[(0xc,load),(0xc,"@rpath/libswiftCore.dylib")],&[])).unwrap();
+  fs::write(p.join("Frameworks/Selected.dylib"),fixture(&[],&[])).unwrap();
+  let rows=inventory(&p).unwrap();
+  let row=rows.iter().find(|r|r.owner=="Main"&&r.load_path==load).unwrap();
+  remove_selected_binaries(&p,&[selection(row)]).unwrap();
+  assert!(!p.join("Frameworks/Selected.dylib").exists());
+  assert_eq!(names(&fs::read(p.join("Main")).unwrap()),vec!["@rpath/libswiftCore.dylib".to_string()]);
+  fs::remove_dir_all(p).unwrap();
+ }
 }
 
 #[cfg(test)]

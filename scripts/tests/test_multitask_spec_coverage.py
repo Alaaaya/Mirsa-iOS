@@ -75,7 +75,8 @@ SPEC = {
     "11 switcher styles (.classic default, Spatial Liquid Glass, Cover Flow) + multi-select open methods": {
         "xctest": ["testSwitcherStyleDefaultsToClassicAndResolvesStoredValues", "testGlassDeckTokensStayInRange",
                    "testOpenMethodsDefaultIsHandleOnlyAndMultiSelect", "testOpenMethodsToggleKeepsOneTrigger",
-                   "testBubbleSnapsToNearestSideAndRemembersPosition", "testBottomSwipeHoldVersusQuickSwipeClassification"],
+                   "testBubbleSnapsToNearestSideAndRemembersPosition", "testBottomSwipeHoldVersusQuickSwipeClassification",
+                   "testGuestFlushOrderAndIdempotency"],
         "gates": ["test_spatial_coverflow_styles_and_open_methods", "test_localization_ar_en_for_every_key"],
     },
 }

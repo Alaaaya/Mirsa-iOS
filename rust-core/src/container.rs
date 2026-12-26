@@ -11,7 +11,9 @@
 //!      not have to reserve 4 GB of address space for the image
 //!   5. rewrite `@executable_path` -> `@loader_path` in LC_RPATH / dylib load
 //!      commands (inside a dylib, @executable_path would point at AirCard)
-//!   6. add an LC_ID_DYLIB command when the header has room for it
+//!   6. add an LC_ID_DYLIB command when the header has room for it (best effort:
+//!      an existing LC_ID_DYLIB is kept exactly as it is, and a header without
+//!      enough zeroed padding is left without one so compressed headers still work)
 //! Embedded frameworks/dylibs are only collected for re-signing.
 
 use std::path::{Path, PathBuf};
@@ -208,10 +210,17 @@ pub fn patch_main_executable(mut d: Vec<u8>) -> Result<Vec<u8>, String> {
         let cmds_end = 32 + sizeofcmds;
         // keep 16 spare bytes for an LC_CODE_SIGNATURE the signer may add
         let reserve = if has_sig { 0 } else { 16 };
-        if first_section_fileoff != usize::MAX && cmds_end + size + reserve <= first_section_fileoff {
-            if d[cmds_end..cmds_end + size].iter().any(|&b| b != 0) {
-                return Err("no free header space for LC_ID_DYLIB".into());
-            }
+        // Best effort only: a missing LC_ID_DYLIB does not stop dlopen() or our
+        // ad-hoc signer, and some compressed headers (no zeroed padding after the
+        // load commands) have no room. Never overwrite non-zero header bytes and
+        // never fail the conversion just because the command cannot be added.
+        let fits = first_section_fileoff != usize::MAX
+            && cmds_end
+                .checked_add(size)
+                .and_then(|end| end.checked_add(reserve))
+                .map_or(false, |end| end <= first_section_fileoff && end <= d.len());
+        let zeroed = fits && d[cmds_end..cmds_end + size].iter().all(|&b| b == 0);
+        if zeroed {
             wr32(&mut d, cmds_end, LC_ID_DYLIB);
             wr32(&mut d, cmds_end + 4, size as u32);
             wr32(&mut d, cmds_end + 8, 24); // name offset
@@ -221,10 +230,11 @@ pub fn patch_main_executable(mut d: Vec<u8>) -> Result<Vec<u8>, String> {
             d[cmds_end + 24..cmds_end + 24 + name.len()].copy_from_slice(name);
             wr32(&mut d, 16, (ncmds + 1) as u32);
             wr32(&mut d, 20, (sizeofcmds + size) as u32);
-        } else {
-            return Err("not enough Mach-O header space to add LC_ID_DYLIB".into());
         }
+        // else: no header room — leave the load commands untouched (no LC_ID_DYLIB).
     }
+    // has_id == true: the existing LC_ID_DYLIB is never rewritten; its original
+    // install name stays exactly as the guest app shipped it.
     Ok(d)
 }
 
@@ -402,6 +412,84 @@ mod tests {
         prepare_bundle(&app).unwrap();
         assert_eq!(std::fs::read(&result.executable).unwrap(), out);
         std::fs::remove_dir_all(app).unwrap();
+    }
+
+    #[test]
+    fn skips_id_dylib_when_header_padding_is_not_zeroed() {
+        // Compressed headers (some App Store frameworks, e.g. Snapchat's) have no
+        // zeroed padding right after the load commands. The conversion must still
+        // succeed, keep non-zero bytes untouched and add no LC_ID_DYLIB.
+        let mut d = fake_exe();
+        let cmds_end = 32 + rd32(&d, 20) as usize;
+        for b in &mut d[cmds_end..0x1000] {
+            *b = 0xCC;
+        }
+        let ncmds_before = rd32(&d, 16);
+        let sizeofcmds_before = rd32(&d, 20);
+        let out = patch_main_executable(d).unwrap();
+        assert_eq!(rd32(&out, 12), MH_DYLIB);
+        assert_eq!(rd32(&out, 16), ncmds_before, "no load command added");
+        assert_eq!(rd32(&out, 20), sizeofcmds_before, "sizeofcmds unchanged");
+        assert!(out[cmds_end..0x1000].iter().all(|&b| b == 0xCC), "non-zero header bytes untouched");
+        let mut off = 32usize;
+        for _ in 0..rd32(&out, 16) {
+            assert_ne!(rd32(&out, off), LC_ID_DYLIB);
+            off += rd32(&out, off + 4) as usize;
+        }
+        // Existing load commands and the __PAGEZERO shrink still applied.
+        assert!(String::from_utf8_lossy(&out).contains("@loader_path/Frameworks"));
+        assert_eq!(rd64(&out, 32 + 24), 0x1_0000_0000 - 0x4000);
+    }
+
+    #[test]
+    fn skips_id_dylib_when_no_header_space_is_left() {
+        let mut d = fake_exe();
+        let cmds_end = 32 + rd32(&d, 20) as usize;
+        // __TEXT's only section starts right at the end of the load commands.
+        wr32(&mut d, 32 + 72 + 72 + 48, cmds_end as u32);
+        let ncmds_before = rd32(&d, 16);
+        let out = patch_main_executable(d).unwrap();
+        assert_eq!(rd32(&out, 12), MH_DYLIB);
+        assert_eq!(rd32(&out, 16), ncmds_before);
+        let mut off = 32usize;
+        for _ in 0..rd32(&out, 16) {
+            assert_ne!(rd32(&out, off), LC_ID_DYLIB);
+            off += rd32(&out, off + 4) as usize;
+        }
+    }
+
+    #[test]
+    fn keeps_existing_id_dylib_name_untouched() {
+        // A guest main executable that already carries LC_ID_DYLIB keeps its
+        // original install name byte for byte.
+        let mut d = fake_exe();
+        let mut off = 32 + rd32(&d, 20) as usize;
+        let original = b"@rpath/OriginalSnapchatApp.dylib\0";
+        let size = (24 + original.len() + 7) & !7;
+        wr32(&mut d, off, LC_ID_DYLIB);
+        wr32(&mut d, off + 4, size as u32);
+        wr32(&mut d, off + 8, 24);
+        wr32(&mut d, off + 12, 2);
+        wr32(&mut d, off + 16, 0x1_0000);
+        wr32(&mut d, off + 20, 0x1_0000);
+        d[off + 24..off + 24 + original.len()].copy_from_slice(original);
+        wr32(&mut d, 16, rd32(&d, 16) + 1);
+        wr32(&mut d, 20, rd32(&d, 20) + size as u32);
+        let command_before = d[off..off + size].to_vec();
+        let out = patch_main_executable(d).unwrap();
+        assert_eq!(rd32(&out, 12), MH_DYLIB);
+        let mut cur = 32usize;
+        let mut ids = 0;
+        for _ in 0..rd32(&out, 16) {
+            let csize = rd32(&out, cur + 4) as usize;
+            if rd32(&out, cur) == LC_ID_DYLIB {
+                ids += 1;
+                assert_eq!(&out[cur..cur + csize], &command_before[..]);
+            }
+            cur += csize;
+        }
+        assert_eq!(ids, 1, "existing LC_ID_DYLIB kept once, no second one added");
+        assert!(!String::from_utf8_lossy(&out).contains("MirsaGuest.dylib"));
     }
 
     #[test]

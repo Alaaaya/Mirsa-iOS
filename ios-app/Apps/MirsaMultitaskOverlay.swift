@@ -86,6 +86,7 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
     private let topPill = MTTopPillView()
     private var panStarts: [ObjectIdentifier: Date] = [:]
     private var holdFired: Set<ObjectIdentifier> = []
+    private var isLeaving = false
     private var switcher: MTSwitcherView?
     private var liveTimer: Timer?
     private var keyObserver: NSObjectProtocol?
@@ -497,19 +498,72 @@ final class MTOverlayController: UIViewController, UIGestureRecognizerDelegate {
     // MARK: Ending this process
 
     private func leave() {
+        guard !isLeaving else { return }
+        isLeaving = true
         liveTimer?.invalidate()
         liveTimer = nil
         switcher?.showLeaving(MTStrings.t(.switching, language))
-        MirsaGuestEndedDeliberately()
-        let queued = context.hostBundleID.withCString { MirsaMultitaskRelaunchHost($0) } != 0
-        // If LaunchServices refuses or never answers, say how to come back; the pending
-        // switch stays valid for MTPendingLaunch.maxAge.
-        DispatchQueue.main.asyncAfter(deadline: .now() + (queued ? 4 : 0.2)) { [weak self] in
+
+        // Graceful guest flush: the guest gets the normal in-process lifecycle it would
+        // see when an app goes to the background and terminates, so it can save its own
+        // state before this process ends. Standard notifications only: no new App ID,
+        // no entitlement changes, container data is never touched.
+        var plan = MTGuestFlushPlan()
+        let steps = plan.begin()
+        for step in steps where step != .willTerminate && step != .synchronizeDefaults {
+            postGuestLifecycle(step)
+        }
+
+        // Short settle delay so synchronous / main-queue observers of the background
+        // notifications run before the host relaunch or exit.
+        DispatchQueue.main.asyncAfter(deadline: .now() + MTGuestFlushPlan.settleDelay) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.switcher?.showLeaving(MTStrings.t(.returnFailed, self.language))
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { exit(0) }
+                for step in steps where step == .willTerminate || step == .synchronizeDefaults {
+                    self.postGuestLifecycle(step)
+                }
+                MirsaGuestEndedDeliberately()
+                let queued = self.context.hostBundleID.withCString { MirsaMultitaskRelaunchHost($0) } != 0
+                // If LaunchServices refuses or never answers, say how to come back; the pending
+                // switch stays valid for MTPendingLaunch.maxAge.
+                DispatchQueue.main.asyncAfter(deadline: .now() + (queued ? MTGuestFlushPlan.relaunchDelay : 0.2)) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.switcher?.showLeaving(MTStrings.t(.returnFailed, self.language))
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { exit(0) }
+                    }
+                }
             }
+        }
+    }
+
+    /// Active scenes the guest app can see right now (its own window scene included).
+    private func activeWindowScenes() -> [UIWindowScene] {
+        var scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive }
+        if let own = view.window?.windowScene, !scenes.contains(where: { $0 === own }) {
+            scenes.append(own)
+        }
+        return scenes
+    }
+
+    /// One step of the graceful guest flush (see MTGuestFlushPlan).
+    private func postGuestLifecycle(_ step: MTGuestFlushStep) {
+        let center = NotificationCenter.default
+        let app = UIApplication.shared
+        switch step {
+        case .willResignActive:
+            center.post(name: UIApplication.willResignActiveNotification, object: app)
+        case .scenesWillDeactivate:
+            activeWindowScenes().forEach { center.post(name: UIScene.willDeactivateNotification, object: $0) }
+        case .didEnterBackground:
+            center.post(name: UIApplication.didEnterBackgroundNotification, object: app)
+        case .scenesDidEnterBackground:
+            activeWindowScenes().forEach { center.post(name: UIScene.didEnterBackgroundNotification, object: $0) }
+        case .willTerminate:
+            center.post(name: UIApplication.willTerminateNotification, object: app)
+        case .synchronizeDefaults:
+            UserDefaults.standard.synchronize()
         }
     }
 }
