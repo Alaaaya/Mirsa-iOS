@@ -14,3 +14,9 @@
 "افتح تطبيق في ${applicationName}" = "ئەپێک لە ${applicationName} بکەرەوە";
 "Install IPA with ${applicationName}" = "IPA بە ${applicationName} دابمەزرێنە";
 "ثبّت IPA مع ${applicationName}" = "IPA بە ${applicationName} دابمەزرێنە";
+"Renew everything with ${applicationName}" = "هەموو شتێک لەگەڵ ${applicationName} نوێ بکەرەوە";
+"جدد كلشي مع ${applicationName}" = "هەموو شتێک لەگەڵ ${applicationName} نوێ بکەرەوە";
+"Renew Mirsa with ${applicationName}" = "میرسا لەگەڵ ${applicationName} نوێ بکەرەوە";
+"جدد مرسى مع ${applicationName}" = "میرسا لەگەڵ ${applicationName} نوێ بکەرەوە";
+"جدد مرسى بـ${applicationName}" = "میرسا لەگەڵ ${applicationName} نوێ بکەرەوە";
+"Renew Mirsa itself with ${applicationName}" = "میرسا لەگەڵ ${applicationName} نوێ بکەرەوە";

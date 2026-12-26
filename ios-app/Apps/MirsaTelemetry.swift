@@ -265,6 +265,11 @@ final class MirsaTelemetryStore {
         lock.lock(); defer { lock.unlock() }
         return data.crashes.filter { $0.bundleID == nil && data.manualAssociations[$0.id] == nil }
     }
+    /// All stored crashes, newest first (redacted by the caller before display or send).
+    func allCrashes() -> [MirsaCrashReport] {
+        lock.lock(); defer { lock.unlock() }
+        return data.crashes.sorted { ($0.date ?? .distantPast) > ($1.date ?? .distantPast) }
+    }
     func clear(bundleID: String) {
         lock.lock(); defer { lock.unlock() }
         data.launches.removeAll { $0.bundleID == bundleID }

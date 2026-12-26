@@ -41,6 +41,7 @@ struct MirsaApp: App {
         // Apps tab: background refresh of sideloaded apps must be registered
         // before launch finishes.
         AppsStore.registerBackgroundTask()
+        MirsaAIController.shared.start()
         MirsaNotifications.register()
         StoreWishlistNotifications.register()
         StoreWishlistNotifications.schedule()
@@ -65,7 +66,13 @@ struct MirsaApp: App {
             .onOpenURL { url in
                 guard PortableBackup43Startup.failure == nil else { return }
                 if url.scheme?.lowercased() == "mirsa", !MirsaTokenHandoff.accepts(url) {
-                    Task { await AppsStore.shared.resumeAfterLocalDevVPN(vm: vm) }
+                    if MirsaExpiryWidgetStore.isRenewURL(url) {
+                        Task { @MainActor in
+                            await MirsaAIController.shared.enqueueWidgetRenewApproval(appID: MirsaExpiryWidgetStore.renewAppID(from: url))
+                        }
+                    } else {
+                        Task { await AppsStore.shared.resumeAfterLocalDevVPN(vm: vm) }
+                    }
                 }
                 if AppsStore.isSetupMode, OpenInTweak.accepts(url) { OpenInProjectCoordinator.shared.receive([url]) }
             }

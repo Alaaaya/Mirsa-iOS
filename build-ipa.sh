@@ -62,6 +62,11 @@ MP3_FRAMEWORK="build/Mirsa.app/Frameworks/SigningMP3Codec.framework"
 test -s "$MP3_FRAMEWORK/SigningMP3Codec"
 codesign --force --sign - "$MP3_FRAMEWORK"
 codesign --verify --strict "$MP3_FRAMEWORK"
+# Existing MirsaLiveActivity extension (widgets + live activities) shares the same own app group.
+if [ -d "build/Mirsa.app/PlugIns/MirsaLiveActivity.appex" ]; then
+    codesign --force --sign - --entitlements build/MirsaWallpaper.entitlements "build/Mirsa.app/PlugIns/MirsaLiveActivity.appex"
+    codesign --verify --strict "build/Mirsa.app/PlugIns/MirsaLiveActivity.appex"
+fi
 codesign --force --sign - --entitlements build/MirsaWallpaper.entitlements build/Mirsa.app
 codesign --verify --strict build/Mirsa.app
 codesign -d --entitlements :- build/Mirsa.app > build/wallpaper-signature.plist

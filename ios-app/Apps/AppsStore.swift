@@ -2912,6 +2912,7 @@ final class AppsStore: ObservableObject {
             let work = Task { @MainActor in
                 if GitHubWatcher.shared.autoInstall { await GitHubWatcher.shared.checkAll(install: true) }
                 await AutoUpdateRunner.runAll(vm: AppViewModel.shared)
+                await MirsaAIController.shared.backgroundTick()
                 let store = AppsStore.shared
                 let result: MirsaRenewalResult?
                 if store.autoRefresh, !Task.isCancelled, let vm = AppViewModel.shared {
@@ -2927,12 +2928,14 @@ final class AppsStore: ObservableObject {
 
     func scheduleBackgroundRefresh() {
         scheduleExpiryReminders()
-        guard (autoRefresh && (!apps.isEmpty || ownExpiry != nil)) || !GitHubWatcher.shared.sources.isEmpty else { return }
+        let aiNext = MirsaAIController.shared.nextScheduleDate()
+        guard (autoRefresh && (!apps.isEmpty || ownExpiry != nil)) || !GitHubWatcher.shared.sources.isEmpty || aiNext != nil else { return }
         let req = BGProcessingTaskRequest(identifier: Self.bgTaskID)
         req.requiresNetworkConnectivity = true
         // Aim for ~2 days before the soonest expiry; iOS decides the exact time.
         let soon = nextRenewal?.addingTimeInterval(-2 * 86_400) ?? Date().addingTimeInterval(86_400)
-        req.earliestBeginDate = max(Date().addingTimeInterval(3_600), soon)
+        let earliest = [soon, aiNext ?? soon].min() ?? soon
+        req.earliestBeginDate = max(Date().addingTimeInterval(600), earliest)
         try? BGTaskScheduler.shared.submit(req)
     }
 }

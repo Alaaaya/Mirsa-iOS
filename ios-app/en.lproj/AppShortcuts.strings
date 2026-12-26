@@ -14,3 +14,9 @@
 "افتح تطبيق في ${applicationName}" = "Open an app in ${applicationName}";
 "Install IPA with ${applicationName}" = "Install IPA with ${applicationName}";
 "ثبّت IPA مع ${applicationName}" = "Install IPA with ${applicationName}";
+"Renew everything with ${applicationName}" = "Renew everything with ${applicationName}";
+"جدد كلشي مع ${applicationName}" = "Renew everything with ${applicationName}";
+"Renew Mirsa with ${applicationName}" = "Renew Mirsa with ${applicationName}";
+"جدد مرسى مع ${applicationName}" = "Renew Mirsa with ${applicationName}";
+"جدد مرسى بـ${applicationName}" = "Renew Mirsa with ${applicationName}";
+"Renew Mirsa itself with ${applicationName}" = "Renew Mirsa with ${applicationName}";
