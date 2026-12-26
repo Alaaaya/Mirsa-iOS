@@ -980,6 +980,8 @@ struct ForgeChatThreadView: View {
         }
         .alert(ForgeChatText.reportThanks, isPresented: $reportDone) {}
         .sheet(isPresented: $showMirsaAIAudit) { MirsaAIAuditLogSheet(controller: mirsaAI) }
+        .onChange(of: mirsaAI.adminSheetUnlocked) { _, unlocked in if !unlocked { showMirsaAIAudit = false } }
+        .onChange(of: mirsaAI.canShowAdminUI) { _, allowed in if !allowed { showMirsaAIAudit = false } }
     }
 
     private var conversationMessageMenu: some View {
@@ -1034,6 +1036,8 @@ struct ForgeChatThreadView: View {
         .preference(key: ForgeChatComposerFocusKey.self, value: composerFocused)
         .onAppear {
             if shortID.isEmpty { shortID = String(ForgeClient.deviceID().prefix(8)) }
+            // Re-verify the server-side role from GET /v1/mirsa-ai/session on open.
+            Task { await mirsaAI.refreshServerSession() }
             #if DEBUG
             // Seed only the explicit no-network UI harness, never real drafts.
             if ForgeChatStore.fixture {
@@ -1229,17 +1233,30 @@ struct ForgeChatThreadView: View {
         .zIndex(1)
     }
 
-    /// Tiny quiet corner button: opens the private Audit Log sheet (who/what/when/result).
-    private var mirsaAuditLogButton: some View {
-        Button { showMirsaAIAudit = true } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(chatInk)
-                .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().stroke(chatRim, lineWidth: 0.5))
-                .frame(width: 44, height: 44).contentShape(Circle())
+    /// Quiet corner button, shown ONLY to a server-verified owner. Regular users
+    /// see strictly the Mirsa AI message input and replies: no audit icon, no
+    /// relay/token/Ping/Echo/tool UI and no admin affordance of any kind.
+    @ViewBuilder private var mirsaAuditLogButton: some View {
+        if mirsaAI.canShowAdminUI {
+            Button { openOwnerControls() } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(chatInk)
+                    .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(chatRim, lineWidth: 0.5))
+                    .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .accessibilityLabel(tr5("Owner Controls", "لوحة المالك", de: "Eigentümer-Steuerung", ckb: "کۆنترۆڵی خاوەن", kmr: "Kontrola xwedan"))
+            .accessibilityIdentifier("chat-mirsa-ai-audit")
         }
-        .accessibilityLabel(tr5("Audit Log", "السجل", de: "Protokoll", ckb: "تۆمار", kmr: "Tîmar"))
-        .accessibilityIdentifier("chat-mirsa-ai-audit")
+    }
+
+    /// Owner-gated flow: verify GET /v1/mirsa-ai/session says `owner` first, then
+    /// require Face ID / device biometric. Only when BOTH pass does the owner sheet open.
+    private func openOwnerControls() {
+        Task {
+            let allowed = await mirsaAI.verifyOwnerAccessWithBiometrics()
+            if allowed { showMirsaAIAudit = true }
+        }
     }
 
     /// Three explicit palettes. Unset preferences continue to follow scene appearance.
