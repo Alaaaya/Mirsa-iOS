@@ -133,7 +133,7 @@ enum MirsaAISourceWatcher {
                 bundleID: app.bundleID,
                 installedVersion: app.version,
                 availableVersion: candidate.version,
-                sourceName: candidate.sourceName
+                sourceName: candidate.source
             )
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
