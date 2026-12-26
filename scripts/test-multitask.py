@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Run every Mirsa Multitask model XCTest on iOS Simulator (portable XCTest on Linux).
+"""Run every Mirsa Multitask and Motion model XCTest on iOS Simulator (portable XCTest on Linux).
 
-Compiles the exact production model ios-app/Apps/MirsaMultitaskCore.swift with
-tests/MirsaMultitaskTests.swift. No app host, UIKit or network needed."""
+Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
+ios-app/Apps/MirsaMotionCore.swift with tests/MirsaMultitaskTests.swift and
+tests/MirsaMotionTests.swift. No app host, UIKit or network needed. (The branch-only
+Multitask compile check workflow is the repo's simulator test gate for feature
+branches, so it runs both model suites.)"""
 import json
 import os
 from pathlib import Path
@@ -15,13 +18,31 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests/MirsaMultitaskTests.swift"
 MODEL = ROOT / "ios-app/Apps/MirsaMultitaskCore.swift"
 TARGET = "MirsaMultitaskTests"
+MOTION_TESTS = ROOT / "tests/MirsaMotionTests.swift"
+MOTION_MODEL = ROOT / "ios-app/Apps/MirsaMotionCore.swift"
+MOTION_TARGET = "MirsaMotionTests"
 
 
-def test_names():
-    names = re.findall(r"^    func (test\w+)\(", TESTS.read_text(), re.MULTILINE)
+def test_names(path=TESTS):
+    return re.findall(r"^    func (test\w+)\(", path.read_text(), re.MULTILINE)
+
+
+def test_inventory():
+    """(test class, test name) for every Multitask model XCTest and, when present, Motion XCTest."""
+    pairs = [(TARGET, name) for name in test_names(TESTS)]
+    if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
+        pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
+    names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask XCTest inventory")
-    return names
+        raise RuntimeError("Expected unique, nonempty multitask/motion XCTest inventory")
+    return pairs
+
+
+def model_sources():
+    sources = [MODEL, TESTS]
+    if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
+        sources += [MOTION_MODEL, MOTION_TESTS]
+    return sources
 
 
 def simulator(inventory):
@@ -52,7 +73,7 @@ def project_spec():
         "settings": {"base": {"SWIFT_VERSION": "5.0", "CODE_SIGNING_ALLOWED": "NO"}},
         "targets": {TARGET: {
             "type": "bundle.unit-test", "platform": "iOS", "deploymentTarget": "18.0",
-            "sources": [{"path": str(MODEL)}, {"path": str(TESTS)}],
+            "sources": [{"path": str(source)} for source in model_sources()],
             "settings": {"base": {
                 "PRODUCT_BUNDLE_IDENTIFIER": "com.alaa.mirsa.multitask-tests",
                 "GENERATE_INFOPLIST_FILE": "YES", "TEST_HOST": "", "BUNDLE_LOADER": "",
@@ -134,19 +155,19 @@ def run_simulator(names):
 def run_portable(names):
     with tempfile.TemporaryDirectory(prefix="mirsa-multitask-") as temp:
         directory = Path(temp)
-        registrations = ",\n".join(f'("{name}", {TARGET}.{name})' for name in names)
+        registrations = ",\n".join(f'("{name}", {cls}.{name})' for cls, name in test_inventory())
         main = directory / "main.swift"
         main.write_text("import XCTest\nXCTMain([testCase([\n" + registrations + "\n])])\n")
         executable = directory / "tests"
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
-        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, str(MODEL), str(TESTS),
+        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, model_sources()),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
-        print(f"Portable XCTest: all {len(names)} multitask cases compiled and run", flush=True)
+        print(f"Portable XCTest: all {len(names)} multitask/motion cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":
-    names = test_names()
+    names = [name for _, name in test_inventory()]
     if platform.system() == "Darwin":
         run_simulator(names)
     else:

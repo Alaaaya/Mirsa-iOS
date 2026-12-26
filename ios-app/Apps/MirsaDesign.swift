@@ -270,23 +270,25 @@ enum MirsaFont {
 }
 
 enum MirsaMotion {
-    static let press = Animation.spring(response: 0.28, dampingFraction: 0.72)
-    static let appear = Animation.spring(response: 0.5, dampingFraction: 0.86)
-    static let select = Animation.spring(response: 0.35, dampingFraction: 0.82)
+    /// Settings › Motion: every role resolves from the selected style; Apple Soft keeps
+    /// the original spring timing. nil means "land instantly" (Off / Reduce Motion).
+    static var press: Animation? { animation(for: .press) }
+    static var appear: Animation? { animation(for: .appear) }
+    static var select: Animation? { animation(for: .select) }
     /// Grid ↔ list layout switch.
-    static let layout = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    static var layout: Animation? { animation(for: .layout) }
     /// Reduce Motion: every spring becomes a short ease with no bounce.
-    static let reduced = Animation.easeInOut(duration: 0.2)
+    static let reduced = Animation.easeInOut(duration: MirsaMotionPlan.reducedDuration)
 
     /// The spring, or the short ease when Reduce Motion is on.
-    static func resolved(_ animation: Animation, reduceMotion: Bool) -> Animation {
+    static func resolved(_ animation: Animation?, reduceMotion: Bool) -> Animation? {
         reduceMotion ? reduced : animation
     }
 
-    static let dockExpand = Animation.spring(response: 0.42, dampingFraction: 0.82)
+    static var dockExpand: Animation? { animation(for: .dockExpand) }
 
     /// Reduce Motion: no animation at all (nil), used by the dock expansion.
-    static func resolve(_ animation: Animation, reduceMotion: Bool) -> Animation? {
+    static func resolve(_ animation: Animation?, reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : animation
     }
 }
@@ -298,7 +300,8 @@ extension View {
     /// (Reduce Motion) keeps the plain push.
     @ViewBuilder
     func mirsaZoomSource<ID: Hashable>(id: ID, in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 18.0, *), let namespace {
+        if #available(iOS 18.0, *), let namespace,
+           MirsaMotionStore.currentStyle.preset.usesZoom {
             self.matchedTransitionSource(id: id, in: namespace)
         } else {
             self
@@ -308,7 +311,8 @@ extension View {
     /// Pushed screen that zooms from its `mirsaZoomSource` (iOS 18+); otherwise the default push.
     @ViewBuilder
     func mirsaZoomDestination<ID: Hashable>(id: ID, in namespace: Namespace.ID?) -> some View {
-        if #available(iOS 18.0, *), let namespace {
+        if #available(iOS 18.0, *), let namespace,
+           MirsaMotionStore.currentStyle.preset.usesZoom {
             self.navigationTransition(.zoom(sourceID: id, in: namespace))
         } else {
             self
@@ -418,13 +422,25 @@ struct MirsaAppear: ViewModifier {
     let delay: Double
     @State private var shown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MirsaMotionKeys.style) private var motionStyleRaw = MirsaMotionStyle.default.rawValue
+
     func body(content: Content) -> some View {
+        let style = MirsaMotionStyle.resolve(raw: motionStyleRaw)
+        let preset = MirsaMotionPlan.preset(style: style, reduceMotion: reduceMotion)
+        let still = shown || reduceMotion || preset.isInstant
         content
-            .opacity(shown || reduceMotion ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 10)
+            .opacity(still ? 1 : 0)
+            .offset(y: still ? 0 : CGFloat(preset.appearOffset))
+            .scaleEffect(still ? 1 : CGFloat(preset.appearScale))
+            .rotation3DEffect(.degrees(still ? 0 : preset.appearRotation), axis: (x: 1, y: 0, z: 0))
+            .blur(radius: still ? 0 : CGFloat(preset.blur))
             .onAppear {
                 guard !shown else { return }
-                withAnimation(MirsaMotion.appear.delay(delay)) { shown = true }
+                if reduceMotion || preset.isInstant {
+                    shown = true
+                    return
+                }
+                withAnimation(MirsaMotion.animation(for: .appear, reduceMotion: reduceMotion, style: style)?.delay(delay)) { shown = true }
             }
     }
 }
@@ -439,16 +455,27 @@ struct MirsaPressStyle: ButtonStyle {
     }
 }
 
-/// Press feedback body: scale + dim, or dim only under Reduce Motion.
+/// Press feedback body: style-driven scale/tilt, liquid-glass sheen and the living-touch
+/// tap ripple; dim only under Reduce Motion.
 private struct MirsaPressBody: View {
     let configuration: ButtonStyleConfiguration
     let scale: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(MirsaMotionKeys.style) private var motionStyleRaw = MirsaMotionStyle.default.rawValue
+    @AppStorage(MirsaMotionKeys.effects) private var motionEffectsRaw = MirsaMotionEffects.defaultSet.encoded
     var body: some View {
+        let style = MirsaMotionStyle.resolve(raw: motionStyleRaw)
+        let preset = MirsaMotionPlan.preset(style: style, reduceMotion: reduceMotion)
+        let effects = MirsaMotionEffects.effective(MirsaMotionEffects.resolve(raw: motionEffectsRaw), reduceMotion: reduceMotion)
+        let factor = CGFloat(MirsaMotionPlan.pressScaleFactor(style: style, reduceMotion: reduceMotion))
+        let pressed = configuration.isPressed
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
-            .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(MirsaMotion.resolved(MirsaMotion.press, reduceMotion: reduceMotion), value: configuration.isPressed)
+            .scaleEffect(pressed && !reduceMotion ? scale * factor : 1)
+            .rotation3DEffect(.degrees(pressed && !reduceMotion ? preset.tiltDegrees : 0), axis: (x: 1, y: 0, z: 0))
+            .opacity(pressed ? 0.88 : 1)
+            .overlay { if effects.contains(.livingTouch) { MirsaTapRipple(active: pressed) } }
+            .overlay { if preset.sheen && !reduceMotion { MirsaSheen(active: pressed) } }
+            .animation(MirsaMotion.resolved(MirsaMotion.press, reduceMotion: reduceMotion), value: pressed)
     }
 }
 

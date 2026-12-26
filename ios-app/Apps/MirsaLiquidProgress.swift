@@ -12,7 +12,13 @@ struct MirsaLiquidProgress: View {
 #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(MirsaMotionKeys.effects) private var motionEffectsRaw = MirsaMotionEffects.defaultSet.encoded
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+    /// Add-on «Living touch»: at 100% the percentage morphs into a checkmark.
+    private var livingTouchComplete: Bool {
+        MirsaMotionEffects.resolve(raw: motionEffectsRaw).contains(.livingTouch)
+    }
 
     private var fraction: Double? {
         guard let value, value.isFinite else { return nil }
@@ -39,7 +45,12 @@ struct MirsaLiquidProgress: View {
                         Canvas { context, size in
                             drawOrb(context: context, size: size, time: time)
                         }
-                        if let fraction, diameter >= 36 {
+                        if let fraction, fraction >= 0.999, livingTouchComplete {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: diameter * 0.28, weight: .bold))
+                                .foregroundStyle(.white)
+                                .transition(.scale.combined(with: .opacity))
+                        } else if let fraction, diameter >= 36 {
                             Text(fraction, format: .percent.precision(.fractionLength(0)))
                                 .font(.system(size: diameter * 0.22, weight: .bold, design: .rounded))
                                 .monospacedDigit().foregroundStyle(.white)
