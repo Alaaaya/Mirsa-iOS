@@ -282,6 +282,7 @@ struct LiquidTabBar: View {
     var onReselect: (() -> Void)? = nil
     var onHold: (() -> Void)? = nil
     @AppStorage(MirsaTheme.key) private var themeRaw = MirsaTheme.liquid.rawValue
+    @AppStorage(MirsaMotionKeys.effects) private var motionEffectsRaw = MirsaMotionEffects.defaultSet.encoded
     private var skin: MirsaTheme { MirsaTheme.from(themeRaw) }
     /// Light themes (Pearl, Vibrant) draw the light dock; the other themes keep the caller's choice.
     private var isLight: Bool { light || skin.isLight }
@@ -309,12 +310,23 @@ struct LiquidTabBar: View {
 
     private func tabButton(_ item: LiquidTabItem) -> some View {
         let selected = selection == item.tab
+        // Add-on «Hero transitions»: the selected tab's icon travels between tabs in the
+        // existing dock namespace instead of cross-fading.
+        let heroMotion = MirsaMotionEffects.has(MirsaMotionEffects.resolve(raw: motionEffectsRaw), .heroTransitions, reduceMotion: reduceMotion)
         return Button {
             if selection == item.tab { onReselect?() }
             else { withAnimation(MirsaMotion.resolved(MirsaMotion.select, reduceMotion: reduceMotion)) { selection = item.tab } }
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: item.icon)
+                Group {
+                    if heroMotion && selected {
+                        Image(systemName: item.icon)
+                            .matchedGeometryEffect(id: "dock-hero-icon", in: selectionGlass)
+                    } else {
+                        Image(systemName: item.icon)
+                    }
+                }
+                    .modifier(MirsaDynamicSymbol(trigger: selected ? 1 : 0))
                     .font(.system(size: 19, weight: selected ? .semibold : .regular))
                     .frame(height: 23)
                     .background {

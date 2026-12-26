@@ -593,6 +593,9 @@ struct AppsTab: View {
             header
             HeroCard(store: store, onSignIn: { showLogin = true }, onRefresh: refreshAll)
                 .mirsaAppear()
+                .mirsaDeckCard(cornerRadius: 26)
+                .mirsaParallax(depth: 5)
+                .mirsaPressReveal(cornerRadius: 26)
             statusWarnings
             segmentControl
                 .mirsaAppear(delay: 0.05)
@@ -687,8 +690,9 @@ struct AppsTab: View {
             .appsGlass(cornerRadius: 28)
         } else {
             LazyVGrid(columns: columns, spacing: 22) {
-                ForEach(currentApps) { app in
+                ForEach(Array(currentApps.enumerated()), id: \.element.id) { index, app in
                     AppTile(app: app)
+                        .mirsaMotionStagger(index: index)
                         .onTapGesture { launchIfIdle(app) }
                         .contextMenu { menu(for: app) }
                 }
@@ -1078,6 +1082,10 @@ struct AppTile: View {
         if let e = progress.entry(for: app.id) {
             ZStack {
                 RoundedRectangle(cornerRadius: iconRadius, style: .continuous).fill(.black.opacity(0.92)).frame(width: iconSize, height: iconSize)
+                MirsaAmbientHarbor(active: (e.fraction ?? 0) < 1)
+                    .frame(width: iconSize, height: iconSize)
+                    .clipShape(RoundedRectangle(cornerRadius: iconRadius, style: .continuous))
+                    .opacity(0.55)
                 MirsaLiquidProgress(value: e.fraction, diameter: 48)
                 if e.canCancel {
                     Button { progress.cancel(e.id) } label: {
@@ -1152,6 +1160,10 @@ struct BusyOverlay: View {
     var body: some View {
         ZStack {
             Color.black.opacity(0.35).ignoresSafeArea()
+            ZStack {
+                MirsaAmbientHarbor(active: true)
+                    .frame(width: 240, height: 240)
+            }
             VStack(spacing: 14) {
                 MirsaLiquidProgress(value: isDownloading && !hasKnownSize ? nil : (progress > 0 ? progress : nil), diameter: 112)
                 Text(text).font(.subheadline.weight(.semibold)).foregroundStyle(MirsaPalette.textPrimary)
@@ -1715,6 +1727,7 @@ struct AppsSettingsSheet: View {
                 storageSection
                 navigationSection
                 MirsaMultitaskSettingsSection()
+                MirsaMotionSettingsSection()
                 iconSection
                 themeSection
                 storeStyleSection
