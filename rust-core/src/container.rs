@@ -473,8 +473,10 @@ mod tests {
         wr32(&mut d, off + 16, 0x1_0000);
         wr32(&mut d, off + 20, 0x1_0000);
         d[off + 24..off + 24 + original.len()].copy_from_slice(original);
-        wr32(&mut d, 16, rd32(&d, 16) + 1);
-        wr32(&mut d, 20, rd32(&d, 20) + size as u32);
+        let ncmds = rd32(&d, 16);
+        let sizeofcmds = rd32(&d, 20);
+        wr32(&mut d, 16, ncmds + 1);
+        wr32(&mut d, 20, sizeofcmds + size as u32);
         let command_before = d[off..off + size].to_vec();
         let out = patch_main_executable(d).unwrap();
         assert_eq!(rd32(&out, 12), MH_DYLIB);
