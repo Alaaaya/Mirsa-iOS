@@ -158,7 +158,9 @@ struct MirsaAIAuditLogSheet: View {
             } label: {
                 Text(tr5("Engage Kill Switch", "شغّل مفتاح الإيقاف", de: "Kill-Switch aktivieren", ckb: "کلیلی وەستاندن چالاک بکە", kmr: "Kilîta rawestandinê çalak bike"))
             }
-            Button(role: .cancel) {}
+            Button(role: .cancel) {} label: {
+                Text(tr5("Cancel", "إلغاء", de: "Abbrechen", ckb: "هەڵوەشاندنەوە", kmr: "Betal bike"))
+            }
         } message: {
             Text(tr5("This stops the relay globally until you enable it again.", "هذا يوقف الريلاي للكل لحين ما تعيد تشغيله.", de: "Dies stoppt das Relay global, bis du es wieder aktivierst.", ckb: "ئەمە ڕێلای بە شێوەی جیهانی دەوەستێنێت تا دووبارە چالاکی دەکەیتەوە.", kmr: "Ev relayê bi gerdûnî radiwestîne heya tu dîsa çalak bikî."))
         }
