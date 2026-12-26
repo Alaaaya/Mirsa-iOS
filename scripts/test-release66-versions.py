@@ -17,7 +17,7 @@ def require(condition, message):
 
 
 def check_versions(root, private69=False):
-    expected = ("3.4", "8.544.72" if private69 else "8.544.68")
+    expected = ("3.6", "8.544.73" if private69 else "8.544.68")
     for relative in ["ios-app/Info.plist", "MirsaLiveActivity/Info.plist"]:
         meta = plistlib.loads((root / relative).read_bytes())
         require((meta.get("CFBundleShortVersionString"), meta.get("CFBundleVersion")) == expected, relative)
@@ -42,8 +42,8 @@ def check_versions(root, private69=False):
         require(type(private.get("max_build_duration")) is int and private["max_build_duration"] == 46,
                 "private69 hard cap must be 46 minutes")
         require(private.get("instance_type") == "mac_mini_m2", "private69 requires M2")
-        require(private.get("environment", {}).get("vars", {}).get("MIRSA_RELEASE_BUILD") == "8.544.72",
-                "private69 CI version must be 8.544.72")
+        require(private.get("environment", {}).get("vars", {}).get("MIRSA_RELEASE_BUILD") == "8.544.73",
+                "private69 CI version must be 8.544.73")
         require("triggering" not in private and "publishing" not in private,
                 "private69 must not automatically trigger or publish")
         for step in private.get("scripts", []):

@@ -19,8 +19,8 @@ PUBLIC68_SHA = "875ea3ab163187d5cb1071d0d04db22975c0768aab773d37c0d4fbd9e6d3bb8c
 PYTHON = [sys.executable] + (["-O"] if sys.flags.optimize else [])
 
 
-def entries(build="8.544.72"):
-    main = {"CFBundleIdentifier": "com.alaa.mirsa", "CFBundleShortVersionString": "3.4",
+def entries(build="8.544.73"):
+    main = {"CFBundleIdentifier": "com.alaa.mirsa", "CFBundleShortVersionString": "3.6",
             "CFBundleVersion": build}
     return {APP: main, EXT: dict(main, CFBundleIdentifier="com.alaa.mirsa.liveactivity")}
 
@@ -45,8 +45,8 @@ class Private69IPATests(unittest.TestCase):
             self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
             if accepted:
                 proof = json.loads(result.stdout)
-                self.assertEqual(proof["build"], "8.544.72" if private else "8.544.68")
-                self.assertEqual(proof["version"], "3.4")
+                self.assertEqual(proof["build"], "8.544.73" if private else "8.544.68")
+                self.assertEqual(proof["version"], "3.6")
                 self.assertEqual(proof["checkedMainAndExtensions"], 2)
                 self.assertEqual(proof["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
 
@@ -65,8 +65,8 @@ class Private69IPATests(unittest.TestCase):
     def test_wrong_missing_or_mixed_versions_in_every_required_bundle(self):
         for name in (APP, EXT):
             for key, bad_values in (
-                ("CFBundleVersion", ("8.544.68", "8.544.69", "8.544.70", "8.544.71", "8.544.73", 854472, None)),
-                ("CFBundleShortVersionString", ("2.9.12", "2.9.17", None)),
+                ("CFBundleVersion", ("8.544.68", "8.544.69", "8.544.70", "8.544.71", "8.544.72", 854473, None)),
+                ("CFBundleShortVersionString", ("2.9.12", "2.9.17", "3.4", None)),
             ):
                 for bad in bad_values:
                     with self.subTest(name=name, key=key, bad=bad):
@@ -124,7 +124,7 @@ class Private69IPATests(unittest.TestCase):
             self.run_gate(content)
 
     def test_no_arbitrary_version_override_or_unknown_flags(self):
-        for args in (("--build", "8.544.72"), ("--private70",)):
+        for args in (("--build", "8.544.73"), ("--private70",)):
             self.run_gate(extra_args=args)
 
 
@@ -139,7 +139,7 @@ class Private69SourceTests(unittest.TestCase):
             out.parent.mkdir(parents=True, exist_ok=True)
             data = (ROOT / name).read_bytes()
             if not private and name in ("project.yml", "ios-app/Info.plist", "MirsaLiveActivity/Info.plist"):
-                data = data.replace(b"8.544.72", b"8.544.68")
+                data = data.replace(b"8.544.73", b"8.544.68")
             out.write_bytes(data)
         return root
 
@@ -169,18 +169,18 @@ class Private69SourceTests(unittest.TestCase):
 
     def test_default_source69_rejected(self):
         self.run_gate(private=False, mutate=lambda r: (r / "project.yml").write_text(
-            (r / "project.yml").read_text().replace("8.544.68", "8.544.72")))
+            (r / "project.yml").read_text().replace("8.544.68", "8.544.73")))
 
     def test_private_source_rejects_any_wrong_source_version(self):
         for name in ("project.yml", "ios-app/Info.plist", "MirsaLiveActivity/Info.plist"):
             with self.subTest(name=name):
                 self.run_gate(mutate=lambda r, n=name: (r / n).write_bytes(
-                    (r / n).read_bytes().replace(b"8.544.72", b"8.544.68")))
+                    (r / n).read_bytes().replace(b"8.544.73", b"8.544.68")))
 
     def test_public_workflow_must_remain68_in_both_modes(self):
         for private in (False, True):
             self.run_gate(private=private, mutate=lambda r: (r / ".github/workflows/final-bundle25.yml").write_bytes(
-                (r / ".github/workflows/final-bundle25.yml").read_bytes().replace(b"8.544.68", b"8.544.72")))
+                (r / ".github/workflows/final-bundle25.yml").read_bytes().replace(b"8.544.68", b"8.544.73")))
 
     def test_original_private68_workflow_raw_bytes_immutable(self):
         self.run_gate(mutate=lambda r: (r / "codemagic.yaml").write_bytes(
@@ -201,7 +201,7 @@ class Private69SourceTests(unittest.TestCase):
             self.run_gate(mutate=lambda r, c=change: self.change_workflow(r, c))
 
     def test_private_flag_not_an_arbitrary_version(self):
-        self.run_gate(extra_args=("--build", "8.544.72"))
+        self.run_gate(extra_args=("--build", "8.544.73"))
 
 
 class Private69WorkflowTests(unittest.TestCase):
