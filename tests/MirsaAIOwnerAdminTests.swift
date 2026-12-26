@@ -389,7 +389,7 @@ final class MirsaAIOwnerAdminTests: XCTestCase {
         XCTAssertNotNil(created?.secret)
         XCTAssertNotEqual(created?.secret, "mkai_owner_token_for_tests_0123456789")
         XCTAssertEqual(api.createdAccounts.count, 1)
-        let account = api.createdAccounts.last ?? nil
+        let account: String? = api.createdAccounts.last.flatMap { $0 }
         XCTAssertTrue((account ?? "").hasPrefix("member-"), "blank account must never become the owner account")
         XCTAssertEqual(store.members.count, 1)
         XCTAssertEqual(store.members.first?.serverTokenID, "tok_test_1")

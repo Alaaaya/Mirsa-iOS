@@ -250,13 +250,14 @@ final class MirsaAIHTTPServerAPI: MirsaAIServerAPI {
             }
             request.httpBody = data
         }
-        let data: Data
-        let response: URLResponse
+        let result: (Data, URLResponse)
         do {
-            (data, response) = try await session.data(for: request)
+            result = try await session.data(for: request)
         } catch {
             throw MirsaAIServerError.unavailable
         }
+        let data = result.0
+        let response = result.1
         guard let http = response as? HTTPURLResponse else { throw MirsaAIServerError.invalidResponse }
         switch http.statusCode {
         case 413: throw MirsaAIServerError.invalidResponse
