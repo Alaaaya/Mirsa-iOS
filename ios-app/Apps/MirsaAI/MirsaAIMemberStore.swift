@@ -18,6 +18,9 @@ struct MirsaAIMember: Codable, Identifiable, Equatable, Sendable {
     /// True for the coordinator (Muse). A coordinator may read, delegate and
     /// summarize, but can never execute a mutating/sensitive action itself.
     var isCoordinator: Bool? = nil
+    /// Id of the matching token on the Mirsa AI relay server, when this member
+    /// was created through the server-verified owner sheet. Metadata only.
+    var serverTokenID: String? = nil
 
     var isActive: Bool { revokedAt == nil }
     var isCoordinatorFlag: Bool { isCoordinator == true }
@@ -125,14 +128,17 @@ final class MirsaAIMemberStore: ObservableObject {
 
     /// Creates a member and returns the plaintext token exactly once.
     /// Nothing is stored in UserDefaults except metadata; the token goes to Keychain.
+    /// When the server already issued the token (owner sheet), `token` carries that
+    /// secret so the Keychain holds the same credential the relay knows by hash.
     @discardableResult
-    func addMember(name: String, role: MirsaMCPMemberRole, isCoordinator: Bool = false) -> (member: MirsaAIMember, token: String)? {
+    func addMember(name: String, role: MirsaMCPMemberRole, isCoordinator: Bool = false,
+                   token suppliedToken: String? = nil, serverTokenID: String? = nil) -> (member: MirsaAIMember, token: String)? {
         let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(MirsaAIProtocol.maxMemberNameLength))
         guard !trimmed.isEmpty, members.count < MirsaAIProtocol.maxMembers else { return nil }
         let id = UUID()
-        let token = MirsaAIProtocol.generateMemberToken()
-        guard secrets.save(token, for: id) else { return nil }
-        let member = MirsaAIMember(id: id, name: trimmed, role: role, createdAt: Date(), revokedAt: nil, lastUsedAt: nil, revokedTokenDigest: nil, isCoordinator: isCoordinator ? true : nil)
+        let token = suppliedToken ?? MirsaAIProtocol.generateMemberToken()
+        guard !token.isEmpty, secrets.save(token, for: id) else { return nil }
+        let member = MirsaAIMember(id: id, name: trimmed, role: role, createdAt: Date(), revokedAt: nil, lastUsedAt: nil, revokedTokenDigest: nil, isCoordinator: isCoordinator ? true : nil, serverTokenID: serverTokenID)
         members.append(member)
         persist()
         return (member, token)

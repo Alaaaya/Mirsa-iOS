@@ -736,19 +736,30 @@ struct ForgeChatThreadView: View {
     @State private var systemDark = false
     @AppStorage("mirsa.chat.appearance") private var chatAppearance = "system"
     @AppStorage(ChatBuildStyle.key) private var buildStyleRaw = ChatBuildStyle.terminal.rawValue
-    private var darkChat: Bool {
-        switch chatAppearance {
-        case "light": return false
-        case "dark", "classic": return true
-        default: return systemDark
-        }
-    }
+    private var darkChat: Bool { ForgeChatAppearanceStore.isDark(stored: chatAppearance, systemDark: systemDark) }
     private var classicChat: Bool { chatAppearance == "classic" }
-    private var chatInk: Color { darkChat ? Color(white: 0.95) : Color(white: 0.10) }
-    private var chatMuted: Color { darkChat ? Color(white: 0.65) : Color(white: 0.43) }
-    private var chatCanvas: Color { darkChat ? Color(white: 0.055) : Color(red: 0.973, green: 0.973, blue: 0.969) }
-    private var chatCard: Color { darkChat ? Color(red: 0.12, green: 0.125, blue: 0.135) : .white }
-    private var chatRim: Color { darkChat ? .white.opacity(0.12) : .black.opacity(0.06) }
+    /// The three vibrant light-gradient themes (nil for system/light/dark/classic).
+    private var gradientTheme: ForgeChatLightTheme? { ForgeChatLightTheme(rawValue: chatAppearance) }
+    private var chatInk: Color {
+        if let theme = gradientTheme { return theme.assistantText.color }
+        return darkChat ? Color(white: 0.95) : Color(white: 0.10)
+    }
+    private var chatMuted: Color {
+        if let theme = gradientTheme { return theme.mutedText.color }
+        return darkChat ? Color(white: 0.65) : Color(white: 0.43)
+    }
+    private var chatCanvas: Color {
+        if let theme = gradientTheme { return theme.canvasBase.color }
+        return darkChat ? Color(white: 0.055) : Color(red: 0.973, green: 0.973, blue: 0.969)
+    }
+    private var chatCard: Color {
+        if let theme = gradientTheme { return theme.assistantFill.color(opacity: theme.palette.assistantFillOpacity) }
+        return darkChat ? Color(red: 0.12, green: 0.125, blue: 0.135) : .white
+    }
+    private var chatRim: Color {
+        if let theme = gradientTheme { return Color.white.opacity(theme.palette.rimOpacity) }
+        return darkChat ? .white.opacity(0.12) : .black.opacity(0.06)
+    }
     @Environment(\.scenePhase) private var scenePhase
     @State private var text = ""
     @StateObject private var voice = ChatVoiceRecorder()
@@ -926,6 +937,13 @@ struct ForgeChatThreadView: View {
             header
             if let bp = ChatBuildPresentation.pill(style: ChatBuildStyle.resolve(buildStyleRaw), threadID: threadID, messages: msgs, lifecycle: store.lifecycle[threadID] ?? []) { ChatBuildPill(progress: bp).transition(.opacity) }
         }
+        // Floating translucent Liquid Glass header for the light-gradient themes:
+        // scrolled messages keep passing and blurring underneath it.
+        .background {
+            if let theme = gradientTheme {
+                ForgeChatHeaderGlass(theme: theme)
+            }
+        }
     }
     // Inset the actual scrolling viewport, not its flexible outer container.
     // SwiftUI measures the complete lane (multiline input, previews and errors).
@@ -963,7 +981,15 @@ struct ForgeChatThreadView: View {
     private var conversationAppearance: some View {
         conversationLayout
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background { if classicChat { AuroraBackground().ignoresSafeArea() } else { chatCanvas.ignoresSafeArea() } }
+        .background {
+            if classicChat {
+                AuroraBackground().ignoresSafeArea()
+            } else if let theme = gradientTheme {
+                ForgeChatGradientBackdrop(theme: theme).ignoresSafeArea()
+            } else {
+                chatCanvas.ignoresSafeArea()
+            }
+        }
         .background(ForgeChatSystemAppearanceReader { dark in
             if systemDark != dark { systemDark = dark }
         }.frame(width: 0, height: 0))
@@ -980,6 +1006,8 @@ struct ForgeChatThreadView: View {
         }
         .alert(ForgeChatText.reportThanks, isPresented: $reportDone) {}
         .sheet(isPresented: $showMirsaAIAudit) { MirsaAIAuditLogSheet(controller: mirsaAI) }
+        .onChange(of: mirsaAI.adminSheetUnlocked) { _, unlocked in if !unlocked { showMirsaAIAudit = false } }
+        .onChange(of: mirsaAI.canShowAdminUI) { _, allowed in if !allowed { showMirsaAIAudit = false } }
     }
 
     private var conversationMessageMenu: some View {
@@ -1034,6 +1062,8 @@ struct ForgeChatThreadView: View {
         .preference(key: ForgeChatComposerFocusKey.self, value: composerFocused)
         .onAppear {
             if shortID.isEmpty { shortID = String(ForgeClient.deviceID().prefix(8)) }
+            // Re-verify the server-side role from GET /v1/mirsa-ai/session on open.
+            Task { await mirsaAI.refreshServerSession() }
             #if DEBUG
             // Seed only the explicit no-network UI harness, never real drafts.
             if ForgeChatStore.fixture {
@@ -1229,17 +1259,30 @@ struct ForgeChatThreadView: View {
         .zIndex(1)
     }
 
-    /// Tiny quiet corner button: opens the private Audit Log sheet (who/what/when/result).
-    private var mirsaAuditLogButton: some View {
-        Button { showMirsaAIAudit = true } label: {
-            Image(systemName: "clock.arrow.circlepath")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(chatInk)
-                .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().stroke(chatRim, lineWidth: 0.5))
-                .frame(width: 44, height: 44).contentShape(Circle())
+    /// Quiet corner button, shown ONLY to a server-verified owner. Regular users
+    /// see strictly the Mirsa AI message input and replies: no audit icon, no
+    /// relay/token/Ping/Echo/tool UI and no admin affordance of any kind.
+    @ViewBuilder private var mirsaAuditLogButton: some View {
+        if mirsaAI.canShowAdminUI {
+            Button { openOwnerControls() } label: {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(chatInk)
+                    .frame(width: 36, height: 36).background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(chatRim, lineWidth: 0.5))
+                    .frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .accessibilityLabel(tr5("Owner Controls", "لوحة المالك", de: "Eigentümer-Steuerung", ckb: "کۆنترۆڵی خاوەن", kmr: "Kontrola xwedan"))
+            .accessibilityIdentifier("chat-mirsa-ai-audit")
         }
-        .accessibilityLabel(tr5("Audit Log", "السجل", de: "Protokoll", ckb: "تۆمار", kmr: "Tîmar"))
-        .accessibilityIdentifier("chat-mirsa-ai-audit")
+    }
+
+    /// Owner-gated flow: verify GET /v1/mirsa-ai/session says `owner` first, then
+    /// require Face ID / device biometric. Only when BOTH pass does the owner sheet open.
+    private func openOwnerControls() {
+        Task {
+            let allowed = await mirsaAI.verifyOwnerAccessWithBiometrics()
+            if allowed { showMirsaAIAudit = true }
+        }
     }
 
     /// Three explicit palettes. Unset preferences continue to follow scene appearance.
@@ -1253,9 +1296,9 @@ struct ForgeChatThreadView: View {
                     }.accessibilityIdentifier("chat-build-style-" + st.rawValue)
                 }
             }
-            ForEach(["light", "dark", "classic"], id: \.self) { choice in
+            ForEach(ForgeChatAppearanceStore.menuChoices, id: \.self) { choice in
                 Button { chatAppearance = choice } label: {
-                    if (chatAppearance == "system" ? (darkChat ? "dark" : "light") : chatAppearance) == choice {
+                    if ForgeChatAppearanceStore.effectiveChoice(stored: chatAppearance, systemDark: systemDark) == choice {
                         Label(ForgeChatAppearanceText.name(choice), systemImage: "checkmark")
                     } else {
                         Text(ForgeChatAppearanceText.name(choice))
@@ -1270,7 +1313,7 @@ struct ForgeChatThreadView: View {
                 .frame(width: 44, height: 44).contentShape(Circle())
         }
         .accessibilityLabel(ForgeChatAppearanceText.title)
-        .accessibilityValue(classicChat ? "classic" : (darkChat ? "dark" : "light"))
+        .accessibilityValue(gradientTheme?.rawValue ?? (classicChat ? "classic" : (darkChat ? "dark" : "light")))
         .accessibilityIdentifier("chat-black-background")
     }
 
@@ -1408,7 +1451,7 @@ struct ForgeChatThreadView: View {
                     } else {
                         PhotosPicker(selection: $photo, matching: .images) { Image(systemName: "photo").font(.system(size: 20)).foregroundStyle(chatMuted).frame(width: 36, height: 36) }.accessibilityLabel(ForgeChatText.photo)
                     }
-                    TextField("", text: $text, prompt: Text(ForgeChatText.placeholder).foregroundColor(chatMuted), axis: .vertical).lineLimit(1...5).accessibilityIdentifier("chat-input").focused($composerFocused).foregroundStyle(chatInk).tint(MirsaPalette.accent)
+                    TextField("", text: $text, prompt: Text(ForgeChatText.placeholder).foregroundColor(chatMuted), axis: .vertical).lineLimit(1...5).accessibilityIdentifier("chat-input").focused($composerFocused).foregroundStyle(chatInk).tint(gradientTheme?.accent.color ?? MirsaPalette.accent)
                 }.padding(.leading, 10).padding(.vertical, 8)
                 Button {
                     started = true
@@ -1433,13 +1476,20 @@ struct ForgeChatThreadView: View {
                         store.send(threadID: threadID, text: text, jpeg: jpeg, replyTo: quote)
                         text = ""; jpeg = nil; photo = nil
                     }
-                } label: { Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).background((canSend ? MirsaPalette.accent : Color(white: 0.30)).opacity(canSend ? 1 : 0.45), in: Circle()) }
+                } label: { Image(systemName: "arrow.up").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).frame(width: 44, height: 44).background((canSend ? (gradientTheme?.accent.color ?? MirsaPalette.accent) : Color(white: 0.30)).opacity(canSend ? 1 : 0.45), in: Circle()) }
                     .disabled(!canSend).accessibilityLabel(ForgeChatText.send).accessibilityIdentifier("chat-send")
                     .scaleEffect(canSend ? 1 : 0.94).animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.8), value: canSend)
                     .sensoryFeedback(.impact(weight: .light), trigger: store.outgoing.count)
             }
             .padding(.trailing, 7).padding(.vertical, 4)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 30, style: .continuous).fill(.ultraThinMaterial)
+                    if let theme = gradientTheme {
+                        RoundedRectangle(cornerRadius: 30, style: .continuous).fill(theme.composerTint.color(opacity: 0.26))
+                    }
+                }
+            }
             .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(chatRim, lineWidth: 1))
             .shadow(color: .black.opacity(darkChat ? 0.16 : 0.05), radius: 18, y: 5)
         }.padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
@@ -1472,24 +1522,54 @@ struct ForgeChatThreadView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func isletUserBubble(_ t: String) -> some View {
-        Text(t).font(.system(size: 16)).foregroundStyle(MirsaPalette.textPrimary)
-            .padding(.horizontal, 18).padding(.vertical, 13)
-            .background(Color(white: darkChat ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-            .anchorPreference(key: ForgeChatBubbleBoundsKey.self, value: .bounds) { $0 }
-            .frame(maxWidth: 300, alignment: .trailing)
+    @ViewBuilder private func isletUserBubble(_ t: String) -> some View {
+        if let theme = gradientTheme {
+            // Vibrant light themes: sky-blue→indigo, teal→cerulean, violet→coral
+            // gradient bubble with high-contrast white text.
+            Text(t).font(.system(size: 16, weight: .medium)).foregroundStyle(theme.userBubbleText.color)
+                .padding(.horizontal, 18).padding(.vertical, 13)
+                .background(LinearGradient(colors: [theme.userBubbleStart.color, theme.userBubbleEnd.color], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).stroke(Color.white.opacity(0.35), lineWidth: 0.6))
+                .shadow(color: theme.userBubbleEnd.color.opacity(0.28), radius: 10, y: 4)
+                .anchorPreference(key: ForgeChatBubbleBoundsKey.self, value: .bounds) { $0 }
+                .frame(maxWidth: 300, alignment: .trailing)
+        } else {
+            Text(t).font(.system(size: 16)).foregroundStyle(MirsaPalette.textPrimary)
+                .padding(.horizontal, 18).padding(.vertical, 13)
+                .background(Color(white: darkChat ? 0.18 : 0.10), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
+                .anchorPreference(key: ForgeChatBubbleBoundsKey.self, value: .bounds) { $0 }
+                .frame(maxWidth: 300, alignment: .trailing)
+        }
     }
 
     @ViewBuilder private func isletAssistantBlock<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            content().foregroundStyle(chatInk)
+        if let theme = gradientTheme {
+            // Luminous translucent white frosted glass, crisp dark text, fine white rim.
+            VStack(alignment: .leading, spacing: 12) {
+                content().foregroundStyle(chatInk)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 24, style: .continuous).fill(theme.assistantFill.color(opacity: theme.palette.assistantFillOpacity))
+                }
+            }
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(chatRim, lineWidth: 1))
+            .shadow(color: .black.opacity(0.07), radius: 14, y: 4)
+            .padding(.trailing, 14)
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                content().foregroundStyle(chatInk)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(chatCard, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(chatRim, lineWidth: 0.7))
+            .shadow(color: .black.opacity(darkChat ? 0.08 : 0.025), radius: 14, y: 4)
+            .padding(.trailing, 14)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(chatCard, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(chatRim, lineWidth: 0.7))
-        .shadow(color: .black.opacity(darkChat ? 0.08 : 0.025), radius: 14, y: 4)
-        .padding(.trailing, 14)
     }
 
     @ViewBuilder private func bubble(_ m: ForgeChatMessage) -> some View {
@@ -1702,6 +1782,7 @@ enum ForgeChatAppearanceText {
             ckb: "ڕووکارى گفتوگۆ", kmr: "Dîmena sohbetê")
     }
     static func name(_ choice: String) -> String {
+        if let theme = ForgeChatLightTheme(rawValue: choice) { return theme.name }
         switch choice {
         case "light": return tr5("Light", "فاتح", de: "Hell", ckb: "ڕووناک", kmr: "Ronahî")
         case "dark": return tr5("Dark", "داكن", de: "Dunkel", ckb: "تاریک", kmr: "Tarî")

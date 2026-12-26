@@ -121,6 +121,24 @@ final class MirsaAIController: ObservableObject {
     @Published private(set) var lastExpiryAlertAt: Date?
     @Published private(set) var lastMorningReport: String?
 
+    // Server-verified owner state (fail-closed). Only GET /v1/mirsa-ai/session
+    // can promote serverRole to .owner; a local toggle or cached flag never can.
+    @Published private(set) var serverRole: MirsaAIServerRole = .unknown
+    @Published private(set) var serverCanAccessAdmin = false
+    @Published private(set) var serverCanRunTools = false
+    @Published private(set) var serverDeviceId = ""
+    @Published private(set) var serverConnected = false
+    @Published private(set) var serverConfig: MirsaAIServerConfig?
+    @Published private(set) var serverTokens: [MirsaAIServerToken] = []
+    @Published private(set) var serverAuditEntries: [MirsaAIServerAuditEntry] = []
+    @Published private(set) var adminSheetUnlocked = false
+    @Published private(set) var adminNotice: String?
+    @Published private(set) var lastOwnerServerPing: MirsaAIOwnerServerPing?
+
+    let serverAPI: MirsaAIServerAPI
+    private let deviceCredentials: MirsaAIDeviceCredentialStore
+    private let deviceIDProvider: () -> String
+
     // Private state
     private var sessionGeneration = 0
     private var reconnectTask: Task<Void, Never>?
@@ -153,7 +171,10 @@ final class MirsaAIController: ObservableObject {
          preferences: MirsaAIPreferencesMemory? = nil,
          biometric: MirsaAIBiometricAuthenticator? = nil,
          ocr: MirsaAIOCREngine? = nil,
-         gemini: MirsaAIGeminiAdapter? = nil) {
+         gemini: MirsaAIGeminiAdapter? = nil,
+         serverAPI: MirsaAIServerAPI? = nil,
+         deviceCredentials: MirsaAIDeviceCredentialStore? = nil,
+         deviceIDProvider: (() -> String)? = nil) {
         self.memberStore = memberStore ?? MirsaAIMemberStore()
         self.services = services ?? MirsaAILiveServices.shared
         self.transport = transport ?? MirsaAIWebSocketTransport()
@@ -167,6 +188,9 @@ final class MirsaAIController: ObservableObject {
         self.preferences = preferences ?? MirsaAIPreferencesMemory.shared
         self.biometric = biometric ?? MirsaAILocalAuthBiometric()
         self.ocr = ocr ?? MirsaAIVisionOCREngine.shared
+        self.serverAPI = serverAPI ?? MirsaAIHTTPServerAPI()
+        self.deviceCredentials = deviceCredentials ?? MirsaAIKeychainDeviceCredentialStore()
+        self.deviceIDProvider = deviceIDProvider ?? { MirsaDeviceIdentity.deviceID() }
 
         enabled = defaults.bool(forKey: Self.enabledKey)
         relayURLString = defaults.string(forKey: Self.relayKey) ?? ""
@@ -330,6 +354,8 @@ final class MirsaAIController: ObservableObject {
         flushOutbox()
         startHeartbeat()
         Task { [weak self] in await self?.checkExpiryAlerts() }
+        // Re-verify the server-side role whenever the relay connection opens.
+        Task { [weak self] in await self?.refreshServerSession() }
     }
 
     private func handleClose(_ reason: String?) {
@@ -1486,6 +1512,449 @@ final class MirsaAIController: ObservableObject {
         record(memberName: "system", memberID: nil, tool: "relay.ping", summary: "dry-run ping \(id) timed out", result: .timedOut)
         return MirsaRelayPingResult(ok: false, nonce: id, latencyMs: nil, ackStatus: "timeout",
                                     reconnectCount: reconnectCount, detail: "No pong before timeout; zero container/app calls.")
+    }
+
+    // MARK: Server-verified owner admin (fail-closed)
+
+    /// True only after the relay server answered `role: "owner"` with
+    /// `canAccessAdmin: true` for this device. Never derived from a local toggle.
+    var canShowAdminUI: Bool { serverRole == .owner && serverCanAccessAdmin }
+
+    /// Tool execution is owner-only, and only while the server confirms it.
+    var canRunTools: Bool { serverRole == .owner && serverCanRunTools }
+
+    var hasDeviceCredential: Bool {
+        guard let token = deviceCredentials.load() else { return false }
+        return !token.isEmpty
+    }
+
+    /// HTTPS base derived from the saved relay address (wss -> https, ws -> http
+    /// only for loopback in tests). Path/query are dropped because the relay
+    /// routes live at /v1/mirsa-ai/*.
+    func serverBaseURL() -> URL? {
+        guard let url = try? MirsaAIRelayURL.validate(relayURLString, allowInsecureLoopback: allowInsecureLoopback),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        components.scheme = (components.scheme?.lowercased() == "wss") ? "https" : "http"
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        return components.url
+    }
+
+    /// Saves this iPhone's own bearer credential in Keychain and re-verifies the
+    /// server-side role. Returns false when the token is empty or cannot be stored.
+    @discardableResult
+    func setDeviceCredential(_ token: String) -> Bool {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, deviceCredentials.save(trimmed) else { return false }
+        Task { [weak self] in await self?.refreshServerSession() }
+        return true
+    }
+
+    func clearDeviceCredential() {
+        deviceCredentials.delete()
+        applyServerSession(.unknown)
+    }
+
+    /// Asks the relay server who this device is (GET /v1/mirsa-ai/session).
+    /// Fail-closed: no credential, network error or a non-owner answer all demote
+    /// the role to `.unknown` / `.user` and hide every admin control.
+    func refreshServerSession() async {
+        guard let token = deviceCredentials.load(), !token.isEmpty, let base = serverBaseURL() else {
+            applyServerSession(.unknown)
+            return
+        }
+        serverAPI.baseURL = base
+        do {
+            let session = try await serverAPI.fetchSession(token: token)
+            applyServerSession(session)
+        } catch let error as MirsaAIServerError where error.isAuthorizationFailure {
+            applyServerSession(.unknown)
+        } catch {
+            applyServerSession(.unknown)
+        }
+    }
+
+    private func applyServerSession(_ session: MirsaAIServerSession) {
+        serverRole = session.role
+        serverCanAccessAdmin = session.role == .owner && session.canAccessAdmin
+        serverCanRunTools = session.role == .owner && session.canRunTools
+        serverDeviceId = session.deviceId.isEmpty ? deviceIDProvider() : session.deviceId
+        serverConnected = session.connected
+        if serverRole != .owner || !serverCanAccessAdmin {
+            adminSheetUnlocked = false
+            serverConfig = nil
+            serverTokens = []
+            serverAuditEntries = []
+        }
+    }
+
+    /// Owner gate: first re-verify GET /v1/mirsa-ai/session says `owner`, then
+    /// require Face ID / device biometric (existing LocalAuthentication helper).
+    /// Only when BOTH pass does the owner sheet unlock.
+    func verifyOwnerAccessWithBiometrics() async -> Bool {
+        await refreshServerSession()
+        guard canShowAdminUI else {
+            adminSheetUnlocked = false
+            adminNotice = tr5("Owner verification failed. The server did not confirm this account as the owner.",
+                              "فشل التحقق من المالك. السيرفر ما أكّد إنه هالحساب هو المالك.",
+                              de: "Eigentümerprüfung fehlgeschlagen. Der Server hat dieses Konto nicht als Eigentümer bestätigt.",
+                              ckb: "پشکنینی خاوەن شکست خوارد. سێرڤەر ئەم هەژمارەی وەک خاوەن پشتڕاست نەکردەوە.",
+                              kmr: "Piştrastkirina xwedan têk çû. Serverê vê hesabî wek xwedan piştrast nekir.")
+            record(memberName: "system", memberID: nil, tool: "admin.gate",
+                   summary: "server did not confirm owner; admin sheet stayed locked", result: .denied)
+            return false
+        }
+        let reason = tr5("Confirm to open the Mirsa AI owner controls",
+                         "أكّد لفتح لوحة تحكم مالك مرسى AI",
+                         de: "Bestätigen, um die Mirsa AI Eigentümer-Steuerung zu öffnen",
+                         ckb: "دڵنیابەرەوە بۆ کردنەوەی کۆنترۆڵی خاوەنی Mirsa AI",
+                         kmr: "Piştrast bike ji bo vekirina kontrola xwedan a Mirsa AI")
+        let passed = await biometric.authenticate(reason: reason)
+        guard passed else {
+            adminSheetUnlocked = false
+            adminNotice = tr5("Face ID confirmation failed. Owner controls stayed locked.",
+                              "فشل تأكيد Face ID. لوحة المالك ضلّت مقفولة.",
+                              de: "Face ID Bestätigung fehlgeschlagen. Die Eigentümer-Steuerung bleibt gesperrt.",
+                              ckb: "دڵنیابوونەوەی Face ID شکست خوارد. کۆنترۆڵی خاوەن قفڵ ماوە.",
+                              kmr: "Piştrastkirina Face ID têk çû. Kontrola xwedan girtî ma.")
+            record(memberName: "owner", memberID: nil, tool: "admin.gate",
+                   summary: "biometric check failed; admin sheet stayed locked", result: .denied)
+            return false
+        }
+        guard canShowAdminUI else {
+            adminSheetUnlocked = false
+            return false
+        }
+        adminNotice = nil
+        adminSheetUnlocked = true
+        return true
+    }
+
+    /// Any admin call answered 401/403 immediately demotes the role, closes the
+    /// owner sheet and records a local notice.
+    func handleAdminFailure(_ error: MirsaAIServerError, action: String = "admin") {
+        guard error.isAuthorizationFailure else {
+            adminNotice = error.localizedDescription
+            return
+        }
+        serverRole = error == .forbidden ? .user : .unknown
+        serverCanAccessAdmin = false
+        serverCanRunTools = false
+        serverConfig = nil
+        serverTokens = []
+        serverAuditEntries = []
+        adminSheetUnlocked = false
+        adminNotice = error.localizedDescription
+        record(memberName: "system", memberID: nil, tool: "admin.\(action)",
+               summary: "server refused admin call (\(error == .forbidden ? 403 : 401)); admin access cleared", result: .denied)
+    }
+
+    private func adminRequestContext() -> (api: MirsaAIServerAPI, token: String)? {
+        guard canShowAdminUI else { return nil }
+        guard let token = deviceCredentials.load(), !token.isEmpty, let base = serverBaseURL() else {
+            return nil
+        }
+        serverAPI.baseURL = base
+        return (serverAPI, token)
+    }
+
+    /// Validate & Save from the owner sheet: validates wss/https locally, then
+    /// stores it on the relay server (PUT /admin/config) before saving locally.
+    /// Returns a localized error, or nil on success.
+    @discardableResult
+    func setRelayURL(_ raw: String) async -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try MirsaAIRelayURL.validate(trimmed, allowInsecureLoopback: allowInsecureLoopback)
+        } catch {
+            return error.localizedDescription
+        }
+        guard let context = adminRequestContext() else {
+            return tr5("Owner access is not verified by the server.",
+                       "صلاحية المالك مو متأكدة من السيرفر.",
+                       de: "Der Eigentümerzugriff ist nicht durch den Server bestätigt.",
+                       ckb: "دەستگەیشتنی خاوەن لەلایەن سێرڤەرەوە پشتڕاست نەکراوەتەوە.",
+                       kmr: "Gihîştina xwedan ji aliyê serverê ve nehat piştrastkirin.")
+        }
+        do {
+            _ = try await context.api.updateConfig(token: context.token, patch: ["relayUrl": trimmed])
+            _ = updateRelayURL(trimmed)
+            await refreshAdminData()
+            return nil
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "config.set")
+            return error.localizedDescription
+        } catch {
+            return MirsaAIServerError.invalidResponse.localizedDescription
+        }
+    }
+
+    /// Owner connection toggle: updates the server config first, then the local socket.
+    @discardableResult
+    func setAdminEnabled(_ on: Bool) async -> Bool {
+        guard let context = adminRequestContext() else {
+            adminNotice = tr5("Owner access is not verified by the server.",
+                              "صلاحية المالك مو متأكدة من السيرفر.",
+                              de: "Der Eigentümerzugriff ist nicht durch den Server bestätigt.",
+                              ckb: "دەستگەیشتنی خاوەن لەلایەن سێرڤەرەوە پشتڕاست نەکراوەتەوە.",
+                              kmr: "Gihîştina xwedan ji aliyê serverê ve nehat piştrastkirin.")
+            return false
+        }
+        do {
+            let config = try await context.api.updateConfig(token: context.token, patch: ["enabled": on, "killSwitch": false])
+            serverConfig = config
+            if on {
+                guard setEnabled(true) else {
+                    adminNotice = tr5("Set a valid relay address first.", "حدّد عنوان ريلاي صحيح أول.",
+                                      de: "Lege zuerst eine gültige Relay-Adresse fest.",
+                                      ckb: "سەرەتا ناونیشانێکی ڕێلای دروست دیاری بکە.",
+                                      kmr: "Pêşî navnîşaneke relayê ya derbasdar diyar bike.")
+                    return false
+                }
+            } else {
+                _ = setEnabled(false)
+            }
+            adminNotice = nil
+            return true
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "config.set")
+            return false
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return false
+        }
+    }
+
+    /// Owner kill switch: disables the relay globally on the server and locally.
+    @discardableResult
+    func adminKillSwitch() async -> Bool {
+        guard let context = adminRequestContext() else {
+            adminNotice = tr5("Owner access is not verified by the server.",
+                              "صلاحية المالك مو متأكدة من السيرفر.",
+                              de: "Der Eigentümerzugriff ist nicht durch den Server bestätigt.",
+                              ckb: "دەستگەیشتنی خاوەن لەلایەن سێرڤەرەوە پشتڕاست نەکراوەتەوە.",
+                              kmr: "Gihîştina xwedan ji aliyê serverê ve nehat piştrastkirin.")
+            return false
+        }
+        do {
+            let config = try await context.api.updateConfig(token: context.token, patch: ["killSwitch": true])
+            serverConfig = config
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "config.kill")
+            return false
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return false
+        }
+        killSwitch()
+        adminNotice = nil
+        return true
+    }
+
+    /// Loads config, token metadata and audit entries from the owner-only server routes.
+    @discardableResult
+    func refreshAdminData() async -> Bool {
+        guard let context = adminRequestContext() else { return false }
+        do {
+            let config = try await context.api.fetchConfig(token: context.token)
+            let tokens = try await context.api.listTokens(token: context.token)
+            let audit = try await context.api.fetchAudit(token: context.token, limit: 100)
+            guard canShowAdminUI else { return false }
+            serverConfig = config
+            serverTokens = tokens
+            serverAuditEntries = audit
+            return true
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "refresh")
+            return false
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return false
+        }
+    }
+
+    /// Owner creates a token on the server (secret returned once) and stores the
+    /// same secret in this device's Keychain through MirsaAIMemberStore.
+    /// A blank accountId becomes a fresh `member-…` account so the new token is
+    /// a regular user, never the owner account.
+    func createAdminToken(label: String, accountId: String = "") async -> (member: MirsaAIMember, secret: String)? {
+        guard let context = adminRequestContext() else {
+            adminNotice = tr5("Owner access is not verified by the server.",
+                              "صلاحية المالك مو متأكدة من السيرفر.",
+                              de: "Der Eigentümerzugriff ist nicht durch den Server bestätigt.",
+                              ckb: "دەستگەیشتنی خاوەن لەلایەن سێرڤەرەوە پشتڕاست نەکراوەتەوە.",
+                              kmr: "Gihîştina xwedan ji aliyê serverê ve nehat piştrastkirin.")
+            return nil
+        }
+        let trimmedLabel = String(label.trimmingCharacters(in: .whitespacesAndNewlines).prefix(MirsaAIProtocol.maxMemberNameLength))
+        let finalLabel = trimmedLabel.isEmpty ? "Mirsa AI" : trimmedLabel
+        let trimmedAccount = accountId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalAccount = trimmedAccount.isEmpty ? "member-" + String(UUID().uuidString.prefix(8)).lowercased() : String(trimmedAccount.prefix(120))
+        let deviceID = deviceIDProvider()
+        do {
+            let created = try await context.api.createToken(token: context.token, accountId: finalAccount,
+                                                            deviceId: deviceID, label: finalLabel)
+            guard let added = memberStore.addMember(name: finalLabel, role: .full,
+                                                    token: created.secret, serverTokenID: created.token.id) else {
+                adminNotice = tr5("Could not store the token on this device.",
+                                  "ما قدرنا نخزّن التوكن على هالجهاز.",
+                                  de: "Der Token konnte auf diesem Gerät nicht gespeichert werden.",
+                                  ckb: "نەتوانرا تۆکنەکە لەم ئامێرەدا هەڵبگیرێت.",
+                                  kmr: "Token li ser vê amûrê nehat tomarkirin.")
+                return nil
+            }
+            serverTokens = [created.token] + serverTokens.filter { $0.id != created.token.id }
+            record(memberName: "owner", memberID: added.member.id.uuidString, tool: "admin.token.create",
+                   summary: "server token created for \(finalAccount) (\(finalLabel))", result: .succeeded)
+            return (added.member, created.secret)
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "tokens.create")
+            return nil
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return nil
+        }
+    }
+
+    /// Owner revokes a server token: Face ID, DELETE /admin/tokens/:id, then the
+    /// matching local Keychain member (if any). 401/403 demotes and closes admin.
+    @discardableResult
+    func revokeServerToken(id: String) async -> Bool {
+        guard let context = adminRequestContext() else { return false }
+        let reason = tr5("Confirm to revoke this access token", "أكّد لإلغاء هالتوكن",
+                         de: "Bestätigen, um diesen Zugriffstoken zu widerrufen",
+                         ckb: "دڵنیابەرەوە بۆ هەڵوەشاندنەوەی ئەم تۆکنە",
+                         kmr: "Piştrast bike ji bo betalkirina vê tokenê")
+        let passed = await biometric.authenticate(reason: reason)
+        guard passed else {
+            adminNotice = tr5("Face ID confirmation failed. Nothing was revoked.",
+                              "فشل تأكيد Face ID. ما انلغى شي.",
+                              de: "Face ID Bestätigung fehlgeschlagen. Nichts wurde widerrufen.",
+                              ckb: "دڵنیابوونەوەی Face ID شکست خوارد. هیچ شتێک هەڵنەوەشرایەوە.",
+                              kmr: "Piştrastkirina Face ID têk çû. Tiştek nehat betalkirin.")
+            record(memberName: "owner", memberID: nil, tool: "admin.token.revoke",
+                   summary: "biometric check failed — nothing revoked", result: .denied)
+            return false
+        }
+        do {
+            try await context.api.revokeToken(token: context.token, id: id)
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "tokens.revoke")
+            return false
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return false
+        }
+        for member in memberStore.members where member.serverTokenID == id && member.isActive {
+            _ = memberStore.revoke(member.id)
+        }
+        record(memberName: "owner", memberID: nil, tool: "admin.token.revoke",
+               summary: "server token \(id) revoked", result: .succeeded)
+        await refreshAdminData()
+        return true
+    }
+
+    /// Unified list for the owner sheet: server metadata when loaded, otherwise
+    /// the local Keychain members.
+    var ownerTokenRows: [MirsaAIOwnerTokenRow] {
+        if !serverTokens.isEmpty {
+            return serverTokens.map { token in
+                let linked = memberStore.members.first(where: { $0.serverTokenID == token.id })
+                return MirsaAIOwnerTokenRow(id: token.id, label: token.label, deviceId: token.deviceId,
+                                            accountId: token.accountId, createdAt: token.createdAt,
+                                            lastUsedAt: token.lastUsedAt, active: token.active,
+                                            localMemberID: linked?.id, isServerBacked: true)
+            }
+        }
+        let currentDevice = deviceIDProvider()
+        return memberStore.members.map { member in
+            MirsaAIOwnerTokenRow(id: member.id.uuidString, label: member.name, deviceId: currentDevice,
+                                 accountId: "", createdAt: nil, lastUsedAt: nil, active: member.isActive,
+                                 localMemberID: member.id, isServerBacked: false)
+        }
+    }
+
+    /// Owner Ping/Echo smoke test against POST /v1/mirsa-ai/admin/ping.
+    @discardableResult
+    func runOwnerServerPing() async -> MirsaAIOwnerServerPing? {
+        guard let context = adminRequestContext() else { return nil }
+        let nonce = "ping-" + String(UUID().uuidString.prefix(8)).lowercased()
+        let started = clock()
+        do {
+            let reply = try await context.api.adminPing(token: context.token, nonce: nonce)
+            let now = clock()
+            let rtt = max(0, now.timeIntervalSince(started) * 1000)
+            let outcome = MirsaAIOwnerServerPing(reply: reply, rttMs: rtt, at: now)
+            lastOwnerServerPing = outcome
+            record(memberName: "owner", memberID: nil, tool: "admin.ping",
+                   summary: "server pong \(reply.nonce): \(Int(rtt)) ms", result: reply.pong ? .succeeded : .failed)
+            return outcome
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "ping")
+            return nil
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return nil
+        }
+    }
+
+    /// Owner-only tool execution through POST /v1/mirsa-ai/admin/tools/execute.
+    /// Regular users cannot reach this: it requires server-verified owner state.
+    func runOwnerAdminTool(name: String, arguments: [String: String] = [:]) async -> String? {
+        guard canShowAdminUI else {
+            adminNotice = tr5("Tool execution is owner-only.", "تشغيل الأدوات للمالك بس.",
+                              de: "Die Tool-Ausführung ist nur für den Eigentümer.",
+                              ckb: "جێبەجێکردنی ئامراز تەنها بۆ خاوەنەکەیە.",
+                              kmr: "Cîbicîkirina amûran tenê ji xwedan re ye.")
+            record(memberName: "system", memberID: nil, tool: "admin.tools",
+                   summary: "blocked client-side: not a server-verified owner", result: .denied)
+            return nil
+        }
+        guard let context = adminRequestContext() else { return nil }
+        let tool = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tool.isEmpty else { return nil }
+        do {
+            let text = try await context.api.executeTool(token: context.token, tool: tool, arguments: arguments)
+            record(memberName: "owner", memberID: nil, tool: "admin.tool.\(tool.prefix(40))",
+                   summary: "server tool executed", result: .succeeded)
+            return text
+        } catch let error as MirsaAIServerError {
+            handleAdminFailure(error, action: "tools.execute")
+            return nil
+        } catch {
+            adminNotice = MirsaAIServerError.invalidResponse.localizedDescription
+            return nil
+        }
+    }
+
+    /// Disconnects ONLY this device: tells the relay to disconnect this device's
+    /// session and tears down the local socket. It never changes global relay
+    /// config, the kill switch, or any other user's session.
+    @discardableResult
+    func disconnectThisDevice() async -> Bool {
+        var serverOK = true
+        if let token = deviceCredentials.load(), !token.isEmpty, let base = serverBaseURL() {
+            serverAPI.baseURL = base
+            do {
+                try await serverAPI.disconnectDevice(token: token, deviceId: deviceIDProvider())
+            } catch {
+                serverOK = false
+            }
+        }
+        disconnectLocalSocketOnly()
+        return serverOK
+    }
+
+    private func disconnectLocalSocketOnly() {
+        sessionGeneration &+= 1
+        reconnectTask?.cancel()
+        reconnectTask = nil
+        heartbeatTask?.cancel()
+        heartbeatTask = nil
+        transport.disconnect()
+        connectionState = enabled ? .idle : .disabled
+        serverConnected = false
     }
 
     // MARK: JSON-RPC helpers
