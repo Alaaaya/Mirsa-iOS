@@ -90,10 +90,13 @@ class MultitaskSourceTests(unittest.TestCase):
         guest = runtime[runtime.index("enum MirsaMultitaskGuest"):runtime.index("enum MirsaMultitaskHostBridge")]
         self.assertNotIn("UserDefaults.standard.set", guest)
         self.assertNotIn("UserDefaults.standard.set", code_only(feature("MirsaMultitaskOverlay.swift")))
-        self.assertEqual(host.count("UserDefaults.standard.set("), 1)
+        self.assertEqual(host.count("UserDefaults.standard.set("), 2)
         self.assertIn("UserDefaults.standard.set(journal.encoded, forKey: MirsaMultitaskKeys.handle)", host)
+        self.assertIn("UserDefaults.standard.set(bubble.encoded, forKey: MirsaMultitaskKeys.bubblePosition)", host)
         # A handle drag inside a container goes to the journal in Mirsa's own folder.
         self.assertIn("store.update { $0.handleJournal = position }", feature("MirsaMultitaskOverlay.swift"))
+        # A bubble drag is journaled the same way and merged into defaults by Mirsa.
+        self.assertIn("store.update { $0.bubbleJournal = position }", feature("MirsaMultitaskOverlay.swift"))
 
     def test_toggle_defaults_off_and_gates_everything(self):
         core = feature("MirsaMultitaskCore.swift")
@@ -170,7 +173,59 @@ class MultitaskSourceTests(unittest.TestCase):
         self.assertIn("for event in MTLayout.buttonOrder", overlay)
         self.assertIn("preferredStyle: .alert", overlay)
         self.assertIn("override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }", overlay)
-        self.assertIn("MTGestureClassifier.classify(sample, rtl: language.isRTL)", overlay)
+        self.assertIn("MTBottomSwipeClassifier.classify(sample, rtl: language.isRTL, holdEnabled: holdEnabled)", overlay)
+
+    def test_spatial_coverflow_styles_and_open_methods(self):
+        core = feature("MirsaMultitaskCore.swift")
+        overlay = feature("MirsaMultitaskOverlay.swift")
+        settings = feature("MirsaMultitaskSettings.swift")
+        # Switcher styles: classic stays the default, two opt-in glass decks.
+        self.assertIn("enum MTSwitcherStyle: String, CaseIterable, Equatable {", core)
+        self.assertIn("static let `default`: MTSwitcherStyle = .classic", core)
+        for style in ["classic", "spatialGlass", "coverFlow"]:
+            self.assertIn("    case " + style, core)
+        self.assertIn('static let switcherStyle = "mirsa.multitask.switcherStyle"', core)
+        self.assertIn("@AppStorage(MirsaMultitaskKeys.switcherStyle) private var switcherStyle = MTSwitcherStyle.default.rawValue", settings)
+        self.assertIn("MTSwitcherStyle.spatialGlass.rawValue", settings)
+        self.assertIn("MTSwitcherStyle.coverFlow.rawValue", settings)
+        # Multi-select open methods, handle default on.
+        self.assertIn("struct MTOpenMethods: OptionSet, Equatable {", core)
+        self.assertIn("static let defaultSet: MTOpenMethods = [.glassHandle]", core)
+        for token in ["static let glassHandle", "static let floatingBubble", "static let topStatusPill", "static let bottomHold"]:
+            self.assertIn(token, core)
+        self.assertIn('static let openMethods = "mirsa.multitask.openMethods"', core)
+        self.assertIn("@AppStorage(MirsaMultitaskKeys.openMethods) private var openMethodsRaw = MTOpenMethods.defaultSet.encoded", settings)
+        self.assertIn("ForEach(MTOpenMethods.ordered, id: \\.rawValue)", settings)
+        self.assertIn("MTOpenMethods.updated(openMethods, option: option, on: on)", settings)
+        # Triggers: handle, floating bubble (drag + snap + journal), top pill, swipe-and-hold.
+        self.assertIn("handle.isHidden = !context.openMethods.contains(.glassHandle)", overlay)
+        self.assertIn("bubble.isHidden = !context.openMethods.contains(.floatingBubble)", overlay)
+        self.assertIn("topPill.isHidden = !context.openMethods.contains(.topStatusPill)", overlay)
+        self.assertIn("final class MTFloatingBubbleView: UIView", overlay)
+        self.assertIn("final class MTTopPillView: UIView", overlay)
+        self.assertIn("MTBubbleLayout.snap(center: center.mt, in: view.bounds.size.mt, safe: view.safeAreaInsets.mt)", overlay)
+        self.assertIn("MTBottomSwipeClassifier.heldLongEnough(translation: t.mt, velocity: velocity.mt, elapsed: elapsed, bounds: v.bounds.size.mt)", overlay)
+        self.assertIn("context.openMethods.contains(.bottomHold)", overlay)
+        self.assertIn("UIImpactFeedbackGenerator(style: .light)", overlay)
+        # Glass decks: Spatial capsule labels + Cover Flow reflection both live in the switcher.
+        self.assertIn("case spatialCapsule", overlay)
+        self.assertIn("case coverFlow", overlay)
+        self.assertIn("MTLayout.deckDockOrder", overlay)
+        self.assertIn("reflectionView.transform = CGAffineTransform(scaleX: 1, y: -1)", overlay)
+        # Card drags only claim vertical drags: horizontal swipes scroll on top of cards.
+        self.assertIn("if let pan = gestureRecognizer as? UIPanGestureRecognizer, pan === panGesture {", overlay)
+        self.assertIn("return abs(v.y) > abs(v.x) * 1.2", overlay)
+        self.assertIn("panGesture.delegate = self", overlay)
+        # Graceful guest flush inside leave(): ordered lifecycle posts, settle, idempotent.
+        self.assertIn("guard !isLeaving else { return }", overlay)
+        self.assertIn("var plan = MTGuestFlushPlan()", overlay)
+        self.assertIn("UIApplication.willResignActiveNotification", overlay)
+        self.assertIn("UIScene.willDeactivateNotification", overlay)
+        self.assertIn("UIApplication.didEnterBackgroundNotification", overlay)
+        self.assertIn("UIScene.didEnterBackgroundNotification", overlay)
+        self.assertIn("UIApplication.willTerminateNotification", overlay)
+        self.assertIn("UserDefaults.standard.synchronize()", overlay)
+        self.assertIn("DispatchQueue.main.asyncAfter(deadline: .now() + MTGuestFlushPlan.settleDelay)", overlay)
 
     def test_every_theme_has_tokens(self):
         style = read("ios-app/Apps/MirsaStyle.swift")

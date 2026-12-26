@@ -232,6 +232,18 @@ enum ExistingLibraryPlan {
     }
 
     static func reset() -> [ExistingLibraryEdit] { [] }
+
+    /// Exact owner → load command pairs that will be removed together in one pass.
+    static func removalSummary(libraries: [ExistingProjectLibrary], edits: [ExistingLibraryEdit]) -> [String] {
+        var lines: [String] = []
+        for edit in edits {
+            for load in edit.removed {
+                let line = "\(edit.owner) -> \(load)"
+                if !lines.contains(line) { lines.append(line) }
+            }
+        }
+        return Array(lines.prefix(24))
+    }
 }
 
 
@@ -241,6 +253,7 @@ struct ExistingLibrariesCard: View {
     @Binding var edits: [ExistingLibraryEdit]
     @State private var open = false
     private var groups: [ExistingLibraryPlan.TweakGroup] { ExistingLibraryPlan.tweakGroups(libraries) }
+    private var removalLines: [String] { ExistingLibraryPlan.removalSummary(libraries: libraries, edits: edits) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -290,6 +303,16 @@ struct ExistingLibrariesCard: View {
                 if groups.isEmpty {
                     Text(tr5("No verified tweak candidates found.", "ما لقينا تويكات بأدلة كافية.", de: "Keine belegten Tweak-Kandidaten gefunden.", ckb: "تویکی پشتڕاستکراو نەدۆزرایەوە.", kmr: "Tweakên bi delîl nehatin dîtin."))
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                if !removalLines.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(tr5("Will be removed together:", "رح تنشال مع بعض:", de: "Werden gemeinsam entfernt:", ckb: "پێکەوە لابردەکرێن:", kmr: "Bi hev re tê rakirin:"))
+                            .font(.caption.weight(.semibold))
+                        ForEach(removalLines, id: \.self) { line in
+                            Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Text(tr5("Removal applies only when re-signing, to every copy and target shown. Required dependencies block unsafe removal. App data is not edited.",
                          "الإزالة بتتطبق عند إعادة التوقيع فقط، على كل النسخ والأهداف الظاهرة. إذا في اعتماد ضروري بتنوقف الإزالة غير الآمنة. بيانات التطبيق ما بتتعدل.",

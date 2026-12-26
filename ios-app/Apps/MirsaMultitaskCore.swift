@@ -29,9 +29,228 @@ enum MirsaMultitaskKeys {
     static let enabledDefault = false
     /// Handle position, per device, in Mirsa's own defaults ("edge:fraction").
     static let handle = "mirsa.multitask.handle"
+    /// App switcher presentation: "classic" (default), "spatialGlass" or "coverFlow".
+    static let switcherStyle = "mirsa.multitask.switcherStyle"
+    /// Multi-select open methods: comma separated tokens ("handle,bubble,pill,hold").
+    static let openMethods = "mirsa.multitask.openMethods"
+    /// Floating bubble position ("left:fraction" or "right:fraction").
+    static let bubblePosition = "mirsa.multitask.bubblePosition"
     /// Existing Mirsa settings the overlay reads (snapshot taken in host mode).
     static let theme = "mirsa.theme"
     static let language = "mirsa.appLanguage"
+}
+
+// MARK: Switcher presentation style
+
+/// How the app switcher lays out its cards. Classic is the 3.4 strip and the default;
+/// Spatial Liquid Glass and Cover Flow are opt-in from Settings › Multitask.
+enum MTSwitcherStyle: String, CaseIterable, Equatable {
+    case classic
+    case spatialGlass
+    case coverFlow
+
+    /// Existing users keep the classic switcher until they pick another style.
+    static let `default`: MTSwitcherStyle = .classic
+
+    /// Stored value → style. A missing or unknown value keeps the classic switcher.
+    static func resolve(raw: String?) -> MTSwitcherStyle {
+        guard let raw, let style = MTSwitcherStyle(rawValue: raw) else { return MTSwitcherStyle.default }
+        return style
+    }
+
+    /// The two glass decks share the deck renderer; classic keeps its own strip.
+    var isDeck: Bool { self != .classic }
+}
+
+// MARK: Open methods (multi-select)
+
+/// Ways to open the app switcher. More than one may be on at the same time; the
+/// glass handle is the default and the one existing users already have.
+struct MTOpenMethods: OptionSet, Equatable {
+    let rawValue: Int
+
+    init(rawValue: Int) { self.rawValue = rawValue }
+
+    static let glassHandle = MTOpenMethods(rawValue: 1 << 0)
+    static let floatingBubble = MTOpenMethods(rawValue: 1 << 1)
+    static let topStatusPill = MTOpenMethods(rawValue: 1 << 2)
+    static let bottomHold = MTOpenMethods(rawValue: 1 << 3)
+
+    static let all: MTOpenMethods = [.glassHandle, .floatingBubble, .topStatusPill, .bottomHold]
+    /// Existing 3.4 behaviour: only the glass handle is on.
+    static let defaultSet: MTOpenMethods = [.glassHandle]
+
+    /// Stable order for the Settings list and for the stored string.
+    static let ordered: [MTOpenMethods] = [.glassHandle, .floatingBubble, .topStatusPill, .bottomHold]
+
+    var token: String {
+        if self == .glassHandle { return "handle" }
+        if self == .floatingBubble { return "bubble" }
+        if self == .topStatusPill { return "pill" }
+        if self == .bottomHold { return "hold" }
+        return ""
+    }
+
+    init(token: String) {
+        switch token {
+        case "handle": self = .glassHandle
+        case "bubble": self = .floatingBubble
+        case "pill": self = .topStatusPill
+        case "hold": self = .bottomHold
+        default: self = []
+        }
+    }
+
+    /// Comma separated tokens in `ordered` order ("handle,pill").
+    var encoded: String {
+        MTOpenMethods.ordered.filter { contains($0) }.map(\.token).joined(separator: ",")
+    }
+
+    /// Stored value → set. Missing, unknown or empty values keep the handle-only default
+    /// so the switcher can never become unreachable.
+    static func resolve(raw: String?) -> MTOpenMethods {
+        guard let raw else { return .defaultSet }
+        var set = MTOpenMethods(rawValue: 0)
+        for part in raw.split(separator: ",") {
+            set.formUnion(MTOpenMethods(token: String(part).trimmingCharacters(in: .whitespaces)))
+        }
+        return set.isEmpty ? .defaultSet : set
+    }
+
+    /// Turning one method on or off. Turning the last one off returns to the default
+    /// (glass handle) instead of leaving no way to open the switcher.
+    static func updated(_ current: MTOpenMethods, option: MTOpenMethods, on: Bool) -> MTOpenMethods {
+        var next = current
+        if on { _ = next.insert(option) } else { next.remove(option) }
+        return next.isEmpty ? .defaultSet : next
+    }
+}
+
+// MARK: Floating bubble position
+
+/// Geometry of the AssistiveTouch-style floating glass bubble. It snaps to the nearest
+/// left or right edge and remembers its fraction along that edge.
+enum MTBubbleLayout {
+    static let diameter = 54.0
+    static let inset = 8.0
+
+    static func snap(center: MTPoint, in bounds: MTSize, safe: MTInsets = .zero) -> MTHandlePosition {
+        let w = max(bounds.width, 1), h = max(bounds.height, 1)
+        let x = min(max(center.x, 0), w), y = min(max(center.y, 0), h)
+        let edge: MTEdge = (x - safe.left) <= ((w - safe.right) - x) ? .left : .right
+        let span = max(h - safe.top - safe.bottom - diameter, 1)
+        let fraction = (y - safe.top - diameter / 2) / span
+        return MTHandlePosition(edge: edge, fraction: fraction)
+    }
+
+    static func center(for position: MTHandlePosition, in bounds: MTSize, safe: MTInsets = .zero) -> MTPoint {
+        let span = max(bounds.height - safe.top - safe.bottom - diameter, 0)
+        let normalized = (MTHandlePosition.clamp(position.fraction) - MTHandlePosition.minFraction) / (MTHandlePosition.maxFraction - MTHandlePosition.minFraction)
+        let y = safe.top + diameter / 2 + span * normalized
+        let x = position.edge == .left ? safe.left + inset + diameter / 2 : bounds.width - safe.right - inset - diameter / 2
+        return MTPoint(x: x, y: y)
+    }
+
+    static func resolve(defaultsRaw: String?, journal: MTHandlePosition?, rtl: Bool) -> MTHandlePosition {
+        if let journal, journal.edge == .left || journal.edge == .right { return journal }
+        if let stored = MTHandlePosition(encoded: defaultsRaw), stored.edge == .left || stored.edge == .right { return stored }
+        return MTHandlePosition(edge: rtl ? .right : .left, fraction: 0.55)
+    }
+}
+
+// MARK: Bottom swipe-and-hold (iPhone style)
+
+enum MTBottomSwipeOutcome: Equatable {
+    case ignore
+    case openSwitcher
+    case holdOpen
+    case quickSwitch(MTQuickDirection)
+}
+
+/// Classifies bottom-edge upward swipes. With the swipe-and-hold method off this is the
+/// exact 3.4 behaviour (a swift upward swipe opens the switcher). With it on, a quick
+/// swipe is left to the system (it goes Home); holding the finger in the middle opens
+/// the switcher instead.
+enum MTBottomSwipeClassifier {
+    /// How long the finger must rest mid-screen before the hold counts as deliberate.
+    static let holdDelay: TimeInterval = 0.30
+    /// A resting finger is slower than this (points per second).
+    static let restingVelocity = 260.0
+    /// Vertical travel must leave the bottom band, and must not be a full-screen swipe.
+    static let minTravel = 56.0
+    static let maxTravelFraction = 0.85
+
+    static func classify(_ s: MTGestureSample, rtl: Bool, holdEnabled: Bool) -> MTBottomSwipeOutcome {
+        guard MTGestureClassifier.origin(of: s.start, in: s.bounds) == .bottomEdge else { return .ignore }
+        let dx = s.translation.x, dy = s.translation.y
+        let ax = abs(dx), ay = abs(dy)
+        // Horizontal bottom-edge swipes keep switching between the last two apps either way.
+        if ax >= MTGestureClassifier.minTravel && ax > ay * 1.5 {
+            return .quickSwitch(MTGestureClassifier.direction(dx: dx, rtl: rtl))
+        }
+        guard !holdEnabled else { return .ignore }
+        return MTGestureClassifier.classify(s, rtl: rtl).outcome
+    }
+
+    /// While the finger is still down: is it resting in the middle long enough to open?
+    static func heldLongEnough(translation: MTPoint, velocity: MTPoint, elapsed: TimeInterval, bounds: MTSize) -> Bool {
+        let upward = -translation.y
+        let speed = (velocity.x * velocity.x + velocity.y * velocity.y).squareRoot()
+        guard upward >= minTravel, upward <= bounds.height * maxTravelFraction else { return false }
+        guard elapsed >= holdDelay else { return false }
+        return speed <= restingVelocity
+    }
+}
+
+private extension MTGestureIntent {
+    var outcome: MTBottomSwipeOutcome {
+        switch self {
+        case .none: return .ignore
+        case .openSwitcher: return .openSwitcher
+        case .quickSwitch(let d): return .quickSwitch(d)
+        }
+    }
+}
+
+// MARK: Graceful guest flush before the process ends
+
+/// The standard in-process lifecycle steps a guest app gets before Mirsa ends its
+/// process to switch apps / go back. Only notifications: no extra App ID, no new
+/// entitlement, no container data read or written.
+enum MTGuestFlushStep: String, CaseIterable, Equatable {
+    case willResignActive
+    case scenesWillDeactivate
+    case didEnterBackground
+    case scenesDidEnterBackground
+    case willTerminate
+    case synchronizeDefaults
+}
+
+/// Ordered, single-shot plan for the guest flush in `leave()`.
+struct MTGuestFlushPlan: Equatable {
+    /// Exact order the guest sees: app resigns active, its scenes deactivate and enter
+    /// background, then terminate + synchronize right before the process ends.
+    static let steps: [MTGuestFlushStep] = [
+        .willResignActive, .scenesWillDeactivate, .didEnterBackground,
+        .scenesDidEnterBackground, .willTerminate, .synchronizeDefaults,
+    ]
+    /// Short settle time (seconds) so main-queue observers of the background
+    /// notifications can run before the host relaunch / exit.
+    static let settleDelay: TimeInterval = 0.14
+    /// Grace period after the host relaunch is queued.
+    static let relaunchDelay: TimeInterval = 0.4
+
+    private(set) var hasFlushed = false
+
+    init() {}
+
+    /// The ordered steps the first time it is called; empty afterwards, so a second
+    /// `leave()` can never post the notifications twice.
+    mutating func begin() -> [MTGuestFlushStep] {
+        guard !hasFlushed else { return [] }
+        hasFlushed = true
+        return MTGuestFlushPlan.steps
+    }
 }
 
 enum MTGate {
@@ -395,6 +614,8 @@ struct MTState: Codable, Equatable {
     var pendingRestore: MTRestoreRecord?
     /// Handle position dragged while a container ran; merged into defaults by Mirsa.
     var handleJournal: MTHandlePosition?
+    /// Floating bubble position dragged while a container ran; merged by Mirsa.
+    var bubbleJournal: MTHandlePosition?
 
     static func decode(_ data: Data?) -> MTState {
         guard let data, !data.isEmpty else { return MTState() }
@@ -604,6 +825,25 @@ enum MTLayout {
 
     /// Order of the bottom buttons in reading order. Physical order follows the language.
     static let buttonOrder: [MTEvent] = [.minimizeAll, .closeAllTapped, .backToMirsa]
+
+    /// Reading order of the compact Spatial Liquid Glass / Cover Flow dock: back first,
+    /// close all in the coral middle, minimize last.
+    static let deckDockOrder: [MTEvent] = [.backToMirsa, .closeAllTapped, .minimizeAll]
+
+    /// Spatial Liquid Glass deck geometry (fractions of the screen width).
+    static let spatialCardWidthFraction = 0.60
+    static let spatialCardAspect = 2.02
+    static let spatialDeckStepFraction = 0.56
+    static let spatialDeckVisibleRange = 1.75
+
+    /// Cover Flow deck geometry.
+    static let coverFlowCardWidthFraction = 0.50
+    static let coverFlowCardAspect = 2.06
+    static let coverFlowDeckStepFraction = 0.70
+    static let coverFlowDeckVisibleRange = 1.60
+
+    /// Corner radius of cards in the two glass decks.
+    static let deckCardCornerRadius = 28.0
 }
 
 // MARK: Language
@@ -622,6 +862,9 @@ enum MTStringKey: String, CaseIterable {
     case closeAppHint, restore, restoreOffer, recentlyClosed, switching
     case settingsTitle, settingsToggle, settingsFooter, settingsClear, settingsNothing
     case returnFailed
+    case switcherStyle, switcherStyleClassic, switcherStyleSpatialGlass, switcherStyleCoverFlow
+    case openMethodsTitle, openMethodHandle, openMethodBubble, openMethodTopPill, openMethodBottomHold
+    case openMethodsFooter, bubbleLabel, bubbleHint, topPillLabel, topPillHint
 }
 
 enum MTStrings {
@@ -663,6 +906,28 @@ enum MTStrings {
         .settingsClear: [.en: "Clear multitask history", .ar: "امسح سجل تعدد المهام", .de: "Multitasking-Verlauf löschen", .ckb: "مێژووی فرە ئەرک بسڕەوە", .kmr: "Dîroka pirkariyê paqij bike"],
         .settingsNothing: [.en: "Nothing closed recently", .ar: "ما في شي مسكّر مؤخراً", .de: "Nichts kürzlich geschlossen", .ckb: "هیچ شتێک بەم دواییانە دانەخراوە", .kmr: "Di van demên dawî de tiştek nehatiye girtin"],
         .returnFailed: [.en: "Open Mirsa from the Home Screen to continue.", .ar: "افتح مرسى من الشاشة الرئيسية لتكمل.", .de: "Öffne Mirsa über den Home-Bildschirm, um fortzufahren.", .ckb: "میرسا لە شاشەی سەرەکی بکەرەوە بۆ بەردەوامبوون.", .kmr: "Ji bo berdewamiyê Mirsa ji ekrana sereke veke."],
+        .switcherStyle: [.en: "Switcher style", .ar: "شكل مبدّل التطبيقات", .de: "Umschalter-Stil", .ckb: "شێوازی گۆڕەری ئەپەکان", .kmr: "Şêwaza guhêrbara sepanan"],
+        .switcherStyleClassic: [.en: "Classic", .ar: "كلاسيكي", .de: "Klassisch", .ckb: "کلاسیک", .kmr: "Klasîk"],
+        .switcherStyleSpatialGlass: [.en: "Spatial Liquid Glass", .ar: "زجاج سائل مكاني", .de: "Räumliches Liquid Glass", .ckb: "شووشەیی بۆشایی", .kmr: "Camî ya Fezayî"],
+        .switcherStyleCoverFlow: [.en: "Cover Flow", .ar: "كفر فلو", .de: "Cover Flow", .ckb: "کەڤەر فلۆ", .kmr: "Cover Flow"],
+        .openMethodsTitle: [.en: "Open method", .ar: "طريقة الفتح", .de: "Öffnen über", .ckb: "ڕێگای کردنەوە", .kmr: "Rêbaza vekirinê"],
+        .openMethodHandle: [.en: "Glass handle", .ar: "الشريط الزجاجي", .de: "Glasgriff", .ckb: "دەسگری شووشەیی", .kmr: "Destikê camî"],
+        .openMethodBubble: [.en: "Floating glass bubble", .ar: "فقاعة زجاجية عائمة", .de: "Schwebende Glasblase", .ckb: "بڵقی شووشەیی سەروەر", .kmr: "Baboka camî ya herikbar"],
+        .openMethodTopPill: [.en: "Top status pill", .ar: "حبة زجاجية أعلى الشاشة", .de: "Obere Status-Pille", .ckb: "حەبی شووشەیی سەرەوە", .kmr: "Heboka camî ya jorîn"],
+        .openMethodBottomHold: [.en: "Swipe up and hold", .ar: "اسحب من الأسفل واترك إصبعك", .de: "Nach oben wischen und halten", .ckb: "بەرەو سەرەوە ڕابکێشە و ڕایبگرە", .kmr: "Ber bi jor ve bikişîne û bigire"],
+        .openMethodsFooter: [.en: "Pick one or more ways to open the app switcher. The glass handle stays on by default.",
+                            .ar: "اختار طريقة أو أكتر لفتح مبدّل التطبيقات. الشريط الزجاجي يضل شغّال افتراضياً.",
+                            .de: "Wähle eine oder mehrere Arten, den App-Umschalter zu öffnen. Der Glasgriff bleibt standardmäßig aktiv.",
+                            .ckb: "یەک یان زیاتر ڕێگا هەڵبژێرە بۆ کردنەوەی گۆڕەری ئەپەکان. دەسگری شووشەیی بە شێوەی بنەڕەتی چالاکە.",
+                            .kmr: "Yek an çend rêbaz hilbijêre ji bo vekirina guhêrbara sepanan. Destikê camî bi awayê standard çalak dimîne."],
+        .bubbleLabel: [.en: "App switcher", .ar: "مبدّل التطبيقات", .de: "App-Umschalter", .ckb: "گۆڕەری ئەپەکان", .kmr: "Guhêrbara sepanan"],
+        .bubbleHint: [.en: "Tap to open the app switcher. Drag to move it; it sticks to the nearest side.",
+                      .ar: "اضغط لفتح مبدّل التطبيقات. اسحبها لتحريكها وبتلتصق بأقرب طرف.",
+                      .de: "Tippen öffnet den App-Umschalter. Ziehen verschiebt sie; sie haftet an der nächsten Seite.",
+                      .ckb: "بۆ کردنەوەی گۆڕەری ئەپەکان دابگرە. ڕایبکێشە بۆ گواستنەوەی؛ بە نزیکترین لاوە دەلکێت.",
+                      .kmr: "Ji bo vekirina guhêrbara sepanan bitikîne. Bikişîne da ku biguhêzî; li teniştê nêzîktir dizeliqe."],
+        .topPillLabel: [.en: "Open app switcher", .ar: "افتح مبدّل التطبيقات", .de: "App-Umschalter öffnen", .ckb: "گۆڕەری ئەپەکان بکەرەوە", .kmr: "Guhêrbara sepanan veke"],
+        .topPillHint: [.en: "Tap to open the app switcher.", .ar: "اضغط لفتح مبدّل التطبيقات.", .de: "Tippen öffnet den App-Umschalter.", .ckb: "بۆ کردنەوەی گۆڕەری ئەپەکان دابگرە.", .kmr: "Ji bo vekirina guhêrbara sepanan bitikîne."],
     ]
 
     /// The text for `key` in `lang`, English when a language is missing.
@@ -677,6 +942,26 @@ enum MTStrings {
     static func has(_ key: MTStringKey, _ lang: MTLanguage) -> Bool {
         guard let s = table[key]?[lang] else { return false }
         return !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+// MARK: Open method labels
+
+extension MTOpenMethods {
+    var stringKey: MTStringKey {
+        if self == .glassHandle { return .openMethodHandle }
+        if self == .floatingBubble { return .openMethodBubble }
+        if self == .topStatusPill { return .openMethodTopPill }
+        if self == .bottomHold { return .openMethodBottomHold }
+        return .openMethodHandle
+    }
+
+    var symbol: String {
+        if self == .glassHandle { return "capsule.portrait" }
+        if self == .floatingBubble { return "circle.circle" }
+        if self == .topStatusPill { return "capsule" }
+        if self == .bottomHold { return "hand.draw" }
+        return "square.stack.3d.up"
     }
 }
 
