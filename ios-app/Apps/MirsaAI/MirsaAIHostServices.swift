@@ -92,7 +92,7 @@ protocol MirsaAIHostServices: AnyObject {
     func storageReport(appID: String) async -> MirsaAIToolOutcome
     func cleanupCaches(appID: String) async -> MirsaAIToolOutcome
     func transferContainer(appID: String) async -> MirsaAIToolOutcome
-    func crashLogs() async -> MirsaAICrashLogEntry[]
+    func crashLogs() async -> [MirsaAICrashLogEntry]
     func crashLogText(id: String) async -> String?
     func expiryItems() async -> [MirsaAIExpiryItem]
     func backupList() async -> [MirsaAIBackupSummary]
@@ -103,7 +103,7 @@ protocol MirsaAIHostServices: AnyObject {
 
 extension MirsaAIHostServices {
     func backupList() async -> [MirsaAIBackupSummary] { [] }
-    func crashLogs() async -> MirsaAICrashLogEntry[] { [] }
+    func crashLogs() async -> [MirsaAICrashLogEntry] { [] }
     func crashLogText(id: String) async -> String? { nil }
     func expiryItems() async -> [MirsaAIExpiryItem] { [] }
     func preChangeBackupTarget(tool: String, args: [String: String]) async -> String? { nil }
@@ -525,7 +525,7 @@ final class MirsaAILiveServices: MirsaAIHostServices {
     }
 
     // Crash logs (redacted) + deterministic diagnosis
-    func crashLogs() async -> MirsaAICrashLogEntry[] {
+    func crashLogs() async -> [MirsaAICrashLogEntry] {
         MirsaTelemetryStore.shared.allCrashes().map { report in
             MirsaAICrashLogEntry(
                 id: report.id,
