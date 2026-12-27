@@ -1738,6 +1738,7 @@ struct AppsSettingsSheet: View {
                 handoffSection
                 keyboardSection
                 notificationsSection
+                MirsaAIChatPairingSettingsSection()
                 anisetteSection
                 expirySection
                 sourcesSection

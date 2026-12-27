@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
+import urllib.request
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_MESSAGE_CHARS = 4000
@@ -64,6 +65,21 @@ TOOLISH_KEYS = (
 )
 
 OWNER_RPC_PREFIXES = ("admin.", "audit.", "tokens.", "config.")
+
+# Optional test-environment DeepSeek Flash adapter (text-only, stateless, no tools).
+# Every value comes from the server environment; the key is never logged, audited
+# or echoed back in a response.  Without DEEPSEEK_API_KEY the adapter answers with
+# a calm Arabic fallback message instead of a stub or raw provider error.
+DEEPSEEK_DEFAULT_BASE_URL = "https://api.deepseek.com/v1/chat/completions"
+DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+DEEPSEEK_DEFAULT_TIMEOUT = 15.0
+DEEPSEEK_MAX_MESSAGE_CHARS = 4000
+DEEPSEEK_MAX_REPLY_CHARS = 8000
+DEEPSEEK_MAX_RESPONSE_BYTES = 256 * 1024
+DEEPSEEK_SYSTEM_PROMPT = "أنت مساعد مرسى. أجب بنص عادي فقط بلغة المستخدم، باختصار ووضوح، ولا تنفّذ أدوات."
+DEEPSEEK_UNAVAILABLE_REPLY = "تعذّر الاتصال بخدمة المحادثة حالياً. جرّب مرة ثانية بعد قليل."
+CHAT_RATE_LIMIT_DEFAULT = 30
+CHAT_RATE_WINDOW_DEFAULT = 60.0
 
 DEFAULT_CONFIG = {
     "enabled": True,
@@ -102,6 +118,118 @@ def iso_utc(ts: float) -> str:
 
 def new_secret() -> str:
     return TOKEN_PREFIX + secrets.token_urlsafe(32)
+
+
+class DeepSeekUnavailable(Exception):
+    """Provider failure. Carries no detail so nothing sensitive can leak."""
+
+
+@dataclass(frozen=True)
+class DeepSeekConfig:
+    """Server-side configuration for the optional DeepSeek Flash chat adapter."""
+
+    api_key: str = ""
+    model: str = DEEPSEEK_DEFAULT_MODEL
+    base_url: str = DEEPSEEK_DEFAULT_BASE_URL
+    timeout: float = DEEPSEEK_DEFAULT_TIMEOUT
+    max_message_chars: int = DEEPSEEK_MAX_MESSAGE_CHARS
+    rate_limit: int = CHAT_RATE_LIMIT_DEFAULT
+    rate_window: float = CHAT_RATE_WINDOW_DEFAULT
+    # Test-only escape hatch for a loopback mock server; env loading never sets it.
+    allow_insecure_loopback: bool = False
+
+    def url_valid(self) -> bool:
+        try:
+            parsed = urlparse(self.base_url)
+        except ValueError:
+            return False
+        if parsed.username is not None or parsed.password is not None or parsed.fragment:
+            return False
+        host = parsed.hostname or ""
+        if parsed.scheme == "https":
+            return bool(host)
+        if self.allow_insecure_loopback and parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+            return True
+        return False
+
+    def usable(self) -> bool:
+        return bool(self.api_key) and self.url_valid()
+
+    @classmethod
+    def from_env(cls, env=None) -> "DeepSeekConfig":
+        env = os.environ if env is None else env
+
+        def number(name, default, cast, minimum, maximum):
+            raw = env.get(name)
+            if raw is None or str(raw).strip() == "":
+                return default
+            try:
+                value = cast(str(raw).strip())
+            except (TypeError, ValueError):
+                return default
+            if value < minimum or value > maximum:
+                return default
+            return value
+
+        model = str(env.get("DEEPSEEK_MODEL") or "").strip() or DEEPSEEK_DEFAULT_MODEL
+        base_url = str(env.get("DEEPSEEK_BASE_URL") or "").strip() or DEEPSEEK_DEFAULT_BASE_URL
+        return cls(
+            api_key=str(env.get("DEEPSEEK_API_KEY") or "").strip(),
+            model=model[:120],
+            base_url=base_url[:512],
+            timeout=number("DEEPSEEK_TIMEOUT_SECONDS", DEEPSEEK_DEFAULT_TIMEOUT, float, 1.0, 120.0),
+            max_message_chars=number("DEEPSEEK_MAX_MESSAGE_CHARS", DEEPSEEK_MAX_MESSAGE_CHARS, int, 1, MAX_MESSAGE_CHARS),
+            rate_limit=number("DEEPSEEK_RATE_LIMIT", CHAT_RATE_LIMIT_DEFAULT, int, 1, 10000),
+            rate_window=number("DEEPSEEK_RATE_WINDOW_SECONDS", CHAT_RATE_WINDOW_DEFAULT, float, 1.0, 86400.0),
+        )
+
+
+def call_deepseek_chat(config: DeepSeekConfig, message: str) -> str:
+    """Single-turn, text-only DeepSeek Flash request.
+
+    The body carries ONLY model, stream=false and two messages (short system +
+    current user message).  It never sends tools, tool_choice, functions or
+    function_call, so the provider cannot ask the relay to execute anything.
+    """
+    if not config.usable():
+        raise DeepSeekUnavailable()
+    body = {
+        "model": config.model,
+        "messages": [
+            {"role": "system", "content": DEEPSEEK_SYSTEM_PROMPT},
+            {"role": "user", "content": message},
+        ],
+        "stream": False,
+    }
+    request = urllib.request.Request(
+        config.base_url,
+        data=json.dumps(body).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": "Bearer " + config.api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=config.timeout) as response:
+            status = getattr(response, "status", 200)
+            raw = response.read(DEEPSEEK_MAX_RESPONSE_BYTES + 1)
+    except Exception:
+        raise DeepSeekUnavailable() from None
+    if status != 200 or len(raw) > DEEPSEEK_MAX_RESPONSE_BYTES:
+        raise DeepSeekUnavailable()
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+        content = payload["choices"][0]["message"]["content"]
+    except Exception:
+        raise DeepSeekUnavailable() from None
+    if not isinstance(content, str):
+        raise DeepSeekUnavailable()
+    reply = content.strip()
+    if not reply:
+        raise DeepSeekUnavailable()
+    return reply[:DEEPSEEK_MAX_REPLY_CHARS]
 
 
 def is_toolish_payload(obj) -> bool:
@@ -332,13 +460,38 @@ class RelayApp:
     """Authorization + routing.  Holds no per-request state."""
 
     def __init__(self, store: RelayStore, *, owner_account_id: str = "", owner_email: str = "",
-                 owner_token_hash: str = "", clock=time.time, chat_hook=None):
+                 owner_token_hash: str = "", clock=time.time, chat_hook=None,
+                 deepseek: "DeepSeekConfig | None" = None,
+                 chat_rate_limit: "int | None" = None, chat_rate_window: "float | None" = None):
         self.store = store
         self.owner_account_id = (owner_account_id or "").strip()
         self.owner_email = (owner_email or "").strip().lower()
         self.owner_token_hash = (owner_token_hash or "").strip().lower()
         self.clock = clock
         self.chat_hook = chat_hook  # optional callable(message: str, role: str) -> str
+        self.deepseek = deepseek
+        self.max_message_chars = min(
+            MAX_MESSAGE_CHARS, deepseek.max_message_chars if deepseek is not None else MAX_MESSAGE_CHARS)
+        self.chat_rate_limit = int(chat_rate_limit if chat_rate_limit is not None else (
+            deepseek.rate_limit if deepseek is not None else CHAT_RATE_LIMIT_DEFAULT))
+        self.chat_rate_window = float(chat_rate_window if chat_rate_window is not None else (
+            deepseek.rate_window if deepseek is not None else CHAT_RATE_WINDOW_DEFAULT))
+        self._chat_rate_lock = threading.Lock()
+        self._chat_rate_events: dict = {}
+
+    # -- per account/device chat rate limit -------------------------------
+
+    def _allow_chat_request(self, principal: Principal, now: float) -> bool:
+        key = (principal.account_id, principal.device_id)
+        window = self.chat_rate_window
+        with self._chat_rate_lock:
+            events = [t for t in self._chat_rate_events.get(key, []) if now - t < window]
+            if len(events) >= self.chat_rate_limit:
+                self._chat_rate_events[key] = events
+                return False
+            events.append(now)
+            self._chat_rate_events[key] = events
+            return True
 
     # -- role derivation (server-only, fail closed) -----------------------
 
@@ -428,6 +581,7 @@ class RelayApp:
             is_owner = principal.role == "owner"
             return 200, {
                 "role": principal.role,
+                "accountId": principal.account_id,
                 "deviceId": principal.device_id,
                 "canAccessAdmin": is_owner,
                 "canRunTools": is_owner,
@@ -476,12 +630,30 @@ class RelayApp:
         if not isinstance(message, str) or not message.strip():
             return 400, {"error": "invalid_message", "message": "message text is required."}
         message = message.strip()
-        if len(message) > MAX_MESSAGE_CHARS:
+        if len(message) > self.max_message_chars:
             return 400, {"error": "message_too_long", "message": "message is too long."}
         config = self.store.get_config()
         if config.get("killSwitch") or not config.get("enabled", True):
             self.audit(principal, "POST", route, "chat", "denied", 503, "relay disabled", now)
             return 503, {"error": "relay_disabled", "message": "Mirsa AI relay is currently disabled."}
+        if not self._allow_chat_request(principal, now):
+            self.audit(principal, "POST", route, "chat.rate_limited", "denied", 429, "rate limit exceeded", now)
+            return 429, {"error": "rate_limited", "message": "Too many chat requests. Try again later."}
+        if self.deepseek is not None:
+            reply, model, ok = self._deepseek_reply(message)
+            if not ok:
+                # Never log the message, the key or raw provider details.
+                self.audit(principal, "POST", route, "chat.provider_unavailable", "error", 200,
+                           "provider unavailable", now)
+            self.store.set_device_connected(principal.account_id, principal.device_id, True, now)
+            return 200, {
+                "reply": reply,
+                "messageId": "msg_" + uuid.uuid4().hex,
+                "model": model,
+                "role": principal.role,
+                "toolsExecuted": False,
+                "timestamp": iso_utc(now),
+            }
         reply, model = self._reply(message, principal.role)
         self.store.set_device_connected(principal.account_id, principal.device_id, True, now)
         return 200, {
@@ -493,6 +665,12 @@ class RelayApp:
             "timestamp": iso_utc(now),
         }
 
+    def _deepseek_reply(self, message: str) -> tuple[str, str, bool]:
+        try:
+            return call_deepseek_chat(self.deepseek, message), self.deepseek.model, True
+        except Exception:  # DeepSeekUnavailable or anything else: calm, generic Arabic reply
+            return DEEPSEEK_UNAVAILABLE_REPLY, "unavailable", False
+
     def _reply(self, message: str, role: str) -> tuple[str, str]:
         if self.chat_hook is not None:
             try:
@@ -501,6 +679,9 @@ class RelayApp:
                     return hook_reply.strip(), "upstream"
             except Exception:  # upstream failure never crashes the relay or leaks details
                 pass
+        if self.deepseek is not None:
+            reply, model, _ = self._deepseek_reply(message[:self.max_message_chars])
+            return reply, model
         return f"Mirsa AI received: {message[:200]}", "stub"
 
     # -- admin endpoints (caller already verified as owner) ---------------
@@ -685,7 +866,9 @@ class RelayApp:
             config = self.store.get_config()
             if config.get("killSwitch") or not config.get("enabled", True):
                 return respond(error={"code": -32000, "message": "Relay is disabled."})
-            reply, model = self._reply(message.strip()[:MAX_MESSAGE_CHARS], principal.role)
+            if not self._allow_chat_request(principal, now):
+                return respond(error={"code": -32029, "message": "rate_limited"})
+            reply, model = self._reply(message.strip()[:self.max_message_chars], principal.role)
             self.store.set_device_connected(principal.account_id, principal.device_id, True, now)
             return respond({"reply": reply, "model": model, "toolsExecuted": False})
         if method == "device.disconnect":
@@ -1001,12 +1184,17 @@ def app_from_env(store: RelayStore | None = None, **overrides) -> RelayApp:
     env = os.environ
     db_path = overrides.pop("db_path", None) or env.get("MIRSA_AI_DB_PATH") or "mirsa-ai-relay.sqlite3"
     store = store or RelayStore(db_path)
+    if "deepseek" in overrides:
+        deepseek = overrides.pop("deepseek")
+    else:
+        deepseek = DeepSeekConfig.from_env(env)
     return RelayApp(
         store,
         owner_account_id=overrides.pop("owner_account_id", env.get("MIRSA_AI_OWNER_ACCOUNT_ID", "")),
         owner_email=overrides.pop("owner_email", env.get("MIRSA_AI_OWNER_EMAIL", "")),
         owner_token_hash=overrides.pop("owner_token_hash", env.get("MIRSA_AI_OWNER_TOKEN_HASH", "")),
         chat_hook=overrides.pop("chat_hook", None),
+        deepseek=deepseek,
         **overrides,
     )
 

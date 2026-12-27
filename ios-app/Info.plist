@@ -487,5 +487,7 @@
 	<string>https://curtly-prodigally-conversant-plaice.kitten.space/runtime-translate-9037899a6b44a1a9dc9c987f</string>
 	<key>MirsaToolsStoreEndpoint</key>
 	<string>https://hirebeofomiyumwysppj.supabase.co/functions/v1/mirsa-tools-store</string>
+	<key>MirsaAIOwnerRelayOrigin</key>
+	<string></string>
 </dict>
 </plist>

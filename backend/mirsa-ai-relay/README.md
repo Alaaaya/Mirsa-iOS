@@ -32,6 +32,8 @@ the Mirsa AI owner rules **on the server**, not only by hiding buttons in the ap
 | --- | --- |
 | `relay.py` | server, SQLite store, HTTP + WebSocket JSON-RPC routing, CLI |
 | `test_relay.py` | end-to-end tests on a real loopback server (HTTP + WS) |
+| `test_pairing.py` | owner chat pairing: session returns the caller's own `accountId` only |
+| `test_deepseek.py` | DeepSeek Flash text-only adapter against a local mock provider |
 
 Run the tests from this directory:
 
@@ -50,6 +52,12 @@ No third-party packages are required.
 | `MIRSA_AI_OWNER_TOKEN_HASH` | optional | SHA-256 hex of a static owner device token (mint locally, set only the hash on the server). Ignored unless an owner key is configured. |
 | `MIRSA_AI_DB_PATH` | yes in production | Path of the SQLite file (e.g. `/var/lib/mirsa-ai-relay/relay.sqlite3`). |
 | `MIRSA_AI_HOST` / `MIRSA_AI_PORT` | optional | Bind address (default `127.0.0.1:8787`, loopback only — TLS is terminated by Caddy). |
+| `DEEPSEEK_API_KEY` | optional (test env) | DeepSeek key read on the server only. Never logged, audited or returned. Missing key → calm Arabic fallback message. |
+| `DEEPSEEK_MODEL` | optional | Model name, default `deepseek-flash`. |
+| `DEEPSEEK_BASE_URL` | optional | Chat-completions URL, default `https://api.deepseek.com/v1/chat/completions`. Must be `https://`. |
+| `DEEPSEEK_TIMEOUT_SECONDS` | optional | Provider timeout, default `15` (1–120). |
+| `DEEPSEEK_MAX_MESSAGE_CHARS` | optional | Max chat message length, default `4000` (capped at 4000). |
+| `DEEPSEEK_RATE_LIMIT` / `DEEPSEEK_RATE_WINDOW_SECONDS` | optional | Per account+device chat rate limit, default `30` requests per `60` seconds → `429 rate_limited`. |
 
 Put these in a root-owned, mode `600` environment file such as
 `/etc/mirsa-ai-relay.env`; never commit real values.
@@ -62,8 +70,8 @@ All routes require `Authorization: Bearer <token>`. JSON in/out, body ≤ 64 KB.
 
 | Method & path | Notes |
 | --- | --- |
-| `GET /v1/mirsa-ai/session` | `{ role, deviceId, canAccessAdmin, canRunTools, connected }` — never leaks tokens/secrets/other devices. |
-| `POST /v1/mirsa-ai/chat` | `{ "message": "..." }` → `{ reply, messageId, model, role, toolsExecuted: false, timestamp }`. Any tool-ish key (`tool`, `tools`, `tool_calls`, `method`, `mcp`, …) from a regular user → `403 tools_not_allowed` + audit. |
+| `GET /v1/mirsa-ai/session` | `{ role, accountId, deviceId, canAccessAdmin, canRunTools, connected }` — `accountId` is only the authenticated caller's own id; never leaks tokens/secrets/other devices. |
+| `POST /v1/mirsa-ai/chat` | `{ "message": "..." }` → `{ reply, messageId, model, role, toolsExecuted: false, timestamp }`. Any tool-ish key (`tool`, `tools`, `tool_calls`, `method`, `mcp`, …) from a regular user → `403 tools_not_allowed` + audit. With the DeepSeek adapter enabled the request is text-only and stateless (short system message + current user message, never `tools`/`tool_choice`/`functions`/`function_call`), capped at `DEEPSEEK_MAX_MESSAGE_CHARS`, and rate limited per account+device (`429 { "error": "rate_limited" }`). Provider failure, timeout or missing key → one calm Arabic fallback reply with no key or raw provider detail. |
 | `POST /v1/mirsa-ai/device/disconnect` | Disconnects only the caller's own device. A different `deviceId` in the body → `403`. Never touches global config, the kill switch, or other users. |
 
 ### Owner only (`403` for everyone else, even via direct request with spoofed headers/body)
@@ -129,6 +137,14 @@ python3 relay.py audit --db /var/lib/mirsa-ai-relay/relay.sqlite3 --limit 50
    MIRSA_AI_DB_PATH=/var/lib/mirsa-ai-relay/relay.sqlite3
    MIRSA_AI_HOST=127.0.0.1
    MIRSA_AI_PORT=8787
+   # Optional DeepSeek Flash test environment (never commit a real key):
+   # DEEPSEEK_API_KEY=...
+   # DEEPSEEK_MODEL=deepseek-flash
+   # DEEPSEEK_BASE_URL=https://api.deepseek.com/v1/chat/completions
+   # DEEPSEEK_TIMEOUT_SECONDS=15
+   # DEEPSEEK_MAX_MESSAGE_CHARS=4000
+   # DEEPSEEK_RATE_LIMIT=30
+   # DEEPSEEK_RATE_WINDOW_SECONDS=60
    ```
 
    Leave both owner keys unset temporarily if you want to prove fail-closed:
@@ -200,6 +216,16 @@ the app's Keychain (or set its SHA-256 as `MIRSA_AI_OWNER_TOKEN_HASH` on the
 server and store the token on the device). The app calls
 `GET /v1/mirsa-ai/session` and treats itself as owner **only** when the server
 answers `role: "owner"` with `canAccessAdmin: true`.
+
+The chat-only owner pairing screen (Settings → Mirsa AI → Owner Chat Pairing,
+outside the owner admin gate) stores its token in a **separate** Keychain
+namespace `com.alaa.mirsa.ai.chat-pairing` / `owner-device-token`
+(this-device-only, non-synchronizable) and only ever calls
+`GET /v1/mirsa-ai/session` and `POST /v1/mirsa-ai/chat` through its own
+chat-only client — never the admin/tool controller. Its trusted HTTPS origin
+comes from the build's Info.plist key `MirsaAIOwnerRelayOrigin` (scheme + host
+only; fill it with the deployed relay origin before use). Set
+`MIRSA_AI_OWNER_ACCOUNT_ID=alaa`.
 
 ## What still needs live deployment
 
