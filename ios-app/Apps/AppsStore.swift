@@ -453,6 +453,17 @@ final class AppsStore: ObservableObject {
     private var renewals: [String: Task<Bool, Never>] = [:]
     private var deletingApps: Set<String> = []
     @Published var toast: String? = nil
+    /// Per-app bulk-renew outcomes. Success is recorded only after the installed
+    /// embedded.mobileprovision expiry has been read.
+    @Published var bulkRenewItems: [BulkRenewItem] = []
+    @Published var bulkRenewRunning = false
+    var installedProvisionReader: InstalledProvisionReading = DeviceInstalledProvisionReader()
+    var bulkRenewSucceededCount: Int {
+        bulkRenewItems.reduce(0) { if case .succeeded = $1.state { return $0 + 1 }; return $0 }
+    }
+    var bulkRenewFailedCount: Int {
+        bulkRenewItems.reduce(0) { if case .failed = $1.state { return $0 + 1 }; return $0 }
+    }
     /// Bundle id of the Mirsa that installSelf just installed (to open it).
     @Published var installedSelfBundleID: String? = nil
     /// This Mirsa was signed with an older certificate: offer a one-tap repair.
@@ -2320,6 +2331,92 @@ final class AppsStore: ObservableObject {
         // Self-renewal is exclusively owned by the gated coordinator.
         _ = includeLegacySelf
         return report
+    }
+
+    /// Renew every installed real app with the existing single-app path, then
+    /// verify each one by reading ExpirationDate from its installed
+    /// embedded.mobileprovision. A missing or unreadable profile is a failure.
+    func bulkRenewAll(vm: AppViewModel?) async {
+        guard !bulkRenewRunning else { return }
+        bulkRenewRunning = true
+        defer { bulkRenewRunning = false }
+        let targets = realApps
+        bulkRenewItems = targets.map { BulkRenewItem(id: $0.id, name: $0.name, state: .waiting) }
+        guard !targets.isEmpty else {
+            error = BulkRenewCopy.empty
+            return
+        }
+        if let vm {
+            vm.refreshNetworkStatus()
+            if !vm.vpnUp {
+                let reason = L.t("err.device")
+                error = reason
+                bulkRenewItems = targets.map { BulkRenewItem(id: $0.id, name: $0.name, state: .failed(reason)) }
+                return
+            }
+        }
+        guard await ensureSession() else {
+            let reason = error ?? L.t("err.notSignedIn")
+            bulkRenewItems = targets.map { BulkRenewItem(id: $0.id, name: $0.name, state: .failed(reason)) }
+            return
+        }
+        for (index, app) in targets.enumerated() {
+            guard !Task.isCancelled else {
+                markBulkRenew(index, .failed("Renewal cancelled before attempt."))
+                continue
+            }
+            markBulkRenew(index, .renewing)
+            let previousExpiry = apps.first(where: { $0.id == app.id })?.expires
+            error = nil
+            toast = nil
+            let renewed = await renewCurrent(app.id, vm: vm, feedback: false)
+            toast = nil
+            guard renewed else {
+                markBulkRenew(index, .failed(error ?? L.t("refresh.failedGeneric")))
+                continue
+            }
+            markBulkRenew(index, .verifying)
+            let bundleID = apps.first(where: { $0.id == app.id })?.installedBundleID
+                ?? app.installedBundleID
+                ?? app.id
+            do {
+                let reader = installedProvisionReader
+                let expiry = try await Task.detached {
+                    try reader.expiry(bundleID: bundleID)
+                }.value
+                switch InstalledProvisionExpiry.verdict(expires: expiry) {
+                case .renewed(let date):
+                    if var current = apps.first(where: { $0.id == app.id && $0.location == .real }) {
+                        current.expires = date
+                        upsert(current)
+                    }
+                    markBulkRenew(index, .succeeded(date))
+                case .failed(let reason):
+                    restoreExpiry(appID: app.id, previous: previousExpiry)
+                    markBulkRenew(index, .failed(reason))
+                }
+            } catch {
+                restoreExpiry(appID: app.id, previous: previousExpiry)
+                markBulkRenew(index, .failed(error.localizedDescription))
+            }
+        }
+        error = nil
+        if bulkRenewFailedCount == 0, bulkRenewSucceededCount > 0 {
+            toast = BulkRenewCopy.summary(ok: bulkRenewSucceededCount, failed: 0)
+        } else if bulkRenewFailedCount > 0 {
+            error = BulkRenewCopy.summary(ok: bulkRenewSucceededCount, failed: bulkRenewFailedCount)
+        }
+    }
+
+    private func markBulkRenew(_ index: Int, _ state: BulkRenewItemState) {
+        guard bulkRenewItems.indices.contains(index) else { return }
+        bulkRenewItems[index].state = state
+    }
+
+    private func restoreExpiry(appID: String, previous: Date?) {
+        guard var current = apps.first(where: { $0.id == appID }) else { return }
+        current.expires = previous
+        upsert(current)
     }
 
     // MARK: Move / delete

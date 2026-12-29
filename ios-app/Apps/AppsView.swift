@@ -166,6 +166,7 @@ struct AppsTab: View {
     // Patch #64: the FAB add menu gained Browser — same full-screen browser
     // as the Projects page, closed when an IPA comes in through it.
     @State private var showBrowser = false
+    @State private var showBulkRenew = false
     @ObservedObject private var progressState = MirsaOperationProgress.shared
     @ObservedObject private var hiddenStore = HiddenAppsStore.shared
     @ObservedObject private var downloads = DownloadsLibrary.shared
@@ -257,6 +258,11 @@ struct AppsTab: View {
             .sheet(isPresented: $showSettings) {
             AppsSettingsSheet(store: store, onSignIn: { showSettings = false; showLogin = true })
                 .environmentObject(vm)
+        }
+            .sheet(isPresented: $showBulkRenew) {
+            BulkRenewSheet(store: store, vm: vm)
+                .presentationDetents([.large])
+                .mirsaSheetBackground()
         }
             .sheet(isPresented: $showCalculator, onDismiss: {
             hiddenStore.lock()
@@ -599,6 +605,18 @@ struct AppsTab: View {
             statusWarnings
             segmentControl
                 .mirsaAppear(delay: 0.05)
+            if segment == .real, !store.realApps.isEmpty {
+                Button { showBulkRenew = true } label: {
+                    Label(BulkRenewCopy.title, systemImage: "arrow.clockwise.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.mirsaPress)
+                .appsGlassCapsule(tint: Color(red: 0.45, green: 0.4, blue: 1))
+                .disabled(store.busy != nil || store.bulkRenewRunning)
+                .accessibilityIdentifier("apps-bulk-renew")
+            }
         }
     }
 
@@ -1707,6 +1725,7 @@ struct AppsSettingsSheet: View {
     @State private var adminNote: String?
     @State private var showCertificates = false
     @State private var showDailyShortcut = false
+    @State private var showBulkRenew = false
     @ObservedObject private var storage = MirsaStorageEngine.shared
     private func claim() async {
         do { _ = try await ForgeClient.json(["action": "admin-claim", "code": adminCode]); NotificationCenter.default.post(name: .mirsaDiagnosticIdentityChanged, object: nil); adminCode = ""; adminNote = tr("Admin access enabled on this device.", "تفعّلت صلاحية المشرف.", ckb: "چالاک کرا.", kmr: "Çalak bû.") }
@@ -1746,6 +1765,11 @@ struct AppsSettingsSheet: View {
             }.listRowBackground(MirsaPalette.row) }
             .mirsaScreen()
             .sheet(isPresented: $showDailyShortcut) { DailyRefreshShortcutSheet() }
+            .sheet(isPresented: $showBulkRenew) {
+                BulkRenewSheet(store: store, vm: vm)
+                    .presentationDetents([.large])
+                    .mirsaSheetBackground()
+            }
             .onChange(of: store.pending?.id) { _, new in if new != nil { dismiss() } }
             .navigationTitle(L.t("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -1890,6 +1914,11 @@ struct AppsSettingsSheet: View {
                 LabeledContent(L.t("settings.limit"), value: "\(store.realLimit)")
             }
             Toggle(L.t("settings.autoRefresh"), isOn: $store.autoRefresh)
+            Button { showBulkRenew = true } label: {
+                Label(BulkRenewCopy.title, systemImage: "arrow.clockwise.circle")
+            }
+            .disabled(store.realApps.isEmpty || store.busy != nil)
+            .accessibilityIdentifier("settings-bulk-renew")
         } footer: { Text(L.t("settings.limitFoot")) }
     }
 
