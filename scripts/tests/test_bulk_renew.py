@@ -31,7 +31,7 @@ class BulkRenewSourceTests(unittest.TestCase):
 
     def test_ui_exposes_bulk_renew_and_per_app_failure(self):
         view = read("ios-app/Apps/AppsView.swift")
-        sheet = read("ios-app/Apps/BulkRenew.swift")
+        sheet = read("ios-app/Apps/BulkRefresh.swift")
         self.assertIn("apps-bulk-renew", view)
         self.assertIn("BulkRenewSheet", view)
         self.assertIn("التجديد الجماعي", sheet)
@@ -40,7 +40,7 @@ class BulkRenewSourceTests(unittest.TestCase):
 
     def test_does_not_touch_decrypt_or_update_manifest(self):
         for path in (
-            "ios-app/Apps/BulkRenew.swift",
+            "ios-app/Apps/BulkRefresh.swift",
             "ios-app/Apps/InstalledProvisionExpiry.swift",
         ):
             text = read(path).lower()
