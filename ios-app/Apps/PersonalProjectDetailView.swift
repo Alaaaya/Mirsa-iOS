@@ -1426,7 +1426,7 @@ struct PersonalProjectDetailView: View {
                     Label(selected.verification.warningText, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Team ID: " + selected.teamID).font(.caption).foregroundStyle(.secondary)
+                Text(tr("Team ID: ", "معرّف الفريق: ") + selected.teamID).font(.caption).foregroundStyle(.secondary)
                 if let expiry = selected.expiry {
                     Text(personalText("Local expiry date: ", "تاريخ الانتهاء المحلي: ") + expiry.formatted(date: .abbreviated, time: .omitted))
                         .font(.caption).foregroundStyle(.secondary)

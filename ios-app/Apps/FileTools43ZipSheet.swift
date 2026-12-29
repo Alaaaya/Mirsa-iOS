@@ -48,7 +48,8 @@ struct FileTools43ZipSheet: View {
                     }
                 } footer: {
                     if !target.extracting {
-                        Text("File names remain visible. AES-256 ZIP support varies between archive viewers.")
+                        Text(tr("File names remain visible. AES-256 ZIP support varies between archive viewers.",
+                                    "أسماء الملفات بتضل ظاهرة. دعم ZIP بترميز AES-256 بيختلف بين برامج فتح الأرشيف."))
                     }
                 }
                 if let failure { Section { Text(failure).foregroundStyle(.red) } }
