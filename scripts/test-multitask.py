@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run every Mirsa Multitask and Motion model XCTest on iOS Simulator (portable XCTest on Linux).
+"""Run every Mirsa Multitask, Motion and Real-Apps search/sort model XCTest on iOS Simulator (portable XCTest on Linux).
 
-Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
-ios-app/Apps/MirsaMotionCore.swift with tests/MirsaMultitaskTests.swift and
-tests/MirsaMotionTests.swift. No app host, UIKit or network needed. (The branch-only
+Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift,
+ios-app/Apps/MirsaMotionCore.swift and ios-app/Apps/AppsSearchSort.swift with
+tests/MirsaMultitaskTests.swift, tests/MirsaMotionTests.swift and
+tests/AppsSearchSortTests.swift. No app host, UIKit or network needed. (The branch-only
 Multitask compile check workflow is the repo's simulator test gate for feature
-branches, so it runs both model suites.)"""
+branches, so it runs every model suite listed here.)"""
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,11 @@ TARGET = "MirsaMultitaskTests"
 MOTION_TESTS = ROOT / "tests/MirsaMotionTests.swift"
 MOTION_MODEL = ROOT / "ios-app/Apps/MirsaMotionCore.swift"
 MOTION_TARGET = "MirsaMotionTests"
+# Real Apps search, sort and signing-expiry buckets (stacked feature). Foundation-only
+# model, no ManagedApp: the bridge lives in ExpiryDashboardView.swift.
+SEARCH_TESTS = ROOT / "tests/AppsSearchSortTests.swift"
+SEARCH_MODEL = ROOT / "ios-app/Apps/AppsSearchSort.swift"
+SEARCH_TARGET = "AppsSearchSortTests"
 
 
 def test_names(path=TESTS):
@@ -28,13 +34,15 @@ def test_names(path=TESTS):
 
 
 def test_inventory():
-    """(test class, test name) for every Multitask model XCTest and, when present, Motion XCTest."""
+    """(test class, test name) for every Multitask model XCTest and, when present, Motion and search/sort XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
+    if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
+        pairs += [(SEARCH_TARGET, name) for name in test_names(SEARCH_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/search XCTest inventory")
     return pairs
 
 
@@ -42,6 +50,8 @@ def model_sources():
     sources = [MODEL, TESTS]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         sources += [MOTION_MODEL, MOTION_TESTS]
+    if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
+        sources += [SEARCH_MODEL, SEARCH_TESTS]
     return sources
 
 
@@ -162,7 +172,7 @@ def run_portable(names):
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
         subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, model_sources()),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
-        print(f"Portable XCTest: all {len(names)} multitask/motion cases compiled and run", flush=True)
+        print(f"Portable XCTest: all {len(names)} multitask/motion/search cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)
 
 

@@ -167,6 +167,11 @@ struct AppsTab: View {
     // as the Projects page, closed when an IPA comes in through it.
     @State private var showBrowser = false
     @State private var showBulkRenew = false
+    // Real Apps: live search, sort order and the signing-expiry bucket filter
+    // (pure logic in AppsSearchSort.swift).
+    @State private var realSearchText = ""
+    @State private var realSort: AppsSortOrder = .nearestExpiry
+    @State private var realBucketFilter: SigningExpiryBucket?
     @ObservedObject private var progressState = MirsaOperationProgress.shared
     @ObservedObject private var hiddenStore = HiddenAppsStore.shared
     @ObservedObject private var downloads = DownloadsLibrary.shared
@@ -606,6 +611,10 @@ struct AppsTab: View {
             segmentControl
                 .mirsaAppear(delay: 0.05)
             if segment == .real, !store.realApps.isEmpty {
+                SigningExpiryDashboardView(apps: store.realApps,
+                                           ownExpiry: store.ownExpiry,
+                                           selectedBucket: $realBucketFilter)
+                    .mirsaAppear(delay: 0.06)
                 Button { showBulkRenew = true } label: {
                     Label(BulkRenewCopy.title, systemImage: "arrow.clockwise.circle")
                         .font(.subheadline.weight(.semibold))
@@ -616,6 +625,8 @@ struct AppsTab: View {
                 .appsGlassCapsule(tint: Color(red: 0.45, green: 0.4, blue: 1))
                 .disabled(store.busy != nil || store.bulkRenewRunning)
                 .accessibilityIdentifier("apps-bulk-renew")
+                AppsSearchSortBar(query: $realSearchText, sort: $realSort)
+                    .mirsaAppear(delay: 0.07)
             }
         }
     }
@@ -679,33 +690,36 @@ struct AppsTab: View {
     private func launchIfIdle(_ app: ManagedApp) {
         if progressState.entry(for: app.id) == nil { store.launch(app) }
     }
-    private var currentApps: [ManagedApp] {
+    /// Apps of the selected segment, before the search text, sort order and expiry-bucket filter.
+    private var segmentApps: [ManagedApp] {
         hiddenStore.visible(segment == .container ? store.containerApps : store.realApps, ns: .main, id: { $0.id })
+    }
+    /// Real Apps: the visible segment filtered by the dashboard bucket and the search
+    /// text, then ordered by the selected sort (AppsSearchSort.swift). Container apps
+    /// keep the store's own order.
+    private var currentApps: [ManagedApp] {
+        let visible = segmentApps
+        guard segment == .real else { return visible }
+        var list = visible
+        if let bucket = realBucketFilter {
+            list = list.filter { AppsSearchSort.bucket(daysLeft: $0.daysLeft) == bucket }
+        }
+        list = AppsSearchSort.filter(list, query: realSearchText)
+        return AppsSearchSort.sorted(list, by: realSort)
+    }
+
+    private var realQueryIsEmpty: Bool {
+        realSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     @ViewBuilder
     private var grid: some View {
         if segment == .downloads {
             DownloadsList(store: store)
+        } else if segmentApps.isEmpty {
+            noAppsCard
         } else if currentApps.isEmpty {
-            ContentUnavailableView {
-                Label(L.t("empty.title"), systemImage: segment == .container ? "shippingbox" : "app.badge")
-                    .foregroundStyle(MirsaPalette.textPrimary)
-            } description: {
-                Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
-                    .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
-                    .accessibilityIdentifier("apps-empty-description")
-            } actions: {
-                Button { showPicker = true } label: {
-                    Label(L.t("empty.import"), systemImage: "square.and.arrow.down")
-                        .font(.headline)
-                        .padding(.horizontal, 8)
-                }
-                .buttonStyle(.mirsaPrimary)
-            }
-            .padding(.vertical, 30)
-            .frame(maxWidth: .infinity)
-            .appsGlass(cornerRadius: 28)
+            noMatchingAppsCard
         } else {
             LazyVGrid(columns: columns, spacing: 22) {
                 ForEach(Array(currentApps.enumerated()), id: \.element.id) { index, app in
@@ -716,6 +730,74 @@ struct AppsTab: View {
                 }
             }
         }
+    }
+
+    /// No app is installed in this segment yet (the original empty card).
+    private var noAppsCard: some View {
+        ContentUnavailableView {
+            Label(L.t("empty.title"), systemImage: segment == .container ? "shippingbox" : "app.badge")
+                .foregroundStyle(MirsaPalette.textPrimary)
+        } description: {
+            Text(segment == .container ? L.t("empty.container") : L.t("empty.real"))
+                .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
+                .accessibilityIdentifier("apps-empty-description")
+        } actions: {
+            Button { showPicker = true } label: {
+                Label(L.t("empty.import"), systemImage: "square.and.arrow.down")
+                    .font(.headline)
+                    .padding(.horizontal, 8)
+            }
+            .buttonStyle(.mirsaPrimary)
+        }
+        .padding(.vertical, 30)
+        .frame(maxWidth: .infinity)
+        .appsGlass(cornerRadius: 28)
+    }
+
+    /// Real apps exist, but the search text and/or the bucket filter hide them all:
+    /// a clean empty state with a way back (Clear search / Show all apps).
+    private var noMatchingAppsCard: some View {
+        ContentUnavailableView {
+            Label(realQueryIsEmpty ? SigningExpiryCopy.noAppsInGroup : SigningExpiryCopy.noAppsMatch,
+                  systemImage: "line.3.horizontal.decrease.circle")
+                .foregroundStyle(MirsaPalette.textPrimary)
+        } description: {
+            Text(noMatchingAppsText)
+                .foregroundStyle(MirsaPalette.textPrimary.opacity(0.7))
+                .accessibilityIdentifier("apps-no-matches-description")
+        } actions: {
+            if !realSearchText.isEmpty {
+                Button { realSearchText = "" } label: {
+                    Label(SigningExpiryCopy.clearSearch, systemImage: "xmark.circle")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.mirsaPrimary)
+                .accessibilityIdentifier("apps-clear-search")
+            }
+            if realBucketFilter != nil {
+                Button { realBucketFilter = nil } label: {
+                    Label(SigningExpiryCopy.showAllApps, systemImage: "square.grid.2x2")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                }
+                .buttonStyle(.mirsaPrimary)
+                .accessibilityIdentifier("apps-clear-bucket-filter")
+            }
+        }
+        .padding(.vertical, 30)
+        .frame(maxWidth: .infinity)
+        .appsGlass(cornerRadius: 28)
+        .accessibilityIdentifier("apps-no-matches")
+    }
+
+    private var noMatchingAppsText: String {
+        guard realQueryIsEmpty else { return SigningExpiryCopy.tryAnotherQuery }
+        if let bucket = realBucketFilter,
+           AppsSearchSort.bucket(daysLeft: AppsSearchSort.daysLeft(until: store.ownExpiry)) == bucket {
+            return SigningExpiryCopy.onlyMirsaInGroup
+        }
+        return SigningExpiryCopy.noAppsMatchFilter
     }
 
     @ViewBuilder
@@ -887,8 +969,7 @@ struct HeroCard: View {
     let onRefresh: () -> Void
 
     private var days: Int? {
-        guard let d = store.nextRenewal else { return nil }
-        return max(0, Int(ceil(d.timeIntervalSinceNow / 86_400)))
+        AppsSearchSort.daysLeft(until: store.nextRenewal)
     }
 
     private var canRenew: Bool { store.account != nil || store.hasSavedLogin }
