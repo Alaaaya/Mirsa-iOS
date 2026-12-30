@@ -1,6 +1,6 @@
 {
-  "beforeDir": "/opt/cursor/artifacts/mirsa-ui-before",
-  "afterDir": "/opt/cursor/artifacts/mirsa-ui-after",
+  "beforeDir": "docs/ui-polish-screenshots/before",
+  "afterDir": "docs/ui-polish-screenshots/after",
   "paired": 48,
   "changed": [
     "iPadAir13-ar-liquid-apps.png",
@@ -27,6 +27,7 @@
     "iPhone18Pro-ar-sagePaper-settings.png",
     "iPhone18Pro-ar-warmCopper-apps.png",
     "iPhone18Pro-ar-warmCopper-settings.png",
+    "iPhone18Pro-en-arcticGlass-apps.png",
     "iPhone18Pro-en-arcticGlass-settings.png",
     "iPhone18Pro-en-liquid-apps-axl.png",
     "iPhone18Pro-en-liquid-certificates.png",
@@ -34,16 +35,20 @@
     "iPhone18Pro-en-liquid-settings-axl.png",
     "iPhone18Pro-en-liquid-settings.png",
     "iPhone18Pro-en-liquid-sources.png",
-    "iPhone18Pro-en-obsidianInk-apps.png",
     "iPhone18Pro-en-obsidianInk-settings.png",
+    "iPhone18Pro-en-porcelainGold-apps.png",
     "iPhone18Pro-en-porcelainGold-settings.png",
+    "iPhone18Pro-en-sagePaper-apps.png",
     "iPhone18Pro-en-sagePaper-settings.png",
     "iPhone18Pro-en-warmCopper-settings.png"
   ],
   "missingBefore": [],
   "missingAfter": [],
   "beforeCoverage": {
-    "languages": [],
+    "languages": [
+      "ar",
+      "en"
+    ],
     "themes": [
       "arcticGlass",
       "liquid",
@@ -71,7 +76,10 @@
     "count": 48
   },
   "afterCoverage": {
-    "languages": [],
+    "languages": [
+      "ar",
+      "en"
+    ],
     "themes": [
       "arcticGlass",
       "liquid",
@@ -100,10 +108,10 @@
   },
   "pairs": [
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPadAir13-ar-liquid-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPadAir13-ar-liquid-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPadAir13-ar-liquid-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPadAir13-ar-liquid-apps.png",
       "beforeBytes": 1730951,
-      "afterBytes": 1377082,
+      "afterBytes": 1728802,
       "beforeSize": [
         2048,
         2732
@@ -117,10 +125,10 @@
       "name": "iPadAir13-ar-liquid-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPadAir13-ar-liquid-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPadAir13-ar-liquid-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPadAir13-ar-liquid-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPadAir13-ar-liquid-settings.png",
       "beforeBytes": 1392064,
-      "afterBytes": 1392909,
+      "afterBytes": 1392856,
       "beforeSize": [
         2048,
         2732
@@ -134,8 +142,8 @@
       "name": "iPadAir13-ar-liquid-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPadAir13-en-liquid-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPadAir13-en-liquid-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPadAir13-en-liquid-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPadAir13-en-liquid-apps.png",
       "beforeBytes": 1723369,
       "afterBytes": 1723369,
       "beforeSize": [
@@ -151,10 +159,10 @@
       "name": "iPadAir13-en-liquid-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPadAir13-en-liquid-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPadAir13-en-liquid-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPadAir13-en-liquid-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPadAir13-en-liquid-settings.png",
       "beforeBytes": 1393330,
-      "afterBytes": 1394041,
+      "afterBytes": 1393836,
       "beforeSize": [
         2048,
         2732
@@ -168,10 +176,10 @@
       "name": "iPadAir13-en-liquid-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-arcticGlass-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-arcticGlass-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-arcticGlass-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-arcticGlass-apps.png",
       "beforeBytes": 2697220,
-      "afterBytes": 2697070,
+      "afterBytes": 2699571,
       "beforeSize": [
         1206,
         2622
@@ -185,10 +193,10 @@
       "name": "iPhone18Pro-ar-arcticGlass-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-arcticGlass-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-arcticGlass-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-arcticGlass-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-arcticGlass-settings.png",
       "beforeBytes": 1792136,
-      "afterBytes": 1789055,
+      "afterBytes": 1788868,
       "beforeSize": [
         1206,
         2622
@@ -202,10 +210,10 @@
       "name": "iPhone18Pro-ar-arcticGlass-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-apps-axl.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-apps-axl.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-apps-axl.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-apps-axl.png",
       "beforeBytes": 2293539,
-      "afterBytes": 2292981,
+      "afterBytes": 2297749,
       "beforeSize": [
         1206,
         2622
@@ -219,8 +227,8 @@
       "name": "iPhone18Pro-ar-liquid-apps-axl.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-apps.png",
       "beforeBytes": 2289096,
       "afterBytes": 2288679,
       "beforeSize": [
@@ -236,10 +244,10 @@
       "name": "iPhone18Pro-ar-liquid-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-certificates.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-certificates.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-certificates.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-certificates.png",
       "beforeBytes": 2068105,
-      "afterBytes": 2068147,
+      "afterBytes": 2068079,
       "beforeSize": [
         1206,
         2622
@@ -253,10 +261,10 @@
       "name": "iPhone18Pro-ar-liquid-certificates.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-discovery.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-discovery.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-discovery.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-discovery.png",
       "beforeBytes": 1917648,
-      "afterBytes": 1918803,
+      "afterBytes": 1918585,
       "beforeSize": [
         1206,
         2622
@@ -270,8 +278,8 @@
       "name": "iPhone18Pro-ar-liquid-discovery.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-encrypted.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-encrypted.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-encrypted.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-encrypted.png",
       "beforeBytes": 1207892,
       "afterBytes": 1208169,
       "beforeSize": [
@@ -287,8 +295,8 @@
       "name": "iPhone18Pro-ar-liquid-encrypted.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-login.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-login.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-login.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-login.png",
       "beforeBytes": 1954198,
       "afterBytes": 1954198,
       "beforeSize": [
@@ -304,10 +312,10 @@
       "name": "iPhone18Pro-ar-liquid-login.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-more.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-more.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-more.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-more.png",
       "beforeBytes": 2291505,
-      "afterBytes": 2291051,
+      "afterBytes": 2291259,
       "beforeSize": [
         1206,
         2622
@@ -321,10 +329,10 @@
       "name": "iPhone18Pro-ar-liquid-more.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-settings-axl.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-settings-axl.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-settings-axl.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-settings-axl.png",
       "beforeBytes": 1220249,
-      "afterBytes": 1220158,
+      "afterBytes": 1220255,
       "beforeSize": [
         1206,
         2622
@@ -338,10 +346,10 @@
       "name": "iPhone18Pro-ar-liquid-settings-axl.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-settings.png",
       "beforeBytes": 1226355,
-      "afterBytes": 1227159,
+      "afterBytes": 1227166,
       "beforeSize": [
         1206,
         2622
@@ -355,8 +363,8 @@
       "name": "iPhone18Pro-ar-liquid-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-setup.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-setup.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-setup.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-setup.png",
       "beforeBytes": 1877162,
       "afterBytes": 1875696,
       "beforeSize": [
@@ -372,10 +380,10 @@
       "name": "iPhone18Pro-ar-liquid-setup.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-sources.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-sources.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-sources.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-sources.png",
       "beforeBytes": 2724103,
-      "afterBytes": 2706130,
+      "afterBytes": 2791080,
       "beforeSize": [
         1206,
         2622
@@ -389,8 +397,8 @@
       "name": "iPhone18Pro-ar-liquid-sources.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-liquid-tools.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-liquid-tools.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-tools.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-tools.png",
       "beforeBytes": 2188336,
       "afterBytes": 2190550,
       "beforeSize": [
@@ -406,8 +414,8 @@
       "name": "iPhone18Pro-ar-liquid-tools.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-obsidianInk-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-obsidianInk-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-obsidianInk-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-obsidianInk-apps.png",
       "beforeBytes": 2454407,
       "afterBytes": 2454664,
       "beforeSize": [
@@ -423,10 +431,10 @@
       "name": "iPhone18Pro-ar-obsidianInk-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-obsidianInk-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-obsidianInk-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-obsidianInk-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-obsidianInk-settings.png",
       "beforeBytes": 1503944,
-      "afterBytes": 1505482,
+      "afterBytes": 1505211,
       "beforeSize": [
         1206,
         2622
@@ -440,10 +448,10 @@
       "name": "iPhone18Pro-ar-obsidianInk-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-porcelainGold-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-porcelainGold-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-porcelainGold-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-porcelainGold-apps.png",
       "beforeBytes": 2031983,
-      "afterBytes": 2031995,
+      "afterBytes": 2037479,
       "beforeSize": [
         1206,
         2622
@@ -457,10 +465,10 @@
       "name": "iPhone18Pro-ar-porcelainGold-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-porcelainGold-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-porcelainGold-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-porcelainGold-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-porcelainGold-settings.png",
       "beforeBytes": 1141192,
-      "afterBytes": 1143083,
+      "afterBytes": 1142593,
       "beforeSize": [
         1206,
         2622
@@ -474,10 +482,10 @@
       "name": "iPhone18Pro-ar-porcelainGold-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-sagePaper-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-sagePaper-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-sagePaper-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-sagePaper-apps.png",
       "beforeBytes": 2279917,
-      "afterBytes": 2279777,
+      "afterBytes": 2283594,
       "beforeSize": [
         1206,
         2622
@@ -491,10 +499,10 @@
       "name": "iPhone18Pro-ar-sagePaper-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-sagePaper-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-sagePaper-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-sagePaper-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-sagePaper-settings.png",
       "beforeBytes": 1086348,
-      "afterBytes": 1086939,
+      "afterBytes": 1087022,
       "beforeSize": [
         1206,
         2622
@@ -508,10 +516,10 @@
       "name": "iPhone18Pro-ar-sagePaper-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-warmCopper-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-warmCopper-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-warmCopper-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-warmCopper-apps.png",
       "beforeBytes": 2213644,
-      "afterBytes": 2213075,
+      "afterBytes": 2213044,
       "beforeSize": [
         1206,
         2622
@@ -525,10 +533,10 @@
       "name": "iPhone18Pro-ar-warmCopper-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-ar-warmCopper-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-ar-warmCopper-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-warmCopper-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-warmCopper-settings.png",
       "beforeBytes": 1196652,
-      "afterBytes": 1197211,
+      "afterBytes": 1196816,
       "beforeSize": [
         1206,
         2622
@@ -542,10 +550,10 @@
       "name": "iPhone18Pro-ar-warmCopper-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-arcticGlass-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-arcticGlass-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-arcticGlass-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-arcticGlass-apps.png",
       "beforeBytes": 2725719,
-      "afterBytes": 2725719,
+      "afterBytes": 2728298,
       "beforeSize": [
         1206,
         2622
@@ -554,15 +562,15 @@
         1206,
         2622
       ],
-      "identical": true,
+      "identical": false,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-arcticGlass-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-arcticGlass-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-arcticGlass-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-arcticGlass-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-arcticGlass-settings.png",
       "beforeBytes": 1800870,
-      "afterBytes": 1794723,
+      "afterBytes": 1794432,
       "beforeSize": [
         1206,
         2622
@@ -576,10 +584,10 @@
       "name": "iPhone18Pro-en-arcticGlass-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-apps-axl.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-apps-axl.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-apps-axl.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-apps-axl.png",
       "beforeBytes": 2287882,
-      "afterBytes": 2286717,
+      "afterBytes": 2290369,
       "beforeSize": [
         1206,
         2622
@@ -593,8 +601,8 @@
       "name": "iPhone18Pro-en-liquid-apps-axl.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-apps.png",
       "beforeBytes": 2303663,
       "afterBytes": 2303663,
       "beforeSize": [
@@ -610,10 +618,10 @@
       "name": "iPhone18Pro-en-liquid-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-certificates.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-certificates.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-certificates.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-certificates.png",
       "beforeBytes": 2088228,
-      "afterBytes": 2087954,
+      "afterBytes": 2088111,
       "beforeSize": [
         1206,
         2622
@@ -627,10 +635,10 @@
       "name": "iPhone18Pro-en-liquid-certificates.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-discovery.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-discovery.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-discovery.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-discovery.png",
       "beforeBytes": 1919216,
-      "afterBytes": 1920327,
+      "afterBytes": 1920352,
       "beforeSize": [
         1206,
         2622
@@ -644,8 +652,8 @@
       "name": "iPhone18Pro-en-liquid-discovery.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-encrypted.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-encrypted.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-encrypted.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-encrypted.png",
       "beforeBytes": 1222432,
       "afterBytes": 1222432,
       "beforeSize": [
@@ -661,8 +669,8 @@
       "name": "iPhone18Pro-en-liquid-encrypted.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-login.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-login.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-login.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-login.png",
       "beforeBytes": 1971986,
       "afterBytes": 1971986,
       "beforeSize": [
@@ -678,8 +686,8 @@
       "name": "iPhone18Pro-en-liquid-login.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-more.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-more.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-more.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-more.png",
       "beforeBytes": 2291921,
       "afterBytes": 2291921,
       "beforeSize": [
@@ -695,10 +703,10 @@
       "name": "iPhone18Pro-en-liquid-more.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-settings-axl.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-settings-axl.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-settings-axl.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-settings-axl.png",
       "beforeBytes": 1200400,
-      "afterBytes": 1200485,
+      "afterBytes": 1200443,
       "beforeSize": [
         1206,
         2622
@@ -712,10 +720,10 @@
       "name": "iPhone18Pro-en-liquid-settings-axl.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-settings.png",
       "beforeBytes": 1211940,
-      "afterBytes": 1213117,
+      "afterBytes": 1213071,
       "beforeSize": [
         1206,
         2622
@@ -729,8 +737,8 @@
       "name": "iPhone18Pro-en-liquid-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-setup.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-setup.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-setup.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-setup.png",
       "beforeBytes": 1883386,
       "afterBytes": 1883386,
       "beforeSize": [
@@ -746,10 +754,10 @@
       "name": "iPhone18Pro-en-liquid-setup.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-sources.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-sources.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-sources.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-sources.png",
       "beforeBytes": 2783868,
-      "afterBytes": 2804370,
+      "afterBytes": 2841475,
       "beforeSize": [
         1206,
         2622
@@ -763,8 +771,8 @@
       "name": "iPhone18Pro-en-liquid-sources.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-liquid-tools.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-liquid-tools.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-tools.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-tools.png",
       "beforeBytes": 2174070,
       "afterBytes": 2174070,
       "beforeSize": [
@@ -780,10 +788,10 @@
       "name": "iPhone18Pro-en-liquid-tools.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-obsidianInk-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-obsidianInk-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-obsidianInk-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-obsidianInk-apps.png",
       "beforeBytes": 2489038,
-      "afterBytes": 2489177,
+      "afterBytes": 2489038,
       "beforeSize": [
         1206,
         2622
@@ -792,15 +800,15 @@
         1206,
         2622
       ],
-      "identical": false,
+      "identical": true,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-obsidianInk-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-obsidianInk-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-obsidianInk-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-obsidianInk-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-obsidianInk-settings.png",
       "beforeBytes": 1509042,
-      "afterBytes": 1509170,
+      "afterBytes": 1509260,
       "beforeSize": [
         1206,
         2622
@@ -814,10 +822,10 @@
       "name": "iPhone18Pro-en-obsidianInk-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-porcelainGold-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-porcelainGold-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-porcelainGold-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-porcelainGold-apps.png",
       "beforeBytes": 2045125,
-      "afterBytes": 2045125,
+      "afterBytes": 2050412,
       "beforeSize": [
         1206,
         2622
@@ -826,15 +834,15 @@
         1206,
         2622
       ],
-      "identical": true,
+      "identical": false,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-porcelainGold-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-porcelainGold-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-porcelainGold-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-porcelainGold-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-porcelainGold-settings.png",
       "beforeBytes": 1155426,
-      "afterBytes": 1157885,
+      "afterBytes": 1158028,
       "beforeSize": [
         1206,
         2622
@@ -848,10 +856,10 @@
       "name": "iPhone18Pro-en-porcelainGold-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-sagePaper-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-sagePaper-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-sagePaper-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-sagePaper-apps.png",
       "beforeBytes": 2304681,
-      "afterBytes": 2304681,
+      "afterBytes": 2308092,
       "beforeSize": [
         1206,
         2622
@@ -860,15 +868,15 @@
         1206,
         2622
       ],
-      "identical": true,
+      "identical": false,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-sagePaper-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-sagePaper-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-sagePaper-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-sagePaper-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-sagePaper-settings.png",
       "beforeBytes": 1098187,
-      "afterBytes": 1098375,
+      "afterBytes": 1099060,
       "beforeSize": [
         1206,
         2622
@@ -882,8 +890,8 @@
       "name": "iPhone18Pro-en-sagePaper-settings.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-warmCopper-apps.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-warmCopper-apps.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-warmCopper-apps.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-warmCopper-apps.png",
       "beforeBytes": 2250558,
       "afterBytes": 2250558,
       "beforeSize": [
@@ -899,10 +907,10 @@
       "name": "iPhone18Pro-en-warmCopper-apps.png"
     },
     {
-      "before": "/opt/cursor/artifacts/mirsa-ui-before/iPhone18Pro-en-warmCopper-settings.png",
-      "after": "/opt/cursor/artifacts/mirsa-ui-after/iPhone18Pro-en-warmCopper-settings.png",
+      "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-warmCopper-settings.png",
+      "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-warmCopper-settings.png",
       "beforeBytes": 1213189,
-      "afterBytes": 1212540,
+      "afterBytes": 1213367,
       "beforeSize": [
         1206,
         2622

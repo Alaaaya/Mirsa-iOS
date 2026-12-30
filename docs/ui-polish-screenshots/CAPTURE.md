@@ -4,7 +4,7 @@ Real `xcrun simctl io … screenshot` PNGs. Not web mockups.
 
 ## Builds
 - BEFORE: `mirsa69-hark-themes` at `0629c6dd9b2ecf8f8efdd6801e49652a457471f6`, with a temporary uncommitted compile-only main-actor hop so the app could launch on Xcode 27.2. Base branch was not committed or pushed.
-- AFTER: `cursor/ui-polish-visual-check-7e6e` at `aedc82b96f8148ea324e66e6a83a35a39f54c77e`.
+- AFTER: `cursor/ui-polish-visual-check-7e6e` at `e02fc046d10073422cae24ba02f496089b9f5345` (recaptured after light-theme AI dock contrast and large-type tab label fixes).
 
 ## Devices
 - iPhone: simulator name `iPhone 27.2`, device type iPhone 18 Pro, iOS 27.2. Files prefixed `iPhone18Pro-`.
