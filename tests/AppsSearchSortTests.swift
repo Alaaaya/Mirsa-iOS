@@ -199,9 +199,9 @@ final class AppsSearchSortTests: XCTestCase {
                                                        ownDaysLeft: 3, selectedBucket: nil))
         // Mirsa itself in a bucket with no visible app in that bucket is not
         // "only Mirsa" when the bucket does not match Mirsa's own bucket.
-        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: [],
+        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: [App](),
                                                        ownDaysLeft: 3, selectedBucket: .ok))
-        XCTAssertTrue(AppsSearchSort.onlyMirsaInGroup(visibleApps: [],
+        XCTAssertTrue(AppsSearchSort.onlyMirsaInGroup(visibleApps: [App](),
                                                       ownDaysLeft: 3, selectedBucket: .critical))
     }
 
