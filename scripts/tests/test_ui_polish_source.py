@@ -27,6 +27,7 @@ dock = (ROOT / "ios-app/ContentView.swift").read_text()
 check("light: lightWindow" in dock, "dock overlay must follow the window light appearance")
 ai = (ROOT / "ios-app/Apps/ExpandableGlassDock.swift").read_text()
 check("light || MirsaTheme.current.isLight" in ai, "Mirsa AI circle must use dark ink on light themes")
+check("dynamicTypeSize(...DynamicTypeSize.large)" in ai, "dock labels must cap Dynamic Type so they stay readable")
 
 chip = (ROOT / "ios-app/Apps/StoreRedesign.swift").read_text()
 check("selected ? MirsaPalette.onAccent" in chip, "store chip selected text must use onAccent")

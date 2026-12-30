@@ -359,7 +359,7 @@ struct LiquidTabBar: View {
                     }
                 Text(item.title)
                     .font(MirsaFont.tabLabel)
-                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
                     .allowsTightening(true)
