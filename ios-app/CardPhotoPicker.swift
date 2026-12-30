@@ -81,8 +81,9 @@ struct CardPhotoPicker: UIViewControllerRepresentable {
                         self.presentCrop(image, from: picker)
                     } else {
                         let alert = UIAlertController(
-                            title: "Couldn't Load Photo",
-                            message: "Choose another image or try downloading the photo to your iPhone first.",
+                            title: tr("Couldn't Load Photo", "ما قدرت أحمّل الصورة"),
+                            message: tr("Choose another image or try downloading the photo to your iPhone first.",
+                                        "اختار صورة تانية أو نزّل الصورة عالآيفون بالأول."),
                             preferredStyle: .alert
                         )
                         alert.addAction(UIAlertAction(title: "OK", style: .default))

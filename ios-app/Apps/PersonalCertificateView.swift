@@ -1279,7 +1279,7 @@ struct PersonalCertificateView: View {
                 Label(item.verification.warningText, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            Text("Team ID: " + item.teamID).font(.caption).foregroundStyle(.secondary)
+            Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(.secondary)
             Text(item.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(.secondary) }
             if let e = item.expiry {

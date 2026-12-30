@@ -255,14 +255,14 @@ final class MirsaAIController: ObservableObject {
             connect(url)
             return true
         }
-        disable(auditTool: "mcp.disable", summary: "MCP disabled by owner")
+        disable(auditTool: "mcp.disable", summary: tr("MCP disabled by owner", "MCP معطّل من المالك"))
         return true
     }
 
     /// Instant kill switch: tears down the outbound session, disables completely,
     /// rejects queued/in-flight calls immediately and reports them to the relay.
     func killSwitch() {
-        disable(auditTool: "kill_switch", summary: "Kill switch: disconnected and disabled")
+        disable(auditTool: "kill_switch", summary: tr("Kill switch: disconnected and disabled", "مفتاح الإيقاف: انفصل وانعطّل"))
     }
 
     private func disable(auditTool: String, summary: String) {
@@ -795,7 +795,7 @@ final class MirsaAIController: ObservableObject {
             if let target = await services.preChangeBackupTarget(tool: name, args: arguments) {
                 let gate = await services.automaticPreChangeBackup(appID: target)
                 if !gate.ok {
-                    return MirsaAIToolOutcome(ok: false, summary: "Automatic pre-change backup failed; operation aborted", payload: [
+                    return MirsaAIToolOutcome(ok: false, summary: tr("Automatic pre-change backup failed; operation aborted", "نسخة الأمان التلقائية قبل التغيير فشلت، وانلغت العملية"), payload: [
                         "aborted": true, "reason": "backup_failed", "detail": gate.summary,
                     ])
                 }
@@ -1278,7 +1278,7 @@ final class MirsaAIController: ObservableObject {
                 let pending = MirsaAIPendingApproval(
                     id: UUID(), createdAt: now, deadline: now.addingTimeInterval(max(approvalTimeout, 300)),
                     kind: MirsaAIPendingApproval.kindTool, crashID: nil, memberID: nil, memberName: "schedule",
-                    tool: MirsaAITools.renewApps, summary: "Scheduled renewal: renew all apps",
+                    tool: MirsaAITools.renewApps, summary: tr("Scheduled renewal: renew all apps", "تجديد مجدول: جدّد كل التطبيقات"),
                     arguments: ["target": "all"], requestFrameID: nil, rpcID: nil
                 )
                 pendingApprovals.append(pending)
@@ -1492,7 +1492,7 @@ final class MirsaAIController: ObservableObject {
         let id = nonce ?? ("ping-" + String(UUID().uuidString.prefix(8)))
         guard enabled, transport.isConnected else {
             return MirsaRelayPingResult(ok: false, nonce: id, latencyMs: nil, ackStatus: "disconnected",
-                                        reconnectCount: reconnectCount, detail: "Relay is not connected; nothing was sent to any app or container.")
+                                        reconnectCount: reconnectCount, detail: tr("Relay is not connected; nothing was sent to any app or container.", "الريلاي مو متصل، وما انبعت شي لأي تطبيق أو حاوية."))
         }
         pingAnswers[id] = nil
         let sentAt = clock()
@@ -1505,13 +1505,13 @@ final class MirsaAIController: ObservableObject {
                 record(memberName: "system", memberID: nil, tool: "relay.ping",
                        summary: "dry-run ping \(id): \(Int(latency)) ms, \(status)", result: .succeeded)
                 return MirsaRelayPingResult(ok: true, nonce: id, latencyMs: latency, ackStatus: status,
-                                            reconnectCount: reconnectCount, detail: "Dry-run only; zero container/app calls.")
+                                            reconnectCount: reconnectCount, detail: tr("Dry-run only; zero container/app calls.", "تجربة فقط بدون تنفيذ، ولا نداء على أي حاوية أو تطبيق."))
             }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         record(memberName: "system", memberID: nil, tool: "relay.ping", summary: "dry-run ping \(id) timed out", result: .timedOut)
         return MirsaRelayPingResult(ok: false, nonce: id, latencyMs: nil, ackStatus: "timeout",
-                                    reconnectCount: reconnectCount, detail: "No pong before timeout; zero container/app calls.")
+                                    reconnectCount: reconnectCount, detail: tr("No pong before timeout; zero container/app calls.", "ما وصل رد قبل انتهاء الوقت، ولا نداء على أي حاوية أو تطبيق."))
     }
 
     // MARK: Server-verified owner admin (fail-closed)

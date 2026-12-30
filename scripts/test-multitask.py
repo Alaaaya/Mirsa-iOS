@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Run every Mirsa Multitask and Motion model XCTest on iOS Simulator (portable XCTest on Linux).
+"""Run every Mirsa Multitask, Motion and German localization XCTest on iOS Simulator (portable on Linux).
 
 Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
 ios-app/Apps/MirsaMotionCore.swift with tests/MirsaMultitaskTests.swift and
-tests/MirsaMotionTests.swift. No app host, UIKit or network needed. (The branch-only
+tests/MirsaMotionTests.swift, plus the production localization helpers with
+tests/GermanLocalization361Tests.swift. No app host, UIKit or network needed. (The branch-only
 Multitask compile check workflow is the repo's simulator test gate for feature
-branches, so it runs both model suites.)"""
+branches, so it runs all three suites.)"""
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,8 @@ TARGET = "MirsaMultitaskTests"
 MOTION_TESTS = ROOT / "tests/MirsaMotionTests.swift"
 MOTION_MODEL = ROOT / "ios-app/Apps/MirsaMotionCore.swift"
 MOTION_TARGET = "MirsaMotionTests"
+GERMAN_TESTS = ROOT / "tests/GermanLocalization361Tests.swift"
+GERMAN_TARGET = "GermanLocalization361Tests"
 
 
 def test_names(path=TESTS):
@@ -28,13 +31,15 @@ def test_names(path=TESTS):
 
 
 def test_inventory():
-    """(test class, test name) for every Multitask model XCTest and, when present, Motion XCTest."""
+    """(test class, test name) for every Multitask, Motion and German localization XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
+    if GERMAN_TESTS.is_file():
+        pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/german XCTest inventory")
     return pairs
 
 
@@ -43,6 +48,39 @@ def model_sources():
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         sources += [MOTION_MODEL, MOTION_TESTS]
     return sources
+
+
+def german_sources(directory):
+    """Extract the production localization sources the German XCTest compiles against."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    app_language = (ROOT / "ios-app/Apps/AppLanguage.swift").read_text()
+    marker = "/// Round globe button"
+    if app_language.count(marker) != 1 or "final class AppLanguageStore" not in app_language:
+        raise RuntimeError("AppLanguage.swift layout changed; cannot isolate AppLanguage/AppLanguageStore")
+    (directory / "AppLanguagePortable.swift").write_text(app_language[:app_language.index(marker)])
+    options = (ROOT / "ios-app/Apps/PersonalProjectOptions.swift").read_text()
+    personal = re.findall(r"^func personalText\([^\n]*\n", options, re.MULTILINE)
+    extras = (ROOT / "ios-app/Apps/AppsExtras.swift").read_text()
+    tr_line = re.findall(r"^func tr\(_ en: String, _ ar: String\) -> String \{[^\n]*\n", extras, re.MULTILINE)
+    if len(tr_line) != 1:
+        raise RuntimeError("two-argument tr helper extraction changed")
+    redesign = (ROOT / "ios-app/Apps/StoreRedesign.swift").read_text()
+    store_start = redesign.index("func storeText(")
+    store_end = redesign.index("\n}\n", store_start) + len("\n}\n")
+    store_helper = redesign[store_start:store_end]
+    if len(personal) != 1 or "StoreFeatureText.t(" not in store_helper:
+        raise RuntimeError("localization helper extraction changed")
+    (directory / "LocalizationHelpers.swift").write_text(
+        personal[0] + "\n" + tr_line[0] + "\n" + store_helper + "\n")
+    tests = GERMAN_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("German test import could not be stripped")
+    (directory / "GermanLocalization361Tests.swift").write_text(tests)
+    return [directory / "AppLanguagePortable.swift", directory / "LocalizationHelpers.swift",
+            directory / "GermanLocalization361Tests.swift",
+            ROOT / "ios-app/Apps/MirsaTr.swift", ROOT / "ios-app/Apps/StoreFeatureText.swift",
+            ROOT / "ios-app/Apps/MirsaTrExtra.swift", ROOT / "ios-app/Apps/MirsaTrForge.swift"]
 
 
 def simulator(inventory):
@@ -65,15 +103,16 @@ def simulator(inventory):
     return {**chosen[-1], "runtime": chosen[-2]}
 
 
-def project_spec():
+def project_spec(directory):
     # Compile the exact production model and complete existing XCTest source.
     # No app host, app dependencies, generated fixtures or device SDK needed.
+    sources = model_sources() + german_sources(Path(directory) / "portable")
     return {
         "name": "MirsaMultitask",
         "settings": {"base": {"SWIFT_VERSION": "5.0", "CODE_SIGNING_ALLOWED": "NO"}},
         "targets": {TARGET: {
             "type": "bundle.unit-test", "platform": "iOS", "deploymentTarget": "18.0",
-            "sources": [{"path": str(source)} for source in model_sources()],
+            "sources": [{"path": str(source)} for source in sources],
             "settings": {"base": {
                 "PRODUCT_BUNDLE_IDENTIFIER": "com.alaa.mirsa.multitask-tests",
                 "GENERATE_INFOPLIST_FILE": "YES", "TEST_HOST": "", "BUNDLE_LOADER": "",
@@ -127,7 +166,7 @@ def run_simulator(names):
         json.dumps({"device": device, "expectedTests": names}, indent=2) + "\n")
     print(f"Running ALL {len(names)} XCTest cases on {device['name']} ({device['runtime']}, {device['udid']})", flush=True)
     spec = directory / "project.json"
-    spec.write_text(json.dumps(project_spec(), indent=2) + "\n")
+    spec.write_text(json.dumps(project_spec(directory), indent=2) + "\n")
     logged(["xcodegen", "generate", "--spec", str(spec), "--project", str(directory)],
            directory, "xcodegen.log", env)
     if device["state"] != "Booted":
@@ -155,14 +194,15 @@ def run_simulator(names):
 def run_portable(names):
     with tempfile.TemporaryDirectory(prefix="mirsa-multitask-") as temp:
         directory = Path(temp)
+        sources = model_sources() + german_sources(directory / "portable")
         registrations = ",\n".join(f'("{name}", {cls}.{name})' for cls, name in test_inventory())
         main = directory / "main.swift"
         main.write_text("import XCTest\nXCTMain([testCase([\n" + registrations + "\n])])\n")
         executable = directory / "tests"
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
-        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, model_sources()),
+        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, sources),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
-        print(f"Portable XCTest: all {len(names)} multitask/motion cases compiled and run", flush=True)
+        print(f"Portable XCTest: all {len(names)} multitask/motion/german cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)
 
 
