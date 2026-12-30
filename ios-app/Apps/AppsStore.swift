@@ -24,10 +24,10 @@ struct ManagedApp: Codable, Identifiable, Hashable {
     var hasExtensions: Bool
     var addedAt: Date
 
-    var daysLeft: Int? {
-        guard let expires else { return nil }
-        return max(0, Int(ceil(expires.timeIntervalSinceNow / 86_400)))
-    }
+    /// Whole days until the profile expires. One formula for every surface:
+    /// the tile badge, search/sort, the signing-expiry dashboard and Mirsa's own
+    /// profile (`AppsSearchSort.daysLeft`).
+    var daysLeft: Int? { AppsSearchSort.daysLeft(until: expires) }
 }
 
 struct ContainerDataIdentity: Equatable {

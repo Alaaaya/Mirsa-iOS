@@ -140,19 +140,19 @@ final class MirsaAILiveServices: MirsaAIHostServices {
                 "bundleID": app.id,
                 "version": app.version,
                 "location": app.location.rawValue,
-                "renewal": Self.renewalLabel(expires: app.expires),
+                "renewal": SigningExpiryStatus.renewalLabel(expires: app.expires),
             ]
             if let expires = app.expires {
                 row["expiresAt"] = MirsaAIJSON.iso(expires)
-                row["daysLeft"] = max(0, Int(ceil(expires.timeIntervalSinceNow / 86_400)))
+                row["daysLeft"] = AppsSearchSort.daysLeft(until: expires)
             }
             rows.append(row)
         }
         var mirsa: [String: Any] = ["name": "Mirsa", "version": Self.hostVersion]
         if let own = store.ownExpiry {
             mirsa["expiresAt"] = MirsaAIJSON.iso(own)
-            mirsa["daysLeft"] = max(0, Int(ceil(own.timeIntervalSinceNow / 86_400)))
-            mirsa["renewal"] = Self.renewalLabel(expires: own)
+            mirsa["daysLeft"] = AppsSearchSort.daysLeft(until: own)
+            mirsa["renewal"] = SigningExpiryStatus.renewalLabel(expires: own)
         } else {
             mirsa["renewal"] = "unknown"
         }
@@ -619,14 +619,6 @@ final class MirsaAILiveServices: MirsaAIHostServices {
 
     private static var hostVersion: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
-    }
-
-    private static func renewalLabel(expires: Date?) -> String {
-        guard let expires else { return "unknown" }
-        let seconds = expires.timeIntervalSinceNow
-        if seconds <= 0 { return "expired" }
-        if seconds <= 48 * 3600 { return "expiring_soon" }
-        return "ok"
     }
 
     private static func fileSize(_ url: URL) -> Int64 {
