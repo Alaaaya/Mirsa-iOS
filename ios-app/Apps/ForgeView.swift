@@ -32,7 +32,7 @@ private func forgeButton(_ icon: String, _ title: String, _ run: @escaping () ->
         VStack(spacing: 4) { Image(systemName: icon).font(.system(size: MirsaIconSize.m, weight: .semibold)); Text(title).font(MirsaFont.caption.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8) }
             .frame(maxWidth: .infinity).padding(.vertical, MirsaSpacing.s)
             .background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous).strokeBorder(MirsaPalette.strokeStrong, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: MirsaRadius.s, style: .continuous).strokeBorder(MirsaPalette.controlBorder, lineWidth: 1))
             .foregroundStyle(MirsaPalette.textPrimary)
     }.buttonStyle(.mirsaPress)
 }

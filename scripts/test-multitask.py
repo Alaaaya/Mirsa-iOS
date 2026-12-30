@@ -4,9 +4,10 @@
 Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
 ios-app/Apps/MirsaMotionCore.swift with tests/MirsaMultitaskTests.swift and
 tests/MirsaMotionTests.swift, plus the production localization helpers with
-tests/GermanLocalization361Tests.swift. No app host, UIKit or network needed. (The branch-only
-Multitask compile check workflow is the repo's simulator test gate for feature
-branches, so it runs all three suites.)"""
+tests/GermanLocalization361Tests.swift, the five-theme token suite and the pre-install
+diagnostics suite. No app host or network needed. (The branch-only Multitask compile
+check workflow is the repo's simulator test gate for feature branches, so it runs all
+five suites.)"""
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,12 @@ DIAGNOSTICS_CORE = ROOT / "ios-app/Apps/PreInstallDiagnostics.swift"
 DIAGNOSTICS_SHA = ROOT / "ios-app/Apps/IPASHA256.swift"
 DIAGNOSTICS_TARGET = "PreInstallDiagnosticsTests"
 
+# Wave 1 five-theme tokens + WCAG contrast / localization tests. MirsaFiveThemes.swift imports
+# SwiftUI, so this suite compiles and runs on the macOS iOS-Simulator runner only.
+THEME_TESTS = ROOT / "tests/FiveNewThemesTests.swift"
+THEME_MODEL = ROOT / "ios-app/Apps/MirsaFiveThemes.swift"
+THEME_TARGET = "FiveNewThemesTests"
+
 
 def test_names(path=TESTS):
     return re.findall(r"^    func (test\w+)\(", path.read_text(), re.MULTILINE)
@@ -43,8 +50,14 @@ def diagnostics_available():
             and DIAGNOSTICS_SHA.is_file() and platform.system() == "Darwin")
 
 
+def theme_available():
+    """Wave 1 theme XCTest needs SwiftUI/UIKit, so it is part of the macOS Simulator run only."""
+    return THEME_TESTS.is_file() and THEME_MODEL.is_file() and platform.system() == "Darwin"
+
+
 def test_inventory():
-    """(test class, test name) for every Multitask, Motion, German and diagnostics XCTest."""
+    """(test class, test name) for every Multitask, Motion, German localization,
+    Wave 1 theme and pre-install diagnostics XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
@@ -52,9 +65,11 @@ def test_inventory():
         pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
     if diagnostics_available():
         pairs += [(DIAGNOSTICS_TARGET, name) for name in test_names(DIAGNOSTICS_TESTS)]
+    if theme_available():
+        pairs += [(THEME_TARGET, name) for name in test_names(THEME_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion/german/diagnostics XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/german/theme/diagnostics XCTest inventory")
     return pairs
 
 
@@ -114,12 +129,53 @@ def diagnostics_sources(directory):
     return [DIAGNOSTICS_CORE, DIAGNOSTICS_SHA,
             directory / "PreInstallDiagnosticsTests.swift"]
 
+def theme_sources(directory):
+    """Extract the production theme pieces FiveNewThemesTests compiles against.
+
+    MirsaFiveThemes.swift is compiled as-is. Its SwiftUI/UIKit dependencies that live in
+    larger app files (enum MirsaTheme, the five-language SourcesText helper, the backdrop
+    anchor and Color(skinHex:)) are lifted verbatim so the test checks the real token table.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    style = (ROOT / "ios-app/Apps/MirsaStyle.swift").read_text()
+    skins = (ROOT / "ios-app/Apps/MirsaSkins.swift").read_text()
+    sources = (ROOT / "ios-app/Apps/SourcesTheme.swift").read_text()
+    theme_start = style.index("enum MirsaTheme: String, CaseIterable, Identifiable {")
+    theme_end = style.index("\n}\n", style.index("static var isLiquid: Bool { current == .liquid }", theme_start)) + 3
+    theme_enum = style[theme_start:theme_end]
+    key_start = style.index("private struct MirsaBackdropFrameKey: EnvironmentKey {")
+    key_end = style.index("/// False inside a retained but hidden tab", key_start)
+    backdrop_key = style[key_start:key_end]
+    anchor_start = style.index("struct MirsaScreenAnchored<Content: View>: View {")
+    anchor_end = style.index("\n// MARK: - Floating glass tab bar", anchor_start)
+    anchor = style[anchor_start:anchor_end]
+    color_start = skins.index("extension Color {\n    init(skinHex hex: UInt32, opacity: Double = 1) {")
+    color_end = skins.index("\n}\n", skins.index("extension Color {", color_start)) + 3
+    color_init = skins[color_start:color_end]
+    flags_start = skins.index("extension MirsaTheme {\n    /// Full-app skins")
+    flags_end = skins.index("\n/// Raw palette values from the approved mockups", flags_start)
+    theme_flags = skins[flags_start:flags_end]
+    src_start = sources.index("enum SourcesText {")
+    src_end = sources.index("\n// MARK: - Theme for the Sources", src_start)
+    sources_text = sources[src_start:src_end]
+    (directory / "MirsaThemePortable.swift").write_text(
+        "import SwiftUI\nimport UIKit\n\n" + theme_enum + "\n" + theme_flags + "\n" + backdrop_key + "\n"
+        + anchor + "\n" + color_init + "\n" + sources_text + "\n")
+    tests = THEME_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("FiveNewThemesTests import could not be stripped")
+    (directory / "FiveNewThemesTests.swift").write_text(tests)
+    return [directory / "MirsaThemePortable.swift", THEME_MODEL, directory / "FiveNewThemesTests.swift"]
+
 
 def all_sources(directory):
     directory = Path(directory)
     sources = model_sources() + german_sources(directory / "portable")
     if diagnostics_available():
         sources += diagnostics_sources(directory / "portable")
+    if theme_available():
+        sources += theme_sources(directory / "portable")
     return sources
 
 

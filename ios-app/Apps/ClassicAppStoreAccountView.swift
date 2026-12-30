@@ -1523,5 +1523,6 @@ private extension View {
     func fieldStyle() -> some View {
         self.padding(12).background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
             .foregroundStyle(MirsaPalette.textPrimary)
+            .mirsaControlBorder(RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
     }
 }
