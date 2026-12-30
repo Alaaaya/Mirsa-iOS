@@ -34,6 +34,7 @@
     "iPhone18Pro-en-liquid-more.png",
     "iPhone18Pro-en-liquid-settings-axl.png",
     "iPhone18Pro-en-liquid-settings.png",
+    "iPhone18Pro-en-liquid-setup.png",
     "iPhone18Pro-en-liquid-sources.png",
     "iPhone18Pro-en-obsidianInk-settings.png",
     "iPhone18Pro-en-porcelainGold-apps.png",
@@ -264,7 +265,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-discovery.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-discovery.png",
       "beforeBytes": 1917648,
-      "afterBytes": 1918585,
+      "afterBytes": 1919840,
       "beforeSize": [
         1206,
         2622
@@ -366,7 +367,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-setup.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-setup.png",
       "beforeBytes": 1877162,
-      "afterBytes": 1875696,
+      "afterBytes": 1877996,
       "beforeSize": [
         1206,
         2622
@@ -638,7 +639,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-discovery.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-discovery.png",
       "beforeBytes": 1919216,
-      "afterBytes": 1920352,
+      "afterBytes": 1922093,
       "beforeSize": [
         1206,
         2622
@@ -740,7 +741,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-setup.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-setup.png",
       "beforeBytes": 1883386,
-      "afterBytes": 1883386,
+      "afterBytes": 1886606,
       "beforeSize": [
         1206,
         2622
@@ -749,7 +750,7 @@
         1206,
         2622
       ],
-      "identical": true,
+      "identical": false,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-liquid-setup.png"
     },
