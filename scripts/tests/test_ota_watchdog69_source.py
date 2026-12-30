@@ -113,6 +113,12 @@ class OTAWatchdog69SourceTests(unittest.TestCase):
             "        } onCancel: {\n"
             "            Task { @MainActor in box.finish(.failure(CancellationError())) }\n"
             "        }", 1)
+        # Approved 3.6.1 German localization: the timeout message became a formatted template.
+        current = current.replace(
+            '                            let message = String(format: personalText("Upload stalled during %@. No progress for 45 seconds. Try again.",\n'
+            '                                "توقف الرفع بمرحلة %@. ما صار تقدم خلال 45 ثانية. جرب مرة تانية."), phase)',
+            '                            let message = personalText("Upload stalled during " + phase + ". No progress for 45 seconds. Try again.",\n'
+            '                                "توقف الرفع بمرحلة " + phase + ". ما صار تقدم خلال 45 ثانية. جرب مرة تانية.")', 1)
         self.assertEqual(current, baseline)
 
     def test_continuation_and_terminal_transition_are_unchanged(self):

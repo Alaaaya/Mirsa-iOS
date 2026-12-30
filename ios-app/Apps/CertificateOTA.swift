@@ -63,8 +63,8 @@ enum MirsaInstallMode {
                         diagnostic(waiting + "s idle=" + idleSeconds + "s")
                         if idle >= idleTimeout {
                             diagnostic("[mirsa-time] ota upload-" + phase + " timeout domain=NSURLErrorDomain code=-1001")
-                            let message = personalText("Upload stalled during " + phase + ". No progress for 45 seconds. Try again.",
-                                "توقف الرفع بمرحلة " + phase + ". ما صار تقدم خلال 45 ثانية. جرب مرة تانية.")
+                            let message = String(format: personalText("Upload stalled during %@. No progress for 45 seconds. Try again.",
+                                "توقف الرفع بمرحلة %@. ما صار تقدم خلال 45 ثانية. جرب مرة تانية."), phase)
                             box.finish(.failure(NSError(domain: NSURLErrorDomain, code: URLError.timedOut.rawValue,
                                 userInfo: [NSLocalizedDescriptionKey: message])))
                             return

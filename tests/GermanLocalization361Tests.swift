@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 @testable import Mirsa
 
 /// AR/DE 3.6.1 localization pack: German for existing Arabic call sites, and Arabic/German
@@ -17,7 +18,7 @@ final class GermanLocalization361Tests: XCTestCase {
             XCTAssertEqual(personalText("Return to Mirsa and try again.", "ارجع لمرسى وجرب من جديد."),
                            "Kehre zu Mirsa zurück und versuch es erneut.")
             XCTAssertEqual(personalText("Enabling container JIT", "تفعيل JIT للحاوية"),
-                           "Container-JIT wird aktiviert.")
+                           "Container-JIT wird aktiviert")
             XCTAssertEqual(MirsaTr.pick("Save IPA edits", "احفظ تعديلات التطبيق"), "IPA-Änderungen speichern")
             XCTAssertEqual(MirsaTr.pick("Edit IPA", "تعديل التطبيق"), "IPA bearbeiten")
         }
@@ -54,6 +55,25 @@ final class GermanLocalization361Tests: XCTestCase {
         }
         withLanguage(.arabic) {
             XCTAssertEqual(storeText(english, arabic, de: german, ckb: "ckb", kmr: "kmr"), arabic)
+        }
+    }
+
+    func testUploadStalledMessageHasGermanTemplate() {
+        let english = "Upload stalled during %@. No progress for 45 seconds. Try again."
+        let arabic = "توقف الرفع بمرحلة %@. ما صار تقدم خلال 45 ثانية. جرب مرة تانية."
+        XCTAssertEqual(MirsaTr.deByEnglish[english],
+                       "Der Upload hängt bei %@. Seit 45 Sekunden kein Fortschritt. Versuch es erneut.")
+        withLanguage(.german) {
+            XCTAssertEqual(String(format: personalText(english, arabic), "oracle"),
+                           "Der Upload hängt bei oracle. Seit 45 Sekunden kein Fortschritt. Versuch es erneut.")
+        }
+        withLanguage(.english) {
+            XCTAssertEqual(String(format: personalText(english, arabic), "oracle"),
+                           "Upload stalled during oracle. No progress for 45 seconds. Try again.")
+        }
+        withLanguage(.arabic) {
+            XCTAssertEqual(String(format: personalText(english, arabic), "oracle"),
+                           "توقف الرفع بمرحلة oracle. ما صار تقدم خلال 45 ثانية. جرب مرة تانية.")
         }
     }
 }

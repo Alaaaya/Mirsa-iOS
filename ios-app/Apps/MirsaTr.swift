@@ -3086,6 +3086,7 @@ enum MirsaTr {
         "Pre-change backup failed; install aborted": "Sicherung vor der Änderung fehlgeschlagen; Installation abgebrochen",
         "No existing container to back up": "Kein vorhandener Container zum Sichern",
         "Pre-change backup completed": "Sicherung vor der Änderung abgeschlossen",
+        "Upload stalled during %@. No progress for 45 seconds. Try again.": "Der Upload hängt bei %@. Seit 45 Sekunden kein Fortschritt. Versuch es erneut.",
     ]
 
     /// German for a string some helper already resolved to English (the four-language `tr`).
