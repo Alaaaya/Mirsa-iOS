@@ -982,7 +982,7 @@ struct MTThemeStyle: Equatable {
     var dimAlpha: Double
 
     /// Every value of `MirsaTheme` (MirsaStyle.swift). Unknown → Liquid Glass, like MirsaTheme.from.
-    static let knownThemes = ["liquid", "classic", "skyGlass", "pearl", "onyx", "vibrant"]
+    static let knownThemes = ["liquid", "classic", "skyGlass", "pearl", "onyx", "vibrant", "porcelainGold", "arcticGlass", "obsidianInk", "sagePaper", "warmCopper"]
 
     static func forTheme(_ raw: String?) -> MTThemeStyle {
         let key = raw.flatMap { knownThemes.contains($0) ? $0 : nil } ?? "liquid"
@@ -1002,6 +1002,21 @@ struct MTThemeStyle: Equatable {
         case "vibrant":
             return MTThemeStyle(themeRaw: key, isLight: true, accentHex: 0xFF5E7A, inkHex: 0x191438, secondaryInkHex: 0x5A5478,
                                 glassTintHex: 0xFF5E7A, glassTintAlpha: 0.12, usesNativeGlass: true, dimAlpha: 0.25)
+        case "porcelainGold":
+            return MTThemeStyle(themeRaw: key, isLight: true, accentHex: 0xA6831B, inkHex: 0x2A2320, secondaryInkHex: 0x6B5E55,
+                                glassTintHex: 0xC9A227, glassTintAlpha: 0.10, usesNativeGlass: true, dimAlpha: 0.25)
+        case "arcticGlass":
+            return MTThemeStyle(themeRaw: key, isLight: true, accentHex: 0x0E7AA6, inkHex: 0x0E2433, secondaryInkHex: 0x3F5B6E,
+                                glassTintHex: 0x7FC8EC, glassTintAlpha: 0.12, usesNativeGlass: true, dimAlpha: 0.25)
+        case "obsidianInk":
+            return MTThemeStyle(themeRaw: key, isLight: false, accentHex: 0x2DD4BF, inkHex: 0xF2F7F9, secondaryInkHex: 0xB3C4CC,
+                                glassTintHex: 0x2DD4BF, glassTintAlpha: 0.14, usesNativeGlass: true, dimAlpha: 0.55)
+        case "sagePaper":
+            return MTThemeStyle(themeRaw: key, isLight: true, accentHex: 0x2F6B4F, inkHex: 0x1F2A22, secondaryInkHex: 0x4E5D51,
+                                glassTintHex: 0x9DB59B, glassTintAlpha: 0.12, usesNativeGlass: true, dimAlpha: 0.25)
+        case "warmCopper":
+            return MTThemeStyle(themeRaw: key, isLight: false, accentHex: 0xD98E4A, inkHex: 0xFBF3EA, secondaryInkHex: 0xD8C4B4,
+                                glassTintHex: 0xD98E4A, glassTintAlpha: 0.14, usesNativeGlass: true, dimAlpha: 0.55)
         default:
             return MTThemeStyle(themeRaw: "liquid", isLight: false, accentHex: 0x7D61FF, inkHex: 0xFFFFFF, secondaryInkHex: 0xC9C3E8,
                                 glassTintHex: 0x7D61FF, glassTintAlpha: 0.10, usesNativeGlass: true, dimAlpha: 0.45)

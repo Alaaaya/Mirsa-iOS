@@ -37,6 +37,8 @@ struct AuroraBackground: View {
         case .pearl: MirsaSkinBackground(theme: .pearl)
         case .onyx: MirsaSkinBackground(theme: .onyx)
         case .vibrant: MirsaSkinBackground(theme: .vibrant)
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let skin = MirsaNewSkin.of(MirsaTheme.from(theme)) { MirsaNewSkinBackground(skin: skin) }
         case .classic: classic
         }
     }
@@ -1872,9 +1874,15 @@ struct AppsSettingsSheet: View {
     }
 
     private var themeSection: some View {
-        Section(tr("Theme", "الثيم")) {
+        Section {
             MirsaThemePicker(selection: $theme)
                 .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+        } header: {
+            Text(tr("Theme", "الثيم"))
+        } footer: {
+            if MirsaTheme.from(theme).isNewWaveTheme {
+                Text(MirsaTheme.from(theme).detail)
+            }
         }
     }
 

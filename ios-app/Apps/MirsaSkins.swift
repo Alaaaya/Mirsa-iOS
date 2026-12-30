@@ -24,9 +24,9 @@ extension Color {
 extension MirsaTheme {
     /// Full-app skins repaint every shared surface (and override the separate
     /// Sources/Tools Store and App Store sub-themes so the whole app reads as one theme).
-    var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant }
-    /// Pearl and Vibrant are light themes; the others keep Mirsa's dark appearance.
-    var isLight: Bool { self == .pearl || self == .vibrant }
+    var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant || MirsaNewSkin.of(self) != nil }
+    /// Pearl, Vibrant, Porcelain Gold, Arctic Glass and Sage Paper are light themes; the others keep Mirsa's dark appearance.
+    var isLight: Bool { self == .pearl || self == .vibrant || self == .porcelainGold || self == .arcticGlass || self == .sagePaper }
     var colorScheme: ColorScheme { isLight ? .light : .dark }
     /// Four-column icon grid and the compact icon size (every theme except Classic).
     var usesCompactGrid: Bool { self != .classic }
@@ -208,6 +208,7 @@ enum MirsaSkin {
 
     /// Fill of the main call to action (install, sign in, add, verify).
     static var primaryFill: LinearGradient {
+        if let s = MirsaNewSkin.of(current) { return s.buttonGradient }
         switch current {
         case .skyGlass:
             return LinearGradient(colors: MirsaSkinTokens.Sky.gloss, startPoint: .top, endPoint: .bottom)
@@ -224,6 +225,7 @@ enum MirsaSkin {
 
     /// Glow under the primary button.
     static var primaryShadow: Color {
+        if let s = MirsaNewSkin.of(current) { return s.buttonShadow.color }
         switch current {
         case .skyGlass: return Color(skinHex: 0x0679BC)
         case .pearl: return Color(skinHex: 0x6A61B6)
@@ -432,6 +434,8 @@ struct MirsaSkinBackground: View {
             case .pearl: PearlBackdrop(size: size)
             case .onyx: OnyxBackdrop(size: size)
             case .vibrant: VibrantBackdrop(size: size)
+            case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+                if let skin = MirsaNewSkin.of(theme) { MirsaNewSkinBackdrop(skin: skin, size: size) }
             default: SkyGlassBackdrop(size: size)
             }
         }
@@ -745,6 +749,18 @@ struct MirsaThemeSwatch: View {
         case .vibrant:
             LinearGradient(colors: MirsaSkinTokens.Vibrant.gradientStops,
                            startPoint: .topLeading, endPoint: .bottomTrailing)
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let skin = MirsaNewSkin.of(theme) {
+                ZStack(alignment: .topTrailing) {
+                    LinearGradient(colors: [skin.bgTop.color, skin.bgBottom.color],
+                                   startPoint: .top, endPoint: .bottom)
+                    Circle()
+                        .fill(skin.glow.tint(0.30))
+                        .frame(width: s.height * 0.72, height: s.height * 0.72)
+                        .blur(radius: 8)
+                        .offset(x: 10, y: -12)
+                }
+            }
         case .liquid:
             ZStack {
                 Color(red: 9 / 255, green: 10 / 255, blue: 30 / 255)
@@ -765,6 +781,8 @@ struct MirsaThemeSwatch: View {
         case .pearl: return Color.white
         case .onyx: return MirsaSkinTokens.Onyx.surface2
         case .vibrant: return MirsaSkinTokens.Vibrant.card
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            return MirsaNewSkin.of(theme)?.cardTopColor ?? Color.clear
         case .liquid: return Color.white.opacity(0.12)
         case .classic: return Color(red: 0.137, green: 0.141, blue: 0.255)
         }
@@ -775,6 +793,8 @@ struct MirsaThemeSwatch: View {
         case .pearl: return MirsaSkinTokens.Pearl.hairline
         case .onyx: return Color.white.opacity(0.26)
         case .vibrant: return MirsaSkinTokens.Vibrant.rim
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            return MirsaNewSkin.of(theme)?.rim.tint(0.5) ?? Color.white.opacity(0.18)
         default: return Color.white.opacity(0.18)
         }
     }
@@ -784,6 +804,9 @@ struct MirsaThemeSwatch: View {
         case .pearl: return LinearGradient(colors: MirsaSkinTokens.Pearl.button, startPoint: .top, endPoint: .bottom)
         case .onyx: return LinearGradient(stops: MirsaSkinTokens.Onyx.platinumStops, startPoint: .top, endPoint: .bottom)
         case .vibrant: return LinearGradient(colors: MirsaSkinTokens.Vibrant.button, startPoint: .leading, endPoint: .trailing)
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            return MirsaNewSkin.of(theme)?.buttonGradient
+                ?? LinearGradient(colors: [Color(skinHex: 0x191438), Color(skinHex: 0x191438)], startPoint: .top, endPoint: .bottom)
         default: return LinearGradient(colors: [Color(red: 0.49, green: 0.38, blue: 1.0), Color(red: 0.20, green: 0.60, blue: 0.98)],
                                        startPoint: .leading, endPoint: .trailing)
         }

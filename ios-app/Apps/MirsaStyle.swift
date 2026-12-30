@@ -42,7 +42,7 @@ extension View {
 // MARK: - Themes (Settings › Theme): Classic or Liquid Glass
 
 enum MirsaTheme: String, CaseIterable, Identifiable {
-    case liquid, classic, skyGlass, pearl, onyx, vibrant
+    case liquid, classic, skyGlass, pearl, onyx, vibrant, porcelainGold, arcticGlass, obsidianInk, sagePaper, warmCopper
     static let key = "mirsa.theme"
     var id: String { rawValue }
     var title: String {
@@ -53,6 +53,17 @@ enum MirsaTheme: String, CaseIterable, Identifiable {
         case .pearl: return SourcesText.t("Pearl", "لؤلؤي", "Perle", "مرواری", "Mirarî")
         case .onyx: return SourcesText.t("Royal Black", "أسود ملكي", "Königsschwarz", "ڕەشی شاهانە", "Reşa padîşahî")
         case .vibrant: return SourcesText.t("Vibrant", "ملوّن حيوي", "Lebendig", "ڕەنگاوڕەنگ", "Rengîn")
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            return localizedTitle(for: AppLanguageStore.snapshot)
+        }
+    }
+    /// One-line description under the picker for the five new themes; legacy themes show their title.
+    var detail: String {
+        switch self {
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            return localizedDetail(for: AppLanguageStore.snapshot)
+        default:
+            return title
         }
     }
     /// Stored value → theme. Unknown or missing values keep the current default (Liquid Glass).
@@ -290,6 +301,7 @@ struct LiquidTabBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private func glow(for tab: AppTab) -> Color {
+        if let newSkin = MirsaNewSkin.of(skin) { return newSkin.accentColor }
         switch skin {
         case .skyGlass: return MirsaSkinTokens.Sky.ice
         case .pearl: return MirsaSkinTokens.pearlTab(tab).fill
@@ -422,6 +434,9 @@ struct LiquidTabBar: View {
     }
 
     private func itemColor(_ tab: AppTab, selected: Bool) -> Color {
+        if let newSkin = MirsaNewSkin.of(skin) {
+            return selected ? newSkin.accentInkColor : newSkin.textSecondaryColor
+        }
         switch skin {
         case .skyGlass:
             return Color.white.opacity(selected ? 1 : 0.72)
@@ -440,6 +455,16 @@ struct LiquidTabBar: View {
     @ViewBuilder
     private func selectionPill(_ tab: AppTab) -> some View {
         let shape = RoundedRectangle(cornerRadius: tab == .mirsaAI ? 28 : 20, style: .continuous)
+        if let newSkin = MirsaNewSkin.of(skin) {
+            shape.fill(newSkin.accent.tint(0.16))
+                .overlay(shape.strokeBorder(newSkin.accent.tint(0.50), lineWidth: 1))
+        } else {
+            legacySelectionPill(tab, shape: shape)
+        }
+    }
+
+    @ViewBuilder
+    private func legacySelectionPill(_ tab: AppTab, shape: RoundedRectangle) -> some View {
         switch skin {
         case .skyGlass:
             shape.fill(LinearGradient(colors: [Color.white.opacity(0.34), Color.white.opacity(0.14)],

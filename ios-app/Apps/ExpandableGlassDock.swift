@@ -380,6 +380,10 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
                 .overlay(shape.strokeBorder(MirsaSkinTokens.Vibrant.rim, lineWidth: 1))
                 .shadow(color: MirsaSkinTokens.Vibrant.shadow.opacity(0.18), radius: 10, y: 5)
                 .allowsHitTesting(false)
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let newSkin = MirsaNewSkin.of(skin) {
+                MirsaNewSkinDock(shape: shape, skin: newSkin, reduceTransparency: reduceTransparency)
+            }
         default:
             Group {
                 if reduceTransparency {
