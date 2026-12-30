@@ -9,12 +9,16 @@ enum BulkRenewCopy {
         tr5("Renew all installed apps", "جدّد كل التطبيقات المثبّتة",
             de: "Alle installierten Apps erneuern", ckb: "هەموو ئەپە دامەزراوەکان نوێ بکەرەوە", kmr: "Hemû sepanên sazkirî nû bike")
     }
+    /// Short label for the compact button beside the search field.
+    static var shortAction: String {
+        tr5("Renew all", "جدّد الكل", de: "Alle erneuern", ckb: "هەموو نوێ بکە", kmr: "Hemû nû bike")
+    }
     static var explanation: String {
-        tr5("Renews every installed real app in one run, then reads each app’s embedded.mobileprovision to confirm the new expiry.",
-            "يجدّد كل التطبيقات الحقيقية المثبّتة مرة وحدة، وبعدين يقرأ embedded.mobileprovision لكل تطبيق ليتأكد من تاريخ الانتهاء الجديد.",
-            de: "Erneuert jede installierte echte App in einem Durchgang und liest danach embedded.mobileprovision, um das neue Ablaufdatum zu bestätigen.",
-            ckb: "هەموو ئەپە ڕاستەقینە دامەزراوەکان بە یەک جار نوێ دەکاتەوە، پاشان embedded.mobileprovisionی هەر ئەپێک دەخوێنێتەوە بۆ پشتڕاستکردنەوەی بەرواری نوێ.",
-            kmr: "Hemû sepanên rastîn ên sazkirî di carekê de nû dike, paşê embedded.mobileprovision ya her sepanê dixwîne da ku dîroka nû piştrast bike.")
+        tr5("Renews every installed real app in one run, then confirms each app through installation_proxy. The new expiry comes from the installed profile when readable, otherwise from the profile Mirsa signed and installed.",
+            "يجدّد كل التطبيقات الحقيقية المثبّتة مرة وحدة، وبعدين يتأكد من كل تطبيق عبر installation_proxy. تاريخ الانتهاء الجديد بيجي من بروفايل التطبيق المثبّت إذا كان مقروء، وإلا من البروفايل اللي وقّعته ونصّبته مرسى.",
+            de: "Erneuert jede installierte echte App in einem Durchgang und bestätigt danach jede App über installation_proxy. Das neue Ablaufdatum kommt aus dem installierten Profil, wenn es lesbar ist, sonst aus dem von Mirsa signierten und installierten Profil.",
+            ckb: "هەموو ئەپە ڕاستەقینە دامەزراوەکان بە یەک جار نوێ دەکاتەوە، پاشان هەر ئەپێک لە ڕێگەی installation_proxy پشتڕاست دەکاتەوە. بەرواری نوێ لە پرۆفایلی دامەزراوەکەوە دێت ئەگەر بخوێندرێتەوە، ئەگەر نا لەو پرۆفایلەی کە Mirsa واژووی کردووە و دامەزراندوویەتی.",
+            kmr: "Hemû sepanên rastîn ên sazkirî di carekê de nû dike, paşê her sepanek bi installation_proxy piştrast dike. Dîroka nû ji profîla sazkirî tê heke bê xwendin, heke na ji profîla ku Mirsa îmze kiriye û saz kiriye.")
     }
     static var empty: String {
         tr5("There are no installed real apps to renew.",
@@ -55,20 +59,29 @@ enum BulkRenewCopy {
                    ckb: "\(ok) نوێکرانەوە، \(failed) سەرنەکەوت. ئەپە سەرنەکەوتووەکان وەک نوێکراو نیشان نەدران.",
                    kmr: "\(ok) hatin nûkirin, \(failed) têk çûn. Sepanên têkçûyî wek nûkirî nehatin nîşankirin.")
     }
-}
 
-enum BulkRenewItemState: Equatable {
-    case waiting
-    case renewing
-    case verifying
-    case succeeded(Date)
-    case failed(String)
-}
-
-struct BulkRenewItem: Identifiable, Equatable {
-    var id: String
-    var name: String
-    var state: BulkRenewItemState
+    /// Reason text for one failed row. Verification failures arrive as codes so
+    /// the specific reason is always shown, never only the counts.
+    static func failureText(_ failure: ExpiryVerificationFailure) -> String {
+        switch failure {
+        case .device(let reason):
+            return reason
+        case .notInstalled:
+            return tr5("The app is not installed on this iPhone after the renewal.",
+                       "التطبيق مش موجود على الآيفون بعد التجديد.",
+                       de: "Die App ist nach der Erneuerung nicht auf diesem iPhone installiert.",
+                       ckb: "ئەپەکە دوای نوێکردنەوە لەم ئایفۆنەدا دانەمەزراوە.",
+                       kmr: "Sepan piştî nûkirinê li vî iPhone-ê ne hatî sazkirin.")
+        case .noSignedExpiry:
+            return tr5("Could not confirm the new expiry: the installed profile is unreadable and the signed profile reported no expiry date.",
+                       "ما قدرنا نتأكد من تاريخ الانتهاء الجديد: بروفايل التطبيق المثبّت مو مقروء وبروفايل التوقيع ما رجّع تاريخ.",
+                       de: "Das neue Ablaufdatum konnte nicht bestätigt werden: Das installierte Profil ist nicht lesbar und das signierte Profil meldete kein Ablaufdatum.",
+                       ckb: "نەتوانرا بەرواری بەسەرچوونی نوێ پشتڕاست بکرێتەوە: پرۆفایلی دامەزراو ناخوێندرێتەوە و پرۆفایلی واژووکراو هیچ بەروارێکی نەداوە.",
+                       kmr: "Dîroka bidawîbûna nû nehat piştrast kirin: profîla sazkirî nayê xwendin û profîla îmzekirî tu dîrok nedaye.")
+        case .expiredOrInvalid(let reason):
+            return reason
+        }
+    }
 }
 
 struct BulkRenewSheet: View {
@@ -100,8 +113,22 @@ struct BulkRenewSheet: View {
                             BulkRenewRow(item: item)
                         }
                     } footer: {
-                        if !store.bulkRenewRunning, !store.bulkRenewItems.isEmpty {
-                            Text(BulkRenewCopy.summary(ok: store.bulkRenewSucceededCount, failed: store.bulkRenewFailedCount))
+                        if !store.bulkRenewItems.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if store.bulkRenewRunning {
+                                    Text(BulkRenewCopy.summary(ok: store.bulkRenewSucceededCount,
+                                                               failed: store.bulkRenewFailedCount))
+                                } else {
+                                    Text(BulkRenewCopy.summary(ok: store.bulkRenewSucceededCount,
+                                                               failed: store.bulkRenewFailedCount))
+                                    ForEach(store.bulkRenewFailureDetails, id: \.self) { line in
+                                        Text(line)
+                                            .foregroundStyle(MirsaPalette.danger)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("bulk-renew-summary")
                         }
                     }
                 }
@@ -117,6 +144,8 @@ struct BulkRenewSheet: View {
                 }
             }
         }
+        // Stay open while rows are renewing: closing mid-run hid the per-row reasons.
+        .interactiveDismissDisabled(store.bulkRenewRunning)
         .accessibilityIdentifier("bulk-renew-sheet")
     }
 }

@@ -246,8 +246,13 @@ struct MirsaAmbientHarbor: View {
                         }
                     }
                 } else {
-                    LinearGradient(colors: [MirsaPalette.accent.opacity(0.30), MirsaPalette.accent2.opacity(0.22)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    // Calm static fallback (Low Power Mode, Reduce Motion, inactive tab):
+                    // a soft circular glow that fades to clear, never an opaque rectangular
+                    // LinearGradient. Hosts crop it to a circle (BusyOverlay) or the icon shape.
+                    RadialGradient(colors: [MirsaPalette.accent.opacity(0.30),
+                                            MirsaPalette.accent2.opacity(0.16),
+                                            .clear],
+                                   center: .center, startRadius: 0, endRadius: 130)
                 }
             }
         }

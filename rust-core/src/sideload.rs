@@ -1532,9 +1532,9 @@ async fn dev_tool(pairing_path: String, kind: String, arg: String, out_path: Str
             c.remove(arg.clone()).await.map_err(|e| format!("remove: {e:?}"))?;
             Ok(serde_json::Value::Null)
         }
-        // Read the installed app's embedded.mobileprovision after a bulk renew.
-        // Lookup gives the on-device bundle Path; expiry comes from that file,
-        // never from the installer's reported date.
+        // Confirm through installation_proxy that an app is installed (bulk renew
+        // verification). Never reads the app container's embedded.mobileprovision
+        // from this process: see installed_app_provision.
         "app_provision" => installed_app_provision(&mut tunnel, &arg).await,
         other => Err(format!("unknown tool {other}")),
     }
@@ -1548,70 +1548,16 @@ fn valid_installed_bundle_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
 }
 
-fn valid_installed_app_path(path: &str) -> bool {
-    if path.is_empty() || path.len() > 1024 || path.contains('\0') || path.contains("..") {
-        return false;
-    }
-    let normalized = path.strip_prefix("/private").unwrap_or(path);
-    normalized.starts_with("/var/containers/Bundle/Application/")
-        && normalized.ends_with(".app")
-        && normalized.bytes().filter(|b| *b == b'/').count() >= 6
-}
-
-fn provision_expiry_unix(bytes: &[u8]) -> Result<(u64, Option<String>), String> {
-    if bytes.is_empty() || bytes.len() > 1024 * 1024 {
-        return Err("embedded.mobileprovision has an invalid size".into());
-    }
-    let plist = profile_plist(bytes).ok_or_else(|| "Could not parse embedded.mobileprovision".to_string())?;
-    let expires = match plist.get("ExpirationDate") {
-        Some(plist::Value::Date(date)) => std::time::SystemTime::from(*date)
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .map_err(|_| "embedded.mobileprovision ExpirationDate is invalid".to_string())?,
-        _ => return Err("embedded.mobileprovision has no ExpirationDate".into()),
-    };
-    if expires == 0 {
-        return Err("embedded.mobileprovision ExpirationDate is invalid".into());
-    }
-    let uuid = plist.get("UUID").and_then(|v| v.as_string()).map(str::to_owned);
-    Ok((expires, uuid))
-}
-
-fn read_installed_provision_bytes(app_path: &str) -> Result<Vec<u8>, String> {
-    let mut candidates = vec![std::path::PathBuf::from(app_path)];
-    if let Some(stripped) = app_path.strip_prefix("/private") {
-        candidates.push(std::path::PathBuf::from(stripped));
-    } else if app_path.starts_with("/var/") {
-        candidates.push(std::path::PathBuf::from(format!("/private{app_path}")));
-    }
-    let mut last = "Could not read embedded.mobileprovision from the installed app.".to_string();
-    for root in candidates {
-        let path = root.join("embedded.mobileprovision");
-        match std::fs::symlink_metadata(&path) {
-            Ok(meta) => {
-                if meta.file_type().is_symlink() || !meta.is_file() {
-                    last = "embedded.mobileprovision is missing or not a regular file.".into();
-                    continue;
-                }
-                if meta.len() == 0 || meta.len() > 1024 * 1024 {
-                    last = "embedded.mobileprovision has an invalid size".into();
-                    continue;
-                }
-                match std::fs::read(&path) {
-                    Ok(bytes) => return Ok(bytes),
-                    Err(_) => {
-                        last = "Could not read embedded.mobileprovision from the installed app.".into();
-                    }
-                }
-            }
-            Err(_) => {
-                last = "Could not read embedded.mobileprovision from the installed app.".into();
-            }
-        }
-    }
-    Err(last)
-}
-
+/// Confirms through installation_proxy that the app is installed and reports
+/// whether the device listed it. This deliberately does NOT read the app
+/// container's embedded.mobileprovision: on a stock (non-jailbroken) iPhone,
+/// Mirsa's sandbox cannot read another app's bundle container, so a
+/// `std::fs::read` of `/var/containers/Bundle/Application/...` failed on every
+/// real device and turned a completed re-install into a false failure. The
+/// expiry for the bulk-renew verdict comes from the profile Mirsa signed and
+/// installed (`al_sl_install`'s `expires`, also in the signed IPA), and this
+/// tool only answers "is the app on the device". A caller that has no signed
+/// expiry must report an honest error instead of inventing a date.
 async fn installed_app_provision(
     tunnel: &mut AppDeviceTunnel,
     bundle_id: &str,
@@ -1632,16 +1578,13 @@ async fn installed_app_provision(
     let path = info
         .get("Path")
         .and_then(|v| v.as_string())
-        .ok_or_else(|| "The installed app has no bundle path.".to_string())?;
-    if !valid_installed_app_path(path) {
-        return Err("The installed app bundle path is not usable.".into());
-    }
-    let bytes = read_installed_provision_bytes(path)?;
-    let (expires, uuid) = provision_expiry_unix(&bytes)?;
+        .unwrap_or_default();
     Ok(serde_json::json!({
         "bundle_id": bundle_id,
-        "expires": expires,
-        "uuid": uuid,
+        "installed": true,
+        "bundle_path_present": !path.is_empty(),
+        "profile_read_from_device": false,
+        "warning": "The app container's embedded.mobileprovision is not readable from Mirsa's sandbox; the expiry comes from the profile Mirsa signed and installed.",
     }))
 }
 
@@ -1862,67 +1805,43 @@ mod prepare_signing_identity_tests {
 
 #[cfg(test)]
 mod installed_provision_tests {
-    use super::{provision_expiry_unix, read_installed_provision_bytes, valid_installed_app_path, valid_installed_bundle_id};
+    use super::valid_installed_bundle_id;
 
-    fn provision(expiry: &str, uuid: &str) -> Vec<u8> {
-        format!(
-            "CMS-HEADER<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\
-             <plist version=\"1.0\"><dict>\
-             <key>ExpirationDate</key><date>{expiry}</date>\
-             <key>UUID</key><string>{uuid}</string>\
-             </dict></plist>CMS-TRAILER"
-        )
-        .into_bytes()
+    fn production_source() -> &'static str {
+        include_str!("sideload.rs").split("#[cfg(test)]").next().unwrap()
+    }
+
+    fn app_provision_body() -> &'static str {
+        production_source()
+            .split_once("async fn installed_app_provision(")
+            .unwrap()
+            .1
+            .split_once("/// Device tools")
+            .unwrap()
+            .0
     }
 
     #[test]
-    fn parses_expiry_from_embedded_mobileprovision_bytes() {
-        let bytes = provision("2030-01-02T03:04:05Z", "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE");
-        let (expires, uuid) = provision_expiry_unix(&bytes).unwrap();
-        assert!(expires > 1_800_000_000);
-        assert_eq!(uuid.as_deref(), Some("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"));
+    fn app_provision_confirms_installation_without_reading_another_apps_container() {
+        let body = app_provision_body();
+        // The device-side confirmation is installation_proxy Lookup.
+        assert!(body.contains("InstallationProxyClient"));
+        assert!(body.contains("get_apps"));
+        assert!(body.contains("The app is not installed on this iPhone."));
+        assert!(body.contains("\"installed\": true"));
+        // A stock sandbox cannot read the installed app's embedded.mobileprovision;
+        // that read is gone, together with its helper.
+        assert!(!body.contains("std::fs"));
+        assert!(!body.contains("embedded.mobileprovision\""));
+        assert!(!body.contains("read_installed_provision_bytes"));
+        assert!(!production_source().contains("fn read_installed_provision_bytes"));
+        assert!(!production_source().contains("fn provision_expiry_unix"));
     }
 
     #[test]
-    fn rejects_provision_without_expiry() {
-        let bytes = b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>UUID</key><string>x</string></dict></plist>";
-        assert!(provision_expiry_unix(bytes).is_err());
-    }
-
-    #[test]
-    fn accepts_real_installed_bundle_paths_only() {
+    fn accepts_installed_bundle_ids_only() {
         assert!(valid_installed_bundle_id("com.example.app.TEAMID"));
         assert!(!valid_installed_bundle_id("../etc/passwd"));
         assert!(!valid_installed_bundle_id("com.example/app"));
-        assert!(valid_installed_app_path(
-            "/private/var/containers/Bundle/Application/01234567-89AB-CDEF-0123-456789ABCDEF/Demo.app"
-        ));
-        assert!(valid_installed_app_path(
-            "/var/containers/Bundle/Application/01234567-89AB-CDEF-0123-456789ABCDEF/Demo.app"
-        ));
-        assert!(!valid_installed_app_path("/tmp/Demo.app"));
-        assert!(!valid_installed_app_path(
-            "/private/var/containers/Bundle/Application/../Demo.app"
-        ));
-    }
-
-    #[test]
-    fn reads_regular_provision_and_rejects_symlink() {
-        let root = std::env::temp_dir().join(format!("mirsa-prov-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let app = root.join("Demo.app");
-        std::fs::create_dir_all(&app).unwrap();
-        let bytes = provision("2031-06-07T08:09:10Z", "11111111-2222-3333-4444-555555555555");
-        std::fs::write(app.join("embedded.mobileprovision"), &bytes).unwrap();
-        assert_eq!(read_installed_provision_bytes(app.to_str().unwrap()).unwrap(), bytes);
-        #[cfg(unix)]
-        {
-            std::fs::remove_file(app.join("embedded.mobileprovision")).unwrap();
-            std::fs::write(root.join("real"), &bytes).unwrap();
-            std::os::unix::fs::symlink(root.join("real"), app.join("embedded.mobileprovision")).unwrap();
-            assert!(read_installed_provision_bytes(app.to_str().unwrap()).is_err());
-        }
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

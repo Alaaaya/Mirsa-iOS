@@ -369,7 +369,16 @@ struct AppsTab: View {
                 // Public error summary only. Owner-only technical history must
                 // still pass the separate live admin authorization boundary.
                 let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-                MirsaDiagnosticPrivacy.copy(["Mirsa build " + build, store.error ?? ""]) {
+                var lines = ["Mirsa build " + build]
+                if let e = store.error { lines.append(e) }
+                // Every failed bulk-renew row's reason, not only the summary.
+                let missing = BulkRenewRun(items: store.bulkRenewItems)
+                    .missingFailureLines(alreadyIn: store.error)
+                if !missing.isEmpty {
+                    lines.append(tr("Bulk renew failure reasons:", "أسباب فشل التجديد الجماعي:"))
+                    lines.append(contentsOf: missing)
+                }
+                MirsaDiagnosticPrivacy.copy(lines) {
                     UIPasteboard.general.string = $0
                 }
             }
@@ -607,7 +616,7 @@ struct AppsTab: View {
     /// Patch #68 — the fixed top section (header, hero, warnings, segment
     /// control), shared by the scrolling grid and the downloads List.
     private var topSection: some View {
-        VStack(alignment: .leading, spacing: MirsaSpacing.l) {
+        VStack(alignment: .leading, spacing: MirsaSpacing.s) {
             header
             HeroCard(store: store, onSignIn: { showLogin = true }, onRefresh: refreshAll)
                 .mirsaAppear()
@@ -619,22 +628,16 @@ struct AppsTab: View {
                 .mirsaAppear(delay: 0.05)
             if segment == .real, !segmentApps.isEmpty {
                 // Visible real apps only: hidden apps must not leak into the
-                // bucket counts or into the grid the chips filter.
+                // bucket counts or into the grid the chips filter. The strip is
+                // one compact row, and bulk renew lives in the search row, so
+                // the app grid starts higher on an iPhone.
                 SigningExpiryDashboardView(apps: segmentApps,
                                            ownExpiry: store.ownExpiry,
                                            selectedBucket: $realBucketFilter)
                     .mirsaAppear(delay: 0.06)
-                Button { showBulkRenew = true } label: {
-                    Label(BulkRenewCopy.title, systemImage: "arrow.clockwise.circle")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                }
-                .buttonStyle(.mirsaPress)
-                .appsGlassCapsule(tint: Color(red: 0.45, green: 0.4, blue: 1))
-                .disabled(store.busy != nil || store.bulkRenewRunning)
-                .accessibilityIdentifier("apps-bulk-renew")
-                AppsSearchSortBar(query: $realSearchText, sort: $realSort)
+                AppsSearchSortBar(query: $realSearchText, sort: $realSort,
+                                  onRenewAll: { showBulkRenew = true },
+                                  renewAllDisabled: store.busy != nil || store.bulkRenewRunning)
                     .mirsaAppear(delay: 0.07)
             }
         }
@@ -670,9 +673,13 @@ struct AppsTab: View {
                     .lineLimit(1).minimumScaleFactor(0.7).allowsTightening(true)
                 Text(trailing)
                     .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(MirsaPalette.textPrimary.opacity(segment == s ? 0.9 : 0.5))
+                    .foregroundStyle(segment == s ? MirsaPalette.onAccent.opacity(0.9)
+                                                  : MirsaPalette.textPrimary.opacity(0.62))
             }
-            .foregroundStyle(segment == s ? .white : .white.opacity(0.6))
+            // Theme tokens instead of hardcoded white: white labels vanished on
+            // the light themes, and on dark themes onAccent is tuned to the accent fill.
+            .foregroundStyle(segment == s ? MirsaPalette.onAccent
+                                          : MirsaPalette.textPrimary.opacity(0.78))
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .background {
@@ -1021,7 +1028,7 @@ struct HeroCard: View {
                         .padding(.horizontal, 12).padding(.vertical, 8)
                 }
                 .buttonStyle(.mirsaPress)
-                .appsGlassCapsule(tint: Color(red: 0.45, green: 0.4, blue: 1))
+                .appsGlassCapsule(tint: MirsaPalette.accent)
             }
 
             if MirsaTokenHandoff.enabled {
@@ -1043,7 +1050,7 @@ struct HeroCard: View {
             .padding(14)
         // The root dock stays fixed LTR; only the localized account card mirrors.
             .environment(\.layoutDirection, (L.lang == .arabic || L.lang == .sorani) ? .rightToLeft : .leftToRight)
-            .appsGlass(cornerRadius: 26, tint: Color(red: 0.45, green: 0.35, blue: 1))
+            .appsGlass(cornerRadius: 26, tint: MirsaPalette.accent)
     }
 }
 
@@ -1148,6 +1155,7 @@ struct AppTile: View {
     @ObservedObject private var progress = MirsaOperationProgress.shared
     private var iconSize: CGFloat { liquid ? 60 : 68 }
     private var iconRadius: CGFloat { iconSize * 0.225 }
+    @Environment(\.layoutDirection) private var layoutDirection
 
     var body: some View {
         let img = icon
@@ -1174,8 +1182,11 @@ struct AppTile: View {
             // The icon stands on its own, like on the Home Screen; no glass tile around it.
             // The outer frame keeps the grid rhythm and the badge position unchanged.
             .frame(width: liquid ? 68 : 78, height: liquid ? 68 : 78)
-            .overlay(alignment: .topTrailing) { badges }
             .overlay { operationOverlay }
+            // Drawn after the operation overlay and nudged above the corner:
+            // the install/progress overlay used to paint over the badge and
+            // cut it in half during a bulk renew.
+            .overlay(alignment: .topTrailing) { badges }
 
             Text(app.name)
                 .font(.caption.weight(.semibold))
@@ -1240,7 +1251,11 @@ struct AppTile: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 6).padding(.vertical, 3)
             .background(Capsule().fill((app.daysLeft ?? 7) <= 2 ? Color.red : Color(red: 0.3, green: 0.45, blue: 1)))
-            .offset(x: 6, y: -6)
+            .fixedSize()
+            .zIndex(1)
+            // Sit above the icon's corner instead of digging into it; the nudge
+            // outward follows the layout direction because topTrailing mirrors in RTL.
+            .offset(x: layoutDirection == .rightToLeft ? -2 : 2, y: -9)
         }
     }
 }
@@ -1273,6 +1288,9 @@ struct BusyOverlay: View {
             ZStack {
                 MirsaAmbientHarbor(active: true)
                     .frame(width: 240, height: 240)
+                    // Low Power Mode / Reduce Motion render the calm fallback;
+                    // crop it to a circle so no hard 240×240 square shows.
+                    .clipShape(Circle())
             }
             VStack(spacing: 14) {
                 MirsaLiquidProgress(value: isDownloading && !hasKnownSize ? nil : (progress > 0 ? progress : nil), diameter: 112)

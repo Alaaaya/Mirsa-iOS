@@ -18,9 +18,10 @@ enum SigningExpiryCopy {
     static var oneDayLeft: String { tr("1 day left", "باقي يوم واحد") }
     static var daysLeftFormat: String { tr("%d days left", "باقي %d يوم") }
 
-    static var bucketCritical: String { tr("≤3 days", "≤3 أيام") }
-    static var bucketWarning: String { tr("≤7 days", "≤7 أيام") }
-    static var bucketOK: String { tr(">7 days", ">7 أيام") }
+    // Arabic uses words, not ≤ / >: bidi mirrors those symbols in RTL text.
+    static var bucketCritical: String { tr(SigningExpiryBucketCopy.criticalEnglish, SigningExpiryBucketCopy.criticalArabic) }
+    static var bucketWarning: String { tr(SigningExpiryBucketCopy.warningEnglish, SigningExpiryBucketCopy.warningArabic) }
+    static var bucketOK: String { tr(SigningExpiryBucketCopy.okEnglish, SigningExpiryBucketCopy.okArabic) }
     static var bucketUnknown: String { tr("Unknown", "غير معروف") }
 
     static var searchPlaceholder: String { tr("Search apps or bundle ID", "ابحث بالاسم أو الـbundle ID") }
@@ -133,44 +134,18 @@ struct SigningExpiryDashboardView: View {
 
     var body: some View {
         let counts = self.counts
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.shield")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(MirsaPalette.textSecondary)
-                Text(SigningExpiryCopy.title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(MirsaPalette.textSecondary)
-                Spacer(minLength: 0)
+        // One compact strip: the four bucket chips plus Mirsa's own expiry chip.
+        // It replaces the tall card (title row + divider + own row) that pushed
+        // the apps grid down near the bottom of an iPhone screen.
+        HStack(spacing: 6) {
+            ForEach(SigningExpiryBucket.allCases) { bucket in
+                bucketChip(bucket, count: counts.count(bucket))
             }
-            HStack(spacing: 8) {
-                ForEach(SigningExpiryBucket.allCases) { bucket in
-                    bucketChip(bucket, count: counts.count(bucket))
-                }
-            }
-            Rectangle()
-                .fill(MirsaPalette.stroke)
-                .frame(height: 1)
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(ownTint)
-                    .frame(width: 8, height: 8)
-                Text(SigningExpiryCopy.mirsaItself)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(MirsaPalette.textPrimary)
-                Spacer(minLength: 4)
-                Text(ownText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(ownTint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("signing-expiry-own")
+            ownChip
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .appsGlass(cornerRadius: 22, tint: MirsaPalette.accent)
+        .padding(6)
+        .frame(maxWidth: .infinity)
+        .appsGlass(cornerRadius: 18, tint: MirsaPalette.accent)
         .accessibilityIdentifier("signing-expiry-dashboard")
     }
 
@@ -182,24 +157,24 @@ struct SigningExpiryDashboardView: View {
                 selectedBucket = selected ? nil : bucket
             }
         } label: {
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 Text(verbatim: "\(count)")
-                    .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                    .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
                     .foregroundStyle(tint)
                 Text(bucket.label)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(MirsaPalette.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.55)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .padding(.vertical, 5)
             .padding(.horizontal, 2)
             .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .fill(tint.opacity(selected ? 0.24 : 0.10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
                             .strokeBorder(tint.opacity(selected ? 0.85 : 0.22), lineWidth: selected ? 1.5 : 1)
                     )
             }
@@ -209,42 +184,93 @@ struct SigningExpiryDashboardView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("signing-expiry-bucket-\(bucket.rawValue)")
     }
+
+    /// Mirsa's own expiry as one more compact chip in the same strip.
+    private var ownChip: some View {
+        VStack(spacing: 1) {
+            Text(verbatim: ownDaysLeft.map(String.init) ?? "–")
+                .font(.system(.subheadline, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(ownTint)
+            HStack(spacing: 3) {
+                Circle().fill(ownTint).frame(width: 5, height: 5)
+                Text(SigningExpiryCopy.mirsaItself)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.55)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 5)
+        .padding(.horizontal, 2)
+        .background {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(ownTint.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(ownTint.opacity(0.20), lineWidth: 1))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(SigningExpiryCopy.mirsaItself), \(ownText)")
+        .accessibilityIdentifier("signing-expiry-own")
+    }
 }
 
 // MARK: - Search + sort bar
 
-/// Search field and sort pills above the Real Apps grid.
+/// Search field and sort pills above the Real Apps grid, plus the compact
+/// bulk-renew button in the search row (no separate full-width row).
 struct AppsSearchSortBar: View {
     @Binding var query: String
     @Binding var sort: AppsSortOrder
+    /// Opens the bulk-renew sheet. nil hides the button.
+    var onRenewAll: (() -> Void)? = nil
+    var renewAllDisabled = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(MirsaPalette.textSecondary)
-                TextField(SigningExpiryCopy.searchPlaceholder, text: $query)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled(true)
-                    .submitLabel(.search)
-                    .foregroundStyle(MirsaPalette.textPrimary)
-                    .accessibilityIdentifier("apps-search-field")
-                if !query.isEmpty {
-                    Button {
-                        query = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(MirsaPalette.textSecondary)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(MirsaPalette.textSecondary)
+                    TextField(SigningExpiryCopy.searchPlaceholder, text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled(true)
+                        .submitLabel(.search)
+                        .foregroundStyle(MirsaPalette.textPrimary)
+                        .accessibilityIdentifier("apps-search-field")
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(MirsaPalette.textSecondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(SigningExpiryCopy.clearSearch)
+                        .accessibilityIdentifier("apps-search-clear")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(SigningExpiryCopy.clearSearch)
-                    .accessibilityIdentifier("apps-search-clear")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .appsGlassCapsule()
+
+                if let onRenewAll {
+                    Button(action: onRenewAll) {
+                        Label(BulkRenewCopy.shortAction, systemImage: "arrow.clockwise.circle")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(MirsaPalette.textPrimary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.mirsaPress)
+                    .appsGlassCapsule(tint: MirsaPalette.accent)
+                    .disabled(renewAllDisabled)
+                    .accessibilityLabel(BulkRenewCopy.title)
+                    .accessibilityIdentifier("apps-bulk-renew")
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .appsGlassCapsule()
 
             HStack(spacing: 6) {
                 ForEach(AppsSortOrder.allCases) { order in
