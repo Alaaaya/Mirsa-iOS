@@ -58,7 +58,7 @@ struct CryptoDonationRow: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: isCopied ? "checkmark" : "doc.on.doc.fill")
-                        Text(isCopied ? "Copied!" : "Copy")
+                        Text(isCopied ? tr("Copied!", "اننسخ!") : tr("Copy", "نسخ"))
                     }
                     .font(.caption.bold())
                     .foregroundStyle(isCopied ? .green : .blue)
@@ -487,7 +487,7 @@ struct CompactLogView: View {
                     HStack(spacing: 4) {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11, weight: .bold))
-                        Text(copied ? "Copied" : "Copy")
+                        Text(copied ? tr("Copied", "اننسخ") : tr("Copy", "نسخ"))
                             .font(.system(size: 11, weight: .bold))
                     }
                     .foregroundStyle(copied ? .green : .blue)
@@ -992,8 +992,10 @@ struct PairingTab: View {
                                 Text(MirsaTr.lit("Not Paired"))
                                     .font(.subheadline.bold())
                                 Text(isIOS27OrNewer
-                                     ? "Pair on this iPhone below or import a pairing file."
-                                     : "Import a pairing file from SideStore, iLoader, or PC below.")
+                                     ? tr("Pair on this iPhone below or import a pairing file.",
+                                          "اقترن بهالآيفون من تحت أو استورد ملف اقتران.")
+                                     : tr("Import a pairing file from SideStore, iLoader, or PC below.",
+                                          "استورد ملف اقتران من SideStore أو iLoader أو الكمبيوتر من تحت."))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -1026,7 +1028,7 @@ struct PairingTab: View {
                     }
                 }
                 .confirmationDialog(
-                    "Delete pairing session?",
+                    tr("Delete pairing session?", "حذف جلسة الاقتران؟"),
                     isPresented: $showDeleteConfirm,
                     titleVisibility: .visible
                 ) {
@@ -1106,7 +1108,7 @@ struct PairingTab: View {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack(spacing: 8) {
                                     ProgressView().scaleEffect(0.85)
-                                    Text(vm.pairingStatus.isEmpty ? "Starting local pairing host…" : vm.pairingStatus)
+                                    Text(vm.pairingStatus.isEmpty ? tr("Starting local pairing host…", "عم نشغّل مضيف الاقتران المحلي…") : vm.pairingStatus)
                                         .font(.subheadline)
                                         .foregroundStyle(.secondary)
                                 }
@@ -1188,7 +1190,7 @@ struct PairingTab: View {
                                         Spacer()
                                         Image(systemName: "antenna.radiowaves.left.and.right")
                                             .font(.body.weight(.semibold))
-                                        Text(vm.hasPairingFile ? "Re-Pair This iPhone" : "Pair This iPhone")
+                                        Text(vm.hasPairingFile ? tr("Re-Pair This iPhone", "أعد الاقتران بهالآيفون") : tr("Pair This iPhone", "اقترن بهالآيفون"))
                                             .font(.headline)
                                         Spacer()
                                     }
@@ -1204,10 +1206,10 @@ struct PairingTab: View {
 
                 MirsaOwnerDiagnostics(access: diagnosticAccess) {
                     if !vm.log.isEmpty {
-                        CompactLogView(title: "Activity Log", lines: vm.log, onClear: { vm.log.removeAll() })
+                        CompactLogView(title: tr("Activity Log", "سجل النشاط"), lines: vm.log, onClear: { vm.log.removeAll() })
                     }
                     if !AppsStore.shared.legacyInstallDiagnostics.isEmpty {
-                        CompactLogView(title: "Previous installation", lines: AppsStore.shared.legacyInstallDiagnostics)
+                        CompactLogView(title: tr("Previous installation", "التثبيت السابق"), lines: AppsStore.shared.legacyInstallDiagnostics)
                     }
                 }
             }.listRowBackground(MirsaPalette.row) }
@@ -1284,11 +1286,11 @@ struct VPNStatusRow: View {
                     .font(.title3)
                     .foregroundStyle(vm.vpnUp ? .green : .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(vm.vpnUp ? "Loopback VPN Active" : "Loopback VPN Not Detected")
+                    Text(vm.vpnUp ? tr("Loopback VPN Active", "VPN اللوب باك شغّال") : tr("Loopback VPN Not Detected", "VPN اللوب باك مو مكتشف"))
                         .font(.subheadline.bold())
                     Text(vm.vpnUp
-                         ? "RSD tunnel ready — exploit will connect."
-                         : "Connect LocalDevVPN before running flashes.")
+                         ? tr("RSD tunnel ready — exploit will connect.", "نفق RSD جاهز — الاستغلال رح يتصل.")
+                         : tr("Connect LocalDevVPN before running flashes.", "وصّل LocalDevVPN قبل ما تشغّل الفلاشات."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1306,7 +1308,7 @@ struct VPNStatusRow: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    Link("Launch LocalDevVPN",
+                    Link(tr("Launch LocalDevVPN", "شغّل LocalDevVPN"),
                          destination: URL(string: "localdevvpn://")!)
                         .font(.caption.bold())
                 }

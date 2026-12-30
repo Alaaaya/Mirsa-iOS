@@ -29,7 +29,8 @@ struct CardPhotoCropView: View {
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(MirsaTr.lit("Photo crop"))
-                        .accessibilityHint("Move the photo to choose the part shown on your card. Use the Zoom slider to resize it.")
+                        .accessibilityHint(tr("Move the photo to choose the part shown on your card. Use the Zoom slider to resize it.",
+                                             "حرّك الصورة لتختار الجزء اللي بيظهر ببطاقتك. استخدم سلايدر التكبير لتغيير حجمها."))
                         .accessibilityAction(named: Text(MirsaTr.lit("Move photo left"))) { editor.pan(x: 0.1, y: 0) }
                         .accessibilityAction(named: Text(MirsaTr.lit("Move photo right"))) { editor.pan(x: -0.1, y: 0) }
                         .accessibilityAction(named: Text(MirsaTr.lit("Move photo up"))) { editor.pan(x: 0, y: 0.1) }

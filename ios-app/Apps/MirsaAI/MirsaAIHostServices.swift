@@ -110,7 +110,7 @@ extension MirsaAIHostServices {
     func sourceUpdateAlerts() async -> [MirsaAISourceWatchItem] { [] }
     func discardTrashBackup(appID: String, fileName: String) async {}
     func automaticPreChangeBackup(appID: String) async -> MirsaAIBackupGateResult {
-        MirsaAIBackupGateResult(ok: true, summary: "No pre-change backup requested")
+        MirsaAIBackupGateResult(ok: true, summary: tr("No pre-change backup requested", "ما انطلبت نسخة أمان قبل التغيير"))
     }
 }
 
@@ -260,7 +260,7 @@ final class MirsaAILiveServices: MirsaAIHostServices {
                 let gate = await automaticPreChangeBackup(appID: bundleID)
                 if !gate.ok {
                     store.cancelPending()
-                    return MirsaAIToolOutcome(ok: false, summary: "Pre-change backup failed; install aborted", payload: [
+                    return MirsaAIToolOutcome(ok: false, summary: tr("Pre-change backup failed; install aborted", "نسخة الأمان قبل التغيير فشلت، والتثبيت انلغى"), payload: [
                         "aborted": true, "reason": "backup_failed", "detail": gate.summary,
                     ])
                 }
@@ -304,7 +304,7 @@ final class MirsaAILiveServices: MirsaAIHostServices {
     /// Strict automatic pre-change backup. Any failure (or partial archive) blocks the change.
     func automaticPreChangeBackup(appID: String) async -> MirsaAIBackupGateResult {
         guard let app = store.apps.first(where: { $0.id == appID }) else {
-            return MirsaAIBackupGateResult(ok: true, summary: "No existing container to back up")
+            return MirsaAIBackupGateResult(ok: true, summary: tr("No existing container to back up", "ما في حاوية موجودة لنعملها نسخة"))
         }
         store.error = nil
         guard let outcome = await store.backupDataResult(app, quiet: true), outcome.isComplete else {
@@ -313,7 +313,7 @@ final class MirsaAILiveServices: MirsaAIHostServices {
             return MirsaAIBackupGateResult(ok: false, summary: String(reason.prefix(160)))
         }
         lastAutoBackup[appID] = Date()
-        return MirsaAIBackupGateResult(ok: true, summary: "Pre-change backup completed")
+        return MirsaAIBackupGateResult(ok: true, summary: tr("Pre-change backup completed", "نسخة الأمان قبل التغيير خلصت"))
     }
 
     func restoreBackup(appID: String, fileName: String) async -> MirsaAIToolOutcome {

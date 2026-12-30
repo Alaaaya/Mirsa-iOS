@@ -29,7 +29,7 @@ struct PersonalCertificateManagerView: View {
                                             .font(.title3).foregroundStyle(item.id == selectedID ? Color.green : Color.secondary)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(item.name).font(.headline).lineLimit(2)
-                                            Text("Team ID: " + item.teamID).font(.caption).foregroundStyle(.secondary)
+                                            Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(.secondary)
                                             Text(item.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                                             if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(.secondary) }
                                             if let e = item.expiry {

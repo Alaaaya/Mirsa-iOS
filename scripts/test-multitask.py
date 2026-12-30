@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Run every Mirsa Multitask, Motion and Real-Apps search/sort model XCTest on iOS Simulator (portable XCTest on Linux).
+"""Run every Mirsa Multitask, Motion, Real-Apps search/sort, German localization and Wave 1 theme XCTest on iOS Simulator (portable XCTest on Linux).
 
 Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift,
 ios-app/Apps/MirsaMotionCore.swift and ios-app/Apps/AppsSearchSort.swift with
 tests/MirsaMultitaskTests.swift, tests/MirsaMotionTests.swift and
-tests/AppsSearchSortTests.swift. No app host, UIKit or network needed. (The branch-only
-Multitask compile check workflow is the repo's simulator test gate for feature
-branches, so it runs every model suite listed here.)"""
+tests/AppsSearchSortTests.swift, plus the production localization helpers with
+tests/GermanLocalization361Tests.swift. Theme XCTest needs SwiftUI and runs on the
+macOS Simulator only. No app host or network needed. (The branch-only Multitask
+compile check workflow is the repo's simulator test gate for feature branches,
+so it runs every model suite listed here.)"""
 import json
 import os
 from pathlib import Path
@@ -27,22 +29,38 @@ MOTION_TARGET = "MirsaMotionTests"
 SEARCH_TESTS = ROOT / "tests/AppsSearchSortTests.swift"
 SEARCH_MODEL = ROOT / "ios-app/Apps/AppsSearchSort.swift"
 SEARCH_TARGET = "AppsSearchSortTests"
+GERMAN_TESTS = ROOT / "tests/GermanLocalization361Tests.swift"
+GERMAN_TARGET = "GermanLocalization361Tests"
+# Wave 1 five-theme tokens + WCAG contrast / localization tests. MirsaFiveThemes.swift imports
+# SwiftUI, so this suite compiles and runs on the macOS iOS-Simulator runner only.
+THEME_TESTS = ROOT / "tests/FiveNewThemesTests.swift"
+THEME_MODEL = ROOT / "ios-app/Apps/MirsaFiveThemes.swift"
+THEME_TARGET = "FiveNewThemesTests"
 
 
 def test_names(path=TESTS):
     return re.findall(r"^    func (test\w+)\(", path.read_text(), re.MULTILINE)
 
 
+def theme_available():
+    """Wave 1 theme XCTest needs SwiftUI/UIKit, so it is part of the macOS Simulator run only."""
+    return THEME_TESTS.is_file() and THEME_MODEL.is_file() and platform.system() == "Darwin"
+
+
 def test_inventory():
-    """(test class, test name) for every Multitask model XCTest and, when present, Motion and search/sort XCTest."""
+    """(test class, test name) for every Multitask, Motion, search/sort, German localization and Wave 1 theme XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
     if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
         pairs += [(SEARCH_TARGET, name) for name in test_names(SEARCH_TESTS)]
+    if GERMAN_TESTS.is_file():
+        pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
+    if theme_available():
+        pairs += [(THEME_TARGET, name) for name in test_names(THEME_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion/search XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/search/german/theme XCTest inventory")
     return pairs
 
 
@@ -52,6 +70,87 @@ def model_sources():
         sources += [MOTION_MODEL, MOTION_TESTS]
     if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
         sources += [SEARCH_MODEL, SEARCH_TESTS]
+    return sources
+
+
+def german_sources(directory):
+    """Extract the production localization sources the German XCTest compiles against."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    app_language = (ROOT / "ios-app/Apps/AppLanguage.swift").read_text()
+    marker = "/// Round globe button"
+    if app_language.count(marker) != 1 or "final class AppLanguageStore" not in app_language:
+        raise RuntimeError("AppLanguage.swift layout changed; cannot isolate AppLanguage/AppLanguageStore")
+    (directory / "AppLanguagePortable.swift").write_text(app_language[:app_language.index(marker)])
+    options = (ROOT / "ios-app/Apps/PersonalProjectOptions.swift").read_text()
+    personal = re.findall(r"^func personalText\([^\n]*\n", options, re.MULTILINE)
+    extras = (ROOT / "ios-app/Apps/AppsExtras.swift").read_text()
+    tr_line = re.findall(r"^func tr\(_ en: String, _ ar: String\) -> String \{[^\n]*\n", extras, re.MULTILINE)
+    if len(tr_line) != 1:
+        raise RuntimeError("two-argument tr helper extraction changed")
+    redesign = (ROOT / "ios-app/Apps/StoreRedesign.swift").read_text()
+    store_start = redesign.index("func storeText(")
+    store_end = redesign.index("\n}\n", store_start) + len("\n}\n")
+    store_helper = redesign[store_start:store_end]
+    if len(personal) != 1 or "StoreFeatureText.t(" not in store_helper:
+        raise RuntimeError("localization helper extraction changed")
+    (directory / "LocalizationHelpers.swift").write_text(
+        personal[0] + "\n" + tr_line[0] + "\n" + store_helper + "\n")
+    tests = GERMAN_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("German test import could not be stripped")
+    (directory / "GermanLocalization361Tests.swift").write_text(tests)
+    return [directory / "AppLanguagePortable.swift", directory / "LocalizationHelpers.swift",
+            directory / "GermanLocalization361Tests.swift",
+            ROOT / "ios-app/Apps/MirsaTr.swift", ROOT / "ios-app/Apps/StoreFeatureText.swift",
+            ROOT / "ios-app/Apps/MirsaTrExtra.swift", ROOT / "ios-app/Apps/MirsaTrForge.swift"]
+
+
+def theme_sources(directory):
+    """Extract the production theme pieces FiveNewThemesTests compiles against.
+
+    MirsaFiveThemes.swift is compiled as-is. Its SwiftUI/UIKit dependencies that live in
+    larger app files (enum MirsaTheme, the five-language SourcesText helper, the backdrop
+    anchor and Color(skinHex:)) are lifted verbatim so the test checks the real token table.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    style = (ROOT / "ios-app/Apps/MirsaStyle.swift").read_text()
+    skins = (ROOT / "ios-app/Apps/MirsaSkins.swift").read_text()
+    sources = (ROOT / "ios-app/Apps/SourcesTheme.swift").read_text()
+    theme_start = style.index("enum MirsaTheme: String, CaseIterable, Identifiable {")
+    theme_end = style.index("\n}\n", style.index("static var isLiquid: Bool { current == .liquid }", theme_start)) + 3
+    theme_enum = style[theme_start:theme_end]
+    key_start = style.index("private struct MirsaBackdropFrameKey: EnvironmentKey {")
+    key_end = style.index("/// False inside a retained but hidden tab", key_start)
+    backdrop_key = style[key_start:key_end]
+    anchor_start = style.index("struct MirsaScreenAnchored<Content: View>: View {")
+    anchor_end = style.index("\n// MARK: - Floating glass tab bar", anchor_start)
+    anchor = style[anchor_start:anchor_end]
+    color_start = skins.index("extension Color {\n    init(skinHex hex: UInt32, opacity: Double = 1) {")
+    color_end = skins.index("\n}\n", skins.index("extension Color {", color_start)) + 3
+    color_init = skins[color_start:color_end]
+    flags_start = skins.index("extension MirsaTheme {\n    /// Full-app skins")
+    flags_end = skins.index("\n/// Raw palette values from the approved mockups", flags_start)
+    theme_flags = skins[flags_start:flags_end]
+    src_start = sources.index("enum SourcesText {")
+    src_end = sources.index("\n// MARK: - Theme for the Sources", src_start)
+    sources_text = sources[src_start:src_end]
+    (directory / "MirsaThemePortable.swift").write_text(
+        "import SwiftUI\nimport UIKit\n\n" + theme_enum + "\n" + theme_flags + "\n" + backdrop_key + "\n"
+        + anchor + "\n" + color_init + "\n" + sources_text + "\n")
+    tests = THEME_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("FiveNewThemesTests import could not be stripped")
+    (directory / "FiveNewThemesTests.swift").write_text(tests)
+    return [directory / "MirsaThemePortable.swift", THEME_MODEL, directory / "FiveNewThemesTests.swift"]
+
+
+def all_sources(directory):
+    directory = Path(directory)
+    sources = model_sources() + german_sources(directory / "portable")
+    if theme_available():
+        sources += theme_sources(directory / "portable")
     return sources
 
 
@@ -75,15 +174,16 @@ def simulator(inventory):
     return {**chosen[-1], "runtime": chosen[-2]}
 
 
-def project_spec():
+def project_spec(directory):
     # Compile the exact production model and complete existing XCTest source.
     # No app host, app dependencies, generated fixtures or device SDK needed.
+    sources = all_sources(directory)
     return {
         "name": "MirsaMultitask",
         "settings": {"base": {"SWIFT_VERSION": "5.0", "CODE_SIGNING_ALLOWED": "NO"}},
         "targets": {TARGET: {
             "type": "bundle.unit-test", "platform": "iOS", "deploymentTarget": "18.0",
-            "sources": [{"path": str(source)} for source in model_sources()],
+            "sources": [{"path": str(source)} for source in sources],
             "settings": {"base": {
                 "PRODUCT_BUNDLE_IDENTIFIER": "com.alaa.mirsa.multitask-tests",
                 "GENERATE_INFOPLIST_FILE": "YES", "TEST_HOST": "", "BUNDLE_LOADER": "",
@@ -137,7 +237,7 @@ def run_simulator(names):
         json.dumps({"device": device, "expectedTests": names}, indent=2) + "\n")
     print(f"Running ALL {len(names)} XCTest cases on {device['name']} ({device['runtime']}, {device['udid']})", flush=True)
     spec = directory / "project.json"
-    spec.write_text(json.dumps(project_spec(), indent=2) + "\n")
+    spec.write_text(json.dumps(project_spec(directory), indent=2) + "\n")
     logged(["xcodegen", "generate", "--spec", str(spec), "--project", str(directory)],
            directory, "xcodegen.log", env)
     if device["state"] != "Booted":
@@ -165,14 +265,15 @@ def run_simulator(names):
 def run_portable(names):
     with tempfile.TemporaryDirectory(prefix="mirsa-multitask-") as temp:
         directory = Path(temp)
+        sources = all_sources(directory)
         registrations = ",\n".join(f'("{name}", {cls}.{name})' for cls, name in test_inventory())
         main = directory / "main.swift"
         main.write_text("import XCTest\nXCTMain([testCase([\n" + registrations + "\n])])\n")
         executable = directory / "tests"
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
-        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, model_sources()),
+        subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, sources),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
-        print(f"Portable XCTest: all {len(names)} multitask/motion/search cases compiled and run", flush=True)
+        print(f"Portable XCTest: all {len(names)} multitask/motion/search/german cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)
 
 

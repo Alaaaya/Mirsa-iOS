@@ -1256,7 +1256,7 @@ private struct ToolsStoreUploadSheet: View {
                 }
                 Section {
                     PhotosPicker(selection: $pickedPhotos, maxSelectionCount: 4, matching: .any(of: [.images, .videos])) {
-                        Label(category == .wallpapers ? "Preview (needed if none found in file)" : "Preview (optional)", systemImage: "photo.on.rectangle.angled")
+                        Label(category == .wallpapers ? tr("Preview (needed if none found in file)", "معاينة (لازمة إذا ما في وحدة بالملف)") : tr("Preview (optional)", "معاينة (اختياري)"), systemImage: "photo.on.rectangle.angled")
                     }
                     .accessibilityIdentifier("tools-store-upload-preview-picker")
                     if !previews.isEmpty {

@@ -440,7 +440,13 @@ final class MirsaMultitaskTests: XCTestCase {
         XCTAssertFalse(MTThemeStyle.forTheme("onyx").isLight)
         XCTAssertFalse(MTThemeStyle.forTheme("classic").usesNativeGlass)
         XCTAssertTrue(MTThemeStyle.forTheme("liquid").usesNativeGlass)
-        XCTAssertEqual(Set(MTThemeStyle.knownThemes.map { MTThemeStyle.forTheme($0).accentHex }).count, 5) // classic shares Mirsa violet
+        // 6 legacy themes (classic shares Mirsa violet, so 5 accents) + 5 Wave 1 themes with distinct accents.
+        XCTAssertEqual(Set(MTThemeStyle.knownThemes.map { MTThemeStyle.forTheme($0).accentHex }).count, 10)
+        XCTAssertTrue(MTThemeStyle.forTheme("porcelainGold").isLight)
+        XCTAssertTrue(MTThemeStyle.forTheme("arcticGlass").isLight)
+        XCTAssertFalse(MTThemeStyle.forTheme("obsidianInk").isLight)
+        XCTAssertTrue(MTThemeStyle.forTheme("sagePaper").isLight)
+        XCTAssertFalse(MTThemeStyle.forTheme("warmCopper").isLight)
     }
 
     // MARK: 11 switcher styles (.classic default, .spatialGlass, .coverFlow)

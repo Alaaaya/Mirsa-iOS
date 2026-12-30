@@ -23,7 +23,7 @@ struct StructuredPlistEditor: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Label(document?.format == .binary ? "Binary plist" : "XML plist", systemImage: "list.bullet.rectangle")
+                Label(document?.format == .binary ? tr("Binary plist", "plist ثنائي") : tr("XML plist", "plist XML"), systemImage: "list.bullet.rectangle")
                     .font(.caption.monospaced()).foregroundStyle(.cyan)
                 Spacer()
                 if !rawMode && editing {
