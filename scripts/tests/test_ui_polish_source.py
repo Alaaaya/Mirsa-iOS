@@ -31,6 +31,11 @@ card = (ROOT / "ios-app/Apps/ForgeCommunityCard.swift").read_text()
 check("Color(red: 31/255, green: 34/255, blue: 44/255)" not in card, "community card still uses hardcoded dark fill")
 check("MirsaBidi.isolateLTR(item.bundleID)" in card, "community bundle ID must be LTR-isolated")
 
+detail = (ROOT / "ios-app/Apps/PersonalProjectDetailView.swift").read_text()
+check("withPortableOwnership" in detail, "target scan must hop to MainActor for ownership leases")
+check("defer { ownership.endMutation(rootLease) }" not in detail.split("startCancellable", 1)[-1].split("complete:", 1)[0],
+      "detached target scan must not call MainActor endMutation directly")
+
 palette = (ROOT / "ios-app/Apps/ProjectInstallLogView.swift").read_text()
 check("MirsaPalette.sheet" in palette, "project palette must follow the active theme")
 check("preferredColorScheme(MirsaPalette.scheme)" in palette, "install log must follow theme appearance")

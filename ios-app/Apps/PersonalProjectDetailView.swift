@@ -1042,9 +1042,10 @@ struct PersonalProjectDetailView: View {
         targetDiscovery.startCancellable(scan: { cancellation in
                 let projectLease = try fence.begin(projectTicket)
                 defer { fence.end(projectLease) }
-                let ownership = PortableBackup43Ownership.shared
-                let rootLease = try ownership.beginMutation()
-                defer { ownership.endMutation(rootLease) }
+                // The scan runs on a detached worker. PortableBackup43Ownership is
+                // MainActor-isolated, so hop to the main actor for the lease only.
+                let rootLease = try Self.withPortableOwnership { try $0.beginMutation() }
+                defer { Self.withPortableOwnership { $0.endMutation(rootLease) } }
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 try Task.checkCancellation()
@@ -1111,6 +1112,17 @@ struct PersonalProjectDetailView: View {
             maybeLoadTargets()
         }
     }
+    /// Runs a MainActor ownership call from the detached target scan without
+    /// changing lease lifetime. The scan itself stays off the main actor.
+    nonisolated private static func withPortableOwnership<T>(_ body: @MainActor (PortableBackup43Ownership) throws -> T) rethrows -> T {
+        if Thread.isMainThread {
+            return try MainActor.assumeIsolated { try body(.shared) }
+        }
+        return try DispatchQueue.main.sync {
+            try MainActor.assumeIsolated { try body(.shared) }
+        }
+    }
+
     private func cancelTargetDiscovery() {
         targetDiscovery.cancel()
         targetContext = nil
