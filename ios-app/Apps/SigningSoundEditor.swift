@@ -310,7 +310,7 @@ struct SigningSoundEditor: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button(SigningSoundText.text(.done)) { model.stop(); dismiss() }.disabled(model.busy) } }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(model.busy)
         .task { model.load(ipa, recipe: recipe, projectTicket: projectTicket, onSave: onSave) }
         .onDisappear { model.stop() }
@@ -381,7 +381,7 @@ struct SigningSoundEditor: View {
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button(SigningSoundText.text(.done)) { model.stopVoicePreview(); voiceEntry = nil } } }
             }
             .environment(\.layoutDirection, .leftToRight)
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .presentationDetents([.medium, .large])
             .onAppear { model.refreshVoices(text: text) }
             .onChange(of: text) { _ in model.refreshVoices(text: text) }

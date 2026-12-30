@@ -1081,7 +1081,7 @@ private struct PersonalArchivedProjectsView: View {
                             catch { failure = error.localizedDescription }
                         }.accessibilityIdentifier("mirsa.project.restore." + app.id.uuidString)
                     }
-                    .listRowBackground(Color.white.opacity(0.05))
+                    .listRowBackground(MirsaPalette.row)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -1097,7 +1097,7 @@ private struct PersonalArchivedProjectsView: View {
                 Button(personalText("OK", "تمام"), role: .cancel) { failure = nil }
             } message: { Text(failure ?? "") }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityIdentifier("mirsa.projects.archived")
     }

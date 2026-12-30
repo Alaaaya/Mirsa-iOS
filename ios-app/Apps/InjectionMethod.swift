@@ -4,14 +4,30 @@ import Foundation
 enum InjectionMethod: String, Codable, CaseIterable, Sendable {
     case direct, load_control, shared_library, separate_extension
 
+    /// Short label for menus and popovers (one line, never a wrapped
+    /// parenthesised sentence). Technical detail lives in `detail`.
     var title: String {
         switch self {
-        case .direct: return tr("Direct (Mach-O load command)", "مباشر (أمر تحميل في Mach-O)", ckb: "ڕاستەوخۆ (فەرمانی بارکردنی Mach-O)", kmr: "Rasterast (fermana barkirinê ya Mach-O)")
-        case .load_control: return tr("LoadControl (in-app, arm64 only)", "LoadControl (داخل التطبيق، arm64 بس)", ckb: "LoadControl (لەناو ئەپ، تەنها arm64)", kmr: "LoadControl (di nav sepanê de, tenê arm64)")
+        case .direct: return tr("Direct", "مباشر", ckb: "ڕاستەوخۆ", kmr: "Rasterast")
+        case .load_control: return "LoadControl"
         case .shared_library: return tr("Shared library", "مكتبة مشتركة", ckb: "کتێبخانەی هاوبەش", kmr: "Pirtûkxaneya parvekirî")
         case .separate_extension: return tr("Separate extension", "امتداد منفصل", ckb: "پێوەکراوی جیا", kmr: "Pêvekeya cuda")
         }
     }
+
+    /// One short technical phrase shown after the title with an em dash, so no
+    /// parentheses flip inside RTL text (e.g. «LoadControl — داخل التطبيق، arm64 فقط»).
+    var detail: String {
+        switch self {
+        case .direct: return tr("Mach-O load command", "أمر تحميل Mach-O", ckb: "فەرمانی بارکردنی Mach-O", kmr: "Fermana barkirina Mach-O")
+        case .load_control: return tr("in-app loader, arm64 only", "داخل التطبيق، arm64 فقط", ckb: "لەناو ئەپ، تەنها arm64", kmr: "di nav sepanê de, tenê arm64")
+        case .shared_library: return tr("one shared dependency", "اعتمادية مشتركة وحدة", ckb: "یەک پشتبەستنی هاوبەش", kmr: "girêdaneke parvekirî")
+        case .separate_extension: return tr("existing app extension", "امتداد موجود بالتطبيق", ckb: "پێوەکراوی ئەپی ئێستا", kmr: "pêveka sepanê ya heyî")
+        }
+    }
+
+    /// Title plus its short detail for one-line descriptions.
+    var titleWithDetail: String { title + " — " + detail }
 
     var explanation: String {
         switch self {
@@ -144,6 +160,7 @@ struct InjectionCapabilities: Sendable, Equatable {
 
     static func reasonText(_ code: String) -> String {
         switch code {
+        case "arm64e_injection_unsupported": return tr("This app is arm64e. You can inspect it, but this injection style supports arm64 only.", "هذا التطبيق arm64e؛ فيك تفحصه، بس نمط الحقن هاد بيدعم arm64 فقط.", ckb: "ئەم ئەپە arm64eـە؛ دەتوانیت بپشکنیت، بەڵام ئەم شێوازی تێخستنە تەنها arm64 پشتگیری دەکات.", kmr: "Ev sepan arm64e ye. Tu dikarî wê kontrol bikî, lê ev şêwaza derzîkirinê tenê arm64 piştgirî dike.")
         case "no_extensions": return tr("This app has no extensions to inject into.", "هالتطبيق ما فيه امتدادات للحقن.", ckb: "ئەم ئەپە پێوەکراوی نییە بۆ تێخستن.", kmr: "Di vê sepanê de pêvek tune ne ku tê de were derzîkirin.")
         case "no_eligible_targets": return tr("No eligible target binaries were found for this add-on.", "ما لقينا أهداف صالحة لحقن هالإضافة.", ckb: "هیچ ئامانجێکی گونجاو بۆ ئەم زیادکراوە نەدۆزرایەوە.", kmr: "Ji bo vê pêvekê tu armanca guncaw nehat dîtin.")
         case "shared_unavailable", "shared_requires_main_and_extension", "shared_requires_process_targets": return tr("Needs the main app and at least one extension.", "بدها التطبيق الرئيسي وامتداد واحد على الأقل.", ckb: "ئەپی سەرەکی و لانیکەم یەک پێوەکراوی پێویستە.", kmr: "Sepana sereke û herî kêm pêvekek divê.")

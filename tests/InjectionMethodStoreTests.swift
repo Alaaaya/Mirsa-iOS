@@ -39,6 +39,19 @@ final class InjectionMethodStoreTests: XCTestCase {
         XCTAssertFalse(caps.isEnabled(.direct, component: "missing"))
         XCTAssertEqual(caps.disabledReason(.load_control, component: "t2"), InjectionCapabilities.reasonText("arm64e"))
     }
+    func testShortMethodTitlesAndArm64eReasonAreLocalized() {
+        // Menus show a one-line title; the technical detail is separate so no
+        // parenthesised sentence wraps or flips inside RTL text.
+        XCTAssertEqual(InjectionMethod.load_control.title, "LoadControl")
+        for method in InjectionMethod.allCases {
+            XCTAssertFalse(method.title.contains("(") || method.title.contains(")"))
+            XCTAssertFalse(method.detail.contains("(") || method.detail.contains(")"))
+            XCTAssertTrue(method.titleWithDetail.hasPrefix(method.title + " — "))
+        }
+        let arm64e = InjectionCapabilities.reasonText("arm64e_injection_unsupported")
+        XCTAssertFalse(arm64e.isEmpty)
+        XCTAssertNotEqual(arm64e, InjectionCapabilities.reasonText("unknown_method_code"))
+    }
     func testBackendEnabledWithoutSelectableThingIsDisabled() {
         // t2 claims shared + separate enabled but has no candidates or extension ids.
         XCTAssertFalse(caps.isEnabled(.shared_library, component: "t2"))

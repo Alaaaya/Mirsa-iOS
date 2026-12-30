@@ -124,7 +124,7 @@ struct PersonalProjectDetailView: View {
 
     private var editorImportPresentation: some View {
         classicPage
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $showCertificates, onDismiss: { Task { await reloadIdentities() } }) { PersonalCertificateManagerView() }
         .sheet(isPresented: $showSounds) {
@@ -267,11 +267,11 @@ struct PersonalProjectDetailView: View {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }
                     } }
             }.presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
-                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+                .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         }
         .sheet(item: $linkedStepsPlan) { plan in
             LinkedDeviceStepsView(plan: plan)
-                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+                .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         }
         .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
             Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) {
@@ -453,7 +453,7 @@ struct PersonalProjectDetailView: View {
     private func iconEditor(size: CGFloat, radius: CGFloat, border: Color? = nil, borderWidth: CGFloat = 1) -> some View {
         Group {
             if let preview = draft.iconPNG.flatMap({ MirsaThumbnailCache.image($0, key: "project-draft-icon", maxPixel: size * 3) }) ?? icon { Image(uiImage: preview).resizable().scaledToFill() }
-            else { Image(systemName: "app.dashed").font(.title).frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white.opacity(0.08)) }
+            else { Image(systemName: "app.dashed").font(.title).frame(maxWidth: .infinity, maxHeight: .infinity).background(LCPalette.field) }
         }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay {
                 if let border {
@@ -599,6 +599,9 @@ struct PersonalProjectDetailView: View {
     @ViewBuilder private func addonPopover(_ comp: TweakComponent, index: Int, count: Int) -> some View {
         let current = InjectionMethodStore.method(for: comp.id, methods: draft.injectionMethods, legacyDirect: draft.directInjection)
         let configured = InjectionMethodStore.isConfigured(comp.id, methods: draft.injectionMethods)
+        // A failed target scan explains itself once above the method list; the
+        // options below then stay a clean disabled state without four copies.
+        let targetsMissing = targetsError != nil && injectionCaps.component(comp.id) == nil
         if let staged = draft.originalPluginReplacements?[comp.id] {
             Text(staged.owner + " · " + staged.loadPath).font(.caption2).foregroundStyle(AddonTheme.muted)
             AddonPopoverAction(title: personalText("Undo staged replacement", "تراجع عن الاستبدال المخطّط"), icon: "arrow.uturn.backward") {
@@ -608,15 +611,17 @@ struct PersonalProjectDetailView: View {
             AddonPopoverAction(title: personalText("Follow global setting", "حسب الإعداد العام"), icon: !configured && draft.tweakTargets?[comp.id] == nil ? "checkmark" : "gearshape") {
                 resetInjectionOverride(comp.id)
             }
-            AddonMethodList(options: InjectionMethod.allCases.map {
-                let state = injectionCaps.methodState($0, component: comp.id, loading: targetsLoading)
-                return AddonMethodOption(id: $0.rawValue, title: $0.title, icon: methodIcon($0), selected: configured && $0 == current, enabled: state.enabled, disabledReason: state.disabledReason)
-            }) { option in
-                var d = draft.injectionMethods ?? [:]; d[comp.id] = option.id; draft.injectionMethods = d
-            }
-            if let targetsError, injectionCaps.component(comp.id) == nil {
+            // One clear error above the methods list; the disabled options below stay clean.
+            if targetsMissing, let targetsError {
                 Text(targetsError).font(.caption2).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            AddonMethodList(options: InjectionMethod.allCases.map {
+                let state = injectionCaps.methodState($0, component: comp.id, loading: targetsLoading)
+                let reason = targetsMissing ? nil : state.disabledReason
+                return AddonMethodOption(id: $0.rawValue, title: $0.title, icon: methodIcon($0), selected: configured && $0 == current, enabled: state.enabled, disabledReason: reason)
+            }) { option in
+                var d = draft.injectionMethods ?? [:]; d[comp.id] = option.id; draft.injectionMethods = d
             }
             if let current {
                 switch current {
@@ -1258,13 +1263,20 @@ struct PersonalProjectDetailView: View {
                 Spacer(minLength: 8)
                 Picker(personalText("Injection style", "نمط الحقن"), selection: $globalInjectionMethod) {
                     ForEach(InjectionMethod.allCases, id: \.self) { method in
-                        Text(method.title).tag(method.rawValue)
+                        Text(method.title).tag(method.rawValue).lineLimit(1)
                     }
                 }.pickerStyle(.menu).labelsHidden()
+                    .lineLimit(1).minimumScaleFactor(0.8)
                     .accessibilityIdentifier("project-global-injection-style")
             }
-            Text(personalText("Default for all projects. Per-add-on choices override it.", "افتراضي لكل المشاريع. اختيارك لكل إضافة بيتقدّم عليه."))
-                .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                if let selectedMethod = InjectionMethod(rawValue: globalInjectionMethod) {
+                    Text(selectedMethod.titleWithDetail).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(personalText("Default for all projects. Per-add-on choices override it.", "افتراضي لكل المشاريع. اختيارك لكل إضافة بيتقدّم عليه."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             toggle(personalText("New tweaks first", "الإضافات الجديدة أولاً"), personalText("Injected libraries load before the app's own.", "المكتبات المحقونة بتتحمّل قبل مكتبات التطبيق."), Binding(get: { draft.newTweaksFirst ?? false }, set: { draft.newTweaksFirst = $0 }), symbol: "square.3.layers.3d.top.filled", color: .teal)
             HStack(spacing: 10) {
                 settingSymbol("gamecontroller", color: .red)
@@ -1288,7 +1300,7 @@ struct PersonalProjectDetailView: View {
             HStack(spacing: 10) {
                 settingSymbol("key", color: .indigo)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(personalText("Custom entitlements", "Entitlements مخصّصة")).font(.subheadline)
+                    Text(personalText("Custom entitlements", "صلاحيات مخصّصة (\u{2066}Entitlements\u{2069})")).font(.subheadline)
                     Text(draft.customEntitlementsName ?? personalText("None. Still limited by the profile.", "ما في. وبتبقى محدودة بالبروفايل.")).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()

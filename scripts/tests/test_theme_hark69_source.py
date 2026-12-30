@@ -29,6 +29,14 @@ for f in changed:
             for flags in ([], ["-O"]):
                 result = subprocess.run([sys.executable, *flags, str(root/"scripts/tests/test_ota_watchdog69_source.py")], cwd=root)
                 check(result.returncode == 0, "exact OTA decomposition mutation/provenance regressions")
+        elif f == "ios-app/Apps/SigningSoundEditor.swift":
+            # UI-only sound editor. Its only accepted change is the theme switch
+            # (.preferredColorScheme(.dark) -> MirsaPalette.scheme), proven byte-for-byte
+            # against the baseline file instead of a blanket name allowlist.
+            original = subprocess.check_output(["git", "show", BASE + ":" + f], cwd=root)
+            expected = original.replace(b".preferredColorScheme(.dark)", b".preferredColorScheme(MirsaPalette.scheme)")
+            check(expected != original and expected == (root/f).read_bytes(),
+                  f"scope drift outside preferredColorScheme theme switch: {f}")
         else:
             check(False, f"scope drift: {f}")
 style = (root/"ios-app/Apps/MirsaStyle.swift").read_text()

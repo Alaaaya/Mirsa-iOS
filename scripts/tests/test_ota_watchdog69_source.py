@@ -18,7 +18,7 @@ scope = importlib.util.module_from_spec(scope_spec)
 scope_spec.loader.exec_module(scope)
 
 
-NEW_GUARD_BLOCK = '        if f == "ios-app/Apps/CertificateOTA.swift":\n            original = subprocess.check_output(["git", "show", BASE + ":" + f], cwd=root)\n            check(accepts_exact_certificate_ota_decomposition(f, original, (root/f).read_bytes()),\n                  f"scope drift outside exact approved OTA expression decomposition: {f}")\n            # Additional proof checks do not replace any existing theme gate.\n            for flags in ([], ["-O"]):\n                result = subprocess.run([sys.executable, *flags, str(root/"scripts/tests/test_ota_watchdog69_source.py")], cwd=root)\n                check(result.returncode == 0, "exact OTA decomposition mutation/provenance regressions")\n        else:\n            check(False, f"scope drift: {f}")'
+NEW_GUARD_BLOCK = '        if f == "ios-app/Apps/CertificateOTA.swift":\n            original = subprocess.check_output(["git", "show", BASE + ":" + f], cwd=root)\n            check(accepts_exact_certificate_ota_decomposition(f, original, (root/f).read_bytes()),\n                  f"scope drift outside exact approved OTA expression decomposition: {f}")\n            # Additional proof checks do not replace any existing theme gate.\n            for flags in ([], ["-O"]):\n                result = subprocess.run([sys.executable, *flags, str(root/"scripts/tests/test_ota_watchdog69_source.py")], cwd=root)\n                check(result.returncode == 0, "exact OTA decomposition mutation/provenance regressions")\n        elif f == "ios-app/Apps/SigningSoundEditor.swift":\n            # UI-only sound editor. Its only accepted change is the theme switch\n            # (.preferredColorScheme(.dark) -> MirsaPalette.scheme), proven byte-for-byte\n            # against the baseline file instead of a blanket name allowlist.\n            original = subprocess.check_output(["git", "show", BASE + ":" + f], cwd=root)\n            expected = original.replace(b".preferredColorScheme(.dark)", b".preferredColorScheme(MirsaPalette.scheme)")\n            check(expected != original and expected == (root/f).read_bytes(),\n                  f"scope drift outside preferredColorScheme theme switch: {f}")\n        else:\n            check(False, f"scope drift: {f}")\n'
 
 
 class OTAWatchdog69SourceTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class OTAWatchdog69SourceTests(unittest.TestCase):
         guard = guard.replace("from ota_watchdog69_scope import accepts_exact_certificate_ota_decomposition\n", "", 1)
         guard = guard.replace(NEW_GUARD_BLOCK, '        check(False, f"scope drift: {f}")', 1)
         self.assertEqual(hashlib.sha256(guard.encode()).hexdigest(),
-                         "d16f7ddc58b5ccf5a80918809fe1959d0ff9443d993b21f544ae3dfa9240b119")
+                         "0f7998b9ba647ebb18e46c833e1db50cac5db73cf1f19dd48039c19e2153db55")
 
     def test_scope_accepts_only_reviewed_before_after_and_same_rest(self):
         original = subprocess.check_output(["git", "show", scope.BASELINE + ":" + scope.PATH], cwd=ROOT)

@@ -2,13 +2,19 @@ import SwiftUI
 
 /// Compact, glass-styled building blocks for the injected add-ons list.
 /// Deliberately dependency-free so the CI simulator fixture compiles the exact production views.
+/// Dark themes keep the original glass values; light themes take ink, accent,
+/// surfaces and hairlines from MirsaPalette so the card stays readable when the
+/// project page follows a light theme.
 enum AddonTheme {
-    static let ink = Color(red: 0.96, green: 0.95, blue: 0.93)
-    static let muted = Color(red: 0.62, green: 0.63, blue: 0.67)
-    static let gold = Color(red: 0.86, green: 0.72, blue: 0.43)
-    static let danger = Color(red: 1, green: 0.27, blue: 0.23)
-    static let glassTint = Color.white.opacity(0.06)
-    static let stroke = Color.white.opacity(0.11)
+    private static var light: Bool { MirsaPalette.scheme == .light }
+    static var ink: Color { light ? MirsaPalette.textPrimary : Color(red: 0.96, green: 0.95, blue: 0.93) }
+    static var muted: Color { light ? MirsaPalette.textSecondary : Color(red: 0.62, green: 0.63, blue: 0.67) }
+    static var gold: Color { light ? MirsaPalette.accent : Color(red: 0.86, green: 0.72, blue: 0.43) }
+    /// Ink on an accent-filled pill (the Add button).
+    static var onGold: Color { light ? MirsaPalette.onAccent : .black }
+    static var danger: Color { light ? MirsaPalette.danger : Color(red: 1, green: 0.27, blue: 0.23) }
+    static var glassTint: Color { light ? MirsaPalette.row : Color.white.opacity(0.06) }
+    static var stroke: Color { light ? MirsaPalette.stroke : Color.white.opacity(0.11) }
 }
 
 struct AddonMethodOption: Identifiable, Equatable {
@@ -35,11 +41,14 @@ struct AddonsSectionHeader<AddControl: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // One line: the title scales down instead of wrapping into the buttons.
             Label(title, systemImage: icon)
                 .font(.subheadline.weight(.bold)).foregroundStyle(AddonTheme.ink)
+                .lineLimit(1).minimumScaleFactor(0.75).layoutPriority(1)
             Spacer(minLength: 4)
             addControl()
-                .font(.caption.weight(.semibold)).foregroundStyle(.black)
+                .font(.caption.weight(.semibold)).foregroundStyle(AddonTheme.onGold)
+                .lineLimit(1)
                 .padding(.horizontal, 12).frame(minHeight: 32)
                 .background(AddonTheme.gold, in: Capsule())
             if let exportControl { exportControl.modifier(AddonToolbarIcon(label: exportLabel)) }
@@ -136,20 +145,34 @@ struct AddonRow<PopoverContent: View>: View {
 struct AddonMethodList: View {
     var options: [AddonMethodOption]
     var onPick: (AddonMethodOption) -> Void
+    /// When every option is disabled for the same reason (target scan running,
+    /// failed or an arm64e app), print that sentence once above the list
+    /// instead of repeating it under each row.
+    private var sharedReason: String? {
+        guard !options.isEmpty, options.allSatisfy({ !$0.enabled }),
+              let first = options.first?.disabledReason, !first.isEmpty,
+              options.allSatisfy({ $0.disabledReason == first }) else { return nil }
+        return first
+    }
     var body: some View {
+        if let sharedReason {
+            Text(sharedReason).font(.caption2).foregroundStyle(MirsaPalette.warning)
+                .fixedSize(horizontal: false, vertical: true).padding(.bottom, 4)
+        }
         ForEach(options) { o in
             VStack(alignment: .leading, spacing: 2) {
                 Button { onPick(o) } label: {
                     HStack(spacing: 10) {
                         Image(systemName: o.icon).frame(width: 22).foregroundStyle(AddonTheme.gold)
                         Text(o.title).font(.subheadline).foregroundStyle(AddonTheme.ink).multilineTextAlignment(.leading)
+                            .lineLimit(1).minimumScaleFactor(0.85)
                         Spacer(minLength: 8)
                         if o.selected { Image(systemName: "checkmark").font(.footnote.weight(.bold)).foregroundStyle(AddonTheme.gold) }
                     }
                     .frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).disabled(!o.enabled).opacity(o.enabled ? 1 : 0.4)
-                if !o.enabled, let reason = o.disabledReason, !reason.isEmpty {
-                    Text(reason).font(.caption2).foregroundStyle(.orange)
+                if sharedReason == nil, !o.enabled, let reason = o.disabledReason, !reason.isEmpty {
+                    Text(reason).font(.caption2).foregroundStyle(MirsaPalette.warning)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 32).padding(.bottom, 4)
                 }

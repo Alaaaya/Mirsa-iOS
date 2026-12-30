@@ -12,6 +12,10 @@ fn word(d: &[u8], o: usize, wide: bool, little: bool) -> Result<u64> {
     }
     Ok(out)
 }
+/// Selects the slice a Mach-O reader works on. A generic arm64 slice always
+/// wins. An arm64e-only universal keeps its arm64e slice available so
+/// read-only inspection can describe the binary; the editing parser (`macho`)
+/// refuses arm64e before any write.
 pub(super) fn arm64(d: &[u8]) -> Result<&[u8]> {
     let magic = d.get(..4).ok_or("Truncated Mach-O")?;
     let (wide, little) = match magic {
@@ -29,6 +33,7 @@ pub(super) fn arm64(d: &[u8]) -> Result<&[u8]> {
     let mut ranges = Vec::new();
     let mut cpus = std::collections::HashSet::new();
     let mut selected = None;
+    let mut arm64e = None;
     for i in 0..count {
         let a = 8 + i * stride;
         let cpu = word(d, a, false, little)? as u32;
@@ -68,9 +73,12 @@ pub(super) fn arm64(d: &[u8]) -> Result<&[u8]> {
         if cpu == 0x0100_000c && sub & 0x00ff_ffff == 0 {
             if !is64 || !le { return Err("Unsupported arm64 slice format".into()); }
             selected = Some(slice);
+        } else if cpu == 0x0100_000c && sub & 0x00ff_ffff == 2 {
+            if !is64 || !le { return Err("Unsupported arm64e slice format".into()); }
+            arm64e = Some(slice);
         }
     }
-    selected.ok_or("FAT binary has no generic arm64 slice (arm64e is not a fallback)".into())
+    selected.or(arm64e).ok_or("FAT binary has no arm64 or arm64e slice".into())
 }
 
 #[cfg(test)]
@@ -126,10 +134,20 @@ pub(super) mod tests {
             if wide {let mut d=base.clone();set(&mut d,36,1,false,le);assert!(arm64(&d).is_err());}
         }}
     }
-    #[test] fn no_arm64e_or_32bit_fallback() {
-        assert!(arm64(&fat(&[thin(0x100000c,2)],false,false)).is_err());
+    #[test] fn arm64e_only_fat_is_selectable_for_inspection_not_editing() {
+        // An arm64e-only universal keeps its slice visible so read-only
+        // inspection can read the header (the editing parser rejects it).
+        for wide in [false,true] {for le in [false,true] {
+            let e=thin(0x100000c,2);
+            assert_eq!(arm64(&fat(&[e.clone()],wide,le)).unwrap(),e.as_slice());
+            // High capability bits (PAC ABI) still mark the arm64e subtype.
+            let pac=thin(0x100000c,0x80000002);
+            assert_eq!(arm64(&fat(&[pac.clone()],wide,le)).unwrap(),pac.as_slice());
+        }}
+        // 32-bit and other arm64 subtypes are still not selected.
         let mut d=thin(12,0);d[..4].copy_from_slice(&0xfeedfaceu32.to_le_bytes());
         assert!(arm64(&fat(&[d],false,false)).is_err());
+        assert!(arm64(&fat(&[thin(0x100000c,1)],false,false)).is_err());
         assert!(arm64(&fat(&[thin(0x100000c,0),thin(0x100000c,0x80000000)],true,true)).is_err());
     }
 }

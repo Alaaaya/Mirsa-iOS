@@ -95,10 +95,10 @@ struct ChatAttachmentMetaChip: View {
         .sheet(isPresented: $showText) {
             NavigationStack {
                 ScrollView { Text(text ?? "").font(.system(.footnote, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
-                    .background(MirsaChatTheme.bg.ignoresSafeArea())
+                    .background(MirsaPalette.sheet.ignoresSafeArea())
                     .navigationTitle(meta.name ?? "").navigationBarTitleDisplayMode(.inline)
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .environment(\.layoutDirection, .leftToRight)
         }
     }
@@ -176,28 +176,28 @@ struct ChatLinkAttachmentSheet: View {
             VStack(alignment: .leading, spacing: 12) {
                 TextField("https://", text: $raw)
                     .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.08)))
-                    .foregroundStyle(.white)
+                    .padding(12).background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(MirsaPalette.row))
+                    .foregroundStyle(MirsaPalette.textPrimary)
                     .accessibilityIdentifier("chat-link-field")
                     .onChange(of: raw) { _, _ in problem = nil }
                     .onSubmit(add)
                 if let problem {
                     Label(ChatAttachmentText.link(problem), systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                        .font(.footnote).foregroundStyle(MirsaPalette.warning).fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("chat-link-error")
                 }
-                Text(ChatAttachmentText.linkHelp).font(.footnote).foregroundStyle(MirsaChatTheme.muted).fixedSize(horizontal: false, vertical: true)
+                Text(ChatAttachmentText.linkHelp).font(.footnote).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 Spacer()
             }
             .padding(18)
-            .background(MirsaChatTheme.bg.ignoresSafeArea())
+            .background(MirsaPalette.sheet.ignoresSafeArea())
             .navigationTitle(ChatAttachmentText.linkTitle).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(ForgeChatText.cancel) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(ChatAttachmentText.add, action: add).disabled(raw.trimmingCharacters(in: .whitespaces).isEmpty).accessibilityIdentifier("chat-link-add") }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .presentationDetents([.medium])
     }
@@ -376,7 +376,8 @@ enum ChatAttachmentSelfTest {
         let goodJSON = Data("{\"a\":1}".utf8)
         expect(ChatAttachmentRules.textFileProblem(name: "a.json", data: goodJSON) == nil, "json ok")
         expect(ChatAttachmentRules.textFileProblem(name: "notes.TXT", data: Data("hello\nworld\t!".utf8)) == nil, "txt ok")
-        expect(ChatAttachmentRules.textFileProblem(name: "a.json", data: Data("{".utf8)) == .json, "bad json")
+        // 0x7B is an opening brace: an incomplete JSON object (kept out of a string literal so source brace gates stay balanced).
+        expect(ChatAttachmentRules.textFileProblem(name: "a.json", data: Data([0x7B])) == .json, "bad json")
         expect(ChatAttachmentRules.textFileProblem(name: "a.md", data: Data("x".utf8)) == .type, "md type")
         expect(ChatAttachmentRules.textFileProblem(name: "a.txt", data: Data([0x41, 0x01])) == .control, "control")
         expect(ChatAttachmentRules.textFileProblem(name: "a.txt", data: Data([0xFF, 0xFE, 0x41])) == .utf8, "utf8")

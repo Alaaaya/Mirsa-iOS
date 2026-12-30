@@ -1,22 +1,33 @@
 import SwiftUI
 import UIKit
 
-/// Flat dark palette shared by the project page and the install log. Plain colours only, no blur.
+/// Flat palette shared by the project page and the install log. Plain colours only, no blur.
+/// Dark themes keep the original near-black surfaces; light themes take their
+/// surfaces, ink and status colours from MirsaPalette so these screens follow
+/// the active theme instead of forcing a dark appearance.
 enum LCPalette {
-    static let bg = Color(red: 0.039, green: 0.039, blue: 0.047)
-    static let card = Color(red: 0.094, green: 0.094, blue: 0.102)
-    static let cardStroke = Color(red: 0.141, green: 0.141, blue: 0.157)
-    static let field = Color(red: 0.11, green: 0.11, blue: 0.12)
-    static let pill = Color(red: 0.173, green: 0.173, blue: 0.18)
-    static let green = Color(red: 0.204, green: 0.78, blue: 0.349)
-    static let signGreen = Color(red: 0.157, green: 0.655, blue: 0.271)
-    static let cyan = Color(red: 0.353, green: 0.784, blue: 0.98)
-    static let red = Color(red: 1, green: 0.271, blue: 0.227)
-    static let versionBG = Color(red: 0.106, green: 0.176, blue: 0.243)
-    static let versionText = Color(red: 0.247, green: 0.663, blue: 0.961)
-    static let updateBG = Color(red: 0.11, green: 0.165, blue: 0.133)
-    static let mint = Color(red: 0.306, green: 0.871, blue: 0.639)
-    static let logBG = Color.black
+    private static var light: Bool { MirsaPalette.scheme == .light }
+    static var bg: Color { light ? MirsaPalette.sheet : Color(red: 0.039, green: 0.039, blue: 0.047) }
+    static var card: Color { light ? MirsaPalette.cardRaised : Color(red: 0.094, green: 0.094, blue: 0.102) }
+    static var cardStroke: Color { light ? MirsaPalette.stroke : Color(red: 0.141, green: 0.141, blue: 0.157) }
+    static var field: Color { light ? MirsaPalette.sheet : Color(red: 0.11, green: 0.11, blue: 0.12) }
+    static var pill: Color { light ? MirsaPalette.card : Color(red: 0.173, green: 0.173, blue: 0.18) }
+    static var green: Color { light ? MirsaPalette.success : Color(red: 0.204, green: 0.78, blue: 0.349) }
+    static var signGreen: Color { light ? MirsaPalette.success : Color(red: 0.157, green: 0.655, blue: 0.271) }
+    static var cyan: Color { light ? MirsaPalette.accentSoft : Color(red: 0.353, green: 0.784, blue: 0.98) }
+    static var red: Color { light ? MirsaPalette.danger : Color(red: 1, green: 0.271, blue: 0.227) }
+    static var versionBG: Color { light ? MirsaPalette.accent.opacity(0.14) : Color(red: 0.106, green: 0.176, blue: 0.243) }
+    static var versionText: Color { light ? MirsaPalette.accent : Color(red: 0.247, green: 0.663, blue: 0.961) }
+    static var updateBG: Color { light ? MirsaPalette.success.opacity(0.14) : Color(red: 0.11, green: 0.165, blue: 0.133) }
+    static var mint: Color { light ? MirsaPalette.success : Color(red: 0.306, green: 0.871, blue: 0.639) }
+    static var logBG: Color { light ? MirsaPalette.sheet : Color.black }
+    /// Soft mint well behind the install log header icon.
+    static var mintWell: Color { light ? MirsaPalette.success.opacity(0.14) : Color(red: 0.086, green: 0.157, blue: 0.137) }
+    /// Soft mint capsule behind the header's close button.
+    static var mintChip: Color { light ? MirsaPalette.success.opacity(0.16) : Color(red: 0.078, green: 0.161, blue: 0.141) }
+    /// Destructive stop control (ink and background).
+    static var stopText: Color { light ? MirsaPalette.danger : Color(red: 0.898, green: 0.282, blue: 0.302) }
+    static var stopBG: Color { light ? MirsaPalette.danger.opacity(0.14) : Color(red: 0.212, green: 0.086, blue: 0.09) }
 }
 
 /// One flat card: #18181A, radius 18, hairline border.
@@ -51,7 +62,7 @@ struct ProjectInstallLogView: View {
                 Color.clear.onAppear { close() }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityIdentifier("mirsa.project.install-log")
     }
@@ -66,7 +77,7 @@ struct ProjectInstallLogView: View {
         VStack(spacing: 14) {
             HStack {
                 Image(systemName: "text.alignleft").font(.subheadline.weight(.semibold)).foregroundStyle(LCPalette.mint)
-                    .frame(width: 40, height: 40).background(Color(red: 0.086, green: 0.157, blue: 0.137), in: Circle())
+                    .frame(width: 40, height: 40).background(LCPalette.mintWell, in: Circle())
                 Spacer()
                 Text(title(state)).font(.headline)
                 Spacer()
@@ -74,7 +85,7 @@ struct ProjectInstallLogView: View {
                     Text(state.running ? personalText("In background", "في الخلفية") : personalText("Close", "إغلاق"))
                         .font(.footnote.weight(.semibold)).foregroundStyle(LCPalette.mint)
                         .padding(.horizontal, 12).frame(height: 34)
-                        .background(Color(red: 0.078, green: 0.161, blue: 0.141), in: Capsule())
+                        .background(LCPalette.mintChip, in: Capsule())
                 }.buttonStyle(.plain).accessibilityIdentifier("mirsa.project.install-log.close")
             }
             HStack(spacing: 12) {
@@ -111,9 +122,9 @@ struct ProjectInstallLogView: View {
             logList(state)
             if state.running {
                 Button { confirmStop = true } label: {
-                    Text(state.stoppedByUser ? personalText("Stopping at next checkpoint…", "الإيقاف عند النقطة الآمنة التالية…") : personalText("Stop", "إيقاف")).font(.subheadline.weight(.semibold)).foregroundStyle(Color(red: 0.898, green: 0.282, blue: 0.302))
+                    Text(state.stoppedByUser ? personalText("Stopping at next checkpoint…", "الإيقاف عند النقطة الآمنة التالية…") : personalText("Stop", "إيقاف")).font(.subheadline.weight(.semibold)).foregroundStyle(LCPalette.stopText)
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
-                        .background(Color(red: 0.212, green: 0.086, blue: 0.09), in: Capsule())
+                        .background(LCPalette.stopBG, in: Capsule())
                 }.buttonStyle(.plain).disabled(state.stoppedByUser).accessibilityIdentifier("mirsa.project.install-log.stop")
                 Text(PersonalSigningLabels.weighted).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
@@ -163,8 +174,8 @@ struct ProjectInstallLogView: View {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(state.log) { line in
                         (Text(Self.clock.string(from: line.time) + " " + line.level + " ").foregroundStyle(.secondary)
-                            + Text(line.source + " ").foregroundStyle(line.level == "E" ? LCPalette.red : (line.level == "W" ? Color.orange : LCPalette.mint))
-                            + Text(line.text).foregroundStyle(Color.white.opacity(0.9)))
+                            + Text(line.source + " ").foregroundStyle(line.level == "E" ? LCPalette.red : (line.level == "W" ? MirsaPalette.warning : LCPalette.mint))
+                            + Text(line.text).foregroundStyle(MirsaPalette.textPrimary.opacity(0.9)))
                             .font(.system(size: 11.5, design: .monospaced))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .id(line.id)
