@@ -45,7 +45,7 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
             } else {
                 RoundedRectangle(cornerRadius: 8).fill(Color(UIColor.tertiarySystemFill))
                     .frame(width: 44, height: 60)
-                    .overlay { Image(systemName: "photo.on.rectangle").foregroundColor(.secondary) }
+                    .overlay { Image(systemName: "photo.on.rectangle").foregroundStyle(MirsaPalette.textSecondary) }
             }
         }
     }
@@ -67,7 +67,7 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
             // Installed wallpapers: compact cards (thumbnail, name, current confirmed delete).
             Section {
                 if !items.contains(where: { $0.canDelete }) {
-                    Text(TendiesPageText.text(.yoursEmpty)).font(.subheadline).foregroundColor(.secondary)
+                    Text(TendiesPageText.text(.yoursEmpty)).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 ForEach(items.filter { $0.canDelete }) { rec in
                     HStack(spacing: 12) {
@@ -101,8 +101,8 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
                     Button { confirmCleanup = true } label: { Label(t(.cleanup), systemImage: "sparkles") }
                         .disabled(disabled)
                         .accessibilityIdentifier("wallpaper-cleanup")
-                    if busy { HStack { ProgressView(); Text(t(.busy)).font(.caption).foregroundColor(.secondary) } }
-                    else if externalBusy { Text(t(.busy)).font(.caption).foregroundColor(.secondary) }
+                    if busy { HStack { ProgressView(); Text(t(.busy)).font(.caption).foregroundStyle(MirsaPalette.textSecondary) } }
+                    else if externalBusy { Text(t(.busy)).font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
                     if let message {
                         Text(message).font(.caption).foregroundColor(failed ? .red : .secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -127,7 +127,7 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
                             thumb(rec)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(MirsaDiagnosticPrivacy.line(cardTitle(rec))).font(.subheadline.bold()).lineLimit(1)
-                                Text(MirsaDiagnosticPrivacy.line(rec.id)).font(.caption2.monospaced()).foregroundColor(.secondary).lineLimit(1)
+                                Text(MirsaDiagnosticPrivacy.line(rec.id)).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                                 Label(t(.unknownWarning), systemImage: "exclamationmark.triangle")
                                     .font(.caption2).foregroundColor(.orange)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -142,7 +142,7 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(t(.ownedFooter))
                         Text(t(.importRemoveHint))
-                    }.font(.caption2).foregroundColor(.secondary)
+                    }.font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
             }
         }
         .modifier(MirsaDiagnosticAccessLifecycle(access: diagnosticAccess))
@@ -176,21 +176,21 @@ struct MirsaWallpaperManagementSection<Main: View, Extra: View>: View {
     @ViewBuilder private var journalRows: some View {
         Text(t(.journalTitle)).font(.footnote.bold()).padding(.top, 6)
         if journal.isEmpty {
-            Text(t(.journalEmpty)).font(.caption).foregroundColor(.secondary)
+            Text(t(.journalEmpty)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
         ForEach(journal) { rec in
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text(MirsaDiagnosticPrivacy.line(rec.title.isEmpty ? rec.id : rec.title)).font(.subheadline.bold()).lineLimit(1)
                     Spacer()
-                    Text(rec.copied ? t(.journalCopied) : t(.journalPending)).font(.caption2).foregroundColor(.secondary)
+                    Text(rec.copied ? t(.journalCopied) : t(.journalPending)).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                 }
-                Text(MirsaDiagnosticPrivacy.line(rec.id)).font(.caption2.monospaced()).foregroundColor(.secondary).lineLimit(1)
+                Text(MirsaDiagnosticPrivacy.line(rec.id)).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                 Button { Task { await diagnosticAccess.perform { pendingReconcile = rec } } } label: { Text(t(.reconcile)).font(.caption.bold()) }
                     .buttonStyle(.bordered).disabled(disabled)
             }
         }
-        Text(t(.journalFooter)).font(.caption2).foregroundColor(.secondary)
+        Text(t(.journalFooter)).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
     }
 
     /// Runs blocking work off the main actor. busy stays set until the operation actually finishes,

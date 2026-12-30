@@ -37,7 +37,7 @@ struct StructuredPlistEditor: View {
                     .buttonStyle(.mirsaSecondary)
             }.padding(.horizontal)
             Text(label("Changes are staged. Sign the app again before installing."))
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary).padding(.horizontal)
             if let error { Text(error).font(.caption).foregroundStyle(.orange).textSelection(.enabled).padding(.horizontal) }
             if rawMode {
                 PlistSyntaxText(text: $raw, editable: editing).padding(.horizontal, 8)
@@ -159,12 +159,12 @@ struct StructuredPlistEditor: View {
                         .font(.system(size: 10, weight: .semibold)).padding(.horizontal, 7).padding(.vertical, 4)
                         .background(typeColor(row.type), in: Capsule())
                     if row.type != "bool" {
-                        Text(Self.display(row.value)).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text(Self.display(row.value)).font(.system(size: 11)).foregroundStyle(MirsaPalette.textSecondary)
                             .lineLimit(3).multilineTextAlignment(.trailing).frame(maxWidth: 105, alignment: .trailing)
                     }
                     if row.type != "bool" && !row.key.contains("UsageDescription") {
                         Image(systemName: row.container && expanded.contains(row.id) ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(MirsaPalette.textSecondary)
                     }
                 }
             }.buttonStyle(.mirsaPress)
@@ -277,8 +277,8 @@ private struct PlistValueSheet: View {
                 } else if !["array", "dictionary"].contains(type) {
                     TextEditor(text: $text).font(.system(.body, design: .monospaced)).frame(minHeight: 160)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    if type == "data" { Text("Base64").font(.caption).foregroundStyle(.secondary) }
-                    if type == "date" { Text("ISO 8601 · 2026-11-07T12:00:00Z").font(.caption).foregroundStyle(.secondary) }
+                    if type == "data" { Text("Base64").font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
+                    if type == "date" { Text("ISO 8601 · 2026-11-07T12:00:00Z").font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
                 }
                 if let error { Text(error).foregroundStyle(.orange) }
             }.listRowBackground(MirsaPalette.row) }.mirsaListBackground()

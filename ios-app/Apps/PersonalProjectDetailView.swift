@@ -124,7 +124,7 @@ struct PersonalProjectDetailView: View {
 
     private var editorImportPresentation: some View {
         classicPage
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .sheet(isPresented: $showCertificates, onDismiss: { Task { await reloadIdentities() } }) { PersonalCertificateManagerView() }
         .sheet(isPresented: $showSounds) {
@@ -267,11 +267,11 @@ struct PersonalProjectDetailView: View {
                         Button(personalText("Close", "إغلاق")) { showProjectLogs = false }
                     } }
             }.presentationBackground { AuroraBackground().ignoresSafeArea(edges: .bottom) }
-                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+                .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         }
         .sheet(item: $linkedStepsPlan) { plan in
             LinkedDeviceStepsView(plan: plan)
-                .preferredColorScheme(.dark).environment(\.layoutDirection, .leftToRight)
+                .preferredColorScheme(MirsaPalette.scheme).environment(\.layoutDirection, .leftToRight)
         }
         .alert(personalText("Executable advisory", "تنبيه الملفات التنفيذية"), isPresented: Binding(get: { preflightReview != nil }, set: { if !$0 { preflightReview = nil } }), presenting: preflightAttempt.reviewID) { attempt in
             Button(personalText("Sign anyway this time", "وقّع رغم التنبيه هالمرة")) {
@@ -368,7 +368,7 @@ struct PersonalProjectDetailView: View {
                     depsCard.disabled(!projectEditable)
                     certificateCard.disabled(!projectEditable)
                     MirsaVersionArchiveSection(bundleID: app.bundleID)
-                    if let message { Text(message).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled).accessibilityIdentifier("project-sign-result-notice") }
+                    if let message { Text(message).font(.footnote).foregroundStyle(MirsaPalette.textSecondary).textSelection(.enabled).accessibilityIdentifier("project-sign-result-notice") }
                 }.padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 96)
                     .contentShape(Rectangle())
             }.scrollIndicators(.hidden)
@@ -417,7 +417,7 @@ struct PersonalProjectDetailView: View {
     private var projectReadOnlyNotice: some View {
         Label(PersonalProjectPolicyText.readOnly,
               systemImage: projectPolicy?.isArchived == true ? "archivebox" : "lock")
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(14).lcCard()
             .accessibilityIdentifier("mirsa.project.read-only")
     }
@@ -489,7 +489,7 @@ struct PersonalProjectDetailView: View {
                 chip("arrow.triangle.branch", personalText("Main executable", "الملف الرئيسي"))
             }
             Text(tr("App extensions are parts already inside the app (widgets, share sheet…). They are not tweaks injected by Mirsa.", "إضافات التطبيق هي أجزاء موجودة أصلاً داخل التطبيق (ودجات، المشاركة…). مو إضافات حقنها Mirsa.", ckb: "پێوەکراوەکانی ئەپ ئەو بەشانەن کە پێشتر لەناو ئەپەکەدان (ویجێت، هاوبەشکردن…). ئەوە ئەو زیادکراوانە نین کە Mirsa تێیکردوون.", kmr: "Pêvekên sepanê beşên ku jixwe di nav sepanê de ne (widget, parvekirin…). Ew ne tweakên ku Mirsa danîne ne."))
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
         }
             )
     }
@@ -521,7 +521,7 @@ struct PersonalProjectDetailView: View {
     }
     private func field(_ title: String, _ binding: Binding<String>, mono: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(title).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
             TextField(title, text: binding).font(mono ? .footnote.monospaced() : .subheadline)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .padding(10).background(LCPalette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -664,7 +664,7 @@ struct PersonalProjectDetailView: View {
         }
         if ids.isEmpty && existingLibraries.isEmpty {
             Text(tr("No additions. Import ZIP, .dylib, .deb or a .framework folder.", "ما في إضافات. ضيف ZIP أو dylib أو deb أو مجلد framework.", ckb: "زیادکراو نییە. ZIP، dylib، deb یان بوخچەی framework هاوردە بکە.", kmr: "Pêvek tune ne. ZIP, dylib, deb an peldanka framework bîne."))
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
     /// Selected packages not yet signed (added) and signed ones since removed.
@@ -926,7 +926,7 @@ struct PersonalProjectDetailView: View {
             Text(configured ? current.explanation : (draft.tweakTargets?[comp.id] != nil
                 ? personalText("Saved custom target; method follows the global setting. Reset to follow the global main-app default.", "هدف مخصص محفوظ؛ طريقة الحقن حسب الإعداد العام. اختار «حسب الإعداد العام» لترجع للملف الرئيسي.")
                 : personalText("Uses the global setting on the main executable. Choosing a method here overrides it for this add-on only.", "بيستخدم الإعداد العام على الملف الرئيسي. اختيار طريقة هون بيخصص هالإضافة بس.")))
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
             // Show why each unavailable method is blocked instead of silently disabling it.
             if let reason = injectionCaps.disabledReason(current, component: comp.id, loading: targetsLoading) {
                 Text(reason).font(.caption2).foregroundStyle(.orange)
@@ -959,7 +959,7 @@ struct PersonalProjectDetailView: View {
                 } label: { Label(injectionCaps.label(id), systemImage: picked.contains(id) ? "checkmark.square" : "square") }
             }
         } label: {
-            Text(tr("Extensions: ", "الامتدادات: ", ckb: "پێوەکراوەکان: ", kmr: "Pêvek: ") + (picked.isEmpty ? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin") : ProjectDisplayFormat.decimal(picked.count)) + " ▾").font(.caption2).foregroundStyle(.secondary)
+            Text(tr("Extensions: ", "الامتدادات: ", ckb: "پێوەکراوەکان: ", kmr: "Pêvek: ") + (picked.isEmpty ? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin") : ProjectDisplayFormat.decimal(picked.count)) + " ▾").font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
     @ViewBuilder private func sharedPicker(_ comp: TweakComponent) -> some View {
@@ -974,11 +974,11 @@ struct PersonalProjectDetailView: View {
                 } label: { Label(c.label + " (" + c.processes.map { injectionCaps.label($0) }.joined(separator: ", ") + ")", systemImage: c.selectionID == candidate?.selectionID ? "checkmark" : "circle") }
             }
         } label: {
-            Text(tr("Shared library: ", "المكتبة المشتركة: ", ckb: "کتێبخانەی هاوبەش: ", kmr: "Pirtûkxaneya parvekirî: ") + (candidate?.label ?? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin")) + " ▾").font(.caption2).foregroundStyle(.secondary)
+            Text(tr("Shared library: ", "المكتبة المشتركة: ", ckb: "کتێبخانەی هاوبەش: ", kmr: "Pirtûkxaneya parvekirî: ") + (candidate?.label ?? tr("none selected", "ما اخترت", ckb: "هیچ نەهەڵبژێردراوە", kmr: "tu nehatine hilbijartin")) + " ▾").font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
         }
         if let candidate {
             Text(tr("Processes: ", "العمليات: ", ckb: "پرۆسەکان: ", kmr: "Pêvajo: ") + candidate.processes.map { injectionCaps.label($0) }.joined(separator: ", "))
-                .font(.caption2).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
     private func mainTarget() -> String? { targetList.first { $0.kind == "main" }?.id ?? injectionCaps.mainTarget?.id }
@@ -994,7 +994,7 @@ struct PersonalProjectDetailView: View {
                     Label(t.label + " (" + t.kind + ")", systemImage: (current == t.id || (current == nil && t.kind == "main")) ? "checkmark" : "circle")
                 }
             }
-        } label: { Text(tr("Target: ", "الهدف: ", ckb: "ئامانج: ", kmr: "Armanc: ") + shown + " ▾").font(.caption2).foregroundStyle(.secondary) }
+        } label: { Text(tr("Target: ", "الهدف: ", ckb: "ئامانج: ", kmr: "Armanc: ") + shown + " ▾").font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
     }
     private func setTarget(_ cid: String, _ t: (id: String, kind: String, label: String)) {
         if draft.injectionMethods?[cid] == nil {
@@ -1042,9 +1042,10 @@ struct PersonalProjectDetailView: View {
         targetDiscovery.startCancellable(scan: { cancellation in
                 let projectLease = try fence.begin(projectTicket)
                 defer { fence.end(projectLease) }
-                let ownership = PortableBackup43Ownership.shared
-                let rootLease = try ownership.beginMutation()
-                defer { ownership.endMutation(rootLease) }
+                // The scan runs on a detached worker. PortableBackup43Ownership is
+                // MainActor-isolated, so hop to the main actor for the lease only.
+                let rootLease = try Self.withPortableOwnership { try $0.beginMutation() }
+                defer { Self.withPortableOwnership { $0.endMutation(rootLease) } }
                 let stage = FileManager.default.temporaryDirectory.appendingPathComponent("targets-\(UUID().uuidString)", isDirectory: true)
                 defer { try? FileManager.default.removeItem(at: stage) }
                 try Task.checkCancellation()
@@ -1111,6 +1112,17 @@ struct PersonalProjectDetailView: View {
             maybeLoadTargets()
         }
     }
+    /// Runs a MainActor ownership call from the detached target scan without
+    /// changing lease lifetime. The scan itself stays off the main actor.
+    nonisolated private static func withPortableOwnership<T>(_ body: @MainActor (PortableBackup43Ownership) throws -> T) rethrows -> T {
+        if Thread.isMainThread {
+            return try MainActor.assumeIsolated { try body(.shared) }
+        }
+        return try DispatchQueue.main.sync {
+            try MainActor.assumeIsolated { try body(.shared) }
+        }
+    }
+
     private func cancelTargetDiscovery() {
         targetDiscovery.cancel()
         targetContext = nil
@@ -1144,7 +1156,7 @@ struct PersonalProjectDetailView: View {
                 }
             }.tint(LCPalette.green).accessibilityIdentifier("project-sign-background-notifications")
             Text(personalText("Uses battery and stops if you force-quit the app", "بتاكل بطارية، وبتوقف إذا سكّرت التطبيق من المهام"))
-                .font(.caption).foregroundStyle(.secondary).padding(.leading, 32)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary).padding(.leading, 32)
                 .accessibilityIdentifier("project-sign-background-hint")
             // Linked-device copy (patch #10): runs as "<bundleID>.mirsa" with
             // a "+" display name next to the official app, so the official
@@ -1159,7 +1171,7 @@ struct PersonalProjectDetailView: View {
                 }.tint(LCPalette.green).disabled(!LinkedDeviceNotifications.isSupported(app.bundleID))
                     .accessibilityIdentifier("project-sign-linked-device-notifications")
                 Text(LinkedDeviceNotifications.isSupported(app.bundleID) ? LinkedDeviceNotifications.description : LinkedDeviceNotifications.unsupportedNote)
-                    .font(.caption).foregroundStyle(.secondary).padding(.leading, 32)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary).padding(.leading, 32)
                     .accessibilityIdentifier("project-sign-linked-device-hint")
                 if draft.linkedDeviceNotifications ?? false, let plan = linkedPlanPreview {
                     Button(LinkedDeviceNotifications.stepsButton) { linkedStepsPlan = plan }
@@ -1174,7 +1186,7 @@ struct PersonalProjectDetailView: View {
                     toggle(personalText("Significant location changes", "تغيّر الموقع الكبير"), personalText("Opt in to iOS location permission for occasional runtime opportunities. No coordinates saved or sent by Mirsa. Requires Always permission; not continuous.", "موافقة على طلب إذن الموقع من iOS لفرص تشغيل متقطّعة. مرسى ما بيحفظ ولا بيبعت الإحداثيات. بدّه إذن دائماً، ومو تشغيل متواصل."), Binding(get: { draft.backgroundLocation ?? false }, set: { draft.backgroundLocation = $0 }))
                         .accessibilityIdentifier("project-sign-background-location")
                     Text(personalText("Optional methods, both off by default. Without them only observed events can notify. The app asks before activation. Not all apps expose events, and delivery or background survival is not guaranteed. Re-sign with this off to remove it; location can also be disabled in iOS Settings.", "الطريقتين اختياريتين وطافيين بالبداية. بدونهما بس الأحداث المرصودة بتعمل إشعار. التطبيق بيطلب موافقتك قبل التشغيل. مو كل التطبيقات بتكشف أحداثها، ووصول الإشعارات أو البقاء بالخلفية مو مضمون. وقّع من جديد والميزة طافية لإزالتها، وفيك توقف الموقع من إعدادات iOS."))
-                        .font(.caption2).foregroundStyle(.secondary)
+                        .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                 }.padding(.leading, 32)
             }
         }
@@ -1185,10 +1197,10 @@ struct PersonalProjectDetailView: View {
             Toggle(LiveEditText.text("live"), isOn: Binding(get: { draft.liveEdit ?? false }, set: { draft.liveEdit = $0 }))
                 .tint(LCPalette.green)
                 .accessibilityIdentifier("project-sign-live-edit")
-            Text(LiveEditText.text("policy")).font(.caption).foregroundStyle(.secondary)
+            Text(LiveEditText.text("policy")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(SigningAddonsText.adBlock, isOn: Binding(get: { draft.adBlock ?? false }, set: { draft.adBlock = $0 }))
                 .accessibilityIdentifier("project-sign-ad-block")
-            Text(SigningAddonsText.adScope).font(.caption).foregroundStyle(.secondary)
+            Text(SigningAddonsText.adScope).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(SigningAddonsText.inspector, isOn: Binding(get: { draft.inspector ?? false }, set: { draft.inspector = $0 }))
                 .accessibilityIdentifier("project-sign-inspector")
             Toggle(SigningAddonsText.appLock, isOn: Binding(get: { draft.appLock ?? false }, set: { draft.appLock = $0 }))
@@ -1199,7 +1211,7 @@ struct PersonalProjectDetailView: View {
                 .accessibilityIdentifier("project-sign-keyboard-bar")
             Toggle(SigningAddonsText.listMotion, isOn: Binding(get: { draft.listMotion ?? false }, set: { draft.listMotion = $0 }))
                 .accessibilityIdentifier("project-sign-list-motion")
-            Text(SigningAddonsText.resign).font(.caption).foregroundStyle(.secondary)
+            Text(SigningAddonsText.resign).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         } label: {
             HStack(spacing: 10) {
                 settingSymbol("sparkles.square.filled.on.square", color: MirsaPalette.accent)
@@ -1229,9 +1241,9 @@ struct PersonalProjectDetailView: View {
                     }
                 }.tint(LCPalette.green).disabled(!loaded || configBusy || signing.running).accessibilityIdentifier("project-sign-translate-ar")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(personalText("Some texts need internet to translate", "بعض النصوص بتحتاج إنترنت لتترجم")).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("project-sign-translate-ar-hint")
-                    Text(personalText("Text inside images is not translated", "النص يلي جوا الصور ما بيتعرب")).font(.caption).foregroundStyle(.secondary).accessibilityIdentifier("project-sign-translate-ar-hint2")
-                    Text(personalText("If on, UI text missing a translation is sent for translation. The original stays unchanged; re-sign with it off to disable.", "إذا شغّلته، نص الواجهة يلي ما إلو ترجمة بينبعت للترجمة. الأصل بيضل متل ما هو، ووقّع من جديد وهو طافي لتعطّله.")).font(.caption2).foregroundStyle(.secondary).accessibilityIdentifier("project-sign-translate-ar-consent")
+                    Text(personalText("Some texts need internet to translate", "بعض النصوص بتحتاج إنترنت لتترجم")).font(.caption).foregroundStyle(MirsaPalette.textSecondary).accessibilityIdentifier("project-sign-translate-ar-hint")
+                    Text(personalText("Text inside images is not translated", "النص يلي جوا الصور ما بيتعرب")).font(.caption).foregroundStyle(MirsaPalette.textSecondary).accessibilityIdentifier("project-sign-translate-ar-hint2")
+                    Text(personalText("If on, UI text missing a translation is sent for translation. The original stays unchanged; re-sign with it off to disable.", "إذا شغّلته، نص الواجهة يلي ما إلو ترجمة بينبعت للترجمة. الأصل بيضل متل ما هو، ووقّع من جديد وهو طافي لتعطّله.")).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).accessibilityIdentifier("project-sign-translate-ar-consent")
                 }.padding(.leading, 32).frame(maxWidth: .infinity, alignment: .leading)
             }
             addonsSettings
@@ -1264,7 +1276,7 @@ struct PersonalProjectDetailView: View {
                     .accessibilityIdentifier("project-global-injection-style")
             }
             Text(personalText("Default for all projects. Per-add-on choices override it.", "افتراضي لكل المشاريع. اختيارك لكل إضافة بيتقدّم عليه."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             toggle(personalText("New tweaks first", "الإضافات الجديدة أولاً"), personalText("Injected libraries load before the app's own.", "المكتبات المحقونة بتتحمّل قبل مكتبات التطبيق."), Binding(get: { draft.newTweaksFirst ?? false }, set: { draft.newTweaksFirst = $0 }), symbol: "square.3.layers.3d.top.filled", color: .teal)
             HStack(spacing: 10) {
                 settingSymbol("gamecontroller", color: .red)
@@ -1289,7 +1301,7 @@ struct PersonalProjectDetailView: View {
                 settingSymbol("key", color: .indigo)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(personalText("Custom entitlements", "Entitlements مخصّصة")).font(.subheadline)
-                    Text(draft.customEntitlementsName ?? personalText("None. Still limited by the profile.", "ما في. وبتبقى محدودة بالبروفايل.")).font(.caption).foregroundStyle(.secondary)
+                    Text(draft.customEntitlementsName ?? personalText("None. Still limited by the profile.", "ما في. وبتبقى محدودة بالبروفايل.")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 Spacer()
                 if draft.customEntitlements != nil {
@@ -1301,7 +1313,7 @@ struct PersonalProjectDetailView: View {
             Toggle(personalText("Original package executable advisory before signing", "فحص ملفات الحزمة الأصلية التنفيذية قبل التوقيع"), isOn: Binding(get: { draft.executablePreflight ?? false }, set: { draft.executablePreflight = $0 }))
                 .font(.subheadline)
             Text(personalText("Optional. Checks encryption and obvious platform/architecture mismatches only. Not a malware scan. You can sign despite findings.", "اختياري. بيفحص التشفير واختلافات المنصة والمعمارية الواضحة بس. مو فحص برمجيات خبيثة، وفيك توقّع رغم التنبيهات."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
             )
     }
@@ -1313,7 +1325,7 @@ struct PersonalProjectDetailView: View {
             presetToggle(personalText("Increased debugging memory", "زيادة ذاكرة تصحيح الأخطاء"), \.debuggingMemory)
             presetToggle(personalText("Communication notifications", "إشعارات التواصل"), \.communicationNotifications)
             Text(personalText("Requests, not guarantees. The profile and iOS decide what is allowed. Debugging memory is for development. Presets override matching custom keys only while enabled.", "هاي طلبات مو ضمان. البروفايل وiOS بيحددوا المسموح. ذاكرة التصحيح للتطوير. الخيارات المفعّلة بس بتتقدّم على نفس المفاتيح بالملف المخصص."))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
     private func presetToggle(_ title: String, _ key: WritableKeyPath<SigningTools43EntitlementPresets, Bool>) -> some View {
@@ -1336,7 +1348,7 @@ struct PersonalProjectDetailView: View {
                     if let symbol { settingSymbol(symbol, color: color) }
                     Text(title).font(.subheadline)
                 }
-                Text(sub).font(.caption).foregroundStyle(.secondary)
+                Text(sub).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     .padding(.leading, symbol == nil ? 0 : 32)
             }
         }.tint(LCPalette.green)
@@ -1351,11 +1363,11 @@ struct PersonalProjectDetailView: View {
                 HStack {
                     Label(personalText("Main binary dependencies", "اعتماديات الملف الرئيسي"), systemImage: "link").font(.subheadline.weight(.semibold))
                     Spacer()
-                    Text(deps.map { ProjectDisplayFormat.decimal($0.count) } ?? "…").foregroundStyle(.secondary)
+                    Text(deps.map { ProjectDisplayFormat.decimal($0.count) } ?? "…").foregroundStyle(MirsaPalette.textSecondary)
                     Image(systemName: showDeps ? "chevron.up" : "chevron.down")
                 }
             }.buttonStyle(.mirsaPress)
-            if showDeps { LazyVStack(alignment: .leading, spacing: 8) { ForEach(deps ?? [], id: \.self) { Text($0).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2) } } }
+            if showDeps { LazyVStack(alignment: .leading, spacing: 8) { ForEach(deps ?? [], id: \.self) { Text($0).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textSecondary).lineLimit(2) } } }
         }
     }
     private var projectSources: [ProjectBrowserSource] {
@@ -1426,13 +1438,13 @@ struct PersonalProjectDetailView: View {
                     Label(selected.verification.warningText, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(selected.teamID)\u{2069}").font(.caption).foregroundStyle(.secondary)
+                Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(selected.teamID)\u{2069}").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 if let expiry = selected.expiry {
                     Text(personalText("Local expiry date: ", "تاريخ الانتهاء المحلي: ") + expiry.formatted(date: .abbreviated, time: .omitted))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
             } else {
-                Text(personalText("No saved certificate yet.", "ما في شهادة محفوظة.")).font(.footnote).foregroundStyle(.secondary)
+                Text(personalText("No saved certificate yet.", "ما في شهادة محفوظة.")).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             }
             ForEach(identities.filter { $0.id != selected?.id }) { identity in
                 Toggle(isOn: Binding(get: { (draft.additionalProfileIDs ?? []).contains(identity.id) }, set: { enabled in

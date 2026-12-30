@@ -39,8 +39,8 @@ struct PersonalCertificateDetailsView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(identity.name, systemImage: "signature").font(.title3.bold())
-                        metadata("Team ID", identity.teamID)
-                        metadata(personalText("Application identifier", "معرّف التطبيق"), identity.bundleID)
+                        metadata(personalText("Team ID", "معرّف الفريق"), identity.teamID, isolate: true)
+                        metadata(personalText("Application identifier", "معرّف التطبيق"), identity.bundleID, isolate: true)
                         metadata(personalText("Type", "النوع"), identity.profileType)
                         if let expiry = identity.expiry {
                             metadata(personalText("Expires", "بينتهي"), expiry.formatted(date: .abbreviated, time: .shortened))
@@ -48,7 +48,7 @@ struct PersonalCertificateDetailsView: View {
                         Label(personalText("This device: not checked", "هالجهاز: لسا مو مفحوص"), systemImage: "questionmark.circle")
                             .foregroundStyle(.orange).font(.caption)
                         Text(personalText("Local profile data. This is not an online validity or revocation check.", "بيانات البروفايل المحلي. هاد مو فحص أونلاين لصلاحية الشهادة أو إلغائها."))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     }.padding(18).appsGlass(cornerRadius: 24)
                     CertificateRevocationBanner(identity: identity)
                     ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
@@ -68,13 +68,14 @@ struct PersonalCertificateDetailsView: View {
                         }.padding(18).appsGlass(cornerRadius: 24)
                     }
                     VStack(alignment: .leading, spacing: 14) {
-                        Label("UDIDs (\(identity.devices.count))", systemImage: "iphone").font(.headline)
+                        Label(personalText("UDIDs", "معرّفات الأجهزة") + " (" + MirsaBidi.isolateLTR(String(identity.devices.count)) + ")", systemImage: "iphone").font(.headline)
                         if identity.devices.isEmpty {
-                            Text(personalText("No device list in this profile", "ما في قائمة أجهزة بهالبروفايل")).font(.caption).foregroundStyle(.secondary)
+                            Text(personalText("No device list in this profile", "ما في قائمة أجهزة بهالبروفايل")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                         ForEach(identity.devices, id: \.self) { device in
                             HStack {
-                                Text(device).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                Text(MirsaBidi.isolateLTR(device)).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                                    .mirsaLTRIdentifier()
                                 Spacer()
                                 Button { UIPasteboard.general.string = device } label: { Image(systemName: "doc.on.doc") }
                                     .accessibilityLabel(personalText("Copy device identifier", "نسخ معرّف الجهاز"))
@@ -89,10 +90,12 @@ struct PersonalCertificateDetailsView: View {
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(MirsaPalette.scheme)
     }
-    private func metadata(_ title: String, _ value: String) -> some View {
+    private func metadata(_ title: String, _ value: String, isolate: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+            Text(title).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+            Text(isolate ? MirsaBidi.isolateLTR(value) : value)
+                .font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                .modifier(MirsaOptionalLTR(enabled: isolate))
         }
     }
     private func entitlement(_ capability: Capability, unknown: Bool) -> some View {
@@ -108,10 +111,11 @@ struct PersonalCertificateDetailsView: View {
                 .foregroundStyle(unknown ? Color.blue : enabled ? Color.green : Color.gray)
             VStack(alignment: .leading, spacing: 4) {
                 Text(capability.name).font(.subheadline.weight(.semibold))
-                if !capability.explanation.isEmpty { Text(capability.explanation).font(.caption).foregroundStyle(.secondary) }
-                Text(capability.key).font(.system(.caption2, design: .monospaced)).foregroundStyle(.secondary).textSelection(.enabled)
+                if !capability.explanation.isEmpty { Text(capability.explanation).font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
+                Text(MirsaBidi.isolateLTR(capability.key)).font(.system(.caption2, design: .monospaced)).foregroundStyle(MirsaPalette.textSecondary).textSelection(.enabled)
+                    .mirsaLTRIdentifier()
                 if let value { Text(Self.display(value)).font(.caption).textSelection(.enabled) }
-                else { Text(personalText("Not present in profile", "مو موجود بالبروفايل")).font(.caption).foregroundStyle(.secondary) }
+                else { Text(personalText("Not present in profile", "مو موجود بالبروفايل")).font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
             }
             Spacer(minLength: 0)
         }.frame(maxWidth: .infinity, alignment: .leading)

@@ -23,16 +23,16 @@ struct MirsaTelemetryView: View {
             }
             Text(tr("Only launch attempts Mirsa itself made are listed (not proof the app started or crashed). Launches from the home screen are unknown.",
                     "فقط محاولات التشغيل اللي سوّاها Mirsa (مش دليل إنو التطبيق اشتغل أو انهار). التشغيل من الشاشة الرئيسية غير معروف."))
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             if let e = error { Text(e).font(.footnote).foregroundStyle(.red) }
             if launches.isEmpty && crashes.isEmpty {
-                Text(MirsaTr.lit("No logs yet. Import a .ips crash report using the import button. Mirsa cannot read other apps’ system logs.")).foregroundStyle(.secondary)
+                Text(MirsaTr.lit("No logs yet. Import a .ips crash report using the import button. Mirsa cannot read other apps’ system logs.")).foregroundStyle(MirsaPalette.textSecondary)
             }
             ForEach(launches.prefix(5)) { l in
                 HStack {
                     Image(systemName: "play.circle")
                     Text(l.date, style: .relative); Spacer()
-                    Text(tr("launch attempt", "محاولة تشغيل")).font(.caption).foregroundStyle(.secondary)
+                    Text(tr("launch attempt", "محاولة تشغيل")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
             }
             ForEach(crashes) { c in
@@ -40,7 +40,7 @@ struct MirsaTelemetryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.readableReason).font(.subheadline).lineLimit(2)
                         if c.bundleID == nil { Text(tr("Linked manually by you, not verified", "ربط يدوي منك، غير متحقق")).font(.caption2).foregroundStyle(.orange) }
-                        Text(c.date.map { $0.formatted() } ?? tr("unknown time", "وقت غير معروف")).font(.caption).foregroundStyle(.secondary)
+                        Text(c.date.map { $0.formatted() } ?? tr("unknown time", "وقت غير معروف")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     }
                 }
             }
@@ -72,7 +72,7 @@ struct MirsaCrashDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text(report.readableReason).font(.headline)
                 if report.frames.allSatisfy({ !$0.symbolicated }) {
-                    Text(tr("Frames are not symbolicated.", "الإطارات غير مفككة الرموز.")).font(.footnote).foregroundStyle(.secondary)
+                    Text(tr("Frames are not symbolicated.", "الإطارات غير مفككة الرموز.")).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 Text(shown).font(.system(.caption, design: .monospaced))
                 Toggle(tr("Show unredacted on screen only", "إظهار بدون إخفاء على الشاشة فقط"), isOn: $showRaw)

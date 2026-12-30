@@ -34,6 +34,9 @@ extension View {
             .background(AuroraBackground().ignoresSafeArea())
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
             .tint(MirsaPalette.tint)
+            // Form headers, footers and helper copy otherwise fall back to
+            // system secondary, which drops below 4.5:1 on the light themes.
+            .foregroundStyle(MirsaPalette.textPrimary)
             .environment(\.defaultMinListRowHeight, 50)
             .preferredColorScheme(MirsaPalette.scheme)
     }
@@ -359,8 +362,9 @@ struct LiquidTabBar: View {
                     }
                 Text(item.title)
                     .font(MirsaFont.tabLabel)
+                    .dynamicTypeSize(...DynamicTypeSize.large)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.55)
                     .allowsTightening(true)
             }
             .foregroundStyle(itemColor(item.tab, selected: selected))

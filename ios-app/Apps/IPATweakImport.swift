@@ -53,7 +53,7 @@ struct IPATweakImportSelectionView: View {
                                 "اختار الإضافات اللي بدك تحتفظ فيها. نسخة deb المطابقة انشالت لصالح dylib نفسه. إذا في نسخ مختلفة بنفس الاسم، اختار وحدة.",
                                 ckb: "زیادکراوەکان هەڵبژێرە. کۆپی debی هاوشێوە بە dylibی ڕاستەوخۆ جێگیر کراوە. لە وەشانە جیاوازەکانی هەمان ناو یەکێک هەڵبژێرە.",
                                 kmr: "Pêvekan hilbijêre. Kopiya deb ya heman bi dyliba rasterast hat guhertin. Ji guhertoyên cuda yên bi heman navî yekê hilbijêre."))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                         ForEach(choice.candidates) { candidate in
                             Button {
                                 if selected.contains(candidate.id) { selected.remove(candidate.id) }
@@ -66,8 +66,8 @@ struct IPATweakImportSelectionView: View {
                                     Image(systemName: selected.contains(candidate.id) ? "checkmark.circle.fill" : "circle")
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(candidate.name).font(.headline)
-                                        Text(candidate.origin + " · " + candidate.path).font(.caption).foregroundStyle(.secondary)
-                                        Text(String(candidate.sha256.prefix(12))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                        Text(candidate.origin + " · " + candidate.path).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+                                        Text(String(candidate.sha256.prefix(12))).font(.caption.monospaced()).foregroundStyle(MirsaPalette.textSecondary)
                                     }
                                     Spacer(minLength: 0)
                                 }.frame(maxWidth: .infinity, alignment: .leading).padding(14).appsGlass(cornerRadius: 16)
@@ -77,7 +77,7 @@ struct IPATweakImportSelectionView: View {
                                 "بينحفظ الكود والفريمورك كامل بس. السكربتات ما بتشتغل أبداً. راجع الثقة قبل التوقيع أو التثبيت.",
                                 ckb: "تەنیا کۆد و frameworkی تەواو دەپارێزرێت. سکریپت جێبەجێ ناکرێت. پێش واژۆکردن یان دامەزراندن متمانە بپشکنە.",
                                 kmr: "Tenê kod û frameworkên tevahî tên parastin. Skrîpt qet nayên meşandin. Berî îmzekirin an sazkirinê baweriyê kontrol bike."))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     }.padding(20)
                 }
             }

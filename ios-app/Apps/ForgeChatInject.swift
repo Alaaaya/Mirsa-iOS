@@ -93,9 +93,9 @@ struct ForgeChatInjectSheet: View {
                 Image(systemName: icon).font(.title3).frame(width: 28)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.headline)
-                    Text(sub).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(sub).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             }.padding(14).frame(maxWidth: .infinity, alignment: .leading).appsGlass(cornerRadius: 18)
         }
         .buttonStyle(.plain)
@@ -122,7 +122,7 @@ struct ForgeChatInjectAppPicker: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 Text(location == .container ? ForgeChatInjectText.containerSub : ForgeChatInjectText.realSub)
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 if let message { Text(message).foregroundStyle(.orange).accessibilityIdentifier("mirsa.chat.inject.error") }
                 if apps.isEmpty { Text(ForgeChatInjectText.noApps) }
                 ForEach(apps) { app in
@@ -134,7 +134,7 @@ struct ForgeChatInjectAppPicker: View {
                             }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 11))
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(app.name).font(.headline)
-                                Text(app.id).font(.caption).foregroundStyle(.secondary)
+                                Text(app.id).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                 if !hasOriginal(app) { Text(ForgeChatInjectText.noOriginalBadge).font(.caption2).foregroundStyle(.orange) }
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }.padding(12).frame(maxWidth: .infinity, alignment: .leading).appsGlass(cornerRadius: 16)

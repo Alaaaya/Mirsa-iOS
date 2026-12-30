@@ -20,7 +20,7 @@ struct StoreLibraryToolsView: View {
         NavigationStack {
             List {
                 Section(T.wishlist) {
-                    if model.wishlist.isEmpty { Text(T.noWishes).foregroundStyle(.secondary) }
+                    if model.wishlist.isEmpty { Text(T.noWishes).foregroundStyle(MirsaPalette.textSecondary) }
                     ForEach(model.wishlist) { w in
                         HStack {
                             VStack(alignment: .leading) {
@@ -37,16 +37,16 @@ struct StoreLibraryToolsView: View {
                             if on { Task { notify = await StoreWishlistNotifications.enable() } }
                             else { StoreWishlistNotifications.disable() }
                         }
-                    Text(T.wishlistNote).font(.footnote).foregroundStyle(.secondary)
+                    Text(T.wishlistNote).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 Section(T.pins) {
                     let pinned = model.pins.values.sorted { $0.bundleID < $1.bundleID }
-                    if pinned.isEmpty { Text(T.noPins).foregroundStyle(.secondary) }
+                    if pinned.isEmpty { Text(T.noPins).foregroundStyle(MirsaPalette.textSecondary) }
                     ForEach(pinned, id: \.bundleID) { pin in
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(pin.bundleID).font(.footnote)
-                                Text("\(pin.version) · \(pin.country.uppercased())").font(.caption).foregroundStyle(.secondary)
+                                Text("\(pin.version) · \(pin.country.uppercased())").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             }
                             Spacer()
                             Button(T.unpin) { model.clearPin(bundleID: pin.bundleID, country: pin.country) }.buttonStyle(.borderless)
@@ -77,7 +77,7 @@ struct StoreLibraryToolsView: View {
                 }
                 Section(T.settings) {
                     Toggle(T.autoClean, isOn: $autoClean)
-                    Text(T.autoCleanNote).font(.footnote).foregroundStyle(.secondary)
+                    Text(T.autoCleanNote).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 if let message = message ?? model.error { Section { Text(message).foregroundStyle(.orange) } }
             }.mirsaListBackground()

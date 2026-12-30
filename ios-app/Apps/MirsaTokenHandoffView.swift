@@ -17,7 +17,7 @@ struct MirsaTokenHandoffView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     Label(MirsaTokenHandoffStrings.title, systemImage: "lock.shield")
                         .font(.title2.weight(.semibold))
-                    Text(MirsaTokenHandoffStrings.introduction).foregroundStyle(.secondary)
+                    Text(MirsaTokenHandoffStrings.introduction).foregroundStyle(MirsaPalette.textSecondary)
                     if !receiver.message.isEmpty { Text(receiver.message).fixedSize(horizontal: false, vertical: true) }
                     if receiver.fingerprint != nil {
                         Text(groupedFingerprint)

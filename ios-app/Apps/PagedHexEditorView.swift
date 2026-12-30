@@ -79,7 +79,7 @@ struct PagedHexEditorView: View {
     private var pageBar: some View {
         HStack {
             Button { setPage(page - 1) } label: { Image(systemName: "chevron.left") }.disabled(page == 0)
-            Text(MirsaTr.ft("Page %d of %d", page + 1, pageCount)).font(.caption).foregroundStyle(.secondary)
+            Text(MirsaTr.ft("Page %d of %d", page + 1, pageCount)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Button { setPage(page + 1) } label: { Image(systemName: "chevron.right") }.disabled(page >= pageCount - 1)
             TextField("0x0", text: $jumpText)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -87,7 +87,7 @@ struct PagedHexEditorView: View {
             Button(MirsaTr.ft("Go")) { jump() }
             Spacer()
             Text(ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }.padding(.horizontal, 8).padding(.vertical, 4)
     }
 
@@ -122,7 +122,7 @@ struct PagedHexEditorView: View {
     private func rowView(_ row: Int) -> some View {
         let start = pageStart + row * perRow
         return HStack(alignment: .top, spacing: 8) {
-            Text(String(format: "%08X", start)).foregroundStyle(.secondary)
+            Text(String(format: "%08X", start)).foregroundStyle(MirsaPalette.textSecondary)
             HStack(spacing: 4) {
                 ForEach(0..<perRow, id: \.self) { i in
                     let idx = start + i

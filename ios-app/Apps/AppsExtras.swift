@@ -387,7 +387,7 @@ struct ExpiryListView: View {
                     .font(.callout.weight(.bold).monospacedDigit())
                     .foregroundStyle(days <= 2 ? .red : (days <= 4 ? .orange : .green))
             } else {
-                Text("—").foregroundStyle(.secondary)
+                Text("—").foregroundStyle(MirsaPalette.textSecondary)
             }
         }
     }
@@ -414,7 +414,7 @@ struct GitHubSourcesView: View {
                     ForEach(gh.sources) { s in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(s.repo).font(.body.weight(.semibold))
-                            Text(s.lastTag ?? tr("Not installed yet", "لسا ما تثبّت")).font(.caption).foregroundStyle(.secondary)
+                            Text(s.lastTag ?? tr("Not installed yet", "لسا ما تثبّت")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                     }
                     .onDelete { gh.sources.remove(atOffsets: $0) }
@@ -432,7 +432,7 @@ struct GitHubSourcesView: View {
                     }
                 }
                 .disabled(gh.checking || gh.sources.isEmpty)
-                if let r = gh.lastResult { Text(r).font(.footnote).foregroundStyle(.secondary) }
+                if let r = gh.lastResult { Text(r).font(.footnote).foregroundStyle(MirsaPalette.textSecondary) }
             }
         }.listRowBackground(MirsaPalette.row) }
         .mirsaScreen()
@@ -460,10 +460,10 @@ struct WebUploadView: View {
                 if server.running {
                     if let a = server.address {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(tr("Open this on your computer:", "افتح هاد بمتصفح الكمبيوتر:")).font(.footnote).foregroundStyle(.secondary)
+                            Text(tr("Open this on your computer:", "افتح هاد بمتصفح الكمبيوتر:")).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                             Text(a).font(.footnote.monospaced()).textSelection(.enabled)
                             ShareLink(item: a) { Label(tr("Share session link", "شارك رابط الجلسة"), systemImage: "square.and.arrow.up") }
-                            Text(tr("Use the same URL for WebDAV. Files never leave the selected folder. The link grants access; keep it private. Sharing stops in the background.", "نفس الرابط لـ WebDAV. الوصول بس للمجلد المختار. الرابط بيعطي صلاحية، خليه خاص. المشاركة بتوقف بالخلفية.")).font(.caption).foregroundStyle(.secondary)
+                            Text(tr("Use the same URL for WebDAV. Files never leave the selected folder. The link grants access; keep it private. Sharing stops in the background.", "نفس الرابط لـ WebDAV. الوصول بس للمجلد المختار. الرابط بيعطي صلاحية، خليه خاص. المشاركة بتوقف بالخلفية.")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                     } else {
                         Text(tr("Connect to Wi-Fi first", "اتصل بالواي فاي أولاً")).foregroundStyle(.orange)
@@ -726,7 +726,7 @@ struct MirsaUpdateSheet: View {
                     .font(.system(size: 40)).foregroundStyle(MirsaPalette.success)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(tr("New version available", "في نسخة جديدة")).font(MirsaFont.sheetTitle)
-                    Text(MirsaTr.f("build", "\(release.build)")).foregroundStyle(.secondary)
+                    Text(MirsaTr.f("build", "\(release.build)")).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 Spacer()
             }

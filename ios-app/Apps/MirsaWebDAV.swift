@@ -252,7 +252,7 @@ struct MirsaWebDAVView: View {
             if servers.isEmpty {
                 Section {
                     Text(MirsaTr.ft("No servers"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
                 }
             } else {
                 Section {
@@ -261,8 +261,9 @@ struct MirsaWebDAVView: View {
                             MirsaWebDAVBrowserView(server: server, path: server.baseURL ?? URL(string: "https://localhost")!, onFile: onFile)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(server.name).lineLimit(1)
-                                Text(server.url).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                Text(server.name).lineLimit(2).mirsaNaturalDirection(server.name)
+                                Text(MirsaBidi.isolateLTR(server.url)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
+                                    .mirsaLTRIdentifier()
                             }
                         }
                     }
@@ -368,7 +369,7 @@ struct MirsaWebDAVBrowserView: View {
     var body: some View {
         List {
             if loading {
-                Section { HStack { ProgressView(); Text(MirsaTr.ft("Working…")).font(.footnote).foregroundStyle(.secondary) } }
+                Section { HStack { ProgressView(); Text(MirsaTr.ft("Working…")).font(.footnote).foregroundStyle(MirsaPalette.textSecondary) } }
             }
             if let notice {
                 Section { Text(notice).font(.footnote).foregroundStyle(.green) }
@@ -387,10 +388,10 @@ struct MirsaWebDAVBrowserView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(entry.name).lineLimit(1)
                                     Text(ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                 }
                             } icon: {
-                                Image(systemName: "doc").foregroundStyle(.secondary)
+                                Image(systemName: "doc").foregroundStyle(MirsaPalette.textSecondary)
                             }
                             Spacer()
                             if downloading.contains(entry.id) {

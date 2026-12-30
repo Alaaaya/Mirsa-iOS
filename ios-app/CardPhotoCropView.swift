@@ -39,7 +39,7 @@ struct CardPhotoCropView: View {
 
                 Text(MirsaTr.lit("Drag to position. Pinch to zoom."))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
                     .multilineTextAlignment(.center)
 
                 HStack(spacing: 12) {

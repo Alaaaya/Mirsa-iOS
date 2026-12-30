@@ -1310,7 +1310,7 @@ struct SourceDetailView: View {
 
     private func sourceImage(_ url: URL, height: CGFloat) -> some View {
         MirsaRemoteImage(url: url, maxPixel: 1200) {
-            Rectangle().fill(sourceTint.opacity(0.12)).overlay { Image(systemName: "photo").foregroundStyle(.secondary) }
+            Rectangle().fill(sourceTint.opacity(0.12)).overlay { Image(systemName: "photo").foregroundStyle(MirsaPalette.textSecondary) }
         }
         .frame(height: height).frame(maxWidth: .infinity)
         .clipped().clipShape(RoundedRectangle(cornerRadius: 14))
@@ -1608,7 +1608,7 @@ private struct SourceAppDetailSheet: View {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             if !app.version.isEmpty {
-                                Text(SourcesText.version + " " + app.version).font(.system(size: 13, weight: .bold))
+                                Text(SourcesText.version + " " + MirsaBidi.isolateLTR(app.version)).font(.system(size: 13, weight: .bold))
                             }
                             Spacer()
                             if let raw = app.date, let date = SourcesStore.date(raw) {
@@ -1735,7 +1735,7 @@ struct RemoteIcon: View {
     let size: CGFloat
     let corner: CGFloat
     var body: some View {
-        MirsaRemoteImage(url: url, maxPixel: size * 3) { Image(systemName: "app.dashed").font(.system(size: size * 0.45)).foregroundStyle(.secondary) }
+        MirsaRemoteImage(url: url, maxPixel: size * 3) { Image(systemName: "app.dashed").font(.system(size: size * 0.45)).foregroundStyle(MirsaPalette.textSecondary) }
             .frame(width: size, height: size)
             .background(MirsaPalette.cardRaised)
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))

@@ -204,7 +204,7 @@ struct MirsaFileDownloadsView: View {
             if store.downloads.isEmpty {
                 Section {
                     Text(MirsaTr.ft("No downloads"))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
                 }
             } else {
                 Section {
@@ -235,7 +235,7 @@ struct MirsaFileDownloadsView: View {
             if dl.state == .downloading || dl.state == .paused {
                 ProgressView(value: dl.expected > 0 ? dl.fraction : nil)
                 HStack {
-                    Text(progressText(dl)).font(.caption).foregroundStyle(.secondary)
+                    Text(progressText(dl)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     Spacer()
                     Button(dl.state == .downloading ? MirsaTr.ft("Pause") : MirsaTr.ft("Resume")) {
                         dl.state == .downloading ? store.pause(dl.id) : store.resume(dl.id)

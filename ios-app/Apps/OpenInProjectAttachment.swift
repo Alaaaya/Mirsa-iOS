@@ -314,7 +314,7 @@ struct ProjectAttachmentBatchProgress: View {
                 ProgressView(value: Double(batch.entries.filter(\.finished).count),
                              total: Double(batch.entries.count))
                 Text("\(batch.entries.filter(\.finished).count)/\(batch.entries.count)")
-                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit()).foregroundStyle(MirsaPalette.textSecondary)
                 // Private project names and filesystem error descriptions never
                 // appear in this cross-workspace summary.
                 ForEach(batch.entries.filter { visibleProjectIDs.contains($0.id) && $0.status == .failed }) { entry in
@@ -454,7 +454,7 @@ struct OpenInProjectAttachmentSheet: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(OpenInAttachmentText.title).font(.headline)
                         Text(input.name).font(.subheadline).textSelection(.enabled)
-                        Text(OpenInAttachmentText.help).font(.caption).foregroundStyle(.secondary)
+                        Text(OpenInAttachmentText.help).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16).appsGlass(cornerRadius: 18)
                     if let message = message ?? input.error { Text(message).foregroundStyle(.orange).accessibilityIdentifier("mirsa.attach.error") }
                     if let error = library.loadError { Text(error).foregroundStyle(.orange) }
@@ -472,7 +472,7 @@ struct OpenInProjectAttachmentSheet: View {
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(draft?.name ?? app.name).font(.headline)
                                     if app.projectPolicy.isLocked { Text(PersonalProjectPolicyText.locked).font(.caption) }
-                                    Text(draft?.bundleID ?? app.bundleID).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                                    Text(draft?.bundleID ?? app.bundleID).font(.caption).foregroundStyle(MirsaPalette.textSecondary).textSelection(.enabled)
                                     Text("v" + (draft?.version ?? app.version)).font(.caption)
                                     Text(OpenInAttachmentText.count(draft.map { ProjectAttachmentStore.components($0, items: tweaks.items).count } ?? 0)).font(.caption)
                                 }.frame(maxWidth: .infinity, alignment: .leading)

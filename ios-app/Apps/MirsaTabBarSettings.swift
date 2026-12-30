@@ -129,7 +129,7 @@ struct MirsaTabBarSettingsView: View {
             Section {
                 Label(tr("Changes apply the next time you open Mirsa.", "التغييرات بتتطبق لما تفتح مرسى المرة الجاي."), systemImage: "info.circle")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
             }
             // Patch #81 (build fix): content first, header as a trailing
             // labeled closure — `Section(header:) { }` failed to resolve

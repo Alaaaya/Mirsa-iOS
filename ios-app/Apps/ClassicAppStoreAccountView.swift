@@ -818,9 +818,10 @@ struct ClassicAppStoreAccountView: View {
             artwork(app, size: 96)
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.name).font(.title2.weight(.bold)).foregroundStyle(MirsaPalette.textPrimary).lineLimit(3)
-                Text(t("Version ", "الإصدار ", "وەشان ", "Guherto ") + app.version)
+                Text(t("Version ", "الإصدار ", "وەشان ", "Guherto ") + MirsaBidi.isolateLTR(app.version))
                     .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
-                Text(app.bundleID).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)
+                Text(MirsaBidi.isolateLTR(app.bundleID)).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textTertiary).lineLimit(1)
+                    .mirsaLTRIdentifier()
                 if fromPurchases {
                     // Opened from the purchase history: the account owns this app,
                     // so there is no price to show (the lookup price may be unknown).

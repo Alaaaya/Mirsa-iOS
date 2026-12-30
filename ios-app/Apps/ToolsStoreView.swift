@@ -908,16 +908,16 @@ private struct ToolsStoreEditSheet: View {
                         Section {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(ToolsStoreText.currentFile).font(.caption).foregroundStyle(.secondary)
+                                    Text(ToolsStoreText.currentFile).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                     Text(item.fileName).font(.subheadline.weight(.semibold)).lineLimit(1)
                                     if let s = item.fileSize, s > 0 {
-                                        Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).font(.caption).foregroundStyle(.secondary)
+                                        Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                     }
                                 }
                                 Spacer()
                                 if let f = replaceFile {
                                     Button { replaceFile = nil } label: {
-                                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                        Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textSecondary)
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(ToolsStoreText.cancel)
@@ -930,7 +930,7 @@ private struct ToolsStoreEditSheet: View {
                             .accessibilityIdentifier("tools-store-edit-replace-file")
                             if let kind = item.kind {
                                 Text(ToolsStoreText.allowedTypes + ": " + kind.allowedExtensions.sorted().map { "." + $0 }.joined(separator: ", "))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
                         Section {
@@ -946,7 +946,7 @@ private struct ToolsStoreEditSheet: View {
                                 newPreviewRow(p, t: t)
                             }
                             if keptPreviews.isEmpty && newPreviews.isEmpty {
-                                Text(ToolsStoreText.empty).font(.footnote).foregroundStyle(.secondary)
+                                Text(ToolsStoreText.empty).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
                         Section {
@@ -971,7 +971,7 @@ private struct ToolsStoreEditSheet: View {
                     .scrollContentBackground(.hidden)
                 } else if let loadError {
                     VStack(spacing: 12) {
-                        Text(loadError).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        Text(loadError).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
                         Button(ToolsStoreText.retry) { didLoad = false; load() }.font(.subheadline.weight(.bold)).foregroundStyle(t.accent[0])
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1309,7 +1309,7 @@ private struct ToolsStoreUploadSheet: View {
                         Label(file?.lastPathComponent ?? ToolsStoreText.chooseFile, systemImage: "doc.badge.plus")
                     }
                     Text(ToolsStoreText.allowedTypes + ": " + category.allowedExtensions.sorted().map { "." + $0 }.joined(separator: ", "))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     Toggle(ToolsStoreText.confirmRights, isOn: $confirmed).font(.footnote)
                 }
                 Section {
@@ -1339,7 +1339,7 @@ private struct ToolsStoreUploadSheet: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(item.title).font(.subheadline.weight(.semibold))
                                     if let note = item.reviewNote, !note.isEmpty {
-                                        Text(note).font(.caption).foregroundStyle(.secondary)
+                                        Text(note).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                     }
                                 }
                                 Spacer()
@@ -1509,7 +1509,7 @@ private struct ToolsStoreAdminListView: View {
                         HStack { Spacer(); ProgressView().tint(t.text); Spacer() }.padding(.vertical, 40)
                     case .failed(let message):
                         VStack(spacing: 10) {
-                            Text(message).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                            Text(message).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
                             Button(ToolsStoreText.retry) { Task { await admin.refresh() } }
                                 .font(.subheadline.weight(.bold)).foregroundStyle(t.accent[0])
                         }
@@ -1651,7 +1651,7 @@ private struct ToolsStoreAdminItemCard: View {
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(t.text)
                 .accessibilityIdentifier("tools-store-admin-previews-reviewed-" + item.id)
             if !canApprove {
-                Text(ToolsStoreText.adminReviewNoteRequired).font(.caption).foregroundStyle(.secondary)
+                Text(ToolsStoreText.adminReviewNoteRequired).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 8) {
@@ -1723,7 +1723,7 @@ private struct ToolsStoreAdminSettingsView: View {
                     SecureField(ToolsStoreText.adminToken, text: $token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .accessibilityIdentifier("tools-store-admin-token")
-                    Text(ToolsStoreText.adminTokenHint).font(.footnote).foregroundStyle(.secondary)
+                    Text(ToolsStoreText.adminTokenHint).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Section {

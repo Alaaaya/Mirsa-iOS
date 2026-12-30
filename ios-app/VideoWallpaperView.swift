@@ -55,7 +55,7 @@ struct OriginalVideoWallpaperBlock: View {
                 }.progressViewStyle(MirsaLiquidProgressStyle())
             }
             Text(V.text(.info))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(V.text(.experimental))
                 .font(.caption).foregroundStyle(.orange)

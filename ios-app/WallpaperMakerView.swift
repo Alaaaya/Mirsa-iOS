@@ -102,14 +102,14 @@ struct WallpaperMakerSection: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Label(t(.editing) + " " + editingItem.name, systemImage: "pencil")
                         .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                    Text(t(.editHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(t(.editHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                     Button(t(.editCancel), role: .cancel) { clear(); onEditDone() }
                         .accessibilityIdentifier("wallpaper-edit-cancel")
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("wallpaper-edit-banner")
             }
-            Text(t(.steps)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t(.steps)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 Button {
                     presentPicker(.photos)
@@ -191,9 +191,9 @@ struct WallpaperMakerSection: View {
                     .disabled(busy || planBusy)
             }
             if busy || planBusy { ProgressView(value: busy ? progress : nil) { Text(t(.preparing)) }.progressViewStyle(MirsaLiquidProgressStyle()) }
-            if let message { Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+            if let message { Text(message).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true) }
             if let generated {
-                Text(t(.ready)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(t(.ready)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 Button { showShare = true } label: { Label(t(.share), systemImage: "square.and.arrow.up") }
                     .sheet(isPresented: $showShare) { ShareSheet(items: [generated]) }
                 if let editingItem {
@@ -214,7 +214,7 @@ struct WallpaperMakerSection: View {
                     }.disabled(applyRunning || busy)
                 }
             }
-            Text(t(.videoHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t(.videoHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
             Text(t(.compatibility)).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("wallpaper-compatibility")
             // Keeps the last (destructive) button clear of the floating dock, keyboard and large text.
@@ -319,7 +319,7 @@ struct WallpaperMakerSection: View {
             .accessibilityLabel(t(.preview))
             Toggle(t(.crop), isOn: $crop)
             Toggle(t(.depth), isOn: $depth).disabled(effects.gyro)
-            Text(t(.depthHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t(.depthHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
             mechanismChooser
             Group {
             referenceEffectControls
@@ -336,10 +336,10 @@ struct WallpaperMakerSection: View {
             }
             .disabled(effects.mechanism != nil)
             Text(t(effects.floating || effects.spin || effects.particles != .none ? .animatedPhotos : .sceneOutput))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 .accessibilityIdentifier("wallpaper-motion-output")
-            Text(t(.effectsHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text(t(.reorder)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(t(.effectsHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
+            Text(t(.reorder)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
             ForEach($layers) { $layer in
                 DisclosureGroup {
                     Picker(t(.layers), selection: $layer.role) {
@@ -349,10 +349,10 @@ struct WallpaperMakerSection: View {
                     }.pickerStyle(.segmented)
                     if layer.role == .foreground {
                         Toggle(t(.cutout), isOn: $layer.cutoutEnabled)
-                        Text(t(.cutoutHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text(t(.cutoutHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                         if layer.cutoutEnabled {
                             Text(t(layer.cutoutStatus == .ready ? .cutoutReady : layer.cutoutStatus == .noSubject ? .cutoutNoSubject : layer.cutoutStatus == .unavailable ? .cutoutUnavailable : .cutoutPreparing))
-                                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                .font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     Picker(t(.scene), selection: $layer.scene) {
@@ -365,8 +365,8 @@ struct WallpaperMakerSection: View {
                         Text(t(.appearanceLight)).tag(WallpaperPhotoLayer.Appearance.light)
                         Text(t(.appearanceDark)).tag(WallpaperPhotoLayer.Appearance.dark)
                     }.disabled(effects.gyro)
-                    Text(t(.appearanceHelp)).font(.caption).foregroundStyle(.secondary)
-                    Text(t(.sceneHelp)).font(.caption).foregroundStyle(.secondary)
+                    Text(t(.appearanceHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+                    Text(t(.sceneHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     if layer.scene == .shared {
                         Text(t(.homeHorizontal)).font(.caption)
                         Slider(value: $layer.homeOffsetX, in: -1...1)
@@ -386,7 +386,7 @@ struct WallpaperMakerSection: View {
                         Image(uiImage: layer.renderedImage).resizable().scaledToFit().frame(width: 40, height: 48)
                         Text(t(layer.role == .foreground ? .foreground : layer.role == .middle ? .middle : .background))
                         Spacer()
-                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
+                        Image(systemName: "line.3.horizontal").foregroundStyle(MirsaPalette.textSecondary)
                     }
                 }
             }
@@ -410,7 +410,7 @@ struct WallpaperMakerSection: View {
                 Text(t(.unlockZoom)).tag(PhotoWallpaper.Effects.Unlock.zoom)
                 Text(t(.unlockSlide)).tag(PhotoWallpaper.Effects.Unlock.slide)
             }.accessibilityIdentifier("wallpaper-unlock-effect")
-            Text(t(.unlockHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.unlockHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(t(.gyro), isOn: $effects.gyro)
                 .disabled(depth || layers.contains { $0.appearance != .both }).accessibilityIdentifier("wallpaper-gyro-effect")
             if effects.gyro {
@@ -420,9 +420,9 @@ struct WallpaperMakerSection: View {
                     Text(t(.strong)).tag(PhotoWallpaper.Effects.GyroStrength.strong)
                 }
             }
-            Text(t(.gyroHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.gyroHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(t(.spin), isOn: $effects.spin).accessibilityIdentifier("wallpaper-spin-effect")
-            Text(t(.spinHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.spinHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Picker(t(.particles), selection: $effects.particles) {
                 Text(t(.off)).tag(PhotoWallpaper.Effects.Particles.none)
                 Text(t(.snow)).tag(PhotoWallpaper.Effects.Particles.snow)
@@ -435,12 +435,12 @@ struct WallpaperMakerSection: View {
                     Text(t(.rising)).tag(PhotoWallpaper.Effects.ParticleDirection.rising)
                 }
             }
-            Text(t(.particlesHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.particlesHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(t(.sleepDim), isOn: $effects.dimOnSleep).accessibilityIdentifier("wallpaper-sleep-effect")
-            Text(t(.sleepHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.sleepHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Toggle(t(.gradient), isOn: $effects.gradient).accessibilityIdentifier("wallpaper-gradient-effect")
             Toggle(t(.replicate), isOn: $effects.replicate).accessibilityIdentifier("wallpaper-replicate-effect")
-            Text(t(.replicateHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.replicateHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             Picker(t(.blend), selection: $effects.blend) {
                 Text(t(.normalBlend)).tag(PhotoWallpaper.Effects.Blend.normal)
                 Text(t(.screenBlend)).tag(PhotoWallpaper.Effects.Blend.screen)
@@ -448,7 +448,7 @@ struct WallpaperMakerSection: View {
             }
             Toggle(t(.blur), isOn: $effects.blur)
             Toggle(t(.liquidGlass), isOn: $effects.liquidGlass).accessibilityIdentifier("wallpaper-glass-effect")
-            Text(t(.glassHelp)).font(.caption).foregroundStyle(.secondary)
+            Text(t(.glassHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
 
@@ -474,11 +474,11 @@ struct WallpaperMakerSection: View {
             .accessibilityIdentifier("wallpaper-mechanism-picker")
             if let m = effects.mechanism {
                 if let entry = WallpaperEffectCatalog.entry(for: m) {
-                    Text(entry.group.subtitle()).font(.caption).foregroundStyle(.secondary)
+                    Text(entry.group.subtitle()).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("wallpaper-mechanism-description")
                 }
-                Text(mx(.overrides)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(mx(.overrides)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 if !m.isSupported {
                     Text(mx(.unsupported))
                         .font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
@@ -489,7 +489,7 @@ struct WallpaperMakerSection: View {
                         .accessibilityIdentifier("wallpaper-mechanism-experimental")
                 }
             } else {
-                Text(mx(.manualHelp)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(mx(.manualHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

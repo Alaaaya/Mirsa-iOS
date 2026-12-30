@@ -105,25 +105,26 @@ struct ForgeCommunityUpdateSheet: View {
                         Image(systemName: "arrow.right").padding(.top, 26).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
                         column(tr("Latest local", "آخر نسخة محلية", ckb: "نوێترین خۆجێیی", kmr: "Herêmiya nûtirîn"), "v\(l.number)", dateText(l.created))
                     }
-                    Text(tr("Will publish as v\(nextNumber ?? 0)", "رح تنشر كـ v\(nextNumber ?? 0)", ckb: "وەک v\(nextNumber ?? 0) بڵاو دەبێتەوە", kmr: "Wek v\(nextNumber ?? 0) tê weşandin")).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color(red: 120/255, green: 190/255, blue: 255/255))
+                    Text(tr("Will publish as v\(nextNumber ?? 0)", "رح تنشر كـ v\(nextNumber ?? 0)", ckb: "وەک v\(nextNumber ?? 0) بڵاو دەبێتەوە", kmr: "Wek v\(nextNumber ?? 0) tê weşandin")).font(.system(size: 13, weight: .semibold)).foregroundStyle(MirsaPalette.accentSoft)
                     Text(tr("What's new", "شو الجديد", ckb: "چی نوێیە", kmr: "Çi nû ye")).font(.system(size: 15, weight: .semibold))
                     TextEditor(text: $changelog).frame(minHeight: 90).scrollContentBackground(.hidden).padding(8)
-                        .background(Color(red: 34/255, green: 41/255, blue: 58/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(MirsaPalette.row, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     Text(tr("Changes", "التغييرات", ckb: "گۆڕانکاری", kmr: "Guhertin")).font(.system(size: 15, weight: .semibold))
                     if let changes {
                         ForEach(changes, id: \.self) { Text("• " + $0).font(.system(size: 13)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.85)) }
                     } else if loadFailed {
                         note(tr("Couldn't load the published version, so changes can't be shown and publishing is disabled.", "ما قدرنا نحمّل النسخة المنشورة، فما فينا نعرض التغييرات والنشر معطّل.", ckb: "وەشانی بڵاوکراو بار نەبوو، بۆیە نابینرێت و بڵاوکردنەوە ناچالاکە.", kmr: "Guhertoya weşandî nehat barkirin, ji ber vê weşandin neçalak e."))
-                    } else { ProgressView().tint(.white) }
+                    } else { ProgressView().tint(MirsaPalette.accent) }
                 }
                 if let failure { Text(failure).font(.system(size: 13)).foregroundStyle(.red) }
                 HStack(spacing: 10) {
                     Button(tr("Cancel", "إلغاء", ckb: "پاشگەزبوونەوە", kmr: "Betal")) { dismiss() }
-                        .frame(maxWidth: .infinity).padding(.vertical, 13).background(Color(red: 34/255, green: 41/255, blue: 58/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .frame(maxWidth: .infinity).padding(.vertical, 13).background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     Button { Task { await publish() } } label: {
                         Text(tr("Publish update", "انشر التحديث", ckb: "نوێکردنەوە بڵاو بکە", kmr: "Nûkirinê biweşîne")).fontWeight(.bold)
+                            .foregroundStyle(MirsaPalette.onAccent)
                     }.disabled(!canPublish).opacity(canPublish ? 1 : 0.35)
-                        .frame(maxWidth: .infinity).padding(.vertical, 13).background(Color(red: 52/255, green: 120/255, blue: 246/255), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .frame(maxWidth: .infinity).padding(.vertical, 13).background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }.padding(20)
         }

@@ -295,7 +295,8 @@ enum MirsaIconSize {
 }
 
 enum MirsaFont {
-    static let pageTitle = Font.system(size: 34, weight: .heavy, design: .rounded)
+    /// Dynamic Type equivalents of the previous fixed sizes (34 / 11 at the default content size).
+    static let pageTitle = Font.system(.largeTitle, design: .rounded).weight(.heavy)
     static let sheetTitle = Font.system(.title2, design: .rounded).weight(.bold)
     static let sectionTitle = Font.headline
     static let cardTitle = Font.headline
@@ -304,7 +305,7 @@ enum MirsaFont {
     static let caption = Font.caption.weight(.medium)
     static let badge = Font.caption2.weight(.bold)
     static let button = Font.subheadline.weight(.semibold)
-    static let tabLabel = Font.system(size: 11, weight: .semibold)
+    static let tabLabel = Font.caption2.weight(.semibold)
 }
 
 enum MirsaMotion {
@@ -851,6 +852,87 @@ extension View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.layoutDirection, MirsaTextDirection.of(text))
     }
+
+    /// Identifiers, URLs, versions, bundle IDs and filenames stay left-to-right
+    /// even when the surrounding Arabic sentence is right-to-left.
+    func mirsaLTRIdentifier() -> some View {
+        environment(\.layoutDirection, .leftToRight)
+            .multilineTextAlignment(.leading)
+    }
+}
+
+/// Unicode LTR isolate (U+2066 … U+2069) for identifiers mixed into Arabic copy.
+enum MirsaBidi {
+    static let lri = "\u{2066}"
+    static let pdi = "\u{2069}"
+
+    static func isolateLTR(_ value: String) -> String {
+        guard !value.isEmpty else { return value }
+        if value.hasPrefix(lri) && value.hasSuffix(pdi) { return value }
+        return lri + value + pdi
+    }
+
+    /// Keep filenames, addresses and similar tokens left-to-right inside Arabic copy.
+    static func isolateTokens(_ text: String, _ tokens: [String]) -> String {
+        var result = text
+        for token in tokens where !token.isEmpty {
+            let isolated = isolateLTR(token)
+            if result.contains(isolated) { continue }
+            result = result.replacingOccurrences(of: token, with: isolated)
+        }
+        return result
+    }
+}
+
+struct MirsaOptionalLTR: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled { content.mirsaLTRIdentifier() } else { content }
+    }
+}
+
+/// Shared empty / loading / error placeholder that follows the active theme.
+struct MirsaStatusPlaceholder: View {
+    enum Kind { case loading, empty, error }
+    let kind: Kind
+    let title: String
+    var detail: String? = nil
+
+    var body: some View {
+        VStack(spacing: MirsaSpacing.s) {
+            switch kind {
+            case .loading:
+                ProgressView()
+                    .tint(MirsaPalette.accent)
+                    .accessibilityLabel(title)
+            case .empty:
+                Image(systemName: "tray")
+                    .font(.title2)
+                    .foregroundStyle(MirsaPalette.textTertiary)
+                    .accessibilityHidden(true)
+            case .error:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title2)
+                    .foregroundStyle(MirsaPalette.danger)
+                    .accessibilityHidden(true)
+            }
+            Text(title)
+                .font(MirsaFont.secondary.weight(.semibold))
+                .foregroundStyle(kind == .error ? MirsaPalette.danger : MirsaPalette.textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .font(MirsaFont.caption)
+                    .foregroundStyle(MirsaPalette.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, MirsaSpacing.l)
+        .accessibilityElement(children: .combine)
+    }
 }
 
 // MARK: - Page header
@@ -868,13 +950,15 @@ struct MirsaPageHeader<Trailing: View>: View {
                     Text(subtitle)
                         .font(MirsaFont.secondary.weight(.medium))
                         .foregroundStyle(MirsaPalette.onBackdropSecondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text(title)
                     .font(MirsaFont.pageTitle)
                     .foregroundStyle(MirsaPalette.onBackdrop)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.75)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: MirsaSpacing.xs)
             trailing()

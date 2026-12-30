@@ -63,7 +63,7 @@ struct HexEditorView: View {
     private func rowView(_ row: Int) -> some View {
         let start = row * perRow
         return HStack(alignment: .top, spacing: 8) {
-            Text(String(format: "%08X", start)).foregroundStyle(.secondary)
+            Text(String(format: "%08X", start)).foregroundStyle(MirsaPalette.textSecondary)
             HStack(spacing: 4) {
                 ForEach(0..<perRow, id: \.self) { i in
                     let idx = start + i
@@ -162,7 +162,7 @@ struct CodeEditorView: View {
                 VStack(spacing: 6) {
                     HStack {
                         TextField(MirsaTr.ft("Find"), text: $find).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Text(MirsaTr.ft("%d matches", matchCount)).font(.caption).foregroundStyle(.secondary)
+                        Text(MirsaTr.ft("%d matches", matchCount)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     }
                     HStack {
                         TextField(MirsaTr.ft("Replace with"), text: $replace).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -171,12 +171,12 @@ struct CodeEditorView: View {
                 }.textFieldStyle(.roundedBorder).padding(8)
             }
             HStack(alignment: .top, spacing: 0) {
-                ScrollView { Text(gutter).font(.system(.footnote, design: .monospaced)).foregroundStyle(.secondary).padding(.vertical, 8).padding(.horizontal, 6) }
+                ScrollView { Text(gutter).font(.system(.footnote, design: .monospaced)).foregroundStyle(MirsaPalette.textSecondary).padding(.vertical, 8).padding(.horizontal, 6) }
                     .scrollDisabled(true).frame(width: 44)
                 FileTools43CodeEditor(text: $text, filename: entry.name)
             }
             HStack {
-                Text(MirsaTr.ft("%d lines", lineCount)).font(.caption).foregroundStyle(.secondary)
+                Text(MirsaTr.ft("%d lines", lineCount)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 Spacer()
                 if let message { Text(message).font(.footnote).foregroundStyle(.red) }
             }.padding(.horizontal, 10).padding(.vertical, 4)
@@ -260,7 +260,7 @@ struct MachOView: View {
                     ForEach(s.libraries) { l in
                         VStack(alignment: .leading) {
                             Text(l.name).font(.system(.footnote, design: .monospaced))
-                            if l.kind != "load" { Text(l.kind).font(.caption2).foregroundStyle(.secondary) }
+                            if l.kind != "load" { Text(l.kind).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
                         }
                     }
                 }
@@ -274,7 +274,7 @@ struct MachOView: View {
         }
     }
     private func row(_ k: String, _ v: String) -> some View {
-        HStack { Text(k); Spacer(); Text(v).foregroundStyle(.secondary).multilineTextAlignment(.trailing).textSelection(.enabled) }.font(.footnote)
+        HStack { Text(k); Spacer(); Text(v).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.trailing).textSelection(.enabled) }.font(.footnote)
     }
 }
 
@@ -297,7 +297,7 @@ struct BundleSearchView: View {
                 NavigationLink { BundleFileOpenView(manager: manager, path: h.path, onChange: onChange) } label: {
                     VStack(alignment: .leading) {
                         Text(h.path).font(.footnote).lineLimit(1)
-                        if let l = h.line { Text("\(l): \(h.snippet)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        if let l = h.line { Text("\(l): \(h.snippet)").font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1) }
                     }
                 }
             }
@@ -356,7 +356,7 @@ struct BinaryFileToolsView: View {
     }
     private var rawTools: some View {
         List {
-            Section { Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).foregroundStyle(.secondary) }
+            Section { Text(ByteCountFormatter.string(fromByteCount: Int64(entry.size), countStyle: .file)).foregroundStyle(MirsaPalette.textSecondary) }
             NavigationLink { HexEditorView(manager: manager, entry: entry, onChange: onChange) } label: { Label(MirsaTr.ft("Hex editor"), systemImage: "number") }
             NavigationLink { MachOView(manager: manager, entry: entry, onChange: onChange) } label: { Label(MirsaTr.ft("Mach-O info"), systemImage: "cpu") }
         }.mirsaListBackground().navigationTitle(entry.name)

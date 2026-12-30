@@ -261,7 +261,7 @@ struct ExistingLibrariesCard: View {
                 HStack(spacing: 8) {
                     Text(tr5("Already embedded tweaks", "التويكات الموجودة مسبقاً", de: "Bereits eingebettete Tweaks", ckb: "تویکە هەبووەکان", kmr: "Tweakên jixwe heyî"))
                         .font(.subheadline.weight(.semibold))
-                    Text("\(groups.count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(groups.count)").font(.caption.monospacedDigit()).foregroundStyle(MirsaPalette.textSecondary)
                     Spacer(minLength: 4)
                     Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption)
                 }.contentShape(Rectangle())
@@ -271,13 +271,13 @@ struct ExistingLibrariesCard: View {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(group.name).font(.subheadline.bold()).lineLimit(2)
-                            Text(group.targetNote).font(.caption2).foregroundStyle(.secondary)
+                            Text(group.targetNote).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                             if let bundleNote = group.associatedBundleNote {
-                                Text(bundleNote).font(.caption2).foregroundStyle(.secondary)
+                                Text(bundleNote).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                             }
                             if groups.filter({ $0.name == group.name }).count > 1 {
                                 Text((group.representative.bundledPath ?? "") + " · " + String(group.id.suffix(8)))
-                                    .font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                                    .font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textSecondary).lineLimit(2)
                             }
                         }
                         Spacer(minLength: 4)
@@ -294,7 +294,7 @@ struct ExistingLibrariesCard: View {
                         } else {
                             Text(tr5("Detected", "مكتشفة", de: "Erkannt", ckb: "دۆزرایەوە", kmr: "Hat dîtin"))
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                         }
                     }
                     .padding(.vertical, 6)
@@ -302,14 +302,14 @@ struct ExistingLibrariesCard: View {
                 }
                 if groups.isEmpty {
                     Text(tr5("No verified tweak candidates found.", "ما لقينا تويكات بأدلة كافية.", de: "Keine belegten Tweak-Kandidaten gefunden.", ckb: "تویکی پشتڕاستکراو نەدۆزرایەوە.", kmr: "Tweakên bi delîl nehatin dîtin."))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 if !removalLines.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(tr5("Will be removed together:", "رح تنشال مع بعض:", de: "Werden gemeinsam entfernt:", ckb: "پێکەوە لابردەکرێن:", kmr: "Bi hev re tê rakirin:"))
                             .font(.caption.weight(.semibold))
                         ForEach(removalLines, id: \.self) { line in
-                            Text(line).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                            Text(line).font(.caption2.monospaced()).foregroundStyle(MirsaPalette.textSecondary).lineLimit(2)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -319,7 +319,7 @@ struct ExistingLibrariesCard: View {
                          de: "Entfernung nur beim erneuten Signieren, für alle angezeigten Kopien und Ziele. Benötigte Abhängigkeiten blockieren unsichere Entfernung. App-Daten bleiben unberührt.",
                          ckb: "لابردن تەنها لە واژۆکردنەوەدا بۆ هەموو کۆپی و ئامانجەکانە. پشتبەستنی پێویست لابردنی ناسەلامەت ڕادەگرێت. داتای ئەپ ناگۆڕدرێت.",
                          kmr: "Rakirin tenê di îmzekirina nû de li hemû kopî û armancan tê kirin. Girêdanên pêwîst rakirina neewle radiwestînin. Daneyên sepanê nayên guherandin."))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
             }
         }
         .padding(12)

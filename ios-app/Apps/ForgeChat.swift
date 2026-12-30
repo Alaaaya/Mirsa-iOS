@@ -542,14 +542,14 @@ struct ForgeChatRoot: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                Text(ForgeChatText.subtitle).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(ForgeChatText.subtitle).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 if !guideSeen {
                     HStack(alignment: .top) { Text(ForgeChatText.guide).font(.footnote); Button { guideSeen = true } label: { Image(systemName: "xmark") } }
                 }
                 if let e = store.error { Text(e).font(.footnote).foregroundStyle(.red) }
-                if store.threads.isEmpty && store.pendingThreadIDs.isEmpty { Text(ForgeChatText.empty).foregroundStyle(.secondary) }
+                if store.threads.isEmpty && store.pendingThreadIDs.isEmpty { Text(ForgeChatText.empty).foregroundStyle(MirsaPalette.textSecondary) }
                 ForEach(store.pendingThreadIDs, id: \.self) { id in
-                    Button { open = ForgeOpenThread(id: id) } label: { ForgeChatRowChevron { VStack(alignment: .leading) { Text((store.outgoing + store.sentEcho).first { $0.threadID == id }?.text ?? ForgeChatText.newRequest).lineLimit(2); Text(store.hasInFlight(id) ? ForgeChatText.sending : ForgeChatText.status("queued")).font(.caption2).foregroundStyle(.secondary) } } }.buttonStyle(.plain)
+                    Button { open = ForgeOpenThread(id: id) } label: { ForgeChatRowChevron { VStack(alignment: .leading) { Text((store.outgoing + store.sentEcho).first { $0.threadID == id }?.text ?? ForgeChatText.newRequest).lineLimit(2); Text(store.hasInFlight(id) ? ForgeChatText.sending : ForgeChatText.status("queued")).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) } } }.buttonStyle(.plain)
                 }
                 ForEach(store.threads) { t in
                     Button { open = ForgeOpenThread(id: t.id) } label: { ForgeChatRowChevron {

@@ -58,8 +58,8 @@ struct ForgeCommunityCard: View {
     @ObservedObject private var store = ForgeStore.shared
     @State private var extractedIcon: UIImage?
 
-    static let sheetColor = Color(red: 22/255, green: 25/255, blue: 34/255)
-    static let cardColor = Color(red: 31/255, green: 34/255, blue: 44/255)
+    static var sheetColor: Color { MirsaPalette.sheet }
+    static var cardColor: Color { MirsaPalette.card }
     static var title: String { tr("Community tweaks", "تويكس المجتمع", ckb: "تویکی کۆمەڵگا", kmr: "Tweakên civakê") }
     private var item: ForgeCommunityEntry { ForgeCommunityEntry(entry) }
     private var app: PersonalLibraryApp? { library.apps.first { $0.bundleID == item.bundleID } }
@@ -110,42 +110,45 @@ struct ForgeCommunityCard: View {
                     if let icon { Image(uiImage: icon).resizable().scaledToFit() }
                     else {
                         Image(systemName: "app.dashed")
-                            .font(.system(size: 30)).foregroundStyle(.white.opacity(0.55))
+                            .font(.system(size: 30)).foregroundStyle(MirsaPalette.textTertiary)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color(red: 34/255, green: 41/255, blue: 58/255))
+                            .background(MirsaPalette.cardRaised)
                     }
                 }
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .accessibilityLabel(targetName)
-                VStack(alignment: .trailing, spacing: 5) {
-                    Text(item.name).font(.system(size: 19, weight: .bold))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(item.bundleID).font(.system(size: 13))
-                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.58))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(versionLine).font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(MirsaPalette.textPrimary.opacity(0.72))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                    Text(description).font(.system(size: 15, weight: .medium))
-                        .lineLimit(2).multilineTextAlignment(.trailing)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.name).font(.system(.headline, design: .default).weight(.bold))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mirsaNaturalDirection(item.name)
+                    Text(MirsaBidi.isolateLTR(item.bundleID)).font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(MirsaPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mirsaLTRIdentifier()
+                    Text(versionLine).font(.system(.caption, design: .default).weight(.semibold))
+                        .foregroundStyle(MirsaPalette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(description).font(.system(.subheadline, design: .default).weight(.medium))
+                        .lineLimit(3).multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .mirsaNaturalParagraph(description)
                         .accessibilityLabel(description)
                     (
-                        Text(tr("Target app: ", "التطبيق المستهدف: ", ckb: "ئەپی ئامانج: ", kmr: "Sepana armanc: ") + targetName + "  |  ")
+                        Text(tr("Target app: ", "التطبيق المستهدف: ", ckb: "ئەپی ئامانج: ", kmr: "Sepana armanc: ") + MirsaBidi.isolateLTR(targetName) + "  |  ")
                         + Text(item.uploaded
                                ? tr("Uploaded · unverified", "مرفوع · غير مجرّب", ckb: "بارکراو · تاقی نەکراو", kmr: "Barkirî · neceribandî")
                                : tr("Server-built", "مبني بالسيرفر", ckb: "دروستکراوی سێرڤەر", kmr: "Li serverê hat çêkirin"))
                     )
-                    .font(.system(size: 12)).foregroundStyle(MirsaPalette.textPrimary.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .font(.caption).foregroundStyle(MirsaPalette.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)
             }
             if let m = usedOlder {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                     Text(tr("Update available: you use v\(m), published v\(item.version ?? m)", "في تحديث: عندك v\(m) والمنشور v\(item.version ?? m)", ckb: "نوێکردنەوە هەیە: v\(m) → v\(item.version ?? m)", kmr: "Nûkirin heye: v\(m) → v\(item.version ?? m)"))
-                }.font(.system(size: 12, weight: .semibold)).foregroundStyle(Color(red: 120/255, green: 190/255, blue: 255/255))
+                }.font(.caption.weight(.semibold)).foregroundStyle(MirsaPalette.accentSoft)
                  .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(alignment: .top, spacing: 8) {
@@ -168,6 +171,7 @@ struct ForgeCommunityCard: View {
             }
         }
         .padding(16).background(Self.cardColor, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(MirsaPalette.stroke, lineWidth: 1))
         .foregroundStyle(MirsaPalette.textPrimary)
         .environment(\.layoutDirection, .leftToRight)
         .task(id: item.bundleID) {
@@ -196,15 +200,15 @@ struct ForgeCommunityCard: View {
         Button(action: run) {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 20, weight: .medium)).frame(height: 24)
-                    .foregroundStyle(destructive ? Color(red: 226/255, green: 77/255, blue: 77/255) : Color.white)
-                Text(title).font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(destructive ? MirsaPalette.danger : MirsaPalette.textPrimary)
+                Text(title).font(.caption.weight(.semibold))
                     .lineLimit(2).minimumScaleFactor(0.65)
-                    .multilineTextAlignment(.center).frame(height: 30, alignment: .top)
+                    .multilineTextAlignment(.center).frame(minHeight: 30, alignment: .top)
             }
             .frame(maxWidth: .infinity).padding(.top, 12).padding(.bottom, 5)
-            .foregroundStyle(Color.white)
-            .background(Color(red: 34/255, green: 41/255, blue: 58/255), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color(red: 49/255, green: 61/255, blue: 86/255), lineWidth: 1))
+            .foregroundStyle(MirsaPalette.textPrimary)
+            .background(MirsaPalette.cardRaised, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(MirsaPalette.controlBorder, lineWidth: 1))
             .opacity(enabled ? 1 : 0.35)
         }.buttonStyle(.mirsaPress).disabled(!enabled)
     }

@@ -26,7 +26,7 @@ struct DailyRefreshShortcutSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("daily-renewal-add-base")
-                    Text(DailyRenewalCopy.setup).font(.subheadline).foregroundStyle(.secondary)
+                    Text(DailyRenewalCopy.setup).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
                     Link(destination: DailyRenewalCopy.automationURL) {
                         Label(DailyRenewalCopy.addAutomation, systemImage: "sunrise")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,8 +34,8 @@ struct DailyRefreshShortcutSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("daily-renewal-add-automation")
-                    Text(DailyRenewalCopy.automation).font(.footnote).foregroundStyle(.secondary)
-                    Text(DailyRenewalCopy.runtime).font(.footnote).foregroundStyle(.secondary)
+                    Text(DailyRenewalCopy.automation).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
+                    Text(DailyRenewalCopy.runtime).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 .padding()
             }

@@ -1,0 +1,6 @@
+Paired screenshots: 48
+Changed: 39
+Missing before: 0
+Missing after: 0
+Before coverage: {"languages": ["ar", "en"], "themes": ["arcticGlass", "liquid", "obsidianInk", "porcelainGold", "sagePaper", "warmCopper"], "pages": ["apps", "certificates", "discovery", "encrypted", "login", "more", "settings", "setup", "sources", "tools"], "devices": ["iPad", "iPhone"], "count": 48}
+After coverage: {"languages": ["ar", "en"], "themes": ["arcticGlass", "liquid", "obsidianInk", "porcelainGold", "sagePaper", "warmCopper"], "pages": ["apps", "certificates", "discovery", "encrypted", "login", "more", "settings", "setup", "sources", "tools"], "devices": ["iPad", "iPhone"], "count": 48}

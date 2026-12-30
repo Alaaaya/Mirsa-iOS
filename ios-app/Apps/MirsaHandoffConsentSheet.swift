@@ -59,11 +59,11 @@ struct MirsaHandoffConsentSheet: View {
                 Text(MirsaHandoffCopy.title).font(MirsaFont.sheetTitle)
                 Text(MirsaHandoffCopy.explanation).fixedSize(horizontal: false, vertical: true)
                 Text(MirsaHandoffCopy.warning).font(.callout).fixedSize(horizontal: false, vertical: true)
-                Text(MirsaNativeRefresh.statusMessage).font(.footnote).foregroundStyle(.secondary)
+                Text(MirsaNativeRefresh.statusMessage).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 Button(MirsaHandoffCopy.approve) {}.buttonStyle(.borderedProminent)
                     .tint(.purple).disabled(true) // No runtime authority or importer exists.
                 Button(MirsaHandoffCopy.decline, role: .cancel) { presentation.dismiss() }
-                Text(MirsaHandoffCopy.refusal).font(.footnote).foregroundStyle(.secondary)
+                Text(MirsaHandoffCopy.refusal).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }

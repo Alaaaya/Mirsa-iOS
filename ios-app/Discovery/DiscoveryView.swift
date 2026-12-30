@@ -46,28 +46,41 @@ struct DiscoveryView: View {
         _store = StateObject(wrappedValue: store ?? DiscoveryStore())
     }
 
+    private var canSearch: Bool {
+        !store.searching && !store.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField(tr("App name", "اسم التطبيق"), text: $store.input)
+                    Image(systemName: "magnifyingglass").foregroundStyle(MirsaPalette.textSecondary)
+                    TextField("", text: $store.input, prompt: Text(tr("App name", "اسم التطبيق")).foregroundStyle(MirsaPalette.textSecondary))
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search)
                         .onSubmit { Task { await store.search() } }
-                    Button(tr("Search", "بحث")) { Task { await store.search() } }
-                        .disabled(store.searching || store.input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    // Keep the idle Search label on the theme secondary token.
+                    // System disabled dimming drops it below 4.5:1 on the aurora backdrop.
+                    Button {
+                        guard canSearch else { return }
+                        Task { await store.search() }
+                    } label: {
+                        Text(tr("Search", "بحث"))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(canSearch ? MirsaPalette.tint : MirsaPalette.textSecondary)
+                    .disabled(store.searching)
                 }
                 .accessibilityIdentifier("source-global-search")
                 .listRowBackground(Color.clear)
                 Text(tr("Search all your added sources by app name.", "دوّر باسم التطبيق بكل سورساتك المضافة."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     .listRowBackground(Color.clear)
                 if store.searching {
                     ProgressView().listRowBackground(Color.clear)
                 } else if store.searched && store.results.isEmpty {
                     Text(tr("No matching apps.", "ما لقيت تطبيقات بهالاسم."))
-                        .foregroundStyle(.secondary).listRowBackground(Color.clear)
+                        .foregroundStyle(MirsaPalette.textSecondary).listRowBackground(Color.clear)
                 }
                 ForEach(store.results) { match in
                     DiscoveryAppResultRow(match: match)
@@ -100,7 +113,7 @@ struct DiscoveryAppResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             RepoAppRow(app: match.app, installed: apps.apps.first { $0.id == match.app.bundleID }, onSelectIPA: onSelectIPA)
-            Text(match.sourceName).font(.caption).foregroundStyle(.secondary)
+            Text(match.sourceName).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
 }
