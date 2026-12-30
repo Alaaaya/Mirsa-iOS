@@ -610,8 +610,10 @@ struct AppsTab: View {
             statusWarnings
             segmentControl
                 .mirsaAppear(delay: 0.05)
-            if segment == .real, !store.realApps.isEmpty {
-                SigningExpiryDashboardView(apps: store.realApps,
+            if segment == .real, !segmentApps.isEmpty {
+                // Visible real apps only: hidden apps must not leak into the
+                // bucket counts or into the grid the chips filter.
+                SigningExpiryDashboardView(apps: segmentApps,
                                            ownExpiry: store.ownExpiry,
                                            selectedBucket: $realBucketFilter)
                     .mirsaAppear(delay: 0.06)
@@ -793,8 +795,10 @@ struct AppsTab: View {
 
     private var noMatchingAppsText: String {
         guard realQueryIsEmpty else { return SigningExpiryCopy.tryAnotherQuery }
-        if let bucket = realBucketFilter,
-           AppsSearchSort.bucket(daysLeft: AppsSearchSort.daysLeft(until: store.ownExpiry)) == bucket {
+        // Visible apps only, the same list the dashboard counts and the grid filters.
+        if AppsSearchSort.onlyMirsaInGroup(visibleApps: segmentApps,
+                                           ownDaysLeft: AppsSearchSort.daysLeft(until: store.ownExpiry),
+                                           selectedBucket: realBucketFilter) {
             return SigningExpiryCopy.onlyMirsaInGroup
         }
         return SigningExpiryCopy.noAppsMatchFilter

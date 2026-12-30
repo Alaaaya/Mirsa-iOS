@@ -113,6 +113,24 @@ enum AppsSearchSort {
         SigningExpiryCounts(apps: apps, ownDaysLeft: ownDaysLeft)
     }
 
+    /// Mirsa's own bucket from the same `daysLeft` formula, so the "Mirsa
+    /// itself" row uses the unified ≤3d / ≤7d / >7d / unknown thresholds
+    /// instead of the 48-hour `renewalLabel`.
+    static func ownBucket(ownExpiry: Date?, now: Date = Date()) -> SigningExpiryBucket {
+        bucket(daysLeft: daysLeft(until: ownExpiry, now: now))
+    }
+
+    /// True when the selected bucket has no visible app in it and Mirsa itself
+    /// is the one entry in that bucket. Callers pass the visible apps only
+    /// (`hiddenStore.visible(...)`), so hidden apps never affect the result.
+    static func onlyMirsaInGroup<T: AppsSearchable>(
+        visibleApps: [T], ownDaysLeft: Int?, selectedBucket: SigningExpiryBucket?
+    ) -> Bool {
+        guard let selectedBucket else { return false }
+        guard bucket(daysLeft: ownDaysLeft) == selectedBucket else { return false }
+        return !visibleApps.contains { bucket(daysLeft: $0.searchDaysLeft) == selectedBucket }
+    }
+
     // MARK: Search
 
     /// Trimmed, lower-cased text with tatweel and harakat removed and the Arabic
@@ -190,10 +208,54 @@ enum AppsSearchSort {
     }
 }
 
+// MARK: Day-count copy (count-aware plurals)
+
+/// Pluralized "days left" text. English/German singular and plural are chosen
+/// by `latin`; Arabic uses the standard zero/one/two/few/many/other forms
+/// (1 → يوم واحد, 2 → يومين, 3–10 → أيام, 11+ → يوم) so the dashboard never
+/// shows "باقي 2 يوم" or "باقي 5 يوم".
+enum SigningExpiryDaysText {
+    enum ArabicCategory: Equatable { case zero, one, two, few, many, other }
+
+    /// Arabic plural category for a day count: 0, 1, 2, 3–10 (few),
+    /// 11–99 (many), otherwise other (matches `MirsaTr.category`).
+    static func arabicCategory(_ days: Int) -> ArabicCategory {
+        let n = abs(days)
+        if n == 0 { return .zero }
+        if n == 1 { return .one }
+        if n == 2 { return .two }
+        let mod = n % 100
+        if (3...10).contains(mod) { return .few }
+        if (11...99).contains(mod) { return .many }
+        return .other
+    }
+
+    /// Arabic "days left": 1 → باقي يوم واحد، 2 → باقي يومين، 3–10 → باقي N أيام، 11+ → باقي N يوم.
+    static func arabic(_ days: Int) -> String {
+        let n = abs(days)
+        switch arabicCategory(n) {
+        case .zero: return "باقي 0 يوم"
+        case .one: return "باقي يوم واحد"
+        case .two: return "باقي يومين"
+        case .few: return "باقي \(n) أيام"
+        case .many, .other: return "باقي \(n) يوم"
+        }
+    }
+
+    /// English/German: one-day key ("1 day left" / "1 Tag übrig") or the
+    /// `%d days left` format ("2 days left" / "noch 2 Tage").
+    static func latin(_ days: Int, singular: String, pluralFormat: String) -> String {
+        let n = abs(days)
+        if n == 1 { return singular }
+        return String(format: pluralFormat, locale: Locale(identifier: "en_US_POSIX"), arguments: [n])
+    }
+}
+
 // MARK: Shared renewal state
 
 /// The renewal state code for one expiry date, shared by the Mirsa AI
-/// `listContainers` payload (`renewal`) and the signing-expiry dashboard.
+/// `listContainers` payload (`renewal`). The dashboard's "Mirsa itself" row
+/// uses `AppsSearchSort.ownBucket` for its tone and only reads this for "expired".
 enum SigningExpiryStatus {
     /// "unknown" (no date) · "expired" · "expiring_soon" (≤ 48 h) · "ok".
     static func renewalLabel(expires: Date?, now: Date = Date()) -> String {

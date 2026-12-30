@@ -163,6 +163,103 @@ final class AppsSearchSortTests: XCTestCase {
         XCTAssertEqual(counts.total, 1)
     }
 
+    // MARK: Hidden-apps alignment
+
+    func testHiddenAppsAreExcludedFromDashboardCountsAndOnlyMirsaGroup() {
+        // `store.realApps` still contains hidden apps; the dashboard gets the
+        // visible segment only (hiddenStore.visible(...)) and so must the
+        // "only Mirsa itself is in this group" check.
+        let visible = [app("Visible", "v.v", days: 5)]
+        let hidden = app("Hidden", "h.h", days: 1)
+        let allApps = visible + [hidden]
+        let counts = SigningExpiryCounts(apps: visible, ownDaysLeft: 3)
+        XCTAssertEqual(counts.critical, 1)   // Mirsa itself at 3 days (critical boundary)
+        XCTAssertEqual(counts.warning, 1)    // the one visible app
+        XCTAssertEqual(counts.ok, 0)
+        XCTAssertEqual(counts.unknown, 0)
+        XCTAssertEqual(counts.total, 2)      // the hidden 1-day app is not counted
+        // Passing store.realApps (allApps) would leak the hidden app into the
+        // critical chip; the visible list keeps it out.
+        let leaked = SigningExpiryCounts(apps: allApps, ownDaysLeft: 3)
+        XCTAssertEqual(leaked.critical, 2)
+        XCTAssertEqual(leaked.total, 3)
+        XCTAssertEqual(counts.count(.critical), 1)
+
+        // Filtering the visible list by the bucket matches the chip count.
+        XCTAssertEqual(visible.filter { AppsSearchSort.bucket(daysLeft: $0.searchDaysLeft) == .warning }.count,
+                       counts.warning)
+
+        XCTAssertTrue(AppsSearchSort.onlyMirsaInGroup(visibleApps: visible,
+                                                      ownDaysLeft: 3, selectedBucket: .critical))
+        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: visible,
+                                                       ownDaysLeft: 3, selectedBucket: .warning))
+        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: visible,
+                                                       ownDaysLeft: 3, selectedBucket: .ok))
+        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: visible,
+                                                       ownDaysLeft: 3, selectedBucket: nil))
+        // Mirsa itself in a bucket with no visible app in that bucket is not
+        // "only Mirsa" when the bucket does not match Mirsa's own bucket.
+        XCTAssertFalse(AppsSearchSort.onlyMirsaInGroup(visibleApps: [],
+                                                       ownDaysLeft: 3, selectedBucket: .ok))
+        XCTAssertTrue(AppsSearchSort.onlyMirsaInGroup(visibleApps: [],
+                                                      ownDaysLeft: 3, selectedBucket: .critical))
+    }
+
+    // MARK: Mirsa itself uses the unified bucket thresholds
+
+    func testMirsaItselfToneUsesUnifiedBucketThresholdAtThreeDays() {
+        let threeDays = t0.addingTimeInterval(3 * 86_400)
+        let justOverThreeDays = t0.addingTimeInterval(3 * 86_400 + 1)
+        let sevenDays = t0.addingTimeInterval(7 * 86_400)
+        let eightDays = t0.addingTimeInterval(7 * 86_400 + 1)
+
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: threeDays, now: t0), .critical)
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: justOverThreeDays, now: t0), .warning)
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: sevenDays, now: t0), .warning)
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: eightDays, now: t0), .ok)
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: nil, now: t0), .unknown)
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: t0.addingTimeInterval(-1), now: t0), .critical)
+
+        // 50 hours would have been "expiring_soon" (warning) under the old 48h
+        // renewalLabel tone; the unified bucket tone is critical (≤3 days).
+        XCTAssertEqual(SigningExpiryStatus.renewalLabel(expires: t0.addingTimeInterval(50 * 3600), now: t0), "ok")
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: t0.addingTimeInterval(50 * 3600), now: t0), .critical)
+        XCTAssertEqual(SigningExpiryStatus.renewalLabel(expires: t0.addingTimeInterval(30 * 3600), now: t0), "expiring_soon")
+        XCTAssertEqual(AppsSearchSort.ownBucket(ownExpiry: t0.addingTimeInterval(30 * 3600), now: t0), .critical)
+    }
+
+    // MARK: Arabic pluralization of "days left"
+
+    func testArabicDaysLeftPluralizationForOneTwoFewAndMany() {
+        XCTAssertEqual(SigningExpiryDaysText.arabic(1), "باقي يوم واحد")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(2), "باقي يومين")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(3), "باقي 3 أيام")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(10), "باقي 10 أيام")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(11), "باقي 11 يوم")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(100), "باقي 100 يوم")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(103), "باقي 103 أيام")
+        XCTAssertEqual(SigningExpiryDaysText.arabic(0), "باقي 0 يوم")
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(1), .one)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(2), .two)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(3), .few)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(10), .few)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(11), .many)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(99), .many)
+        XCTAssertEqual(SigningExpiryDaysText.arabicCategory(100), .other)
+    }
+
+    func testEnglishAndGermanSingularVsPluralDayText() {
+        // English: "1 day left" / "2 days left"; German: "1 Tag übrig" / "noch 2 Tage".
+        XCTAssertEqual(SigningExpiryDaysText.latin(1, singular: "1 day left", pluralFormat: "%d days left"),
+                       "1 day left")
+        XCTAssertEqual(SigningExpiryDaysText.latin(2, singular: "1 day left", pluralFormat: "%d days left"),
+                       "2 days left")
+        XCTAssertEqual(SigningExpiryDaysText.latin(1, singular: "1 Tag übrig", pluralFormat: "noch %d Tage"),
+                       "1 Tag übrig")
+        XCTAssertEqual(SigningExpiryDaysText.latin(2, singular: "1 Tag übrig", pluralFormat: "noch %d Tage"),
+                       "noch 2 Tage")
+    }
+
     // MARK: Shared helpers (daysLeft + renewalLabel)
 
     func testDaysLeftRoundsUpAndClampsExpiredDatesAtZero() {

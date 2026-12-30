@@ -36,10 +36,16 @@ enum SigningExpiryCopy {
     static var noAppsMatchFilter: String { tr("No apps match this filter.", "ما في تطبيقات تطابق هذا الفلتر.") }
     static var showAllApps: String { tr("Show all apps", "اعرض كل التطبيقات") }
 
-    /// "5 days left" / "1 day left" in the current language.
+    /// "5 days left" / "1 day left" in the current language, with count-aware
+    /// plurals: Arabic 1 / 2 / 3–10 / 11+ (SigningExpiryDaysText.arabic) and
+    /// English/German singular vs plural ("1 Tag übrig" / "noch 5 Tage").
     static func daysLeft(_ days: Int) -> String {
-        if days == 1 { return oneDayLeft }
-        return String(format: daysLeftFormat, locale: L.lang.locale, arguments: [days])
+        switch L.lang {
+        case .arabic, .sorani, .kurmanji:
+            return SigningExpiryDaysText.arabic(days)
+        case .english, .german:
+            return SigningExpiryDaysText.latin(days, singular: oneDayLeft, pluralFormat: daysLeftFormat)
+        }
     }
 }
 
@@ -99,8 +105,9 @@ struct SigningExpiryDashboardView: View {
         SigningExpiryCounts(apps: apps, ownDaysLeft: AppsSearchSort.daysLeft(until: ownExpiry))
     }
 
-    /// Mirsa's own renewal state, from the same `renewalLabel` the Mirsa AI
-    /// `listContainers` payload reports: "unknown" · "expired" · "expiring_soon" · "ok".
+    /// Mirsa's own renewal state from the same `renewalLabel` the Mirsa AI
+    /// `listContainers` payload reports. Used only for the "expired" wording;
+    /// the row's tone comes from the unified bucket below.
     private var ownState: String {
         SigningExpiryStatus.renewalLabel(expires: ownExpiry)
     }
@@ -109,21 +116,19 @@ struct SigningExpiryDashboardView: View {
         AppsSearchSort.daysLeft(until: ownExpiry)
     }
 
+    /// Unified ≤3d / ≤7d / >7d / unknown bucket (same thresholds as the chips
+    /// and the grid filter), not the 48-hour `renewalLabel`.
+    private var ownBucket: SigningExpiryBucket {
+        AppsSearchSort.ownBucket(ownExpiry: ownExpiry)
+    }
+
     private var ownText: String {
-        switch ownState {
-        case "unknown": return SigningExpiryCopy.expiryUnknown
-        case "expired": return SigningExpiryCopy.expired
-        default: return ownDaysLeft.map(SigningExpiryCopy.daysLeft) ?? SigningExpiryCopy.expiryUnknown
-        }
+        if ownState == "expired" { return SigningExpiryCopy.expired }
+        return ownDaysLeft.map(SigningExpiryCopy.daysLeft) ?? SigningExpiryCopy.expiryUnknown
     }
 
     private var ownTint: Color {
-        switch ownState {
-        case "expired": return MirsaPalette.danger
-        case "expiring_soon": return MirsaPalette.warning
-        case "ok": return MirsaPalette.success
-        default: return MirsaPalette.textTertiary
-        }
+        ownBucket.tint
     }
 
     var body: some View {
