@@ -2868,6 +2868,27 @@ enum MirsaTr {
         // Patch #85
         "File transfer": "Dateiübertragung",
         "The file is downloaded to the Download Inbox.": "Die Datei wird in den Download-Eingang geladen.",
+        // Real Apps search, sort and signing-expiry dashboard (ExpiryDashboardView.swift).
+        // "Expired" and "Name" already exist above and are reused.
+        "Signing expiry": "Signaturablauf",
+        "Mirsa itself": "Mirsa selbst",
+        "Expiry unknown": "Ablaufdatum unbekannt",
+        "1 day left": "1 Tag übrig",
+        "%d days left": "noch %d Tage",
+        "≤3 days": "≤3 Tage",
+        "≤7 days": "≤7 Tage",
+        ">7 days": ">7 Tage",
+        "Unknown": "Unbekannt",
+        "Search apps or bundle ID": "Apps oder Bundle-ID suchen",
+        "Clear search": "Suche löschen",
+        "Nearest expiry": "Bald ablaufend",
+        "Recently added": "Zuletzt hinzugefügt",
+        "No apps match": "Keine passenden Apps",
+        "Try another name or bundle ID.": "Versuch es mit einem anderen Namen oder einer anderen Bundle-ID.",
+        "No apps in this group": "Keine Apps in dieser Gruppe",
+        "Only Mirsa itself is in this group.": "Nur Mirsa selbst gehört zu dieser Gruppe.",
+        "No apps match this filter.": "Keine Apps passen zu diesem Filter.",
+        "Show all apps": "Alle Apps anzeigen",
         // i18n AR/DE 3.6.1 — German for existing Arabic call sites and newly wired strings.
         "Mac downloads are not supported yet": "Mac-Downloads werden noch nicht unterstützt",
         "Apple needs a verification code. Enter the code you received.": "Apple braucht einen Bestätigungscode. Gib den Code ein, den du erhalten hast.",

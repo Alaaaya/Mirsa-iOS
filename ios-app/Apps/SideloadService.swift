@@ -536,6 +536,23 @@ enum SideloadService {
         if rc != 0 { throw SideloadError.message(e ?? "Signing failed") }
     }
 
+    /// Reads ExpirationDate from the installed app's embedded.mobileprovision. BLOCKS.
+    static func installedProvisionExpiry(bundleID: String) throws -> Date {
+        let result = try devTool("app_provision", arg: bundleID)
+        guard let dict = result as? [String: Any] else {
+            throw SideloadError.message("Could not read embedded.mobileprovision from the installed app.")
+        }
+        let raw: Double?
+        if let n = dict["expires"] as? Double { raw = n }
+        else if let n = dict["expires"] as? Int { raw = Double(n) }
+        else if let n = dict["expires"] as? NSNumber { raw = n.doubleValue }
+        else { raw = nil }
+        guard let raw, raw.isFinite, raw > 0 else {
+            throw SideloadError.message("embedded.mobileprovision has no ExpirationDate")
+        }
+        return Date(timeIntervalSince1970: raw)
+    }
+
     /// Device tools (battery, storage, profiles, crash logs, Media files). BLOCKS.
     static func devTool(_ kind: String, arg: String = "", outPath: String = "") throws -> Any? {
         var out: UnsafeMutablePointer<CChar>? = nil

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Run every Mirsa Multitask, Motion and German localization XCTest on iOS Simulator (portable on Linux).
+"""Run every Mirsa Multitask, Motion, Real-Apps search/sort, German localization and Wave 1 theme XCTest on iOS Simulator (portable XCTest on Linux).
 
-Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift and
-ios-app/Apps/MirsaMotionCore.swift with tests/MirsaMultitaskTests.swift and
-tests/MirsaMotionTests.swift, plus the production localization helpers with
-tests/GermanLocalization361Tests.swift, the five-theme token suite and the pre-install
-diagnostics suite. No app host or network needed. (The branch-only Multitask compile
-check workflow is the repo's simulator test gate for feature branches, so it runs all
-five suites.)"""
+Compiles the exact production models ios-app/Apps/MirsaMultitaskCore.swift,
+ios-app/Apps/MirsaMotionCore.swift and ios-app/Apps/AppsSearchSort.swift with
+tests/MirsaMultitaskTests.swift, tests/MirsaMotionTests.swift and
+tests/AppsSearchSortTests.swift, plus the production localization helpers with
+tests/GermanLocalization361Tests.swift. Theme XCTest needs SwiftUI and runs on the
+macOS Simulator only; the pre-install diagnostics XCTest needs CryptoKit and also
+runs on the macOS Simulator only. No app host or network needed. (The branch-only
+Multitask compile check workflow is the repo's simulator test gate for feature
+branches, so it runs every model suite listed here.)"""
 import json
 import os
 from pathlib import Path
@@ -23,6 +25,11 @@ TARGET = "MirsaMultitaskTests"
 MOTION_TESTS = ROOT / "tests/MirsaMotionTests.swift"
 MOTION_MODEL = ROOT / "ios-app/Apps/MirsaMotionCore.swift"
 MOTION_TARGET = "MirsaMotionTests"
+# Real Apps search, sort and signing-expiry buckets (stacked feature). Foundation-only
+# model, no ManagedApp: the bridge lives in ExpiryDashboardView.swift.
+SEARCH_TESTS = ROOT / "tests/AppsSearchSortTests.swift"
+SEARCH_MODEL = ROOT / "ios-app/Apps/AppsSearchSort.swift"
+SEARCH_TARGET = "AppsSearchSortTests"
 GERMAN_TESTS = ROOT / "tests/GermanLocalization361Tests.swift"
 GERMAN_TARGET = "GermanLocalization361Tests"
 # Wave 2 pre-install signing diagnostics + streamed IPA SHA-256 tests.
@@ -56,11 +63,13 @@ def theme_available():
 
 
 def test_inventory():
-    """(test class, test name) for every Multitask, Motion, German localization,
-    Wave 1 theme and pre-install diagnostics XCTest."""
+    """(test class, test name) for every Multitask, Motion, search/sort, German
+    localization, Wave 1 theme and pre-install diagnostics XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
+    if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
+        pairs += [(SEARCH_TARGET, name) for name in test_names(SEARCH_TESTS)]
     if GERMAN_TESTS.is_file():
         pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
     if diagnostics_available():
@@ -69,7 +78,7 @@ def test_inventory():
         pairs += [(THEME_TARGET, name) for name in test_names(THEME_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion/german/theme/diagnostics XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/search/german/theme/diagnostics XCTest inventory")
     return pairs
 
 
@@ -77,6 +86,8 @@ def model_sources():
     sources = [MODEL, TESTS]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         sources += [MOTION_MODEL, MOTION_TESTS]
+    if SEARCH_TESTS.is_file() and SEARCH_MODEL.is_file():
+        sources += [SEARCH_MODEL, SEARCH_TESTS]
     return sources
 
 
@@ -298,7 +309,7 @@ def run_portable(names):
         extra = os.environ.get("SWIFTC_FLAGS", "").split()
         subprocess.run([os.environ.get("SWIFTC", "swiftc"), *extra, *map(str, sources),
                         str(main), "-o", str(executable)], cwd=ROOT, check=True)
-        print(f"Portable XCTest: all {len(names)} multitask/motion/german cases compiled and run", flush=True)
+        print(f"Portable XCTest: all {len(names)} multitask/motion/search/german cases compiled and run", flush=True)
         subprocess.run([str(executable)], cwd=ROOT, check=True)
 
 
