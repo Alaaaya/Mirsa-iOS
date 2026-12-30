@@ -180,6 +180,7 @@ struct MirsaAICircleButton: View {
 
     var body: some View {
         let selected = selection == item.tab
+        let lightChrome = light || MirsaTheme.current.isLight
         return Button {
             withAnimation(MirsaMotion.resolved(MirsaMotion.select, reduceMotion: reduceMotion)) { selection = item.tab }
         } label: {
@@ -203,19 +204,20 @@ struct MirsaAICircleButton: View {
                     }
                 Text(item.title)
                     .font(MirsaFont.tabLabel)
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.55)
                     .allowsTightening(true)
             }
-            .foregroundStyle(light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
+            .foregroundStyle(lightChrome ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if #available(iOS 26.0, *) {
                     // The native circular surface below supplies the selection.
                 } else if selected {
                     Circle()
-                        .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
-                        .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                        .fill((lightChrome ? Color.black : Color.white).opacity(lightChrome ? 0.06 : 0.14))
+                        .overlay(Circle().strokeBorder((lightChrome ? Color.black : Color.white).opacity(lightChrome ? 0.06 : 0.12), lineWidth: 0.5))
                 }
             }
             .contentShape(Circle())
@@ -224,7 +226,7 @@ struct MirsaAICircleButton: View {
         .frame(width: MirsaTabBarMetrics.height, height: MirsaTabBarMetrics.height)
         // No clipShape here: the glass and the selection fill are already
         // circles, and clipping cut off the unread badge at the top edge.
-        .modifier(MirsaDockGlass(shape: Circle(), light: light,
+        .modifier(MirsaDockGlass(shape: Circle(), light: lightChrome,
                                  glassID: glassNamespace == nil ? nil : "mirsa-dock-ai", glassNamespace: glassNamespace))
         .buttonStyle(.mirsaPress)
         .accessibilityElement(children: .ignore)

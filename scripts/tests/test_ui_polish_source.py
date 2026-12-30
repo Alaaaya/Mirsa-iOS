@@ -23,6 +23,10 @@ check("Font.system(.largeTitle" in design, "page title should follow Dynamic Typ
 
 tools = (ROOT / "ios-app/Apps/ToolsTab.swift").read_text()
 check("MirsaPalette.onAccent" in tools, "Tools selected segment must use onAccent")
+dock = (ROOT / "ios-app/ContentView.swift").read_text()
+check("light: lightWindow" in dock, "dock overlay must follow the window light appearance")
+ai = (ROOT / "ios-app/Apps/ExpandableGlassDock.swift").read_text()
+check("light || MirsaTheme.current.isLight" in ai, "Mirsa AI circle must use dark ink on light themes")
 
 chip = (ROOT / "ios-app/Apps/StoreRedesign.swift").read_text()
 check("selected ? MirsaPalette.onAccent" in chip, "store chip selected text must use onAccent")

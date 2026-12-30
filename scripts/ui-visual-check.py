@@ -64,6 +64,10 @@ def coverage_from_names(names: list[str]) -> dict:
         parts = stem.split("-")
         if parts and parts[0] in {"ar", "en"}:
             languages.add(parts[0])
+        if "-ar-" in f"-{stem}-":
+            languages.add("ar")
+        if "-en-" in f"-{stem}-":
+            languages.add("en")
         for theme in ("liquid", "classic", "porcelainGold", "arcticGlass", "obsidianInk", "sagePaper", "warmCopper"):
             if theme in stem:
                 themes.add(theme)

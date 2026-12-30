@@ -762,7 +762,7 @@ struct ContentView: View {
                 // Own view: only the dock observes MirsaDockState. The root used to,
                 // so every expansion-height write (measured while the dock card
                 // animates) re-evaluated the whole six-tab host.
-                MirsaDockOverlay(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightSourcesDock)
+                MirsaDockOverlay(selection: $vm.selectedTab, items: vm.tabBarConfig.dockItems(), light: lightWindow)
             }
         }
     }
