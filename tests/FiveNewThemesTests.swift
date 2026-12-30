@@ -100,6 +100,16 @@ final class FiveNewThemesTests: XCTestCase {
             assertContrast(4.5, skin.accentSoft, skin.bgTop, "\(name) accentSoft/bgTop")
             assertContrast(4.5, skin.accentSoft, skin.bgBottom, "\(name) accentSoft/bgBottom")
             assertContrast(4.5, skin.accentSoft, skin.card, "\(name) accentSoft/card")
+            // Accent and control tint (links, toggles, pickers) must also reach AA (4.5:1)
+            // on the page, on cards, and under onAccent text.
+            assertContrast(4.5, skin.accent, skin.card, "\(name) accent/card")
+            assertContrast(4.5, skin.accent, skin.bgTop, "\(name) accent/bgTop")
+            assertContrast(4.5, skin.accent, skin.bgBottom, "\(name) accent/bgBottom")
+            assertContrast(4.5, skin.tint, skin.card, "\(name) tint/card")
+            assertContrast(4.5, skin.tint, skin.bgTop, "\(name) tint/bgTop")
+            assertContrast(4.5, skin.tint, skin.bgBottom, "\(name) tint/bgBottom")
+            assertContrast(4.5, skin.onAccent, skin.accent, "\(name) onAccent/accent")
+            assertContrast(4.5, skin.onAccent, skin.tint, "\(name) onAccent/tint")
             // Status colours read on the page.
             assertContrast(4.5, skin.success, skin.bgTop, "\(name) success/bgTop")
             assertContrast(4.5, skin.warning, skin.bgTop, "\(name) warning/bgTop")
@@ -107,14 +117,34 @@ final class FiveNewThemesTests: XCTestCase {
         }
     }
 
+    func testWCAGNonTextControlBorderAndFocusRingForAllFiveThemes() {
+        // WCAG 1.4.11: non-text UI controls (field borders, focus rings, secondary buttons)
+        // need at least 3:1 against adjacent surfaces. Decorative stroke/strokeStrong stay
+        // subtle on purpose and are not used for interactive borders.
+        for skin in MirsaNewSkin.all {
+            let name = skin.theme.rawValue
+            assertContrast(3.0, skin.focusBorder, skin.card, "\(name) focusBorder/card")
+            assertContrast(3.0, skin.focusBorder, skin.cardTop, "\(name) focusBorder/cardTop")
+            assertContrast(3.0, skin.focusBorder, skin.cardRaised, "\(name) focusBorder/cardRaised")
+            assertContrast(3.0, skin.focusBorder, skin.bgTop, "\(name) focusBorder/bgTop")
+            assertContrast(3.0, skin.focusBorder, skin.bgBottom, "\(name) focusBorder/bgBottom")
+            assertContrast(3.0, skin.focusBorder, skin.sheet, "\(name) focusBorder/sheet")
+        }
+    }
+
     func testNamesAndDescriptionsLocalizedInAllFiveLanguages() {
         let languages: [AppLanguage] = [.english, .arabic, .german, .sorani, .kurmanji]
         let expectedEnglish = ["Porcelain Gold", "Arctic Glass", "Obsidian Ink", "Sage Paper", "Warm Copper"]
         let expectedArabic = ["خزف وذهب", "زجاج قطبي", "حبر ليلي", "مريمية وورق", "نحاس دافئ"]
-        let expectedGerman = ["Porzellan & Gold", "Arktis-Glas", "Obsidian-Tinte", "Salbei & Papier", "Warmes Kupfer"]
+        // German uses one hyphenated style for every theme (no mixed & / -).
+        let expectedGerman = ["Porzellan-Gold", "Arktis-Glas", "Obsidian-Tinte", "Salbei-Papier", "Warmes Kupfer"]
         XCTAssertEqual(newRawValues.map { MirsaTheme.from($0).localizedTitle(for: .english) }, expectedEnglish)
         XCTAssertEqual(newRawValues.map { MirsaTheme.from($0).localizedTitle(for: .arabic) }, expectedArabic)
         XCTAssertEqual(newRawValues.map { MirsaTheme.from($0).localizedTitle(for: .german) }, expectedGerman)
+        XCTAssertTrue(expectedGerman.allSatisfy { !$0.contains("&") })
+        // Sorani Kurdish: "مسی گەرم" (warm copper, adjective after noun), not "مس و گەرم".
+        XCTAssertEqual(MirsaTheme.from("warmCopper").localizedTitle(for: .sorani), "مسی گەرم")
+        XCTAssertFalse(newRawValues.map { MirsaTheme.from($0).localizedTitle(for: .sorani) }.contains("مس و گەرم"))
         for language in languages {
             let titles = newRawValues.map { MirsaTheme.from($0).localizedTitle(for: language) }
             XCTAssertEqual(Set(titles).count, 5, "\(language.rawValue) titles must be distinct")

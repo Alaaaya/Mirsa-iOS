@@ -81,11 +81,13 @@ struct MirsaNewSkin: Equatable, Sendable {
     let button: [MirsaThemeRGB]
     let buttonShadow: MirsaThemeRGB
 
-    // Hairlines
+    // Hairlines (decorative only) and interactive control/focus border (WCAG 1.4.11 ≥ 3:1)
     let stroke: MirsaThemeRGB
     let strokeAlpha: Double
     let strokeStrong: MirsaThemeRGB
     let strokeStrongAlpha: Double
+    /// Full-opacity border / focus ring for interactive controls (≥ 3:1 against card, bgTop, bgBottom, cardRaised and sheet).
+    let focusBorder: MirsaThemeRGB
 
     // Status
     let success: MirsaThemeRGB
@@ -108,6 +110,7 @@ extension MirsaNewSkin {
     var sheetColor: Color { sheet.color }
     var strokeColor: Color { stroke.tint(strokeAlpha) }
     var strokeStrongColor: Color { strokeStrong.tint(strokeStrongAlpha) }
+    var focusBorderColor: Color { focusBorder.color }
     var textPrimaryColor: Color { textPrimary.color }
     var textSecondaryColor: Color { textSecondary.color }
     var textTertiaryColor: Color { textTertiary.color }
@@ -144,13 +147,14 @@ extension MirsaNewSkin {
         specularOpacity: 0.55, shadow: MirsaThemeRGB(hex: 0x2A2320), shadowOpacity: 0.10,
         textPrimary: MirsaThemeRGB(hex: 0x2A2320), textSecondary: MirsaThemeRGB(hex: 0x6B5E55),
         textTertiary: MirsaThemeRGB(hex: 0x6E6157),
-        accent: MirsaThemeRGB(hex: 0xA6831B), accent2: MirsaThemeRGB(hex: 0xC9A227),
+        accent: MirsaThemeRGB(hex: 0x7E6210), accent2: MirsaThemeRGB(hex: 0xC9A227),
         accentSoft: MirsaThemeRGB(hex: 0x7E6210), accentInk: MirsaThemeRGB(hex: 0x7E6210),
-        tint: MirsaThemeRGB(hex: 0xA6831B), onAccent: MirsaThemeRGB(hex: 0xFFFFFF),
+        tint: MirsaThemeRGB(hex: 0x7E6210), onAccent: MirsaThemeRGB(hex: 0xFFFFFF),
         button: [MirsaThemeRGB(hex: 0x8E6F10), MirsaThemeRGB(hex: 0x7A5E0D)],
         buttonShadow: MirsaThemeRGB(hex: 0xA6831B),
         stroke: MirsaThemeRGB(hex: 0xC9A227), strokeAlpha: 0.22,
         strokeStrong: MirsaThemeRGB(hex: 0xC9A227), strokeStrongAlpha: 0.42,
+        focusBorder: MirsaThemeRGB(hex: 0x7E6210),
         success: MirsaThemeRGB(hex: 0x2E7D5B), warning: MirsaThemeRGB(hex: 0x80600C),
         danger: MirsaThemeRGB(hex: 0xB4412E), dangerTint: MirsaThemeRGB(hex: 0xFBE8E4)
     )
@@ -167,13 +171,14 @@ extension MirsaNewSkin {
         specularOpacity: 0.60, shadow: MirsaThemeRGB(hex: 0x0E7AA6), shadowOpacity: 0.16,
         textPrimary: MirsaThemeRGB(hex: 0x0E2433), textSecondary: MirsaThemeRGB(hex: 0x3F5B6E),
         textTertiary: MirsaThemeRGB(hex: 0x4F6A7C),
-        accent: MirsaThemeRGB(hex: 0x0E7AA6), accent2: MirsaThemeRGB(hex: 0x0E86B8),
+        accent: MirsaThemeRGB(hex: 0x0B6E99), accent2: MirsaThemeRGB(hex: 0x0E86B8),
         accentSoft: MirsaThemeRGB(hex: 0x0B6E99), accentInk: MirsaThemeRGB(hex: 0x0B5E86),
-        tint: MirsaThemeRGB(hex: 0x0E86B8), onAccent: MirsaThemeRGB(hex: 0xFFFFFF),
+        tint: MirsaThemeRGB(hex: 0x0B6E99), onAccent: MirsaThemeRGB(hex: 0xFFFFFF),
         button: [MirsaThemeRGB(hex: 0x0E7AA6), MirsaThemeRGB(hex: 0x0B5E86)],
         buttonShadow: MirsaThemeRGB(hex: 0x0E7AA6),
         stroke: MirsaThemeRGB(hex: 0x5E9FC4), strokeAlpha: 0.30,
         strokeStrong: MirsaThemeRGB(hex: 0x3E86AE), strokeStrongAlpha: 0.55,
+        focusBorder: MirsaThemeRGB(hex: 0x0B5E86),
         success: MirsaThemeRGB(hex: 0x147A5C), warning: MirsaThemeRGB(hex: 0x9A6408),
         danger: MirsaThemeRGB(hex: 0xB83A3A), dangerTint: MirsaThemeRGB(hex: 0xFBE7E7)
     )
@@ -197,6 +202,7 @@ extension MirsaNewSkin {
         buttonShadow: MirsaThemeRGB(hex: 0x14B8A6),
         stroke: MirsaThemeRGB(hex: 0x2DD4BF), strokeAlpha: 0.16,
         strokeStrong: MirsaThemeRGB(hex: 0x2DD4BF), strokeStrongAlpha: 0.34,
+        focusBorder: MirsaThemeRGB(hex: 0x5EEAD4),
         success: MirsaThemeRGB(hex: 0x4ADE80), warning: MirsaThemeRGB(hex: 0xFBBF24),
         danger: MirsaThemeRGB(hex: 0xF87171), dangerTint: MirsaThemeRGB(hex: 0x3A1618)
     )
@@ -220,6 +226,7 @@ extension MirsaNewSkin {
         buttonShadow: MirsaThemeRGB(hex: 0x2F6B4F),
         stroke: MirsaThemeRGB(hex: 0x2F6B4F), strokeAlpha: 0.16,
         strokeStrong: MirsaThemeRGB(hex: 0x2F6B4F), strokeStrongAlpha: 0.32,
+        focusBorder: MirsaThemeRGB(hex: 0x2F6B4F),
         success: MirsaThemeRGB(hex: 0x2E7D4F), warning: MirsaThemeRGB(hex: 0x8A6410),
         danger: MirsaThemeRGB(hex: 0xA63D33), dangerTint: MirsaThemeRGB(hex: 0xF6E4E0)
     )
@@ -243,6 +250,7 @@ extension MirsaNewSkin {
         buttonShadow: MirsaThemeRGB(hex: 0xB87333),
         stroke: MirsaThemeRGB(hex: 0xD98E4A), strokeAlpha: 0.20,
         strokeStrong: MirsaThemeRGB(hex: 0xD98E4A), strokeStrongAlpha: 0.38,
+        focusBorder: MirsaThemeRGB(hex: 0xE8B37A),
         success: MirsaThemeRGB(hex: 0x7FD8A0), warning: MirsaThemeRGB(hex: 0xF2C14E),
         danger: MirsaThemeRGB(hex: 0xFF8A80), dangerTint: MirsaThemeRGB(hex: 0x3B1C18)
     )
@@ -268,7 +276,7 @@ extension MirsaTheme {
     func localizedTitle(for language: AppLanguage) -> String {
         switch self {
         case .porcelainGold:
-            return fiveThemeText(language, en: "Porcelain Gold", ar: "خزف وذهب", de: "Porzellan & Gold",
+            return fiveThemeText(language, en: "Porcelain Gold", ar: "خزف وذهب", de: "Porzellan-Gold",
                                  ckb: "پۆرسەلان و ئاڵتون", kmr: "Porselen û Zêr")
         case .arcticGlass:
             return fiveThemeText(language, en: "Arctic Glass", ar: "زجاج قطبي", de: "Arktis-Glas",
@@ -277,11 +285,11 @@ extension MirsaTheme {
             return fiveThemeText(language, en: "Obsidian Ink", ar: "حبر ليلي", de: "Obsidian-Tinte",
                                  ckb: "مەرەکەبی شەوانی", kmr: "Murekeba Şevê")
         case .sagePaper:
-            return fiveThemeText(language, en: "Sage Paper", ar: "مريمية وورق", de: "Salbei & Papier",
+            return fiveThemeText(language, en: "Sage Paper", ar: "مريمية وورق", de: "Salbei-Papier",
                                  ckb: "مەریوانی و کاغەز", kmr: "Mêriyok û Kaxez")
         case .warmCopper:
             return fiveThemeText(language, en: "Warm Copper", ar: "نحاس دافئ", de: "Warmes Kupfer",
-                                 ckb: "مس و گەرم", kmr: "Sifirê Germ")
+                                 ckb: "مسی گەرم", kmr: "Sifirê Germ")
         default:
             return title
         }

@@ -38,7 +38,12 @@ struct AuroraBackground: View {
         case .onyx: MirsaSkinBackground(theme: .onyx)
         case .vibrant: MirsaSkinBackground(theme: .vibrant)
         case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
-            if let skin = MirsaNewSkin.of(MirsaTheme.from(theme)) { MirsaNewSkinBackground(skin: skin) }
+            if let skin = MirsaNewSkin.of(MirsaTheme.from(theme)) {
+                MirsaNewSkinBackground(skin: skin)
+            } else {
+                // Safe fallback: never leave the window blank if a Wave 1 token row is missing.
+                LiquidBackground(paused: paused || MirsaUITestHarness.active)
+            }
         case .classic: classic
         }
     }

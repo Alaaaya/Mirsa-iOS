@@ -143,6 +143,14 @@ enum MirsaPalette {
         default: return Color.white.opacity(0.16)
         }
     }
+    /// Border / focus ring for interactive controls: the Wave 1 themes use their
+    /// full-opacity `focusBorder` (WCAG 1.4.11, ≥ 3:1 on cards and page); legacy themes
+    /// keep their existing strong hairline so nothing changes for them. Decorative
+    /// hairlines stay on `stroke` / `strokeStrong`.
+    static var controlBorder: Color {
+        if let s = newSkin { return s.focusBorderColor }
+        return strokeStrong
+    }
 
     /// Projects page hero cards (patch #5/#6): saturated gradients drawn under
     /// the glass, so the glass/blur stay; Classic theme keeps the tint gradient.
@@ -581,11 +589,23 @@ struct MirsaSecondaryButtonStyle: ButtonStyle {
                 if skin == .skyGlass { MirsaSkinGloss(shape: Capsule()).opacity(0.5) }
             }
             .overlay(Capsule().strokeBorder(skin == .pearl ? MirsaSkinTokens.Pearl.lavender.opacity(0.7)
-                                            : (skin == .vibrant ? MirsaSkinTokens.Vibrant.violet.opacity(0.28) : MirsaPalette.strokeStrong), lineWidth: 1))
+                                            : (skin == .vibrant ? MirsaSkinTokens.Vibrant.violet.opacity(0.28) : MirsaPalette.controlBorder), lineWidth: 1))
             .opacity(enabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(MirsaMotion.press, value: configuration.isPressed)
             .contentShape(Capsule())
+    }
+}
+
+extension View {
+    /// Interactive border / focus ring for text fields and controls. Only the five Wave 1
+    /// themes add it; legacy themes keep their current field look untouched.
+    @ViewBuilder func mirsaControlBorder(_ shape: RoundedRectangle, lineWidth: CGFloat = 1) -> some View {
+        if MirsaNewSkin.of(MirsaTheme.current) != nil {
+            overlay(shape.strokeBorder(MirsaPalette.controlBorder, lineWidth: lineWidth).allowsHitTesting(false))
+        } else {
+            self
+        }
     }
 }
 

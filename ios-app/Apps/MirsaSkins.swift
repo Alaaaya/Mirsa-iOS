@@ -435,7 +435,12 @@ struct MirsaSkinBackground: View {
             case .onyx: OnyxBackdrop(size: size)
             case .vibrant: VibrantBackdrop(size: size)
             case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
-                if let skin = MirsaNewSkin.of(theme) { MirsaNewSkinBackdrop(skin: skin, size: size) }
+                if let skin = MirsaNewSkin.of(theme) {
+                    MirsaNewSkinBackdrop(skin: skin, size: size)
+                } else {
+                    // Safe fallback: a missing Wave 1 token row still paints a full backdrop.
+                    SkyGlassBackdrop(size: size)
+                }
             default: SkyGlassBackdrop(size: size)
             }
         }
