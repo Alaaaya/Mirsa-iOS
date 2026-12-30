@@ -17,24 +17,32 @@ struct PersonalCertificateManagerView: View {
                         Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.sheetTitle)
                         Text(personalText("The selected certificate is used for signing. Dates come from the files on this device; they do not prove the certificate is valid or unrevoked.",
                                           "الشهادة المحددة هي اللي بتوقّع. التواريخ من الملفات على جهازك، وما بتثبت إنو الشهادة صالحة أو مو ملغاة."))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                         if identities.isEmpty {
-                            Text(personalText("No saved certificates yet.", "ما في شهادات محفوظة.")).font(.footnote).foregroundStyle(.secondary)
+                            Text(personalText("No saved certificates yet.", "ما في شهادات محفوظة."))
+                                .font(.footnote)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                         }
                         ForEach(identities) { item in
                             HStack(alignment: .top, spacing: 12) {
                                 Button { choose(item) } label: {
                                     HStack(alignment: .top, spacing: 12) {
                                         Image(systemName: item.id == selectedID ? "checkmark.circle.fill" : "circle")
-                                            .font(.title3).foregroundStyle(item.id == selectedID ? Color.green : Color.secondary)
+                                            .font(.title3).foregroundStyle(item.id == selectedID ? Color.green : MirsaPalette.textTertiary)
                                         VStack(alignment: .leading, spacing: 3) {
                                             Text(item.name).font(.headline).lineLimit(2)
-                                            Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(.secondary)
-                                            Text(item.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                                            if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(.secondary) }
+                                            Text(tr("Team ID: ", "معرّف الفريق: ") + MirsaBidi.isolateLTR(item.teamID))
+                                                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+                                            Text(MirsaBidi.isolateLTR(item.bundleID))
+                                                .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
+                                                .lineLimit(1)
+                                                .truncationMode(.middle)
+                                                .mirsaLTRIdentifier()
+                                            if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
                                             if let e = item.expiry {
                                                 Text(personalText("Local expiry date: ", "تاريخ الانتهاء المحلي: ") + e.formatted(date: .abbreviated, time: .omitted))
-                                                    .font(.caption2).foregroundStyle(.secondary)
+                                                    .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                                             }
                                         }
                                         Spacer(minLength: 0)

@@ -871,6 +871,17 @@ enum MirsaBidi {
         if value.hasPrefix(lri) && value.hasSuffix(pdi) { return value }
         return lri + value + pdi
     }
+
+    /// Keep filenames, addresses and similar tokens left-to-right inside Arabic copy.
+    static func isolateTokens(_ text: String, _ tokens: [String]) -> String {
+        var result = text
+        for token in tokens where !token.isEmpty {
+            let isolated = isolateLTR(token)
+            if result.contains(isolated) { continue }
+            result = result.replacingOccurrences(of: token, with: isolated)
+        }
+        return result
+    }
 }
 
 struct MirsaOptionalLTR: ViewModifier {

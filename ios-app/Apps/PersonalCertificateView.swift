@@ -1280,7 +1280,7 @@ struct PersonalCertificateView: View {
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
-            Text(item.bundleID).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
+            Text(MirsaBidi.isolateLTR(item.bundleID)).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1).truncationMode(.middle).mirsaLTRIdentifier()
             if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
             if let e = item.expiry {
                 Text(personalText("Local expiry date: ", "تاريخ الانتهاء المحلي: ") + e.formatted(date: .abbreviated, time: .omitted))

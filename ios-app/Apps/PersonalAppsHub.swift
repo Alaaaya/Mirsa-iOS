@@ -616,7 +616,12 @@ struct PersonalAppsHub: View {
                             .frame(width: 64, height: 64)
                             .background(MirsaPalette.accentGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.m, style: .continuous))
                             .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
-                        Text(personalText("Signing certificates", "شهادات التوقيع")).font(MirsaFont.cardTitle)
+                        Text(personalText("Signing certificates", "شهادات التوقيع"))
+                            .font(MirsaFont.cardTitle)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
                     .background(MirsaPalette.certificatesGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
                     .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.certificatesTop)
@@ -625,7 +630,12 @@ struct PersonalAppsHub: View {
                 Button { showSignedApps = true } label: {
                     VStack(spacing: MirsaSpacing.s) {
                         signedAppsStack
-                        Text(signedAppsCardTitle).font(MirsaFont.cardTitle)
+                        Text(signedAppsCardTitle)
+                            .font(MirsaFont.cardTitle)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
                     }.frame(maxWidth: .infinity).padding(MirsaSpacing.card)
                     .background(MirsaPalette.signedAppsGradient, in: RoundedRectangle(cornerRadius: MirsaRadius.l, style: .continuous))
                     .appsGlass(cornerRadius: MirsaRadius.l, tint: MirsaPalette.signedAppsTop)
@@ -637,10 +647,18 @@ struct PersonalAppsHub: View {
             if library.apps.isEmpty {
                 VStack(spacing: MirsaSpacing.s) {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 40, weight: .regular)).foregroundStyle(MirsaPalette.accentSoft)
-                    Text(personalText("Your personal library starts here", "مكتبتك الخاصة بتبدأ هون")).font(MirsaFont.cardTitle).multilineTextAlignment(.center)
+                    Text(personalText("Your personal library starts here", "مكتبتك الخاصة بتبدأ هون"))
+                        .font(MirsaFont.cardTitle)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(personalText("Import an IPA, then open it to edit and sign. Nothing is installed automatically.",
                               "استورد IPA وافتحه لتعدّله وتوقّعه. ما بينثبت شي تلقائياً."))
-                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
+                        .font(.footnote)
+                        .foregroundStyle(MirsaPalette.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
                 }.frame(maxWidth: .infinity).padding(MirsaSpacing.xl).appsGlass(cornerRadius: MirsaRadius.l)
                 .mirsaAppear(delay: 0.05)
             }

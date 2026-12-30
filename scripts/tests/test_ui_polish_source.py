@@ -48,6 +48,18 @@ check("preferredColorScheme(MirsaPalette.scheme)" in palette, "install log must 
 hub = (ROOT / "ios-app/Apps/PersonalAppsHub.swift").read_text()
 check("Color.white.opacity(0.75)" not in hub, "project chips still use white text")
 check(".white.opacity(0.5)" not in hub, "selection circle still uses translucent white")
+check("Signing certificates" in hub and "lineLimit(2)" in hub, "project card titles must wrap instead of truncating")
+check("Nothing is installed automatically." in hub and "lineLimit(4)" in hub, "projects empty state must wrap the full footnote")
+
+style = (ROOT / "ios-app/Apps/MirsaStyle.swift").read_text()
+check("foregroundStyle(MirsaPalette.textPrimary)" in style, "mirsaScreen must keep Form text on the theme primary color")
+
+certs = (ROOT / "ios-app/Apps/PersonalCertificateManagerView.swift").read_text()
+check("foregroundStyle(.secondary)" not in certs, "certificate manager must not use system secondary text")
+check("mirsaLTRIdentifier()" in certs, "certificate bundle IDs must stay LTR")
+
+loopback = (ROOT / "ios-app/Apps/MirsaLoopbackSettings.swift").read_text()
+check("Loopback.yaml" in loopback and "isolateTokens" in loopback, "Loopback filenames must stay LTR inside Arabic copy")
 
 visual = (ROOT / "uitests/MirsaUIPolishVisualUITests.swift").read_text()
 check("testCaptureMainPagesArabicAndEnglish" in visual, "visual UI test missing Arabic/English capture")

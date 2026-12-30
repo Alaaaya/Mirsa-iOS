@@ -10,6 +10,10 @@ final class MirsaUIPolishTests: XCTestCase {
         let already = MirsaBidi.isolateLTR("TEAMID123")
         XCTAssertEqual(MirsaBidi.isolateLTR(already), already)
         XCTAssertEqual(MirsaBidi.isolateLTR(""), "")
+        XCTAssertEqual(
+            MirsaBidi.isolateTokens("خلّي ملف Loopback.yaml الموجود عندك.", ["Loopback.yaml"]),
+            "خلّي ملف \u{2066}Loopback.yaml\u{2069} الموجود عندك."
+        )
     }
 
     func testArabicTextDirectionStaysRTLWhileIdentifiersStayLTR() {
