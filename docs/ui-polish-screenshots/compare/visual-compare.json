@@ -29,9 +29,9 @@
     "iPhone18Pro-ar-warmCopper-settings.png",
     "iPhone18Pro-en-arcticGlass-apps.png",
     "iPhone18Pro-en-arcticGlass-settings.png",
-    "iPhone18Pro-en-liquid-apps-axl.png",
     "iPhone18Pro-en-liquid-certificates.png",
     "iPhone18Pro-en-liquid-discovery.png",
+    "iPhone18Pro-en-liquid-more.png",
     "iPhone18Pro-en-liquid-settings-axl.png",
     "iPhone18Pro-en-liquid-settings.png",
     "iPhone18Pro-en-liquid-sources.png",
@@ -196,7 +196,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-arcticGlass-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-arcticGlass-settings.png",
       "beforeBytes": 1792136,
-      "afterBytes": 1788868,
+      "afterBytes": 1785192,
       "beforeSize": [
         1206,
         2622
@@ -213,7 +213,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-apps-axl.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-apps-axl.png",
       "beforeBytes": 2293539,
-      "afterBytes": 2297749,
+      "afterBytes": 2293364,
       "beforeSize": [
         1206,
         2622
@@ -247,7 +247,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-certificates.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-certificates.png",
       "beforeBytes": 2068105,
-      "afterBytes": 2068079,
+      "afterBytes": 2069840,
       "beforeSize": [
         1206,
         2622
@@ -315,7 +315,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-more.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-more.png",
       "beforeBytes": 2291505,
-      "afterBytes": 2291259,
+      "afterBytes": 2291037,
       "beforeSize": [
         1206,
         2622
@@ -332,7 +332,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-settings-axl.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-settings-axl.png",
       "beforeBytes": 1220249,
-      "afterBytes": 1220255,
+      "afterBytes": 1208810,
       "beforeSize": [
         1206,
         2622
@@ -349,7 +349,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-liquid-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-liquid-settings.png",
       "beforeBytes": 1226355,
-      "afterBytes": 1227166,
+      "afterBytes": 1228326,
       "beforeSize": [
         1206,
         2622
@@ -468,7 +468,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-porcelainGold-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-porcelainGold-settings.png",
       "beforeBytes": 1141192,
-      "afterBytes": 1142593,
+      "afterBytes": 1133583,
       "beforeSize": [
         1206,
         2622
@@ -502,7 +502,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-ar-sagePaper-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-ar-sagePaper-settings.png",
       "beforeBytes": 1086348,
-      "afterBytes": 1087022,
+      "afterBytes": 1079903,
       "beforeSize": [
         1206,
         2622
@@ -570,7 +570,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-arcticGlass-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-arcticGlass-settings.png",
       "beforeBytes": 1800870,
-      "afterBytes": 1794432,
+      "afterBytes": 1783550,
       "beforeSize": [
         1206,
         2622
@@ -587,7 +587,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-apps-axl.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-apps-axl.png",
       "beforeBytes": 2287882,
-      "afterBytes": 2290369,
+      "afterBytes": 2287882,
       "beforeSize": [
         1206,
         2622
@@ -596,7 +596,7 @@
         1206,
         2622
       ],
-      "identical": false,
+      "identical": true,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-liquid-apps-axl.png"
     },
@@ -621,7 +621,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-certificates.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-certificates.png",
       "beforeBytes": 2088228,
-      "afterBytes": 2088111,
+      "afterBytes": 2089694,
       "beforeSize": [
         1206,
         2622
@@ -689,7 +689,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-more.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-more.png",
       "beforeBytes": 2291921,
-      "afterBytes": 2291921,
+      "afterBytes": 2327916,
       "beforeSize": [
         1206,
         2622
@@ -698,7 +698,7 @@
         1206,
         2622
       ],
-      "identical": true,
+      "identical": false,
       "sizeChanged": false,
       "name": "iPhone18Pro-en-liquid-more.png"
     },
@@ -706,7 +706,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-settings-axl.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-settings-axl.png",
       "beforeBytes": 1200400,
-      "afterBytes": 1200443,
+      "afterBytes": 1182368,
       "beforeSize": [
         1206,
         2622
@@ -723,7 +723,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-liquid-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-liquid-settings.png",
       "beforeBytes": 1211940,
-      "afterBytes": 1213071,
+      "afterBytes": 1215379,
       "beforeSize": [
         1206,
         2622
@@ -842,7 +842,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-porcelainGold-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-porcelainGold-settings.png",
       "beforeBytes": 1155426,
-      "afterBytes": 1158028,
+      "afterBytes": 1144342,
       "beforeSize": [
         1206,
         2622
@@ -876,7 +876,7 @@
       "before": "docs/ui-polish-screenshots/before/iPhone18Pro-en-sagePaper-settings.png",
       "after": "docs/ui-polish-screenshots/after/iPhone18Pro-en-sagePaper-settings.png",
       "beforeBytes": 1098187,
-      "afterBytes": 1099060,
+      "afterBytes": 1085675,
       "beforeSize": [
         1206,
         2622

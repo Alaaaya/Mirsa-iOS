@@ -4,7 +4,9 @@ Real `xcrun simctl io … screenshot` PNGs. Not web mockups.
 
 ## Builds
 - BEFORE: `mirsa69-hark-themes` at `0629c6dd9b2ecf8f8efdd6801e49652a457471f6`, with a temporary uncommitted compile-only main-actor hop so the app could launch on Xcode 27.2. Base branch was not committed or pushed.
-- AFTER: `cursor/ui-polish-visual-check-7e6e` at `e02fc046d10073422cae24ba02f496089b9f5345` (recaptured after light-theme AI dock contrast and large-type tab label fixes).
+- AFTER base set: `cursor/ui-polish-visual-check-7e6e` at `60cb31b4`, after the light-theme AI dock contrast and large-type tab label fixes.
+- AFTER targeted recapture: `be4792c64d9d5fa3731343a44d7e7eb28359ffe6`, built from `12fc1f434bc0b3aa3a4b3a366cc0167aad7b2b5a`. Recaptured only Projects, certificates, settings, and accessibility-extra-large apps/settings after project wrapping, Form contrast, and the dock Dynamic Type cap.
+- Discovery and Setup AFTER shots still predate `1fb4e81c`, which raises Discovery placeholder/Search contrast and the Setup footnote.
 
 ## Devices
 - iPhone: simulator name `iPhone 27.2`, device type iPhone 18 Pro, iOS 27.2. Files prefixed `iPhone18Pro-`.
@@ -18,3 +20,11 @@ Large Dynamic Type files use suffix `-axl` after `xcrun simctl ui … content_si
 
 ## Naming
 `{device}-{lang}-{theme}-{page}.png`
+
+## Recaptured after `12fc1f43`
+- `iPhone18Pro-{en,ar}-liquid-more.png`
+- `iPhone18Pro-{en,ar}-liquid-certificates.png`
+- `iPhone18Pro-{en,ar}-{liquid,porcelainGold,sagePaper,arcticGlass}-settings.png`
+- `iPhone18Pro-{en,ar}-liquid-{apps,settings}-axl.png`
+
+The other AFTER files remain from `60cb31b4`.
