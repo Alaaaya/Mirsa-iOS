@@ -6,9 +6,10 @@ ios-app/Apps/MirsaMotionCore.swift and ios-app/Apps/AppsSearchSort.swift with
 tests/MirsaMultitaskTests.swift, tests/MirsaMotionTests.swift and
 tests/AppsSearchSortTests.swift, plus the production localization helpers with
 tests/GermanLocalization361Tests.swift. Theme XCTest needs SwiftUI and runs on the
-macOS Simulator only. No app host or network needed. (The branch-only Multitask
-compile check workflow is the repo's simulator test gate for feature branches,
-so it runs every model suite listed here.)"""
+macOS Simulator only; the pre-install diagnostics XCTest needs CryptoKit and also
+runs on the macOS Simulator only. No app host or network needed. (The branch-only
+Multitask compile check workflow is the repo's simulator test gate for feature
+branches, so it runs every model suite listed here.)"""
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,14 @@ SEARCH_MODEL = ROOT / "ios-app/Apps/AppsSearchSort.swift"
 SEARCH_TARGET = "AppsSearchSortTests"
 GERMAN_TESTS = ROOT / "tests/GermanLocalization361Tests.swift"
 GERMAN_TARGET = "GermanLocalization361Tests"
+# Wave 2 pre-install signing diagnostics + streamed IPA SHA-256 tests.
+# IPASHA256.swift imports CryptoKit (Apple-only), so this suite joins the
+# macOS iOS-Simulator run only, like the themes suite.
+DIAGNOSTICS_TESTS = ROOT / "tests/PreInstallDiagnosticsTests.swift"
+DIAGNOSTICS_CORE = ROOT / "ios-app/Apps/PreInstallDiagnostics.swift"
+DIAGNOSTICS_SHA = ROOT / "ios-app/Apps/IPASHA256.swift"
+DIAGNOSTICS_TARGET = "PreInstallDiagnosticsTests"
+
 # Wave 1 five-theme tokens + WCAG contrast / localization tests. MirsaFiveThemes.swift imports
 # SwiftUI, so this suite compiles and runs on the macOS iOS-Simulator runner only.
 THEME_TESTS = ROOT / "tests/FiveNewThemesTests.swift"
@@ -42,13 +51,20 @@ def test_names(path=TESTS):
     return re.findall(r"^    func (test\w+)\(", path.read_text(), re.MULTILINE)
 
 
+def diagnostics_available():
+    """Pre-install diagnostics XCTest needs CryptoKit, so macOS Simulator runs it."""
+    return (DIAGNOSTICS_TESTS.is_file() and DIAGNOSTICS_CORE.is_file()
+            and DIAGNOSTICS_SHA.is_file() and platform.system() == "Darwin")
+
+
 def theme_available():
     """Wave 1 theme XCTest needs SwiftUI/UIKit, so it is part of the macOS Simulator run only."""
     return THEME_TESTS.is_file() and THEME_MODEL.is_file() and platform.system() == "Darwin"
 
 
 def test_inventory():
-    """(test class, test name) for every Multitask, Motion, search/sort, German localization and Wave 1 theme XCTest."""
+    """(test class, test name) for every Multitask, Motion, search/sort, German
+    localization, Wave 1 theme and pre-install diagnostics XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
@@ -56,11 +72,13 @@ def test_inventory():
         pairs += [(SEARCH_TARGET, name) for name in test_names(SEARCH_TESTS)]
     if GERMAN_TESTS.is_file():
         pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
+    if diagnostics_available():
+        pairs += [(DIAGNOSTICS_TARGET, name) for name in test_names(DIAGNOSTICS_TESTS)]
     if theme_available():
         pairs += [(THEME_TARGET, name) for name in test_names(THEME_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion/search/german/theme XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/search/german/theme/diagnostics XCTest inventory")
     return pairs
 
 
@@ -106,6 +124,22 @@ def german_sources(directory):
             ROOT / "ios-app/Apps/MirsaTrExtra.swift", ROOT / "ios-app/Apps/MirsaTrForge.swift"]
 
 
+def diagnostics_sources(directory):
+    """Compile the pre-install diagnostics XCTest against its two production files.
+
+    PreInstallDiagnostics.swift is pure Foundation and IPASHA256.swift needs only
+    CryptoKit; the test's `@testable import Mirsa` is stripped so it runs without
+    an app host, matching the German suite.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    tests = DIAGNOSTICS_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("PreInstallDiagnosticsTests import could not be stripped")
+    (directory / "PreInstallDiagnosticsTests.swift").write_text(tests)
+    return [DIAGNOSTICS_CORE, DIAGNOSTICS_SHA,
+            directory / "PreInstallDiagnosticsTests.swift"]
+
 def theme_sources(directory):
     """Extract the production theme pieces FiveNewThemesTests compiles against.
 
@@ -149,6 +183,8 @@ def theme_sources(directory):
 def all_sources(directory):
     directory = Path(directory)
     sources = model_sources() + german_sources(directory / "portable")
+    if diagnostics_available():
+        sources += diagnostics_sources(directory / "portable")
     if theme_available():
         sources += theme_sources(directory / "portable")
     return sources
