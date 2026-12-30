@@ -61,6 +61,16 @@ check("mirsaLTRIdentifier()" in certs, "certificate bundle IDs must stay LTR")
 loopback = (ROOT / "ios-app/Apps/MirsaLoopbackSettings.swift").read_text()
 check("Loopback.yaml" in loopback and "isolateTokens" in loopback, "Loopback filenames must stay LTR inside Arabic copy")
 
+discovery = (ROOT / "ios-app/Discovery/DiscoveryView.swift").read_text()
+check("prompt: Text(tr(\"App name\", \"اسم التطبيق\")).foregroundStyle(MirsaPalette.textSecondary)" in discovery,
+      "discovery placeholder must use the theme secondary token")
+check("canSearch ? MirsaPalette.tint : MirsaPalette.textSecondary" in discovery,
+      "idle discovery Search must stay on the theme secondary token")
+
+setup = (ROOT / "ios-app/Apps/SetupView.swift").read_text()
+check("MirsaPalette.textSecondary" in setup and "setup.note" in setup, "setup footnote must use secondary text")
+check("MirsaPalette.textTertiary" not in setup, "setup footnote must not use tertiary text")
+
 visual = (ROOT / "uitests/MirsaUIPolishVisualUITests.swift").read_text()
 check("testCaptureMainPagesArabicAndEnglish" in visual, "visual UI test missing Arabic/English capture")
 check("porcelainGold" in visual and "warmCopper" in visual, "visual UI test must cover the five new themes")

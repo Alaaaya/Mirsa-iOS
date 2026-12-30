@@ -41,7 +41,7 @@ struct SetupView: View {
                     Text(L.t("setup.note"))
                         .font(.footnote)
                         .multilineTextAlignment(.center)
-                        .foregroundStyle(MirsaTheme.current == .vibrant ? Color.white.opacity(0.84) : MirsaPalette.textTertiary)
+                        .foregroundStyle(MirsaTheme.current == .vibrant ? Color.white.opacity(0.84) : MirsaPalette.textSecondary)
                         .padding(.horizontal, 10)
                 }
                 .padding(.horizontal, MirsaSpacing.page)
