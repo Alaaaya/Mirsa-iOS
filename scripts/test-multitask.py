@@ -24,22 +24,37 @@ MOTION_MODEL = ROOT / "ios-app/Apps/MirsaMotionCore.swift"
 MOTION_TARGET = "MirsaMotionTests"
 GERMAN_TESTS = ROOT / "tests/GermanLocalization361Tests.swift"
 GERMAN_TARGET = "GermanLocalization361Tests"
+# Wave 2 pre-install signing diagnostics + streamed IPA SHA-256 tests.
+# IPASHA256.swift imports CryptoKit (Apple-only), so this suite joins the
+# macOS iOS-Simulator run only, like the themes suite.
+DIAGNOSTICS_TESTS = ROOT / "tests/PreInstallDiagnosticsTests.swift"
+DIAGNOSTICS_CORE = ROOT / "ios-app/Apps/PreInstallDiagnostics.swift"
+DIAGNOSTICS_SHA = ROOT / "ios-app/Apps/IPASHA256.swift"
+DIAGNOSTICS_TARGET = "PreInstallDiagnosticsTests"
 
 
 def test_names(path=TESTS):
     return re.findall(r"^    func (test\w+)\(", path.read_text(), re.MULTILINE)
 
 
+def diagnostics_available():
+    """Pre-install diagnostics XCTest needs CryptoKit, so macOS Simulator runs it."""
+    return (DIAGNOSTICS_TESTS.is_file() and DIAGNOSTICS_CORE.is_file()
+            and DIAGNOSTICS_SHA.is_file() and platform.system() == "Darwin")
+
+
 def test_inventory():
-    """(test class, test name) for every Multitask, Motion and German localization XCTest."""
+    """(test class, test name) for every Multitask, Motion, German and diagnostics XCTest."""
     pairs = [(TARGET, name) for name in test_names(TESTS)]
     if MOTION_TESTS.is_file() and MOTION_MODEL.is_file():
         pairs += [(MOTION_TARGET, name) for name in test_names(MOTION_TESTS)]
     if GERMAN_TESTS.is_file():
         pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
+    if diagnostics_available():
+        pairs += [(DIAGNOSTICS_TARGET, name) for name in test_names(DIAGNOSTICS_TESTS)]
     names = [name for _, name in pairs]
     if not names or len(names) != len(set(names)):
-        raise RuntimeError("Expected unique, nonempty multitask/motion/german XCTest inventory")
+        raise RuntimeError("Expected unique, nonempty multitask/motion/german/diagnostics XCTest inventory")
     return pairs
 
 
@@ -83,6 +98,31 @@ def german_sources(directory):
             ROOT / "ios-app/Apps/MirsaTrExtra.swift", ROOT / "ios-app/Apps/MirsaTrForge.swift"]
 
 
+def diagnostics_sources(directory):
+    """Compile the pre-install diagnostics XCTest against its two production files.
+
+    PreInstallDiagnostics.swift is pure Foundation and IPASHA256.swift needs only
+    CryptoKit; the test's `@testable import Mirsa` is stripped so it runs without
+    an app host, matching the German suite.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    tests = DIAGNOSTICS_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("PreInstallDiagnosticsTests import could not be stripped")
+    (directory / "PreInstallDiagnosticsTests.swift").write_text(tests)
+    return [DIAGNOSTICS_CORE, DIAGNOSTICS_SHA,
+            directory / "PreInstallDiagnosticsTests.swift"]
+
+
+def all_sources(directory):
+    directory = Path(directory)
+    sources = model_sources() + german_sources(directory / "portable")
+    if diagnostics_available():
+        sources += diagnostics_sources(directory / "portable")
+    return sources
+
+
 def simulator(inventory):
     """Select an installed, available iPhone on the newest available iOS runtime."""
     runtimes = {r["identifier"]: r for r in inventory["runtimes"]
@@ -106,7 +146,7 @@ def simulator(inventory):
 def project_spec(directory):
     # Compile the exact production model and complete existing XCTest source.
     # No app host, app dependencies, generated fixtures or device SDK needed.
-    sources = model_sources() + german_sources(Path(directory) / "portable")
+    sources = all_sources(directory)
     return {
         "name": "MirsaMultitask",
         "settings": {"base": {"SWIFT_VERSION": "5.0", "CODE_SIGNING_ALLOWED": "NO"}},
@@ -194,7 +234,7 @@ def run_simulator(names):
 def run_portable(names):
     with tempfile.TemporaryDirectory(prefix="mirsa-multitask-") as temp:
         directory = Path(temp)
-        sources = model_sources() + german_sources(directory / "portable")
+        sources = all_sources(directory)
         registrations = ",\n".join(f'("{name}", {cls}.{name})' for cls, name in test_inventory())
         main = directory / "main.swift"
         main.write_text("import XCTest\nXCTMain([testCase([\n" + registrations + "\n])])\n")

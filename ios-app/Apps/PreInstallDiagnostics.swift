@@ -1,8 +1,20 @@
 import Foundation
 
 /// Read-only pre-install diagnostics over the signing inputs available on the
-/// device: certificate and provisioning-profile expiry, team ID consistency,
+/// device: signing-identity and provisioning-profile expiry, team ID,
 /// bundle ID consistency and whether the IPA already carries a signature.
+///
+/// Honest data provenance (checked against `rust-core/src/personal_p12.rs`):
+/// - `SavedIdentity.expiry` comes from `al_personal_p12_import`, which reports
+///   `min(certificate expiry, profile expiry)`. It is the earlier of the two,
+///   not the certificate's own date, so the UI labels it "signing identity"
+///   and never claims the certificate is the one expiring when the profile is
+///   earlier.
+/// - `SavedIdentity.teamID` comes from `profile.team_id()` — it is read from
+///   the provisioning profile itself. The app holds no independent
+///   certificate-derived team ID, so the card passes `certificateTeamID: nil`
+///   and shows the profile team as information, never as a self-comparison
+///   "match".
 ///
 /// Advisory only. Nothing here signs, installs, blocks or writes anything, and
 /// local dates never prove that a certificate is trusted or unrevoked.
@@ -29,14 +41,15 @@ enum PreInstallDiagnostics {
     }
 
     enum Code: String, Equatable, Sendable {
-        case certificateExpiryUnknown
-        case certificateExpired
-        case certificateExpiringSoon
-        case certificateValid
+        case identityExpiryUnknown
+        case identityExpired
+        case identityExpiringSoon
+        case identityValid
         case profileExpiryUnknown
         case profileExpired
         case profileExpiringSoon
         case profileValid
+        case teamIDProfileOnly
         case teamIDUnknown
         case teamIDMatch
         case teamIDMismatch
@@ -52,12 +65,15 @@ enum PreInstallDiagnostics {
     struct Input: Equatable, Sendable {
         /// Reference time for every day count; injectable for tests.
         var now: Date
-        /// Expiry reported for the saved signing certificate identity (the
-        /// importer reports the earlier of certificate and profile).
-        var certificateExpiry: Date?
+        /// Expiry reported for the saved signing identity. The P12 importer
+        /// returns the earlier of the certificate and profile expiry, so this
+        /// may be the profile's date when the profile expires first.
+        var identityExpiry: Date?
         /// Expiry date of the provisioning profile itself, when parsed.
         var profileExpiry: Date?
-        /// Team ID reported for the saved signing certificate identity.
+        /// Team ID read independently from the signing certificate, when
+        /// available. The saved identity derives `teamID` from the profile, so
+        /// the card passes nil here instead of comparing the profile with itself.
         var certificateTeamID: String?
         /// Team ID declared by the provisioning profile.
         var profileTeamID: String?
@@ -70,7 +86,7 @@ enum PreInstallDiagnostics {
         var isSigned: Bool?
 
         init(now: Date = Date(),
-             certificateExpiry: Date? = nil,
+             identityExpiry: Date? = nil,
              profileExpiry: Date? = nil,
              certificateTeamID: String? = nil,
              profileTeamID: String? = nil,
@@ -78,7 +94,7 @@ enum PreInstallDiagnostics {
              appBundleID: String? = nil,
              isSigned: Bool? = nil) {
             self.now = now
-            self.certificateExpiry = certificateExpiry
+            self.identityExpiry = identityExpiry
             self.profileExpiry = profileExpiry
             self.certificateTeamID = certificateTeamID
             self.profileTeamID = profileTeamID
@@ -106,7 +122,7 @@ enum PreInstallDiagnostics {
 
     struct Report: Equatable, Sendable {
         let findings: [Finding]
-        let certificateDaysLeft: Int?
+        let identityDaysLeft: Int?
         let profileDaysLeft: Int?
 
         var worstSeverity: Severity { findings.map(\.severity).max() ?? .info }
@@ -136,21 +152,34 @@ enum PreInstallDiagnostics {
         return value.isEmpty ? nil : value
     }
 
+    /// True only when the identifier starts with a real Apple Team ID: exactly
+    /// ten ASCII uppercase letters/digits before the first dot
+    /// (`ABCDE12345.com.example.app`). A normal bundle ID such as
+    /// `com.example.app` does not match and is never split.
+    static func hasTeamIDPrefix(_ id: String) -> Bool {
+        guard let dot = id.firstIndex(of: ".") else { return false }
+        let prefix = id[..<dot]
+        guard prefix.count == 10 else { return false }
+        return prefix.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
+    }
+
     /// Team ID prefix of a profile application identifier
-    /// (`TEAMID.com.example.*` -> `TEAMID`).
+    /// (`ABCDE12345.com.example.app` -> `ABCDE12345`). Returns nil when there
+    /// is no real ten-character Team ID prefix.
     static func teamID(fromApplicationIdentifier raw: String?) -> String? {
-        guard let id = trimmed(raw), let dot = id.firstIndex(of: ".") else { return nil }
-        let prefix = String(id[..<dot])
-        guard !prefix.isEmpty, !prefix.contains("*") else { return nil }
-        return prefix
+        guard let id = trimmed(raw), hasTeamIDPrefix(id), let dot = id.firstIndex(of: ".") else { return nil }
+        return String(id[..<dot])
     }
 
     /// Bundle ID part of a profile application identifier
-    /// (`TEAMID.com.example.app` -> `com.example.app`, `TEAMID.*` -> `*`).
+    /// (`ABCDE12345.com.example.app` -> `com.example.app`, `ABCDE12345.*` -> `*`).
+    /// An identifier without a real Team ID prefix (`com.example.app`) is
+    /// returned whole, because stripping before the first dot would corrupt it.
     static func bundleID(fromApplicationIdentifier raw: String?) -> String? {
         guard let id = trimmed(raw), let dot = id.firstIndex(of: ".") else { return nil }
         let rest = String(id[id.index(after: dot)...])
-        return rest.isEmpty ? nil : rest
+        guard !rest.isEmpty else { return nil }
+        return hasTeamIDPrefix(id) ? rest : id
     }
 
     /// Compares the app's bundle ID with the profile's bundle scope.
@@ -208,19 +237,19 @@ enum PreInstallDiagnostics {
     static func analyze(_ input: Input) -> Report {
         var findings: [Finding] = []
 
-        let certificateDaysLeft = daysLeft(until: input.certificateExpiry, now: input.now)
-        if let expiry = input.certificateExpiry {
+        let identityDaysLeft = daysLeft(until: input.identityExpiry, now: input.now)
+        if let expiry = input.identityExpiry {
             if expiry <= input.now {
-                findings.append(Finding(.certificateExpired, .error))
-            } else if let days = certificateDaysLeft, days <= expiringSoonDays {
-                findings.append(Finding(.certificateExpiringSoon, .warning, primary: String(days)))
-            } else if let days = certificateDaysLeft {
-                findings.append(Finding(.certificateValid, .ok, primary: String(days)))
+                findings.append(Finding(.identityExpired, .error))
+            } else if let days = identityDaysLeft, days <= expiringSoonDays {
+                findings.append(Finding(.identityExpiringSoon, .warning, primary: String(days)))
+            } else if let days = identityDaysLeft {
+                findings.append(Finding(.identityValid, .ok, primary: String(days)))
             } else {
-                findings.append(Finding(.certificateExpiryUnknown, .info))
+                findings.append(Finding(.identityExpiryUnknown, .info))
             }
         } else {
-            findings.append(Finding(.certificateExpiryUnknown, .info))
+            findings.append(Finding(.identityExpiryUnknown, .info))
         }
 
         let profileDaysLeft = daysLeft(until: input.profileExpiry, now: input.now)
@@ -246,6 +275,10 @@ enum PreInstallDiagnostics {
             } else {
                 findings.append(Finding(.teamIDMismatch, .error, primary: certificateTeam, secondary: profileTeam))
             }
+        } else if let profileTeam {
+            // The saved identity's team ID is the profile's own value, so with
+            // no independent certificate team there is no cross-check to claim.
+            findings.append(Finding(.teamIDProfileOnly, .info, primary: profileTeam))
         } else {
             findings.append(Finding(.teamIDUnknown, .info))
         }
@@ -266,13 +299,15 @@ enum PreInstallDiagnostics {
         }
 
         if let isSigned = input.isSigned {
-            findings.append(isSigned ? Finding(.signedApp, .ok) : Finding(.unsignedApp, .warning))
+            // Unsigned IPAs are the normal sideloading input: the selected
+            // certificate will sign them, so this is informational, not a warning.
+            findings.append(isSigned ? Finding(.signedApp, .ok) : Finding(.unsignedApp, .info))
         } else {
             findings.append(Finding(.signatureUnknown, .info))
         }
 
         return Report(findings: findings,
-                      certificateDaysLeft: certificateDaysLeft,
+                      identityDaysLeft: identityDaysLeft,
                       profileDaysLeft: profileDaysLeft)
     }
 }

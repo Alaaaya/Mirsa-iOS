@@ -8,12 +8,16 @@ final class PreInstallDiagnosticsTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let day: TimeInterval = 86_400
 
+    /// Mirrors the app's real inputs: `identity.expiry` is the earlier of
+    /// certificate and profile (min from `al_personal_p12_import`), and
+    /// `identity.teamID` is the profile's own team ID — there is no independent
+    /// certificate-derived team ID, so `certificateTeamID` is nil.
     private func healthyInput() -> PreInstallDiagnostics.Input {
         PreInstallDiagnostics.Input(
             now: now,
-            certificateExpiry: now.addingTimeInterval(200 * day),
+            identityExpiry: now.addingTimeInterval(180 * day),
             profileExpiry: now.addingTimeInterval(180 * day),
-            certificateTeamID: "ABCDE12345",
+            certificateTeamID: nil,
             profileTeamID: "ABCDE12345",
             profileBundleID: "com.example.app",
             appBundleID: "com.example.app",
@@ -27,52 +31,55 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         XCTAssertEqual(report.findings.count, 5)
         XCTAssertFalse(report.hasErrors)
         XCTAssertFalse(report.hasWarnings)
-        XCTAssertEqual(report.worstSeverity, .ok)
-        XCTAssertEqual(report.finding(.certificateValid)?.severity, .ok)
-        XCTAssertEqual(report.finding(.certificateValid)?.primary, "200")
+        // The profile team ID is informational only, so the worst severity is info.
+        XCTAssertEqual(report.worstSeverity, .info)
+        XCTAssertEqual(report.finding(.identityValid)?.severity, .ok)
+        XCTAssertEqual(report.finding(.identityValid)?.primary, "180")
         XCTAssertEqual(report.finding(.profileValid)?.severity, .ok)
         XCTAssertEqual(report.finding(.profileValid)?.primary, "180")
-        XCTAssertEqual(report.finding(.teamIDMatch)?.severity, .ok)
-        XCTAssertEqual(report.finding(.teamIDMatch)?.primary, "ABCDE12345")
+        XCTAssertEqual(report.finding(.teamIDProfileOnly)?.severity, .info)
+        XCTAssertEqual(report.finding(.teamIDProfileOnly)?.primary, "ABCDE12345")
+        XCTAssertNil(report.finding(.teamIDMatch))
+        XCTAssertNil(report.finding(.teamIDMismatch))
         XCTAssertEqual(report.finding(.bundleIDMatch)?.severity, .ok)
         XCTAssertEqual(report.finding(.bundleIDMatch)?.primary, "com.example.app")
         XCTAssertEqual(report.finding(.signedApp)?.severity, .ok)
-        XCTAssertEqual(report.certificateDaysLeft, 200)
+        XCTAssertEqual(report.identityDaysLeft, 180)
         XCTAssertEqual(report.profileDaysLeft, 180)
     }
 
-    func testExpiredCertificateIsAnError() {
+    func testExpiredSigningIdentityIsAnError() {
         var input = healthyInput()
-        input.certificateExpiry = now.addingTimeInterval(-60)
+        input.identityExpiry = now.addingTimeInterval(-60)
         let report = PreInstallDiagnostics.analyze(input)
         XCTAssertTrue(report.hasErrors)
         XCTAssertEqual(report.worstSeverity, .error)
-        XCTAssertEqual(report.finding(.certificateExpired)?.severity, .error)
-        XCTAssertEqual(report.certificateDaysLeft, 0)
-        XCTAssertNil(report.finding(.certificateValid))
-        XCTAssertNil(report.finding(.certificateExpiringSoon))
+        XCTAssertEqual(report.finding(.identityExpired)?.severity, .error)
+        XCTAssertEqual(report.identityDaysLeft, 0)
+        XCTAssertNil(report.finding(.identityValid))
+        XCTAssertNil(report.finding(.identityExpiringSoon))
         // A healthy profile next to it stays ok.
         XCTAssertEqual(report.finding(.profileValid)?.severity, .ok)
     }
 
-    func testCertificateExpiringSoonIsAWarning() {
+    func testSigningIdentityExpiringSoonIsAWarning() {
         var input = healthyInput()
-        input.certificateExpiry = now.addingTimeInterval(3 * day + 60)
+        input.identityExpiry = now.addingTimeInterval(3 * day + 60)
         let report = PreInstallDiagnostics.analyze(input)
         XCTAssertFalse(report.hasErrors)
         XCTAssertTrue(report.hasWarnings)
         XCTAssertEqual(report.worstSeverity, .warning)
-        XCTAssertEqual(report.finding(.certificateExpiringSoon)?.severity, .warning)
-        XCTAssertEqual(report.finding(.certificateExpiringSoon)?.primary, "4")
-        XCTAssertEqual(report.certificateDaysLeft, 4)
+        XCTAssertEqual(report.finding(.identityExpiringSoon)?.severity, .warning)
+        XCTAssertEqual(report.finding(.identityExpiringSoon)?.primary, "4")
+        XCTAssertEqual(report.identityDaysLeft, 4)
     }
 
-    func testCertificateAtSevenDayBoundaryWarnsAndEightDoesNot() {
+    func testSigningIdentityAtSevenDayBoundaryWarnsAndEightDoesNot() {
         var input = healthyInput()
-        input.certificateExpiry = now.addingTimeInterval(7 * day)
-        XCTAssertEqual(PreInstallDiagnostics.analyze(input).finding(.certificateExpiringSoon)?.severity, .warning)
-        input.certificateExpiry = now.addingTimeInterval(8 * day)
-        XCTAssertEqual(PreInstallDiagnostics.analyze(input).finding(.certificateValid)?.severity, .ok)
+        input.identityExpiry = now.addingTimeInterval(7 * day)
+        XCTAssertEqual(PreInstallDiagnostics.analyze(input).finding(.identityExpiringSoon)?.severity, .warning)
+        input.identityExpiry = now.addingTimeInterval(8 * day)
+        XCTAssertEqual(PreInstallDiagnostics.analyze(input).finding(.identityValid)?.severity, .ok)
     }
 
     func testExpiredProfileIsAnError() {
@@ -105,6 +112,37 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         XCTAssertEqual(report.finding(.teamIDMismatch)?.primary, "ABCDE12345")
         XCTAssertEqual(report.finding(.teamIDMismatch)?.secondary, "ZZZZZ99999")
         XCTAssertNil(report.finding(.teamIDMatch))
+        XCTAssertNil(report.finding(.teamIDProfileOnly))
+    }
+
+    func testTeamIDMatchOnlyWhenBothSourcesProvided() {
+        var input = healthyInput()
+        input.certificateTeamID = "ABCDE12345"
+        input.profileTeamID = "ABCDE12345"
+        let report = PreInstallDiagnostics.analyze(input)
+        XCTAssertEqual(report.finding(.teamIDMatch)?.severity, .ok)
+        XCTAssertEqual(report.finding(.teamIDMatch)?.primary, "ABCDE12345")
+        XCTAssertNil(report.finding(.teamIDProfileOnly))
+        XCTAssertNil(report.finding(.teamIDMismatch))
+    }
+
+    func testProfileTeamIDIsInformationalWithoutIndependentCertificateTeam() {
+        // SavedIdentity.teamID comes from the profile itself, so the card never
+        // passes a certificate team and the report must not claim a match.
+        let report = PreInstallDiagnostics.analyze(healthyInput())
+        XCTAssertEqual(report.finding(.teamIDProfileOnly)?.severity, .info)
+        XCTAssertEqual(report.finding(.teamIDProfileOnly)?.primary, "ABCDE12345")
+        XCTAssertNil(report.finding(.teamIDMatch))
+        XCTAssertNil(report.finding(.teamIDMismatch))
+        XCTAssertFalse(report.hasErrors)
+        XCTAssertFalse(report.hasWarnings)
+
+        // Blank certificate team is the same as absent: profile-only, no match.
+        var blankCertificate = healthyInput()
+        blankCertificate.certificateTeamID = "   "
+        let blankReport = PreInstallDiagnostics.analyze(blankCertificate)
+        XCTAssertEqual(blankReport.finding(.teamIDProfileOnly)?.severity, .info)
+        XCTAssertNil(blankReport.finding(.teamIDMatch))
     }
 
     func testMissingTeamIDIsUnknownNotMismatch() {
@@ -112,13 +150,15 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         input.profileTeamID = nil
         var report = PreInstallDiagnostics.analyze(input)
         XCTAssertEqual(report.finding(.teamIDUnknown)?.severity, .info)
+        XCTAssertNil(report.finding(.teamIDProfileOnly))
         XCTAssertNil(report.finding(.teamIDMismatch))
         XCTAssertFalse(report.hasErrors)
 
         input = healthyInput()
-        input.certificateTeamID = "   "
+        input.profileTeamID = "   "
         report = PreInstallDiagnostics.analyze(input)
         XCTAssertEqual(report.finding(.teamIDUnknown)?.severity, .info)
+        XCTAssertNil(report.finding(.teamIDProfileOnly))
         XCTAssertNil(report.finding(.teamIDMismatch))
     }
 
@@ -168,10 +208,13 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         XCTAssertFalse(report.hasErrors)
     }
 
-    func testUnsignedAppIsAWarningAndUnknownSignatureIsInfo() {
+    func testUnsignedAppIsInfoAndUnknownSignatureIsInfo() {
         var input = healthyInput()
         input.isSigned = false
-        XCTAssertEqual(PreInstallDiagnostics.analyze(input).finding(.unsignedApp)?.severity, .warning)
+        let unsigned = PreInstallDiagnostics.analyze(input)
+        XCTAssertEqual(unsigned.finding(.unsignedApp)?.severity, .info)
+        XCTAssertFalse(unsigned.hasWarnings)
+        XCTAssertFalse(unsigned.hasErrors)
 
         input.isSigned = nil
         let report = PreInstallDiagnostics.analyze(input)
@@ -184,12 +227,12 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         let input = PreInstallDiagnostics.Input(now: now, appBundleID: "com.example.app")
         let report = PreInstallDiagnostics.analyze(input)
         XCTAssertEqual(report.findings.count, 5)
-        XCTAssertEqual(report.finding(.certificateExpiryUnknown)?.severity, .info)
+        XCTAssertEqual(report.finding(.identityExpiryUnknown)?.severity, .info)
         XCTAssertEqual(report.finding(.profileExpiryUnknown)?.severity, .info)
         XCTAssertEqual(report.finding(.teamIDUnknown)?.severity, .info)
         XCTAssertEqual(report.finding(.bundleIDUnknown)?.severity, .info)
         XCTAssertEqual(report.finding(.signatureUnknown)?.severity, .info)
-        XCTAssertNil(report.certificateDaysLeft)
+        XCTAssertNil(report.identityDaysLeft)
         XCTAssertNil(report.profileDaysLeft)
         XCTAssertFalse(report.hasErrors)
         XCTAssertFalse(report.hasWarnings)
@@ -218,15 +261,41 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "ABCDE12345.com.example.app"), "com.example.app")
         XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "ABCDE12345.com.example.*"), "com.example.*")
         XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "ABCDE12345.*"), "*")
+        // No Team ID prefix: the bundle ID must stay whole rather than lose "com.".
+        XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "com.example.app"), "com.example.app")
+        XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "com.example.*"), "com.example.*")
+        // A lowercase 10-character first label is not an Apple Team ID prefix.
+        XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "abcdefghij.example.app"), "abcdefghij.example.app")
+        // A short (non-10-character) uppercase prefix is not a Team ID either.
+        XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "COM.example.app"), "COM.example.app")
         XCTAssertNil(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: nil))
         XCTAssertNil(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: " "))
         XCTAssertNil(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "nodot"))
         XCTAssertNil(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "ABCDE12345."))
 
         XCTAssertEqual(PreInstallDiagnostics.teamID(fromApplicationIdentifier: "ABCDE12345.com.example.app"), "ABCDE12345")
+        XCTAssertNil(PreInstallDiagnostics.teamID(fromApplicationIdentifier: "com.example.app"))
         XCTAssertNil(PreInstallDiagnostics.teamID(fromApplicationIdentifier: "*.com.example.app"))
         XCTAssertNil(PreInstallDiagnostics.teamID(fromApplicationIdentifier: "nodot"))
         XCTAssertNil(PreInstallDiagnostics.teamID(fromApplicationIdentifier: nil))
+    }
+
+    func testBundleIDFallbackDoesNotStripBundleIDWithoutTeamPrefix() {
+        // When no profile is parsed the card falls back to identity.bundleID.
+        // That fallback may already be a plain bundle ID (`com.example.app`),
+        // which must not be mangled into `example.app` (false mismatch).
+        let plainFallback = PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "com.example.app")
+        XCTAssertEqual(plainFallback, "com.example.app")
+        var input = healthyInput()
+        input.profileBundleID = plainFallback
+        input.appBundleID = "com.example.app"
+        let report = PreInstallDiagnostics.analyze(input)
+        XCTAssertEqual(report.finding(.bundleIDMatch)?.severity, .ok)
+        XCTAssertNil(report.finding(.bundleIDMismatch))
+
+        // A real Team ID prefix is still stripped.
+        XCTAssertEqual(PreInstallDiagnostics.bundleID(fromApplicationIdentifier: "ABCDE12345.com.example.app"),
+                       "com.example.app")
     }
 
     func testProfileSummaryParsesBoundedXMLPlist() throws {
@@ -334,6 +403,25 @@ final class PreInstallDiagnosticsTests: XCTestCase {
         }
         XCTAssertEqual(IPASHA256.hash(data: data, chunkSize: 64), expected)
         XCTAssertEqual(IPASHA256.hash(data: data, chunkSize: 1), expected)
+    }
+
+    func testSHA256Exact256KBChunkBoundarySizesMatchCryptoKit() throws {
+        // The default 256 KiB read chunk lands exactly on these file sizes:
+        // 256 KiB (one full read), 512 KiB (two) and 512 KiB + 1 (a trailing byte).
+        let chunk = IPASHA256.defaultChunkSize
+        XCTAssertEqual(chunk, 262_144)
+        let sizes = [262_144, 524_288, 524_289]
+        for (index, size) in sizes.enumerated() {
+            let data = Data(repeating: UInt8(0x61 + index), count: size)
+            let expected = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let digest = try IPASHA256.hash(fileAt: try temporaryFile(data))
+            XCTAssertEqual(digest.hex, expected, "size \(size)")
+            XCTAssertEqual(digest.fileSize, Int64(size), "size \(size)")
+        }
+        // Same sizes with a non-default chunk size that splits mid-chunk.
+        let data = Data(repeating: 0x7A, count: 524_289)
+        let expected = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        XCTAssertEqual(try IPASHA256.hash(fileAt: try temporaryFile(data), chunkSize: 200_000).hex, expected)
     }
 
     func testSHA256OneMillionAsWithSmallChunks() throws {

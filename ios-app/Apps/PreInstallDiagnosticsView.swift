@@ -10,14 +10,28 @@ struct PreInstallCheckCard: View {
     let isSigned: Bool?
     let identity: PersonalIdentityVault.SavedIdentity?
 
+    @State private var cachedReport: PreInstallDiagnostics.Report?
+    @State private var cachedReportKey: DiagnosticsKey?
     @State private var digest: IPASHA256.Digest?
+    @State private var hashedURL: URL?
     @State private var hashError: String?
-    @State private var hashing = false
     @State private var expectedHash = ""
     @State private var copied = false
 
+    /// Inputs the cached report depends on: URL, saved identity (which owns the
+    /// profile bytes) and the IPA metadata. Typing in the expected-hash field
+    /// changes none of these, so the profile plist is parsed once per input
+    /// rather than on every keystroke.
+    private struct DiagnosticsKey: Equatable {
+        let url: URL
+        let identityID: String?
+        let profileByteCount: Int
+        let appBundleID: String
+        let isSigned: Bool?
+    }
+
     var body: some View {
-        let report = self.report
+        let report = currentReport
         VStack(alignment: .leading, spacing: 13) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Label(tr("Pre-install check", "فحص ما قبل التثبيت"), systemImage: "checkmark.shield")
@@ -40,26 +54,46 @@ struct PreInstallCheckCard: View {
         .padding(18)
         .appsGlass(cornerRadius: 23)
         .accessibilityIdentifier("mirsa.preinstall.card")
+        .task(id: diagnosticsKey) { cacheReport() }
         .task(id: url) { await computeDigest() }
     }
 
     // MARK: Diagnostics
+
+    private var diagnosticsKey: DiagnosticsKey {
+        DiagnosticsKey(url: url,
+                       identityID: identity?.id,
+                       profileByteCount: identity?.material.profile.count ?? 0,
+                       appBundleID: appBundleID,
+                       isSigned: isSigned)
+    }
 
     private var input: PreInstallDiagnostics.Input {
         let profile = identity.flatMap { PreInstallDiagnostics.profileSummary(from: $0.material.profile) }
         let profileBundleID = PreInstallDiagnostics.bundleID(fromApplicationIdentifier: profile?.applicationIdentifier ?? identity?.bundleID)
         return PreInstallDiagnostics.Input(
             now: Date(),
-            certificateExpiry: identity?.expiry,
+            identityExpiry: identity?.expiry,
             profileExpiry: profile?.expiration,
-            certificateTeamID: identity?.teamID,
-            profileTeamID: profile?.teamID,
+            // SavedIdentity.teamID is read from the provisioning profile itself
+            // (al_personal_p12_import returns profile.team_id()), so passing it
+            // as a certificate team would compare the profile with itself.
+            certificateTeamID: nil,
+            profileTeamID: profile?.teamID ?? identity?.teamID,
             profileBundleID: profileBundleID,
             appBundleID: appBundleID,
             isSigned: isSigned)
     }
 
-    private var report: PreInstallDiagnostics.Report { PreInstallDiagnostics.analyze(input) }
+    private var currentReport: PreInstallDiagnostics.Report {
+        if let cachedReport, cachedReportKey == diagnosticsKey { return cachedReport }
+        return PreInstallDiagnostics.analyze(input)
+    }
+
+    @MainActor private func cacheReport() {
+        cachedReport = PreInstallDiagnostics.analyze(input)
+        cachedReportKey = diagnosticsKey
+    }
 
     private func summaryTitle(_ report: PreInstallDiagnostics.Report) -> String {
         if report.hasErrors { return tr("Needs attention", "بدها انتباه") }
@@ -117,16 +151,18 @@ struct PreInstallCheckCard: View {
 
     private func message(for finding: PreInstallDiagnostics.Finding, report: PreInstallDiagnostics.Report) -> String {
         switch finding.code {
-        case .certificateExpiryUnknown:
-            return tr("Certificate expiry is unavailable.", "تاريخ انتهاء الشهادة غير متاح.")
-        case .certificateExpired:
-            return tr("Certificate expired.", "الشهادة منتهية.")
-        case .certificateExpiringSoon:
-            return String(format: tr("Certificate expires in %d days.", "الشهادة بتنتهي بعد %d يوم."),
-                          dayValue(finding, fallback: report.certificateDaysLeft))
-        case .certificateValid:
-            return String(format: tr("Certificate: %d days left.", "الشهادة: باقي %d يوم."),
-                          dayValue(finding, fallback: report.certificateDaysLeft))
+        case .identityExpiryUnknown:
+            return tr("Signing identity expiry is unavailable.", "تاريخ انتهاء هوية التوقيع غير متاح.")
+        case .identityExpired:
+            return tr("Signing identity expired (certificate or profile).", "هوية التوقيع منتهية (الشهادة أو البروفايل).")
+        case .identityExpiringSoon:
+            return String(format: tr("Signing identity expires in %d days (earliest of certificate and profile).",
+                                     "هوية التوقيع بتنتهي بعد %d يوم (الأقرب بين الشهادة والبروفايل)."),
+                          dayValue(finding, fallback: report.identityDaysLeft))
+        case .identityValid:
+            return String(format: tr("Signing identity: %d days left (earliest of certificate and profile).",
+                                     "هوية التوقيع: باقي %d يوم (الأقرب بين الشهادة والبروفايل)."),
+                          dayValue(finding, fallback: report.identityDaysLeft))
         case .profileExpiryUnknown:
             return tr("Provisioning profile expiry is unavailable.", "تاريخ انتهاء البروفايل غير متاح.")
         case .profileExpired:
@@ -137,6 +173,10 @@ struct PreInstallCheckCard: View {
         case .profileValid:
             return String(format: tr("Provisioning profile: %d days left.", "البروفايل: باقي %d يوم."),
                           dayValue(finding, fallback: report.profileDaysLeft))
+        case .teamIDProfileOnly:
+            return String(format: tr("Profile Team ID: %@ (certificate team is not verified separately).",
+                                     "معرّف فريق البروفايل: %@ (فريق الشهادة ما منتحقق منه بشكل منفصل)."),
+                          finding.primary ?? "")
         case .teamIDUnknown:
             return tr("Team ID check is unavailable.", "فحص معرّف الفريق غير متاح.")
         case .teamIDMatch:
@@ -168,7 +208,7 @@ struct PreInstallCheckCard: View {
     // MARK: SHA-256
 
     private var verification: IPASHA256.ExpectedHashResult {
-        guard let digest else { return .computedOnly }
+        guard let digest, hashedURL == url else { return .computedOnly }
         return IPASHA256.verify(computed: digest.hex, expected: expectedHash)
     }
 
@@ -176,7 +216,7 @@ struct PreInstallCheckCard: View {
         VStack(alignment: .leading, spacing: 8) {
             Label(tr("IPA SHA-256", "بصمة الملف SHA-256"), systemImage: "number")
                 .font(.caption.weight(.bold)).foregroundStyle(MirsaPalette.textSecondary)
-            if let digest {
+            if let digest, hashedURL == url {
                 HStack(alignment: .top, spacing: 10) {
                     Text(digest.hex)
                         .font(.system(.caption2, design: .monospaced))
@@ -203,7 +243,7 @@ struct PreInstallCheckCard: View {
                     .background(MirsaPalette.textPrimary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
                     .accessibilityIdentifier("mirsa.preinstall.sha256.expected")
                 verificationLine
-            } else if let hashError {
+            } else if let hashError, hashedURL == url {
                 Text(hashError).font(.caption2).foregroundStyle(.orange)
             } else {
                 HStack(spacing: 8) {
@@ -238,20 +278,38 @@ struct PreInstallCheckCard: View {
     }
 
     @MainActor private func computeDigest() async {
-        guard digest == nil, !hashing else { return }
-        hashing = true
-        hashError = nil
         let source = url
+        // Keyed by `.task(id: url)`: reset every per-file piece of state before
+        // hashing a new URL so a previous file's digest, expected hash, error or
+        // "Computing…" progress can never leak into the new file's row.
+        digest = nil
+        hashedURL = source
+        hashError = nil
+        expectedHash = ""
+        copied = false
         do {
-            let result = try await Task.detached(priority: .utility) {
-                try IPASHA256.hash(fileAt: source)
-            }.value
+            let result = try await Self.streamDigest(of: source)
+            guard hashedURL == source, !Task.isCancelled else { return }
             digest = result
         } catch is CancellationError {
-            // The sheet was dismissed mid-read.
+            // The URL changed or the sheet was dismissed mid-read.
         } catch {
+            guard hashedURL == source, !Task.isCancelled else { return }
             hashError = error.localizedDescription
         }
-        hashing = false
+    }
+
+    /// Runs the blocking chunked read off the main actor while forwarding the
+    /// SwiftUI `.task` cancellation to the cooperative `isCancelled` loop, so
+    /// dismissing the sheet stops hashing a large IPA immediately.
+    private nonisolated static func streamDigest(of source: URL) async throws -> IPASHA256.Digest {
+        let worker = Task.detached(priority: .utility) {
+            try IPASHA256.hash(fileAt: source, isCancelled: { Task.isCancelled })
+        }
+        return try await withTaskCancellationHandler {
+            try await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
     }
 }
