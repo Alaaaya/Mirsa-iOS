@@ -104,6 +104,9 @@ struct IncomingIPAConfirmationSheet: View {
                             Text(tr("This saved identity is separate from the original embedded profile. iOS validates eligibility at installation.",
                                     "هاي الشهادة المحفوظة منفصلة عن البروفايل الأصلي. iOS بيفحص السماح بالتثبيت.")).font(.caption2).foregroundStyle(.secondary)
                         }
+                        PreInstallCheckCard(url: url, appBundleID: preview.bundleID,
+                                            isSigned: preview.signature.signaturePresent,
+                                            identity: selected)
                         Label(tr("To add dylibs or change the bundle ID, icon or file sharing, import this IPA into a project first.",
                                  "لإضافة dylibs أو تغيير المعرّف أو الأيقونة أو مشاركة الملفات، استورد الـIPA لمشروع أولاً."),
                               systemImage: "sparkles").font(.footnote).foregroundStyle(gold.opacity(0.9))
