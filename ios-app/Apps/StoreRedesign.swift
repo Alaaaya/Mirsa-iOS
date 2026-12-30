@@ -48,6 +48,7 @@ enum StoreLuxe {
     /// Keeps an icon's average colour readable as a card background.
     /// Pre-tinted glass fill used instead of a per-card blur (close to ultraThinMaterial on the aurora).
     static var glassTop: Color {
+        if let s = MirsaNewSkin.of(MirsaTheme.current) { return s.cardTopColor }
         switch MirsaTheme.current {
         case .skyGlass: return Color.white.opacity(0.22)
         case .pearl: return Color.white.opacity(0.96)
@@ -57,6 +58,7 @@ enum StoreLuxe {
         }
     }
     static var glassBottom: Color {
+        if let s = MirsaNewSkin.of(MirsaTheme.current) { return s.cardColor }
         switch MirsaTheme.current {
         case .skyGlass: return Color.white.opacity(0.10)
         case .pearl: return MirsaSkinTokens.Pearl.pearlMid.opacity(0.92)
@@ -102,6 +104,12 @@ struct StoreGlass<S: InsettableShape>: ViewModifier {
             content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
         case .vibrant:
             content.modifier(MirsaVibrantSurface(shape: shape, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let skin = MirsaNewSkin.of(MirsaTheme.from(theme)) {
+                content.modifier(MirsaNewSkinSurface(shape: shape, skin: skin, tint: tint, elevation: elevation >= 1.2 ? 1 : 0.6))
+            } else {
+                legacy(content)
+            }
         default:
             legacy(content)
         }

@@ -380,6 +380,23 @@ struct MirsaSkinDockSurface<S: InsettableShape>: View {
                 .overlay(shape.strokeBorder(MirsaSkinTokens.Vibrant.rim, lineWidth: 1))
                 .shadow(color: MirsaSkinTokens.Vibrant.shadow.opacity(0.18), radius: 10, y: 5)
                 .allowsHitTesting(false)
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let newSkin = MirsaNewSkin.of(skin) {
+                MirsaNewSkinDock(shape: shape, skin: newSkin, reduceTransparency: reduceTransparency)
+            } else {
+                // Safe fallback: a missing Wave 1 token row still draws a solid dock, never an empty one.
+                Group {
+                    if reduceTransparency {
+                        shape.fill(Color.white.opacity(0.98))
+                    } else {
+                        shape.fill(.ultraThinMaterial)
+                            .overlay(shape.fill(Color.white.opacity(0.80)))
+                    }
+                }
+                    .overlay(shape.strokeBorder(MirsaSkinTokens.Pearl.hairline, lineWidth: 1))
+                    .shadow(color: MirsaSkinTokens.Pearl.shadow.opacity(0.12), radius: 12, y: 6)
+                    .allowsHitTesting(false)
+            }
         default:
             Group {
                 if reduceTransparency {

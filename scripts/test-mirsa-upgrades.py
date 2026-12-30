@@ -96,8 +96,8 @@ store_redesign = (APPS / "StoreRedesign.swift").read_text()
 store_gallery = (APPS / "StoreGallery.swift").read_text()
 
 assert "case liquid, classic, skyGlass, pearl, onyx, vibrant" in style
-assert "var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant }" in skins
-assert "var isLight: Bool { self == .pearl || self == .vibrant }" in skins
+assert "var isSkin: Bool { self == .skyGlass || self == .pearl || self == .onyx || self == .vibrant || MirsaNewSkin.of(self) != nil }" in skins
+assert "var isLight: Bool { self == .pearl || self == .vibrant || self == .porcelainGold || self == .arcticGlass || self == .sagePaper }" in skins
 assert "struct MirsaVibrantSurface" in skins
 assert "struct VibrantBackdrop" in skins
 assert "case .vibrant: VibrantBackdrop" in skins

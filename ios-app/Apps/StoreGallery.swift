@@ -11,6 +11,7 @@ import SwiftUI
 enum StoreGallery {
     /// Page base. Follows Sky Glass / Pearl so the App Store tab matches the rest of the app.
     static var ink: Color {
+        if let s = MirsaNewSkin.of(MirsaTheme.current) { return s.bgTop.color }
         switch MirsaTheme.current {
         case .skyGlass: return MirsaSkinTokens.Sky.deep
         case .pearl: return MirsaSkinTokens.Pearl.bgTop
@@ -38,7 +39,8 @@ enum StoreGallery {
     }
     /// Progress ring and identity glow.
     static var ring: LinearGradient {
-        LinearGradient(colors: [violet, cyan], startPoint: .bottomLeading, endPoint: .topTrailing)
+        if MirsaNewSkin.of(MirsaTheme.current) != nil { return MirsaSkin.primaryFill }
+        return LinearGradient(colors: [violet, cyan], startPoint: .bottomLeading, endPoint: .topTrailing)
     }
 
     /// Arabic and Sorani pages read right to left. The capsule and the dock keep their
@@ -161,6 +163,12 @@ struct StoreGalleryGlass<S: InsettableShape>: ViewModifier {
             content.modifier(MirsaOnyxSurface(shape: shape, tint: tint, elevation: 0.6))
         case .vibrant:
             content.modifier(MirsaVibrantSurface(shape: shape, tint: tint, elevation: 0.6))
+        case .porcelainGold, .arcticGlass, .obsidianInk, .sagePaper, .warmCopper:
+            if let skin = MirsaNewSkin.of(MirsaTheme.current) {
+                content.modifier(MirsaNewSkinSurface(shape: shape, skin: skin, tint: tint, elevation: 0.6))
+            } else {
+                legacy(content)
+            }
         default:
             legacy(content)
         }
@@ -235,6 +243,7 @@ struct StoreGalleryRoundLabel: View {
     }
 
     private var face: Color {
+        if let s = MirsaNewSkin.of(MirsaTheme.current) { return s.cardRaisedColor }
         switch MirsaTheme.current {
         case .skyGlass: return Color.white.opacity(0.18)
         case .pearl: return Color.white.opacity(0.92)
@@ -244,6 +253,7 @@ struct StoreGalleryRoundLabel: View {
         }
     }
     private var rim: Color {
+        if let s = MirsaNewSkin.of(MirsaTheme.current) { return s.rim.tint(0.40) }
         switch MirsaTheme.current {
         case .skyGlass: return Color.white.opacity(0.55)
         case .pearl: return MirsaSkinTokens.Pearl.hairline
