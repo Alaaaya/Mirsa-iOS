@@ -51,7 +51,7 @@ struct BundleFileBrowserView: View {
                 }
             }
             if busy {
-                Section { HStack { ProgressView(); Text(MirsaTr.ft("Working…")).font(.footnote).foregroundStyle(.secondary) } }
+                Section { HStack { ProgressView(); Text(MirsaTr.ft("Working…")).font(.footnote).foregroundStyle(MirsaPalette.textSecondary) } }
             }
             if let notice {
                 Section { Text(notice).font(.footnote).foregroundStyle(.green) }
@@ -92,7 +92,7 @@ struct BundleFileBrowserView: View {
                     Button(MirsaTr.ft("Select all")) { selected = Set(entries.map(\.path)) }
                     Spacer()
                     Text(MirsaTr.ft("%d selected", selected.count))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     Spacer()
                     if !selected.isEmpty {
                         Button {
@@ -250,7 +250,7 @@ struct BundleFileBrowserView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.name).lineLimit(1)
                 if let sub = rowSubtitle(e) {
-                    Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(sub).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                 }
             }
         } icon: {
@@ -596,7 +596,7 @@ struct BundleFileEditorView: View {
 
     var body: some View {
         VStack(alignment: .leading) {
-            if entry.kind == .plist { Text(format == .binary ? MirsaTr.lit("Binary plist (saved as binary, shown as XML)") : MirsaTr.lit("XML plist")).font(.caption).foregroundStyle(.secondary).padding(.horizontal) }
+            if entry.kind == .plist { Text(format == .binary ? MirsaTr.lit("Binary plist (saved as binary, shown as XML)") : MirsaTr.lit("XML plist")).font(.caption).foregroundStyle(MirsaPalette.textSecondary).padding(.horizontal) }
             TextEditor(text: $text).font(.system(.footnote, design: .monospaced)).autocorrectionDisabled().textInputAutocapitalization(.never)
             if let message { Text(message).font(.footnote).foregroundStyle(.red).padding(.horizontal) }
         }

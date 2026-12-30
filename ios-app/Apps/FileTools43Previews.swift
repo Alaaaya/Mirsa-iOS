@@ -19,7 +19,7 @@ struct FileTools43MediaView: View {
                 ScrollView([.horizontal, .vertical]) {
                     Image(uiImage: image).resizable().scaledToFit().frame(width: min(image.size.width, 1400), height: min(image.size.height, 1400))
                 }
-                Text(dimensions).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(dimensions).font(.caption.monospaced()).foregroundStyle(MirsaPalette.textSecondary)
             } else if let player {
                 VideoPlayer(player: player).frame(minHeight: 200)
             } else { ProgressView() }
@@ -346,9 +346,9 @@ private struct FileTools43RenditionCell: View {
     var body: some View {
         VStack(spacing: 8) {
             if let thumbnail { Image(uiImage: thumbnail).resizable().scaledToFit().frame(height: 90) }
-            else { Image(systemName: "photo").frame(height: 90).foregroundStyle(.secondary) }
+            else { Image(systemName: "photo").frame(height: 90).foregroundStyle(MirsaPalette.textSecondary) }
             Text(item.name).font(.caption).lineLimit(2)
-            Text("@\(item.scale)x").font(.caption2).foregroundStyle(.secondary)
+            Text("@\(item.scale)x").font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
         }
         .frame(maxWidth: .infinity).padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
         .task(id: item.id) {

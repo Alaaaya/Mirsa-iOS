@@ -110,14 +110,14 @@ struct MirsaStyleShotHost: View {
                 MirsaHomeScreen(apps: Self.fixtureApps, allAppIDs: Self.fixtureApps.map(\.id), onLaunch: { _ in }, onSettings: {},
                                 onImport: {}, onImportLink: {}, onDownloads: {}, menu: { _ in EmptyView() })
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
         case "home-personal":
             ZStack {
                 AuroraBackground()
                 PersonalAppsHome(apps: Self.fixturePersonal, allAppIDs: Self.fixturePersonal.map(\.id), library: PersonalAppsLibrary.shared,
                                  onOpen: { _ in }, menu: { _ in EmptyView() }, iconOverlay: { _ in EmptyView() })
             }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
         case "setup": SetupView()
         case "mirsa-ai-embedded": tab(.mirsaAI)
         #if DEBUG
@@ -149,7 +149,7 @@ struct MirsaStyleShotHost: View {
 
     private var sheetHost: some View {
         ZStack { AuroraBackground() }
-            .preferredColorScheme(.dark)
+            .preferredColorScheme(MirsaPalette.scheme)
             .sheet(isPresented: .constant(true)) { sheet }
     }
 
@@ -162,9 +162,9 @@ struct MirsaStyleShotHost: View {
         case "url-import": PersonalURLImportSheet(disabled: false) { _ in }
         case "discovery": DiscoveryView()
         case "certificates": PersonalCertificateManagerView()
-        case "personal-certificate": NavigationStack { ScrollView { PersonalCertificateView().padding(20) }.background(AuroraBackground()) }.preferredColorScheme(.dark)
+        case "personal-certificate": NavigationStack { ScrollView { PersonalCertificateView().padding(20) }.background(AuroraBackground()) }.preferredColorScheme(MirsaPalette.scheme)
         case "signing-queue": SigningQueueView()
-        case "telemetry": NavigationStack { ScrollView { MirsaTelemetryView(bundleID: "com.alaa.mirsa").padding() }.background(AuroraBackground()) }.preferredColorScheme(.dark)
+        case "telemetry": NavigationStack { ScrollView { MirsaTelemetryView(bundleID: "com.alaa.mirsa").padding() }.background(AuroraBackground()) }.preferredColorScheme(MirsaPalette.scheme)
         case "credits": CreditsSheet()
         case "pairing-guide": PairingGuideSheet(onImportTapped: {})
         case "support-popup": SupportPopupSheet(dontShowOnLaunch: .constant(false))

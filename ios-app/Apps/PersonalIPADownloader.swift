@@ -169,14 +169,14 @@ struct PersonalURLImportSheet: View {
                     Text(personalText("Import from link", "استيراد من رابط")).font(MirsaFont.sheetTitle)
                     Text(personalText("Paste a direct https link to an .ipa file. The app is checked before it is added; nothing is installed.",
                                       "الصق رابط https مباشر لملف .ipa. التطبيق بينفحص قبل ما ينضاف، وما بينثبت شي."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     TextField("https://example.com/app.ipa", text: $link)
                         .keyboardType(.URL).textContentType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                         .padding(14).appsGlass(cornerRadius: 16).disabled(working)
                     if working {
                         VStack(alignment: .leading, spacing: 8) {
                             MirsaLiquidProgress(value: downloader.fraction, diameter: 88)
-                            Text(progressText).font(.caption).foregroundStyle(.secondary)
+                            Text(progressText).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                     }
                     if let message { Text(message).font(.footnote).foregroundStyle(.red.opacity(0.9)) }

@@ -167,10 +167,10 @@ struct IPAEditorView: View {
                 Image(systemName: "waveform").foregroundStyle(.purple)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(SigningSoundText.text(.title)).font(.headline)
-                    Text(SigningSoundText.text(.savedPolicy)).font(.caption).foregroundStyle(.secondary)
+                    Text(SigningSoundText.text(.savedPolicy)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             }.frame(maxWidth: .infinity, alignment: .leading).padding(18)
                 .appsGlass(cornerRadius: 22)
         }.buttonStyle(.mirsaPress).disabled(saving || soundEditor.busy)
@@ -215,7 +215,7 @@ struct IPAEditorView: View {
                 }
             if let replacement = pending.replacingContainerID {
                 Text(editorText("Keeping the same identifier and existing guest data container.", "رح يضل نفس المعرّف ونفس مجلد بيانات التطبيق.") + "\n" + replacement)
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             }
             if changeBundleID && pending.replacingContainerID == nil {
                 field("com.example.app", text: $options.bundleID)

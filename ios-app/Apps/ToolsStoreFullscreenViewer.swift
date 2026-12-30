@@ -65,7 +65,7 @@ struct ToolsStorePreviewImage: View {
             if let image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: contentMode)
             } else if failed {
-                Image(systemName: "photo").font(.title2).foregroundStyle(.secondary)
+                Image(systemName: "photo").font(.title2).foregroundStyle(MirsaPalette.textSecondary)
             } else {
                 ProgressView()
             }

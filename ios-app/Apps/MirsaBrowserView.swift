@@ -508,7 +508,7 @@ private struct BrowserBody: View {
             Group {
                 if model.history.isEmpty {
                     Text(tr("No pages visited yet.", "ما زرت أي صفحة بعد."))
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
@@ -518,8 +518,9 @@ private struct BrowserBody: View {
                                 model.go(entry.url)
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(entry.title).lineLimit(1)
-                                    Text(entry.url).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                    Text(entry.title).lineLimit(2).mirsaNaturalDirection(entry.title)
+                                    Text(MirsaBidi.isolateLTR(entry.url)).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
+                                        .mirsaLTRIdentifier()
                                 }
                             }
                         }
@@ -562,9 +563,10 @@ private struct BrowserBody: View {
                                     .background(Color.white.opacity(0.15), in: RoundedRectangle(cornerRadius: 8))
                                     .foregroundColor(.white)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(Self.tabTitle(for: tab)).lineLimit(1)
-                                    Text(tab.address.isEmpty ? tr("Empty tab", "تبويب فاضي") : tab.address)
-                                        .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                                    Text(Self.tabTitle(for: tab)).lineLimit(2).mirsaNaturalDirection(Self.tabTitle(for: tab))
+                                    Text(tab.address.isEmpty ? tr("Empty tab", "تبويب فاضي") : MirsaBidi.isolateLTR(tab.address))
+                                        .font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
+                                        .mirsaLTRIdentifier()
                                 }
                                 Spacer()
                                 if tab.id == model.selectedTabID {

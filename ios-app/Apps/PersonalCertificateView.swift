@@ -1121,7 +1121,7 @@ struct PersonalCertificateView: View {
                 .font(.title3.bold())
             Text(personalText("Use your own P12 and provisioning profile. Apple ID and Container signing stay unchanged. Everything is signed locally.",
                               "استخدم شهادة P12 وملف mobileprovision تبعك. حساب Apple ID والحاوية بيضلوا متل ما هنن. التوقيع بيصير على جهازك."))
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             fileCard(kind: .p12, icon: "person.badge.key.fill", title: personalText("Import P12", "استيراد P12"), name: p12Name, done: p12 != nil)
             passwordField
             fileCard(kind: .profile, icon: "doc.badge.gearshape.fill", title: personalText("Import mobileprovision", "استيراد mobileprovision"), name: profileName, done: profile != nil)
@@ -1175,7 +1175,7 @@ struct PersonalCertificateView: View {
                     } catch { message = error.localizedDescription }
                 }
                 Text(personalText("Install with certificate uses this certificate directly, without asking. With a single certificate it is the default automatically.", "التثبيت عبر الشهادة بيستخدم هالشهادة فوراً بلا ما يسأل. ولما تكون شهادة وحدة بس، هي الافتراضية تلقائياً."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("default-certificate-note")
@@ -1190,7 +1190,7 @@ struct PersonalCertificateView: View {
                 "کۆدی ڕەمزکراو پێش واژۆکردن ئاگاداری پیشان دەدات؛ واژۆکردن ڕەمز ناکاتەوە. بڕوانامە و پرۆفایل دەبێت دروست بن. iOS بڕیار دەدات لەسەر دامەزراندن و کردنەوە.",
                 "Koda şîfrekirî berî îmzekirinê hişyarî nîşan dide; îmzekirin şîfreyê venake. Sertîfîka û profîl divê derbasdar bin. iOS li ser sazkirin û vekirinê biryar dide."
             ]))
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("personal-certificate-signing-note")
@@ -1241,7 +1241,7 @@ struct PersonalCertificateView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.subheadline.weight(.semibold))
                     Text(done ? name : personalText("Tap to choose a file", "اضغط لاختيار ملف")).font(.caption)
-                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(MirsaPalette.textSecondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
                 Image(systemName: done ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(done ? Color.green : Color.secondary)
@@ -1252,18 +1252,18 @@ struct PersonalCertificateView: View {
     }
     private var passwordField: some View {
         HStack(spacing: 10) {
-            Image(systemName: "key.fill").foregroundStyle(.secondary)
+            Image(systemName: "key.fill").foregroundStyle(MirsaPalette.textSecondary)
             Group {
                 if showPassword {
-                    TextField("", text: $password, prompt: Text(personalText("P12 password", "كلمة سر P12")).foregroundColor(.secondary))
+                    TextField("", text: $password, prompt: Text(personalText("P12 password", "كلمة سر P12")).foregroundStyle(MirsaPalette.textSecondary))
                 } else {
-                    SecureField("", text: $password, prompt: Text(personalText("P12 password", "كلمة سر P12")).foregroundColor(.secondary))
+                    SecureField("", text: $password, prompt: Text(personalText("P12 password", "كلمة سر P12")).foregroundStyle(MirsaPalette.textSecondary))
                 }
             }
             .focused($passwordFocused).textContentType(.password)
             .autocorrectionDisabled().textInputAutocapitalization(.never)
             Button { showPassword.toggle() } label: {
-                Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill").foregroundStyle(.secondary)
+                Image(systemName: showPassword ? "eye.slash.fill" : "eye.fill").foregroundStyle(MirsaPalette.textSecondary)
             }.buttonStyle(.mirsaPress)
         }
         .padding(14).background(MirsaPalette.textPrimary.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1274,17 +1274,17 @@ struct PersonalCertificateView: View {
             Label(personalText("Selected certificate", "الشهادة المحددة") + (count > 1 ? " (\(count))" : ""), systemImage: "lock.shield.fill")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(item.verification.isVerified ? Color.green : Color.orange)
             Text(item.name).font(.headline).lineLimit(2)
-            Text(tr5("Device match is not checked yet. It is checked when signing, through the device connection.", "تطابق الجهاز لسا مو مفحوص. بينفحص وقت التوقيع عبر الاتصال بالجهاز.", de: "Die Geräteübereinstimmung ist noch nicht geprüft. Sie wird beim Signieren über die Geräteverbindung geprüft.", ckb: "گونجانی ئامێر هێشتا نەپشکنراوە. لە کاتی واژۆکردن لە ڕێگەی پەیوەندی ئامێرەوە دەپشکنرێت.", kmr: "Lihevhatina cîhazê hê nehatiye kontrolkirin. Dema îmzekirinê bi girêdana cîhazê tê kontrolkirin.")).font(.caption).foregroundStyle(.secondary)
+            Text(tr5("Device match is not checked yet. It is checked when signing, through the device connection.", "تطابق الجهاز لسا مو مفحوص. بينفحص وقت التوقيع عبر الاتصال بالجهاز.", de: "Die Geräteübereinstimmung ist noch nicht geprüft. Sie wird beim Signieren über die Geräteverbindung geprüft.", ckb: "گونجانی ئامێر هێشتا نەپشکنراوە. لە کاتی واژۆکردن لە ڕێگەی پەیوەندی ئامێرەوە دەپشکنرێت.", kmr: "Lihevhatina cîhazê hê nehatiye kontrolkirin. Dema îmzekirinê bi girêdana cîhazê tê kontrolkirin.")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             if !item.verification.isVerified {
                 Label(item.verification.warningText, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(.secondary)
-            Text(item.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(.secondary) }
+            Text(tr("Team ID: ", "معرّف الفريق: ") + "\u{2066}\(item.teamID)\u{2069}").font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+            Text(item.bundleID).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
+            if !item.profileType.isEmpty { Text(item.profileType).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
             if let e = item.expiry {
                 Text(personalText("Local expiry date: ", "تاريخ الانتهاء المحلي: ") + e.formatted(date: .abbreviated, time: .omitted))
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
             }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(14)
             .background((item.verification.isVerified ? Color.green : Color.orange).opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))

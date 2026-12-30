@@ -95,11 +95,11 @@ struct WallpaperRequestView: View {
                 Section {
                     Label(WallpaperRequestText.title, systemImage: "sparkles.rectangle.stack")
                         .font(.title3.bold())
-                    Text(WallpaperRequestText.help).font(.callout).foregroundStyle(.secondary)
+                    Text(WallpaperRequestText.help).font(.callout).foregroundStyle(MirsaPalette.textSecondary)
                     TextEditor(text: $draft.text).frame(minHeight: 150)
                         .accessibilityLabel(WallpaperRequestText.title)
                         .disabled(!draft.canEdit || loadingPhotos)
-                    Text("\(draft.text.utf8.count) / 16000").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text("\(draft.text.utf8.count) / 16000").font(.caption.monospacedDigit()).foregroundStyle(MirsaPalette.textSecondary)
                     PhotosPicker(selection: $selection, maxSelectionCount: 3, matching: .images) {
                         Label(WallpaperRequestText.photos, systemImage: "photo.on.rectangle.angled")
                     }.disabled(!draft.canEdit || loadingPhotos)

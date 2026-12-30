@@ -41,10 +41,10 @@ struct MirsaLoopbackSettings: View {
                 .accessibilityIdentifier("loopback-export")
                 Text(tr("Save Loopback.conf, then import it using + in WireGuard or AmneziaWG. Use a standard WireGuard tunnel with no obfuscation. Turn it on and return to Mirsa. Keep Mirsa open and use Wi-Fi. Only 10.7.0.1 uses this tunnel; your normal internet is unchanged.",
                         "احفظ Loopback.conf وبعدين استورده من + ضمن WireGuard أو AmneziaWG كنفق WireGuard عادي بلا تمويه. شغّله وارجع لمرسى. خلّي مرسى مفتوح واستخدم الواي فاي. النفق بس للعنوان 10.7.0.1، الإنترنت العادي ما بيتغيّر."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 Text(tr("This file contains a private key unique to this device. Do not share it with anyone. Importing it is a separate step; the share button cannot enable another app's VPN.",
                         "الملف فيه مفتاح خاص بهالجهاز. لا تبعته لحدا. لازم تستورده بنفسك، زر المشاركة ما بيقدر يشغّل VPN بتطبيق تاني."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 Button(tr("Retry local listener", "إعادة تشغيل المستجيب المحلي")) { loopback.reconcile() }
                 if let error = loopback.error { Text(error).font(.footnote).foregroundStyle(.red) }
             } else if selected == MirsaLoopbackProvider.clashMi.rawValue {
@@ -52,7 +52,7 @@ struct MirsaLoopbackSettings: View {
                      destination: URL(string: "https://mirsa-app.mooo.com/#loopback-vpn")!)
                 Text(tr("Keep your existing Loopback.yaml profile. Selecting this option does not replace or modify it.",
                         "خلّي ملف Loopback.yaml الموجود عندك. هالخيار ما بيبدّله ولا بيعدّل عليه."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             } else if hasLegacy {
                 Link(tr("Open LocalDevVPN", "فتح LocalDevVPN"), destination: URL(string: "localdevvpn://")!)
             }

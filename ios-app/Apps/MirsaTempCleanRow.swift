@@ -21,13 +21,13 @@ struct MirsaTempCleanRow: View {
                         ProgressView()
                     } else if let measurement, measurement.known {
                         Text(measurement.formattedText)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                             .monospacedDigit()
                     } else if measuring {
                         ProgressView()
                     } else {
                         Text(tr("Not measured", "غير محسوب", ckb: "نەپێوراوە", kmr: "Nehatiye pîvan"))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                             .monospacedDigit()
                     }
                 }
@@ -40,7 +40,7 @@ struct MirsaTempCleanRow: View {
             if let cleanupResult {
                 Text(cleanupResult)
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
             }
         } footer: {
             Text(tr("Only Mirsa's own working files that are not in use. Your apps, library and projects are never touched.", "بس ملفات الشغل المؤقتة تبع مرسى اللي مو مستخدمة. تطبيقاتك ومكتبتك ومشاريعك ما بتنلمس.", ckb: "تەنها فایلە کاتییەکانی خودی میرسا کە بەکارنایەن. ئەپ و کتێبخانە و پڕۆژەکانت دەست لێ نادرێت.", kmr: "Tenê pelên xebatê yên Mirsayê yên ku nayên bikaranîn. Sepan, pirtûkxane û projeyên te nayên destlêdan."))

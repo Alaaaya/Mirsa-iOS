@@ -1605,11 +1605,11 @@ struct MirsaStorageView: View {
                     HStack {
                         ProgressView()
                         Text(tr("Calculating sizes…", "عم يحسب الأحجام…", ckb: "خەریکی ژماردنە…", kmr: "Dijmêre…"))
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     }
                 }
                 if let result = engine.lastResult {
-                    Text(result).font(.footnote).foregroundStyle(.secondary)
+                    Text(result).font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                         .multilineTextAlignment(.center)
                 }
             }
@@ -1639,7 +1639,7 @@ struct MirsaStorageView: View {
     private var totalCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(tr("Total size", "الحجم الكلي", ckb: "قەبارەی گشتی", kmr: "Mezinahiya giştî"))
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             Text(engine.totalText)
                 .font(.system(size: 34, weight: .bold, design: .rounded))
                 .monospacedDigit()
@@ -1659,7 +1659,7 @@ struct MirsaStorageView: View {
                 .clipShape(Capsule())
             } else if !engine.scanning && engine.scanAttempted && !engine.allCategoriesComplete {
                 Label(tr("Lower-bound total — at least one category reached scan limits or could not be read.", "الإجمالي حدّ أدنى — فئة واحدة على الأقل وصلت لحد الفحص أو تعذرت قراءتها."), systemImage: "exclamationmark.circle")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
             }
             if engine.signingRunning {
                 Label(tr("Signing in progress — wait for it to finish before deleting projects, originals or tweaks.", "في توقيع شغال — استنى يخلص قبل ما تمسح مشاريع أو ملفات أصلية أو تويكات.", ckb: "واژووکردن بەردەوامە — چاوەڕێ بکە تەواو ببێت پێش سڕینەوەی پڕۆژەکان یان فایلە ئەسڵییەکان یان تویکەکان.", kmr: "Îmzekirin didome — li bendê be heta biqede berî ku tu proje, orîjînal an tweak jê bibî."), systemImage: "exclamationmark.triangle")
@@ -1691,12 +1691,12 @@ struct MirsaStorageView: View {
                     }
                     HStack {
                         Text(category.description)
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                             .lineLimit(2)
                         Spacer()
                         if engine.allCategoriesComplete && engine.total > 0 {
                             Text("\(Int((Double(engine.sizes[category] ?? 0) / Double(engine.total)) * 100))%")
-                                .font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                                .font(.footnote).foregroundStyle(MirsaPalette.textSecondary).monospacedDigit()
                         }
                     }
                     if let reason = state.reasonText {
@@ -1705,7 +1705,7 @@ struct MirsaStorageView: View {
                             .lineLimit(2)
                     } else if state == .cancelled && engine.sizes[category] == nil {
                         Text(tr("Cancelled before measuring", "تم الإلغاء قبل القياس"))
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     }
                     HStack {
                         Text(category.badge.label)
@@ -1750,12 +1750,12 @@ private struct MirsaStorageCategoryView: View {
             } else if categoryState == .cancelled {
                 Section {
                     Label(tr("Scan cancelled. Listed items below can still be selected and deleted.", "تم إلغاء الفحص. العناصر الظاهرة بالأسفل قابلة للتحديد والحذف."), systemImage: "exclamationmark.triangle")
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
             }
             if categoryItems.isEmpty {
                 Text(tr("No files", "ما في ملفات", ckb: "هیچ فایلێک نییە", kmr: "Pel tune ne"))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
             }
             ForEach(displayGroups, id: \.key) { group in
                 if group.items.count > 1 {
@@ -1827,7 +1827,7 @@ private struct MirsaStorageCategoryView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline).lineLimit(2)
                     if let detail = item.detail {
-                        Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(detail).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                     }
                     if item.isPartial {
                         Text(tr("Partial count", "عدّ جزئي")).font(.caption).foregroundStyle(.orange)

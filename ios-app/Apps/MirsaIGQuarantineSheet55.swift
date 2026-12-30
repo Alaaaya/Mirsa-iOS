@@ -123,10 +123,10 @@ struct MirsaIGQuarantineSheet55: View {
                     Label(tr("Instagram Notes quarantine", "عزل Notes لإنستغرام"), systemImage: "archivebox")
                     Text(tr("The probe finds metadata only. The actual Notes read path is unavailable. This is not a proven repair or proof of the crash cause.",
                             "التشخيص بيجمع بيانات وصفية فقط. مسار قراءة Notes الفعلي غير معروف. هذا مو إصلاح مثبت ولا دليل على سبب الانهيار."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     Text(tr("Whole Caches is blocked because authentication-sensitive contents cannot safely be excluded. Login data, preferences and guest Keychain items are not selected.",
                             "عزل Caches كامل محظور لأن استثناء بيانات تسجيل الدخول مو مضمون. بيانات الدخول والتفضيلات وعناصر Keychain الخاصة بالتطبيق مو ضمن الاختيار."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     Button(tr("Review available Notes", "مراجعة ملفات Notes المتاحة")) { model.review() }
                     Button(tr("Find saved quarantines", "عرض الملفات المعزولة المحفوظة")) { model.listRestore() }
                 }.disabled(model.working)
@@ -137,10 +137,10 @@ struct MirsaIGQuarantineSheet55: View {
                                 Text(item.relativePath).font(.caption.monospaced()).textSelection(.enabled)
                                 Text("\(item.entries.count) " + tr("entries", "عنصر") + " · " +
                                     ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
-                        ForEach(preview.blockedReasons, id: \.self) { Text($0).font(.footnote).foregroundStyle(.secondary) }
+                        ForEach(preview.blockedReasons, id: \.self) { Text($0).font(.footnote).foregroundStyle(MirsaPalette.textSecondary) }
                         if preview.selections.isEmpty {
                             Text(tr("No eligible Notes folders. Nothing can be quarantined.", "ما في مجلدات Notes مؤهلة. ما رح يتم عزل شيء."))
                         } else {

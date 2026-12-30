@@ -78,7 +78,7 @@ struct TendiesView: View {
                                 vm.errorMessage = nil
                             } label: {
                                 Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
+                                    .foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
                     }
@@ -173,7 +173,7 @@ struct TendiesView: View {
                         HStack {
                             Text(MirsaTr.p("wallpapersImported", vm.tendieItems.count))
                                 .font(.caption.bold())
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                             Spacer()
                             Button(WallpaperMakerStrings.text(selectedAll ? .deselectAll : .selectAll)) {
                                 let target = !selectedAll
@@ -196,8 +196,8 @@ struct TendiesView: View {
                         }
                 } else {
                     VStack(spacing: 10) {
-                        Image(systemName: "photo.stack").font(.system(size: 32)).foregroundColor(.secondary)
-                        Text(MirsaTr.lit("No .tendies wallpapers loaded yet")).font(.subheadline).foregroundColor(.secondary)
+                        Image(systemName: "photo.stack").font(.system(size: 32)).foregroundStyle(MirsaPalette.textTertiary)
+                        Text(MirsaTr.lit("No .tendies wallpapers loaded yet")).font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
                     }.frame(maxWidth: .infinity).padding(.vertical, 14)
                 }
 
@@ -210,14 +210,14 @@ struct TendiesView: View {
                     .disabled(videoApplyRunning || respringPresentation.isPresented)
                     .accessibilityIdentifier("wallpaper-install-selected")
                 }
-                Text(WallpaperMakerStrings.text(.respringHelp)).font(.caption).foregroundColor(.secondary)
+                Text(WallpaperMakerStrings.text(.respringHelp)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("wallpaper-flash-help")
-                        Text(WallpaperMakerStrings.text(.importHint)).font(.caption).foregroundColor(.secondary)
+                        Text(WallpaperMakerStrings.text(.importHint)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Label(TendiesPageText.text(.ready), systemImage: "checklist")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.blue)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(MirsaPalette.accentSoft)
                         .textCase(nil)
                 }
                 OriginalVideoWallpaperBlock(applyRunning: videoApplyRunning)
@@ -238,7 +238,7 @@ struct TendiesView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(MirsaTr.lit("Force PosterBoard Cache Refresh")).font(.subheadline.weight(.medium))
                                 Text(MirsaTr.lit("Resets file protections so iOS re-indexes wallpapers immediately"))
-                                    .font(.caption2).foregroundColor(.secondary)
+                                    .font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -248,7 +248,7 @@ struct TendiesView: View {
                         Text(vm.posterBoardContainer.isEmpty
                              ? MirsaTr.lit("PosterBoard container will be auto-detected automatically on flash.")
                              : MirsaTr.lit("Target: PosterBoard container detected ✅"))
-                            .font(.caption).foregroundColor(.secondary)
+                            .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         if !vm.tendiesFlashLog.isEmpty {
                             CompactLogView(
                                 title: "Flash Log (\(vm.tendiesFlashLog.count) lines)",
@@ -467,7 +467,7 @@ struct TendieRowView: View {
                     .frame(width: 44, height: 60)
                     .overlay {
                         Image(systemName: item.posterType.systemIcon)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
             }
 
@@ -483,11 +483,11 @@ struct TendieRowView: View {
 
                     Text("•")
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
 
                     Text(MirsaTr.p("items", item.descriptorCount))
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
                 }
             }
 
@@ -578,7 +578,7 @@ struct TendieDetailSheet: View {
         HStack {
             Text(title)
                 .font(.subheadline)
-                .foregroundColor(.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
             Spacer()
             Text(value)
                 .font(.subheadline.bold())

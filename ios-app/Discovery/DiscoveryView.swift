@@ -50,7 +50,7 @@ struct DiscoveryView: View {
         NavigationStack {
             List {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(MirsaPalette.textSecondary)
                     TextField(tr("App name", "اسم التطبيق"), text: $store.input)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .submitLabel(.search)
@@ -61,13 +61,13 @@ struct DiscoveryView: View {
                 .accessibilityIdentifier("source-global-search")
                 .listRowBackground(Color.clear)
                 Text(tr("Search all your added sources by app name.", "دوّر باسم التطبيق بكل سورساتك المضافة."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     .listRowBackground(Color.clear)
                 if store.searching {
                     ProgressView().listRowBackground(Color.clear)
                 } else if store.searched && store.results.isEmpty {
                     Text(tr("No matching apps.", "ما لقيت تطبيقات بهالاسم."))
-                        .foregroundStyle(.secondary).listRowBackground(Color.clear)
+                        .foregroundStyle(MirsaPalette.textSecondary).listRowBackground(Color.clear)
                 }
                 ForEach(store.results) { match in
                     DiscoveryAppResultRow(match: match)
@@ -100,7 +100,7 @@ struct DiscoveryAppResultRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             RepoAppRow(app: match.app, installed: apps.apps.first { $0.id == match.app.bundleID }, onSelectIPA: onSelectIPA)
-            Text(match.sourceName).font(.caption).foregroundStyle(.secondary)
+            Text(match.sourceName).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
 }

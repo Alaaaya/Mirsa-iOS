@@ -344,7 +344,7 @@ struct ForgeGalleryView: View {
                             onDelete: { deleting = it }
                         )
                     }
-                    if downloading { ProgressView().tint(.white) }
+                    if downloading { ProgressView().tint(MirsaPalette.accent) }
                     if let note { Text(note).foregroundStyle(.green) }
                     if let error { Text(error).foregroundStyle(.red) }
                 }.padding(16)
@@ -449,11 +449,11 @@ private struct ForgeLibraryTargetPicker: View {
                                 if let icon = library.icon(for: app) { Image(uiImage: icon).resizable().scaledToFit() }
                                 else { Image(systemName: "app.dashed") }
                             }.frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
-                            VStack(alignment: .leading) { Text(app.name); Text(app.bundleID).font(.caption).foregroundStyle(.secondary) }
+                            VStack(alignment: .leading) { Text(app.name); Text(app.bundleID).font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
                         }
                     }.disabled(working)
                 }
-                if apps.isEmpty { Text(tr("No apps found.", "ما في تطبيقات.")).foregroundStyle(.secondary) }
+                if apps.isEmpty { Text(tr("No apps found.", "ما في تطبيقات.")).foregroundStyle(MirsaPalette.textSecondary) }
                 if let failure { Text(failure).foregroundStyle(.red) }
             }
             .searchable(text: $query)

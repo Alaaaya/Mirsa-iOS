@@ -650,7 +650,7 @@ struct PersonalAppsHub: View {
     @ViewBuilder
     private var errorText: some View {
         if let error = library.loadError ?? message {
-            Text(error).font(.footnote).foregroundStyle(.secondary)
+            Text(error).font(.footnote).foregroundStyle(MirsaPalette.danger)
         }
     }
 
@@ -698,7 +698,7 @@ struct PersonalAppsHub: View {
                 Button { toggleSelect(app) } label: {
                     Image(systemName: selected.contains(app.id) ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 22))
-                        .foregroundStyle(selected.contains(app.id) ? MirsaPalette.accent : .white.opacity(0.5))
+                        .foregroundStyle(selected.contains(app.id) ? MirsaPalette.accent : MirsaPalette.textTertiary)
                 }
                 .buttonStyle(.plain)
             }
@@ -858,7 +858,7 @@ struct PersonalAppsHub: View {
         } catch { message = error.localizedDescription }
     }
     private func chip(_ text: String, blue: Bool = false) -> some View {
-        Text(text).font(.caption2.weight(.medium)).foregroundStyle(blue ? Color.cyan : Color.white.opacity(0.75))
+        Text(text).font(.caption2.weight(.medium)).foregroundStyle(blue ? MirsaPalette.accentSoft : MirsaPalette.textSecondary)
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(MirsaPalette.textPrimary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
@@ -874,7 +874,7 @@ struct PersonalAppsHub: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(draft?.name.isEmpty == false ? draft!.name : app.name).font(.headline).lineLimit(1)
                         Text(draft?.bundleID.isEmpty == false ? draft!.bundleID : app.bundleID)
-                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.system(size: 11, design: .monospaced)).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
@@ -890,7 +890,7 @@ struct PersonalAppsHub: View {
                                     .frame(maxWidth: 150, alignment: .leading)
                             }.buttonStyle(.mirsaPress)
                             Button { removeTweak(item.id, from: app) } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(MirsaPalette.textSecondary)
                                     .frame(width: 28, height: 28).contentShape(Rectangle())
                             }.buttonStyle(.mirsaPress).accessibilityLabel(personalText("Remove ", "إزالة ") + item.name)
                             .disabled(!app.projectPolicy.allowsMutation)
@@ -1036,7 +1036,7 @@ struct PersonalHiddenGrid: View {
     var body: some View {
         let items = hidden.hiddenItems(apps, ns: .personal, id: { $0.id.uuidString })
         List {
-            if items.isEmpty { Text(personalText("No hidden projects", "ما في مشاريع مخفية")).foregroundStyle(.secondary) }
+            if items.isEmpty { Text(personalText("No hidden projects", "ما في مشاريع مخفية")).foregroundStyle(MirsaPalette.textSecondary) }
             ForEach(items) { app in
                 HStack {
                     Text(app.name).foregroundStyle(MirsaPalette.textPrimary)
@@ -1065,13 +1065,13 @@ private struct PersonalArchivedProjectsView: View {
     var body: some View {
         NavigationStack {
             List {
-                if apps.isEmpty { Text(PersonalProjectPolicyText.emptyArchive).foregroundStyle(.secondary) }
+                if apps.isEmpty { Text(PersonalProjectPolicyText.emptyArchive).foregroundStyle(MirsaPalette.textSecondary) }
                 ForEach(apps) { app in
                     HStack(spacing: 12) {
                         PersonalAppIcon(app: app, library: library)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(app.name).font(.headline)
-                            Text(app.bundleID).font(.caption).foregroundStyle(.secondary)
+                            Text(app.bundleID).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             if app.projectPolicy.isLocked {
                                 Label(PersonalProjectPolicyText.locked, systemImage: "lock").font(.caption)
                             }
@@ -1097,7 +1097,7 @@ private struct PersonalArchivedProjectsView: View {
                 Button(personalText("OK", "تمام"), role: .cancel) { failure = nil }
             } message: { Text(failure ?? "") }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityIdentifier("mirsa.projects.archived")
     }

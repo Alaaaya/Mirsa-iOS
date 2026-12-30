@@ -30,14 +30,14 @@ struct ClassDumpView: View {
                 ContentUnavailableView {
                     Label(MirsaTr.ft("Class dump unavailable"), systemImage: "list.bullet.rectangle")
                 } description: {
-                    Text(error).foregroundStyle(.secondary)
+                    Text(error).foregroundStyle(MirsaPalette.textSecondary)
                 }
             } else if result == nil {
                 ProgressView(MirsaTr.ft("Reading classes…"))
             } else if let result {
                 List {
                     if result.classes.isEmpty {
-                        Text(MirsaTr.ft("No Objective-C classes in this binary.")).foregroundStyle(.secondary)
+                        Text(MirsaTr.ft("No Objective-C classes in this binary.")).foregroundStyle(MirsaPalette.textSecondary)
                     }
                     ForEach(filtered) { cls in
                         NavigationLink { ClassHeaderView(cls: cls, binaryName: title) } label: {
@@ -51,7 +51,7 @@ struct ClassDumpView: View {
                                     }
                                 }
                                 Text(MirsaTr.ft("%d methods · %d protocols", cls.methods.count + cls.classMethods.count, cls.protocols.count))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
                     }

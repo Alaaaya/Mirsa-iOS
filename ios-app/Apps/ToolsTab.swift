@@ -81,7 +81,7 @@ struct ToolsTab: View {
                         Image(systemName: s.icon).font(.system(size: 16, weight: .semibold)).frame(height: 18)
                         Text(s == .device ? MirsaTr.german(tr("Device", "الجهاز")) : s == .wallpapers ? TendiesSection.name : s == .tweaks ? tr("Tweaks", "التويكس", ckb: "تویکەکان", kmr: "Tweak") : s == .forge ? DylibForgeText.tab : s == .store ? ToolsStoreText.tab : L.t("tools.\(s.rawValue)")).font(MirsaFont.tabLabel).lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    .foregroundStyle(section == s ? .white : MirsaPalette.textTertiary)
+                    .foregroundStyle(section == s ? MirsaPalette.onAccent : MirsaPalette.textTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
                     .background {

@@ -90,7 +90,7 @@ struct MirsaInstallLinkView: View {
             Text(linkText("Uploads the signed IPA, never your certificate or private key. Anyone with the link can download it until expiry. Device and certificate restrictions still apply.",
                           "بيرفع IPA الموقّع بس، مو شهادتك أو مفتاحك الخاص. أي حدا معه الرابط بيقدر ينزّله لحد انتهاء المدة. شروط الجهاز والشهادة بتضل مطبّقة.",
                           "تەنها IPAی واژۆکراو بار دەکرێت، نە بڕوانامە و کلیلی تایبەت. هەرکەس بەستەرەکەی هەبێت دەتوانێت تا بەسەرچوون دایبگرێت. سنووری ئامێر و بڕوانامە هەر دەمێنن.",
-                          "Tenê IPA ya îmzekirî tê barkirin, ne sertîfîka an mifteya taybet. Kesê ku girêdan hebe dikare heta qedandinê daxîne. Sînorên amûr û sertîfîkayê dimînin.")).font(.caption).foregroundStyle(.secondary)
+                          "Tenê IPA ya îmzekirî tê barkirin, ne sertîfîka an mifteya taybet. Kesê ku girêdan hebe dikare heta qedandinê daxîne. Sînorên amûr û sertîfîkayê dimînin.")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             if busy { ProgressView() }
             if let link {
                 TimelineView(.periodic(from: .now, by: 30)) { context in

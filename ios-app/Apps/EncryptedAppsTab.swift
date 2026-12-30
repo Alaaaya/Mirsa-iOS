@@ -373,6 +373,7 @@ struct EncryptedAppsTab: View {
                                 Text("\(store.decryptedIDs.count)").font(MirsaFont.caption)
                             }
                             Image(systemName: "chevron.right").font(.caption)
+                                .flipsForRightToLeftLayoutDirection(true)
                         }
                         .font(MirsaFont.secondary).foregroundStyle(MirsaPalette.textSecondary)
                     }

@@ -69,11 +69,12 @@ struct CryptoDonationRow: View {
                 }
             }
 
-            Text(address)
+            Text(MirsaBidi.isolateLTR(address))
                 .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
                 .lineLimit(2)
                 .textSelection(.enabled)
+                .mirsaLTRIdentifier()
         }
         .padding(12)
         .mirsaCard(radius: MirsaRadius.snap(12))
@@ -104,7 +105,7 @@ struct DonateView: View {
                         }
                         Text(tr("@mak5er • Lead & Core Developer","@mak5er • المطوّر الرئيسي",ckb:"@mak5er • گەشەپێدەری سەرەکی",kmr:"@mak5er • Pêşdebirê sereke"))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     Spacer()
                 }
@@ -145,7 +146,7 @@ struct DonateView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(MirsaTr.lit("Donate & Support"))
                     .font(.caption.bold().uppercaseSmallCaps())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
                     .padding(.horizontal, 4)
 
                 // PayPal Button
@@ -196,7 +197,7 @@ struct DonateView: View {
 
             Text(MirsaTr.lit("Thank you so much for supporting Mirsa development! ❤️"))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 4)
         }
@@ -225,7 +226,7 @@ struct SupportPopupSheet: View {
 
                         Text(MirsaTr.lit("Free & Open Source • Developed by @mak5er"))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     .padding(.top, 8)
 
@@ -244,7 +245,7 @@ struct SupportPopupSheet: View {
                         Toggle(isOn: $dontShowOnLaunch) {
                             Text(MirsaTr.lit("Don't show this popup on startup"))
                                 .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                         }
                         .padding(.horizontal, 4)
 
@@ -303,7 +304,7 @@ struct PairingGuideSheet: View {
                             .font(MirsaFont.sheetTitle)
                         Text(MirsaTr.lit("Mirsa can import pairing files exported by SideStore, LiveContainer, iLoader, or your computer."))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
 
                     // SideStore Card
@@ -325,12 +326,12 @@ struct PairingGuideSheet: View {
 
                         Text(MirsaTr.lit("SideStore automatically creates a pairing file during setup. You can pick it directly in the Files app:"))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(MirsaTr.lit("Path in Files app:"))
                                 .font(.caption2.bold())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                             Text(MirsaTr.lit("On My iPhone › SideStore › ALTPairingFile.mobiledevicepairing"))
                                 .font(.caption.monospaced())
                                 .padding(8)
@@ -353,12 +354,12 @@ struct PairingGuideSheet: View {
 
                         Text(MirsaTr.lit("If you run SideStore inside LiveContainer, the pairing file is stored inside LiveContainer's app storage:"))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(MirsaTr.lit("Path in Files app:"))
                                 .font(.caption2.bold())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
                             Text(MirsaTr.lit("On My iPhone › LiveContainer › SideStore › Documents › ALTPairingFile.mobiledevicepairing"))
                                 .font(.caption.monospaced())
                                 .padding(8)
@@ -381,7 +382,7 @@ struct PairingGuideSheet: View {
 
                         Text(MirsaTr.lit("• In iLoader: Settings › Export Pairing File › save to Files.\n• In Jitterbug: Export your <UDID>.mobiledevicepairing.\n• On PC/Mac: Run jitterbugpair or export from SideServer / AltServer, then AirDrop to your iPhone."))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     .padding(14)
                     .mirsaCard(radius: MirsaRadius.snap(14))
@@ -398,7 +399,7 @@ struct PairingGuideSheet: View {
 
                         Text(MirsaTr.lit("You can also copy any .mobiledevicepairing or .plist file directly into:"))
                             .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
 
                         Text(MirsaTr.lit("Files app › On My iPhone › Mirsa"))
                             .font(.caption.monospaced())
@@ -408,7 +409,7 @@ struct PairingGuideSheet: View {
 
                         Text(MirsaTr.lit("It will immediately appear under 'Discovered in Documents' in Mirsa."))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     .padding(14)
                     .mirsaCard(radius: MirsaRadius.snap(14))
@@ -457,13 +458,13 @@ struct CompactLogView: View {
             HStack {
                 Text(MirsaDiagnosticPrivacy.line(title))
                     .font(.caption.bold())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
                 Spacer()
                 if let onClear = onClear, !lines.isEmpty {
                     Button(action: onClear) {
                         Image(systemName: "trash")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     .buttonStyle(.borderless)
                     .padding(.trailing, 6)
@@ -953,7 +954,7 @@ struct PairingTab: View {
                         }
                         Text(MirsaTr.lit("Apply custom wallet card skins and passcode themes on-device. Supports iOS 18.0 – 27.2 beta 2 (iOS 27.2 beta 3+ patched)."))
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
 
                         if isPotentiallyPatchedOS {
                             HStack(alignment: .top, spacing: 8) {
@@ -961,7 +962,7 @@ struct PairingTab: View {
                                     .foregroundStyle(.orange)
                                 Text(MirsaTr.lit("iOS 27.2 beta 3 or newer detected: Apple patched the AirTraffic exploit on this version. Operations will likely fail."))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MirsaPalette.textSecondary)
                             }
                             .padding(.top, 4)
                         }
@@ -984,7 +985,7 @@ struct PairingTab: View {
                                     .font(.subheadline.bold())
                                 Text("\(vm.pairingFileName) (\(vm.pairingFileSizeString))")
                                     .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MirsaPalette.textSecondary)
                             }
                         } else {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -997,7 +998,7 @@ struct PairingTab: View {
                                      : tr("Import a pairing file from SideStore, iLoader, or PC below.",
                                           "استورد ملف اقتران من SideStore أو iLoader أو الكمبيوتر من تحت."))
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MirsaPalette.textSecondary)
                             }
                         }
                         Spacer()
@@ -1052,7 +1053,7 @@ struct PairingTab: View {
                                 Spacer()
                                 Image(systemName: "chevron.right")
                                     .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(MirsaPalette.textSecondary)
                             }
                             .padding(.vertical, 4)
                         }
@@ -1071,23 +1072,24 @@ struct PairingTab: View {
 
                         Text(MirsaTr.lit("Supports .mobiledevicepairing, .plist, or .mobilepair exported from SideStore, iLoader, AltStore, Jitterbug, or Mac/PC."))
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
 
                     if !vm.documentsPlistFiles.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text(MirsaTr.lit("Discovered in Documents:"))
                                 .font(.caption.bold())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(MirsaPalette.textSecondary)
 
                             ForEach(vm.documentsPlistFiles, id: \.self) { filename in
                                 HStack {
                                     Image(systemName: "doc.text.fill")
                                         .foregroundStyle(.blue)
-                                    Text(filename)
+                                    Text(MirsaBidi.isolateLTR(filename))
                                         .font(.caption.monospaced())
                                         .lineLimit(1)
                                         .truncationMode(.middle)
+                                        .mirsaLTRIdentifier()
                                     Spacer()
                                     Button(MirsaTr.lit("Use")) {
                                         vm.selectPairingFile(filename: filename)
@@ -1110,14 +1112,14 @@ struct PairingTab: View {
                                     ProgressView().scaleEffect(0.85)
                                     Text(vm.pairingStatus.isEmpty ? tr("Starting local pairing host…", "عم نشغّل مضيف الاقتران المحلي…") : vm.pairingStatus)
                                         .font(.subheadline)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(MirsaPalette.textSecondary)
                                 }
 
                                 if let pin = vm.pairingPIN {
                                     VStack(alignment: .leading, spacing: 12) {
                                         Text(MirsaTr.lit("ENTER THIS PIN ON THIS IPHONE:"))
                                             .font(.caption2.bold().uppercaseSmallCaps())
-                                            .foregroundStyle(.secondary)
+                                            .foregroundStyle(MirsaPalette.textSecondary)
 
                                         HStack(alignment: .center, spacing: 0) {
                                             Text(pin)
@@ -1292,7 +1294,7 @@ struct VPNStatusRow: View {
                          ? tr("RSD tunnel ready — exploit will connect.", "نفق RSD جاهز — الاستغلال رح يتصل.")
                          : tr("Connect LocalDevVPN before running flashes.", "وصّل LocalDevVPN قبل ما تشغّل الفلاشات."))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(MirsaPalette.textSecondary)
                 }
             }
 
@@ -1306,7 +1308,7 @@ struct VPNStatusRow: View {
                     ], id: \.self) { step in
                         Text(step)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(MirsaPalette.textSecondary)
                     }
                     Link(tr("Launch LocalDevVPN", "شغّل LocalDevVPN"),
                          destination: URL(string: "localdevvpn://")!)
@@ -1320,7 +1322,7 @@ struct VPNStatusRow: View {
             HStack(spacing: 8) {
                 Text(MirsaTr.lit("Device IP:"))
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(MirsaPalette.textSecondary)
                 TextField("10.7.0.1", text: $vm.deviceIP)
                     .font(.caption.monospaced())
                     .keyboardType(.decimalPad)

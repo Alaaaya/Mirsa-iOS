@@ -281,7 +281,7 @@ private struct ProjectFolderContents: View {
             Text(error).foregroundStyle(.orange)
         } else if sources.isEmpty {
             Text(personalText("This project folder is empty.", "مجلد هالمشروع فاضي."))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
         }
         let fileSources = sources.filter { isFile($0) }
         let folderSources = sources.filter { !isFile($0) }
@@ -334,7 +334,7 @@ private struct ProjectFolderContents: View {
                 Text(source.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Spacer(minLength: 8)
                 if let sub = fileSubtitle(for: source) {
-                    Text(sub).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(sub).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                 }
             }
         }.buttonStyle(.mirsaPress)
@@ -352,7 +352,7 @@ private struct ProjectFolderContents: View {
                 if unreadableFolders.contains(source.url.path) {
                     Image(systemName: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange)
                 } else if let n = folderCounts[source.url.path] {
-                    Text(MirsaTr.count(n, countNoun(for: source.kind))).font(.caption).foregroundStyle(.secondary)
+                    Text(MirsaTr.count(n, countNoun(for: source.kind))).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 }
             }
         }
@@ -406,7 +406,7 @@ private struct ProjectFolderContents: View {
     @ViewBuilder private var legacyContents: some View {
         Section {
             Label("Mirsa / " + projectName + (directory == root ? "" : " / " + directory.lastPathComponent), systemImage: "folder.fill")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 .textSelection(.enabled)
         }
         if let error {
@@ -415,7 +415,7 @@ private struct ProjectFolderContents: View {
             Text(skippedLinks > 0
                  ? personalText("Only links here, not shown.", "ما في هون غير روابط، مو معروضة.")
                  : personalText("This project folder is empty.", "مجلد هالمشروع فاضي."))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(MirsaPalette.textSecondary)
         }
         ForEach(files, id: \.self) { file in
             if (try? file.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
@@ -432,7 +432,7 @@ private struct ProjectFolderContents: View {
                         Label(file.lastPathComponent, systemImage: "doc")
                             .foregroundStyle(.primary).lineLimit(2)
                         Spacer()
-                        Image(systemName: "square.and.arrow.up").foregroundStyle(.secondary)
+                        Image(systemName: "square.and.arrow.up").foregroundStyle(MirsaPalette.textSecondary)
                     }
                 }.buttonStyle(.mirsaPress)
             }

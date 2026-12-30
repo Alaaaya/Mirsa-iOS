@@ -21,7 +21,7 @@ struct KeyboardBarSettingsView: View {
                          de: "Diese Einstellungen werden beim Signieren kopiert. Jede App behält ihre lokalen Änderungen. Kein Live-Zugriff zwischen Apps.",
                          ckb: "ڕێکخستنەکان لە کاتی واژۆکردن کۆپی دەکرێن. هەر ئەپێک گۆڕانکارییەکانی خۆی دەهێڵێتەوە.",
                          kmr: "Mîheng di dema îmzekirinê de tên kopîkirin. Her sepan guhertinên xwe diparêze."))
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
             }
             appearance
             tools
@@ -32,7 +32,7 @@ struct KeyboardBarSettingsView: View {
                     Toggle(isOn: Binding(get: { enabled[app.id] ?? false }, set: { setEnabled($0, app: app) })) {
                         VStack(alignment: .leading) {
                             Text(app.name)
-                            Text(app.bundleID).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Text(app.bundleID).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                         }
                     }
                     .disabled(signing.running || !app.projectPolicy.allowsMutation)

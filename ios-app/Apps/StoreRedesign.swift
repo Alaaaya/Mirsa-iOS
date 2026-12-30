@@ -458,11 +458,11 @@ struct StoreChip: View {
             Text(title).lineLimit(1).truncationMode(.tail)
         }
         .font(MirsaFont.caption.weight(.semibold))
-        .foregroundStyle(selected ? Color.white : MirsaPalette.textSecondary)
+        .foregroundStyle(selected ? MirsaPalette.onAccent : MirsaPalette.textSecondary)
         .padding(.horizontal, 12).padding(.vertical, 8)
         .frame(maxWidth: 220)
         .background {
-            if selected { Capsule().fill(StoreLuxe.identity).opacity(0.85) }
+            if selected { Capsule().fill(MirsaPalette.accentGradient).opacity(0.95) }
         }
         .storeGlassCapsule(tint: selected ? StoreLuxe.accent : nil, elevation: 0.3)
     }

@@ -82,7 +82,7 @@ struct WallpaperSourcesView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(store.feeds[url]?.name ?? url.host ?? "").font(.title3.bold())
-                                if let author = store.feeds[url]?.author { Text(author).font(.caption).foregroundStyle(.secondary) }
+                                if let author = store.feeds[url]?.author { Text(author).font(.caption).foregroundStyle(MirsaPalette.textSecondary) }
                             }
                             Spacer()
                             Button(role: .destructive) { store.remove(url) } label: { Image(systemName: "minus.circle") }
@@ -92,7 +92,7 @@ struct WallpaperSourcesView: View {
                             Link("CAPlayground · GitHub · GPL-3.0", destination: CAPlaygroundSource.repository)
                         }
                         if let feed = store.feeds[url] {
-                            if feed.wallpapers.isEmpty { Text(WallpaperSourceText.text(.empty)).foregroundStyle(.secondary).font(.callout) }
+                            if feed.wallpapers.isEmpty { Text(WallpaperSourceText.text(.empty)).foregroundStyle(MirsaPalette.textSecondary).font(.callout) }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 14)], spacing: 18) {
                                 ForEach(feed.wallpapers) { entry in
                                     card(entry, source: url)
@@ -169,9 +169,9 @@ struct WallpaperSourcesView: View {
             .accessibilityLabel(entry.name)
             .accessibilityIdentifier("wallpaper-preview-" + entry.id)
             Text(entry.name).font(.headline).lineLimit(2)
-            Text(entry.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(entry.author).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
             Text(entry.category + " · " + (entry.sizeIsEstimated == true ? "≤ " : "") + ByteCountFormatter.string(fromByteCount: entry.size, countStyle: .file))
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                .font(.caption2).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
             Button {
                 download(entry, source: source)
             } label: {

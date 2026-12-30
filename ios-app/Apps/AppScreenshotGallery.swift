@@ -41,7 +41,7 @@ struct ScreenshotImage: View {
         ZStack {
             Color.white.opacity(0.08)
             if let image { Image(uiImage: image).resizable().scaledToFit() }
-            else if failed { Image(systemName: "photo.badge.exclamationmark").font(.title2).foregroundStyle(.secondary) }
+            else if failed { Image(systemName: "photo.badge.exclamationmark").font(.title2).foregroundStyle(MirsaPalette.textSecondary) }
             else { ProgressView() }
         }
         .task(id: url) {

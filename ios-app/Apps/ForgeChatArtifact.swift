@@ -89,8 +89,8 @@ struct ForgeChatArtifactCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(artifact.name ?? artifact.kind.uppercased(), systemImage: isIPA ? "app.badge" : "doc.zipper").font(.caption.bold())
-            if let s = artifact.size { Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file) + " · " + artifact.kind.uppercased()).font(.caption2).foregroundStyle(.secondary) }
-            if isIPA { Text(ForgeChatText.ipaNote).font(.caption2).foregroundStyle(.secondary) }
+            if let s = artifact.size { Text(ByteCountFormatter.string(fromByteCount: s, countStyle: .file) + " · " + artifact.kind.uppercased()).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
+            if isIPA { Text(ForgeChatText.ipaNote).font(.caption2).foregroundStyle(MirsaPalette.textSecondary) }
             if let p = progress {
                 MirsaLiquidProgress(value: p)
                 Button(ForgeChatText.cancel) { task?.cancel(); progress = nil }.font(.caption)

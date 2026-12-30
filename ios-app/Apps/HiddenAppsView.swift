@@ -156,7 +156,7 @@ struct HiddenAppsGrid: View {
     var body: some View {
         let items = hidden.hiddenItems(apps, ns: .main, id: { $0.id })
         List {
-            if items.isEmpty { Text(personalText("No hidden apps", "ما في تطبيقات مخفية")).foregroundStyle(.secondary) }
+            if items.isEmpty { Text(personalText("No hidden apps", "ما في تطبيقات مخفية")).foregroundStyle(MirsaPalette.textSecondary) }
             ForEach(items) { app in
                 HStack {
                     Button { onLaunch?(app) } label: {

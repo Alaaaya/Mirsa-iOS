@@ -74,7 +74,7 @@ struct BatteryView: View {
         Form { Group {
             if m.loading { ProgressView() }
             ForEach(rows, id: \.0) { r in
-                HStack { Text(r.0); Spacer(); Text(r.1).foregroundStyle(.secondary) }
+                HStack { Text(r.0); Spacer(); Text(r.1).foregroundStyle(MirsaPalette.textSecondary) }
             }
         }.listRowBackground(MirsaPalette.row) }
         .navigationTitle(tr("Battery health", "صحة البطارية"))
@@ -118,14 +118,24 @@ struct StorageView: View {
 
     var body: some View {
         Form { Group {
-            if m.loading { ProgressView() }
-            if !rows.isEmpty {
-                Section(tr("Total: ", "المجموع: ") + bytes(rows.reduce(0) { $0 + $1.app + $1.data })) {
+            if m.loading {
+                MirsaStatusPlaceholder(kind: .loading, title: tr("Loading storage…", "عم تتحمّل المساحة…"))
+            } else if rows.isEmpty {
+                MirsaStatusPlaceholder(kind: .empty,
+                                       title: tr("No app storage data yet.", "لسا ما في بيانات مساحة للتطبيقات."),
+                                       detail: tr("Pull to refresh after pairing and LocalDevVPN are ready.",
+                                                  "اسحب للتحديث بعد ما يجهز الاقتران وLocalDevVPN."))
+            } else {
+                Section(tr("Total: ", "المجموع: ") + MirsaBidi.isolateLTR(bytes(rows.reduce(0) { $0 + $1.app + $1.data }))) {
                     ForEach(rows) { r in
                         VStack(alignment: .leading, spacing: 2) {
-                            HStack { Text(r.name).lineLimit(1); Spacer(); Text(bytes(r.app + r.data)).bold() }
-                            Text(tr("App ", "التطبيق ") + bytes(r.app) + " · " + tr("Data ", "البيانات ") + bytes(r.data))
-                                .font(.caption).foregroundStyle(.secondary)
+                            HStack {
+                                Text(r.name).lineLimit(2).mirsaNaturalDirection(r.name)
+                                Spacer()
+                                Text(MirsaBidi.isolateLTR(bytes(r.app + r.data))).bold().mirsaLTRIdentifier()
+                            }
+                            Text(tr("App ", "التطبيق ") + MirsaBidi.isolateLTR(bytes(r.app)) + " · " + tr("Data ", "البيانات ") + MirsaBidi.isolateLTR(bytes(r.data)))
+                                .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                     }
                 }
@@ -158,7 +168,14 @@ struct ProfilesView: View {
 
     var body: some View {
         Form { Group {
-            if m.loading { ProgressView() }
+            if m.loading {
+                MirsaStatusPlaceholder(kind: .loading, title: tr("Loading profiles…", "عم تتحمّل البروفايلات…"))
+            } else if list.isEmpty {
+                MirsaStatusPlaceholder(kind: .empty,
+                                       title: tr("No provisioning profiles found.", "ما لقينا بروفايلات تثبيت."),
+                                       detail: tr("Profiles appear here after pairing and LocalDevVPN are ready.",
+                                                  "البروفايلات بتظهر هون بعد ما يجهز الاقتران وLocalDevVPN."))
+            }
             let expired = list.filter { ($0.expires ?? .distantFuture) < Date() }
             if !expired.isEmpty {
                 Section {
@@ -167,22 +184,24 @@ struct ProfilesView: View {
                     } label: { Label(MirsaTr.p("removeExpired", expired.count), systemImage: "trash") }
                 }
             }
-            Section {
-                ForEach(list) { p in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(p.name).lineLimit(1)
-                        Text(p.team + " · " + expiryText(p.expires)).font(.caption)
-                            .foregroundStyle((p.expires ?? .distantFuture) < Date() ? .red : .secondary)
+            if !list.isEmpty {
+                Section {
+                    ForEach(list) { p in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(p.name).lineLimit(2).mirsaNaturalDirection(p.name)
+                            Text(MirsaBidi.isolateLTR(p.team) + " · " + expiryText(p.expires)).font(.caption)
+                                .foregroundStyle((p.expires ?? .distantFuture) < Date() ? MirsaPalette.danger : MirsaPalette.textSecondary)
+                        }
+                        .swipeActions {
+                            Button(role: .destructive) {
+                                Task { _ = await m.run("profile_remove", arg: p.id); await load() }
+                            } label: { Label(tr("Delete", "حذف"), systemImage: "trash") }
+                        }
                     }
-                    .swipeActions {
-                        Button(role: .destructive) {
-                            Task { _ = await m.run("profile_remove", arg: p.id); await load() }
-                        } label: { Label(tr("Delete", "حذف"), systemImage: "trash") }
-                    }
+                } footer: {
+                    Text(tr("Removing a profile stops the app that uses it from opening until it is renewed.",
+                            "حذف البروفايل بيوقف التطبيق اللي بيستعمله لحد ما ينجدّد."))
                 }
-            } footer: {
-                Text(tr("Removing a profile stops the app that uses it from opening until it is renewed.",
-                        "حذف البروفايل بيوقف التطبيق اللي بيستعمله لحد ما ينجدّد."))
             }
         }.listRowBackground(MirsaPalette.row) }
         .navigationTitle(tr("Provisioning profiles", "البروفايلات"))
@@ -224,9 +243,18 @@ struct CrashLogsView: View {
     var body: some View {
         let shown = (query.isEmpty ? names : names.filter { $0.localizedCaseInsensitiveContains(query) })
         List {
-            if m.loading { ProgressView() }
+            if m.loading {
+                MirsaStatusPlaceholder(kind: .loading, title: tr("Loading crash logs…", "عم تتحمّل سجلات الكراش…"))
+            } else if shown.isEmpty {
+                MirsaStatusPlaceholder(kind: .empty,
+                                       title: query.isEmpty
+                                       ? tr("No crash logs on this iPhone.", "ما في سجلات كراش على هالآيفون.")
+                                       : tr("No crash logs match this search.", "ما في سجلات كراش مطابقة لهالبحث."))
+            }
             ForEach(shown, id: \.self) { n in
-                Button { Task { await open(n) } } label: { Text(n).font(.footnote).lineLimit(2) }
+                Button { Task { await open(n) } } label: {
+                    Text(MirsaBidi.isolateLTR(n)).font(.footnote).lineLimit(2).mirsaLTRIdentifier()
+                }
                     .swipeActions {
                         Button(role: .destructive) { Task { await remove([n]) } } label: {
                             Label(MirsaTr.lit("Delete"), systemImage: "trash")
@@ -323,7 +351,7 @@ struct MediaFilesView: View {
                         HStack {
                             Label(e.name, systemImage: "doc").lineLimit(1)
                             Spacer()
-                            Text(bytes(e.size)).font(.caption).foregroundStyle(.secondary)
+                            Text(bytes(e.size)).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                         }
                     }
                     .swipeActions {

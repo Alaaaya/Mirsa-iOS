@@ -416,11 +416,11 @@ struct SignedAppsFolderView: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(item.name).font(MirsaFont.cardTitle).lineLimit(2)
                                         if !item.version.isEmpty {
-                                            Text(item.version).font(.caption).foregroundStyle(.secondary)
+                                            Text(item.version).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                         }
                                         Text(ByteCountFormatter.string(fromByteCount: item.bytes, countStyle: .file))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                        Text(item.date, style: .date).font(.caption2).foregroundStyle(.secondary)
+                                            .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
+                                        Text(item.date, style: .date).font(.caption2).foregroundStyle(MirsaPalette.textSecondary)
                                     }
                                     Spacer(minLength: 8)
                                     if !selecting {
@@ -522,7 +522,7 @@ struct SignedAppsFolderView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(containerPreparing || containerCommitting || store.pendingInstallInProgress)
         .sheet(item: $containerImport, onDismiss: {
             if !containerCommitting { store.cancelPending() }

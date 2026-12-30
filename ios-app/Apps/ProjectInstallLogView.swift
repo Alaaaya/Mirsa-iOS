@@ -1,22 +1,23 @@
 import SwiftUI
 import UIKit
 
-/// Flat dark palette shared by the project page and the install log. Plain colours only, no blur.
+/// Project page and install log colours. These follow the active Mirsa theme so
+/// Porcelain Gold, Arctic Glass and Sage Paper stay readable in light appearance.
 enum LCPalette {
-    static let bg = Color(red: 0.039, green: 0.039, blue: 0.047)
-    static let card = Color(red: 0.094, green: 0.094, blue: 0.102)
-    static let cardStroke = Color(red: 0.141, green: 0.141, blue: 0.157)
-    static let field = Color(red: 0.11, green: 0.11, blue: 0.12)
-    static let pill = Color(red: 0.173, green: 0.173, blue: 0.18)
-    static let green = Color(red: 0.204, green: 0.78, blue: 0.349)
-    static let signGreen = Color(red: 0.157, green: 0.655, blue: 0.271)
-    static let cyan = Color(red: 0.353, green: 0.784, blue: 0.98)
-    static let red = Color(red: 1, green: 0.271, blue: 0.227)
-    static let versionBG = Color(red: 0.106, green: 0.176, blue: 0.243)
-    static let versionText = Color(red: 0.247, green: 0.663, blue: 0.961)
-    static let updateBG = Color(red: 0.11, green: 0.165, blue: 0.133)
-    static let mint = Color(red: 0.306, green: 0.871, blue: 0.639)
-    static let logBG = Color.black
+    static var bg: Color { MirsaPalette.sheet }
+    static var card: Color { MirsaPalette.card }
+    static var cardStroke: Color { MirsaPalette.strokeStrong }
+    static var field: Color { MirsaPalette.row }
+    static var pill: Color { MirsaPalette.cardRaised }
+    static var green: Color { MirsaPalette.success }
+    static var signGreen: Color { MirsaPalette.success }
+    static var cyan: Color { MirsaPalette.accentSoft }
+    static var red: Color { MirsaPalette.danger }
+    static var versionBG: Color { MirsaPalette.accent.opacity(0.16) }
+    static var versionText: Color { MirsaPalette.accent }
+    static var updateBG: Color { MirsaPalette.cardRaised }
+    static var mint: Color { MirsaPalette.success }
+    static var logBG: Color { MirsaTheme.current.isLight ? MirsaPalette.row : Color.black }
 }
 
 /// One flat card: #18181A, radius 18, hairline border.
@@ -51,7 +52,7 @@ struct ProjectInstallLogView: View {
                 Color.clear.onAppear { close() }
             }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .environment(\.layoutDirection, .leftToRight)
         .accessibilityIdentifier("mirsa.project.install-log")
     }
@@ -81,7 +82,7 @@ struct ProjectInstallLogView: View {
                 elapsed(state)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(PersonalSigningLabels.stage(state.stage)).font(.subheadline.weight(.bold))
-                    Text(appName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(appName).font(.caption).foregroundStyle(MirsaPalette.textSecondary).lineLimit(1)
                 }
                 Spacer()
                 if state.running { ProgressView() }
@@ -96,7 +97,7 @@ struct ProjectInstallLogView: View {
                 }
             }.frame(height: 3)
             HStack {
-                Text(personalText("Processing log", "سجل المعالجة")).font(.caption).foregroundStyle(.secondary)
+                Text(personalText("Processing log", "سجل المعالجة")).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = state.log.map { line in
@@ -115,7 +116,7 @@ struct ProjectInstallLogView: View {
                         .frame(maxWidth: .infinity).padding(.vertical, 14)
                         .background(Color(red: 0.212, green: 0.086, blue: 0.09), in: Capsule())
                 }.buttonStyle(.plain).disabled(state.stoppedByUser).accessibilityIdentifier("mirsa.project.install-log.stop")
-                Text(PersonalSigningLabels.weighted).font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(PersonalSigningLabels.weighted).font(.caption2).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
             }
             if !state.running, let archive = state.signedArchive {
                 HStack {
@@ -126,12 +127,12 @@ struct ProjectInstallLogView: View {
                         .accessibilityIdentifier("mirsa.project.install-log.share")
                 }.font(.subheadline.weight(.semibold)).tint(LCPalette.mint)
                 Text(personalText("Signed IPA saved in this project. Sharing does not confirm installation.", "الـ IPA الموقّع محفوظ بالمشروع. المشاركة مو تأكيد للتثبيت."))
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
                 Color.clear.frame(height: 0).sheet(isPresented: $shareArchive) { PersonalSignedShare(url: archive) }
             }
             if !state.running, state.stage == .handedOff {
                 Text(personalText("Handed off to the iOS installer. iOS finishes the installation; Mirsa cannot confirm it.", "انسلّم التثبيت لنظام iOS. النظام بيكمل التثبيت وMirsa ما بيقدر يأكده."))
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary).multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 12)
@@ -147,10 +148,10 @@ struct ProjectInstallLogView: View {
         if state.running {
             TimelineView(.periodic(from: .now, by: 1)) { ctx in
                 Text(Self.mmss(ctx.date.timeIntervalSince(state.startedAt)))
-            }.font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+            }.font(.footnote.monospacedDigit()).foregroundStyle(MirsaPalette.textSecondary)
         } else {
             Text(Self.mmss((state.log.last?.time ?? state.startedAt).timeIntervalSince(state.startedAt)))
-                .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                .font(.footnote.monospacedDigit()).foregroundStyle(MirsaPalette.textSecondary)
         }
     }
     private static func mmss(_ t: TimeInterval) -> String {
@@ -162,7 +163,7 @@ struct ProjectInstallLogView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 4) {
                     ForEach(state.log) { line in
-                        (Text(Self.clock.string(from: line.time) + " " + line.level + " ").foregroundStyle(.secondary)
+                        (Text(Self.clock.string(from: line.time) + " " + line.level + " ").foregroundStyle(MirsaPalette.textSecondary)
                             + Text(line.source + " ").foregroundStyle(line.level == "E" ? LCPalette.red : (line.level == "W" ? Color.orange : LCPalette.mint))
                             + Text(line.text).foregroundStyle(Color.white.opacity(0.9)))
                             .font(.system(size: 11.5, design: .monospaced))

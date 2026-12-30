@@ -19,7 +19,7 @@ struct FileTools43DependencyView: View {
         List {
             Section {
                 Text(MirsaTr.ft("Changes affect only this staged copy. Sign the project again to use them. Adding or growing a path requires verified header padding."))
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 if let failure { Text(failure).foregroundStyle(.red).textSelection(.enabled) }
             }
             if !slices.isEmpty {
@@ -35,7 +35,7 @@ struct FileTools43DependencyView: View {
                             } label: {
                                 VStack(alignment: .leading) {
                                     Text(dependency.path).font(.footnote.monospaced()).foregroundStyle(.primary)
-                                    Text(dependency.kind.rawValue).font(.caption).foregroundStyle(.secondary)
+                                    Text(dependency.kind.rawValue).font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                                 }
                             }
                             .swipeActions {

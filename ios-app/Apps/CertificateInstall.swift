@@ -215,7 +215,7 @@ struct CertificateInstallSheet: View {
                     Text(personalText("Install with certificate", "تثبيت عبر الشهادة")).font(.title3.bold())
                     Text(personalText("Works only while your certificate and profile are valid and include this device.",
                                       "بيشتغل بس لما تكون الشهادة والبروفايل صالحين وبيشملوا هالجهاز."))
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                     if loaded && identities.isEmpty && message == nil {
                         PersonalCertificateView(onSaved: reload)
                     }
@@ -234,7 +234,7 @@ struct CertificateInstallSheet: View {
                                 }
                                 Text([id.teamID, id.expiry.map { $0.formatted(date: .abbreviated, time: .omitted) }]
                                     .compactMap { $0 }.joined(separator: " · "))
-                                    .font(.caption).foregroundStyle(.secondary)
+                                    .font(.caption).foregroundStyle(MirsaPalette.textSecondary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading).padding(14)
                             .mirsaCard(radius: MirsaRadius.m)

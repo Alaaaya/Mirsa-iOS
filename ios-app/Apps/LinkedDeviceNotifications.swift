@@ -151,7 +151,7 @@ struct LinkedDeviceStepsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(LinkedDeviceNotifications.description)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(MirsaPalette.textSecondary)
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                             HStack(alignment: .top, spacing: 12) {
@@ -176,7 +176,7 @@ struct LinkedDeviceStepsView: View {
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("linked-device-install-shortcut")
                     Text(LinkedDeviceNotifications.shortcutManualNote)
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(MirsaPalette.textSecondary)
                 }
                 .padding()
             }
