@@ -50,6 +50,24 @@ enum SigningExpiryBucket: String, CaseIterable, Identifiable, Equatable {
     var id: String { rawValue }
 }
 
+// MARK: Bucket labels (RTL-safe Arabic)
+
+/// Labels for the signing-expiry bucket chips. The Arabic wording uses words,
+/// never ≤ ≥ < >, because bidi rendering mirrors those symbols in RTL text
+/// (≤ showed as ≥ and > as < on iPhone). English (and the German dictionary
+/// keyed by the English text) keeps the compact symbols.
+enum SigningExpiryBucketCopy {
+    static let criticalEnglish = "≤3 days"
+    static let criticalArabic = "حتى 3 أيام"
+    static let warningEnglish = "≤7 days"
+    static let warningArabic = "من 4 لـ 7 أيام"
+    static let okEnglish = ">7 days"
+    static let okArabic = "أكتر من 7 أيام"
+
+    /// Arabic labels for the three dated buckets, in picker order.
+    static let arabicLabels = [criticalArabic, warningArabic, okArabic]
+}
+
 /// How many apps, plus Mirsa itself, fall in each bucket.
 struct SigningExpiryCounts: Equatable {
     var critical = 0

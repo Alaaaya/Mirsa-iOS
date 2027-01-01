@@ -451,12 +451,19 @@ final class AppsStore: ObservableObject {
         }
     }
     private var renewals: [String: Task<Bool, Never>] = [:]
+    /// Expiry taken from the profile Mirsa signed for the last successful
+    /// install of each app (al_sl_install's `expires`). Cleared before every
+    /// attempt, so a stale date is never used as renewal evidence.
+    private var signedExpiries: [String: Date] = [:]
     private var deletingApps: Set<String> = []
     @Published var toast: String? = nil
     /// Per-app bulk-renew outcomes. Success is recorded only after the installed
     /// embedded.mobileprovision expiry has been read.
     @Published var bulkRenewItems: [BulkRenewItem] = []
     @Published var bulkRenewRunning = false
+    /// "App name: reason" for every failed row of the last bulk-renew run.
+    /// Kept separately from the summary so the specific reason is never lost.
+    @Published var bulkRenewFailureDetails: [String] = []
     var installedProvisionReader: InstalledProvisionReading = DeviceInstalledProvisionReader()
     var bulkRenewSucceededCount: Int {
         bulkRenewItems.reduce(0) { if case .succeeded = $1.state { return $0 + 1 }; return $0 }
@@ -2229,6 +2236,7 @@ final class AppsStore: ObservableObject {
             if ArabicTranslatePrefs.isOn(app.id) {
                 throw SideloadError.message("التعريب بهالمسار لسا مو مدعوم. افتح التطبيق من مشاريع الشهادة ووقّعه مع «ترجم للعربي». [RT28-LEGACY-SCOPE]")
             }
+            signedExpiries[app.id] = nil
             let o = try await Task.detached {
                 try SideloadService.install(appPath: ipa) { f, stage in
                     Task { @MainActor in
@@ -2246,8 +2254,16 @@ final class AppsStore: ObservableObject {
             }.value
             app.location = .real
             app.installedBundleID = o["bundle_id"] as? String
-            if let t = o["expires"] as? Double { app.expires = Date(timeIntervalSince1970: t) }
-            else { app.expires = Date().addingTimeInterval(7 * 86_400) }
+            if let t = o["expires"] as? Double, t.isFinite, t > 0 {
+                let signed = Date(timeIntervalSince1970: t)
+                app.expires = signed
+                signedExpiries[app.id] = signed
+            } else {
+                // No expiry from the signature: keep the old display fallback,
+                // but never treat it as signed renewal evidence.
+                signedExpiries[app.id] = nil
+                app.expires = Date().addingTimeInterval(7 * 86_400)
+            }
             toast = L.f("toast.installed", app.name)
             await refreshAccount()
             activitySucceeded = true
@@ -2334,14 +2350,18 @@ final class AppsStore: ObservableObject {
     }
 
     /// Renew every installed real app with the existing single-app path, then
-    /// verify each one by reading ExpirationDate from its installed
-    /// embedded.mobileprovision. A missing or unreadable profile is a failure.
+    /// verify each one: installation_proxy confirms the app is on the device,
+    /// and the expiry comes from the installed profile when the device lets us
+    /// read it, otherwise from the profile Mirsa signed and installed. An
+    /// unreadable installed profile is a log warning, not a failure; a missing
+    /// signed expiry or an install failure is an honest failure.
     func bulkRenewAll(vm: AppViewModel?) async {
         guard !bulkRenewRunning else { return }
         bulkRenewRunning = true
         defer { bulkRenewRunning = false }
         let targets = realApps
         bulkRenewItems = targets.map { BulkRenewItem(id: $0.id, name: $0.name, state: .waiting) }
+        bulkRenewFailureDetails = []
         guard !targets.isEmpty else {
             error = BulkRenewCopy.empty
             return
@@ -2379,32 +2399,41 @@ final class AppsStore: ObservableObject {
             let bundleID = apps.first(where: { $0.id == app.id })?.installedBundleID
                 ?? app.installedBundleID
                 ?? app.id
-            do {
-                let reader = installedProvisionReader
-                let expiry = try await Task.detached {
-                    try reader.expiry(bundleID: bundleID)
-                }.value
-                switch InstalledProvisionExpiry.verdict(expires: expiry) {
-                case .renewed(let date):
-                    if var current = apps.first(where: { $0.id == app.id && $0.location == .real }) {
-                        current.expires = date
-                        upsert(current)
-                    }
-                    markBulkRenew(index, .succeeded(date))
-                case .failed(let reason):
-                    restoreExpiry(appID: app.id, previous: previousExpiry)
-                    markBulkRenew(index, .failed(reason))
+            // The expiry from the profile Mirsa just signed (al_sl_install's
+            // `expires`). nil when the install returned no signed expiry.
+            let signedExpiry = signedExpiries[app.id]
+            let reader = installedProvisionReader
+            let outcome = await Task.detached {
+                BulkRenewVerification.verify(bundleID: bundleID,
+                                             signedExpiry: signedExpiry,
+                                             reader: reader)
+            }.value
+            switch outcome {
+            case .renewed(let date, let usedSignedExpiry, let warning):
+                if let warning, !warning.isEmpty {
+                    NSLog("[mirsa-bulk-renew] %@ (%@): %@", app.name, bundleID, warning)
+                } else if usedSignedExpiry {
+                    NSLog("[mirsa-bulk-renew] %@ (%@): %@", app.name, bundleID, BulkRenewVerification.sandboxWarning)
                 }
-            } catch {
+                if var current = apps.first(where: { $0.id == app.id && $0.location == .real }) {
+                    current.expires = date
+                    upsert(current)
+                }
+                markBulkRenew(index, .succeeded(date))
+            case .failed(let failure):
                 restoreExpiry(appID: app.id, previous: previousExpiry)
-                markBulkRenew(index, .failed(error.localizedDescription))
+                markBulkRenew(index, .failed(BulkRenewCopy.failureText(failure)))
             }
         }
+        let run = BulkRenewRun(items: bulkRenewItems)
+        bulkRenewFailureDetails = run.failureReasons
         error = nil
-        if bulkRenewFailedCount == 0, bulkRenewSucceededCount > 0 {
-            toast = BulkRenewCopy.summary(ok: bulkRenewSucceededCount, failed: 0)
-        } else if bulkRenewFailedCount > 0 {
-            error = BulkRenewCopy.summary(ok: bulkRenewSucceededCount, failed: bulkRenewFailedCount)
+        if run.failedCount == 0, run.succeededCount > 0 {
+            toast = BulkRenewCopy.summary(ok: run.succeededCount, failed: 0)
+        } else if run.failedCount > 0 {
+            // Never replace the per-app reasons with the summary alone.
+            error = run.alertText(summary: BulkRenewCopy.summary(ok: run.succeededCount,
+                                                                 failed: run.failedCount))
         }
     }
 

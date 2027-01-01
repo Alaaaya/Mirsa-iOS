@@ -40,6 +40,16 @@ DIAGNOSTICS_CORE = ROOT / "ios-app/Apps/PreInstallDiagnostics.swift"
 DIAGNOSTICS_SHA = ROOT / "ios-app/Apps/IPASHA256.swift"
 DIAGNOSTICS_TARGET = "PreInstallDiagnosticsTests"
 
+# Bulk renew verification + run bookkeeping (Foundation-only model).
+# InstalledProvisionExpiry.swift carries the user-facing verdict text via tr5,
+# so the hostless suite supplies a minimal English shim for that helper.
+VERIFY_TESTS = ROOT / "tests/ExpiryVerificationTests.swift"
+VERIFY_MODELS = [
+    ROOT / "ios-app/Apps/InstalledProvisionExpiry.swift",
+    ROOT / "ios-app/Apps/ExpiryVerification.swift",
+]
+VERIFY_TARGET = "ExpiryVerificationTests"
+
 # Wave 1 five-theme tokens + WCAG contrast / localization tests. MirsaFiveThemes.swift imports
 # SwiftUI, so this suite compiles and runs on the macOS iOS-Simulator runner only.
 THEME_TESTS = ROOT / "tests/FiveNewThemesTests.swift"
@@ -55,6 +65,11 @@ def diagnostics_available():
     """Pre-install diagnostics XCTest needs CryptoKit, so macOS Simulator runs it."""
     return (DIAGNOSTICS_TESTS.is_file() and DIAGNOSTICS_CORE.is_file()
             and DIAGNOSTICS_SHA.is_file() and platform.system() == "Darwin")
+
+
+def verify_available():
+    """Bulk-renew verification XCTest: Foundation-only, runs on every host."""
+    return VERIFY_TESTS.is_file() and all(path.is_file() for path in VERIFY_MODELS)
 
 
 def theme_available():
@@ -74,6 +89,8 @@ def test_inventory():
         pairs += [(GERMAN_TARGET, name) for name in test_names(GERMAN_TESTS)]
     if diagnostics_available():
         pairs += [(DIAGNOSTICS_TARGET, name) for name in test_names(DIAGNOSTICS_TESTS)]
+    if verify_available():
+        pairs += [(VERIFY_TARGET, name) for name in test_names(VERIFY_TESTS)]
     if theme_available():
         pairs += [(THEME_TARGET, name) for name in test_names(THEME_TESTS)]
     names = [name for _, name in pairs]
@@ -140,6 +157,26 @@ def diagnostics_sources(directory):
     return [DIAGNOSTICS_CORE, DIAGNOSTICS_SHA,
             directory / "PreInstallDiagnosticsTests.swift"]
 
+def verify_sources(directory):
+    """Compile the bulk-renew verification XCTest against its two Foundation-only
+    production files. The test's `@testable import Mirsa` is stripped and the
+    app's tr5 helper (ForgePortScan.swift, which drags in app dependencies) is
+    replaced by a minimal English shim so the verdict code runs hostless."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    tests = VERIFY_TESTS.read_text().replace("@testable import Mirsa\n", "", 1)
+    if "@testable import Mirsa" in tests:
+        raise RuntimeError("ExpiryVerificationTests import could not be stripped")
+    (directory / "ExpiryVerificationTests.swift").write_text(tests)
+    shim = directory / "VerifyLocalizationShim.swift"
+    shim.write_text(
+        "import Foundation\n\n"
+        "// Minimal stand-in for the app's tr5 (ios-app/Apps/ForgePortScan.swift) so the\n"
+        "// hostless suite compiles the production verdict text without the app.\n"
+        "func tr5(_ en: String, _ ar: String, de: String, ckb: String, kmr: String) -> String { en }\n")
+    return [*VERIFY_MODELS, shim, directory / "ExpiryVerificationTests.swift"]
+
+
 def theme_sources(directory):
     """Extract the production theme pieces FiveNewThemesTests compiles against.
 
@@ -185,6 +222,8 @@ def all_sources(directory):
     sources = model_sources() + german_sources(directory / "portable")
     if diagnostics_available():
         sources += diagnostics_sources(directory / "portable")
+    if verify_available():
+        sources += verify_sources(directory / "portable-verify")
     if theme_available():
         sources += theme_sources(directory / "portable")
     return sources

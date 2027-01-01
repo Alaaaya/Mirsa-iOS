@@ -42,7 +42,11 @@ struct ExpandableGlassDock: View {
     private var barItems: [LiquidTabItem] { items.filter { $0.tab != .mirsaAI } }
     private var aiItem: LiquidTabItem? { items.first { $0.tab == .mirsaAI } }
 
-    private var ink: Color { light ? Color(sourcesRGB: 0x17132E) : .white }
+    /// Light chrome follows the active theme too, not only the Sources backdrop:
+    /// on the Apps tab `light` is always false, which left the expanded card and
+    /// the AI circle white-on-white on the light themes.
+    private var lightChrome: Bool { light || MirsaTheme.current.isLight }
+    private var ink: Color { lightChrome ? Color(sourcesRGB: 0x17132E) : .white }
     private var actions: [DockAction] { DockAction.actions(for: selection) }
     private var current: LiquidTabItem? { items.first { $0.tab == selection } }
     private var spring: Animation? {
@@ -109,7 +113,7 @@ struct ExpandableGlassDock: View {
         .padding(.bottom, MirsaTabBarMetrics.bottomGap)
         .fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(ink)
-        .environment(\.colorScheme, light ? .light : .dark)
+        .environment(\.colorScheme, lightChrome ? .light : .dark)
         .environment(\.layoutDirection, .leftToRight)
         .onReceive(NotificationCenter.default.publisher(for: .mirsaDockDismiss)) { _ in setExpanded(false) }
         .onChange(of: selection) { _, _ in setExpanded(false) }
@@ -177,6 +181,9 @@ struct MirsaAICircleButton: View {
     /// The dock's glass namespace, when hosted in its GlassEffectContainer.
     var glassNamespace: Namespace.ID? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Light chrome also on the light themes, so the Mirsa AI icon is never a
+    /// blank white circle on a white glass pill when `light` is false.
+    private var lightChrome: Bool { light || MirsaTheme.current.isLight }
 
     var body: some View {
         let selected = selection == item.tab
@@ -207,15 +214,15 @@ struct MirsaAICircleButton: View {
                     .minimumScaleFactor(0.65)
                     .allowsTightening(true)
             }
-            .foregroundStyle(light ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
+            .foregroundStyle(lightChrome ? Color(sourcesRGB: 0x17132E).opacity(selected ? 1 : 0.72) : Color.white.opacity(selected ? 1 : 0.76))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background {
                 if #available(iOS 26.0, *) {
                     // The native circular surface below supplies the selection.
                 } else if selected {
                     Circle()
-                        .fill((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.14))
-                        .overlay(Circle().strokeBorder((light ? Color.black : Color.white).opacity(light ? 0.06 : 0.12), lineWidth: 0.5))
+                        .fill((lightChrome ? Color.black : Color.white).opacity(lightChrome ? 0.06 : 0.14))
+                        .overlay(Circle().strokeBorder((lightChrome ? Color.black : Color.white).opacity(lightChrome ? 0.06 : 0.12), lineWidth: 0.5))
                 }
             }
             .contentShape(Circle())
@@ -224,7 +231,7 @@ struct MirsaAICircleButton: View {
         .frame(width: MirsaTabBarMetrics.height, height: MirsaTabBarMetrics.height)
         // No clipShape here: the glass and the selection fill are already
         // circles, and clipping cut off the unread badge at the top edge.
-        .modifier(MirsaDockGlass(shape: Circle(), light: light,
+        .modifier(MirsaDockGlass(shape: Circle(), light: lightChrome,
                                  glassID: glassNamespace == nil ? nil : "mirsa-dock-ai", glassNamespace: glassNamespace))
         .buttonStyle(.mirsaPress)
         .accessibilityElement(children: .ignore)

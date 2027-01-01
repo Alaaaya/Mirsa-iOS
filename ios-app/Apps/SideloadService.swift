@@ -536,21 +536,26 @@ enum SideloadService {
         if rc != 0 { throw SideloadError.message(e ?? "Signing failed") }
     }
 
-    /// Reads ExpirationDate from the installed app's embedded.mobileprovision. BLOCKS.
-    static func installedProvisionExpiry(bundleID: String) throws -> Date {
+    /// Confirms through installation_proxy that the app is installed. The app
+    /// container's embedded.mobileprovision is not readable from Mirsa's sandbox
+    /// on a stock iPhone, so the device reports `profile_read_from_device: false`
+    /// and the expiry for the renewal verdict comes from the profile Mirsa
+    /// signed and installed (`al_sl_install`'s `expires`). BLOCKS.
+    static func installedProvisionStatus(bundleID: String) throws -> InstalledProvisionStatus {
         let result = try devTool("app_provision", arg: bundleID)
         guard let dict = result as? [String: Any] else {
-            throw SideloadError.message("Could not read embedded.mobileprovision from the installed app.")
+            throw SideloadError.message("Could not confirm the installed app from the device.")
         }
-        let raw: Double?
-        if let n = dict["expires"] as? Double { raw = n }
-        else if let n = dict["expires"] as? Int { raw = Double(n) }
-        else if let n = dict["expires"] as? NSNumber { raw = n.doubleValue }
-        else { raw = nil }
-        guard let raw, raw.isFinite, raw > 0 else {
-            throw SideloadError.message("embedded.mobileprovision has no ExpirationDate")
+        guard (dict["installed"] as? Bool) == true else {
+            throw SideloadError.message("The app is not installed on this iPhone.")
         }
-        return Date(timeIntervalSince1970: raw)
+        var profileExpiry: Date?
+        if let n = dict["expires"] as? NSNumber, n.doubleValue.isFinite, n.doubleValue > 0 {
+            profileExpiry = Date(timeIntervalSince1970: n.doubleValue)
+        }
+        return InstalledProvisionStatus(installed: true,
+                                        profileExpiry: profileExpiry,
+                                        warning: dict["warning"] as? String)
     }
 
     /// Device tools (battery, storage, profiles, crash logs, Media files). BLOCKS.
@@ -566,5 +571,14 @@ enum SideloadService {
 
     static func unzip(_ archive: String, to dir: String) -> Bool {
         al_zip_extract_all(archive, dir) == 0
+    }
+}
+
+/// Production reader for bulk-renew verification. Kept beside SideloadService
+/// (not in InstalledProvisionExpiry.swift) so the pure Foundation model and its
+/// portable XCTest do not depend on the device bridge.
+struct DeviceInstalledProvisionReader: InstalledProvisionReading {
+    func status(bundleID: String) throws -> InstalledProvisionStatus {
+        try SideloadService.installedProvisionStatus(bundleID: bundleID)
     }
 }

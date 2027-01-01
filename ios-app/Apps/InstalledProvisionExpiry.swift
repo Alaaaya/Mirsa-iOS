@@ -25,8 +25,10 @@ enum InstalledProvisionExpiry {
         return Profile(expires: expires, uuid: plist["UUID"] as? String)
     }
 
-    /// Success requires a readable future expiry from the installed profile.
-    /// An installer-reported date is never enough on its own.
+    /// A readable future expiry is required for success; an invalid or past
+    /// date fails. Bulk renew's fallback when the installed profile cannot be
+    /// read on a stock iPhone is decided in `BulkRenewVerification` (only the
+    /// expiry from the profile Mirsa signed and installed is accepted there).
     static func verdict(expires: Date?, now: Date = Date()) -> Verdict {
         guard let expires, expires.timeIntervalSince1970.isFinite else {
             return .failed(tr5(
@@ -45,16 +47,5 @@ enum InstalledProvisionExpiry {
                 kmr: "Profîla sazkirî jixwe bi dawî bûye."))
         }
         return .renewed(expires)
-    }
-}
-
-/// Production reader: look up the installed bundle and parse its provision.
-protocol InstalledProvisionReading: Sendable {
-    func expiry(bundleID: String) throws -> Date
-}
-
-struct DeviceInstalledProvisionReader: InstalledProvisionReading {
-    func expiry(bundleID: String) throws -> Date {
-        try SideloadService.installedProvisionExpiry(bundleID: bundleID)
     }
 }

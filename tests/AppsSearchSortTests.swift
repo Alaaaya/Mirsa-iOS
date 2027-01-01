@@ -279,4 +279,26 @@ final class AppsSearchSortTests: XCTestCase {
         XCTAssertEqual(SigningExpiryStatus.renewalLabel(expires: t0.addingTimeInterval(48 * 3600 + 1), now: t0), "ok")
         XCTAssertEqual(SigningExpiryStatus.renewalLabel(expires: t0.addingTimeInterval(10 * 86_400), now: t0), "ok")
     }
+
+    // MARK: RTL-safe bucket labels
+
+    func testArabicExpiryBucketLabelsAvoidRTLMirroredMathSymbols() {
+        // ≤ ≥ < > mirror in RTL text (≤ showed as ≥ and > as < on iPhone),
+        // so the Arabic bucket wording uses words only.
+        let forbidden: [Character] = ["≤", "≥", "<", ">"]
+        XCTAssertEqual(SigningExpiryBucketCopy.arabicLabels.count, 3)
+        for label in SigningExpiryBucketCopy.arabicLabels {
+            XCTAssertFalse(label.isEmpty)
+            XCTAssertTrue(label.contains { $0.isNumber }, label)
+            for symbol in forbidden {
+                XCTAssertFalse(label.contains(symbol), "\"\(label)\" must not contain \(symbol)")
+            }
+        }
+        XCTAssertEqual(SigningExpiryBucketCopy.arabicLabels,
+                       ["حتى 3 أيام", "من 4 لـ 7 أيام", "أكتر من 7 أيام"])
+        // The English (and German-dictionary) keys keep their established text.
+        XCTAssertEqual(SigningExpiryBucketCopy.criticalEnglish, "≤3 days")
+        XCTAssertEqual(SigningExpiryBucketCopy.warningEnglish, "≤7 days")
+        XCTAssertEqual(SigningExpiryBucketCopy.okEnglish, ">7 days")
+    }
 }
