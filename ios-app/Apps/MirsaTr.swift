@@ -1385,6 +1385,11 @@ enum MirsaTr {
 
     /// German for `tr(en, ar)` strings, keyed by the English text. Missing ones fall back to English.
     static let deByEnglish: [String: String] = [
+        "Mach-O load command": "Mach-O-Load-Command",
+        "in-app loader, arm64 only": "in der App, nur arm64",
+        "one shared dependency": "eine gemeinsame Abhängigkeit",
+        "existing app extension": "vorhandene App-Erweiterung",
+        "This app is arm64e. You can inspect it, but this injection style supports arm64 only.": "Diese App ist arm64e. Du kannst sie prüfen, aber dieser Injektionsstil unterstützt nur arm64.",
         "Signing was interrupted": "Das Signieren wurde unterbrochen",
         "App": "App",
         "Step": "Schritt",

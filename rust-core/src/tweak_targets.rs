@@ -25,7 +25,9 @@ pub(super) fn targets(app:&Path)->Result<Vec<Target>>{
  let mut result=Vec::new();
  for p in std::iter::once(app.clone()).chain(files.into_iter().filter(|p|p.is_dir() && matches!(p.extension().and_then(|s|s.to_str()),Some("appex"|"framework")))) {
   let ex=executable(&p)?;let path=p.join(&ex);
-  macho(read_macho_ro(&path)?,p.extension().and_then(|s|s.to_str())==Some("framework"))?;
+  // Target discovery is read-only: an arm64e executable is still listed so the
+  // app can be inspected; injection itself refuses arm64e with its own reason.
+  macho_inspect(read_macho_ro(&path)?,p.extension().and_then(|s|s.to_str())==Some("framework"))?;
   let id=path.strip_prefix(&app).map_err(err)?.to_str().ok_or("Non UTF8 target")?.to_owned();
   result.push(Target{id,kind:if p==app{"main"}else if p.extension().and_then(|s|s.to_str())==Some("appex"){"extension"}else{"framework"}.into(),label:ex});
  }
@@ -459,6 +461,36 @@ B.dylib
   assert_eq!(v["sharedCandidates"],serde_json::json!([]));assert!(v["sharedDisabledReason"].as_str().unwrap().contains("requires"));
   assert_eq!(v["methods"][3]["enabled"],false);assert_eq!(v["methods"][3]["reason"],"no_extensions");
   assert_eq!(fs::read(a.join("Main")).unwrap(),original);fs::remove_dir_all(p).unwrap();
+ }
+ #[test] fn arm64e_app_lists_targets_and_blocks_injection_with_stable_reason() {
+  let(p,a)=setup("arm64e-app");
+  let mut main=fixture(2);put32(&mut main,8,2);fs::write(a.join("Main"),&main).unwrap();
+  // Target discovery reads the arm64e header instead of failing the whole scan.
+  let list=targets(&a).unwrap();assert_eq!(list.len(),1);assert_eq!(list[0].id,"Main");assert_eq!(list[0].kind,"main");
+  // Universal binaries keep listing the main target: arm64+arm64e, or arm64e only.
+  let generic=fixture(2);
+  let both=super::super::fat_macho::tests::fat(&[main.clone(),generic.clone()],false,false);
+  fs::write(a.join("Main"),&both).unwrap();assert_eq!(targets(&a).unwrap()[0].id,"Main");
+  let only_e=super::super::fat_macho::tests::fat(&[main.clone()],true,true);
+  fs::write(a.join("Main"),&only_e).unwrap();assert_eq!(targets(&a).unwrap()[0].id,"Main");
+  // Injection itself refuses the arm64e main binary with the stable code and no write.
+  let lib=p.join("T.dylib");fs::write(&lib,fixture(6)).unwrap();
+  let before=fs::read(a.join("Main")).unwrap();
+  assert_eq!(inject_plan(&a,&[item("t",&lib,"Main")],&[],false,false).unwrap_err(),"arm64e_injection_unsupported");
+  assert_eq!(fs::read(a.join("Main")).unwrap(),before);
+  // Capabilities still list the target and disable direct/load_control with that reason.
+  fs::write(a.join("Main"),&main).unwrap();
+  let out=p.join("cap-arm64e.json");
+  super::super::injection_methods::capabilities_for(&a,&[item("t",&lib,"Main")],&out).unwrap();
+  let v:serde_json::Value=serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+  assert_eq!(v["targets"][0]["id"],"Main");
+  let comp=&v["components"][0];
+  assert_eq!(comp["methods"][0]["id"],"direct");assert_eq!(comp["methods"][0]["enabled"],false);
+  assert_eq!(comp["methods"][0]["reason"],"arm64e_injection_unsupported");
+  assert_eq!(comp["methods"][1]["id"],"load_control");assert_eq!(comp["methods"][1]["enabled"],false);
+  assert_eq!(comp["methods"][1]["reason"],"arm64e_injection_unsupported");
+  assert_eq!(fs::read(a.join("Main")).unwrap(),main);
+  fs::remove_dir_all(p).unwrap();
  }
  #[test] fn switching_reconstructs_pristine_export_no_stale_owned_artifacts_or_original_deletion() {
   let(p,a,l)=shared_setup("switch");let pristine=p.join("Pristine.app");copy_tree(&a,&pristine).unwrap();

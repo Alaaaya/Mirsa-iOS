@@ -1240,8 +1240,20 @@ pub(crate) fn read_signature_slices_ro(p: &Path) -> Result<Vec<Vec<u8>>> {
         Ok(vec![slice_sigs(&mut file, 0, file_len)?])
     }
 }
+/// Stable reason code for an arm64e binary that editing/injection refuses.
+/// The app itself can be inspected; Swift localizes this code for the user.
+const ARM64E_INJECTION_UNSUPPORTED: &str = "arm64e_injection_unsupported";
+
+/// Editing parser: generic arm64 only. Every write path uses this.
 fn macho(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
-    let mut d=d.into();
+    macho_with(d.into(), dylib, false)
+}
+/// Read-only inspection parser: like `macho`, but an arm64e slice is accepted
+/// so target discovery and capability scans can describe an arm64e app.
+fn macho_inspect(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
+    macho_with(d.into(), dylib, true)
+}
+fn macho_with(mut d: MachBytes, dylib: bool, inspect: bool) -> Result<Mach> {
     // Select the arm64 FAT slice as a view, not another executable-sized copy.
     let selected=fat_macho::arm64(&d)?;
     let offset=selected.as_ptr() as usize-d.as_ptr() as usize;
@@ -1255,7 +1267,12 @@ fn macho(d: impl Into<MachBytes>, dylib: bool) -> Result<Mach> {
     }
     let subtype = u32at(&d, 8)? & 0x00ffffff;
     if subtype != 0 {
-        return Err("arm64e and specialized CPU subtypes are not supported".into());
+        if subtype == 2 {
+            // arm64e is inspected read-only; injection/editing stays arm64 only.
+            if !inspect { return Err(ARM64E_INJECTION_UNSUPPORTED.into()); }
+        } else {
+            return Err("arm64e and specialized CPU subtypes are not supported".into());
+        }
     }
     let ft = u32at(&d, 12)?;
     if (dylib && ft != 6) || (!dylib && ft != 2 && ft != 6) {
@@ -2666,6 +2683,37 @@ mod tests {
         let mut d = fixture();
         put32(&mut d, 8, 2);
         assert!(macho(d, false).is_err());
+    }
+    #[test]
+    fn arm64e_is_inspectable_but_never_editable() {
+        // Thin arm64e (subtype 2, including the PAC ABI high bits): read-only
+        // inspection accepts the header; every editing path refuses it with
+        // the stable reason code that Swift localizes.
+        for subtype in [2u32, 0x8000_0002] {
+            let mut d = fixture();
+            put32(&mut d, 8, subtype);
+            assert_eq!(macho_inspect(d.clone(), false).unwrap().subtype, 2);
+            assert_eq!(macho(d, false).unwrap_err_string(), ARM64E_INJECTION_UNSUPPORTED);
+        }
+        // Generic arm64 still parses on both paths.
+        assert_eq!(macho(fixture(), false).unwrap().subtype, 0);
+        assert_eq!(macho_inspect(fixture(), false).unwrap().subtype, 0);
+        // Other specialized subtypes stay rejected on both paths.
+        let mut d = fixture();
+        put32(&mut d, 8, 1);
+        assert!(macho_inspect(d.clone(), false).is_err());
+        assert!(macho(d, false).is_err());
+        // FAT with arm64 + arm64e picks generic arm64 for both paths.
+        let generic = fixture();
+        let mut e = fixture();
+        put32(&mut e, 8, 2);
+        let both = fat_macho::tests::fat(&[e.clone(), generic], true, true);
+        assert_eq!(macho(both.clone(), false).unwrap().subtype, 0);
+        assert_eq!(macho_inspect(both, false).unwrap().subtype, 0);
+        // FAT with only arm64e is inspectable and still not editable.
+        let only_e = fat_macho::tests::fat(&[e], true, true);
+        assert_eq!(macho_inspect(only_e.clone(), false).unwrap().subtype, 2);
+        assert_eq!(macho(only_e, false).unwrap_err_string(), ARM64E_INJECTION_UNSUPPORTED);
     }
     #[test]
     fn refuses_encrypted() {

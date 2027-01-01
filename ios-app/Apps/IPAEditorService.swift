@@ -78,6 +78,17 @@ enum IPAEditorService {
         if let message = existingLibraryError(detail, language: language) { return message }
         let lower = detail.lowercased()
         if let message = hookEngineError(detail, language: language) { return message }
+        // Rust's stable code for an arm64e binary: the app can still be
+        // inspected; injection/editing supports generic arm64 only.
+        if lower.contains("arm64e_injection_unsupported") {
+            switch language {
+            case .english: return "This app is arm64e. You can inspect it, but this injection style supports arm64 only."
+            case .arabic: return "هذا التطبيق arm64e؛ فيك تفحصه، بس نمط الحقن هاد بيدعم arm64 فقط."
+            case .german: return "Diese App ist arm64e. Du kannst sie prüfen, aber dieser Injektionsstil unterstützt nur arm64."
+            case .kurmanji: return "Ev sepan arm64e ye. Tu dikarî wê kontrol bikî, lê ev şêwaza derzîkirinê tenê arm64 piştgirî dike."
+            case .sorani: return "ئەم ئەپە arm64eـە؛ دەتوانیت بپشکنیت، بەڵام ئەم شێوازی تێخستنە تەنها arm64 پشتگیری دەکات."
+            }
+        }
         guard lower.contains("mach-o"), lower.contains("limit") || lower.contains("editing storage") || lower.contains("editing mapping") else { return detail }
         switch language {
         case .english: return "Cannot safely edit this app binary. The supported size is up to 1.5 GB; make sure enough free storage is available, then try again."

@@ -512,7 +512,7 @@ struct SignedAppsFolderView: View {
         .safeAreaInset(edge: .bottom) {
             if containerPreparing || containerCommitting || store.pendingInstallInProgress {
                 HStack {
-                    ProgressView().tint(.white)
+                    ProgressView().tint(MirsaPalette.textPrimary)
                     Text(store.pendingInstallMessage ?? store.busy ?? personalText("Preparing installation…", "عم حضّر التثبيت…"))
                 }.padding().frame(maxWidth: .infinity).background(LCPalette.bg)
                     .accessibilityIdentifier("signed-container-progress")
@@ -522,7 +522,7 @@ struct SignedAppsFolderView: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(MirsaPalette.scheme)
         .interactiveDismissDisabled(containerPreparing || containerCommitting || store.pendingInstallInProgress)
         .sheet(item: $containerImport, onDismiss: {
             if !containerCommitting { store.cancelPending() }

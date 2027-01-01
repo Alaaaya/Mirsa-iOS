@@ -46,6 +46,9 @@ struct MirsaImagePreview: View {
             }
         }
         .environment(\.layoutDirection, .leftToRight)
+        // Deliberately stays dark: full-screen photo viewer drawn on a pure
+        // black canvas with white zoom/close controls. A light scheme would
+        // put dark status-bar and system ink over that black background.
         .preferredColorScheme(.dark)
     }
 
