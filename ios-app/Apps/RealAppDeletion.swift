@@ -5,6 +5,30 @@ import Foundation
 enum RealAppDeletion {
     enum Failure: Error { case notConfirmed }
 
+    enum RecordRecoveryFailure: Error {
+        case confirmationRequired, recordsChanged, recoveryNotVerified
+    }
+
+    /// Explicit local bookkeeping only. Never probes installation, uninstalls,
+    /// deletes app files, or claims that an iOS installation slot is available.
+    /// The original index is recoverable even if the final atomic write fails.
+    static func forgetRecord(userConfirmed: Bool, original: Data, replacement: Data,
+                             database: URL, recovery: URL) throws {
+        guard userConfirmed else { throw RecordRecoveryFailure.confirmationRequired }
+        guard try Data(contentsOf: database) == original else {
+            throw RecordRecoveryFailure.recordsChanged
+        }
+        // UUID-named destination, never overwrite an existing recovery receipt.
+        try original.write(to: recovery, options: [.withoutOverwriting, .completeFileProtectionUntilFirstUserAuthentication])
+        guard try Data(contentsOf: recovery) == original else {
+            throw RecordRecoveryFailure.recoveryNotVerified
+        }
+        guard try Data(contentsOf: database) == original else {
+            throw RecordRecoveryFailure.recordsChanged
+        }
+        try replacement.write(to: database, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
     @MainActor
     static func perform(networkReady: Bool, bundleID: String?,
                         uninstall: (String) async throws -> Bool,
