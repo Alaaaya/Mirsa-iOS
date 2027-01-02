@@ -26,7 +26,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 // MARK: - Pairing File Share Item
 
-private struct PairingShareItem: Identifiable {
+struct PairingShareItem: Identifiable {
     let id = UUID()
     let url: URL
 }
