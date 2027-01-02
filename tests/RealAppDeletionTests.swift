@@ -91,4 +91,72 @@ final class RealAppDeletionTests: XCTestCase {
         XCTAssertEqual(list, ["unrelated.app"])
         XCTAssertEqual(try Data(contentsOf: db), Data("unrelated.app".utf8))
     }
+    private func recordRecoveryFixture(_ body: (URL, URL, URL, Data, Data) throws -> Void) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let database = root.appendingPathComponent("apps.json")
+        let recovery = root.appendingPathComponent("recovery.json")
+        let original = Data("[\"deleted.app\",\"other.app\"]".utf8)
+        let replacement = Data("[\"other.app\"]".utf8)
+        try original.write(to: database)
+        // These represent every category that record-only recovery must preserve.
+        for name in ["saved.ipa", "icon.png", "data.sqlite", "backup.zip"] {
+            try Data(name.utf8).write(to: root.appendingPathComponent(name))
+        }
+        try body(root, database, recovery, original, replacement)
+        for name in ["saved.ipa", "icon.png", "data.sqlite", "backup.zip"] {
+            XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(name)), Data(name.utf8))
+        }
+    }
+
+    func testRecordRecoveryWithoutConfirmationKeepsIndexAndFiles() throws {
+        try recordRecoveryFixture { _, database, recovery, original, replacement in
+            XCTAssertThrowsError(try RealAppDeletion.forgetRecord(userConfirmed: false,
+                original: original, replacement: replacement, database: database, recovery: recovery))
+            XCTAssertEqual(try Data(contentsOf: database), original)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: recovery.path))
+        }
+    }
+
+    func testExplicitRecordRecoveryPreservesOriginalIndexAndAllFiles() throws {
+        try recordRecoveryFixture { _, database, recovery, original, replacement in
+            try RealAppDeletion.forgetRecord(userConfirmed: true, original: original,
+                replacement: replacement, database: database, recovery: recovery)
+            XCTAssertEqual(try Data(contentsOf: database), replacement)
+            XCTAssertEqual(try Data(contentsOf: recovery), original)
+        }
+    }
+
+    func testRecordRecoveryRejectsChangedDatabase() throws {
+        try recordRecoveryFixture { _, database, recovery, original, replacement in
+            let changed = Data("[\"new.app\",\"deleted.app\",\"other.app\"]".utf8)
+            try changed.write(to: database)
+            XCTAssertThrowsError(try RealAppDeletion.forgetRecord(userConfirmed: true,
+                original: original, replacement: replacement, database: database, recovery: recovery))
+            XCTAssertEqual(try Data(contentsOf: database), changed)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: recovery.path))
+        }
+    }
+
+    func testRecordRecoveryNeverOverwritesEarlierRecovery() throws {
+        try recordRecoveryFixture { _, database, recovery, original, replacement in
+            let earlier = Data("earlier recovery".utf8)
+            try earlier.write(to: recovery)
+            XCTAssertThrowsError(try RealAppDeletion.forgetRecord(userConfirmed: true,
+                original: original, replacement: replacement, database: database, recovery: recovery))
+            XCTAssertEqual(try Data(contentsOf: database), original)
+            XCTAssertEqual(try Data(contentsOf: recovery), earlier)
+        }
+    }
+
+    func testRecordRecoveryWriteFailureKeepsIndexAndFiles() throws {
+        try recordRecoveryFixture { root, database, _, original, replacement in
+            let unavailable = root.appendingPathComponent("missing/recovery.json")
+            XCTAssertThrowsError(try RealAppDeletion.forgetRecord(userConfirmed: true,
+                original: original, replacement: replacement, database: database, recovery: unavailable))
+            XCTAssertEqual(try Data(contentsOf: database), original)
+        }
+    }
+
 }

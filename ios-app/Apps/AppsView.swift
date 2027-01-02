@@ -101,6 +101,29 @@ enum IconTint {
 // A separate generic boundary keeps Notes presentation out of AppsTab's large
 // modifier expression. Keep concrete Bool bindings and String labels explicit.
 @MainActor
+private struct MirsaRecordRecoveryAlert: ViewModifier {
+    @Binding var app: ManagedApp?
+    let store: AppsStore
+
+    func body(content: Content) -> some View {
+        content.alert(tr("Remove only the Mirsa record?", "إزالة سجل مرسى فقط؟"),
+                      isPresented: Binding(get: { app != nil }, set: { if !$0 { app = nil } }),
+                      presenting: app) { selected in
+            Button(L.t("choice.cancel"), role: .cancel) { app = nil }
+            Button(tr("I deleted it from iPhone. Remove record", "حذفته من الآيفون. إزالة السجل"),
+                   role: .destructive) {
+                store.forgetRealAppRecord(selected, userConfirmed: true)
+                app = nil
+            }
+        } message: { selected in
+            Text(selected.name + "\n\n" + tr(
+                "Use this only after deleting the app from iPhone. Mirsa cannot confirm whether it is still installed. This removes only its Mirsa list entry, keeps all local files and backups, and does not uninstall anything or confirm a free iPhone app slot.",
+                "استخدم هالخيار فقط بعد حذف التطبيق من الآيفون. مرسى ما بيقدر يتأكد إذا لسا مثبّت. رح ينشال من قائمة مرسى فقط، وتضل كل الملفات والنسخ الاحتياطية محفوظة. هالخيار ما بيحذف التطبيق من الآيفون وما بيؤكد توفر مكان لتطبيق إضافي."))
+        }
+    }
+}
+
+@MainActor
 private struct MirsaNotesRepairAlerts55: ViewModifier {
     @Binding var plan: MirsaGuestNotesRepair.Plan?
     @Binding var message: String?
@@ -161,6 +184,7 @@ struct AppsTab: View {
     @State private var tweaksApp: ManagedApp?
     @State private var showSettings = false
     @State private var infoApp: ManagedApp?
+    @State private var recordRecoveryApp: ManagedApp?
     @State private var notesRepairPlan: MirsaGuestNotesRepair.Plan?
     @State private var notesRepairMessage: String?
     @State private var backupApp: ManagedApp?
@@ -328,6 +352,7 @@ struct AppsTab: View {
                 .presentationDetents([.large])
                 .mirsaSheetBackground()
         }
+            .modifier(MirsaRecordRecoveryAlert(app: $recordRecoveryApp, store: store))
             .modifier(MirsaNotesRepairAlerts55(plan: $notesRepairPlan,
                                           message: $notesRepairMessage, store: store))
             .sheet(item: $backupApp) { a in BackupsSheet(app: a) }
@@ -839,6 +864,12 @@ struct AppsTab: View {
         Divider()
         Button(role: .destructive) { Task { await store.delete(app, vm: vm) } } label: {
             Label(L.t("menu.delete"), systemImage: "trash")
+        }
+        if app.location == .real {
+            Button { recordRecoveryApp = app } label: {
+                Label(tr("Already deleted from iPhone…", "محذوف من الآيفون…"), systemImage: "list.bullet")
+            }
+            .disabled(store.busy != nil || store.pendingInstallInProgress)
         }
     }
 

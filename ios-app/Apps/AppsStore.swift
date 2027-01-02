@@ -2533,6 +2533,52 @@ final class AppsStore: ObservableObject {
         }
     }
 
+    /// User-confirmed recovery after manual iOS deletion, not a device uninstall.
+    /// No absence inference from canOpenURL, connection errors, or missing metadata.
+    func forgetRealAppRecord(_ app: ManagedApp, userConfirmed: Bool) {
+        guard userConfirmed, containerOperationsAllowed() else { return }
+        guard busy == nil, !pendingInstallInProgress, containerReplacementInFlight == nil,
+              pending == nil, deletingApps.isEmpty, backupActivities55.isEmpty,
+              guestLaunchSigningToken == nil, guestLaunchReservationToken == nil else {
+            error = tr("Finish the current operation before removing a record.",
+                       "كمّل العملية الحالية قبل إزالة السجل.")
+            return
+        }
+        do {
+            guard let current = apps.first(where: { $0.id == app.id }),
+                  current.location == .real, app.location == .real,
+                  apps.filter({ $0.id == app.id }).count == 1,
+                  current.installedBundleID != Bundle.main.bundleIdentifier,
+                  current.id != Bundle.main.bundleIdentifier,
+                  !Self.containerIsLoadedOrLaunching(current.id) else {
+                throw RealAppDeletion.RecordRecoveryFailure.recordsChanged
+            }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard try encoder.encode(current) == encoder.encode(app) else {
+                throw RealAppDeletion.RecordRecoveryFailure.recordsChanged
+            }
+            let original = try Data(contentsOf: dbURL)
+            let persisted = try JSONDecoder().decode([ManagedApp].self, from: original)
+            guard try encoder.encode(persisted) == encoder.encode(apps) else {
+                throw RealAppDeletion.RecordRecoveryFailure.recordsChanged
+            }
+            let remaining = apps.filter { $0.id != current.id }
+            // Validate existing sandbox/path safety without deleting any path.
+            let plan = try deletionPlan(current.id)
+            try GuestDeletionSafety.revalidate(plan)
+            let recovery = Self.root.appendingPathComponent("real-app-record-recovery-" + UUID().uuidString + ".json")
+            try RealAppDeletion.forgetRecord(userConfirmed: userConfirmed, original: original,
+                replacement: try encoder.encode(remaining), database: dbURL, recovery: recovery)
+            apps = remaining
+            toast = tr("Only the Mirsa record was removed. Files and backups were kept. iPhone installation slots were not checked.",
+                       "انشال سجل مرسى فقط. الملفات والنسخ الاحتياطية محفوظة. ما فحصنا أماكن تثبيت التطبيقات على الآيفون.")
+        } catch {
+            self.error = tr("Record removal did not complete. No app files or backups were deleted. ",
+                            "إزالة السجل ما كملت. ما انحذف أي ملف أو نسخة احتياطية. ") + error.localizedDescription
+        }
+    }
+
     private func removeLocalApp(_ app: ManagedApp, plan: GuestDeletionSafety.Plan) throws {
         guard apps.map(\.id) == plan.ids else {
             throw GuestDeletionSafety.Failure(message: "Application records changed before deletion.")

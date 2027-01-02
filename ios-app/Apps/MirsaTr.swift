@@ -3145,6 +3145,19 @@ enum MirsaTr {
         "Mismatch — the hash does not match.": "Abweichung — der Hash stimmt nicht überein.",
         "Expected hash must be 64 hexadecimal characters.": "Erwarteter Hash muss aus 64 Hex-Zeichen bestehen.",
         "File size: %@": "Dateigröße: %@",
+        "Share or Save Pairing File": "Pairing-Datei teilen oder sichern",
+        "Share pairing file?": "Pairing-Datei teilen?",
+        "Share or Save": "Teilen oder sichern",
+        "This file allows pairing access to this iPhone. Only share it with trusted apps or devices.": "Diese Datei gewährt Pairing-Zugriff auf dieses iPhone. Teile sie nur mit vertrauenswürdigen Apps oder Geräten.",
+        "Pairing file unavailable": "Pairing-Datei nicht verfügbar",
+        "The pairing file is missing or empty. Import a pairing file or pair again before sharing.": "Die Pairing-Datei fehlt oder ist leer. Importiere eine Pairing-Datei oder koppel erneut, bevor du sie teilst.",
+        "Remove only the Mirsa record?": "Nur den Mirsa-Eintrag entfernen?",
+        "I deleted it from iPhone. Remove record": "Ich habe es vom iPhone gelöscht. Eintrag entfernen",
+        "Already deleted from iPhone…": "Bereits vom iPhone gelöscht…",
+        "Use this only after deleting the app from iPhone. Mirsa cannot confirm whether it is still installed. This removes only its Mirsa list entry, keeps all local files and backups, and does not uninstall anything or confirm a free iPhone app slot.": "Nutze dies nur, nachdem du die App vom iPhone gelöscht hast. Mirsa kann nicht bestätigen, ob sie noch installiert ist. Es wird nur der Mirsa-Listeneintrag entfernt, alle lokalen Dateien und Backups bleiben erhalten, und nichts wird deinstalliert oder ein freier iPhone-App-Platz bestätigt.",
+        "Finish the current operation before removing a record.": "Schließe den laufenden Vorgang ab, bevor du einen Eintrag entfernst.",
+        "Only the Mirsa record was removed. Files and backups were kept. iPhone installation slots were not checked.": "Nur der Mirsa-Eintrag wurde entfernt. Dateien und Backups wurden behalten. Die iPhone-Installationsplätze wurden nicht geprüft.",
+        "Record removal did not complete. No app files or backups were deleted. ": "Das Entfernen des Eintrags wurde nicht abgeschlossen. Es wurden keine App-Dateien oder Backups gelöscht. ",
     ]
 
     /// German for a string some helper already resolved to English (the four-language `tr`).

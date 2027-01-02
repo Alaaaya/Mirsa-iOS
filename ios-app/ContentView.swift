@@ -24,6 +24,13 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
+// MARK: - Pairing File Share Item
+
+private struct PairingShareItem: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
 // MARK: - Crypto Donation Row
 
 struct CryptoDonationRow: View {
@@ -916,9 +923,25 @@ struct PairingTab: View {
     @StateObject private var diagnosticAccess = MirsaDiagnosticAccess()
     @EnvironmentObject var vm: AppViewModel
     @State private var showDeleteConfirm = false
+    @State private var showShareConfirm = false
+    @State private var sharePairingItem: PairingShareItem?
+    @State private var pairingShareError: String?
     @State private var showCredits = false
     @State private var showFilePicker = false
     @State private var showPairingGuide = false
+
+    /// Shares or saves only the canonical pairing file itself. Never logs its contents.
+    private func preparePairingShare() {
+        let path = PairingController.pairingFilePath()
+        let url = URL(fileURLWithPath: path)
+        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+        guard FileManager.default.fileExists(atPath: path), size > 0 else {
+            pairingShareError = tr("The pairing file is missing or empty. Import a pairing file or pair again before sharing.",
+                                   "ملف الاقتران مو موجود أو فاضي. استورد ملف اقتران أو أعد الاقتران قبل المشاركة.")
+            return
+        }
+        sharePairingItem = PairingShareItem(url: url)
+    }
 
     private var isIOS27OrNewer: Bool {
         ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27
@@ -1013,6 +1036,18 @@ struct PairingTab: View {
                     }
 
                     if vm.hasPairingFile {
+                        Button {
+                            showShareConfirm = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                Image(systemName: "square.and.arrow.up")
+                                Text(tr("Share or Save Pairing File", "مشاركة أو حفظ ملف الاقتران"))
+                                Spacer()
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundStyle(.blue)
+                        }
                         Button(role: .destructive) {
                             showDeleteConfirm = true
                         } label: {
@@ -1036,6 +1071,27 @@ struct PairingTab: View {
                     Button(MirsaTr.lit("Cancel"), role: .cancel) {}
                 } message: {
                     Text(MirsaTr.lit("The active pairing credentials will be removed so you can re-pair or import another file."))
+                }
+                .alert(
+                    tr("Share pairing file?", "مشاركة ملف الاقتران؟"),
+                    isPresented: $showShareConfirm
+                ) {
+                    Button(tr("Cancel", "إلغاء"), role: .cancel) {}
+                    Button(tr("Share or Save", "مشاركة أو حفظ")) { preparePairingShare() }
+                } message: {
+                    Text(tr("This file allows pairing access to this iPhone. Only share it with trusted apps or devices.",
+                            "هاد الملف بيعطي صلاحية اتصال واقتران بالآيفون. شاركه بس مع تطبيقات أو أجهزة موثوقة."))
+                }
+                .sheet(item: $sharePairingItem) { item in
+                    ShareSheet(items: [item.url])
+                }
+                .alert(
+                    tr("Pairing file unavailable", "ملف الاقتران غير متاح"),
+                    isPresented: Binding(get: { pairingShareError != nil }, set: { if !$0 { pairingShareError = nil } })
+                ) {
+                    Button(MirsaTr.lit("OK"), role: .cancel) { pairingShareError = nil }
+                } message: {
+                    Text(pairingShareError ?? "")
                 }
 
                 // Pairing File Import (SideStore / iLoader / PC)
